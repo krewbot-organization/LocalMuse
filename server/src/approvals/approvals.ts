@@ -1,0 +1,423 @@
+import { hostOf } from "../browser/login-card.ts";
+import type { Db } from "../db/database.ts";
+import type { EventHub } from "../core/events.ts";
+import { RpcError } from "../core/errors.ts";
+import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../permissions/access.ts";
+import { alwaysWarning, canAlways, describeKind, kindOf, scopeCovers } from "../permissions/kinds.ts";
+import type { AlwaysChoice, Approval, ApprovalStatus } from "../protocol/models.ts";
+
+/** What an approval is, for the card's Always (kinds.ts). Several asks: Always covers them all, or isn't offered. */
+export interface Asks {
+  kind?: string;
+  scope?: string;
+  /** A command line with asks of several kinds or scopes. */
+  asks?: Array<{ kind: string; scope: string }>;
+  /** Ask-only: one tap from any device, never Always (decision 12). */
+  askOnly?: boolean;
+  /** JSON-able: kept with the card, read back by the service that acts on it (never shown, never edited). */
+  data?: unknown;
+  /** An editable card (friends.md): the text approving sends; the device may change it when deciding. */
+  draft?: string;
+}
+
+export const APPROVAL_TTL_MS = 3 * 24 * 3600_000;
+const FOUR_HOURS_MS = 4 * 3600_000;
+
+interface Row {
+  id: number;
+  chat_id: string;
+  tool: string;
+  input_key: string;
+  action: string;
+  status: ApprovalStatus;
+  created_at: number;
+  expires_at: number;
+  decided_at: number | null;
+  reminded_4h: number;
+  reminded_expiry_day: number;
+  told_agent: number;
+  critical: number;
+  expired_reason: string | null;
+  kind: string | null;
+  scope: string | null;
+  asks: string | null;
+  data: string | null;
+  draft: string | null;
+}
+
+export interface ApprovalListener {
+  approved(a: Approval): void;
+  rejected(a: Approval): void;
+}
+
+/**
+ * Non-blocking approvals (design §9). The guard queues an action and the agent carries on; when the
+ * user approves, the turn runner is told so it can post "#N approved, do it now", and the guard lets
+ * that exact call through once. Rejections and expiry (3 days) are passed to the agent on its next turn.
+ */
+/** A chat's approvals and its workers' (D23): a worker's go to the chat's agent once the worker is done with them. */
+const OF_CHAT = "(chat_id = ? OR chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ?))";
+
+export class Approvals {
+  private listeners = new Set<ApprovalListener>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly events: EventHub,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** A worker's approval names the chat that started the worker (workers D40), however old the worker is. */
+  private toApproval(r: Row): Approval {
+    const a = toApproval(r);
+    const parent = (
+      this.db.query("SELECT parent_chat_id FROM chats WHERE id = ?").get(r.chat_id) as { parent_chat_id: string | null } | null
+    )?.parent_chat_id;
+    if (parent) a.parentChatId = parent;
+    return a;
+  }
+
+  /** Queue an action for approval. The same pending action in the same chat isn't queued twice. */
+  queue(chatId: string, tool: string, inputKey: string, action: string, what: Asks = {}): Approval {
+    const existing = this.db
+      .query("SELECT * FROM approvals WHERE chat_id = ? AND input_key = ? AND status = 'pending'")
+      .get(chatId, inputKey) as Row | null;
+    if (existing) return this.toApproval(existing);
+    const now = this.now();
+    const row = this.db
+      .query(
+        `INSERT INTO approvals (chat_id, tool, input_key, action, status, created_at, expires_at, critical, kind, scope, asks, data, draft)
+         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      )
+      .get(
+        chatId,
+        tool,
+        inputKey,
+        action,
+        now,
+        now + APPROVAL_TTL_MS,
+        // Ask-only if any part is (a line with `curl … | sh` among other asks: decision D3).
+        what.askOnly || kindOf(what.kind)?.askOnly || what.asks?.some((x) => kindOf(x.kind)?.askOnly) ? 1 : 0,
+        what.kind ?? null,
+        what.scope ?? null,
+        what.asks && what.asks.length > 1 ? JSON.stringify(what.asks) : null,
+        what.data === undefined ? null : JSON.stringify(what.data),
+        what.draft ?? null,
+      ) as Row;
+    return this.publish(row);
+  }
+
+  /** If this exact call was approved and not yet used, mark it used and return true. */
+  consumeApproved(chatId: string, inputKey: string): Approval | undefined {
+    const row = this.db
+      .query(`SELECT * FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND status = 'approved' ORDER BY id LIMIT 1`)
+      .get(chatId, chatId, inputKey) as Row | null;
+    if (!row) return undefined;
+    return this.publish(this.db.query("UPDATE approvals SET status = 'used' WHERE id = ? RETURNING *").get(row.id) as Row);
+  }
+
+  /** An approved call that hasn't run yet (consumeApproved without using it). */
+  hasApproved(chatId: string, inputKey: string): boolean {
+    return !!this.db
+      .query(`SELECT 1 FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND status = 'approved' LIMIT 1`)
+      .get(chatId, chatId, inputKey);
+  }
+
+  /**
+   * `always`: the card's Always allow — this kind and scope stop asking (only where the approval offersAlways).
+   * `text`: an editable card's text as the user left it (only on a card with a draft, friends.md).
+   */
+  decide(id: number, decision: "approve" | "reject", opts: { always?: boolean; text?: string } = {}): Approval {
+    const row = this.db.query("SELECT * FROM approvals WHERE id = ?").get(id) as Row | null;
+    if (!row) throw RpcError.notFound("Approval");
+    if (row.status !== "pending") throw RpcError.conflict(`Approval #${id} is already ${row.status}`);
+    const text = opts.text;
+    if (text !== undefined && row.draft === null) throw RpcError.invalidParams(`Approval #${id} has no text to edit`);
+    if (opts.always) {
+      if (decision !== "approve" || !this.toApproval(row).offersAlways)
+        throw RpcError.invalidParams("Only an approval that offers it can be allowed always");
+      for (const a of asksOf(row)) {
+        // A kind with its own levels (a connection's capability) keeps Always there: one source of truth.
+        const own = this.levels.get(a.kind);
+        if (own) own(a.scope);
+        else
+          this.db.query("INSERT OR IGNORE INTO always_allowed (kind, scope, created_at) VALUES (?, ?, ?)").run(a.kind, a.scope, this.now());
+      }
+      this.alwaysChanged();
+    }
+    const status: ApprovalStatus = decision === "approve" ? "approved" : "rejected";
+    const updated = this.db
+      .query("UPDATE approvals SET status = ?, decided_at = ?, draft = COALESCE(?, draft) WHERE id = ? RETURNING *")
+      .get(status, this.now(), text ?? null, id) as Row;
+    const approval = this.publish(updated);
+    for (const l of this.listeners) (decision === "approve" ? l.approved : l.rejected).call(l, approval);
+    return approval;
+  }
+
+  /** Kinds whose Always is set elsewhere (connections.ts: the connection's level), by kind: given the scope. */
+  readonly levels = new Map<string, (scope: string) => void>();
+  /**
+   * Kinds whose Always choices live elsewhere and are listed here too (an app's tools at Allow, connectors.ts):
+   * what's set, and Back to Ask for one.
+   */
+  readonly ownAlways = new Map<string, { list: () => Array<{ scope: string; createdAt: number }>; back: (scope: string) => void }>();
+
+  /** Whether the user set all of these asks to Always: they run without a card. */
+  isAlways(asks: Array<{ kind: string; scope: string }>): boolean {
+    if (!asks.length) return false;
+    const rows = this.db.query("SELECT kind, scope FROM always_allowed").all() as Array<{ kind: string; scope: string }>;
+    // Only kinds that may still be Always: a row saved before a kind lost its Always (restarts, crossings) is ignored.
+    return asks.every((a) => canAlways(a.kind, a.scope) && rows.some((r) => r.kind === a.kind && scopeCovers(a.kind, r.scope, a.scope)));
+  }
+
+  /** The user's Always choices, newest first (Settings → Privacy & Security). */
+  alwaysList(): AlwaysChoice[] {
+    const rows = this.db.query("SELECT * FROM always_allowed ORDER BY created_at DESC").all() as Array<{
+      kind: string;
+      scope: string;
+      created_at: number;
+    }>;
+    const own = [...this.ownAlways].flatMap(([kind, o]) => o.list().map((x) => ({ kind, scope: x.scope, created_at: x.createdAt })));
+    return [...rows, ...own]
+      .filter((r) => canAlways(r.kind, r.scope))
+      .map((r) => ({
+        kind: r.kind,
+        scope: r.scope,
+        label: describeKind(r.kind, r.scope),
+        createdAt: r.created_at,
+      }));
+  }
+
+  /** "Back to Ask": the user takes an Always choice back. Only the user can (an RPC, never a tool). */
+  backToAsk(kind: string, scope: string): void {
+    const own = this.ownAlways.get(kind);
+    if (own) {
+      if (!own.list().some((x) => x.scope === scope)) throw RpcError.notFound("Always choice");
+      own.back(scope);
+      return; // its owner's change calls refreshAlways
+    }
+    const res = this.db.query("DELETE FROM always_allowed WHERE kind = ? AND scope = ?").run(kind, scope);
+    if (!res.changes) throw RpcError.notFound("Always choice");
+    this.alwaysChanged();
+  }
+
+  /** The Always list changed elsewhere (an app tool's level): devices get it again. */
+  refreshAlways(): void {
+    this.alwaysChanged();
+  }
+
+  private alwaysChanged(): void {
+    this.events.publish({ type: "always.changed", always: this.alwaysList() });
+  }
+
+  list(pendingOnly = false): Approval[] {
+    const rows = this.db
+      .query(`SELECT * FROM approvals ${pendingOnly ? "WHERE status = 'pending'" : ""} ORDER BY id DESC LIMIT 500`)
+      .all() as Row[];
+    return rows.map((r) => this.toApproval(r));
+  }
+
+  /** The card's data (Asks.data) and its text as decided, for whoever acts on it. */
+  extras(id: number): { data: unknown; draft?: string } {
+    const row = this.db.query("SELECT data, draft FROM approvals WHERE id = ?").get(id) as Pick<Row, "data" | "draft"> | null;
+    if (!row) throw RpcError.notFound("Approval");
+    return { data: row.data === null ? undefined : JSON.parse(row.data), ...(row.draft !== null ? { draft: row.draft } : {}) };
+  }
+
+  /** Marks a decided card used (its service carried it out), so nothing else acts on it. */
+  markUsed(id: number): void {
+    const row = this.db
+      .query("UPDATE approvals SET status = 'used' WHERE id = ? AND status = 'approved' RETURNING *")
+      .get(id) as Row | null;
+    if (row) this.publish(row);
+  }
+
+  get(id: number): Approval {
+    const row = this.db.query("SELECT * FROM approvals WHERE id = ?").get(id) as Row | null;
+    if (!row) throw RpcError.notFound("Approval");
+    return this.toApproval(row);
+  }
+
+  /**
+   * Notes for the agent about decisions it hasn't heard about yet (rejections and expiries) in this
+   * chat. Each is returned once.
+   */
+  takeAgentNotes(chatId: string): string[] {
+    const rows = this.db
+      // Friends' cards aren't the agent's to hear about (friends/answer.ts acts on them).
+      .query(
+        `SELECT * FROM approvals WHERE ${OF_CHAT} AND status IN ('rejected','expired') AND told_agent = 0 AND substr(tool, 1, 7) != 'friend_' ORDER BY id`,
+      )
+      .all(chatId, chatId) as Row[];
+    if (rows.length) {
+      this.db.query(`UPDATE approvals SET told_agent = 1 WHERE id IN (${rows.map(() => "?").join(",")})`).run(...rows.map((r) => r.id));
+    }
+    return rows.map((r) =>
+      r.status === "rejected"
+        ? `#${r.id} (${r.action}) was rejected by the user. Don't retry it.`
+        : r.expired_reason
+          ? `#${r.id} (${r.action}) expired before the user decided: ${r.expired_reason}. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
+          : `#${r.id} (${r.action}) expired without approval, which counts as a rejection. Don't retry it.`,
+    );
+  }
+
+  /**
+   * Expires pending approvals that can no longer apply (`applies` looks at each one's tool and input
+   * key), in one chat or all, e.g. those for a browser page that closed: the card says why, and so is
+   * the agent.
+   */
+  expire(reason: string, applies: (tool: string, inputKey: string) => boolean, chatId?: string): Approval[] {
+    const pending = (
+      chatId
+        ? this.db.query("SELECT * FROM approvals WHERE chat_id = ? AND status = 'pending'").all(chatId)
+        : this.db.query("SELECT * FROM approvals WHERE status = 'pending'").all()
+    ) as Row[];
+    const rows = pending.filter((r) => applies(r.tool, r.input_key));
+    return rows.map((r) =>
+      this.publish(
+        this.db
+          .query("UPDATE approvals SET status = 'expired', decided_at = ?, expired_reason = ? WHERE id = ? RETURNING *")
+          .get(this.now(), reason, r.id) as Row,
+      ),
+    );
+  }
+
+  /** The next reminder or expiry among waiting approvals (WakeClock). */
+  nextDueAt(): number | undefined {
+    let next: number | undefined;
+    for (const r of this.db.query("SELECT * FROM approvals WHERE status = 'pending'").all() as Row[]) {
+      const times = [r.expires_at];
+      if (!r.reminded_4h) times.push(r.created_at + FOUR_HOURS_MS);
+      if (!r.reminded_expiry_day) times.push(startOfLocalDay(r.expires_at));
+      for (const t of times) if (next === undefined || t < next) next = t;
+    }
+    return next;
+  }
+
+  /**
+   * Expire old approvals and send reminders (at 4 hours and on the expiry day). Call periodically. True when it
+   * did something (expired one or sent a reminder).
+   */
+  tick(): boolean {
+    let did = false;
+    const now = this.now();
+    const expired = this.db
+      .query("UPDATE approvals SET status = 'expired', decided_at = ? WHERE status = 'pending' AND expires_at <= ? RETURNING *")
+      .all(now, now) as Row[];
+    for (const r of expired) this.publish(r);
+    did ||= expired.length > 0;
+
+    const due4h = this.db
+      .query("UPDATE approvals SET reminded_4h = 1 WHERE status = 'pending' AND reminded_4h = 0 AND created_at <= ? RETURNING *")
+      .all(now - FOUR_HOURS_MS) as Row[];
+    for (const r of due4h) this.events.publish({ type: "approval.reminder", approval: this.toApproval(r), reason: "four_hours" });
+    did ||= due4h.length > 0;
+
+    const pending = this.db.query("SELECT * FROM approvals WHERE status = 'pending' AND reminded_expiry_day = 0").all() as Row[];
+    for (const r of pending) {
+      if (startOfLocalDay(r.expires_at) <= now) {
+        this.db.query("UPDATE approvals SET reminded_expiry_day = 1 WHERE id = ?").run(r.id);
+        this.events.publish({ type: "approval.reminder", approval: this.toApproval(r), reason: "expiry_day" });
+        did = true;
+      }
+    }
+    return did;
+  }
+
+  onDecision(l: ApprovalListener): () => void {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  }
+
+  /** A worker's approvals become its chat's (D9: the worker is gone, its rerun is another). */
+  moveChat(from: string, to: string): Approval[] {
+    const rows = this.db.query("UPDATE approvals SET chat_id = ? WHERE chat_id = ? RETURNING *").all(to, from) as Row[];
+    return rows.map((r) => this.publish(r));
+  }
+
+  private publish(row: Row): Approval {
+    const approval = this.toApproval(row);
+    this.events.publish({ type: "approval.upserted", approval });
+    if (row.status !== "pending") for (const wake of this.waiters.get(row.id) ?? []) wake();
+    return approval;
+  }
+
+  private waiters = new Map<number, Array<() => void>>();
+
+  /** Approval `id` once it's decided or expired, or as it is after `ms` (workers D24: a worker waits on its checkout). */
+  async waitFor(id: number, ms: number): Promise<Approval> {
+    if (this.get(id).status !== "pending") return this.get(id);
+    let wake!: () => void;
+    const woke = new Promise<void>((r) => (wake = r));
+    this.waiters.set(id, [...(this.waiters.get(id) ?? []), wake]);
+    const timer = setTimeout(wake, ms);
+    await woke;
+    clearTimeout(timer);
+    const left = (this.waiters.get(id) ?? []).filter((w) => w !== wake);
+    if (left.length) this.waiters.set(id, left);
+    else this.waiters.delete(id);
+    return this.get(id);
+  }
+
+  /**
+   * An ended worker's approved checkout on this site, used (once) by its chat's agent finishing it in its own
+   * browser (workers D24).
+   */
+  takeCheckout(chatId: string, url: string | undefined): Approval | undefined {
+    if (!url) return undefined;
+    const rows = this.db
+      .query(
+        `SELECT a.* FROM approvals a JOIN chats c ON c.id = a.chat_id
+         WHERE c.parent_chat_id = ? AND c.ended_at IS NOT NULL AND a.status = 'approved' AND a.kind = 'purchase' ORDER BY a.id`,
+      )
+      .all(chatId) as Row[];
+    const row = rows.find((r) => {
+      const at = (JSON.parse(r.input_key) as { args?: { url?: string } }).args?.url;
+      return !!at && hostOf(at) === hostOf(url);
+    });
+    if (!row) return undefined;
+    return this.publish(this.db.query("UPDATE approvals SET status = 'used' WHERE id = ? RETURNING *").get(row.id) as Row);
+  }
+}
+
+function asksOf(r: Row): Array<{ kind: string; scope: string }> {
+  if (r.asks) return JSON.parse(r.asks) as Array<{ kind: string; scope: string }>;
+  return r.kind ? [{ kind: r.kind, scope: r.scope ?? "" }] : [];
+}
+
+function startOfLocalDay(ms: number): number {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function toApproval(r: Row): Approval {
+  const a: Approval = {
+    id: r.id,
+    chatId: r.chat_id,
+    tool: r.tool,
+    action: r.action,
+    status: r.status,
+    createdAt: r.created_at,
+    expiresAt: r.expires_at,
+  };
+  if (r.decided_at) a.decidedAt = r.decided_at;
+  if (r.critical) a.critical = true;
+  if (r.kind) {
+    a.kind = r.kind;
+    a.scope = r.scope ?? "";
+  }
+  const asks = asksOf(r);
+  if (asks.length) a.kindLabel = asks.map((x) => describeKind(x.kind, x.scope)).join(", and ");
+  // Always is offered for Ask kinds whose scope is known (kinds.ts canAlways).
+  if (!r.critical && asks.length && asks.every((x) => canAlways(x.kind, x.scope))) {
+    a.offersAlways = true;
+    const warning = asks.map((x) => alwaysWarning(x.kind, x.scope)).find(Boolean);
+    if (warning) a.alwaysWarning = warning;
+  }
+  // The way through the sandbox (a command, or one file): its card can also turn full access on (approvals.decide).
+  if (r.tool === OUTSIDE_SANDBOX_TOOL || r.tool === USE_FILE_TOOL) a.offersFullAccess = true;
+  if (r.expired_reason) a.expiredReason = r.expired_reason;
+  if (r.draft !== null && r.draft !== undefined) a.draft = r.draft;
+  return a;
+}

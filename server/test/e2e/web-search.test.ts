@@ -1,0 +1,266 @@
+// Web search and the daily news pass (feed-design.md, approved changes) end to end: real servers on both
+// engines; the model (and Anthropic's server-side search) is the scripted fake, Tavily a tiny fake.
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { localToInstant } from "../../src/schedules/recurrence.ts";
+import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
+
+const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const at = (local: string) => localToInstant(local, tz);
+let now = at("2026-11-09T06:30");
+
+const RESULTS = [
+  { title: "Figure ships humanoids to a second carmaker", url: "https://www.example-news.com/robotics/figure?utm_source=feed#top" },
+  { title: "New gripper benchmark", url: "https://robots.example.org/gripper-benchmark/" },
+];
+
+const tavily = {
+  calls: [] as Array<{ auth: string; query: string }>,
+  server: Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const body = (await req.json()) as { query: string };
+      tavily.calls.push({ auth: req.headers.get("authorization") ?? "", query: body.query });
+      return Response.json({ results: [{ title: "Tavily result", url: "https://tavily-found.example.com/a", content: "Some text" }] });
+    },
+  }),
+};
+
+// The Claude subscription (Claude engine): Claude Code's own WebSearch (approved 2026-11-08).
+let t: TestServer;
+// An API key (OpenCode engine): KrewBot's web_search tool, with Tavily as the fallback.
+let api: TestServer;
+beforeAll(async () => {
+  [t, api] = await Promise.all([
+    startTestServer({ clock: () => now }),
+    startTestServer({ provider: "anthropic", tavilyUrl: `http://127.0.0.1:${tavily.server.port}` }),
+  ]);
+}, 30_000);
+afterAll(async () => {
+  await Promise.all([t?.stop(), api?.stop()]);
+  tavily.server.stop(true);
+}, 30_000);
+beforeEach(() => {
+  t.fake.reset();
+  api.fake.reset();
+  tavily.calls.length = 0;
+});
+
+const search = (query: string) => ({ name: "WebSearch", input: { query } });
+const post = (title: string, url: string) => ({
+  name: "mcp__krewbot__feed_post",
+  input: { title, body: `${title}.`, sourceRef: `web:${url}` },
+});
+
+describe("web search with a Claude subscription", () => {
+  test("Claude Code's built-in WebSearch, through the key proxy; our web_search isn't offered", async () => {
+    expect((await t.host.call("server.info", {})).webSearch).toEqual({ service: "Anthropic web search", tavilyKey: false });
+    t.fake.searchResults = () => RESULTS;
+    t.fake.enqueue(
+      (req) => {
+        const names = req.body.tools.map((x: { name: string }) => x.name);
+        expect(names).toContain("WebSearch");
+        expect(names).not.toContain("mcp__krewbot__web_search");
+        return { tools: [search("humanoid robots news")] };
+      },
+      (req) => ({ text: req.toolResults[0]!.text }),
+    );
+    const reply = await t.ask(t.mainChatId, "any robot news?");
+    expect(textOf(reply)).toContain('Web search results for query: "humanoid robots news"');
+    expect(textOf(reply)).toContain("https://www.example-news.com/robotics/figure?utm_source=feed#top");
+    expect(reply.parts.find((p) => p.type === "tool")).toMatchObject({
+      name: "Search the web",
+      summary: "humanoid robots news",
+      status: "done",
+    });
+    // Claude Code made the search itself, with the real token swapped in by the proxy.
+    expect(t.fake.searches).toHaveLength(1);
+    expect(t.fake.searches[0]!.query).toBe("humanoid robots news");
+    expect(t.fake.searches[0]!.headers.authorization).toBe(`Bearer ${REAL_TOKEN}`);
+  }, 60_000);
+
+  test("a chat can post a page its search found to the Feed; the link, site and query come from the search", async () => {
+    t.fake.searchResults = () => RESULTS;
+    t.fake.enqueue(
+      { tools: [search("gripper benchmark")] },
+      {
+        tools: [post("Gripper benchmark out", "robots.example.org/gripper-benchmark"), post("Made up", "https://nowhere.example.com/x")],
+      },
+      (req) => ({ text: req.toolResults.map((r) => r.text).join("\n---\n") }),
+    );
+    const reply = textOf(await t.ask(t.mainChatId, "post it"));
+    expect(reply).toContain('Posted "Gripper benchmark out"');
+    expect(reply).toContain("Web posts must be about a page from your own web search results in this run");
+    const { posts } = await t.host.call("feed.list", {});
+    expect(posts.find((p) => p.title === "Gripper benchmark out")).toMatchObject({
+      sourceType: "web",
+      sourceRef: "web:robots.example.org/gripper-benchmark",
+      sourceUrl: "https://robots.example.org/gripper-benchmark/",
+      sourceLabel: "robots.example.org",
+      searchQuery: "gripper benchmark",
+    });
+    // Another turn can't cite this turn's results.
+    t.fake.enqueue({ tools: [post("Again", "https://www.example-news.com/robotics/figure")] }, (req) => ({
+      text: req.toolResults[0]!.text,
+    }));
+    expect(textOf(await t.ask(t.mainChatId, "post the other one"))).toContain("must be about a page from your own web search results");
+  }, 60_000);
+});
+
+describe("web search with an API key", () => {
+  const apiSearch = (query: string) => ({ name: "krewbot_web_search", input: { query } });
+
+  test("KrewBot's web_search: the provider's built-in search through the key proxy, on the fast model", async () => {
+    expect((await api.host.call("server.info", {})).webSearch).toEqual({ service: "Anthropic web search", tavilyKey: false });
+    api.fake.searchResults = () => RESULTS;
+    api.fake.enqueue({ tools: [apiSearch("humanoid robots news")] }, (req) => ({ text: req.toolResults[0]!.text }));
+    const reply = textOf(await api.ask(api.mainChatId, "any robot news?"));
+    expect(reply).toContain("Searched with Anthropic web search for “humanoid robots news”.");
+    expect(reply).toContain(
+      "1. Figure ships humanoids to a second carmaker\n   https://www.example-news.com/robotics/figure?utm_source=feed#top",
+    );
+    expect(reply).toContain("Found 2 results.");
+    expect(api.fake.searches).toHaveLength(1);
+    expect(api.fake.searches[0]!.query).toBe("humanoid robots news");
+    expect(api.fake.searches[0]!.headers["x-api-key"]).toBe(REAL_TOKEN);
+  }, 60_000);
+
+  test("Tavily: the fallback when the built-in search fails, once its key is saved", async () => {
+    api.fake.searchResults = () => {
+      throw new Error("down");
+    };
+    api.fake.enqueue({ tools: [apiSearch("q1")] }, (req) => ({ text: req.toolResults[0]!.text }));
+    expect(textOf(await api.ask(api.mainChatId, "search"))).toContain("Search failed (500)");
+
+    const { info } = await api.host.call("settings.setSearchKey", { service: "tavily", key: "tvly-test-key-123" });
+    expect(info.webSearch).toEqual({ service: "Anthropic web search", tavilyKey: true });
+    api.fake.enqueue({ tools: [apiSearch("q2")] }, (req) => ({ text: req.toolResults[0]!.text }));
+    expect(textOf(await api.ask(api.mainChatId, "search again"))).toContain(
+      "Searched with Tavily for “q2”.\n1. Tavily result\n   https://tavily-found.example.com/a\n   Some text",
+    );
+    expect(tavily.calls).toEqual([{ auth: "Bearer tvly-test-key-123", query: "q2" }]);
+
+    expect((await api.host.call("settings.setSearchKey", { service: "tavily" })).info.webSearch.tavilyKey).toBe(false);
+  }, 60_000);
+});
+
+describe("daily news pass", () => {
+  const news = (local: string) => {
+    now = at(local);
+    return t.app.services.newsPass.tick();
+  };
+  const checkIn = (local: string) => {
+    now = at(local);
+    return t.app.services.checkIn.tick();
+  };
+
+  test("waits for the morning check-in (which can't search the web) and for interests in feed.md", async () => {
+    expect(await news("2026-11-09T06:45")).toEqual({ ran: false, reason: "not_due" });
+    // Email content must never reach a search query: the check-in has no web search.
+    // Nor anything else that sends what it read elsewhere: the browser, the Mac's tools.
+    t.fake.enqueue(
+      {
+        tools: [
+          search("whatever the email said"),
+          { name: "mcp__krewbot__browser_open", input: { url: "https://example.com/?q=email" } },
+          { name: "mcp__krewbot__mac_clipboard_write", input: { text: "email" } },
+        ],
+      },
+      (req) => {
+        // Each is refused: by KrewBot's hook, or (Claude Code 2.x, 2026-11) not offered at all, in any order.
+        const texts = req.toolResults.map((r) => r.text);
+        expect(texts).toHaveLength(3);
+        expect(texts.some((x) => x.includes("WebSearch") && x.includes("Not available in the background check-in"))).toBe(true);
+        for (const name of ["browser_open", "mac_clipboard_write"])
+          expect(
+            texts.some(
+              (x) =>
+                x.includes(`${name} isn't available in the background check-in`) ||
+                x.includes(`No such tool available: mcp__krewbot__${name}`),
+            ),
+          ).toBe(true);
+        return { text: "Nothing urgent." };
+      },
+    );
+    expect(await checkIn("2026-11-09T07:01")).toMatchObject({ ran: true, morning: true, ok: true });
+    expect(t.fake.searches).toHaveLength(0);
+    // The template's "Interests: (add a few)" doesn't count.
+    expect(await news("2026-11-09T07:02")).toEqual({ ran: false, reason: "no_interests" });
+    expect(t.fake.mainRequests).toHaveLength(2);
+  }, 60_000);
+
+  test("searches the interests, posts what it found, within its limits and tools; once a day", async () => {
+    const text = (await t.host.call("feed.instructions.get", {})).text.replace(
+      "Interests: (add a few)",
+      "Interests: humanoid robots, grippers",
+    );
+    await t.host.call("feed.instructions.set", { text });
+    t.fake.searchResults = () => RESULTS;
+    t.fake.enqueue(
+      (req) => {
+        expect(req.body.model).toBe("claude-haiku-5-5");
+        expect(req.lastUser).toContain("[KrewBot news pass]");
+        expect(req.lastUser).toContain("Interests: humanoid robots, grippers");
+        expect(req.lastUser).toContain("About the user (about-me.md):");
+        expect(req.lastUser).toContain("“Gripper benchmark out” [web:robots.example.org/gripper-benchmark]");
+        return { tools: [search("humanoid robots")] };
+      },
+      {
+        tools: [
+          post("Figure ships to a second carmaker", "https://example-news.com/robotics/figure"),
+          { name: "Read", input: { file_path: "/etc/hosts" } },
+          { name: "WebFetch", input: { url: "https://example-news.com/robotics/figure", prompt: "summary" } },
+          { name: "mcp__krewbot__mail_search", input: { query: "bank" } },
+        ],
+      },
+      (req) => {
+        expect(req.toolResults[0]!.text).toContain('Posted "Figure ships to a second carmaker"');
+        for (const r of req.toolResults.slice(1)) expect(r.text).toContain("Not available in the news pass");
+        return { tools: ["robot arms", "robot hands", "humanoid pilots", "warehouse robots", "one too many"].map(search) };
+      },
+      (req) => {
+        expect(req.toolResults.filter((r) => r.text.startsWith("Web search results for query"))).toHaveLength(4);
+        expect(req.toolResults.filter((r) => r.text.includes("That's all the searches for this run (5)"))).toHaveLength(1);
+        return { text: "Posted 1." };
+      },
+    );
+    const before = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.length;
+    expect(await news("2026-11-09T09:00")).toEqual({ ran: true, ok: true, posts: 1 });
+    expect(t.fake.searches).toHaveLength(5);
+    const figure = (await t.host.call("feed.list", {})).posts.find((p) => p.title === "Figure ships to a second carmaker");
+    expect(figure).toMatchObject({
+      sourceRef: "web:example-news.com/robotics/figure",
+      sourceLabel: "example-news.com",
+      searchQuery: "humanoid robots",
+    });
+    // Hidden: nothing in the chat.
+    expect((await t.host.call("messages.list", { chatId: t.mainChatId })).messages.length).toBe(before);
+    // Once a day.
+    expect(await news("2026-11-09T15:00")).toEqual({ ran: false, reason: "not_due" });
+  }, 60_000);
+
+  test("at most 5 new web posts a day; a step limit ends a runaway pass", async () => {
+    t.fake.enqueue({ text: "Nothing urgent." });
+    expect(await checkIn("2026-11-10T07:01")).toMatchObject({ ran: true, morning: true });
+    const many = Array.from({ length: 8 }, (_, i) => ({ title: `Story ${i}`, url: `https://news${i}.example.com/s` }));
+    t.fake.searchResults = () => many;
+    t.fake.enqueue(
+      { tools: [search("humanoid robots")] },
+      { tools: many.slice(0, 4).map((r) => post(r.title, r.url)) },
+      // Yesterday 09:00's news post is within the last 24 hours, so 4 more fit today.
+      { tools: many.slice(4, 8).map((r) => post(r.title, r.url)) },
+      (req) => {
+        const refused = req.toolResults.filter((r) => r.text.includes("most news posts for today"));
+        expect(refused.length).toBeGreaterThan(0);
+        return { tools: Array.from({ length: 6 }, () => ({ name: "mcp__krewbot__feed_list", input: {} })) };
+      },
+      (req) => {
+        // Calls in one step run in parallel; one of the six is past the limit.
+        expect(req.toolResults.filter((r) => r.text.includes("step limit for the news pass"))).toHaveLength(1);
+        return { text: "Done." };
+      },
+    );
+    expect(await news("2026-11-10T07:30")).toMatchObject({ ran: true, ok: true });
+    const web = (await t.host.call("feed.list", {})).posts.filter((p) => p.sourceType === "web" && p.createdAt >= at("2026-11-09T07:30"));
+    expect(web.length).toBe(5);
+  }, 60_000);
+});

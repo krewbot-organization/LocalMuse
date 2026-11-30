@@ -1,0 +1,391 @@
+import { RpcError } from "../core/errors.ts";
+import type { EventHub } from "../core/events.ts";
+import type { Db } from "../db/database.ts";
+import type { VaultEntry, VaultKind } from "../protocol/models.ts";
+import type { SecretStore } from "../secrets/secret-store.ts";
+import { plainCommand, plainSendHosts, readPlainSend } from "./plain-send.ts";
+
+export const VAULT_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+/** `{{vault:name}}`, `{{vault:name.username}}` or `{{vault:name.password}}` in a command. */
+export const PLACEHOLDER = /\{\{\s*vault:([a-z0-9][a-z0-9_-]{0,63})(?:\.(username|password))?\s*\}\}/gi;
+const MASK = "••••";
+
+type Values = { kind: "secret"; value: string } | { kind: "login"; username: string; password: string };
+
+export type VaultInput =
+  | { name: string; kind: "secret"; site?: string; value: string }
+  | { name: string; kind: "login"; site?: string; username: string; password: string };
+
+interface Row {
+  name: string;
+  kind: VaultKind;
+  site: string | null;
+  /** Hosts the user let a secret with no site go to (JSON array). */
+  hosts: string | null;
+  created_at: number;
+  updated_at: number;
+  last_used_at: number | null;
+}
+
+/** What the guard runs instead of a command with vault placeholders, and the values to hide in its output. */
+export interface VaultRewrite {
+  /** The values written into the command, shell-quoted (for engines that don't keep the run command). */
+  command: string;
+  /** The same command reading the values from environment variables instead, and those variables. */
+  envCommand: string;
+  env: Record<string, string>;
+  mask: string[];
+}
+
+/**
+ * The secrets vault (design §15). The agent never sees a value: the guard swaps `{{vault:…}}` placeholders
+ * into a command just before it runs and every engine masks the values in the output. Values live in the
+ * secret store (the Keychain on the Mac), base64-encoded so any character survives; the database only knows
+ * what's there.
+ */
+export class Vault {
+  constructor(
+    private readonly db: Db,
+    private readonly secrets: SecretStore,
+    private readonly events: EventHub,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  list(): VaultEntry[] {
+    return (this.db.query("SELECT * FROM vault_entries ORDER BY name").all() as Row[]).map(toEntry);
+  }
+
+  async set(input: VaultInput): Promise<VaultEntry[]> {
+    input = { ...input, name: input.name.trim().toLowerCase() };
+    if (!VAULT_NAME.test(input.name)) throw RpcError.conflict("Names use letters, digits, - and _ (up to 64)");
+    const values: Values =
+      input.kind === "secret"
+        ? { kind: "secret", value: input.value }
+        : { kind: "login", username: input.username, password: input.password };
+    if (values.kind === "secret" ? !values.value : !values.password) throw RpcError.conflict("The value is empty");
+    await this.secrets.set(key(input.name), Buffer.from(JSON.stringify(values)).toString("base64"));
+    const now = this.now();
+    this.db
+      .query(
+        `INSERT INTO vault_entries (name, kind, site, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET kind = excluded.kind, site = excluded.site, hosts = NULL, updated_at = excluded.updated_at`,
+      )
+      .run(input.name, input.kind, input.site?.trim() || null, now, now);
+    this.events.publish({ type: "vault.changed" });
+    return this.list();
+  }
+
+  async remove(name: string): Promise<VaultEntry[]> {
+    name = name.toLowerCase();
+    if (!this.get(name)) throw RpcError.notFound("Vault entry");
+    await this.secrets.delete(key(name));
+    this.db.query("DELETE FROM vault_entries WHERE name = ?").run(name);
+    this.events.publish({ type: "vault.changed" });
+    return this.list();
+  }
+
+  get(name: string): VaultEntry | undefined {
+    const row = this.db.query("SELECT * FROM vault_entries WHERE name = ?").get(name.toLowerCase()) as Row | null;
+    return row ? toEntry(row) : undefined;
+  }
+
+  /** A login's values, for the server to fill into a web page (never for the agent). */
+  async login(name: string): Promise<{ username: string; password: string }> {
+    const entry = this.get(name);
+    if (!entry || entry.kind !== "login") throw RpcError.notFound("Saved login");
+    const v = await this.values(entry.name);
+    if (v.kind !== "login") throw RpcError.notFound("Saved login");
+    this.db.query("UPDATE vault_entries SET last_used_at = ? WHERE name = ?").run(this.now(), entry.name);
+    return { username: v.username, password: v.password };
+  }
+
+  /**
+   * A secret's value, to type into a page on `host` (the browser-harness gate): `fits` when the secret's site is
+   * that host, or the user let it go there before; otherwise the caller asks (vault-other-host).
+   */
+  async secretFor(name: string, host: string): Promise<{ value: string; fits: boolean }> {
+    const row = this.row(name.toLowerCase());
+    if (!row) throw new Error(`There's no vault entry called “${name}”. Ask the user to add it (vault_request).`);
+    const v = await this.values(row.name);
+    if (v.kind !== "secret") throw new Error(`“${row.name}” is a login: use browser_login for logins, never type them.`);
+    return { value: v.value, fits: row.site ? sameSite(host, siteHost(row.site)) : hostsOf(row).includes(host) };
+  }
+
+  /** Every value in the vault, only to mask it out of what a page returns to the agent (the browser-harness gate). */
+  async allValues(): Promise<string[]> {
+    const out: string[] = [];
+    for (const e of this.list()) {
+      const v = await this.values(e.name).catch(() => undefined);
+      if (v) out.push(...(v.kind === "secret" ? [v.value] : [v.password, v.username]).filter((x) => x.length >= 4));
+    }
+    return out;
+  }
+
+  /**
+   * Whether a command's secrets may go where it sends them without asking (decisions of 2026-11-15): a secret
+   * with a site goes freely to that site (and its subdomains); one with no site, to the hosts the user already
+   * let it go to. Anything else, or a command whose hosts can't be told (no URL, a proxy or --connect-to),
+   * asks; `question` is the card's line.
+   */
+  sendsTo(command: string): { ok: true } | { ok: false; question: string } {
+    // Only a plain curl can be told where it sends (security review 2026-11-25): anything else asks.
+    const hosts = sendHosts(command);
+    const named = hosts ?? commandHosts(command);
+    const outside: string[] = [];
+    for (const name of new Set([...command.matchAll(PLACEHOLDER)].map((m) => m[1]!.toLowerCase()))) {
+      const row = this.row(name);
+      if (!row) continue; // rewrite says it's missing
+      if (!hosts || !hosts.every((h) => this.fits(row.name, h))) outside.push(row.name);
+    }
+    if (!outside.length) return { ok: true };
+    const secrets = outside.map((n) => `“${n}”`).join(", ");
+    const s = outside.length > 1 ? "s" : "";
+    // Its own site, in a command KrewBot can't check (a pipe, a script): said so, not "another site".
+    const own = !hosts && named?.every((h) => outside.every((n) => this.fits(n, h)));
+    if (own) return { ok: false, question: `Use the vault secret${s} ${secrets} with ${named!.join(", ")} in this command` };
+    const where = named ? named.join(", ") : "a host the command doesn't name";
+    return { ok: false, question: `Send the vault secret${s} ${secrets} to ${where}` };
+  }
+
+  /** Whether a secret may go to a host: its site (and subdomains), or a host the user let it go to. */
+  private fits(name: string, host: string): boolean {
+    const row = this.row(name);
+    return !!row && (row.site ? sameSite(host, siteHost(row.site)) : hostsOf(row).includes(host));
+  }
+
+  /** After the user approved a command: its hosts are remembered for the secrets in it that have no site. */
+  remember(command: string): void {
+    const hosts = sendHosts(command) ?? commandHosts(command);
+    if (!hosts) return;
+    for (const name of new Set([...command.matchAll(PLACEHOLDER)].map((m) => m[1]!.toLowerCase()))) {
+      const row = this.row(name);
+      if (!row || row.site) continue;
+      const next = [...new Set([...hostsOf(row), ...hosts])];
+      this.db.query("UPDATE vault_entries SET hosts = ? WHERE name = ?").run(JSON.stringify(next), row.name);
+    }
+  }
+
+  private row(name: string): Row | undefined {
+    return (this.db.query("SELECT * FROM vault_entries WHERE name = ?").get(name.toLowerCase()) as Row | null) ?? undefined;
+  }
+
+  /** Whether a command uses the vault. */
+  static uses(command: string): boolean {
+    return new RegExp(PLACEHOLDER.source, "i").test(command);
+  }
+
+  /**
+   * Fills a command's placeholders. Throws (with a message for the agent) when an entry is missing or a
+   * placeholder doesn't fit its kind. Values go in single-quoted for the shell.
+   */
+  /**
+   * Why the command's placeholders can't be filled (an entry that isn't there, the wrong form for its kind),
+   * without reading any value; undefined when they can. Checked before any card: a command that can't run
+   * isn't asked about.
+   */
+  problem(command: string): string | undefined {
+    for (const [, name, field] of command.matchAll(PLACEHOLDER)) {
+      const entry = this.get(name!);
+      if (!entry) return `There's no vault entry called “${name}”. Ask the user to add it (vault_request).`;
+      if (entry.kind === "secret" && field) return `“${entry.name}” is a secret: use {{vault:${entry.name}}}.`;
+      if (entry.kind !== "secret" && !field)
+        return `“${entry.name}” is a login: use {{vault:${entry.name}.username}} or {{vault:${entry.name}.password}}.`;
+    }
+    return undefined;
+  }
+
+  async rewrite(command: string): Promise<VaultRewrite> {
+    const found = [...command.matchAll(PLACEHOLDER)];
+    const cache = new Map<string, Values>();
+    for (const [, name] of found) {
+      const entry = this.get(name!);
+      if (!entry) throw new Error(`There's no vault entry called “${name}”. Ask the user to add it (vault_request).`);
+      if (!cache.has(entry.name)) cache.set(entry.name, await this.values(entry.name));
+    }
+    const mask = new Set<string>();
+    const env: Record<string, string> = {};
+    const vars = new Map<string, string>();
+    const value = (rawName: string, field?: string): string => {
+      const entry = this.get(rawName)!;
+      const v = cache.get(entry.name)!;
+      let out: string;
+      if (v.kind === "secret") {
+        if (field) throw new Error(`“${entry.name}” is a secret: use {{vault:${entry.name}}}.`);
+        out = v.value;
+      } else {
+        if (!field)
+          throw new Error(`“${entry.name}” is a login: use {{vault:${entry.name}.username}} or {{vault:${entry.name}.password}}.`);
+        out = field.toLowerCase() === "username" ? v.username : v.password;
+      }
+      // Also as curl writes it in a URL (-w %{url_effective}, an error): percent-encoded, in either case.
+      if (out.length >= 4) for (const form of encodings(out)) mask.add(form);
+      return out;
+    };
+    const inline = (rawName: string, field?: string) => shellQuote(value(rawName, field));
+    const variable = (rawName: string, field?: string) => {
+      const v = value(rawName, field);
+      let name = vars.get(v);
+      if (!name) {
+        name = `LM_VAULT_${vars.size + 1}`;
+        vars.set(v, name);
+        env[name] = v;
+      }
+      return '"$' + name + '"';
+    };
+    // A plain send runs as it was checked: rebuilt from its words, with the system's program (plain-send.ts).
+    const send = readPlainSend(command);
+    // -v shows -u's value as Basic base64: masked too (any word with a secret in it, as curl encodes it).
+    for (const w of send?.args ?? [])
+      if (new RegExp(PLACEHOLDER.source, "i").test(w))
+        mask.add(Buffer.from(w.replace(PLACEHOLDER, (_m, n: string, f?: string) => value(n, f))).toString("base64"));
+    const out = send ? plainCommand(send, inline) : command.replace(PLACEHOLDER, (_m, n: string, f?: string) => inline(n, f));
+    const envCommand = send ? plainCommand(send, variable) : command.replace(PLACEHOLDER, (_m, n: string, f?: string) => variable(n, f));
+    const now = this.now();
+    for (const name of cache.keys()) this.db.query("UPDATE vault_entries SET last_used_at = ? WHERE name = ?").run(now, name);
+    return { command: out, envCommand, env, mask: [...mask] };
+  }
+
+  private async values(name: string): Promise<Values> {
+    const raw = await this.secrets.get(key(name));
+    if (!raw) throw new Error(`The value for “${name}” is missing; ask the user to save it again in Settings → Vault.`);
+    return JSON.parse(Buffer.from(raw, "base64").toString("utf8")) as Values;
+  }
+}
+
+/**
+ * The hosts a command sends to: the host of every URL in it (scheme://host). Undefined when that can't be
+ * told: no URL, or a flag or variable that sends the request somewhere else (a proxy, curl's --connect-to or
+ * --resolve). Tested with curl 8.7 (sandbox-design tests/vault-hosts.ts): with -L it follows the site's own
+ * redirects, keeping custom headers and the query, but drops Authorization on a redirect to another host.
+ */
+/** curl and wget flags whose next word is a file, data or a header, not where the request goes. */
+const VALUE_FLAGS = new Set([
+  "-o",
+  "--output",
+  "-O",
+  "-d",
+  "--data",
+  "--data-binary",
+  "--data-raw",
+  "-F",
+  "--form",
+  "-T",
+  "--upload-file",
+  "-H",
+  "--header",
+  "-u",
+  "--user",
+  "-A",
+  "-e",
+  "-b",
+  "-c",
+  "--cookie",
+  "-K",
+  "--config",
+  "--output-document",
+]);
+
+export function commandHosts(command: string): string[] | undefined {
+  // curl's -x is a proxy (-X is the method, so the flags are case-sensitive); HTTPS_PROXY= in any case.
+  // curl's -x in a cluster or with its value attached (-sx, -xhost) counts only in a curl's own words, so
+  // `| bash -x` or `tar -xzf` keep their host.
+  const curlWords = command
+    .split(/[|;&\n]/)
+    .map((part) => part.trim().split(/\s+/))
+    .filter((w) => /(^|\/)curl$/.test(w[0] ?? ""))
+    .flat();
+  if (
+    curlWords.some((w) => /^-[a-zA-Z0-9]*x/.test(w)) ||
+    /(^|\s)(--proxy\S*|--preproxy\S*|--socks\S*|--connect-to|--resolve|--doh-url)(\s|=|$)/.test(command) ||
+    /_proxy=/i.test(command)
+  )
+    return undefined;
+  // curl sends to a bare host too (`curl … evil.com/x`): a word that looks like one, with no scheme, can't be
+  // told apart from a file name, so the command asks.
+  // A redirect's file (`> out.json`, `2>/dev/null`) isn't a host.
+  const all = command.split(/\s+/).filter((w, i, ws) => !/^\d*>>?/.test(w) && !/^\d*>>?$/.test(ws[i - 1] ?? ""));
+  const words = all.filter(
+    (w, i) => !w.startsWith("-") && !VALUE_FLAGS.has(all[i - 1] ?? "") && !w.includes("://") && !w.includes("{{") && !w.includes("="),
+  );
+  if (words.some((w) => /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?(\/|$)/i.test(w.replace(/^["']/, "")))) return undefined;
+  const hosts = [...command.matchAll(/\b[a-z][a-z0-9+.-]*:\/\/(?:[^\s/?#@\\'"]*@)?(\[[^\]\s]+\]|[^\s/:?#@\\'"]+)/gi)].map((m) =>
+    m[1]!.toLowerCase().replace(/\.$/, ""),
+  );
+  return hosts.length ? [...new Set(hosts)] : undefined;
+}
+
+/** Whether a command is a plain curl (plain-send.ts): the only kind a secret goes out in without a card. */
+export function plainSend(command: string): boolean {
+  return readPlainSend(command) !== undefined;
+}
+
+/** Where a plain send goes; undefined for any other command, or when it can't be told. */
+export function sendHosts(command: string): string[] | undefined {
+  const send = readPlainSend(command);
+  return send && plainSendHosts(send);
+}
+
+/** A saved site's host: "github.com/login" and "https://www.github.com" are both github.com. */
+export function siteHost(site: string): string {
+  try {
+    return new URL(site.includes("://") ? site : `https://${site}`).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return site.trim().toLowerCase();
+  }
+}
+
+function sameSite(host: string, site: string): boolean {
+  return host === site || host.endsWith(`.${site}`);
+}
+
+function hostsOf(row: Row): string[] {
+  try {
+    const v = JSON.parse(row.hosts ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((h): h is string => typeof h === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Replaces every copy of the values (longest first) in a tool's output. */
+export function maskText(text: string, mask: string[]): string {
+  let out = text;
+  for (const v of [...mask].sort((a, b) => b.length - a.length)) out = out.split(v).join(MASK);
+  return out;
+}
+
+/** The same, through any JSON-like output (an engine's structured tool result). */
+export function maskDeep<T>(value: T, mask: string[]): T {
+  if (typeof value === "string") return maskText(value, mask) as T;
+  if (Array.isArray(value)) return value.map((v) => maskDeep(v, mask)) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskDeep(v, mask)])) as T;
+  }
+  return value;
+}
+
+/** A value as itself and percent-encoded (upper and lower case hex, a space as %20 or +). */
+export function encodings(v: string): string[] {
+  const enc = encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const lower = enc.replace(/%[0-9A-F]{2}/g, (h) => h.toLowerCase());
+  return [...new Set([v, enc, lower, enc.replace(/%20/g, "+"), lower.replace(/%20/g, "+")])];
+}
+
+function shellQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+function key(name: string): string {
+  return `vault.${name.toLowerCase()}`;
+}
+
+function toEntry(r: Row): VaultEntry {
+  return {
+    name: r.name,
+    kind: r.kind,
+    ...(r.site ? { site: r.site } : {}),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    ...(r.last_used_at ? { lastUsedAt: r.last_used_at } : {}),
+  };
+}

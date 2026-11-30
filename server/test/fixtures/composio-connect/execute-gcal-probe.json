@@ -1,0 +1,35 @@
+{
+  "successful": true,
+  "data": {
+    "results": [
+      {
+        "response": {
+          "successful": true,
+          "data": {
+            "accessRole": "x",
+            "defaultReminders": [],
+            "description": "x",
+            "etag": "x",
+            "items": [],
+            "kind": "x",
+            "nextSyncToken": "x",
+            "summary": "x",
+            "timeZone": "x",
+            "updated": "x"
+          }
+        },
+        "tool_slug": "GOOGLECALENDAR_EVENTS_LIST",
+        "index": 0
+      }
+    ],
+    "total_count": 1,
+    "success_count": 1,
+    "error_count": 0,
+    "session": {
+      "id": "x",
+      "instructions": "x"
+    }
+  },
+  "error": null,
+  "log_id": "x"
+}

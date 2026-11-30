@@ -1,0 +1,60 @@
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+/**
+ * Where everything lives (design §17).
+ * - dataDir: private server state (database, attachments, certs, engine state). Mac: ~/Library/Application Support/KrewBot;
+ *   elsewhere: $XDG_DATA_HOME/krewbot (~/.local/share/krewbot)
+ * - userDir: the visible folder with the wiki, workspace, skills and spaces: ~/KrewBot
+ * In the container both are under /data.
+ */
+export interface Paths {
+  dataDir: string;
+  userDir: string;
+  db: string;
+  attachments: string;
+  certs: string;
+  engineState: string;
+  run: string;
+  memory: string;
+  workspace: string;
+  skills: string;
+  /** Spaces (design §16): one folder per page. */
+  spaces: string;
+}
+
+export function defaultDirs(): { dataDir: string; userDir: string } {
+  if (process.env.KREWBOT_DATA_DIR) {
+    return {
+      dataDir: process.env.KREWBOT_DATA_DIR,
+      userDir: process.env.KREWBOT_USER_DIR ?? join(process.env.KREWBOT_DATA_DIR, "files"),
+    };
+  }
+  const home = homedir();
+  const dataDir =
+    process.platform === "darwin"
+      ? join(home, "Library/Application Support/KrewBot")
+      : join(process.env.XDG_DATA_HOME || join(home, ".local/share"), "krewbot");
+  return { dataDir, userDir: join(home, "KrewBot") };
+}
+
+export function resolvePaths(dataDir: string, userDir: string): Paths {
+  const p: Paths = {
+    dataDir,
+    userDir,
+    db: join(dataDir, "krewbot.sqlite"),
+    attachments: join(dataDir, "attachments"),
+    certs: join(dataDir, "certs"),
+    engineState: join(dataDir, "engines"),
+    run: join(dataDir, "run"),
+    memory: join(userDir, "memory"),
+    workspace: join(userDir, "workspace"),
+    skills: join(userDir, "skills"),
+    spaces: join(userDir, "spaces"),
+  };
+  for (const dir of [p.dataDir, p.attachments, p.certs, p.engineState, p.run, p.memory, p.workspace, p.skills, p.spaces]) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  return p;
+}

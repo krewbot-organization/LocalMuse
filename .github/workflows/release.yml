@@ -1,0 +1,114 @@
+# A release, made by pushing a version tag (docs/releasing.md). The only thing that builds the apps and the
+# container image (decided 2026-11-19). Three kinds:
+#
+#   stable: git tag -a v0.2.0 -m "KrewBot 0.2.0" origin/main && git push origin v0.2.0
+#   dev:    git tag -a v0.2.0-dev.1 -m "KrewBot 0.2.0 dev 1" origin/main && git push origin v0.2.0-dev.1
+#   beta:   git tag -a v0.2.0-beta -m "KrewBot 0.2.0 beta" origin/beta && git push origin v0.2.0-beta
+#           (the beta users' build, from the beta branch; v0.2.0-beta.2 for a second one of the same version)
+#
+# Builds the tagged commit with that version, signs it with the Developer ID, notarizes the DMG (mac-dmg.yml),
+# and creates a release in this repository with it attached as KrewBot.dmg. A stable one is a DRAFT: nobody
+# sees it until a person tries it and presses Publish; from then on .../releases/latest/download/KrewBot.dmg
+# serves it. A dev or beta one is published at once as a pre-release (never "latest"). image.yml builds the image.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      pre: ${{ steps.v.outputs.pre }}
+      full: ${{ steps.v.outputs.full }}
+    steps:
+      - id: v
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          [[ "$tag" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-(dev\.[0-9]+|beta(\.[0-9]+)?))?$ ]] || { echo "The tag must look like v1.2.3 (stable), v1.2.3-dev.1 (dev) or v1.2.3-beta / v1.2.3-beta.2 (beta), not $GITHUB_REF_NAME." >&2; exit 1; }
+          # The numbers (titles); the app itself carries the whole tag (full).
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          # The app shows the whole tag (0.1.0-dev.10), so a dev build isn't just "0.1.0".
+          echo "full=$tag" >> "$GITHUB_OUTPUT"
+          # dev or beta: a pre-release, published at once; empty: stable.
+          echo "pre=$(sed -E 's/\..*//' <<<"${BASH_REMATCH[3]}")" >> "$GITHUB_OUTPUT"
+      - name: Not released already (a draft counts)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$GITHUB_REPOSITORY already has a release $GITHUB_REF_NAME." >&2
+            exit 1
+          fi
+
+  dmg:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/mac-dmg.yml
+    with:
+      version: ${{ needs.version.outputs.full }}
+      artifact: KrewBot-release
+      require-signing: true
+      updates: true
+    secrets: inherit
+
+  draft:
+    needs: [version, dmg]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: KrewBot-release
+      # What changed: the pull requests merged since the last release, as a starting point to edit on the draft.
+      - name: Notes
+        run: |
+          prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$GITHUB_SHA^" 2>/dev/null || true)"
+          {
+            echo "## What's new"
+            echo
+            if [ -z "$prev" ]; then
+              echo "The first release."
+            else
+              # Each merged pull request: the first line of its merge message's body is the PR's title.
+              for c in $(git rev-list --first-parent --merges "$prev..$GITHUB_SHA"); do
+                pr="$(git log -1 --format=%s "$c" | grep -o '#[0-9]*' | head -1 || true)"
+                title="$(git log -1 --format=%b "$c" | sed '/^[[:space:]]*$/d' | head -1)"
+                if [ -n "$pr" ] && [ -n "$title" ]; then echo "- $title ($pr)"; fi
+              done
+            fi
+            echo
+            echo "---"
+            echo "Download **KrewBot.dmg** below, open it and drag KrewBot to Applications. Needs macOS 14 (Sonoma) or later, on Apple silicon or Intel."
+            echo
+            echo "<sub>Built from ${GITHUB_SHA::7}${prev:+ (changes since $prev)}. SHA-256 of KrewBot.dmg: $(sha256sum KrewBot.dmg | cut -d' ' -f1)</sub>"
+          } > notes.md
+          cat notes.md
+      - name: Release (stable a draft, dev or beta a pre-release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRE: ${{ needs.version.outputs.pre }}
+        run: |
+          if [ -n "$PRE" ]; then
+            gh release create "$GITHUB_REF_NAME" KrewBot.dmg --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+              --title "KrewBot $VERSION $PRE (${GITHUB_REF_NAME#v})" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" KrewBot.dmg --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "KrewBot $VERSION" --notes-file notes.md
+          fi

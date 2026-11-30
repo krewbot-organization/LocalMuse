@@ -1,0 +1,108 @@
+import { expect, test } from "bun:test";
+import { actionKind, clickNeedsApproval, keyNeedsApproval, type ElementInfo } from "../../src/browser/actions.ts";
+import type { Tab } from "../../src/browser/tab.ts";
+
+// D149 (2026-11-23; owner: "too many approvals, most of these actions are safe, reversible, of no consequence"):
+// a click asks only when it commits to something hard to undo. A Whole Foods order on amazon.com asked for
+// "Start a delivery order" and "Reserve a time" as purchases (Ask-only), because "order" and "reserve" anywhere
+// in a label counted.
+
+const page = { url: () => "https://www.amazon.com/alm/storefront" } as unknown as Tab;
+const button = (name: string, extra: Partial<ElementInfo> = {}) =>
+  ({ name, tag: "button", button: true, submits: false, editable: false, checkout: false, fields: [], ...extra }) as ElementInfo;
+
+/** The rule before D149 (permissions D11, D21): any of these words in the label asked; the money ones Ask-only. */
+const OLD_ASKS =
+  /\b(buy|purchase|pay|payment|order|checkout|check out|post|publish|send|message|comment|submit|confirm|delete|remove|subscribe|unsubscribe|book|reserve|donate|transfer|tweet|reply|share|sign up|register|money|tip|withdraw|deposit|wire|bid|cancel (?:my |your )?(?:order|subscription|account|booking|plan))\b|[$€£¥]\s?\d/i;
+
+type Row = [label: string, extra: Partial<ElementInfo>, asks: false | "purchase" | "browser-message" | "browser-act"];
+const rows: Row[] = [
+  // Navigation and steps the user can take back: no card.
+  ["Start a delivery order", {}, false],
+  ["Reserve a time", {}, false],
+  ["Add to cart", {}, false],
+  ["Remove", { context: "Shopping Cart King Arthur Flour 32 oz $5.29 Qty: 1" }, false],
+  ["Continue", { context: "Choose a delivery time Tomorrow 6 PM - 8 PM" }, false],
+  ["Select 6 PM - 8 PM", { checkout: true }, false],
+  ["Proceed to checkout", {}, false],
+  ["Sign in", {}, false],
+  ["Subscribe", { context: "Mark Rober 25M subscribers" }, false],
+  ["Share", {}, false],
+  ["Message", {}, false],
+  // Paying: Ask-only, never Always.
+  ["Place your order", {}, "purchase"],
+  ["Pay $12.34", {}, "purchase"],
+  ["Pay", {}, "purchase"],
+  ["Buy now", {}, "purchase"],
+  ["Book now", {}, "purchase"],
+  ["Confirm reservation", {}, "purchase"],
+  ["Complete purchase", {}, "purchase"],
+  ["Confirm and pay", {}, "purchase"],
+  ["Subscribe", { context: "Premium $13.99 per month, cancel anytime" }, "purchase"],
+  ["Continue", { checkout: true }, "purchase"],
+  // Speaking for the user.
+  ["Send", {}, "browser-message"],
+  ["Post", {}, "browser-message"],
+  ["Reply", {}, "browser-message"],
+  ["Comment", {}, "browser-message"],
+  // Destroying.
+  ["Delete account", {}, "browser-act"],
+  ["Cancel order", {}, "browser-act"],
+  ["Unsubscribe", {}, "browser-act"],
+];
+
+test.each(rows)("%p %o: %p", (label, extra, asks) => {
+  const info = button(label, extra);
+  if (asks === false) expect(clickNeedsApproval(info)).toBeUndefined();
+  else {
+    expect(clickNeedsApproval(info)).toBeDefined();
+    expect(actionKind(page, info).kind).toBe(asks);
+  }
+});
+
+test("the old rule fails these expectations: it asked for most of the reversible steps above by their label", () => {
+  const reversible = rows.filter(([, extra, asks]) => asks === false && !extra.checkout).map(([label]) => label);
+  expect(reversible.filter((l) => OLD_ASKS.test(l))).toEqual([
+    "Start a delivery order",
+    "Reserve a time",
+    "Remove",
+    "Proceed to checkout",
+    "Subscribe",
+    "Share",
+    "Message",
+  ]);
+});
+
+// A form's submit asks unless its button is a step the user can take back (D149, owner: "reversible steps don't
+// ask"). Amazon's Add to cart and Proceed to checkout are form buttons: they asked as "submits a form".
+const form = (name: string, extra: Partial<ElementInfo> = {}) => button(name, { submits: true, ...extra });
+const submits: Array<[label: string, extra: Partial<ElementInfo>, asks: boolean]> = [
+  ["Add to cart", {}, false],
+  ["Add to Basket", {}, false],
+  ["Add to list", {}, false],
+  ["Update cart", {}, false],
+  ["Proceed to checkout", {}, false],
+  ["Continue", { context: "Choose a delivery time Tomorrow 6 PM - 8 PM" }, false],
+  ["Next", {}, false],
+  ["Apply filters", {}, false],
+  ["Sort by", {}, false],
+  ["Continue", { context: "Order total: $20.29 Payment method: Visa ending in 1234" }, true],
+  ["Continue", { checkout: true }, true],
+  ["Submit", { context: "Contact us Name Email Message" }, true],
+  ["Send message", {}, true],
+  ["Save", {}, true],
+  ["Add to cart $5.29", {}, true],
+];
+
+test.each(submits)("a form submit %p %o asks: %p", (label, extra, asks) => {
+  const reason = clickNeedsApproval(form(label, extra));
+  if (asks) expect(reason).toBeDefined();
+  else expect(reason).toBeUndefined();
+});
+
+test("a search form still doesn't ask; Enter in a quantity field that submits the cart doesn't either", () => {
+  expect(clickNeedsApproval(form("Search", { search: true }))).toBeUndefined();
+  const qty = { name: "Quantity", tag: "input", button: false, submits: true, editable: true } as ElementInfo;
+  expect(keyNeedsApproval("Enter", qty)).toBeUndefined();
+  expect(keyNeedsApproval("Enter", { ...qty, name: "Message" })).toBeDefined();
+});

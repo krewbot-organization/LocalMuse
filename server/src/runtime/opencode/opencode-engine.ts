@@ -1,0 +1,1313 @@
+import { readdirSync, mkdirSync, writeFileSync } from "node:fs";
+import { epochMs, LIMIT_WAIT_MS, limitFromOpenCode, limitMessage, type OpenCodeError } from "../model-limit.ts";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { OpenCode, type OpenCodeClient, type OpenCodeEvent } from "@opencode/client";
+import { randomToken, sha256Hex } from "../../core/ids.ts";
+import { logger } from "../../core/log.ts";
+import type { NeutralCall } from "../../permissions/guard.ts";
+import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
+import { WORKER_ARG } from "../../mcp/worker-arg.ts";
+import { heldSink } from "../held-sink.ts";
+import type { GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
+import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
+import { correctionText, WORKER_NOTE } from "../claude/claude-engine.ts";
+
+const log = logger("opencode");
+
+/** KrewBot's subagent (workers D13): every background task runs as it. */
+const WORKER_AGENT = "worker";
+
+/** Where OpenCode puts the calling session in an MCP tool call's `_meta`. */
+const SESSION_META = "ai.opencode/sessionID";
+
+/**
+ * OpenCode's own tools the agent gets; every other one (subagents, `question`, which would wait on a terminal,
+ * image generation, OpenCode's session and worktree tools) is kept from the model. KrewBot's MCP tools come on top.
+ */
+export const BUILTIN_TOOLS = ["read", "write", "edit", "patch", "glob", "grep", "shell", "webfetch", "websearch", "skill", "todowrite"];
+
+/**
+ * OpenCode's own permission prompts are off: our guard plugin is the single gate (design §9). Code Mode's
+ * `execute` is denied: it runs JavaScript that calls tools and fetches URLs itself, out of the guard's sight.
+ * The last matching rule wins.
+ */
+const PERMISSIONS = [
+  { action: "*", resource: "*", effect: "allow" },
+  ...["execute", "subagent", "question", "browser", "experimental_image_generate"].map((action) => ({
+    action,
+    resource: "*",
+    effect: "deny",
+  })),
+  // Workers (D13): KrewBot's own `worker` agent, the only subagent; the tool is offered only where workers are on.
+  { action: "subagent", resource: WORKER_AGENT, effect: "allow" },
+];
+
+/**
+ * The tools a request gets (the plugin's /context): OpenCode's own (`builtin`) and KrewBot's that it mustn't see
+ * (`hidden`; OpenCode's catalog connection lists every chat's). A bare run (friends.md) gets none of OpenCode's
+ * own tools and, through hiddenTools, only its own KrewBot tools.
+ */
+export function contextTools(
+  req: Pick<TurnRequest, "bare" | "hiddenTools" | "live">,
+  worker = false,
+): { builtin: string[]; hidden: string[] } {
+  return {
+    builtin: req.bare ? [] : !worker && req.live?.workers ? [...BUILTIN_TOOLS, "subagent"] : BUILTIN_TOOLS,
+    hidden: (req.hiddenTools ?? []).map((t) => `krewbot_${t.replace(/[^a-zA-Z0-9_-]/g, "_")}`),
+  };
+}
+
+export interface OpenCodeEngineOptions {
+  /** The folder of the user's enabled skills (design §15; OpenCode's `skills`). */
+  skillsPath?: string;
+  /** OpenCode's own state (sessions, cache, config dirs) lives here, not in the user's ~/.config. */
+  stateDir: string;
+  /** Folder for generated sandbox profiles. */
+  runDir: string;
+  /** The opencode binary; found next to the npm package when omitted. */
+  executable?: string;
+  /** The provider in Settings → Model (an API-key provider). */
+  provider(): ProviderId | undefined;
+  /** Fast model for OpenCode's own small tasks (titles); falls back to the main model. */
+  fastModel(): string | undefined;
+  /** An MCP token that can list our tools (calls are re-sent with each turn's own token). */
+  mcpCatalogToken: string;
+  /** How long the guard plugin has to check in (tests); GUARD_READY_MS by default. */
+  guardReadyMs?: number;
+  extraEnv?: Record<string, string>;
+  /** A chat's environment for its shell commands (the browser-harness gate's address, D33), as the Claude engine's. */
+  turnEnv?: (chatId: string) => Record<string, string>;
+  /**
+   * A process of its own (apartFor): the owner's sign-in, handed over before each run (OpenCode keeps a ChatGPT
+   * plan's sign-in in its own data folder, which this process doesn't share).
+   */
+  signInFrom?: () => Promise<OwnerSignIn[]>;
+}
+
+type Credential = Awaited<ReturnType<OpenCodeClient["credential"]["list"]>>[number];
+/** A sign-in OpenCode keeps for an integration (the ChatGPT plan's), as the owner's process has it. */
+export type OwnerSignIn = Credential & { value: { type: "oauth" } };
+
+/**
+ * Gives a process the owner's sign-ins with their current access token and no refresh token: only the owner's
+ * process renews a sign-in (a renewal replaces the refresh token, which would sign the other one out). A token
+ * that expires during a run fails that run; the next one gets the renewed token. Never logged.
+ */
+export async function handOverSignIns(owner: OwnerSignIn[], to: OpenCodeClient): Promise<void> {
+  const have = await to.credential.list();
+  for (const c of owner) {
+    const had = have.find((h) => h.id === c.id);
+    if (had?.value.type === "oauth" && had.value.access === c.value.access && had.value.refresh === "") continue;
+    if (had) await to.credential.remove({ credentialID: c.id });
+    const { methodID, access, expires, metadata } = c.value;
+    await to.credential.create({
+      id: c.id,
+      integrationID: c.integrationID,
+      label: c.label,
+      value: { type: "oauth", methodID, access, expires, refresh: "", ...(metadata ? { metadata } : {}) },
+    });
+  }
+  // Signed out (or switched) on the owner's side: gone here too.
+  for (const h of have) if (!owner.some((c) => c.id === h.id)) await to.credential.remove({ credentialID: h.id });
+}
+
+/** One model call (an OpenCode step): what it said, for telemetry (design §21). */
+interface Step {
+  model: string;
+  provider: string;
+  startedAt: Date;
+  firstAt?: Date;
+  text: Map<number, string>;
+  reasoning: string[];
+  tools: Array<{ id: string; name: string }>;
+}
+
+type Ended = TurnOutcome;
+
+/** How long a stopped turn waits for OpenCode to say it stopped, as Claude's (claude-engine.ts STOP_GRACE_MS). */
+const STOP_GRACE_MS = 5_000;
+
+/**
+ * Ends the wait once a stopped turn's grace is over, said or not: a model call that never answers kept a free-model
+ * turn running 30 minutes, past Stop, with every later message queued behind it (QA 2026-11-28).
+ */
+function stopped(signal: AbortSignal): Promise<Ended> {
+  return new Promise((resolve) => {
+    const end = () => setTimeout(() => resolve({ ok: false, cancelled: true, error: "Cancelled" }), STOP_GRACE_MS).unref?.();
+    if (signal.aborted) end();
+    else signal.addEventListener("abort", end, { once: true });
+  });
+}
+
+interface ActiveTurn {
+  req: TurnRequest;
+  sink: TurnSink;
+  /** Its end was reported (ended()); later end events are OpenCode's own for a run we already ended. */
+  over?: boolean;
+  /** Text emitted so far per text block, so a block's full text only adds what's missing. */
+  emitted: Map<string, number>;
+  /** Tool names by call id (the call itself doesn't name its tool). */
+  toolNames: Map<string, string>;
+  tools: Map<string, "started" | "finished">;
+  steps: Map<string, Step>;
+  /** Settles when OpenCode says the turn's run is over: succeeded, failed or interrupted. */
+  ended: Promise<Ended>;
+  end(e: Ended): void;
+  /** A worker's session (D21): its calls act for the worker's chat (D23). */
+  worker?: StartedWorker;
+  /** Set once the worker's session has its shell environment; its commands wait for it. */
+  envReady?: Promise<unknown>;
+  /** A wake reply's calls until a runner turn takes it. */
+  held?: ReturnType<typeof heldSink>;
+}
+
+/**
+ * A chat in use (workers D33): one OpenCode serves every chat, so what stays open is the chat's main session, its
+ * KrewBot token and its workers, until it's idle for `live.idleMs`.
+ */
+interface OpenChat {
+  chatId: string;
+  sessionId: string;
+  /** The latest turn's: its guard, token and environment act for the chat's workers too. */
+  req: TurnRequest;
+  idle?: ReturnType<typeof setTimeout>;
+  /** A reply the main session started on its own (a worker's result) that no runner turn has taken yet. */
+  wake?: ActiveTurn;
+  /** Briefs of `subagent` calls the guard let through, until their child session shows up. */
+  briefs: Array<{ title: string; brief: string }>;
+}
+
+/** A worker: a child session the `subagent` tool started (T2; OpenCode 2's subagents always run in the background). */
+interface OpenWorker {
+  chat: OpenChat;
+  worker: StartedWorker;
+  stopping?: boolean;
+}
+
+interface Running {
+  key: string;
+  proc: ReturnType<typeof Bun.spawn>;
+  client: OpenCodeClient;
+  events: AbortController;
+  /** Settled when this process's guard plugin has loaded and checked in (design §9: no turn runs without it). */
+  guardReady: Promise<boolean>;
+  guardToken: string;
+}
+
+/** How long a started OpenCode has for its guard plugin to check in before KrewBot gives up on it. */
+export const GUARD_READY_MS = 20_000;
+export const GUARD_OFF_ERROR = "KrewBot couldn't turn on its safety checks, so it didn't run this. Try again in a moment.";
+
+/**
+ * OpenCode's `providers` setting. The engine only ever holds the dummy credential; our proxy swaps in the real
+ * key (design §6). A keyless provider (OpenCode's free models) is reached by OpenCode itself.
+ */
+export function opencodeProviderConfig(provider: ProviderSpec, endpoint: { baseUrl: string; token: string }): object {
+  if (provider.keyless) return {};
+  return { [provider.opencodeProvider!]: { settings: { baseURL: `${endpoint.baseUrl}${provider.basePath}`, apiKey: endpoint.token } } };
+}
+
+/**
+ * The OpenCode engine (design §6): one long-lived `opencode serve` (OpenCode 2) for all chats, driven through its
+ * client. Engine-specific glue lives in a small local bridge:
+ * - the guard plugin inside OpenCode asks the bridge before every tool call, and the bridge asks the turn's guard
+ *   (the same guard the Claude engine uses); it also asks for each model request's instructions and tools;
+ * - OpenCode's MCP connection goes through the bridge, which re-sends each tool call with the calling turn's MCP
+ *   token (OpenCode names the session in the call), so our tools know their chat.
+ * The process restarts (between turns) when its configuration or sandbox profile changes.
+ */
+export class OpenCodeEngine implements ModelRuntime {
+  readonly engine = "opencode" as const;
+  private readonly executable: string;
+  private readonly bridgeSecret = randomToken(24);
+  private bridge: ReturnType<typeof Bun.serve> | undefined;
+  private running: Running | undefined;
+  /** Each running process's models, as OpenCode lists them (after the guard plugin's cap), for compaction points. */
+  private models = new WeakMap<Running, Promise<Map<string, ModelLimit>>>();
+  private starting: Promise<Running> | undefined;
+  private turns = new Map<string, ActiveTurn>(); // by OpenCode session id
+  readonly live = true;
+  private chats = new Map<string, OpenChat>(); // by main session id
+  private workers = new Map<string, OpenWorker>(); // by child session id
+  /** Turns waiting to restart the process with new settings once no other turn runs (decisions of 2026-11-15, Q2). */
+  private idleWaiters: Array<() => void> = [];
+  /** Turns using the process, from the moment they have it (before their session is set up) to their end. */
+  private busy = 0;
+  private mcpUpstream = "";
+  /** Guard check-ins expected, by the token each OpenCode process was started with. */
+  private guardTokens = new Map<string, () => void>();
+  /**
+   * Runs with their own state folder (friend sessions, friends.md) use their own OpenCode process with its
+   * own XDG folders, so their sessions never sit with the owner's (and the owner's process isn't restarted).
+   */
+  private apart = new Map<string, OpenCodeEngine>();
+
+  constructor(private readonly opts: OpenCodeEngineOptions) {
+    mkdirSync(opts.stateDir, { recursive: true, mode: 0o700 });
+    if (opts.extraEnv?.TMPDIR) mkdirSync(opts.extraEnv.TMPDIR, { recursive: true, mode: 0o700 });
+    mkdirSync(opts.runDir, { recursive: true, mode: 0o700 });
+    this.executable = opts.executable ?? findOpenCodeBinary();
+    // Written up front, so a container's engine user can read it once the folders are shared.
+    mkdirSync(this.pluginDir(), { recursive: true });
+    writeFileSync(join(this.pluginDir(), "index.js"), GUARD_PLUGIN_SOURCE, { mode: 0o600 });
+  }
+
+  /**
+   * The engine for turns with their own state folder (a friend session's), made once. Its folders and guard
+   * plugin are made here: made before the server shares the engine folders, so a container's engine user can use them.
+   */
+  apartFor(stateDir: string): OpenCodeEngine {
+    let engine = this.apart.get(stateDir);
+    if (!engine) {
+      const dir = join(stateDir, "opencode");
+      engine = new OpenCodeEngine({
+        ...this.opts,
+        skillsPath: undefined,
+        signInFrom: () => this.signIns(),
+        stateDir: dir,
+        runDir: join(dir, "run"),
+        // Its temp files stay in its own folder (a friend session's sandbox opens no other temp folder).
+        extraEnv: { ...this.opts.extraEnv, TMPDIR: join(dir, "tmp") },
+      });
+      this.apart.set(stateDir, engine);
+    }
+    return engine;
+  }
+
+  async runTurn(req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
+    if (req.stateDir && resolve(req.stateDir) !== resolve(this.opts.stateDir))
+      return this.apartFor(req.stateDir).runTurn({ ...req, stateDir: undefined }, sink);
+    if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+    if (req.live?.wake) {
+      const chat = [...this.chats.values()].find((c) => c.chatId === req.chatId);
+      const w = chat?.wake;
+      if (!chat || !w) return { ok: true, empty: true };
+      chat.wake = undefined;
+      return this.follow(chat, w, req, sink);
+    }
+    let oc: Running;
+    try {
+      oc = await this.ensureRunning(req, sink);
+    } catch (err) {
+      if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+      return { ok: false, cancelled: false, error: `OpenCode didn't start: ${err instanceof Error ? err.message : String(err)}` };
+    }
+    if (this.opts.signInFrom) {
+      try {
+        await handOverSignIns(await this.opts.signInFrom(), oc.client);
+      } catch (err) {
+        // The run goes on: without the sign-in it fails, and says why.
+        log.warn("couldn't hand the owner's sign-in to a separate OpenCode", { error: describeError(err) });
+      }
+    }
+    // Counted from now, while its session is still being set up, so no other turn restarts the process under it.
+    this.busy++;
+    try {
+      return await this.turnOn(oc, req, sink);
+    } finally {
+      this.busy--;
+      if (this.busy === 0) for (const r of this.idleWaiters.splice(0)) r();
+    }
+  }
+
+  private async turnOn(first: Running, req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
+    let oc = first;
+    const provider = PROVIDERS[this.opts.provider()!];
+    const model = { providerID: provider.opencodeProvider!, id: req.model ?? provider.defaultModel! };
+
+    // A chat's session from before (OpenCode 2 copies OpenCode 1's sessions on its first start). One that isn't
+    // there starts afresh; the turn runner then seeds it with the chat's history.
+    let sessionId = req.sessionId;
+    if (sessionId && !(await oc.client.session.get({ sessionID: sessionId }).then(Boolean, () => false))) {
+      return { ok: false, cancelled: false, error: "Session not found" };
+    }
+    if (!sessionId) {
+      try {
+        sessionId = (await oc.client.session.create({ title: "KrewBot chat", location: { directory: req.cwd }, model })).id;
+      } catch (err) {
+        return { ok: false, cancelled: false, error: `Couldn't create an OpenCode session: ${describeError(err)}` };
+      }
+    }
+    // The guard plugin loads with OpenCode: nothing runs until it has checked in. If it hasn't, one fresh start
+    // (invisible); if that doesn't either, the turn fails rather than run unchecked.
+    if (!(await this.guardOn(oc))) {
+      if (this.busy > 1) return { ok: false, cancelled: false, error: GUARD_OFF_ERROR };
+      log.warn("OpenCode's guard plugin didn't check in; restarting OpenCode");
+      await this.stopProcess();
+      try {
+        oc = await this.ensureRunning(req);
+      } catch (err) {
+        return { ok: false, cancelled: false, error: `OpenCode didn't start: ${err instanceof Error ? err.message : String(err)}` };
+      }
+      if (!(await oc.client.session.get({ sessionID: sessionId }).then(Boolean, () => false))) {
+        return { ok: false, cancelled: false, error: GUARD_OFF_ERROR };
+      }
+      if (!(await this.guardOn(oc))) {
+        log.error("OpenCode's guard plugin didn't check in after a restart; not running the turn");
+        await this.stopProcess();
+        return { ok: false, cancelled: false, error: GUARD_OFF_ERROR };
+      }
+    }
+    sink.session(sessionId);
+    // One OpenCode process serves every chat: its tree is this turn's (and any other running now).
+    if (oc.proc.pid !== undefined) req.onProcess?.(oc.proc.pid, oc.proc.exited);
+
+    const chat = req.live ? this.openChat(sessionId, req) : undefined;
+    // A reply the main session started on its own goes first (D5: a message waits for the reply under way).
+    if (chat?.wake) {
+      const w = chat.wake;
+      chat.wake = undefined;
+      await this.follow(chat, w, req, sink);
+      if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+    }
+    const turn = newTurn(req, sink);
+    this.turns.set(sessionId, turn);
+    const id = sessionId;
+    const onAbort = () => void oc.client.session.interrupt({ sessionID: id }).catch(() => {});
+    req.signal.addEventListener("abort", onAbort);
+    try {
+      // The chat's model, and its shell environment: the chat's own (the browser gate's address), on a clean base
+      // (OpenCode's own environment, with the bridge's secret, never reaches a command).
+      await oc.client.session.switchModel({ sessionID: id, model });
+      await oc.client.session.environment({
+        sessionID: id,
+        variables: { ...pick("PATH", "HOME", "LANG", "TMPDIR", "USER", "SHELL"), ...this.opts.turnEnv?.(req.chatId) },
+      });
+      if (req.seed) {
+        // Context only: OpenCode stores it in the session without running the model (design §6).
+        await oc.client.session.synthetic({ sessionID: id, text: req.seed, resume: false });
+      }
+      await oc.client.session.prompt({
+        sessionID: id,
+        text: req.prompt,
+        ...(req.images.length ? { files: req.images.map((img) => ({ uri: `data:${img.mime};base64,${img.base64}` })) } : {}),
+      });
+      const result = await Promise.race([
+        turn.ended,
+        oc.proc.exited.then((): Ended => ({ ok: false, cancelled: false, error: "OpenCode stopped" })),
+        stopped(req.signal),
+      ]);
+      if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+      return result;
+    } catch (err) {
+      if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+      return { ok: false, cancelled: false, error: describeError(err) };
+    } finally {
+      req.signal.removeEventListener("abort", onAbort);
+      if (this.turns.get(id) === turn) this.turns.delete(id);
+      if (chat) this.maybeIdle(chat);
+    }
+  }
+
+  // ---- open chats and workers (D33, D21) ----
+
+  private openChat(sessionId: string, req: TurnRequest): OpenChat {
+    let chat = this.chats.get(sessionId);
+    if (!chat) this.chats.set(sessionId, (chat = { chatId: req.chatId, sessionId, req, briefs: [] }));
+    chat.req = req;
+    clearTimeout(chat.idle);
+    return chat;
+  }
+
+  /** With no reply running or waiting and no workers, the chat closes after `idleMs` (its token goes, D33). */
+  private maybeIdle(chat: OpenChat) {
+    if (this.turns.has(chat.sessionId) || chat.wake || [...this.workers.values()].some((w) => w.chat === chat)) return;
+    clearTimeout(chat.idle);
+    const close = () => {
+      if (this.chats.get(chat.sessionId) !== chat) return;
+      this.chats.delete(chat.sessionId);
+      chat.req.live?.closed();
+    };
+    const ms = chat.req.live?.idleMs ?? 0;
+    if (ms > 0) chat.idle = setTimeout(close, ms);
+    else close();
+  }
+
+  /** A runner turn takes a wake reply: what it said so far, then the rest until its run is over. */
+  private async follow(chat: OpenChat, w: ActiveTurn, req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
+    w.req = req;
+    w.sink = sink;
+    w.held?.attach(sink);
+    w.held = undefined;
+    const onAbort = () => void this.running?.client.session.interrupt({ sessionID: chat.sessionId }).catch(() => {});
+    req.signal.addEventListener("abort", onAbort);
+    try {
+      const result = await Promise.race([w.ended, stopped(req.signal)]);
+      if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+      return result;
+    } finally {
+      req.signal.removeEventListener("abort", onAbort);
+      if (this.turns.get(chat.sessionId) === w) this.turns.delete(chat.sessionId);
+      this.maybeIdle(chat);
+    }
+  }
+
+  /** The main session started a run on its own: a worker's result woke it (T2). The runner takes it with a wake turn. */
+  private woke(chat: OpenChat): ActiveTurn {
+    const held = heldSink();
+    const turn = newTurn(chat.req, held.sink);
+    turn.held = held;
+    this.turns.set(chat.sessionId, turn);
+    chat.wake = turn;
+    clearTimeout(chat.idle);
+    chat.req.live?.workers?.woke();
+    return turn;
+  }
+
+  /**
+   * A child session of an open chat's session: a worker, with its own chat. Seen first by its creation event or
+   * by its first model request, whichever comes first; its brief is the `subagent` call the guard let through.
+   */
+  private workerFor(sessionId: string, parentId: string | undefined, title: string | undefined): ActiveTurn | undefined {
+    const known = this.turns.get(sessionId);
+    if (known) return known;
+    const chat = parentId ? this.chats.get(parentId) : undefined;
+    const host = chat?.req.live?.workers;
+    if (!chat || !host || this.workers.has(sessionId)) return undefined;
+    const i = chat.briefs.findIndex((b) => b.title === title);
+    const { brief } = chat.briefs.splice(i >= 0 ? i : 0, 1)[0] ?? { brief: "" };
+    const worker = host.started({ taskId: sessionId, title: title || "Worker", brief });
+    this.workers.set(sessionId, { chat, worker });
+    const turn = newTurn(chat.req, worker.sink);
+    turn.worker = worker;
+    // Its commands get the worker chat's environment, never OpenCode's own (with the bridge's secret).
+    turn.envReady = this.running?.client.session
+      .environment({
+        sessionID: sessionId,
+        variables: { ...pick("PATH", "HOME", "LANG", "TMPDIR", "USER", "SHELL"), ...this.opts.turnEnv?.(worker.chatId) },
+      })
+      .catch((err) => log.warn("couldn't set a worker's environment", { error: String(err) }));
+    this.turns.set(sessionId, turn);
+    return turn;
+  }
+
+  /** Its run is over: the worker's end (stopped if asked, failed on an error). */
+  private workerEnded(sessionId: string, outcome: Ended) {
+    const w = this.workers.get(sessionId);
+    if (!w) return;
+    this.workers.delete(sessionId);
+    this.turns.delete(sessionId);
+    // model-limits D11: a worker refused for a limit says so in our words, as a chat's reply does.
+    const limit = !outcome.ok && outcome.code === "model_limit" ? outcome.limit : undefined;
+    const label = PROVIDERS[this.opts.provider()!]?.label ?? "model provider";
+    w.worker.end(
+      w.stopping || (!outcome.ok && outcome.cancelled) ? "stopped" : outcome.ok ? "completed" : "failed",
+      outcome.ok ? "" : limit ? limitMessage(label, limit) : outcome.error,
+    );
+    this.maybeIdle(w.chat);
+  }
+
+  async stopWorker(chatId: string, taskId: string): Promise<boolean> {
+    const w = this.workers.get(taskId);
+    if (!w || w.chat.chatId !== chatId || !this.running) return false;
+    w.stopping = true;
+    await this.running.client.session.interrupt({ sessionID: taskId }).catch(() => {});
+    return true;
+  }
+
+  /** D35: a message into the worker's own session; one sent while it runs joins its current run, at its next step. */
+  async correctWorker(chatId: string, taskId: string, note: string): Promise<boolean> {
+    const w = this.workers.get(taskId);
+    if (!w || w.chat.chatId !== chatId || !this.running) return false;
+    return this.running.client.session.prompt({ sessionID: taskId, text: correctionText(note) }).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  /** The chat was deleted (D12): its reply and its workers stop. */
+  closeChat(chatId: string): void {
+    for (const chat of this.chats.values()) {
+      if (chat.chatId !== chatId) continue;
+      for (const [id, w] of this.workers) {
+        if (w.chat !== chat) continue;
+        this.workers.delete(id);
+        this.turns.delete(id);
+        void this.running?.client.session.interrupt({ sessionID: id }).catch(() => {});
+      }
+      clearTimeout(chat.idle);
+      this.chats.delete(chat.sessionId);
+      chat.req.live?.closed();
+    }
+  }
+
+  private skillNames(): string {
+    try {
+      return this.opts.skillsPath ? readdirSync(this.opts.skillsPath).sort().join(",") : "";
+    } catch {
+      return "";
+    }
+  }
+
+  /** This process's guard plugin has checked in, waiting up to GUARD_READY_MS from now for it. */
+  private async guardOn(oc: Running): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), this.opts.guardReadyMs ?? GUARD_READY_MS)));
+    try {
+      return await Promise.race([oc.guardReady, late, oc.proc.exited.then(() => false)]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async stop(): Promise<void> {
+    await Promise.all([...this.apart.values()].map((e) => e.stop()));
+    this.apart.clear();
+    // A process still starting is stopped too, once it's up.
+    if (this.starting) await this.starting.catch(() => {});
+    await this.stopProcess();
+    this.bridge?.stop(true);
+    this.bridge = undefined;
+  }
+
+  // ---- process ----
+
+  private async ensureRunning(req: TurnRequest, sink?: TurnSink): Promise<Running> {
+    this.ensureBridge();
+    this.mcpUpstream = req.mcp.url;
+    const config = this.config(req);
+    // The provider too, and the enabled skills, which OpenCode reads once: a skill turned off must not stay
+    // loaded (decisions of 2026-11-15, Q2).
+    const key = await sha256Hex(JSON.stringify(config) + (req.sandboxProfile ?? "") + (this.opts.provider() ?? "") + this.skillNames());
+    for (;;) {
+      if (this.starting) await this.starting.catch(() => {});
+      // shortcut: with workers running it keeps its start-up state (a restart would cut them off), as the Claude
+      // engine's open process does; upgrade if a stale sandbox or skill set there ever matters.
+      if ((this.running?.key === key || this.workers.size > 0) && this.running?.proc.exitCode === null) return this.running;
+      if (!this.running || this.running.proc.exitCode !== null || this.busy === 0) break;
+      // Another chat is mid-turn on the old settings: wait for it, never start on a disabled skill or the old
+      // model (decisions of 2026-11-15, Q2).
+      sink?.waiting?.(true);
+      await new Promise<void>((r) => {
+        this.idleWaiters.push(r);
+        req.signal.addEventListener("abort", () => r(), { once: true });
+      });
+      sink?.waiting?.(false);
+      if (req.signal.aborted) throw new Error("Cancelled");
+    }
+    // Set before any await, so a turn woken at the same time waits for this start instead of making its own.
+    this.starting = this.stopProcess().then(() => this.start(key, config, req.cwd, req.sandboxProfile));
+    try {
+      this.running = await this.starting;
+      return this.running;
+    } finally {
+      this.starting = undefined;
+    }
+  }
+
+  private config(req: TurnRequest) {
+    const provider = PROVIDERS[this.opts.provider()!];
+    const id = provider.opencodeProvider!;
+    const model = req.model ?? provider.defaultModel!;
+    const fast = this.opts.fastModel() ?? provider.defaultFastModel ?? model;
+    return {
+      $schema: "https://opencode.ai/config.json",
+      autoupdate: false,
+      share: "disabled",
+      model: `${id}/${model}`,
+      small_model: `${id}/${fast}`,
+      enabled_providers: [id],
+      providers: opencodeProviderConfig(provider, req.modelEndpoint),
+      plugins: [this.pluginDir()],
+      ...(this.opts.skillsPath ? { skills: [this.opts.skillsPath] } : {}),
+      mcp: {
+        servers: {
+          krewbot: {
+            type: "remote",
+            url: `${this.bridgeUrl()}/mcp`,
+            headers: { Authorization: `Bearer ${this.opts.mcpCatalogToken}` },
+            oauth: false,
+            codemode: false,
+          },
+        },
+      },
+      permissions: PERMISSIONS,
+      // Workers (D3, D11, D13): the same model; their instructions come with each request, as a chat's do.
+      agents: {
+        [WORKER_AGENT]: {
+          mode: "subagent",
+          description:
+            "A background worker for a task likely to take more than a couple of minutes, or one part of a task that splits into independent parts. Give it a self-contained brief: the goal, the constraints, and what the user already said.",
+        },
+      },
+    };
+  }
+
+  /** OpenCode's environment: its state in KrewBot's folders, and nothing of the user's own OpenCode setup. */
+  private env(config: object, password: string): Record<string, string> {
+    const s = this.opts.stateDir;
+    return {
+      ...pick("PATH", "HOME", "LANG", "TMPDIR", "USER", "SHELL"),
+      XDG_CONFIG_HOME: join(s, "config"),
+      XDG_DATA_HOME: join(s, "data"),
+      XDG_CACHE_HOME: join(s, "cache"),
+      XDG_STATE_HOME: join(s, "state"),
+      OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+      OPENCODE_PASSWORD: password,
+      OPENCODE_DISABLE_MODELS_FETCH: "1",
+      OPENCODE_DISABLE_AUTOUPDATE: "1",
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_DISABLE_CLAUDE_CODE: "1",
+      ...this.opts.extraEnv,
+    };
+  }
+
+  /** Starts `opencode serve` and waits until it answers; its API needs the password it was started with. */
+  private async serve(cmd: string[], cwd: string, env: Record<string, string>, password: string, logs: boolean) {
+    const port = await freePort();
+    const proc = Bun.spawn([...cmd, "serve", `--port=${port}`, "--hostname=127.0.0.1"], {
+      cwd,
+      stdout: logs ? "pipe" : "ignore",
+      stderr: logs ? "pipe" : "ignore",
+      env,
+    });
+    if (logs) {
+      void drain(proc.stderr, (line) => log.debug("opencode stderr", { line: line.slice(0, 300) }));
+      void drain(proc.stdout, () => {});
+    }
+    const url = `http://127.0.0.1:${port}`;
+    const headers = { authorization: `Basic ${btoa(`opencode:${password}`)}` };
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      if (proc.exitCode !== null) throw new Error(`exited with code ${proc.exitCode}`);
+      const ok = await fetch(`${url}/api/info`, { headers, signal: AbortSignal.timeout(500) }).then(
+        (r) => r.ok,
+        () => false,
+      );
+      if (ok) break;
+      if (Date.now() > deadline) {
+        proc.kill();
+        throw new Error("timed out");
+      }
+      await Bun.sleep(100);
+    }
+    return { proc, port, client: OpenCode.make({ baseUrl: url, headers }) };
+  }
+
+  private async start(key: string, config: object, cwd: string, sandboxProfile: string | undefined): Promise<Running> {
+    const cmd = sandboxProfile
+      ? ["/usr/bin/sandbox-exec", "-f", await this.profileFile(sandboxProfile), this.executable]
+      : [this.executable];
+    // Registered before the process starts: its plugin may check in while it's still starting up.
+    const guardToken = randomToken(24);
+    let markGuardReady = () => {};
+    const guardReady = new Promise<boolean>((r) => (markGuardReady = () => r(true)));
+    this.guardTokens.set(guardToken, markGuardReady);
+    const password = randomToken(24);
+    const env = {
+      ...this.env(config, password),
+      KREWBOT_BRIDGE: this.bridgeUrl(),
+      KREWBOT_BRIDGE_SECRET: this.bridgeSecret,
+      KREWBOT_GUARD_TOKEN: guardToken,
+      KREWBOT_OPENCODE_PROVIDER: PROVIDERS[this.opts.provider()!]?.opencodeProvider ?? "",
+    };
+    const { proc, port, client } = await this.serve(cmd, cwd, env, password, true);
+    // On its first start, OpenCode 2 copies OpenCode 1's sessions in the background: wait for it, so a chat's
+    // session isn't taken for gone (it takes about a second for a handful).
+    for (const deadline = Date.now() + 120_000; Date.now() < deadline; await Bun.sleep(200)) {
+      const s = await client.experimental.migration.v1.status().catch(() => undefined);
+      if (s?.status !== "running") break;
+    }
+    // OpenCode loads a workspace's plugins when something first asks about it: ask now, so the guard checks in.
+    void client.plugin
+      .list({ location: { directory: cwd } })
+      .catch((err) => log.warn("couldn't load the workspace", { error: String(err) }));
+    // It ending on its own (a crash) cuts its workers off at once, not at the next turn (D9).
+    void proc.exited.then(() => {
+      if (this.running?.proc === proc) void this.stopProcess();
+    });
+    const events = new AbortController();
+    void this.listen(client, events.signal);
+    log.info("OpenCode started", { port });
+    return { key, proc, client, events, guardReady, guardToken };
+  }
+
+  // ---- sign-ins (ChatGPT plans) ----
+
+  /** A short-lived OpenCode with the engine's own state folders (so a sign-in it saves is the one the engine reads). */
+  private async helper<T>(use: (client: OpenCodeClient, stop: () => void) => Promise<T>): Promise<T> {
+    const password = randomToken(24);
+    const config = { $schema: "https://opencode.ai/config.json", autoupdate: false, share: "disabled" };
+    // OpenCode doesn't open a browser: the person's device does (the app opens the link we return).
+    const env = { ...this.env(config, password), BROWSER: "/usr/bin/true" };
+    const { proc, client } = await this.serve([this.executable], this.opts.runDir, env, password, false);
+    const stop = () => proc.kill();
+    try {
+      return await use(client, stop);
+    } catch (err) {
+      stop();
+      throw err;
+    }
+  }
+
+  /**
+   * OpenCode's own sign-in for one of its integrations (`openai`: ChatGPT Plus/Pro). Runs in a short-lived
+   * OpenCode with no workspace, MCP or guard (it runs no turn). `method` picks OpenCode's sign-in by its label
+   * (/browser/ or /headless/). `finished` settles when the person has signed in, with the models OpenCode then
+   * offers; `stop` gives up.
+   */
+  async startSignIn(
+    providerId: string,
+    method: RegExp,
+  ): Promise<{
+    url: string;
+    instructions: string;
+    finished: Promise<{ models: string[]; defaultModel?: string }>;
+    stop(): void;
+  }> {
+    return this.helper(async (client, stop) => {
+      // Integrations come with a workspace's plugins: load one (the run folder) first.
+      const location = { directory: this.opts.runDir };
+      await client.plugin.list({ location });
+      // Its sign-in methods register a moment after the workspace loads.
+      let chosen: Awaited<ReturnType<typeof client.integration.list>>["data"][number]["methods"][number] | undefined;
+      for (const deadline = Date.now() + 15_000; !chosen && Date.now() < deadline;) {
+        const integration = (await client.integration.list({ location })).data.find((i) => i.id === providerId);
+        chosen = integration?.methods.find((m) => m.type === "oauth" && method.test(m.label));
+        if (!chosen) await Bun.sleep(250);
+      }
+      if (!chosen || chosen.type !== "oauth") throw new Error(`this OpenCode has no ${method} sign-in for ${providerId}`);
+      const attempt = (await client.integration.oauth.connect({ integrationID: providerId, methodID: chosen.id, location })).data;
+      const finished = (async () => {
+        // OpenCode finishes the sign-in itself (its callback, or polling with the device code); we watch for it.
+        for (;;) {
+          const s = (await client.integration.oauth.status({ integrationID: providerId, attemptID: attempt.attemptID, location })).data;
+          if (s.status === "complete") break;
+          if (s.status === "failed") throw new Error(`the sign-in didn't finish: ${s.message}`);
+          if (s.status === "expired") throw new Error("the sign-in expired");
+          await Bun.sleep(1000);
+        }
+        const models = (await client.model.list({ location })).data
+          .filter((m) => m.providerID === providerId && m.enabled)
+          .map((m) => m.modelID);
+        return { models };
+      })().finally(stop);
+      return { url: attempt.url, instructions: attempt.instructions, finished, stop };
+    });
+  }
+
+  /**
+   * The sign-ins OpenCode keeps for the provider in Settings → Model (a ChatGPT plan's; API keys go through our
+   * proxy and the free models need none): from the running process, else a short-lived one.
+   */
+  async signIns(): Promise<OwnerSignIn[]> {
+    const id = this.opts.provider();
+    const provider = id ? PROVIDERS[id] : undefined;
+    if (!provider?.signIn || provider.engine !== "opencode") return [];
+    const read = async (client: OpenCodeClient) =>
+      (await client.credential.list()).filter(
+        (c): c is OwnerSignIn => c.integrationID === provider.opencodeProvider && c.active && c.value.type === "oauth",
+      );
+    const oc = this.running;
+    if (oc && oc.proc.exitCode === null) return read(oc.client);
+    return this.helper(async (client, stop) => {
+      try {
+        return await read(client);
+      } finally {
+        stop();
+      }
+    });
+  }
+
+  /** Forgets OpenCode's saved sign-in for a provider (switching from a ChatGPT plan to an OpenAI API key). */
+  async forgetSignIn(providerId: string): Promise<void> {
+    try {
+      await this.helper(async (client, stop) => {
+        try {
+          for (const c of await client.credential.list()) {
+            if (c.integrationID === providerId) await client.credential.remove({ credentialID: c.id });
+          }
+        } finally {
+          stop();
+        }
+      });
+    } catch (err) {
+      log.warn("couldn't forget OpenCode's sign-in", { provider: providerId, error: String(err) });
+    }
+  }
+
+  /** Restarts OpenCode before its next turn, so it reads a new sign-in (not while a turn runs). */
+  async reloadWhenIdle() {
+    if (this.turns.size === 0) await this.stopProcess();
+  }
+
+  private async stopProcess() {
+    const r = this.running;
+    this.running = undefined;
+    if (!r) return;
+    // Its workers end with it, never told: cut off, rerun from their briefs (D9).
+    for (const [id, w] of this.workers) {
+      this.turns.delete(id);
+      w.worker.cutOff();
+    }
+    this.workers.clear();
+    for (const chat of this.chats.values()) {
+      chat.wake?.end({ ok: false, cancelled: false, error: "OpenCode stopped" });
+      chat.wake = undefined;
+    }
+    this.guardTokens.delete(r.guardToken);
+    r.events.abort();
+    r.proc.kill();
+    await Promise.race([r.proc.exited, Bun.sleep(2000)]);
+    if (r.proc.exitCode === null) r.proc.kill(9);
+  }
+
+  private async profileFile(profile: string): Promise<string> {
+    const path = join(this.opts.runDir, `opencode-${(await sha256Hex(profile)).slice(0, 16)}.sb`);
+    writeFileSync(path, profile, { mode: 0o600 });
+    return path;
+  }
+
+  // ---- events ----
+
+  private async listen(client: OpenCodeClient, signal: AbortSignal) {
+    while (!signal.aborted) {
+      try {
+        for await (const e of client.event.subscribe({ signal })) this.onEvent(e);
+      } catch (err) {
+        if (signal.aborted) return;
+        log.warn("event stream dropped; reconnecting", { error: String(err) });
+      }
+      if (!signal.aborted) await Bun.sleep(250);
+    }
+  }
+
+  private onEvent(e: OpenCodeEvent) {
+    const d = (e as { data?: { sessionID?: string } }).data;
+    const sessionId = d?.sessionID;
+    if (!sessionId) return;
+    if (e.type === "session.created") {
+      if (e.data.parentID) this.workerFor(sessionId, e.data.parentID, e.data.title);
+      return;
+    }
+    let turn = this.turns.get(sessionId);
+    // The main session starting a run with no turn of ours: a worker's result woke it.
+    const chat = turn ? undefined : this.chats.get(sessionId);
+    if (chat && e.type === "session.execution.started") turn = this.woke(chat);
+    if (!turn) return;
+    // Every event for the turn (text, a tool's progress) is a sign of life.
+    turn.sink.activity?.();
+    switch (e.type) {
+      case "session.step.started":
+        turn.steps.set(e.data.assistantMessageID, {
+          model: e.data.model.id,
+          provider: e.data.model.providerID,
+          startedAt: new Date(e.data.started),
+          text: new Map(),
+          reasoning: [],
+          tools: [],
+        });
+        break;
+      case "session.step.first-token": {
+        const step = turn.steps.get(e.data.assistantMessageID);
+        if (step) step.firstAt = new Date(e.created);
+        break;
+      }
+      case "session.text.delta": {
+        const key = `${e.data.assistantMessageID}:${e.data.ordinal}`;
+        turn.emitted.set(key, (turn.emitted.get(key) ?? 0) + e.data.delta.length);
+        turn.sink.textDelta(key, e.data.delta);
+        break;
+      }
+      case "session.text.ended":
+        // The block's full text: catches up anything the deltas missed.
+        this.emitText(turn, `${e.data.assistantMessageID}:${e.data.ordinal}`, e.data.text);
+        turn.steps.get(e.data.assistantMessageID)?.text.set(e.data.ordinal, e.data.text);
+        break;
+      case "session.reasoning.delta":
+        turn.steps.get(e.data.assistantMessageID)?.reasoning.push(e.data.delta);
+        break;
+      case "session.tool.input.started":
+        turn.toolNames.set(e.data.id, e.data.name);
+        turn.steps.get(e.data.assistantMessageID)?.tools.push({ id: e.data.id, name: e.data.name });
+        break;
+      case "session.tool.called":
+        if (!turn.tools.has(e.data.id)) {
+          turn.tools.set(e.data.id, "started");
+          turn.sink.toolStarted({ toolCallId: e.data.id, rawName: turn.toolNames.get(e.data.id) ?? "unknown", input: e.data.input });
+        }
+        break;
+      case "session.tool.success":
+      case "session.tool.failed": {
+        if (turn.tools.get(e.data.id) !== "started") break;
+        turn.tools.set(e.data.id, "finished");
+        const text = (e.data.content ?? []).map((c) => (c.type === "text" ? c.text : "")).join("");
+        const ok = e.type === "session.tool.success";
+        turn.sink.toolFinished({ toolCallId: e.data.id, ok, output: ok ? text : e.data.error.message || text });
+        break;
+      }
+      case "session.step.ended":
+        this.reportGeneration(turn, e.data.assistantMessageID, new Date(e.created), e.data.tokens, e.data.cost, e.data.finish);
+        break;
+      case "session.step.failed":
+        this.reportGeneration(turn, e.data.assistantMessageID, new Date(e.created), e.data.tokens, e.data.cost, "error");
+        break;
+      case "session.compaction.ended":
+        // OpenCode's summary after it compacts becomes our neutral checkpoint (design §6); it's never shown.
+        if (e.data.text.trim()) turn.sink.checkpoint(e.data.text.trim());
+        break;
+      case "session.retry.scheduled": {
+        // Nothing comes until the retry: not silence (turns/stuck.ts). `at` is when, in ms (or seconds, read as such).
+        const at = epochMs(e.data.at);
+        const limit = limitFromOpenCode(e.data.error, Date.now(), at);
+        log.info("model call failed; OpenCode retries it", { attempt: e.data.attempt, error: e.data.error.message, limit });
+        // model-limits L3: a plan's limit or no credit isn't waited out (retrying can't help), nor a rate limit
+        // longer than LIMIT_WAIT_MS: the turn ends now and says so, rather than sitting on "thinking".
+        if (limit && (limit.kind !== "rate" || (limit.resetsAt ?? at) - Date.now() > LIMIT_WAIT_MS)) {
+          void this.running?.client.session.interrupt({ sessionID: sessionId }).catch(() => {});
+          this.ended(sessionId, turn, {
+            ok: false,
+            cancelled: false,
+            error: e.data.error.message || "Model limit",
+            code: "model_limit",
+            limit,
+          });
+          break;
+        }
+        turn.sink.quiet?.(at);
+        break;
+      }
+      case "session.execution.succeeded":
+        this.ended(sessionId, turn, { ok: true });
+        break;
+      case "session.execution.failed":
+        this.ended(
+          sessionId,
+          turn,
+          isFreeLimit(e.data.error)
+            ? { ok: false, cancelled: false, error: FREE_MODELS_BUSY, code: "free_limit" }
+            : (limitOutcome(e.data.error) ?? { ok: false, cancelled: false, error: e.data.error.message || "OpenCode reported an error" }),
+        );
+        break;
+      case "session.execution.interrupted":
+        this.ended(sessionId, turn, { ok: false, cancelled: true, error: "Cancelled" });
+        break;
+    }
+  }
+
+  private ended(sessionId: string, turn: ActiveTurn, outcome: Ended) {
+    // A turn ended for a limit (model-limits L3) then sees OpenCode's own end of the interrupted run: once only.
+    if (turn.over) return;
+    turn.over = true;
+    turn.end(outcome);
+    if (turn.worker) this.workerEnded(sessionId, outcome);
+  }
+
+  /** Where OpenCode compacts a session on this model (its own rule, OpenCode 2.3.2); undefined when it doesn't say. */
+  private async compactPoint(running: Running, model: string): Promise<number | undefined> {
+    let models = this.models.get(running);
+    if (!models) {
+      models = running.client.model
+        .list()
+        .then(({ data }) => new Map(data.map((m) => [`${m.providerID}/${m.modelID}`, m.limit] as const)))
+        .catch(() => new Map());
+      this.models.set(running, models);
+    }
+    const limit = (await models).get(model);
+    return limit ? opencodeCompactPoint(limit) : undefined;
+  }
+
+  /** A finished OpenCode step is one model call: its model, tokens, cost and timing (design §21). */
+  private reportGeneration(
+    turn: ActiveTurn,
+    messageId: string,
+    endedAt: Date,
+    tokens: { input: number; output: number; reasoning: number; cache: { read: number; write: number } } | undefined,
+    cost: number | undefined,
+    finish: string,
+  ) {
+    const step = turn.steps.get(messageId);
+    turn.steps.delete(messageId);
+    if (!step || !turn.sink.generation) return;
+    const usage: Record<string, number> = {};
+    const put = (key: string, v: unknown) => {
+      if (typeof v === "number" && v >= 0) usage[key] = v;
+    };
+    put("input", tokens?.input);
+    put("output", tokens?.output);
+    put("reasoning", tokens?.reasoning);
+    put("cache_read_input_tokens", tokens?.cache.read);
+    put("cache_creation_input_tokens", tokens?.cache.write);
+    const thinking = step.reasoning.join("");
+    if (turn.sink.compactsAt && this.running) {
+      const sink = turn.sink;
+      void this.compactPoint(this.running, `${step.provider}/${step.model}`).then((n) => n && sink.compactsAt?.(n));
+    }
+    turn.sink.generation({
+      model: step.model,
+      startedAt: step.startedAt,
+      ...(step.firstAt ? { firstTokenAt: step.firstAt } : {}),
+      endedAt,
+      usage,
+      ...(typeof cost === "number" && cost > 0 ? { costUsd: cost } : {}),
+      text: [...step.text.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, t]) => t)
+        .join(""),
+      ...(thinking ? { thinking } : {}),
+      toolCalls: step.tools,
+      stopReason: finish,
+    });
+  }
+
+  private emitText(turn: ActiveTurn, key: string, text: string) {
+    const done = turn.emitted.get(key) ?? 0;
+    if (text.length > done) {
+      turn.sink.textDelta(key, text.slice(done));
+      turn.emitted.set(key, text.length);
+    }
+  }
+
+  // ---- bridge: guard, model requests and MCP ----
+
+  private ensureBridge() {
+    if (this.bridge) return;
+    this.bridge = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch: (req) => this.onBridge(req),
+    });
+  }
+
+  private bridgeUrl(): string {
+    return `http://127.0.0.1:${this.bridge!.port}`;
+  }
+
+  /** OpenCode 2 loads a local plugin from a folder. */
+  private pluginDir(): string {
+    return join(this.opts.stateDir, "plugin", "krewbot-guard");
+  }
+
+  private async onBridge(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname === "/mcp") return this.proxyMcp(req);
+    if (req.method !== "POST") return new Response("not found", { status: 404 });
+    if (req.headers.get("x-krewbot-bridge") !== this.bridgeSecret) return new Response("forbidden", { status: 403 });
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    let turn = typeof body.sessionID === "string" ? this.turns.get(body.sessionID) : undefined;
+    switch (url.pathname) {
+      case "/guard":
+        return Response.json(await this.guard(body as unknown as GuardCall));
+      case "/context":
+        // A worker's first request can come before its creation event: ask OpenCode whose child it is.
+        if (!turn && typeof body.sessionID === "string" && this.chats.size) {
+          const s = await this.running?.client.session.get({ sessionID: body.sessionID }).catch(() => undefined);
+          if (s?.parentID) turn = this.workerFor(body.sessionID, s.parentID, s.title);
+        }
+        // A request with no KrewBot turn behind it gets no instructions and no tools.
+        if (!turn) return Response.json({});
+        return Response.json({
+          // A worker: the usual instructions plus the worker note (D13), and no workers of its own.
+          system: turn.worker ? `${turn.req.systemPrompt}\n\n${WORKER_NOTE}` : turn.req.systemPrompt,
+          ...contextTools(turn.req, !!turn.worker),
+        });
+      case "/after": {
+        const hint = turn && typeof body.output === "string" ? turn.req.afterShell?.(body.output) : undefined;
+        return Response.json({ hint: hint ?? null });
+      }
+      case "/ready": {
+        // Only the process it was started with: a stale plugin can't vouch for a new OpenCode.
+        const mark = typeof body.token === "string" ? this.guardTokens.get(body.token) : undefined;
+        if (!mark) return new Response("unknown", { status: 409 });
+        mark();
+        return Response.json({ ok: true });
+      }
+    }
+    return new Response("not found", { status: 404 });
+  }
+
+  private async guard(
+    c: GuardCall,
+  ): Promise<{ allow: boolean; reason?: string; command?: string; env?: Record<string, string>; mask?: string[] }> {
+    const turn = this.turns.get(c.sessionID);
+    if (!turn) return { allow: false, reason: "No KrewBot turn is running for this session" };
+    await turn.envReady;
+    let d: GuardDecision;
+    try {
+      // A worker's call acts for its chat (D23).
+      d = await (turn.worker?.guard ?? turn.req.guard)({
+        chatId: turn.worker?.chatId ?? turn.req.chatId,
+        toolCallId: c.callID,
+        rawName: c.tool,
+        call: toNeutralCall(c.tool, c.args as Record<string, unknown>, turn.req.cwd),
+      });
+    } catch (err) {
+      log.error("guard failed", { error: String(err) });
+      return { allow: false, reason: "KrewBot's permission check failed" };
+    }
+    if (d.decision !== "allow") return { allow: false, reason: d.reason };
+    if (c.tool === "subagent") {
+      // Its child session shows up next: the brief goes with it (OpenCode adds its own first line to the prompt).
+      const a = (c.args ?? {}) as Record<string, unknown>;
+      this.chats.get(c.sessionID)?.briefs.push({ title: String(a.description ?? ""), brief: String(a.prompt ?? "") });
+    }
+    // OpenCode keeps a call's arguments in its history, so vault values go in as environment variables.
+    if (d.vault) return { allow: true, command: d.vault.envCommand, env: d.vault.env, mask: d.vault.mask };
+    return { allow: true };
+  }
+
+  /** Forwards OpenCode's MCP traffic to our endpoint; tool calls go out with their turn's token. */
+  private async proxyMcp(req: Request): Promise<Response> {
+    if (req.headers.get("authorization") !== `Bearer ${this.opts.mcpCatalogToken}`) return new Response("forbidden", { status: 403 });
+    const headers = new Headers(req.headers);
+    headers.delete("host");
+    headers.delete("content-length");
+    let body: string | undefined = req.method === "POST" ? await req.text() : undefined;
+    if (body) {
+      try {
+        const msg = JSON.parse(body);
+        // OpenCode names the calling session on each tool call.
+        const call = msg?.method === "tools/call" ? msg.params : undefined;
+        if (call) {
+          const sessionId = call._meta?.[SESSION_META];
+          if (sessionId !== undefined) delete call._meta[SESSION_META];
+          // Set only here, so a value the model wrote itself never reaches the server (D36).
+          if (call.arguments) delete call.arguments[WORKER_ARG];
+          const turn = typeof sessionId === "string" ? this.turns.get(sessionId) : undefined;
+          if (turn) headers.set("authorization", `Bearer ${turn.req.mcp.token}`);
+          if (turn?.worker) call.arguments = { ...call.arguments, [WORKER_ARG]: turn.worker.chatId };
+          body = JSON.stringify(msg);
+        }
+      } catch {
+        // not JSON: pass through
+      }
+    }
+    const res = await fetch(this.mcpUpstream, { method: req.method, headers, body });
+    const out = new Headers(res.headers);
+    out.delete("content-encoding");
+    out.delete("content-length");
+    return new Response(res.body, { status: res.status, headers: out });
+  }
+}
+
+interface GuardCall {
+  sessionID: string;
+  callID: string;
+  tool: string;
+  args: unknown;
+}
+
+/** Map OpenCode's native tool calls onto the neutral calls the guard understands. */
+export function toNeutralCall(tool: string, input: Record<string, unknown>, cwd: string): NeutralCall {
+  const str = (k: string) => (typeof input?.[k] === "string" ? (input[k] as string) : "");
+  switch (tool) {
+    case "shell":
+      return { kind: "bash", command: str("command") };
+    case "read":
+      return { kind: "read", path: str("path") };
+    case "write":
+    case "edit":
+      return { kind: "edit", path: str("path") };
+    case "patch":
+      return { kind: "edit", path: cwd };
+    case "glob":
+    case "grep":
+      return { kind: "read", path: str("path") || cwd };
+    case "webfetch":
+      return { kind: "fetch", url: str("url") };
+    case "websearch":
+      return { kind: "search", query: str("query") };
+    // "invalid" stands in for a call OpenCode couldn't use (a tool that doesn't exist, input that didn't parse):
+    // it runs nothing and only hands the error back to the model, which then tries again.
+    case "subagent":
+      return { kind: "worker", title: str("description"), brief: str("prompt") };
+    case "todowrite":
+    case "skill":
+    case "invalid":
+      return { kind: "safe" };
+  }
+  if (tool.startsWith("krewbot_")) return { kind: "krewbot", tool: tool.slice("krewbot_".length) };
+  return { kind: "external", tool };
+}
+
+/** What the chat says when the free models refuse (D148); the card under it offers the sign-ins. */
+export const FREE_MODELS_BUSY = "Free models are busy right now. Sign in with Claude or ChatGPT to keep going.";
+
+/**
+ * OpenCode Zen refused a free model (HTTP 429 FreeUsageLimitError, D148). Told by OpenCode's own error type
+ * (`provider.free-limit`), or by Zen's error type in the response body when an OpenCode doesn't classify it; never
+ * by the English message.
+ */
+export function isFreeLimit(error: { type?: string; response?: { body?: string } } | undefined): boolean {
+  if (!error) return false;
+  if (error.type === "provider.free-limit") return true;
+  return /\bFreeUsageLimitError\b/.test(error.response?.body ?? "");
+}
+
+/** model-limits L1: OpenCode's error when it's a provider's limit (the turn runner words it). */
+function limitOutcome(error: OpenCodeError | undefined): Ended | undefined {
+  const limit = limitFromOpenCode(error);
+  return limit ? { ok: false, cancelled: false, error: error?.message || "Model limit", code: "model_limit", limit } : undefined;
+}
+
+function describeError(err: unknown): string {
+  const e = err as { name?: string; data?: { message?: string }; message?: string } | undefined;
+  return e?.data?.message ?? e?.message ?? e?.name ?? "OpenCode reported an error";
+}
+
+function pick(...keys: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of keys) if (process.env[k]) out[k] = process.env[k]!;
+  return out;
+}
+
+async function freePort(): Promise<number> {
+  const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const port = s.port!;
+  s.stop(true);
+  return port;
+}
+
+async function drain(stream: ReadableStream<Uint8Array> | number | undefined | null, onLine: (l: string) => void) {
+  if (!stream || typeof stream === "number") return;
+  const decoder = new TextDecoder();
+  let buf = "";
+  for await (const chunk of stream) {
+    buf += decoder.decode(chunk);
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      onLine(buf.slice(0, i));
+      buf = buf.slice(i + 1);
+    }
+  }
+}
+
+/** Find the platform opencode binary installed by the @opencode/cli package. */
+export function findOpenCodeBinary(): string {
+  if (process.env.KREWBOT_OPENCODE_BIN) return process.env.KREWBOT_OPENCODE_BIN;
+  const require = createRequire(import.meta.url);
+  const platform = process.platform === "win32" ? "windows" : process.platform;
+  for (const pkg of [`@opencode/cli-${platform}-${process.arch}`, `@opencode/cli-${platform}-${process.arch}-baseline`]) {
+    try {
+      return join(dirname(require.resolve(`${pkg}/package.json`)), "bin", "opencode");
+    } catch {
+      // Not this variant: try the next.
+    }
+  }
+  throw new Error("OpenCode binary not found");
+}
+
+interface ModelLimit {
+  context: number;
+  input?: number;
+  output: number;
+}
+
+/**
+ * OpenCode's overflow point (2.3.2, read from its build): the usable window (the input limit, capped by the
+ * context; or the context) less 15% of it, and at least 16k once the window is 32k or more. A model with no
+ * limits never compacts.
+ */
+export function opencodeCompactPoint(l: ModelLimit): number | undefined {
+  const usable = l.input && l.context ? Math.min(l.input, l.context) : l.input || l.context;
+  if (!usable) return undefined;
+  return usable - Math.max(Math.floor(usable * 0.15), usable >= 32_000 ? 16_000 : 0);
+}
+
+function newTurn(req: TurnRequest, sink: TurnSink): ActiveTurn {
+  let end: (e: Ended) => void = () => {};
+  const ended = new Promise<Ended>((r) => (end = r));
+  return { req, sink, emitted: new Map(), toolNames: new Map(), tools: new Map(), steps: new Map(), ended, end };
+}

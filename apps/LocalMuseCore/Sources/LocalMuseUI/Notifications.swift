@@ -1,0 +1,183 @@
+// Local notifications shared by both apps: alerts from the server (a scheduled task finished, something
+// urgent from the check-in) and, on the iPhone, reminders scheduled locally from each reminder's
+// upcoming fire times so they fire exactly (design §12). Tapping one opens its chat.
+import LocalMuseCore
+import UserNotifications
+
+/// Which assistant a notification is from, with several paired: a tap switches to it first, its id keeps its
+/// notifications apart from the others' (and its reminders in step with its own schedules only), and `name`, when
+/// set (the apps set it once there are several), is shown on it.
+public struct NotificationSource: Equatable, Sendable {
+    public var id: String
+    public var name: String?
+    public init(id: String, name: String?) {
+        self.id = id
+        self.name = name
+    }
+
+    func apply(to content: UNMutableNotificationContent) {
+        content.userInfo[NotificationKeys.assistant] = id
+        content.threadIdentifier = id
+        if let name { content.subtitle = name }
+    }
+}
+
+public enum LocalNotifications {
+    /// Reminders from before several assistants (no source): any sync replaces them.
+    private static let reminderPrefix = "reminder-"
+    private static func reminderPrefix(_ source: NotificationSource?) -> String {
+        source.map { "reminder@\($0.id)/" } ?? reminderPrefix
+    }
+    /// A notification's id, kept apart per assistant (approval ids, for one, are each assistant's own).
+    private static func identifier(_ id: String, _ source: NotificationSource?) -> String {
+        source.map { "\($0.id)/\(id)" } ?? id
+    }
+
+    public static func alert(_ a: Alert, from source: NotificationSource? = nil) { deliver(alertRequest(a, from: source)) }
+
+    static func alertRequest(_ a: Alert, from source: NotificationSource? = nil) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = a.title
+        content.body = a.body
+        content.sound = .default
+        content.userInfo = ["chatId": a.chatId].merging(a.browserId.map { ["browserId": $0] } ?? [:]) { $1 }
+            .merging(a.friendId.map { ["friendId": $0] } ?? [:]) { $1 }
+        source?.apply(to: content)
+        return UNNotificationRequest(identifier: identifier("alert-\(a.messageId ?? UUID().uuidString)", source), content: content, trigger: nil)
+    }
+
+    /// An approval waiting (the Mac, once per new one), still waiting (4 h) or expiring today, on either device;
+    /// tapping it opens the approval's chat.
+    public static func approval(_ a: Approval, reminder reason: ReminderReason? = nil, from source: NotificationSource? = nil) {
+        deliver(approvalRequest(a, reminder: reason, from: source))
+    }
+
+    static func approvalRequest(_ a: Approval, reminder reason: ReminderReason?, from source: NotificationSource? = nil) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        // Said by what it's for (the body), not its number (UX 13).
+        content.title = switch reason {
+        case nil: "Approval needed"
+        case .expiryDay: "An approval expires today"
+        case .fourHours: "An approval is still waiting"
+        }
+        content.body = a.action
+        content.sound = .default
+        content.userInfo = ["chatId": a.chatId]
+        source?.apply(to: content)
+        return UNNotificationRequest(identifier: identifier("approval-\(a.id)\(reason.map { "-\($0.rawValue)" } ?? "")", source),
+                                     content: content, trigger: nil)
+    }
+
+    /// D70, the iPhone: the app was suspended before a message got through. Tapping it sends it again.
+    public static func unsent(chatId: String, from source: NotificationSource? = nil) { deliver(unsentRequest(chatId: chatId, from: source)) }
+
+    static func unsentRequest(chatId: String, from source: NotificationSource? = nil) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.body = "Your message wasn't sent. Tap to send."
+        content.sound = .default
+        content.userInfo = ["chatId": chatId, "unsent": true]
+        source?.apply(to: content)
+        return UNNotificationRequest(identifier: identifier("unsent", source), content: content, trigger: nil)
+    }
+
+    /// Asks macOS or iOS for permission the first time a notification goes out (never at launch, design
+    /// §13), then delivers it.
+    public static func deliver(_ request: UNNotificationRequest) {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            if await center.notificationSettings().authorizationStatus == .notDetermined {
+                _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+            }
+            try? await center.add(request)
+        }
+    }
+
+    /// Makes the pending reminder notifications of one assistant (`source`) match its schedules: one per upcoming fire
+    /// time of each active reminder (iOS keeps at most 64 pending, so the soonest win; `limit` shares them out between
+    /// several assistants). The other assistants' reminders are left alone; ones from before several are replaced.
+    public static func syncReminders(_ schedules: [Schedule], from source: NotificationSource? = nil, limit: Int = 60, now: Date = Date()) async {
+        let center = UNUserNotificationCenter.current()
+        let wanted = reminderRequests(schedules, from: source, now: now, limit: limit)
+        let mine = reminderPrefix(source)
+        let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(mine) || $0.hasPrefix(reminderPrefix) }
+        let wantedIds = Set(wanted.map(\.identifier))
+        center.removePendingNotificationRequests(withIdentifiers: pending.filter { !wantedIds.contains($0) })
+        for r in wanted where !pending.contains(r.identifier) { try? await center.add(r) }
+    }
+
+    /// Forgetting an assistant: its pending reminders go.
+    public static func removeReminders(from source: NotificationSource) async {
+        let center = UNUserNotificationCenter.current()
+        let prefix = reminderPrefix(source)
+        center.removePendingNotificationRequests(withIdentifiers: await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) })
+    }
+
+    static func reminderRequests(_ schedules: [Schedule], from source: NotificationSource? = nil, now: Date, limit: Int = 60) -> [UNNotificationRequest] {
+        let times = schedules
+            .filter { $0.kind == .reminder && !$0.paused }
+            .flatMap { s in s.upcoming.map { (s, $0) } }
+            .filter { $0.1.date > now }
+            .sorted { $0.1 < $1.1 }
+            .prefix(limit)
+        return times.map { s, at in
+            let content = UNMutableNotificationContent()
+            content.title = s.title
+            if let prompt = s.prompt, !prompt.isEmpty { content.body = prompt }
+            content.sound = .default
+            content.userInfo = ["chatId": s.chatId]
+            source?.apply(to: content)
+            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: at.date)
+            return UNNotificationRequest(identifier: "\(reminderPrefix(source))\(s.id)-\(at)", content: content,
+                                         trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
+        }
+    }
+}
+
+/// Shows notifications while the app is open and turns a tap into "open this chat".
+public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    public static let shared = NotificationRouter()
+
+    /// Called on the main thread after a tap left its action in `AppActions` (the Mac brings its main window
+    /// forward: it may be closed while the app runs in the menu bar).
+    @MainActor public var onOpen: (() -> Void)?
+
+    /// Install before the app finishes launching: a tap that launched the app is delivered then, and only to a
+    /// delegate already set.
+    public func install() { UNUserNotificationCenter.current().delegate = self }
+
+    // The completion-handler forms, each handler called on the main thread: iOS calls these on a background
+    // queue, and its handler for a tap updates the app's snapshot in UIKit, which aborts off the main thread
+    // (the `async` forms return there: a tap that launched the app crashed it).
+    public func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                       withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        DispatchQueue.main.async { completionHandler([.banner, .sound, .list]) }
+    }
+
+    public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                       withCompletionHandler completionHandler: @escaping () -> Void) {
+        tapped(response.notification.request.content.userInfo, then: completionHandler)
+    }
+
+    /// A tap on a notification with this `userInfo` (from `LocalNotifications`, the Mac's reminders or the
+    /// notification service extension): its action for RootView, which carries it out once the main chat is known
+    /// (also when the tap launched the app), then `done`, both on the main thread. A notification without a chat
+    /// opens the app as it is.
+    func tapped(_ info: [AnyHashable: Any], then done: @escaping () -> Void) {
+        let action = AppAction(notification: info)
+        let assistant = (info[NotificationKeys.assistant] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                // From one of several assistants: the app switches to it first (AssistantList), where RootView runs it.
+                if let action { AppActions.shared.pending = action }
+                if let assistant { AppActions.shared.pendingAssistant = assistant }
+                self.onOpen?()
+            }
+            done()
+        }
+    }
+
+    /// `tapped(_:then:)`, awaited.
+    func tapped(_ info: [AnyHashable: Any]) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in tapped(info) { c.resume() } }
+    }
+}

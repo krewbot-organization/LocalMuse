@@ -1,0 +1,152 @@
+# KrewBot permission model (approved 2026-11-05)
+
+Applies to Mac **full access** and the **container**. The Mac default is **sandboxed** (workspace only).
+
+## Principle
+
+Local and reversible actions are allowed. Anything that leaves the machine, reaches people or the public,
+publishes, deploys, spends money or changes system settings asks first (Approve card on every device).
+Irreversible, privilege-escalating, persistence and credential actions are denied.
+
+## Tiers
+
+- **Allow:** almost all shell use, git (not push), installs and builds, GET requests, reading and editing
+  files anywhere, our read/search/draft tools.
+- **Ask:**
+  - `git push`, curl/wget uploads and POSTs, ssh/scp/sftp/remote rsync/nc;
+  - publishing packages (`npm`/`cargo` publish, `docker push`…), `gh` writes and `gh api`;
+  - cloud and deploy CLIs (aws, gcloud, az, vercel, fly, terraform apply, kubectl), stripe;
+  - mail CLIs, osascript, `shortcuts run`, `defaults write`, launchctl, diskutil, networksetup;
+  - recursive `rm` outside the workspace.
+- **Deny:**
+  - sudo/su/doas; `rm -r` on `/`, `~` and system or top-level home folders;
+  - dd to devices, mkfs, disk erase, csrutil/spctl/nvram/tccutil/systemsetup;
+  - `security` (keychain), launchctl load/bootstrap, crontab writes, shutdown/reboot;
+  - admin-privilege osascript, any command mentioning credential paths;
+  - editing shell rc files, LaunchAgents, `~/.ssh`, system roots, and OpenCode/KrewBot config (the agent
+    can't widen its own permissions).
+  - Reads: credential stores are denied; `.env` asks.
+
+## Our MCP tools (enforced by our server based on arguments; OpenCode rules can't see arguments)
+
+| Tool group | Allow | Ask |
+| --- | --- | --- |
+| Email | search, read, draft | send, reply, forward |
+| Calendar | read; create events with no guests | invites, or changes to events that have attendees |
+| Messages | read | send |
+| Notes, files, reminders | create and edit | — |
+| Contacts | read | changes |
+| Browser | navigation | form submits, purchases, posting |
+| Remote connectors | read-only tools the user allow-listed | everything else, by default |
+
+## Layers (approved)
+
+- **A.** Our server enforces the ask/allow rules for our own MCP tools, based on recipients and arguments.
+- **B.** An OpenCode guard plugin on the tool hook (`tool.execute.before` in 1.x, `execute.before` in 2.x since
+  2026-11-23) re-applies the deny list. This is needed because "always" approvals override config denies in
+  OpenCode, verified against v1.19.5 source. It also flags
+  `-c`/`-e` interpreter bodies and `| sh`. Approve cards offer "always" only for narrow patterns.
+- **C.** In full access, a deny-only `sandbox-exec` profile (`allow default` plus denies on credential
+  stores and persistence paths), enforced by the kernel for every child process.
+- **D.** A container egress allow-list. **Rejected for v1.**
+
+## Approvals are non-blocking (approved 2026-11-06)
+
+- The guard stops only the action that needs approval and tells the agent "queued as #N, carry on".
+  The agent continues with its other work and lists pending approvals at the end of its reply.
+- Approve cards appear on all devices, plus a "Waiting for approval" list (menu bar and app). Each card
+  shows the exact action.
+- On approve, the server posts "#N approved, do it now" into that chat (queued if the chat is busy), and the
+  guard allows that exact call once. On reject, the agent is told and doesn't retry.
+- Reminder notifications at 4 hours and on the expiry day. Expiry after 3 days counts as a reject.
+  The Mac and the container behave the same.
+
+## Two engines (approved 2026-11-06)
+
+KrewBot can run OpenCode or the Claude Agent SDK. This policy is the single source of truth. The guard
+logic lives in our server; each engine has a thin adapter that asks the server before every tool call
+(OpenCode: the guard plugin; Claude: a pre-tool-use hook). The server also generates each engine's native
+allow/deny config from this policy. `sandbox-exec` wraps whichever engine process runs; Claude's own
+sandbox stays off. The OpenCode block below is one generated output, not the source.
+
+## Container differences
+
+- Drop the macOS-only rules.
+- Deny `rm -r` on the workspace and memory volumes.
+- No tokens in the container's environment.
+- Never run OpenCode with `--auto`.
+
+## Draft OpenCode `permission` block (full access)
+
+```jsonc
+{
+  "permission": {
+    "*": "allow",
+    "external_directory": "allow",
+    "doom_loop": "ask",
+    "read": {
+      "*": "allow", "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow",
+      "~/.ssh/*": "deny", "~/.aws/*": "deny", "~/.gnupg/*": "deny", "~/.netrc": "deny",
+      "~/.config/gh/*": "deny", "~/.docker/config.json": "deny", "~/.kube/*": "deny",
+      "~/Library/Keychains/*": "deny", "*/Cookies*": "deny", "*/Login Data*": "deny"
+    },
+    "edit": {
+      "*": "allow",
+      "~/.zshrc": "deny", "~/.zprofile": "deny", "~/.bashrc": "deny", "~/.bash_profile": "deny", "~/.profile": "deny",
+      "~/Library/LaunchAgents/*": "deny", "~/.ssh/*": "deny", "~/.gitconfig": "ask",
+      "/System/*": "deny", "/Library/*": "deny", "/etc/*": "deny", "/usr/*": "deny",
+      "~/.config/opencode/*": "deny", "*opencode.json*": "deny", "*/.opencode/*": "deny",
+      "~/Library/Application Support/KrewBot/*": "deny"
+    },
+    "bash": {
+      "*": "allow",
+      "git push*": "ask",
+      "curl *-d*": "ask", "curl *--data*": "ask", "curl *-F *": "ask", "curl *--form*": "ask",
+      "curl *-T *": "ask", "curl *--upload-file*": "ask", "curl *-X*": "ask", "curl *--request*": "ask",
+      "wget *--post*": "ask",
+      "ssh *": "ask", "scp *": "ask", "sftp *": "ask", "rsync *:*": "ask",
+      "nc *": "ask", "ncat *": "ask", "telnet *": "ask",
+      "npm publish*": "ask", "pnpm publish*": "ask", "yarn publish*": "ask", "bun publish*": "ask",
+      "cargo publish*": "ask", "twine upload*": "ask", "gem push*": "ask", "docker push*": "ask",
+      "gh *": "ask", "gh * list*": "allow", "gh * view*": "allow", "gh * status*": "allow", "gh * diff*": "allow",
+      "gh api*": "ask", "gh * create*": "ask", "gh * comment*": "ask", "gh * merge*": "ask",
+      "vercel*": "ask", "fly *": "ask", "terraform apply*": "ask", "kubectl *": "ask",
+      "aws *": "ask", "gcloud *": "ask", "az *": "ask", "stripe *": "ask", "cast send*": "ask",
+      "mail *": "ask", "mailx *": "ask", "sendmail *": "ask", "msmtp *": "ask",
+      "osascript*": "ask", "shortcuts run*": "ask",
+      "defaults write*": "ask", "launchctl *": "ask", "diskutil *": "ask", "networksetup *": "ask",
+      "rm *-r* /*": "ask", "rm *-r* ~*": "ask", "rm *-r* $HOME*": "ask",
+      "rm *-r* /": "deny", "rm *-r* /*/": "deny", "rm *-r* ~": "deny", "rm *-r* ~/": "deny",
+      "rm *-r* $HOME": "deny", "rm *-r* $HOME/": "deny",
+      "rm *-r* /System*": "deny", "rm *-r* /Library*": "deny", "rm *-r* /usr*": "deny",
+      "rm *-r* /etc*": "deny", "rm *-r* /Applications*": "deny", "rm *-r* /Users": "deny",
+      "rm *-r* ~/Library": "deny", "rm *-r* ~/Documents": "deny", "rm *-r* ~/Desktop": "deny",
+      "sudo*": "deny", "su *": "deny", "doas *": "deny",
+      "dd *of=/dev/*": "deny", "mkfs*": "deny", "newfs*": "deny", "diskutil *erase*": "deny",
+      "csrutil *": "deny", "spctl *": "deny", "nvram *": "deny", "tccutil *": "deny", "systemsetup *": "deny",
+      "security *": "deny", "launchctl load*": "deny", "launchctl bootstrap*": "deny",
+      "crontab *": "deny", "crontab -l": "allow", "kill *-1": "deny",
+      "shutdown*": "deny", "reboot*": "deny", "halt*": "deny",
+      "*with administrator privileges*": "deny",
+      "*.ssh/*": "deny", "*.aws/credentials*": "deny", "*Keychains*": "deny", "*Cookies*": "deny",
+      "*Login Data*": "deny", "*.netrc*": "deny", "*.gnupg*": "deny"
+    },
+    "krewbot_*": "allow",
+    "ext-*": "ask"
+  }
+}
+```
+
+## Notes
+
+- **Rule order:** the last matching rule wins, so cautious rules go last. A mid-pattern `*` rule can be
+  beaten by putting the keyword in an argument (e.g. `gh pr create --title list`).
+- **Verified in OpenCode v1.19.5** (KrewBot moved to 2.3.2 on 2026-11-23; OpenCode's own permission rules now
+  allow everything but Code Mode, subagents and `question`, and the guard plugin is the gate):
+  - bash commands are parsed with tree-sitter, and each part of a pipe, `&&` chain or `$(…)` is checked;
+  - `~` and `$HOME` are expanded in patterns but not in command text;
+  - MCP tools are matched by `<server>_<tool>`, with no access to arguments;
+  - `--auto` still enforces deny;
+  - the dev branch is rewriting permissions, so pin the version.
+- **Assumed, not checked:** our tool and server names, `sandbox-exec` continuing to work, and the read tool
+  matching absolute paths outside the workspace.

@@ -1,0 +1,129 @@
+// D148: OpenCode Zen refuses the free models (HTTP 429 FreeUsageLimitError). The reply says the free models are
+// busy, a card under it offers Sign in with Claude / ChatGPT, and a hosted assistant's next heartbeat says so
+// (`freeLimit: true`, once per refusal) so the cloud warns the owner. The engine's mapping of OpenCode's error is
+// test/unit/opencode-free-limit.test.ts; here OpenCode's turn is stood in for, the rest runs for real.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FREE_MODELS_BUSY, OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
+import type { TurnOutcome } from "../../src/runtime/types.ts";
+import { generateIdentity } from "../../src/relay/signed.ts";
+import { startFakeGateway, type FakeGateway } from "../support/fake-gateway.ts";
+import { startTestServer, type TestServer } from "../support/harness.ts";
+import { stays, until } from "../support/wait.ts";
+
+const realRunTurn = OpenCodeEngine.prototype.runTurn;
+let refuse = true;
+const dirs: string[] = [];
+
+beforeAll(() => {
+  OpenCodeEngine.prototype.runTurn = async function (): Promise<TurnOutcome> {
+    return refuse ? { ok: false, cancelled: false, error: FREE_MODELS_BUSY, code: "free_limit" } : { ok: true };
+  };
+});
+afterAll(() => {
+  OpenCodeEngine.prototype.runTurn = realRunTurn;
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+/** Sends a message and waits for the reply that failed and the system message after it. */
+async function refusedTurn(t: TestServer) {
+  const { chat } = await t.host.call("chats.create", { title: "Free" });
+  await t.host.call("messages.send", { chatId: chat.id, text: "hello" });
+  const card = await t.host.waitFor(
+    (e) =>
+      e.type === "message.upserted" &&
+      e.message.chatId === chat.id &&
+      e.message.parts.some((p) => p.type === "card" && p.card === "free_limit"),
+    30_000,
+  );
+  if (card.type !== "message.upserted") throw new Error("unreachable");
+  const reply = t.app.services.chats.listMessages(chat.id).messages.find((m) => m.author === "agent");
+  return { chat, reply, card: card.message };
+}
+
+describe("on the Mac (not hosted)", () => {
+  let t: TestServer;
+  beforeAll(async () => {
+    t = await startTestServer();
+    await t.host.call("settings.setModel", { provider: "opencode-free" });
+  }, 60_000);
+  afterAll(async () => {
+    await t?.stop();
+  }, 30_000);
+
+  test("the reply says the free models are busy, with no OpenCode Go upsell, and a card offers the sign-ins", async () => {
+    const { reply, card } = await refusedTurn(t);
+    expect(reply?.status).toBe("error");
+    expect(reply?.error).toBe("Free models are busy right now. Sign in with Claude or ChatGPT to keep going.");
+    expect(reply?.error).not.toMatch(/OpenCode Go|subscribe/i);
+    expect(card.author).toBe("system");
+    expect(card.parts).toEqual([{ type: "card", card: "free_limit" }]);
+  }, 60_000);
+});
+
+describe("hosted", () => {
+  let gw: FakeGateway;
+  let t: TestServer;
+  beforeAll(async () => {
+    const key = await generateIdentity();
+    gw = startFakeGateway({ aid: key.id, publicJwk: key.publicJwk, generation: 1, pendingGeneration: null });
+    const dir = mkdtempSync(join(tmpdir(), "krewbot-machine-"));
+    dirs.push(dir);
+    const files = { identityFile: join(dir, "identity"), policyFile: join(dir, "policy.json"), generationFile: join(dir, "generation") };
+    writeFileSync(files.identityFile, JSON.stringify(await crypto.subtle.exportKey("jwk", key.privateKey)));
+    writeFileSync(files.policyFile, JSON.stringify({ enforced: { gateway: { url: gw.url, idleMinutes: 15 } } }));
+    writeFileSync(files.generationFile, "1\n");
+    t = await startTestServer({ onMac: false, ...files, heartbeatMs: 1100 });
+    await t.host.call("settings.setModel", { provider: "opencode-free" });
+  }, 60_000);
+  afterAll(async () => {
+    await t?.stop();
+    gw?.stop();
+  }, 30_000);
+
+  test("no refusal: heartbeats carry no freeLimit", async () => {
+    await until("heartbeats", () => gw.of("lm-heartbeat").length >= 2);
+    expect(gw.of("lm-heartbeat").every((c) => c.freeLimit === undefined)).toBe(true);
+  });
+
+  test("a refusal: the same message and card, and the next heartbeat says freeLimit once", async () => {
+    const before = gw.of("lm-heartbeat").length;
+    const { reply } = await refusedTurn(t);
+    expect(reply?.error).toBe(FREE_MODELS_BUSY);
+    await until("a heartbeat with freeLimit", () =>
+      gw
+        .of("lm-heartbeat")
+        .slice(before)
+        .some((c) => c.freeLimit === true),
+    );
+    // Said once: the heartbeats after it don't repeat it until the next refusal.
+    const flagged = gw.of("lm-heartbeat").length;
+    await until("two more heartbeats", () => gw.of("lm-heartbeat").length >= flagged + 2);
+    expect(
+      gw
+        .of("lm-heartbeat")
+        .slice(before)
+        .filter((c) => c.freeLimit === true),
+    ).toHaveLength(1);
+    expect(gw.refused.filter((r) => r.kind === "lm-heartbeat")).toEqual([]);
+  }, 60_000);
+
+  test("a turn that works raises nothing", async () => {
+    refuse = false;
+    const before = gw.of("lm-heartbeat").length;
+    const { chat } = await t.host.call("chats.create", { title: "Works" });
+    await t.host.call("messages.send", { chatId: chat.id, text: "hello" });
+    await stays(
+      "a freeLimit heartbeat",
+      () =>
+        gw
+          .of("lm-heartbeat")
+          .slice(before)
+          .some((c) => c.freeLimit === true),
+      2500,
+    );
+    expect(t.app.services.chats.listMessages(chat.id).messages.some((m) => m.parts.some((p) => p.type === "card"))).toBe(false);
+  }, 30_000);
+});

@@ -1,0 +1,386 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import type { EventEnvelope } from "../../src/protocol/events.ts";
+import type { Schedule } from "../../src/protocol/models.ts";
+import { localToInstant } from "../../src/schedules/recurrence.ts";
+import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+
+const NY = "America/New_York";
+let now = localToInstant("2026-11-06T10:00", NY); // a Friday morning in New York
+let t: TestServer;
+
+beforeAll(async () => {
+  t = await startTestServer({ clock: () => now });
+}, 30_000);
+afterAll(async () => {
+  await t?.stop();
+}, 30_000);
+beforeEach(async () => {
+  t.fake.reset();
+  for (const s of t.app.services.schedules.list()) t.app.services.schedules.delete(s.id);
+});
+
+const local = (ms: number) => new Date(ms).toLocaleString("sv-SE", { timeZone: NY }).slice(0, 16).replace(" ", "T");
+
+/** The agent calls create_schedule from a chat; returns the created schedule. */
+async function agentCreates(chatId: string, input: Record<string, unknown>): Promise<Schedule> {
+  t.fake.enqueue({ tools: [{ name: "mcp__krewbot__create_schedule", input }] }, (req) => ({ text: req.toolResults[0]!.text }));
+  const created = t.host.waitFor((e) => e.type === "schedule.upserted" && e.schedule.title === input.title, 60_000);
+  const reply = await t.ask(chatId, "please schedule it", { timeZone: NY });
+  expect(textOf(reply)).toContain("Created");
+  return ((await created) as Extract<EventEnvelope, { type: "schedule.upserted" }>).schedule;
+}
+
+describe("schedules", () => {
+  test("the agent creates a recurring task in the user's time zone; missed runs catch up once and alert", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Standup" });
+    const s = await agentCreates(chat.id, { kind: "task", title: "Morning brief", prompt: "Summarize my day", cron: "0 8 * * 1-5" });
+    expect(s).toMatchObject({ kind: "task", chatId: chat.id, timeZone: NY, when: { cron: "0 8 * * 1-5" }, paused: false });
+    expect(local(s.nextRunAt!)).toBe("2026-11-09T08:00"); // Monday
+    expect((await t.host.call("schedules.list", {})).schedules.map((x) => x.id)).toEqual([s.id]);
+
+    // The Mac was asleep Monday to Wednesday: three runs missed, one catch-up run.
+    now = localToInstant("2026-11-11T12:00", NY);
+    // The run is a worker session of its own (workers D31); its result goes to the chat's agent, whose answer alerts.
+    t.fake.enqueueWorker((req) => ({ text: `Brief done. (${req.lastUser.includes("Summarize my day") ? "saw prompt" : "no prompt"})` }));
+    t.fake.enqueue((req) => ({ text: `Your day: ${req.lastUser.includes("Brief done. (saw prompt)") ? "told" : "not told"}` }));
+    const alert = t.host.waitFor((e) => e.type === "alert" && e.title === "Morning brief", 60_000);
+    await t.app.services.schedules.tick();
+    expect(t.fake.workerRequests.length).toBe(1); // one scheduled run
+    expect(t.fake.mainRequests.length).toBe(2 + 1); // the create turn's two calls, then the result
+
+    const a = (await alert) as Extract<EventEnvelope, { type: "alert" }>;
+    expect(a).toMatchObject({ chatId: chat.id, title: "Morning brief", body: "Your day: told" });
+    const { messages } = await t.host.call("messages.list", { chatId: chat.id });
+    // No "Running scheduled task" line: the run shows in Schedules and Workers, not as a chat message per run.
+    expect(messages.some((m) => m.author === "system" && textOf(m).includes("Morning brief"))).toBe(false);
+    expect(messages.some((m) => textOf(m).includes("Summarize my day"))).toBe(false); // the prompt reaches only the run
+    const run = (await t.host.call("workers.list", {})).workers.find((w) => w.scheduleId === s.id)!;
+    expect(run).toMatchObject({ chatId: chat.id, title: "Morning brief", state: "done" });
+    const brief = (await t.host.call("messages.list", { chatId: run.id })).messages[0]!;
+    expect(textOf(brief)).toContain("Summarize my day");
+
+    const after = (await t.host.call("schedules.list", {})).schedules[0]!;
+    expect(local(after.nextRunAt!)).toBe("2026-11-12T08:00");
+    expect(after.lastRunAt).toBe(now);
+  }, 120_000);
+
+  test("reminders are notification-only: clients get upcoming times, and one-time ones go away after firing", async () => {
+    now = localToInstant("2026-11-06T10:00", NY);
+    const once = await agentCreates(t.mainChatId, { kind: "reminder", title: "Call the dentist", at: "2026-11-06T16:30" });
+    expect(once.upcoming.map(local)).toEqual(["2026-11-06T16:30"]);
+
+    t.fake.enqueue(
+      { tools: [{ name: "mcp__krewbot__create_schedule", input: { kind: "reminder", title: "Water plants", cron: "0 19 * * 0" } }] },
+      { text: "ok" },
+    );
+    await t.ask(t.mainChatId, "every sunday evening remind me to water the plants", { timeZone: NY });
+    const weekly = t.app.services.schedules.list().find((s) => s.title === "Water plants")!;
+    expect(weekly.upcoming.length).toBe(20);
+    expect(weekly.upcoming.slice(0, 2).map(local)).toEqual(["2026-11-08T19:00", "2026-11-15T19:00"]);
+
+    const requestsBefore = t.fake.mainRequests.length;
+    now = localToInstant("2026-11-06T17:00", NY);
+    const deleted = t.host.waitFor((e) => e.type === "schedule.deleted" && e.scheduleId === once.id, 10_000);
+    await t.app.services.schedules.tick();
+    await deleted;
+    expect(t.fake.mainRequests.length).toBe(requestsBefore); // reminders never run the agent
+    expect(t.app.services.schedules.list().map((s) => s.title)).toEqual(["Water plants"]);
+  }, 120_000);
+
+  test("Schedules screen: pause stops runs, run now runs once, and a deleted chat falls back to the main chat", async () => {
+    now = localToInstant("2026-11-06T10:00", NY);
+    const { chat } = await t.host.call("chats.create", { title: "Temp" });
+    const s = await agentCreates(chat.id, { kind: "task", title: "Hourly check", prompt: "Check things", cron: "0 * * * *" });
+
+    const { schedule: paused } = await t.host.call("schedules.setPaused", { id: s.id, paused: true });
+    expect(paused.paused).toBe(true);
+    const requestsBefore = t.fake.mainRequests.length;
+    now += 3 * 3600_000;
+    await t.app.services.schedules.tick();
+    expect(t.fake.mainRequests.length).toBe(requestsBefore);
+
+    // Resuming picks the next run from now, not the missed ones.
+    const { schedule: resumed } = await t.host.call("schedules.setPaused", { id: s.id, paused: false });
+    expect(resumed.nextRunAt!).toBeGreaterThan(now);
+
+    await t.host.call("chats.delete", { chatId: chat.id });
+    t.fake.enqueue({ text: "Checked." });
+    const alert = t.host.waitFor((e) => e.type === "alert" && e.title === "Hourly check", 60_000);
+    await t.host.call("schedules.runNow", { id: s.id });
+    const a = (await alert) as Extract<EventEnvelope, { type: "alert" }>;
+    expect(a.chatId).toBe(t.mainChatId);
+    expect(a.body).toBe("Checked.");
+    await t.app.services.turns.idle(t.mainChatId);
+  }, 120_000);
+
+  test("a task run cut off before it finished runs again at the next start; a one-time task goes only once it ran", async () => {
+    now = localToInstant("2026-11-06T10:00", NY);
+    const { chat } = await t.host.call("chats.create", { title: "Once" });
+    const s = await agentCreates(chat.id, { kind: "task", title: "One-off", prompt: "Do it once", at: "2026-11-06T11:00" });
+    const schedules = t.app.services.schedules;
+
+    // It comes due, and the server stops while its turn is still going.
+    now = localToInstant("2026-11-06T11:30", NY);
+    t.fake.enqueueWorker({ text: "cut off" });
+    const run = schedules.tick();
+    schedules.stop();
+    await run;
+    await t.app.services.turns.idle(chat.id);
+    const owed = t.app.services.db.query("SELECT owed_at FROM schedules WHERE id = ?").get(s.id) as { owed_at: number | null };
+    expect(owed.owed_at).toBe(localToInstant("2026-11-06T11:00", NY));
+    // A one-time task has no next run, but the owed run keeps it due (the WakeClock mustn't let the VM sleep).
+    expect(schedules.nextDueAt()).toBe(localToInstant("2026-11-06T11:00", NY));
+
+    // Started again: it runs, alerts, and only then is removed.
+    t.fake.enqueueWorker((req) => ({ text: req.lastUser.includes("was cut off") ? "Done once." : "no warning" }));
+    // The chat's agent passes the run's result on.
+    t.fake.fallback = (req) => ({ text: req.lastUser.includes("Done once.") ? "Done once." : "Done." });
+    const alert = t.host.waitFor((e) => e.type === "alert" && e.title === "One-off" && e.body === "Done once.", 60_000);
+    const gone = t.host.waitFor((e) => e.type === "schedule.deleted" && e.scheduleId === s.id, 60_000);
+    schedules.start();
+    expect(((await alert) as Extract<EventEnvelope, { type: "alert" }>).body).toBe("Done once.");
+    await gone;
+    expect((await t.host.call("schedules.list", {})).schedules).toEqual([]);
+    expect(schedules.nextDueAt()).toBeUndefined();
+  }, 120_000);
+
+  test("the agent lists, changes and deletes schedules; bad timing is explained to it", async () => {
+    now = localToInstant("2026-11-06T10:00", NY);
+    const s = await agentCreates(t.mainChatId, { kind: "task", title: "Weekly review", prompt: "Review the week", cron: "0 17 * * 5" });
+    let results: string[] = [];
+    t.fake.enqueue(
+      { tools: [{ name: "mcp__krewbot__list_schedules", input: {} }] },
+      { tools: [{ name: "mcp__krewbot__update_schedule", input: { id: s.id, cron: "0 16 * * 5" } }] },
+      { tools: [{ name: "mcp__krewbot__create_schedule", input: { kind: "reminder", title: "Bad", cron: "0 9 31 2 *" } }] },
+      { tools: [{ name: "mcp__krewbot__create_schedule", input: { kind: "reminder", title: "Past", at: "2026-11-01T09:00" } }] },
+      { tools: [{ name: "mcp__krewbot__delete_schedule", input: { id: s.id } }] },
+      () => {
+        results = t.fake.mainRequests.slice(-5).map((r) => r.toolResults[0]?.text ?? "");
+        return { text: "done" };
+      },
+    );
+    await t.ask(t.mainChatId, "tidy up my schedules", { timeZone: NY });
+    expect(results[0]).toContain('"Weekly review"');
+    expect(results[1]).toContain('cron "0 16 * * 5"');
+    expect(results[1]).toMatch(/Nov 6, 2026(,| at) 4:00\sPM/); // ICU versions differ on the joiner
+    expect(results[2]).toContain("never happens");
+    expect(results[3]).toContain("already passed");
+    expect(results[4]).toContain('Deleted task "Weekly review"');
+    expect(t.app.services.schedules.list()).toEqual([]);
+  }, 120_000);
+});
+
+describe("scheduled tasks as workers (workers D30, D31)", () => {
+  const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 30_000) => {
+    const end = Date.now() + ms;
+    while (!(await ok())) {
+      if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+      await Bun.sleep(50);
+    }
+  };
+  const lives = () => (t.app.services.turns as unknown as { env: { runtime(): { lives: Map<string, unknown> } } }).env.runtime().lives;
+  const runsOf = async (scheduleId: string) => (await t.host.call("workers.list", {})).workers.filter((w) => w.scheduleId === scheduleId);
+  const task = (chatId: string, title: string) =>
+    t.app.services.schedules.create({
+      kind: "task",
+      title,
+      prompt: `Do ${title}`,
+      chatId,
+      timeZone: "UTC",
+      when: { at: "2030-01-01T09:00" },
+    });
+
+  test("a run is a session of its own: not the chat's process, no workers of its own; Stop ends it and the chat's agent is told", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Digest" });
+    const s = task(chat.id, "Digest");
+    t.fake.enqueueWorker({ text: "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15", chunkDelayMs: 500 });
+    let told = "";
+    t.fake.fallback = (req) => {
+      if (req.lastUser.includes('"Digest"')) told = req.lastUser;
+      return { text: "Noted." };
+    };
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("its run", async () => (await runsOf(s.id)).some((w) => w.state === "running") && t.fake.workerRequests.length > 0);
+    const [run] = await runsOf(s.id);
+    expect(lives().has(run!.id)).toBe(true);
+    expect(lives().has(chat.id)).toBe(false);
+    const tools = (t.fake.workerRequests[0]!.body.tools as Array<{ name: string }>).map((x) => x.name);
+    expect(tools).not.toContain("Agent");
+
+    await t.host.call("workers.stop", { id: run!.id });
+    await until("it to stop", async () => (await runsOf(s.id))[0]?.state === "stopped");
+    await until("the chat's agent told", () => told.includes("was stopped"));
+    await until("its process closed", () => !lives().has(run!.id));
+  }, 90_000);
+
+  test("a chat's scheduled tasks run one at a time: the next starts when the one before ends (D30)", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Two" });
+    const first = task(chat.id, "First");
+    const second = task(chat.id, "Second");
+    t.fake.enqueueWorker({ text: "a b c d e f", chunkDelayMs: 300 }, { text: "second done" });
+    t.fake.fallback = () => ({ text: "Noted." });
+    await t.host.call("schedules.runNow", { id: first.id });
+    await t.host.call("schedules.runNow", { id: second.id });
+    await until("the first's run", async () => (await runsOf(first.id)).length === 1);
+    expect(await runsOf(second.id)).toEqual([]);
+    await until("the second's run, after the first", async () => (await runsOf(second.id)).length === 1);
+    expect((await runsOf(first.id))[0]!.state).toBe("done");
+    await until("the second's end", async () => (await runsOf(second.id))[0]!.state === "done");
+  }, 90_000);
+
+  test("tasks of different chats run at once: a long run in one chat doesn't hold back another chat's (2026-11-23)", async () => {
+    const a = (await t.host.call("chats.create", { title: "Long" })).chat;
+    const b = (await t.host.call("chats.create", { title: "Quick" })).chat;
+    const long = task(a.id, "Long A");
+    const quick = task(b.id, "Quick B");
+    t.fake.enqueueWorker({ text: "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15", chunkDelayMs: 1_000 }, { text: "B done." });
+    t.fake.fallback = () => ({ text: "Noted." });
+    await t.host.call("schedules.runNow", { id: long.id });
+    // A's model request first, or B's takes A's long script (seen on Linux CI).
+    await until("A's run", async () => (await runsOf(long.id)).length === 1 && t.fake.workerRequests.length > 0);
+    await t.host.call("schedules.runNow", { id: quick.id });
+    await until("B's run while A's goes on", async () => (await runsOf(quick.id))[0]?.state === "done");
+    expect((await runsOf(long.id))[0]!.state).toBe("running");
+    await t.host.call("workers.stop", { id: (await runsOf(long.id))[0]!.id });
+    await until("A stopped", async () => (await runsOf(long.id))[0]!.state === "stopped");
+    for (const c of [a, b]) await t.app.services.turns.idle(c.id);
+  }, 90_000);
+});
+
+describe("quiet results (workers D27, D28)", () => {
+  const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 30_000) => {
+    const end = Date.now() + ms;
+    while (!(await ok())) {
+      if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+      await Bun.sleep(50);
+    }
+  };
+  const task = (srv: TestServer, chatId: string, title: string) =>
+    srv.app.services.schedules.create({
+      kind: "task",
+      title,
+      prompt: `Check ${title}`,
+      chatId,
+      timeZone: "UTC",
+      when: { at: "2030-01-01T09:00" },
+    });
+  const lives = () => (t.app.services.turns as unknown as { env: { runtime(): { lives: Map<string, unknown> } } }).env.runtime().lives;
+  const busy = () => (t.app.services.clock as unknown as { busy(): string[] }).busy();
+  const rowOf = async (srv: TestServer, id: string) => (await srv.host.call("schedules.list", {})).schedules.find((x) => x.id === id)!;
+
+  test("a run that found nothing new stays quiet: only its Schedules row and its chat say so", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Quiet" });
+    const s = task(t, chat.id, "Inbox");
+    let brief = "";
+    t.fake.enqueueWorker((req) => {
+      brief = req.lastUser;
+      return { text: "Looked at the inbox: nothing new.\nResult: no change\nTell the user: no" };
+    });
+    let alerts = 0;
+    const off = t.host.onEvent((e) => void (e.type === "alert" && e.title === "Inbox" && alerts++));
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("its row", async () => (await rowOf(t, s.id)).lastResult === "no change");
+    // Its Workers row says it too: each run its own (the runs list of a schedule's merged row).
+    expect((await t.host.call("workers.list", {})).workers.find((w) => w.scheduleId === s.id)?.result).toBe("no change");
+    await Bun.sleep(5_000); // past the results' window (100 ms in tests) and a wake's start
+    off();
+    expect(brief).toContain("Tell the user: no");
+    // Unfinished checks with nothing found and nothing to do stay quiet too (D44, after an hourly Resy watch alerted every partial run).
+    expect(brief).toContain("also when some checks didn't finish");
+    expect(alerts).toBe(0);
+    expect(t.fake.mainRequests.some((r) => r.lastUser.includes('"Inbox"'))).toBe(false); // the chat's agent wasn't woken
+    // Asked, the chat's agent sees how it went in its schedules (not woken isn't blind).
+    let listed = "";
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__list_schedules", input: {} }] }, (req) => {
+      listed = req.toolResults[0]?.text ?? "";
+      return { text: "ok" };
+    });
+    await t.ask(chat.id, "did the inbox check find anything?");
+    expect(listed).toMatch(/"Inbox".*, last result: no change/);
+  }, 60_000);
+
+  test("one worth telling reaches the chat's agent without its two closing lines, and alerts", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Told" });
+    const s = task(t, chat.id, "Prices");
+    t.fake.enqueueWorker({ text: "The lamp dropped to $40.\nResult: price dropped\nTell the user: yes" });
+    let note = "";
+    t.fake.fallback = (req) => {
+      note = req.lastUser;
+      return { text: "The lamp is $40 now." };
+    };
+    const alert = t.host.waitFor((e) => e.type === "alert" && e.title === "Prices", 30_000);
+    await t.host.call("schedules.runNow", { id: s.id });
+    expect(((await alert) as Extract<EventEnvelope, { type: "alert" }>).body).toBe("The lamp is $40 now.");
+    expect(note).toContain("The lamp dropped to $40.");
+    expect(note).not.toContain("Tell the user: yes");
+    expect(note).not.toContain("Result: price dropped");
+    expect((await rowOf(t, s.id)).lastResult).toBe("price dropped");
+    // Nobody was using the chat: its process closes after the reply, holding nothing awake (2026-11-23).
+    await until("its process closed", () => !lives().has(chat.id) && !busy().includes(`chat ${chat.id} open`));
+  }, 60_000);
+
+  test("a chat in use keeps its process open after answering a scheduled result", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "In use" });
+    t.fake.enqueue({ text: "Hi." });
+    await t.ask(chat.id, "hi");
+    const s = task(t, chat.id, "Weather");
+    t.fake.enqueueWorker({ text: "Rain at 5.\nResult: rain\nTell the user: yes" });
+    t.fake.fallback = () => ({ text: "Rain at 5." });
+    const alert = t.host.waitFor((e) => e.type === "alert" && e.title === "Weather", 30_000);
+    await t.host.call("schedules.runNow", { id: s.id });
+    await alert;
+    await t.app.services.turns.idle(chat.id);
+    await Bun.sleep(500);
+    expect(lives().has(chat.id)).toBe(true);
+    expect(busy()).toContain(`chat ${chat.id} open`);
+  }, 60_000);
+
+  test("results landing close together wake the chat's agent once, together", async () => {
+    const srv = await startTestServer({ resultWindowMs: 5_000 });
+    try {
+      const chat = srv.app.services.chats.create("Both");
+      const a = task(srv, chat.id, "Mail");
+      const b = task(srv, chat.id, "Calendar");
+      srv.fake.enqueueWorker(
+        { text: "2 new emails.\nResult: 2 new\nTell the user: yes" },
+        { text: "A new invite.\nResult: 1 invite\nTell the user: yes" },
+      );
+      srv.fake.fallback = () => ({ text: "Two things came in." });
+      const alert = srv.host.waitFor((e) => e.type === "alert" && e.title === "2 scheduled tasks", 30_000);
+      await srv.host.call("schedules.runNow", { id: a.id });
+      await srv.host.call("schedules.runNow", { id: b.id });
+      await alert;
+      expect(srv.fake.mainRequests).toHaveLength(1);
+      expect(srv.fake.mainRequests[0]!.lastUser).toContain('"Mail"');
+      expect(srv.fake.mainRequests[0]!.lastUser).toContain('"Calendar"');
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+});
+
+test("a scheduled run the last start cut off goes at the next start, unseen (D38); its schedule runs it again (D31)", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = join(mkdtempSync(join(tmpdir(), "lm-sched-")), "home");
+  (await import("node:fs")).mkdirSync(home);
+  let s = await startTestServer({ home });
+  let runId: string;
+  try {
+    const chat = s.app.services.chats.create("Cut");
+    runId = s.app.services.chats.createWorker(chat.id, "Cut", { scheduleId: "s-gone" }).id;
+    // Cut off mid-reply: the next start marks such replies failed, which would read "Failed".
+    s.app.services.chats.addMessage(runId, "agent", [], "streaming");
+  } finally {
+    await s.stop();
+  }
+  s = await startTestServer({ home });
+  try {
+    expect(s.app.services.chats.exists(runId)).toBe(false);
+    expect((await s.host.call("workers.list", {})).workers.some((w) => w.id === runId)).toBe(false);
+  } finally {
+    await s.stop();
+    rmSync(join(home, ".."), { recursive: true, force: true });
+  }
+}, 60_000);

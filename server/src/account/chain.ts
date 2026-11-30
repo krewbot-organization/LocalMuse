@@ -1,0 +1,49 @@
+// The approval chain (the cloud's apple-sign-in-spec.md §4, D180, D183): `lm-approve` {oh, did, name, platform, by,
+// iat, jti} signed by device `by` says "device `did` is approved on account `oh`". A device's chain runs from a link
+// signed by the account's root (its first device) down to the one naming it. No server can forge one.
+import { SignedError, verify } from "../relay/signed.ts";
+
+export const MAX_CHAIN_LINKS = 16;
+
+export interface ChainCheck {
+  oh: string;
+  /** The account's root (its first device's key ID); none yet (hosted, before its first device). */
+  root?: string;
+  /** The device the chain is for. */
+  did: string;
+  /** When `did` was removed from this account (seconds), if it was. */
+  removedAt: (did: string) => number | undefined;
+  /** Hosted only (D183): the policy's admin key ID, whose lm-approve may start a chain. */
+  adminKey?: string;
+  nowSeconds: number;
+}
+
+/**
+ * Whether `chain` approves `want.did` on `want.oh`: every link verifies and is signed by the key it names (`by`),
+ * the first by the root (or, hosted, the admin key), each next by the device the one before approved, all for
+ * the same account, the last naming the device, and no signer removed at or before its link's iat. The root itself
+ * needs no link (an empty chain).
+ */
+export async function chainApproves(chain: unknown, want: ChainCheck): Promise<boolean> {
+  if (want.did === want.root && Array.isArray(chain) && chain.length === 0) return true;
+  if (!Array.isArray(chain) || chain.length === 0 || chain.length > MAX_CHAIN_LINKS) return false;
+  let approved: string | undefined;
+  for (const [i, link] of chain.entries()) {
+    let claims: Record<string, unknown>;
+    let signer: string;
+    try {
+      ({ claims, keyId: signer } = await verify("lm-approve", link, { now: want.nowSeconds }));
+    } catch (err) {
+      if (err instanceof SignedError) return false;
+      throw err;
+    }
+    const { oh, did, by, iat } = claims;
+    if (by !== signer || oh !== want.oh || typeof did !== "string" || typeof iat !== "number") return false;
+    const first = signer === want.root || (!!want.adminKey && signer === want.adminKey);
+    if (i === 0 ? !first : signer !== approved) return false;
+    const removed = want.removedAt(signer);
+    if (removed !== undefined && removed <= iat) return false;
+    approved = did;
+  }
+  return approved === want.did;
+}

@@ -1,0 +1,923 @@
+// Settings (design §6, §7, §9, §17): categories with a nav list. On the Mac a list of categories beside
+// the selected page; on the iPhone a drill-down list. A search field filters categories by keyword.
+import LocalMuseCore
+import SwiftUI
+#if os(iOS)
+import UIKit
+import UserNotifications
+#endif
+
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case muse, model, usage, connections, privacy, thisMac, account, advanced, alpha
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .muse: "KrewBot"
+        case .model: "Model"
+        case .usage: "Usage"
+        case .connections: "Connections"
+        case .privacy: "Privacy & Security"
+        case .thisMac: "This Mac"
+        case .account: "Account"
+        case .advanced: "Advanced"
+        case .alpha: "Alpha features"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .muse: "sparkles"
+        case .model: "cpu"
+        case .usage: "chart.bar"
+        case .connections: "puzzlepiece.extension"
+        case .privacy: "lock.shield"
+        case .thisMac: "laptopcomputer"
+        case .account: "person.crop.circle"
+        case .advanced: "slider.horizontal.3"
+        case .alpha: "flask"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .muse: "The assistant's name, look and instructions, and what it calls you."
+        case .model: "The model the assistant runs on, and where web searches go."
+        case .usage: "The tokens the assistant used, and how full each chat's context is."
+        case .connections: "Accounts, apps and services the assistant can use, with what it may do in each; the vault, skills, and reaching it away from home."
+        case .privacy: "What the assistant can reach, the passcode and the app lock, what macOS lets KrewBot do, and keeping the Mac awake."
+        case .thisMac: "Apps and data on this Mac the assistant can use."
+        case .account: "Your KrewBot account, only for cloud features."
+        case .advanced: "The background check-in, Tailscale, how this Mac runs KrewBot, and erasing everything."
+        case .alpha: "Features still being built: off, and nowhere in the apps, until you turn them on."
+        }
+    }
+
+    /// The summary for this device and assistant: only what the page shows there (A13).
+    func summary(hosted: Bool, modeSwitch: Bool) -> String {
+        switch self {
+        case .connections where hosted: "Accounts, apps and services the assistant can use, with what it may do in each; the vault and skills."
+        case .advanced where hosted: "The background check-in, and erasing everything."
+        case .advanced where !modeSwitch: "The background check-in, Tailscale, and erasing everything."
+        default: summary
+        }
+    }
+
+    /// Words a search matches, besides the title.
+    var keywords: [String] {
+        switch self {
+        case .muse: ["name", "color", "colour", "theme", "dark", "light", "appearance", "instructions", "tone", "avatar", "you"]
+        case .model: ["provider", "token", "key", "claude", "openai", "anthropic", "web search", "tavily", "search"]
+        case .usage: ["tokens", "context", "cost", "compaction", "metrics", "prometheus"]
+        case .connections: [
+            "accounts", "google", "gmail", "drive", "outlook", "microsoft", "composio", "mail", "calendar", "reminders", "contacts", "icloud", "imap",
+            "permissions", "connector", "mcp", "vault", "password", "skills", "remote", "away", "relay", "anywhere",
+        ]
+        case .privacy: ["permissions", "full access", "sandbox", "passcode", "lock", "face id", "touch id", "security",
+                        "accessibility", "full disk access", "automation", "screen recording", "keychain", "microphone",
+                        "awake", "sleep", "power", "disk"]
+        case .thisMac: ["messages", "cookies", "notes"]
+        case .account: ["krewbot account", "sign in", "sign out", "email", "plan", "cloud", "hosted", "delete account"]
+        case .alpha: ["alpha", "beta", "experimental", "preview", "friends", "early"]
+        case .advanced: ["check-in", "background", "schedule", "tailscale", "tailnet", "mode", "server", "version", "erase", "wipe", "reset", "delete", "danger"]
+        }
+    }
+
+    func matches(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return q.isEmpty || title.lowercased().contains(q) || keywords.contains { $0.contains(q) || q.contains($0) }
+    }
+}
+
+struct SettingsView: View {
+    let session: Session
+    var modeSwitch: ModeSwitch?
+    /// The page asked for from elsewhere (a Friends link while Friends is off opens Alpha features), else KrewBot.
+    @State private var page: SettingsPage? = SettingsPage(rawValue: AppActions.shared.settingsPage ?? "") ?? .muse
+    #if os(iOS)
+    @State private var openAlpha = AppActions.shared.settingsPage == SettingsPage.alpha.rawValue
+    #endif
+    @State private var query = ""
+    #if os(iOS)
+    @State private var notificationsOff = false
+    #endif
+
+    private var pages: [SettingsPage] {
+        SettingsPage.allCases.filter {
+            ($0 != .thisMac || session.macHost != nil) && ($0 != .alpha || !(session.info?.alpha ?? []).isEmpty) && $0.matches(query)
+        }
+    }
+
+    var body: some View {
+        #if os(macOS)
+        HStack(spacing: 0) {
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search settings", text: $query).textFieldStyle(.plain)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(MuseTheme.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(MuseTheme.line))
+                .padding(.horizontal, 10).padding(.top, 12)
+                // Never nothing selected: the List can clear its selection while a page is pushed over it (B4).
+                List(pages, selection: Binding(get: { page }, set: { if let p = $0 { page = p } })) { p in
+                    Label(p.title, systemImage: p.symbol)
+                        .tag(p)
+                        .accessibilityIdentifier("settings.\(p.rawValue)")
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .frame(width: 210)
+            .background(MuseTheme.sidebar.opacity(0.5))
+            Divider()
+            Group {
+                if let page, pages.contains(page) {
+                    SettingsPageView(session: session, page: page, modeSwitch: modeSwitch)
+                        .id(page)
+                } else {
+                    MuseEmptyState(title: "No settings match", symbol: "magnifyingglass", detail: "Try another word.")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(MuseTheme.canvas)
+        .navigationTitle("Settings")
+        .onChange(of: query) { _, _ in if let first = pages.first, page.map({ !pages.contains($0) }) ?? true { page = first } }
+        // On the stack's root, as on the iPhone: on the page itself they went when the page did, and Back from
+        // an app's page found See all without a destination (an empty page with a warning sign, B4).
+        .connectionDestinations(session)
+        .onAppear { AppActions.shared.settingsPage = nil }
+        // Asked for while Settings was already open (a Friends link while Friends is off).
+        .onChange(of: AppActions.shared.settingsPage) { _, p in
+            if let p, let asked = SettingsPage(rawValue: p) { page = asked; AppActions.shared.settingsPage = nil }
+        }
+        #else
+        List {
+            // Signed out (2026-11-28): the soft "Sign in with Apple" card at the top, as in the iPhone's own Settings.
+            if !KrewBotAccount.shared.signedIn && SignInWithAppleCard.canSignIn && query.isEmpty {
+                Section {
+                    SignInWithAppleCard(session: session)
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                } footer: {
+                    Text("Reach your assistants from all your devices.")
+                }
+            }
+            if notificationsOff { NotificationsOffRow() }
+            ForEach(pages) { p in
+                NavigationLink(value: p) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.title)
+                            Text(p.summary(hosted: session.isHosted, modeSwitch: modeSwitch != nil)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    } icon: {
+                        Image(systemName: p.symbol).foregroundStyle(MuseTheme.accent)
+                    }
+                }
+                .accessibilityIdentifier("settings.\(p.rawValue)")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(MuseTheme.canvas)
+        .searchable(text: $query, prompt: "Search settings")
+        .navigationTitle("Settings")
+        .task { notificationsOff = await NotificationsOffRow.areOff() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { notificationsOff = await NotificationsOffRow.areOff() }
+        }
+        // Every push in this stack is by value, with its destinations here (see AllConnectionsRoute).
+        .navigationDestination(for: SettingsPage.self) { SettingsPageView(session: session, page: $0, modeSwitch: modeSwitch) }
+        .navigationDestination(isPresented: $openAlpha) { SettingsPageView(session: session, page: .alpha, modeSwitch: modeSwitch) }
+        .connectionDestinations(session)
+        .onAppear { AppActions.shared.settingsPage = nil }
+        .onChange(of: AppActions.shared.settingsPage) { _, p in
+            if p == SettingsPage.alpha.rawValue { openAlpha = true; AppActions.shared.settingsPage = nil }
+        }
+        #endif
+    }
+}
+
+/// One category's page: a one-line description, then its sections.
+struct SettingsPageView: View {
+    let session: Session
+    let page: SettingsPage
+    var modeSwitch: ModeSwitch?
+    @Environment(\.appUpdate) private var appUpdate
+    @State private var confirmMode = false
+    /// The server this (self-built) Mac runs has joined the relay (by email): its footer then needn't say Tailscale is the only way.
+    @State private var serverJoinedRelay: Bool?
+    @State private var confirmErase = false
+    @State private var eraseWord = ""
+    @State private var erasing = false
+    @State private var modelChoice = ModelChoice()
+    /// Change… : the providers, sign-in and keys (a sheet, apart from the model menus).
+    @State private var changingProvider = false
+    @State private var providerChoice = ModelChoice()
+    @State private var tavilyKey = ""
+    @State private var name = ""
+    @State private var userName = ""
+    @State private var instructions = ""
+    @State private var instructionsLoaded = false
+    @State private var message: String?
+    @State private var error: String?
+
+    var body: some View {
+        Form {
+            Section {
+                EmptyView()
+            } header: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(page.title, systemImage: page.symbol).font(MuseTheme.title).foregroundStyle(.primary)
+                    Text(page.summary(hosted: session.isHosted, modeSwitch: modeSwitch != nil)).font(.callout).foregroundStyle(.secondary)
+                }
+                .textCase(nil)
+                .padding(.bottom, 4)
+            }
+            switch page {
+            case .muse: muse
+            case .model: model
+            case .usage: UsageSections(session: session)
+            case .connections: connections
+            case .privacy: privacy
+            case .thisMac:
+                Section {
+                    MacSettingsCard(session: session)
+                } footer: {
+                    Text("The assistant can use Notes, Spotlight and the clipboard on this Mac (Calendar, Reminders and Contacts are in Connections). Messages is off until you turn it on; sending always asks.")
+                }
+            case .account: AccountSection(session: session, openLocalCopy: modeSwitch?.openLocalCopy)
+            case .advanced: advanced
+            case .alpha: AlphaFeaturesSection(session: session)
+            }
+            if let message { Text(message).foregroundStyle(.secondary) }
+            if let error { Text(error).foregroundStyle(MuseTheme.danger) }
+        }
+        .formStyle(.grouped)
+        // Every field the same: its name inside it as a placeholder (a grouped Form puts the name on one side
+        // and the text on the other on the Mac).
+        .textFieldStyle(MuseFieldStyle())
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+        .background(MuseTheme.canvas)
+        #if os(iOS)
+        .navigationTitle(page.title)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .onChange(of: session.info?.model) { _, _ in syncModelChoice() }
+        .sheet(isPresented: $changingProvider) {
+            ProviderSheet(session: session, choice: $providerChoice) { done in
+                changingProvider = false
+                message = done
+            }
+        }
+        .task(id: session.isConnected) {
+            name = session.info?.assistantName ?? ""
+            userName = session.info?.userName ?? ""
+            syncModelChoice()
+            guard page == .muse, session.isConnected, !instructionsLoaded else { return }
+            if let text = try? await session.instructions() {
+                instructions = text
+                instructionsLoaded = true
+            }
+        }
+    }
+
+    // MARK: - Muse
+
+    @ViewBuilder private var muse: some View {
+        Section("Assistant") {
+            museTextField("Name", text: $name)
+                .onSubmit { run { try await session.setAssistantName(name) } }
+            Button("Save name") { run { try await session.setAssistantName(name) } }
+                .buttonStyle(MusePrimaryButtonStyle())
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || name == session.info?.assistantName)
+            museTextField("What should I call you?", text: $userName)
+                .onSubmit { run { try await session.setUserName(userName) } }
+            Button("Save your name") { run { try await session.setUserName(userName); message = "Saved." } }
+                .buttonStyle(MusePrimaryButtonStyle())
+                .disabled(userName == (session.info?.userName ?? "") || !session.isConnected)
+        }
+        Section {
+            HStack(spacing: 14) {
+                ForEach(MusePalette.all, id: \.id) { p in
+                    let on = session.avatarColor == p.id
+                    Button {
+                        run { try await session.setAppearance(avatarColor: p.id) }
+                    } label: {
+                        VStack(spacing: 6) {
+                            MuseAvatar(size: 34, mood: on ? .happy : .idle, lively: false)
+                                .environment(\.musePalette, p)
+                                .padding(4)
+                                .overlay(Circle().strokeBorder(on ? MuseTheme.accent : .clear, lineWidth: 2))
+                            Text(p.name).font(.caption).foregroundStyle(on ? .primary : .secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(p.name) color")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .disabled(!session.isConnected)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            Picker("Theme", selection: .init(
+                get: { session.info?.appearance?.theme ?? .system },
+                set: { t in run { try await session.setAppearance(theme: t) } })) {
+                Text("System").tag(AppearanceInfo.Theme.system)
+                Text("Light").tag(AppearanceInfo.Theme.light)
+                Text("Dark").tag(AppearanceInfo.Theme.dark)
+            }
+            .pickerStyle(.segmented)
+            .disabled(!session.isConnected)
+        } header: {
+            Text("Look")
+        } footer: {
+            Text("The color of the assistant's face, and light or dark, on all your devices.")
+        }
+        Section {
+            MuseDetails(title: "Read instructions", text: instructions.isEmpty ? "No custom instructions yet." : instructions)
+            DisclosureGroup("Edit instructions") {
+                TextEditor(text: $instructions).frame(minHeight: 140).font(.body)
+                Button("Save instructions") { run { try await session.setInstructions(instructions); message = "Instructions saved." } }
+                    .buttonStyle(MusePrimaryButtonStyle())
+                    .disabled(!instructionsLoaded)
+            }
+        } header: {
+            Text("Your instructions")
+        } footer: {
+            Text("Tone, language and brevity. You can also just ask the assistant to change them.")
+        }
+    }
+
+    // MARK: - Model
+
+    @ViewBuilder private var model: some View {
+        // Two questions, apart (review of 2026-11-27): how KrewBot reaches a model, set once (one row; the providers,
+        // sign-in and keys behind Change…), and which model does what, changed often (named for what it does).
+        Section("Model") {
+            HStack(spacing: 10) {
+                if let p = currentProvider { ConnectionIcon(id: p.logo, size: 28) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(currentProvider?.label ?? "Not set up").font(.body.weight(.medium))
+                    modelStatus.font(.caption)
+                }
+                Spacer(minLength: 8)
+                Button(currentProvider == nil ? "Set up…" : "Change…") { openProviders() }
+                    .buttonStyle(MuseSecondaryButtonStyle())
+                    .accessibilityIdentifier("model.change")
+            }
+            // Something to fix: said here, with the way to fix it.
+            if session.info?.model.status == .needsReplacing {
+                Label(currentProvider?.signsIn == true ? "Signed out of your plan. Sign in again to keep chatting." : "The key stopped working. Paste a new one.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(MuseTheme.danger)
+                Button(currentProvider?.signsIn == true ? "Sign in again" : "Paste a new key") { openProviders() }
+                    .buttonStyle(MusePrimaryButtonStyle())
+            }
+        }
+        if let p = currentProvider {
+            Section {
+                if modelMenusAbove {
+                    ModelMenu(session: session, provider: p, title: "Chats", model: applyingAtOnce(\.model),
+                              defaultModel: p == .claudeSubscription ? session.info?.model.engineDefault : p.defaultModel,
+                              defaultNote: p == .claudeSubscription ? "Claude Code picks" : nil)
+                } else {
+                    LabeledContent("Chats", value: chosenName(session.info?.model.model, default: p.defaultModel))
+                }
+            } footer: {
+                Text(p.picksFromList ? "Used in your chats. Opus is the most capable and uses your plan faster; Haiku is the quickest."
+                                     : "Used in your chats. Change it with Change… above.")
+            }
+            Section {
+                if modelMenusAbove {
+                    ModelMenu(session: session, provider: p, title: "Check-ins, Feed and titles", model: applyingAtOnce(\.fastModel),
+                              defaultModel: p.defaultFastModel, defaultNote: nil)
+                } else {
+                    LabeledContent("Check-ins, Feed and titles", value: chosenName(session.info?.model.fastModel, default: p.defaultFastModel))
+                }
+            } footer: {
+                Text("Runs on its own a few times a day, and names new chats: a fast model keeps it light on your plan.")
+            }
+        }
+        Section {
+            LabeledContent("Searches go to", value: session.info?.webSearch.service ?? "Nothing set up")
+            museSecureField(session.info?.webSearch.tavilyKey == true ? "Tavily key saved (paste to replace)" : "Tavily key (optional fallback)", text: $tavilyKey)
+            HStack(spacing: 10) {
+                Button("Save key") { run { try await session.setTavilyKey(tavilyKey); tavilyKey = ""; message = "Tavily key saved." } }
+                    .buttonStyle(MusePrimaryButtonStyle())
+                    .disabled(tavilyKey.count < 10 || !session.isConnected)
+                if session.info?.webSearch.tavilyKey == true {
+                    Button("Remove key", role: .destructive) { run { try await session.setTavilyKey(nil) } }
+                        .buttonStyle(MuseSecondaryButtonStyle(tint: MuseTheme.danger))
+                }
+            }
+        } header: {
+            Text("Web search")
+        } footer: {
+            Text("The assistant searches the web in chats and for the daily news in your Feed. Searches use your model provider's built-in search when it has one; Tavily is used otherwise, or when that fails. Queries go to that service.")
+        }
+    }
+
+    // MARK: - Connections
+
+    @ViewBuilder private var connections: some View {
+        if session.connections.isEmpty {
+            // A server from before connections: its accounts, as they were, and its apps.
+            Section("Accounts") { AccountsCard(session: session) }
+            Section("Apps") { ConnectorsCard(session: session) }
+        } else {
+            ConnectionsSections(session: session)
+        }
+        // A hosted assistant browses with the Chromium in its container: nothing to pick (A13).
+        if !session.isHosted { browserSection }
+        Section {
+            VaultCard(session: session)
+        } header: {
+            Text("Vault")
+        } footer: {
+            Text("Passwords and keys the assistant can use without seeing them.")
+        }
+        Section {
+            SkillsCard(session: session)
+        } header: {
+            Text("Skills")
+        } footer: {
+            // The folder is on the Mac running KrewBot: said only there (A13).
+            Text(session.thisDeviceIsHost
+                 ? "Instructions the assistant can follow for specific jobs. Ask it to make one, or add a folder with a SKILL.md to ~/KrewBot/skills."
+                 : "Instructions the assistant can follow for specific jobs. Ask it to make one.")
+        }
+        // A hosted assistant is always reachable from anywhere: nothing to set up (A13).
+        if !session.isHosted {
+            Section {
+                RelayCard(session: session)
+            } header: {
+                Text("Away from home")
+            } footer: {
+                Text("Your devices reach the assistant from anywhere through KrewBot; the connection is end-to-end encrypted, so KrewBot can't read it.")
+            }
+        }
+    }
+
+    @ViewBuilder private var browserSection: some View {
+        Section {
+            Picker("Browser", selection: .init(
+                get: { session.info?.browser?.engine ?? "your-chrome" },
+                set: { e in run { try await session.setBrowserEngine(e) } })) {
+                Text("Your Chrome (recommended)").tag("your-chrome")
+                Text("KrewBot's own Chrome").tag("chrome")
+                Text("Chromium").tag("chromium")
+            }
+            .disabled(!session.isConnected)
+        } header: {
+            Text("Browser")
+        } footer: {
+            Text("What the assistant browses with. Your Chrome: it works in windows of its own in your Chrome, signed in where you are, so sites trust it like they trust you; your tabs aren't touched. Chrome asks “Allow remote debugging?” each time KrewBot starts: KrewBot clicks Allow itself when it has Accessibility, otherwise you click it. KrewBot's own Chrome is separate from yours, with its own logins (start it from a copy of a Chrome profile, or import cookies). A server in a container uses Chromium, with a real window on a virtual screen.")
+        }
+    }
+
+    // MARK: - Privacy & Security
+
+    @ViewBuilder private var privacy: some View {
+        // Two layers (permissions model of 2026-11-15): system permissions, the sticky boundary (KrewBot's own
+        // switches here, macOS's mirrored below), then the actions you set to Always.
+        Section {
+            Toggle(session.info?.headless == true ? "Full access" : "Full access to the Mac running KrewBot", isOn: .init(
+                get: { session.info?.fullAccess ?? false },
+                set: { on in run { try await session.setFullAccess(on) } }))
+                .disabled(session.info?.headless == true)
+            Text(session.info?.headless == true
+                 ? "Always on for a KrewBot server: the approval rules decide what needs your OK."
+                 : "Off: the assistant can only use its workspace and memory folders, and asks to step outside them. On: it can work anywhere on that Mac, still under the approval rules.")
+                .font(.caption).foregroundStyle(.secondary)
+        } header: {
+            Text("System permissions")
+        } footer: {
+            Text("The boundary the assistant works within. Only you change these: the assistant can ask, never loosen them itself.")
+        }
+        MacPermissionsSection(session: session)
+        AlwaysSection(session: session)
+        if let line = session.calendarSharedWithFriends {
+            Section {
+                Text(line).accessibilityIdentifier("privacy.friendsCalendar")
+            } header: {
+                Text("Friends")
+            } footer: {
+                Text("Their assistants can read your calendar at that level without asking you each time. Change it in Friends.")
+            }
+        }
+        PasscodeSettings(session: session)
+        PowerSection(session: session)
+        Section("Improve KrewBot") {
+            Toggle("Share conversations with the KrewBot team", isOn: .init(
+                get: { session.info?.shareConversations ?? false },
+                set: { on in run { try await session.setShareConversations(on) } }))
+                .disabled(session.info?.shareConversations == nil)
+            Text("Your conversations with the assistant go to the KrewBot team, so they can see what people ask and where it falls short. Passwords, keys and card numbers are removed first. Your name and email aren't added (this assistant is an anonymous ID), but what you write can mention people and things. Off: nothing is shared.")
+                .font(.caption).foregroundStyle(.secondary)
+            // Absent when this server can't send reports (or is older): nothing to switch.
+            if let offers = session.info?.bugReports {
+                Toggle("Offer to send bug reports", isOn: .init(
+                    get: { offers },
+                    set: { on in run { try await session.setBugReports(on) } }))
+                Text("When something in KrewBot goes wrong, the assistant may ask once whether to send a bug report. Nothing is sent unless you say yes and press Send. Off: it doesn't offer; you can still ask it for a report.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - Advanced
+
+    @ViewBuilder private var advanced: some View {
+        Section {
+            CheckInCard(session: session)
+        } header: {
+            Text("Background check-in")
+        } footer: {
+            Text("Looks at new mail and calendar changes, keeps Tracking current and posts to the Feed. It messages you only when something is urgent.")
+        }
+        if !session.isHosted { // a hosted assistant is reached through the relay only (UX 5)
+            Section {
+                TailscaleCard(session: session)
+                    .task(id: session.state == .connected) {
+                        guard session.thisDeviceIsHost, session.state == .connected, let s = try? await session.relayStatus() else { return }
+                        serverJoinedRelay = s.registeredBy != nil
+                    }
+            } header: {
+                Text("Reach it over your own tailnet")
+            } footer: {
+                // A self-built app can't use the KrewBot relay (design §4): this is its way away from home, when
+                // it's the client, or its server hasn't joined the relay (joined, the published iPhone app reaches
+                // it there; item 19 of the review of 2026-11-16).
+                if (session.relayHomeOnlyReason == AttestError.selfBuilt.code || !PublishedBuild.isPublished)
+                    && (!session.thisDeviceIsHost || serverJoinedRelay != true) {
+                    Text("This build of KrewBot can't connect through KrewBot's servers, so Tailscale is how your devices reach KrewBot away from home.")
+                } else {
+                    Text("Optional. Tailscale lets devices in your tailnet reach KrewBot directly; away from home, KrewBot already reaches it.")
+                }
+            }
+        }
+        if let modeSwitch {
+            Section("How this Mac runs KrewBot") {
+                Text(modeSwitch.summary).font(.callout).foregroundStyle(.secondary)
+                Button(modeSwitch.button) { confirmMode = true }
+                    .buttonStyle(MuseSecondaryButtonStyle())
+                    .confirmationDialog(modeSwitch.button, isPresented: $confirmMode) {
+                        Button(modeSwitch.button, action: modeSwitch.action)
+                    } message: { Text(modeSwitch.confirm) }
+            }
+        }
+        Section("About") {
+            #if os(macOS)
+            if let appUpdate { AppVersionRows(update: appUpdate) }
+            #endif
+            // The assistant's own version (its server's), wherever it runs.
+            LabeledContent(appUpdate == nil ? "Version" : "Assistant", value: session.info?.version ?? "–")
+        }
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Deletes all of KrewBot's data on the server and starts again from the first run. It can't be undone.")
+                    .font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Button("Erase everything…", systemImage: "trash") { confirmErase = true }
+                        .buttonStyle(MuseSecondaryButtonStyle(tint: MuseTheme.danger))
+                        .disabled(!session.isConnected || erasing)
+                        .accessibilityIdentifier("settings.erase")
+                    if erasing {
+                        ProgressView().controlSize(.small)
+                        Text("Erasing…").font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            // A typed confirmation (decision 12): the passcode only locks the app now.
+            .alert("Erase everything?", isPresented: $confirmErase) {
+                TextField("Type erase", text: $eraseWord)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("settings.erase.word")
+                Button("Erase everything", role: .destructive, action: erase)
+                    .disabled(eraseWord.trimmingCharacters(in: .whitespaces).lowercased() != "erase")
+                Button("Cancel", role: .cancel) { eraseWord = "" }
+            } message: {
+                Text(eraseWarning)
+            }
+        } header: {
+            Label("Danger zone", systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
+        }
+    }
+
+    /// What Erase everything deletes (design §17), said plainly before the typed confirmation.
+    private var eraseWarning: String {
+        let what = "This permanently deletes everything on the server running KrewBot: chats, memory, the workspace, skills, Spaces, settings, mail and calendar accounts, the vault and the model key. Every paired device is unpaired."
+        let then = session.thisDeviceIsHost
+            ? "KrewBot on this Mac then starts again from the first run."
+            : "This device is unpaired, and KrewBot starts again from the first run on the server."
+        return "\(what) \(then) It can't be undone. Type erase to confirm."
+    }
+
+    private func erase() {
+        error = nil
+        message = nil
+        erasing = true
+        let typed = eraseWord
+        eraseWord = ""
+        Task {
+            defer { erasing = false }
+            do { try await session.eraseServer(typed: typed) } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    // MARK: - helpers
+
+    private var providerLabel: String {
+        guard let id = session.info?.model.provider else { return "Not set up" }
+        let label = ModelProvider(rawValue: id)?.label ?? id
+        // The model by name ("Claude Opus 5.5"), not its ID.
+        return session.info?.model.model.flatMap { $0.isEmpty ? nil : $0 }.map { "\(label) · \(ModelProvider.displayName($0))" } ?? label
+    }
+
+    /// The provider in use is one whose models are a short list (Anthropic's), signed in or with its key saved.
+    private var modelMenusAbove: Bool { currentProvider?.picksFromList == true && session.info?.model.status != .notConfigured }
+
+    /// The model menus start from what the assistant uses, and follow it when it changes (Change…, another device).
+    private func syncModelChoice() {
+        guard let id = session.info?.model.provider, let p = ModelProvider(rawValue: id) else { return }
+        modelChoice.provider = p
+        // Signed in or with its key saved: another of its models needs nothing pasted (F1).
+        modelChoice.saved = session.info?.model.status == .notConfigured ? nil : p
+        modelChoice.model = session.info?.model.model ?? ""
+        modelChoice.fastModel = session.info?.model.fastModel ?? ""
+    }
+
+    /// The provider the assistant uses now.
+    private var currentProvider: ModelProvider? { session.info?.model.provider.flatMap(ModelProvider.init(rawValue:)) }
+
+    /// "Claude Opus 5.5", or "Claude Haiku 5.5 (default)" when none is chosen.
+    private func chosenName(_ id: String?, default fallback: String?) -> String {
+        if let id, !id.isEmpty { return ModelProvider.displayName(id) }
+        return fallback.map { "\(ModelProvider.displayName($0)) (default)" } ?? "Default"
+    }
+
+    /// The providers, sign-in and keys, in a sheet: the choice starts as what's in use.
+    private func openProviders() {
+        var choice = modelChoice
+        choice.token = ""
+        if let p = currentProvider { choice.provider = p }
+        providerChoice = choice
+        changingProvider = true
+    }
+
+    /// A model menu's choice, saved as soon as it's made (F1): Save is further down the page.
+    private func applyingAtOnce(_ field: WritableKeyPath<ModelChoice, String>) -> Binding<String> {
+        Binding(get: { modelChoice[keyPath: field] }, set: { value in
+            guard value != modelChoice[keyPath: field] else { return }
+            modelChoice[keyPath: field] = value
+            let choice = modelChoice
+            run {
+                try await choice.save(to: session)
+                message = "Model saved."
+            }
+        })
+    }
+
+    @ViewBuilder private var modelStatus: some View {
+        switch session.info?.model.status {
+        case .ok: Label("Working", systemImage: "checkmark.circle.fill").foregroundStyle(MuseTheme.sage)
+        case .needsReplacing: Label("Model token needs replacing", systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
+        case .unknown: Text("Not used yet")
+        case .notConfigured, nil: Text("No token").foregroundStyle(.secondary)
+        }
+    }
+
+    private func run(_ work: @escaping () async throws -> Void) {
+        error = nil
+        message = nil
+        Task {
+            do { try await work() } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+extension View {
+    /// A connection's page, an app's page and See all, pushed from the Connections settings page.
+    func connectionDestinations(_ session: Session) -> some View {
+        navigationDestination(for: ConnectionRoute.self) { ConnectionDetailView(session: session, connectionId: $0.id) }
+            .navigationDestination(for: AllConnectionsRoute.self) { _ in AllConnectionsView(session: session) }
+            .navigationDestination(for: ConnectorRoute.self) { ConnectorDetail(session: session, connectorId: $0.id) }
+    }
+}
+
+#if os(iOS)
+/// Notifications turned off for KrewBot in the iPhone's Settings (A12): approvals, reminders and alerts can't
+/// reach you, so Settings says so, with the way to turn them back on.
+struct NotificationsOffRow: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button {
+            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+        } label: {
+            Label("Notifications are off — Open Settings", systemImage: "bell.slash")
+                .foregroundStyle(MuseTheme.danger)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("settings.notificationsOff")
+    }
+
+    /// Whether they're off (checked when Settings opens, and again when the app comes back).
+    static func areOff() async -> Bool {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
+    }
+}
+#endif
+
+/// Settings → Usage (design §21): tokens today and this month by model, and each chat's context against the point
+/// where the engine compacts it. Read-only.
+struct UsageSections: View {
+    let session: Session
+    @State private var usage: UsageInfo?
+    @State private var loaded = false
+
+    var body: some View {
+        Group {
+            if let usage {
+                models("Today", UsageInfo.ModelUsage.byModel(usage.today), empty: "Nothing used yet today.", friends: session.friendsGate.usage(usage.friends)?.today)
+                models("This month", UsageInfo.ModelUsage.byModel(usage.month), empty: "Nothing used yet this month.", friends: session.friendsGate.usage(usage.friends)?.month)
+                Section {
+                    if usage.chats.isEmpty {
+                        Text("No chats yet.").foregroundStyle(.secondary)
+                    }
+                    ForEach(usage.chats) { c in
+                        let full = c.compactAt ?? usage.compactAt
+                        let title = Self.title(c, mainChatId: session.chats.first { $0.kind == .main }?.id, assistantName: session.info?.assistantName)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(title).lineLimit(1)
+                                Spacer()
+                                Text("\(Self.short(c.tokens)) of \(Self.short(full))").monospacedDigit().foregroundStyle(.secondary)
+                            }
+                            ProgressView(value: Double(min(c.tokens, full)), total: Double(max(full, 1)))
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Self.spoken(title, tokens: c.tokens, compactAt: full))
+                        .accessibilityIdentifier("usage.chat.\(c.chatId)")
+                    }
+                } header: {
+                    Text("Chats")
+                } footer: {
+                    Text("How much of each chat the model reads on every reply.")
+                }
+                if let host = usage.metricsHost {
+                    Section {
+                        EmptyView()
+                    } footer: {
+                        Text("Sending metrics to \(host).").accessibilityIdentifier("usage.metrics")
+                    }
+                }
+            } else if !session.isConnected {
+                Text("Not connected.").foregroundStyle(.secondary)
+            } else if loaded {
+                Text("Usage can't be read right now.").foregroundStyle(.secondary)
+            } else {
+                ProgressView()
+            }
+        }
+        // Fresh while the page is open: it changes with every reply.
+        .task(id: session.isConnected) {
+            while session.isConnected, !Task.isCancelled {
+                await load()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        if let u = await session.usage() { usage = u }
+        loaded = true
+    }
+
+    /// What VoiceOver reads for a chat: its title and how full its context is, in words.
+    static func spoken(_ title: String, tokens: Int, compactAt: Int) -> String {
+        let percent = Int((Double(min(tokens, compactAt)) / Double(max(compactAt, 1)) * 100).rounded())
+        return "\(title), context \(percent) percent full"
+    }
+
+    /// The main chat goes by the assistant's name, as everywhere else in the app.
+    static func title(_ c: UsageInfo.ChatContext, mainChatId: String?, assistantName: String?) -> String {
+        c.chatId == mainChatId ? (assistantName ?? c.title) : c.title
+    }
+
+    @ViewBuilder private func models(_ title: String, _ rows: [UsageInfo.ModelUsage], empty: String, friends: UsageInfo.FriendsUsage?) -> some View {
+        Section {
+            if rows.isEmpty {
+                Text(empty).foregroundStyle(.secondary)
+            }
+            ForEach(rows) { m in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(m.name ?? m.model).lineLimit(1)
+                        Spacer()
+                        Text(Self.short(m.total)).monospacedDigit()
+                    }
+                    Text("\(Self.short(m.input)) in · \(Self.short(m.output)) out · \(Self.short(m.cacheRead)) cached · \(Self.short(m.cacheWrite)) cache writes")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            // Friend sessions run on the owner's model account (friends.md, 2026-11-25): part of the rows above.
+            if let friends, friends.runs > 0 || friends.total > 0 {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(Self.friendsLabel)
+                        Spacer()
+                        Text(Self.short(friends.total)).monospacedDigit()
+                    }
+                    .foregroundStyle(.secondary)
+                    Text(Self.friendsDetail(friends)).font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("usage.friends")
+            }
+        } header: {
+            Text(title)
+        }
+    }
+
+    /// The friend sessions' line: asking friends and answering them (2026-11-27; it was "Answering friends").
+    static let friendsLabel = "Friends"
+
+    /// "2 runs, asking and answering · included in the models above".
+    static func friendsDetail(_ f: UsageInfo.FriendsUsage) -> String {
+        "\(f.runs) \(f.runs == 1 ? "run" : "runs"), asking and answering · included in the models above"
+    }
+
+    /// 950, 1.2k, 142k, 5.1M.
+    static func short(_ n: Int) -> String {
+        switch n {
+        case ..<1_000: "\(n)"
+        case ..<10_000: String(format: "%.1fk", Double(n) / 1_000).replacingOccurrences(of: ".0k", with: "k")
+        case ..<1_000_000: "\(n / 1_000)k"
+        default: String(format: "%.1fM", Double(n) / 1_000_000).replacingOccurrences(of: ".0M", with: "M")
+        }
+    }
+}
+
+/// Change… in Settings → Model: how KrewBot reaches a model (the providers, signing in, a key), apart from the model
+/// menus on the page (review of 2026-11-27).
+struct ProviderSheet: View {
+    let session: Session
+    @Binding var choice: ModelChoice
+    let done: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var error: String?
+    @State private var saving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    // The provider in use keeps its models on the page; another one is chosen with its models here.
+                    ModelFields(choice: $choice, storage: session.keyStorageNote, session: session,
+                                onSignedIn: { done("Signed in. The assistant now uses your plan.") }, menusAbove: true)
+                } header: {
+                    Text("Your Claude or ChatGPT plan, an API key, or the free models.").textCase(nil)
+                }
+                if let error { Text(error).foregroundStyle(MuseTheme.danger) }
+            }
+            .formStyle(.grouped)
+            .textFieldStyle(MuseFieldStyle())
+            .scrollContentBackground(.hidden)
+            .background(MuseTheme.canvas)
+            .navigationTitle("How KrewBot reaches a model")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        saving = true
+                        error = nil
+                        Task {
+                            do {
+                                try await choice.save(to: session)
+                                done("Model saved.")
+                            } catch { self.error = error.localizedDescription }
+                            saving = false
+                        }
+                    }
+                    .disabled(!choice.isComplete || saving || !session.isConnected)
+                    .accessibilityIdentifier("provider.save")
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 560, idealWidth: 620, minHeight: 560, idealHeight: 640)
+        #endif
+        .accessibilityIdentifier("provider.sheet")
+    }
+}

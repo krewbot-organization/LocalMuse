@@ -1,0 +1,396 @@
+// Tracking (design §11): a checklist of open loops. Each item has a checkbox and a menu with Open in
+// chat, Snooze and Dismiss. Ticking an item done tells the agent (the server does that on its next turn).
+import LocalMuseCore
+import SwiftUI
+
+struct TrackingView: View {
+    let session: Session
+    let openChat: (String) -> Void
+    @State private var showSnoozed = false
+    @State private var error: String?
+    /// The item opened by a tap: its details, source and actions (B7: tapping one did nothing).
+    @State private var opened: TrackingItem.ID?
+
+    private var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    private var open: [TrackingItem] {
+        session.trackingItems.filter { $0.state == .open && !isSnoozed($0) }.sorted(by: Self.order)
+    }
+    private var snoozed: [TrackingItem] {
+        session.trackingItems.filter { $0.state == .open && isSnoozed($0) }.sorted { ($0.snoozedUntil ?? 0) < ($1.snoozedUntil ?? 0) }
+    }
+    /// Closed in the last day (the server sends those), so a mis-tick can be undone.
+    private var closed: [TrackingItem] {
+        session.trackingItems.filter { $0.state != .open }.sorted { ($0.closedAt ?? 0) > ($1.closedAt ?? 0) }
+    }
+
+    private func isSnoozed(_ item: TrackingItem) -> Bool { (item.snoozedUntil ?? 0) > now }
+
+    /// Urgent first, then by due date (undated last), then oldest first.
+    static func order(_ a: TrackingItem, _ b: TrackingItem) -> Bool {
+        if a.urgent != b.urgent { return a.urgent }
+        switch (a.dueDate, b.dueDate) {
+        case let (x?, y?) where x != y: return x < y
+        case (nil, _?): return false
+        case (_?, nil): return true
+        default: return a.createdAt < b.createdAt
+        }
+    }
+
+    var body: some View {
+        Group {
+            if open.isEmpty && snoozed.isEmpty && closed.isEmpty {
+                MuseEmptyState(title: "All clear", symbol: "checkmark.seal",
+                               detail: "Things that need doing show up here, from your chats and from my check-ins.")
+            } else {
+                List {
+                    if !open.isEmpty {
+                        Text(summary).font(.callout).foregroundStyle(.secondary)
+                            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+                    }
+                    ForEach(buckets, id: \.bucket) { group in
+                        Section {
+                            ForEach(group.items) { row($0) }
+                        } header: {
+                            Label(group.bucket.title, systemImage: group.bucket.symbol)
+                                .font(MuseTheme.headline)
+                                .foregroundStyle(group.bucket == .overdue ? MuseTheme.coral : .primary)
+                                .textCase(nil)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                    }
+                    if !snoozed.isEmpty {
+                        Section {
+                            DisclosureGroup("Snoozed (\(snoozed.count))", isExpanded: $showSnoozed) {
+                                ForEach(snoozed) { row($0) }
+                            }
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+                    if !closed.isEmpty {
+                        Section { ForEach(closed) { row($0) } } header: { DayHeader(title: "Closed today") }
+                    }
+                    if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+                }
+                .listStyle(.plain)
+                .animation(.snappy(duration: 0.3), value: session.trackingItems.map { "\($0.id)\($0.state)\($0.snoozedUntil ?? 0)" })
+                .musePage(width: MuseTheme.column)
+            }
+        }
+        .background(MuseTheme.canvas)
+        .navigationTitle("Tracking")
+        .sheet(isPresented: .init(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
+            // The live item, so ticking or snoozing it here shows at once.
+            if let item = session.trackingItems.first(where: { $0.id == opened }) {
+                TrackingDetail(item: item, snoozed: isSnoozed(item), chatTitle: chatTitle(item),
+                               setDone: { done in act { try await session.setTrackingDone(item.id, done: done) } },
+                               openInChat: { opened = nil; openInChat(item) },
+                               snooze: { until in opened = nil; act { try await session.snoozeTracking(item.id, until: until) } },
+                               dismiss: { opened = nil; act { try await session.dismissTracking(item.id) } })
+            }
+        }
+    }
+
+    private func openInChat(_ item: TrackingItem) {
+        openChat(session.chats.contains { $0.id == item.chatId } ? item.chatId : (session.mainChat?.id ?? item.chatId))
+    }
+
+    private func chatTitle(_ item: TrackingItem) -> String {
+        guard let chat = session.chats.first(where: { $0.id == item.chatId }), chat.kind != .main else {
+            return session.info?.assistantName ?? "KrewBot"
+        }
+        return chat.title
+    }
+
+    /// When an open item is due, for the sections.
+    enum Bucket: Int, CaseIterable {
+        case overdue, today, thisWeek, later, noDate
+        var title: String {
+            switch self {
+            case .overdue: "Overdue"
+            case .today: "Today"
+            case .thisWeek: "This week"
+            case .later: "Later"
+            case .noDate: "No date"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .overdue: "exclamationmark.circle"
+            case .today: "sun.max"
+            case .thisWeek: "calendar"
+            case .later: "calendar.badge.clock"
+            case .noDate: "tray"
+            }
+        }
+
+        static func of(_ item: TrackingItem, calendar: Calendar = .current, now: Date = Date()) -> Bucket {
+            guard let day = item.dueDate, let date = TrackingRow.date(day) else { return .noDate }
+            let today = calendar.startOfDay(for: now)
+            if date < today { return .overdue }
+            if calendar.isDate(date, inSameDayAs: today) { return .today }
+            if let week = calendar.date(byAdding: .day, value: 7, to: today), date < week { return .thisWeek }
+            return .later
+        }
+    }
+
+    private var buckets: [(bucket: Bucket, items: [TrackingItem])] {
+        let grouped = Dictionary(grouping: open) { Bucket.of($0) }
+        return Bucket.allCases.compactMap { b in grouped[b].map { (b, $0) } }
+    }
+
+    private var summary: String {
+        let urgent = open.filter(\.urgent).count
+        return "\(open.count) open" + (urgent > 0 ? " · \(urgent) urgent" : "")
+    }
+
+    private func row(_ item: TrackingItem) -> some View {
+        TrackingRow(item: item, snoozed: isSnoozed(item)) { done in
+            act { try await session.setTrackingDone(item.id, done: done) }
+        }
+        .museCard(padding: 14)
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+        // A tap anywhere but the tick or the source link opens it.
+        .contentShape(Rectangle())
+        .onTapGesture { opened = item.id }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens its details")
+        .contextMenu { menu(item) }
+        #if os(iOS)
+        .swipeActions(edge: .trailing) {
+            if item.state == .open {
+                Button(role: .destructive) { act { try await session.dismissTracking(item.id) } } label: { Label("Dismiss", systemImage: "xmark") }
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder private func menu(_ item: TrackingItem) -> some View {
+        Button("Open in chat", systemImage: "bubble.left") { openInChat(item) }
+        if item.state == .open {
+            Menu("Snooze", systemImage: "moon.zzz") {
+                ForEach(SnoozeChoice.all(), id: \.title) { choice in
+                    Button(choice.title) { act { try await session.snoozeTracking(item.id, until: choice.until) } }
+                }
+            }
+            Divider()
+            Button("Dismiss", systemImage: "xmark", role: .destructive) { act { try await session.dismissTracking(item.id) } }
+        }
+    }
+
+    private func act(_ work: @escaping () async throws -> Void) {
+        error = nil
+        Task { do { try await work() } catch { self.error = error.localizedDescription } }
+    }
+}
+
+/// A Tracking item opened: all of its status, when it's due, where it came from, the chat it belongs to, and
+/// what can be done with it.
+struct TrackingDetail: View {
+    let item: TrackingItem
+    let snoozed: Bool
+    let chatTitle: String
+    let setDone: (Bool) -> Void
+    let openInChat: () -> Void
+    let snooze: (Date) -> Void
+    let dismiss: () -> Void
+    @Environment(\.dismiss) private var close
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(item.title).font(.title3.weight(.semibold)).strikethrough(item.state != .open)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if item.urgent { MuseStatusPill(title: "Urgent", symbol: "flame.fill", tint: MuseTheme.coral) }
+                    }
+                    if !item.status.isEmpty {
+                        Text(item.status).foregroundStyle(.secondary).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let due = item.dueDate {
+                            Label("Due \(TrackingRow.dueText(due))", systemImage: "calendar")
+                                .foregroundStyle(TrackingRow.isOverdue(due) && item.state == .open ? MuseTheme.danger : .primary)
+                        }
+                        if snoozed, let until = item.snoozedUntil {
+                            Label("Snoozed until \(until.date.formatted(date: .abbreviated, time: .shortened))", systemImage: "moon.zzz")
+                        }
+                        if let source = source {
+                            if let s = item.sourceUrl, let url = URL(string: s) {
+                                Button { openURL(url) } label: { Label(source, systemImage: "arrow.up.right.square") }
+                                    .buttonStyle(.borderless).foregroundStyle(MuseTheme.accent)
+                            } else {
+                                Label(source, systemImage: "link")
+                            }
+                        }
+                        Label("From the chat \(chatTitle)", systemImage: "bubble.left")
+                        Label("Added \(item.createdAt.date.formatted(date: .abbreviated, time: .shortened))", systemImage: "clock")
+                        if item.state != .open, let closed = item.closedAt {
+                            Label("\(item.state == .done ? "Done" : "Dismissed") \(closed.date.formatted(date: .abbreviated, time: .shortened))",
+                                  systemImage: item.state == .done ? "checkmark.circle" : "xmark.circle")
+                        }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    VStack(spacing: 10) {
+                        if item.state != .dismissed {
+                            Button(item.state == .done ? "Mark not done" : "Mark done",
+                                   systemImage: item.state == .done ? "arrow.uturn.backward" : "checkmark") { setDone(item.state != .done) }
+                                .buttonStyle(MusePrimaryButtonStyle())
+                                .accessibilityIdentifier("tracking.detail.done")
+                        }
+                        Button("Open in chat", systemImage: "bubble.left", action: openInChat)
+                            .buttonStyle(MuseSecondaryButtonStyle())
+                        if item.state == .open {
+                            HStack(spacing: 10) {
+                                Menu {
+                                    ForEach(SnoozeChoice.all(), id: \.title) { choice in Button(choice.title) { snooze(choice.until) } }
+                                } label: { Label("Snooze", systemImage: "moon.zzz").frame(maxWidth: .infinity) }
+                                    .menuStyle(.button)
+                                    .buttonStyle(MuseSecondaryButtonStyle())
+                                Button("Dismiss", systemImage: "xmark", role: .destructive, action: dismiss)
+                                    .buttonStyle(MuseSecondaryButtonStyle(tint: MuseTheme.danger))
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(MuseTheme.canvas)
+            .navigationTitle("Tracking")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { close() } }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, idealWidth: 460, minHeight: 380)
+        #else
+        .presentationDetents([.medium, .large])
+        #endif
+        .accessibilityIdentifier("tracking.detail")
+    }
+
+    /// "Gmail · Anna": where it came from.
+    private var source: String? {
+        let host = item.sourceUrl.flatMap { URL(string: $0)?.host() }?.replacingOccurrences(of: "www.", with: "")
+        let kind: String? = host.map { h in
+            h.contains("mail.google") ? "Gmail" : h.contains("calendar.google") ? "Calendar" : h.contains("outlook") ? "Outlook" : h
+        }
+        let parts = [kind, item.sourceLabel].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : "From " + parts.joined(separator: " · ")
+    }
+}
+
+struct SnoozeChoice {
+    let title: String
+    let until: Date
+
+    /// This evening (if it's still before 18:00), tomorrow morning, and next Monday morning, all at local time.
+    static func all(now: Date = Date(), calendar: Calendar = .current) -> [SnoozeChoice] {
+        var out: [SnoozeChoice] = []
+        if let evening = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: now), evening > now {
+            out.append(SnoozeChoice(title: "This evening", until: evening))
+        }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+           let morning = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: tomorrow) {
+            out.append(SnoozeChoice(title: "Tomorrow morning", until: morning))
+        }
+        if let monday = calendar.nextDate(after: now, matching: DateComponents(hour: 8, minute: 0, weekday: 2), matchingPolicy: .nextTime) {
+            out.append(SnoozeChoice(title: "Next week", until: monday))
+        }
+        return out
+    }
+}
+
+struct TrackingRow: View {
+    let item: TrackingItem
+    let snoozed: Bool
+    let setDone: (Bool) -> Void
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Button { setDone(item.state != .done) } label: {
+                Image(systemName: item.state == .done ? "checkmark.circle.fill" : "circle")
+                    .font(.title2.weight(.light))
+                    .foregroundStyle(item.state == .done ? AnyShapeStyle(MuseTheme.sage) : AnyShapeStyle(MuseTheme.accent.opacity(0.5)))
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+            .symbolEffect(.bounce, value: item.state == .done)
+            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: item.state)
+            .disabled(item.state == .dismissed)
+            .accessibilityLabel(item.state == .done ? "Mark not done" : "Mark done")
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(item.title).font(.body.weight(.semibold)).strikethrough(item.state != .open)
+                    if item.urgent { MuseStatusPill(title: "Urgent", symbol: "flame.fill", tint: MuseTheme.coral) }
+                }
+                if !item.status.isEmpty { Text(item.status).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
+                HStack(spacing: 8) {
+                    if let due = item.dueDate { Label(Self.dueText(due), systemImage: "calendar").foregroundStyle(Self.isOverdue(due) && item.state == .open ? MuseTheme.danger : .secondary) }
+                    if snoozed, let until = item.snoozedUntil { Label(until.date.formatted(date: .abbreviated, time: .shortened), systemImage: "moon.zzz") }
+                    if item.state == .dismissed { Text("Dismissed") }
+                    if let label = sourceText {
+                        if let s = item.sourceUrl, let url = URL(string: s) {
+                            Button { openURL(url) } label: { Label(label, systemImage: "arrow.up.right.square") }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(MuseTheme.accent)
+                        } else {
+                            Label(label, systemImage: "link")
+                        }
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .opacity(item.state == .open ? 1 : 0.6)
+    }
+
+    /// "from Gmail · Anna": where the item came from, as a link when it has one.
+    private var sourceText: String? {
+        let host = item.sourceUrl.flatMap { URL(string: $0)?.host() }?.replacingOccurrences(of: "www.", with: "")
+        let kind: String? = {
+            guard let host else { return nil }
+            if host.contains("mail.google") { return "Gmail" }
+            if host.contains("calendar.google") { return "Calendar" }
+            if host.contains("outlook") { return "Outlook" }
+            return host
+        }()
+        let parts = [kind, item.sourceLabel].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : "from " + parts.joined(separator: " · ")
+    }
+
+    static func date(_ day: String) -> Date? { dayFormat.date(from: day) }
+
+    private static let dayFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    static func dueText(_ day: String) -> String {
+        guard let date = dayFormat.date(from: day) else { return day }
+        if Calendar.current.isDateInToday(date) { return "Today" }
+        if Calendar.current.isDateInTomorrow(date) { return "Tomorrow" }
+        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+    }
+
+    static func isOverdue(_ day: String) -> Bool {
+        guard let date = dayFormat.date(from: day) else { return false }
+        return date < Calendar.current.startOfDay(for: Date())
+    }
+}

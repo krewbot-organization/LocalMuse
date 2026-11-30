@@ -1,0 +1,173 @@
+import type { ModelLimit } from "./model-limit.ts";
+import type { ModelEndpoint } from "./model-access.ts";
+import type { VaultRewrite } from "../vault/vault.ts";
+// The model runtime (design §6): one interface, two engines (Claude Agent SDK now, OpenCode in phase 2).
+// The rest of the server only talks to this interface and never sees engine-specific events.
+
+import type { NeutralCall } from "../permissions/guard.ts";
+
+export type EngineId = "claude" | "opencode";
+
+export interface ImageInput {
+  mime: string;
+  base64: string;
+}
+
+export interface TurnRequest {
+  chatId: string;
+  /** The engine's own session to resume, if this chat has one for this engine. */
+  sessionId?: string;
+  /** What this engine's session missed in the chat (switching engines); sent before the prompt. */
+  seed?: string;
+  /** Text sent as the user's turn (context blocks already included by the turn runner). */
+  prompt: string;
+  images: ImageInput[];
+  systemPrompt: string;
+  /** Model id; undefined means the engine's default. */
+  model?: string;
+  cwd: string;
+  /** Our MCP endpoint, scoped to this chat by its bearer token. */
+  /** `listed`: the chat's tool names now; an engine that keeps a process open starts a new one when they change. */
+  mcp: { url: string; token: string; listed?: string };
+  /**
+   * Tools on our endpoint this chat hasn't revealed (design §15, I9), for an engine whose one MCP connection
+   * lists every chat's revealed tools: it switches these off for the turn.
+   */
+  hiddenTools?: string[];
+  /** Where the engine reaches the model, and the only credential it holds (ModelAccess). */
+  modelEndpoint: ModelEndpoint;
+  /** Run the engine inside this sandbox-exec profile (macOS), or undefined for none. */
+  sandboxProfile?: string;
+  /** No built-in tools and no skills: only our MCP tools (scoped by the token) — a friend session (friends.md). */
+  bare?: boolean;
+  /** The engine's own state folder for this run, in place of the usual one (a friend session's are kept apart). */
+  stateDir?: string;
+  /** Asked before every tool call. */
+  guard: (call: GuardRequest) => Promise<GuardDecision>;
+  /**
+   * Set while sandboxed: given a shell command's output, a line to add for the agent (the next step after a
+   * sandbox block), or undefined. Engines add it to the output the model sees.
+   */
+  afterShell?: (output: string) => string | undefined;
+  signal: AbortSignal;
+  /**
+   * Set when the turn's processes are watched (stuck-task detection, hosted): the engine says which process
+   * runs the turn (its tree is the turn's). Absent: the engine starts its process as it always does.
+   */
+  onProcess?: (pid: number, exited: Promise<unknown>) => void;
+  /**
+   * A chat turn whose engine process may stay open for the next ones (workers D33): it closes after `idleMs`
+   * with nothing to do, and then calls `closed`. Absent: the process ends with the turn.
+   */
+  live?: {
+    idleMs: number;
+    closed(): void;
+    /** Workers (D4, D21): the chat's agent may start background subagents; each is reported here. */
+    workers?: WorkerHost;
+    /** Take the reply the main agent started on its own (a worker's result woke it), if it's still unclaimed. */
+    wake?: boolean;
+  };
+}
+
+/** The runner's side of a chat's workers: each is its own chat (D21), with its transcript and its end. */
+export interface WorkerHost {
+  started(w: { taskId: string; title: string; brief: string }): StartedWorker;
+  /** The main agent started a reply on its own (a worker's result): the runner takes it with a `wake` turn. */
+  woke(): void;
+}
+
+export interface StartedWorker {
+  /** The worker's chat: its tool calls act for it (D23). */
+  chatId: string;
+  /** Its transcript. */
+  sink: TurnSink;
+  guard(call: GuardRequest): Promise<GuardDecision>;
+  /** The engine's own end for it (D21). */
+  end(status: "completed" | "failed" | "stopped", summary: string): void;
+  /** Its process ended under it (closed, crashed): it never got an end (D9). */
+  cutOff(): void;
+}
+
+export interface GuardRequest {
+  chatId: string;
+  toolCallId: string;
+  rawName: string;
+  call: NeutralCall;
+}
+
+export type GuardDecision =
+  /** `vault`: the command uses vault values (design §15); run it filled in and hide the values in its output. */
+  | { decision: "allow"; vault?: VaultRewrite }
+  | { decision: "deny"; reason: string }
+  | { decision: "queued"; approvalId: number; reason: string };
+
+/** What an engine reports while a turn runs. Calls arrive in order. */
+export interface TurnSink {
+  /** Text streaming into a text block. `blockKey` is stable for one text block. */
+  textDelta(blockKey: string, text: string): void;
+  toolStarted(t: { toolCallId: string; rawName: string; input: unknown }): void;
+  toolFinished(t: { toolCallId: string; ok: boolean; output: string }): void;
+  /** The engine compacted its context; store the summary as a neutral checkpoint. */
+  checkpoint(summary: string): void;
+  /** The engine's session id for this chat (new or unchanged). */
+  session(sessionId: string): void;
+  /** Anything else came from the engine for this turn (a sign of life: turns/stuck.ts); not tool heartbeats. */
+  activity?(): void;
+  /** The turn waits for other chats to finish before the engine restarts with new settings (decisions of 2026-11-15, Q2). */
+  waiting?(on: boolean): void;
+  /**
+   * The engine works without sending anything until then (ms): compacting (Infinity) or a model call's retry; undefined
+   * once it's over. Not silence (turns/stuck.ts SILENT_AFTER_MS).
+   */
+  quiet?(until: number | undefined): void;
+  /** One model call finished (telemetry: design §21). Engines report what their stream says about it. */
+  generation?(g: Generation): void;
+  /** Where this chat's session compacts its context, in tokens, as the engine says (Settings → Usage). */
+  compactsAt?(tokens: number): void;
+  /** The model the engine says it runs this turn on (Claude Code's init message). */
+  engineModel?(model: string): void;
+}
+
+/** One call to the model within a turn: what it cost and when, for telemetry (design §21). */
+export interface Generation {
+  model: string;
+  startedAt: Date;
+  /** When its first text or tool call arrived. */
+  firstTokenAt?: Date;
+  endedAt: Date;
+  /** Langfuse's usage keys: input, output, and Anthropic's cache_read_input_tokens / cache_creation_input_tokens. */
+  usage: Record<string, number>;
+  /** The provider's own cost (OpenCode reports it), in USD; else Langfuse infers it from the model. */
+  costUsd?: number;
+  /** What it said, its thinking (reasoning models), and the tools it called. */
+  text: string;
+  thinking?: string;
+  toolCalls: Array<{ id: string; name: string }>;
+  stopReason?: string;
+}
+
+/**
+ * Why a turn failed, when it's something the apps act on: `free_limit` is OpenCode's free models refusing
+ * (Zen's FreeUsageLimitError, D148): the chat offers Sign in with Claude / ChatGPT. `model_limit` is any other
+ * provider refusing for a limit (model-limits L1: a plan's usage limit, no credit, a rate limit), with `limit`.
+ */
+export type TurnFailureCode = "free_limit" | "model_limit";
+
+/** `empty`: a wake turn found no reply to take (a user's turn already took it). */
+export type TurnOutcome =
+  { ok: true; empty?: boolean } | { ok: false; cancelled: boolean; error: string; code?: TurnFailureCode; limit?: ModelLimit };
+
+export interface ModelRuntime {
+  readonly engine: EngineId;
+  /** Takes `TurnRequest.live`: its processes outlive a turn, so a chat's MCP token lasts as long as they do. */
+  readonly live?: boolean;
+  runTurn(req: TurnRequest, sink: TurnSink): Promise<TurnOutcome>;
+  /** Closes the processes kept open (full access turned off, shutdown). */
+  closeAll?(): void;
+  /** Ends a chat's open process and its workers (the chat was deleted, D12). */
+  closeChat?(chatId: string): void;
+  /** Stop one worker of a chat's open process (D12); false when it isn't running there. */
+  stopWorker?(chatId: string, taskId: string): Promise<boolean>;
+  /** A correction for one running worker, taking effect at its next step (D26, D35); false when it isn't running. */
+  correctWorker?(chatId: string, taskId: string, note: string): Promise<boolean>;
+}

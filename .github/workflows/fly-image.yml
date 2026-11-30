@@ -1,0 +1,43 @@
+# The hosted assistants' image (KrewBot cloud's pool, app krewbot-assistants): built by every release from the
+# same container/Dockerfile as image.yml and pushed to Fly's registry as registry.fly.io/krewbot-assistants:<commit>
+# (the tagged commit's first 12 characters), the label the cloud's rollouts name. Pushing changes no assistant:
+# the rollout stays a person's step (decided 2026-11-29), the console's or the admin API's startRollout with that
+# image (docs/releasing.md "Hosted assistants").
+#
+# Secret: FLY_ASSISTANTS_DEPLOY_TOKEN, a deploy token of krewbot-assistants only (docs/releasing.md). A
+# manual run builds the branch it's started on.
+name: Hosted assistant image
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fly-image-${{ github.ref }}
+
+jobs:
+  fly-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        with:
+          version: 0.5.14
+      - name: Build and push to Fly's registry
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_ASSISTANTS_DEPLOY_TOKEN }}
+          KREWBOT_VERSION: ${{ github.ref_name }}
+        run: |
+          [ -n "$FLY_API_TOKEN" ] || { echo "::error::FLY_ASSISTANTS_DEPLOY_TOKEN isn't set (docs/releasing.md)"; exit 1; }
+          label=$(git rev-parse --short=12 HEAD)
+          config=$(mktemp -d)/fly.toml
+          printf 'app = "krewbot-assistants"\nprimary_region = "iad"\n' > "$config"
+          flyctl deploy . --config "$config" --dockerfile container/Dockerfile --app krewbot-assistants \
+            --build-only --push --remote-only --image-label "$label" --build-arg "KREWBOT_VERSION=$KREWBOT_VERSION"
+          echo "### Hosted assistant image" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`registry.fly.io/krewbot-assistants:$label\`: not rolled out. Roll out from the console or with startRollout." >> "$GITHUB_STEP_SUMMARY"

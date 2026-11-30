@@ -1,0 +1,21 @@
+# Weekly dependency updates, one grouped pull request per ecosystem.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /server
+    schedule: { interval: weekly }
+    groups:
+      server: { patterns: ["*"] }
+  - package-ecosystem: gomod
+    directory: /tailscale-helper
+    schedule: { interval: weekly }
+    groups:
+      tailscale-helper: { patterns: ["*"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: docker
+    directory: /container
+    schedule: { interval: weekly }

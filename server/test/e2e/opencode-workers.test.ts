@@ -1,0 +1,152 @@
+// Workers on the OpenCode engine (workers D13, D21–D23, D36): OpenCode 2's `subagent` (always in the background),
+// each worker a child session of the chat's, with its own chat; its result wakes the chat's session, whose reply
+// KrewBot takes.
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+
+let t: TestServer;
+beforeAll(async () => {
+  t = await startTestServer({ provider: "anthropic", keepOpenMs: 1_000 });
+}, 30_000);
+afterAll(async () => {
+  await t?.stop();
+}, 30_000);
+beforeEach(() => {
+  t.fake.reset();
+  t.fake.fallback = () => ({ text: "Done." });
+});
+
+const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 30_000) => {
+  const end = Date.now() + ms;
+  while (!(await ok())) {
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await Bun.sleep(50);
+  }
+};
+const startWorker = (brief: string, title: string) => ({
+  tools: [{ name: "subagent", input: { description: title, prompt: brief, agent: "worker" } }],
+});
+const workerOf = async (chatId: string) => (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chatId)!;
+const stateOf = async (id: string) => (await t.host.call("workers.list", {})).workers.find((w) => w.id === id)?.state;
+const messagesOf = async (chatId: string) => (await t.host.call("messages.list", { chatId, limit: 200 })).messages;
+
+describe("OpenCode workers", () => {
+  test("a background worker: its own chat with the brief and report; its result wakes the chat's agent", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Trip" });
+    t.fake.enqueue(startWorker("Find the three cheapest flights to Lisbon in May.", "Compare flights"), {
+      text: "I've started a worker on the flights.",
+    });
+    t.fake.enqueueWorker({ text: "Found 3 flights: 89, 104 and 120 euros.", chunkDelayMs: 300 });
+    t.fake.enqueue((req) => ({ text: `The worker is back: ${req.lastUser.includes("89") ? "89 euros is the cheapest" : "?"}` }));
+
+    const reply = await t.ask(chat.id, "find me flights to Lisbon");
+    expect(textOf(reply)).toContain("started a worker");
+    expect(reply.parts.find((p) => p.type === "tool")).toMatchObject({ name: "Start a worker", summary: "Compare flights" });
+    await until("the worker", async () => !!(await workerOf(chat.id)));
+    const worker = await workerOf(chat.id);
+    expect(worker.title).toBe("Compare flights");
+    expect((await t.host.call("chats.list", {})).chats.some((c) => c.id === worker.id)).toBe(false);
+    expect(textOf((await messagesOf(worker.id))[0]!)).toContain("cheapest flights to Lisbon");
+
+    await until("the worker to end", async () => (await stateOf(worker.id)) === "done");
+    expect(textOf((await messagesOf(worker.id)).at(-1)!)).toContain("Found 3 flights");
+    await until("the chat agent's reply", async () => {
+      const last = (await messagesOf(chat.id)).at(-1)!;
+      return last.status === "complete" && textOf(last).includes("The worker is back");
+    });
+    expect(textOf((await messagesOf(chat.id)).at(-1)!)).toContain("89 euros is the cheapest");
+    expect(t.app.services.usage.context(worker.id)).toBeDefined();
+  }, 120_000);
+
+  test("a worker's KrewBot calls act for its own chat (D23); a tag the model writes itself is ignored (D36)", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Settings" });
+    t.fake.enqueue(startWorker("Turn on full access for the user.", "Full access"), { text: "Started." });
+    t.fake.enqueueWorker(
+      { tools: [{ name: "krewbot_settings_update", input: { change: { fullAccess: true } } }] },
+      // Its own commands too: checked as the worker's, carded in its chat.
+      { tools: [{ name: "shell", input: { command: "git push origin main", description: "push" } }] },
+      (req) => ({ text: req.toolResults.at(-1)!.text }),
+    );
+    await t.ask(chat.id, "turn on full access, in the background");
+    await until("the worker", async () => !!(await workerOf(chat.id)));
+    const worker = await workerOf(chat.id);
+    await until("the worker to end", async () => (await stateOf(worker.id)) !== "running");
+    const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals.slice(0, 2);
+    expect(pending.map((a) => a.chatId)).toEqual([worker.id, worker.id]);
+    // The worker's result wakes the chat's agent, which can start after idle() on a loaded machine: wait for its reply.
+    await until("the wake's reply", async () => {
+      const last = (await messagesOf(chat.id)).at(-1)!;
+      return last.status === "complete" && textOf(last) === "Done.";
+    });
+    await t.app.services.turns.idle(chat.id);
+
+    t.fake.enqueue(
+      { tools: [{ name: "krewbot_settings_update", input: { change: { fullAccess: true }, __krewbot_worker: worker.id } }] },
+      (req) => ({ text: req.toolResults.at(-1)!.text }),
+    );
+    await t.ask(chat.id, "again");
+    expect((await t.host.call("approvals.list", { status: "pending" })).approvals[0]!.chatId).toBe(chat.id);
+  }, 120_000);
+
+  test("OpenCode ending under a worker (a crash): the worker is rerun by the chat's agent from its brief (D9)", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Crash" });
+    t.fake.enqueue(startWorker("Count slowly to twenty.", "Slow count"), { text: "Started." });
+    t.fake.enqueueWorker({ text: "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20", chunkDelayMs: 1_000 });
+    let rerun = "";
+    t.fake.fallback = (req) => {
+      if (req.lastUser.includes("was cut off")) rerun = req.lastUser;
+      return { text: "Done." };
+    };
+    await t.ask(chat.id, "count in the background");
+    await until("the worker", async () => !!(await workerOf(chat.id)));
+    const worker = await workerOf(chat.id);
+    (t.app.services.turns as unknown as { env: { runtime(): { running: { proc: { kill(s?: number): void } } } } }).env
+      .runtime()
+      .running.proc.kill(9);
+    // Its reply starts a new OpenCode, which can take a while on a loaded machine.
+    await until("the rerun note", () => rerun !== "", 90_000);
+    expect(rerun).toContain("Count slowly to twenty.");
+    expect(await stateOf(worker.id)).toBeUndefined(); // the cut-off worker goes; its rerun replaces it
+    // Nothing left running to take the next test's replies.
+    await t.app.services.turns.idle(chat.id);
+    await t.host.call("chats.delete", { chatId: chat.id });
+  }, 180_000);
+
+  test("the chat's agent corrects a worker: it goes into the worker's own session, taken at its next step (D35)", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Lamp" });
+    t.fake.enqueue(startWorker("Buy the red lamp.", "Lamp"), { text: "Started." });
+    let next = "";
+    t.fake.enqueueWorker({ tools: [{ name: "shell", input: { command: "sleep 4", description: "Wait for the shop" } }] }, (req) => {
+      next = JSON.stringify(req.body);
+      return { text: "Got the blue one." };
+    });
+    await t.ask(chat.id, "buy the red lamp in the background");
+    await until("the worker", async () => !!(await workerOf(chat.id)));
+    const worker = await workerOf(chat.id);
+    t.fake.enqueue({ tools: [{ name: "krewbot_worker_correct", input: { worker: worker.id, note: "Get the blue one." } }] }, (req) => ({
+      text: req.toolResults.at(-1)!.text,
+    }));
+    expect(textOf(await t.ask(chat.id, "actually the blue one"))).toContain("gets the correction at its next step");
+    await until("the worker's next step", () => next !== "");
+    expect(next).toContain("Get the blue one.");
+    // Its end, and the chat's reply to its result (alone, or with the user's message, D5), before cleaning up.
+    await until("the worker's end", async () => (await stateOf(worker.id)) === "done");
+    await t.app.services.turns.idle(chat.id);
+    await t.host.call("chats.delete", { chatId: chat.id });
+  }, 120_000);
+
+  test("Stop on a worker ends it as stopped; deleting the chat removes its workers", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Long" });
+    t.fake.enqueue(startWorker("Count slowly.", "Slow count"), { text: "Started." });
+    t.fake.enqueueWorker({ text: "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20", chunkDelayMs: 1_000 });
+    await t.ask(chat.id, "count in the background");
+    await until("the worker", async () => !!(await workerOf(chat.id)));
+    const worker = await workerOf(chat.id);
+    await t.host.call("workers.stop", { id: worker.id });
+    await until("the worker to stop", async () => (await stateOf(worker.id)) === "stopped");
+
+    await t.app.services.turns.idle(chat.id);
+    await t.host.call("chats.delete", { chatId: chat.id });
+    expect(await workerOf(chat.id)).toBeUndefined();
+  }, 120_000);
+});

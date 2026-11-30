@@ -1,0 +1,109 @@
+// Shared by the iPhone and Mac UI tests: launch the app against the seeded test server
+// (apps/scripts/ui-tests.sh passes it as KREWBOT_UI_TEST_SERVER) and find things by what they say.
+import XCTest
+
+extension XCTestCase {
+    /// Launches the app connected to the seeded server; skips when run outside ui-tests.sh.
+    /// `asPhone`: as a paired iPhone rather than the host (needs the server's --phone).
+    func launchApp(asPhone: Bool = false) throws -> XCUIApplication {
+        guard let server = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_SERVER"] else {
+            throw XCTSkip("Run through apps/scripts/ui-tests.sh, which starts the seeded test server")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment["KREWBOT_UI_TEST_SERVER"] = server
+        if asPhone { app.launchEnvironment["KREWBOT_UI_TEST_AS_PHONE"] = "1" }
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
+        app.launch()
+        return app
+    }
+}
+
+extension XCTestCase {
+    /// The live-browser tests need the browser the fixture seeds only with KREWBOT_SEED_BROWSER=1 (it
+    /// starts a real Chrome on this Mac); skipped otherwise.
+    func requireSeededBrowser() throws {
+        let info = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_SERVER"]
+            .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        guard info?["browser"] as? Bool == true else {
+            throw XCTSkip("No live browser seeded: run with KREWBOT_SEED_BROWSER=1 (it starts Chrome on this Mac)")
+        }
+    }
+
+    /// README screenshots run only through apps/scripts/screenshots.sh (KREWBOT_SCREENSHOTS=1).
+    func requireScreenshotRun() throws {
+        guard ProcessInfo.processInfo.environment["KREWBOT_SCREENSHOTS"] == "1" else {
+            throw XCTSkip("README screenshots: run apps/scripts/screenshots.sh")
+        }
+    }
+
+    /// Attaches a screenshot once the screen has settled: two captures in a row, a moment apart, are the
+    /// same (no transition, spinner or fade in progress). Gives up after `timeout` and keeps the last one.
+    func attachSettled(_ element: XCUIElement, _ name: String, timeout: TimeInterval = 10) {
+        let end = Date().addingTimeInterval(timeout)
+        Thread.sleep(forTimeInterval: 0.6)
+        var last = element.screenshot().pngRepresentation
+        while Date() < end {
+            Thread.sleep(forTimeInterval: 0.5)
+            let next = element.screenshot().pngRepresentation
+            if next == last { break }
+            last = next
+        }
+        let capture = XCTAttachment(data: last, uniformTypeIdentifier: "public.png")
+        capture.name = name
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+}
+
+extension XCUIElement {
+    /// The first element whose label contains the text (SwiftUI often merges a row's texts into one label).
+    /// On macOS a Text exposes its string as the value and a menu item as the title, not the label.
+    func element(containing text: String) -> XCUIElement {
+        #if os(macOS)
+        let predicate = NSPredicate(
+            format: "label CONTAINS[c] %@ OR placeholderValue == %@ OR (elementType == %d AND value CONTAINS[c] %@) OR (elementType == %d AND title CONTAINS[c] %@)",
+            text, text, XCUIElement.ElementType.staticText.rawValue, text, XCUIElement.ElementType.menuItem.rawValue, text)
+        #else
+        let predicate = NSPredicate(format: "label CONTAINS[c] %@ OR placeholderValue == %@", text, text)
+        #endif
+        // Never a scroll view: its label can mention a row inside it, and it has no point to click.
+        let notScrollView = NSPredicate(format: "elementType != %d", XCUIElement.ElementType.scrollView.rawValue)
+        return descendants(matching: .any).matching(NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, notScrollView])).firstMatch
+    }
+
+    @discardableResult
+    func waitFor(_ text: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let e = element(containing: text)
+        XCTAssertTrue(e.waitForExistence(timeout: timeout), "\"\(text)\" never appeared", file: file, line: line)
+        return e
+    }
+
+    /// Scrolls down (lists load rows lazily) until an element with that text shows up.
+    @discardableResult
+    func scrollTo(_ text: String, swipes: Int = 8, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let e = element(containing: text)
+        var n = 0
+        while !e.waitForExistence(timeout: n == 0 ? 5 : 1) && n < swipes {
+            swipeUp()
+            n += 1
+        }
+        XCTAssertTrue(e.exists, "\"\(text)\" never appeared", file: file, line: line)
+        return e
+    }
+
+    /// The message box (found by its placeholder).
+    var composer: XCUIElement {
+        descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Message'")).firstMatch
+    }
+
+    /// The list row that shows this text.
+    func row(_ text: String) -> XCUIElement {
+        cells.containing(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
+    }
+
+    func waitUntilGone(_ text: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
+        let e = element(containing: text)
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: e)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed, "\"\(text)\" is still shown", file: file, line: line)
+    }
+}

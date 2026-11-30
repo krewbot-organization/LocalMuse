@@ -1,0 +1,56 @@
+[
+ {
+  "kind": "chat",
+  "chatId": "0mh8x2k1a0abcdefghijkl",
+  "chatTitle": "Vendors",
+  "messageId": "0mh8x2k1b0abcdefghijkl",
+  "snippet": "Acme quoted 12k for the [gripper]",
+  "createdAt": 1762534800000
+ },
+ {
+  "kind": "library",
+  "item": {
+   "id": "ws:notes/lisbon.md",
+   "source": "workspace",
+   "name": "lisbon.md",
+   "path": "notes/lisbon.md",
+   "mime": "text/markdown",
+   "size": 812,
+   "kind": "file",
+   "modifiedAt": 1762534800000
+  }
+ },
+ {
+  "kind": "feed",
+  "post": {
+   "id": "0mw7feed01",
+   "title": "Dentist moved to Thu 15:00",
+   "body": "Dr. Lee's office moved your cleaning from Wednesday to Thursday 15:00, same place.",
+   "sourceType": "gmail",
+   "sourceRef": "gmail:18c2f0a9",
+   "sourceUrl": "https://mail.google.com/mail/?authuser=me%40example.com#all/18c2f0a9",
+   "sourceLabel": "Lee Dental",
+   "status": "active",
+   "createdAt": 1794200000000,
+   "updatedAt": 1794207200000
+  }
+ },
+ {
+  "kind": "tracking",
+  "item": {
+   "id": "0mh8x2k1i0abcdefghijkl",
+   "title": "Gripper quote from Acme",
+   "status": "Waiting for the revised quote",
+   "state": "open",
+   "urgent": true,
+   "dueDate": "2026-11-13",
+   "sourceRef": "gmail:t1",
+   "sourceUrl": "https://mail.google.com/mail/u/0/#all/t1",
+   "sourceLabel": "Email from Anna",
+   "wikiPage": "vendors/acme.md",
+   "chatId": "0mh8x2k1a0abcdefghijkl",
+   "createdAt": 1762534800000,
+   "updatedAt": 1762538400000
+  }
+ }
+]

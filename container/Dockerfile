@@ -1,0 +1,97 @@
+# The KrewBot server, headless (design §1, §4, §6, §9). Build from the repo root:
+#   docker build -f container/Dockerfile -t krewbot .
+# Run (the data volume is required; TS_AUTHKEY and KREWBOT_SECRET_KEY are optional):
+#   docker run -d --name krewbot -v krewbot:/data krewbot && docker logs -f krewbot
+
+FROM golang:1.27.4-bookworm AS helper
+WORKDIR /src
+COPY tailscale-helper/ .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /krewbot-tailscale .
+
+FROM oven/bun:1.4.5
+# Xvfb: a virtual screen, so the browser runs with a real window (headless Chrome is what bot checks flag).
+# curl: the vault's plain sends run /usr/bin/curl (server/src/vault/plain-send.ts).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb nftables fonts-liberation fonts-noto-color-emoji \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/krewbot
+COPY server/package.json server/bun.lock ./
+RUN bun install --frozen-lockfile --production
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+# The full Chromium (not the headless shell): it runs with a window on the virtual screen.
+RUN bun node_modules/playwright-core/cli.js install --with-deps chromium
+COPY server/tsconfig.json ./
+COPY server/src ./src
+# The release's version (src/core/version.ts): image.yml passes the tag.
+ARG KREWBOT_VERSION=dev
+ENV KREWBOT_VERSION=$KREWBOT_VERSION
+COPY --from=helper /krewbot-tailscale bin/krewbot-tailscale
+COPY container/firewall.sh bin/firewall.sh
+
+# Fixed paths for the engine binaries, so sudo can allow exactly these two.
+RUN set -e; arch="$(uname -m)"; [ "$arch" = x86_64 ] && arch=x64; [ "$arch" = aarch64 ] && arch=arm64; \
+    ln -s "/opt/krewbot/node_modules/@anthropic-ai/claude-agent-sdk-linux-$arch/claude" bin/claude; \
+    oc="node_modules/@opencode/cli-linux-$arch/bin/opencode"; [ -e "$oc" ] || oc="node_modules/@opencode/cli-linux-$arch-baseline/bin/opencode"; \
+    ln -s "/opt/krewbot/$oc" bin/opencode; test -x bin/claude && test -x bin/opencode
+
+# The server runs as `krewbot`; the engines (and so the agent's commands) as `agent`. They share only
+# the folders the agent works in, through `lmshare` (design §9: the container has no sandbox). The agent's
+# home is /data/home (the server creates it), so what it installs for itself survives upgrades. Only
+# processes running as `agent` get its ~/.local/bin on PATH (secure_path, and profile.d for login
+# shells), never the server's.
+RUN groupadd -g 2000 lmshare \
+ && useradd -r -m -d /home/krewbot -s /usr/sbin/nologin -G lmshare krewbot \
+ && useradd -r -M -d /data/home -s /bin/bash -G lmshare agent \
+ && printf '%s\n' \
+    'Defaults:krewbot umask=0007, umask_override, !lecture' \
+    'Defaults>agent secure_path="/data/home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' \
+    'krewbot ALL=(agent) NOPASSWD:SETENV: /opt/krewbot/bin/claude, /opt/krewbot/bin/opencode' \
+    > /etc/sudoers.d/krewbot && chmod 0440 /etc/sudoers.d/krewbot \
+ && printf '%s\n' '#!/bin/sh' \
+    '# Started as root (a fresh volume can mount /data owned by root): hand /data to the server user, then run as it.' \
+    'if [ "$(id -u)" = 0 ]; then' \
+    '  # Hosted (a gateway policy names the gateway): the firewall goes up first, or nothing starts (design F8).' \
+    '  # A hosted machine (the cloud sets KREWBOT_HOSTED=1) never starts without its gateway policy, so never without the firewall.' \
+    '  if [ "${KREWBOT_HOSTED:-}" = 1 ] && ! grep -qs "\"gateway\"" /run/krewbot/policy.json; then echo "hosted, but no gateway policy: not starting" >&2; exit 1; fi' \
+    '  if grep -qs "\"gateway\"" /run/krewbot/policy.json; then sh /opt/krewbot/bin/firewall.sh || exit 1; fi' \
+    '  # Hosted: a connection kept from before a suspend is dead after it (unanswered, no reset). Linux gives up on unacknowledged data after about 3 s instead of about 15 min, so the engine retries on a fresh one.' \
+    '  if [ "${KREWBOT_HOSTED:-}" = 1 ]; then echo 3 > /proc/sys/net/ipv4/tcp_retries2 || echo "warning: can'"'"'t set tcp_retries2" >&2; fi' \
+    '  # Delivered keys (written root-owned and world-readable by some hosts) are the server user'"'"'s alone, never the agent'"'"'s, the cloud move'"'"'s transfer key and code too; the policy and generation are root'"'"'s, readable.' \
+    '  for f in /run/secrets/krewbot_identity /run/secrets/krewbot_key /run/secrets/krewbot_attest /run/secrets/krewbot_move; do' \
+    '    if [ -e "$f" ] && ! { chown krewbot:krewbot "$f" && chmod 0400 "$f"; }; then' \
+    '      if [ "${KREWBOT_HOSTED:-}" = 1 ]; then echo "can'"'"'t make $f private: not starting" >&2; exit 1; fi' \
+    '      echo "warning: can'"'"'t make $f private (a read-only mount?): make sure only its owner can read it" >&2' \
+    '    fi' \
+    '  done' \
+    '  for f in /run/krewbot/policy.json /run/krewbot/generation; do' \
+    '    if [ -e "$f" ] && ! { chown root:root "$f" && chmod 0444 "$f"; } && [ "${KREWBOT_HOSTED:-}" = 1 ]; then exit 1; fi' \
+    '  done' \
+    '  chown krewbot:krewbot /data && chmod 0711 /data' \
+    '  HOME=$(getent passwd krewbot | cut -d: -f6) exec setpriv --reuid=krewbot --regid=krewbot --init-groups "$0" "$@"' \
+    'fi' \
+    '# serve: start a virtual screen for the browser, big enough for its 1280x832 page and toolbar (a stale lock survives a container restart).' \
+    'if [ "${1:-serve}" = serve ] && [ -z "$DISPLAY" ] && command -v Xvfb >/dev/null; then' \
+    '  rm -f /tmp/.X99-lock' \
+    '  Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp >/dev/null 2>&1 &' \
+    '  export DISPLAY=:99' \
+    'fi' \
+    'exec bun /opt/krewbot/src/main.ts "$@"' > /usr/local/bin/krewbot && chmod 755 /usr/local/bin/krewbot \
+ && printf '%s\n' '# The agent'"'"'s own tools (/data/home/.local/bin) in its login shells too: /etc/profile resets PATH.' \
+    'if [ "$(id -un)" = agent ]; then PATH="$HOME/.local/bin:$PATH"; fi' > /etc/profile.d/krewbot-agent.sh \
+ && mkdir /data && chown krewbot:krewbot /data && chmod 0711 /data
+
+ENV KREWBOT_DATA_DIR=/data \
+    KREWBOT_SECRETS=file \
+    KREWBOT_ENGINE_USER=agent \
+    KREWBOT_SHARED_GID=2000 \
+    KREWBOT_CLAUDE_BIN=/opt/krewbot/bin/claude \
+    KREWBOT_OPENCODE_BIN=/opt/krewbot/bin/opencode \
+    KREWBOT_TAILSCALE_HELPER=/opt/krewbot/bin/krewbot-tailscale \
+    NPM_CONFIG_PREFIX=/data/home/.local
+VOLUME /data
+EXPOSE 47111
+# Starts as root only to take ownership of /data; the krewbot command drops to the krewbot user.
+# -s: on Fly the platform's init is PID 1, so tini registers as a subreaper to reap the tools' orphaned children.
+ENTRYPOINT ["tini", "-s", "--", "krewbot"]
+CMD ["serve"]

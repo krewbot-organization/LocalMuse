@@ -1,0 +1,34 @@
+{
+  "successful": true,
+  "data": {
+    "message": "x",
+    "results": {
+      "notion": {
+        "toolkit": "notion",
+        "status": "initiated",
+        "redirect_url": "x",
+        "instruction": "x",
+        "accounts": [
+          {
+            "id": "notion_tan-yak",
+            "status": "initiated",
+            "is_default": true,
+            "account_type": "PRIVATE"
+          }
+        ]
+      }
+    },
+    "summary": {
+      "total_toolkits": 1,
+      "active_connections": 0,
+      "initiated_connections": 1,
+      "failed_connections": 0
+    },
+    "session": {
+      "id": "x",
+      "instructions": "x"
+    }
+  },
+  "error": null,
+  "log_id": "x"
+}

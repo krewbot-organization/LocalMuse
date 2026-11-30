@@ -1,0 +1,303 @@
+// The OpenCode engine end to end: the real opencode binary (pinned 2.3.2) under the real sandbox, our
+// guard plugin, MCP bridge and key proxy, with the scripted model as the only stand-in.
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { EventEnvelope } from "../../src/protocol/events.ts";
+import type { ToolPart } from "../../src/protocol/models.ts";
+import { type OpenCodeEngine, opencodeCompactPoint } from "../../src/runtime/opencode/opencode-engine.ts";
+import type { OpenCodeClient } from "@opencode/client";
+import { CONTEXT_CAP } from "../../src/runtime/opencode/guard-plugin.ts";
+import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
+
+let t: TestServer;
+beforeAll(async () => {
+  // Stands in for the browser-harness gate's per-chat environment (D33).
+  t = await startTestServer({ provider: "anthropic", turnEnv: (chatId) => ({ BU_CDP_WS: `ws://127.0.0.1:9/${chatId}` }) });
+}, 30_000);
+afterAll(async () => {
+  await t?.stop();
+}, 30_000);
+beforeEach(() => t.fake.reset());
+
+const tools = (m: { parts: unknown[] }) => m.parts.filter((p): p is ToolPart => (p as ToolPart).type === "tool");
+
+describe("OpenCode engine", () => {
+  test("streams a reply through the key proxy; the engine never holds the real key", async () => {
+    // OpenCode 2 merges chunks that arrive within a few ms: these come at a model's pace.
+    t.fake.enqueue({ text: "Hello from OpenCode, streamed in pieces.", chunkDelayMs: 80 });
+    const deltas: string[] = [];
+    const off = t.host.onEvent((e) => {
+      if (e.type === "part.delta") deltas.push(e.text);
+    });
+    const reply = await t.ask(t.mainChatId, "hi");
+    off();
+    expect(reply.status).toBe("complete");
+    expect(textOf(reply)).toBe("Hello from OpenCode, streamed in pieces.");
+    expect(deltas.length).toBeGreaterThan(1);
+
+    const req = t.fake.mainRequests[0]!;
+    expect(req.body.model).toBe("claude-opus-5-5");
+    expect(JSON.stringify(req.body.system)).toContain("KrewBot");
+    expect(t.fake.authHeaders.every((h) => h === `x-api-key ${REAL_TOKEN}`)).toBe(true);
+    // OpenCode's own config and sessions live in KrewBot's engine state, never in ~/.config.
+    expect(existsSync(join(t.home, ".config/opencode"))).toBe(false);
+    const info = await t.host.call("server.info", {});
+    expect(info.model).toMatchObject({ provider: "anthropic", status: "ok" });
+  }, 60_000);
+
+  test("tools run in the workspace, show as tool activity, and the session resumes on the next turn", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Files" });
+    t.fake.enqueue(
+      {
+        text: "Making it.",
+        tools: [{ name: "shell", input: { command: "echo hello > oc-made.txt && cat oc-made.txt", description: "Make a file" } }],
+      },
+      (req) => ({ text: `The output was: ${req.toolResults[0]?.text.trim()}` }),
+    );
+    const reply = await t.ask(chat.id, "make a file");
+    expect(tools(reply)[0]).toMatchObject({ rawName: "shell", name: "Run a command", status: "done", summary: "Make a file" });
+    expect(tools(reply)[0]!.output).toContain("hello");
+    expect(textOf(reply)).toContain("The output was: hello");
+    expect(readFileSync(join(t.dirs.userDir, "workspace/oc-made.txt"), "utf8")).toBe("hello\n");
+
+    t.fake.enqueue({ text: "Still here." });
+    await t.ask(chat.id, "and again");
+    const history = JSON.stringify(t.fake.mainRequests.at(-1)!.body.messages);
+    expect(history).toContain("make a file"); // the same OpenCode session carried on
+    expect(history).toContain("Making it.");
+  }, 60_000);
+
+  // sandbox-exec is macOS only (CI runs this file on macOS too).
+  test.skipIf(process.platform !== "darwin")(
+    "the guard: denials, sandbox and approvals work the same as with Claude",
+    async () => {
+      const outside = join(t.home, "Documents");
+      mkdirSync(outside, { recursive: true });
+      writeFileSync(join(outside, "private.txt"), "SECRET-CONTENT");
+      const { chat } = await t.host.call("chats.create", { title: "Guard" });
+      t.fake.enqueue(
+        {
+          tools: [
+            { name: "shell", input: { command: "touch oc-marker.txt && sudo whoami", description: "x" } },
+            { name: "read", input: { path: join(outside, "private.txt") } },
+            { name: "shell", input: { command: `cat ${outside}/private.txt`, description: "y" } },
+            { name: "shell", input: { command: "git push origin main", description: "push" } },
+          ],
+        },
+        (req) => ({ text: req.toolResults.map((r) => r.text).join(" | ") }),
+      );
+      const reply = await t.ask(chat.id, "do risky things");
+      const [sudo, read, cat, push] = tools(reply);
+      expect(sudo!.status).toBe("denied");
+      expect(read!.status).toBe("denied");
+      expect(cat!.status).toBe("done"); // allowed by the guard, stopped by the kernel sandbox (OpenCode reports exit codes as output)
+      expect(cat!.output).toContain("Operation not permitted");
+      expect(push!.status).toBe("awaiting_approval");
+      const text = textOf(reply);
+      expect(text).toContain("Not allowed: sudo whoami");
+      expect(text).toContain("is outside your sandbox");
+      expect(text).toContain("The sandbox blocked"); // the hint after "Operation not permitted"
+      expect(text).toContain("Operation not permitted");
+      expect(text).not.toContain("SECRET-CONTENT");
+      expect(text).toContain(`queued as #${push!.approvalId}`);
+      expect(existsSync(join(t.dirs.userDir, "workspace/oc-marker.txt"))).toBe(false);
+
+      // Approving posts "#N approved, do it now" and the exact call is allowed once.
+      t.fake.enqueue(
+        (req) => {
+          expect(req.lastUser).toContain(`#${push!.approvalId} approved, do it now: git push origin main`);
+          return { tools: [{ name: "shell", input: { command: "git push origin main", description: "push" } }] };
+        },
+        (req) => ({ text: `Pushed: ${req.toolResults[0]!.text.slice(0, 80)}` }),
+      );
+      const next = t.host.waitFor(
+        (e) =>
+          e.type === "message.upserted" &&
+          e.message.chatId === chat.id &&
+          e.message.author === "agent" &&
+          e.message.status === "complete" &&
+          textOf(e.message).startsWith("Pushed"),
+        60_000,
+      );
+      await t.host.call("approvals.decide", { id: push!.approvalId!, decision: "approve" });
+      const after = (await next) as Extract<EventEnvelope, { type: "message.upserted" }>;
+      expect(tools(after.message)[0]!.status).not.toBe("awaiting_approval");
+      expect(tools(after.message)[0]!.status).not.toBe("denied");
+      await t.app.services.turns.idle(chat.id);
+    },
+    90_000,
+  );
+
+  // The live process's models, as OpenCode itself reports them (its own catalog, after our plugin).
+  const liveModels = async () => {
+    const engine = (t.app.services.turns as unknown as { env: { runtime(): OpenCodeEngine } }).env.runtime();
+    const running = (engine as unknown as { running: { client: OpenCodeClient } }).running;
+    return (await running.client.model.list()).data;
+  };
+
+  test("Settings → Usage gets OpenCode's own compaction point for the chat's model (decision of 2026-11-22)", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Point" });
+    t.fake.enqueue({ text: "ok" });
+    await t.ask(chat.id, "hi");
+    const c = (await t.host.call("usage.get", {})).chats.find((x) => x.chatId === chat.id)!;
+    const m = (await liveModels()).find((x) => `${x.providerID}/${x.modelID}` === c.model || x.modelID === c.model)!;
+    expect(c.compactAt).toBe(opencodeCompactPoint(m.limit)!);
+    expect(c.compactAt).toBeGreaterThan(0);
+  }, 60_000);
+
+  test("the running OpenCode sees models over 200k capped at 200k, so it compacts by then (decision of 2026-11-22)", async () => {
+    t.fake.enqueue({ text: "ok" });
+    await t.ask(t.mainChatId, "hi");
+    const models = (await liveModels()).filter((m) => m.providerID === "anthropic");
+    expect(models.length).toBeGreaterThan(0);
+    expect(Math.max(...models.map((m) => m.limit.context))).toBe(CONTEXT_CAP);
+    for (const m of models) expect(Math.min(m.limit.input ?? Infinity, m.limit.context)).toBeLessThanOrEqual(CONTEXT_CAP);
+  }, 60_000);
+
+  test("KrewBot MCP tools know which chat called them", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Plans" });
+    t.fake.enqueue(
+      { tools: [{ name: "krewbot_track", input: { title: "Book flights", status: "Prices rising" } }] },
+      { tools: [{ name: "krewbot_search_chats", input: { query: "hello" } }] },
+      (req) => ({ text: `Search: ${req.toolResults[0]!.text.slice(0, 200)}` }),
+    );
+    const reply = await t.ask(chat.id, "track flights and search");
+    expect(tools(reply).map((p) => [p.name, p.status])).toEqual([
+      ["Add to Tracking", "done"],
+      ["Search chats", "done"],
+    ]);
+    expect(JSON.parse(tools(reply)[0]!.input!)).toEqual({ title: "Book flights", status: "Prices rising" }); // no session tag shown
+    const item = (await t.host.call("tracking.list", {})).items.find((i) => i.title === "Book flights")!;
+    expect(item.chatId).toBe(chat.id);
+    expect(textOf(reply)).toContain("Search:");
+  }, 60_000);
+
+  // Seen live (OpenCode 1): a call to a tool that doesn't exist became OpenCode's "invalid" tool, the guard
+  // showed a "Use invalid" card, and the turn waited on it. OpenCode 2 fails the call itself, with no check.
+  test("a call to a tool that doesn't exist: no card, the model gets the error and carries on", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Typo" });
+    const before = (await t.host.call("approvals.list", {})).approvals.length;
+    t.fake.enqueue({ tools: [{ name: "krewbot_status", input: {} }] }, (req) => ({ text: `Got: ${req.toolResults[0]?.text}` }));
+    const reply = await t.ask(chat.id, "status?");
+    expect(reply.status).toBe("complete");
+    expect(tools(reply)[0]).toMatchObject({ rawName: "krewbot_status", status: "error" });
+    expect(textOf(reply)).toContain("krewbot_status");
+    expect((await t.host.call("approvals.list", {})).approvals.length).toBe(before);
+  }, 60_000);
+
+  test("stop cancels a running turn", async () => {
+    t.fake.enqueue({ text: "This is a long answer that keeps going ".repeat(40), chunkDelayMs: 30 });
+    const { message } = await t.host.call("messages.send", { chatId: t.mainChatId, text: "talk a lot" });
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === t.mainChatId, 30_000);
+    await t.host.call("turn.cancel", { chatId: t.mainChatId });
+    const done = (await t.host.waitFor(
+      (e) =>
+        e.type === "message.upserted" &&
+        e.message.chatId === t.mainChatId &&
+        e.message.author === "agent" &&
+        e.message.id > message.id &&
+        e.message.status !== "streaming",
+      30_000,
+    )) as Extract<EventEnvelope, { type: "message.upserted" }>;
+    expect(done.message.status).toBe("complete");
+    expect(done.message.error ?? "").toContain("Stopped");
+    await t.app.services.turns.idle(t.mainChatId);
+  }, 60_000);
+
+  test("a skill turned off mid-turn: another chat waits for the restart rather than run with it (decisions of 2026-11-15, Q2)", async () => {
+    const dir = join(t.dirs.userDir, "skills", "demo");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), "---\nname: demo\ndescription: A demo skill\n---\nDo the demo.\n");
+    t.app.services.skills.sync();
+    // A long turn in the main chat, on the process that has the skill.
+    t.fake.enqueue({ text: "Still going ".repeat(60), chunkDelayMs: 40 }, { text: "Second chat's answer." });
+    await t.host.call("messages.send", { chatId: t.mainChatId, text: "talk a lot" });
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === t.mainChatId, 30_000);
+    await t.host.call("skills.setEnabled", { name: "demo", enabled: false });
+    const { chat } = await t.host.call("chats.create", { title: "Waits" });
+    const reply = await t.ask(chat.id, "hello");
+    // The waiting line was shown, then taken out: only the answer is stored.
+    expect(
+      t.host.events.some((e) => e.type === "part.delta" && e.chatId === chat.id && e.text.startsWith("Waiting for another chat")),
+    ).toBe(true);
+    expect(textOf(reply)).toBe("Second chat's answer.");
+    // It ran only once the main chat's turn was over, uncut.
+    const main = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.at(-1)!;
+    expect(main.status).toBe("complete");
+    expect(main.error).toBeUndefined();
+  }, 120_000);
+
+  test("a chat's shell commands get its own environment: the harness reaches the gate (D33)", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Harness" });
+    t.fake.enqueue(
+      { tools: [{ name: "shell", input: { command: 'echo "gate=$BU_CDP_WS"', description: "Where the harness goes" } }] },
+      (req) => ({ text: `Got: ${req.toolResults[0]?.text.trim()}` }),
+    );
+    const reply = await t.ask(chat.id, "where does the harness go?");
+    expect(textOf(reply)).toContain(`gate=ws://127.0.0.1:9/${chat.id}`);
+  }, 90_000);
+
+  test("vault placeholders: the command gets the value; the model, its history and the app never do", async () => {
+    await t.host.call("vault.set", { name: "api-key", kind: "secret", site: "api.example.com", value: "oc-SECRET-value-123" });
+    // A command that isn't a plain curl asks first, even to the secret's own site (security review 2026-11-25):
+    // as if the user had chosen Always on that card before.
+    (t.app.services.approvals as unknown as { db: { query: (q: string) => { run: (...a: unknown[]) => void } } }).db
+      .query("INSERT INTO always_allowed (kind, scope, created_at) VALUES (?, ?, ?)")
+      .run("vault-send", "api-key → api.example.com", Date.now());
+    const { chat } = await t.host.call("chats.create", { title: "Vault" });
+    t.fake.enqueue(
+      {
+        tools: [
+          {
+            name: "shell",
+            input: {
+              // Names the secret's site (`: URL` does nothing): a secret going nowhere named asks first.
+              command:
+                "printf '%s' {{vault:api-key}} > oc-key; echo key={{vault:api-key}} gate=$BU_CDP_WS; : https://api.example.com/; exit 2",
+              description: "Use the key",
+            },
+          },
+        ],
+      },
+      (req) => ({ text: `Got: ${req.toolResults[0]?.text.trim()}` }),
+    );
+    const reply = await t.ask(chat.id, "use the key");
+    expect({ status: reply.status, error: reply.error, tools: tools(reply).map((p) => p.status) }).toEqual({
+      status: "complete",
+      error: undefined,
+      tools: ["done"],
+    });
+    expect(readFileSync(join(t.dirs.userDir, "workspace/oc-key"), "utf8")).toBe("oc-SECRET-value-123");
+    expect(textOf(reply)).toContain("key=••••");
+    // The chat's own environment comes along with the vault's.
+    expect(textOf(reply)).toContain(`gate=ws://127.0.0.1:9/${chat.id}`);
+    t.fake.enqueue({ text: "ok" });
+    await t.ask(chat.id, "next");
+    expect(JSON.stringify(t.fake.mainRequests.map((r) => r.body))).not.toContain("oc-SECRET");
+    expect(JSON.stringify((await t.host.call("messages.list", { chatId: chat.id })).messages)).not.toContain("oc-SECRET");
+  }, 90_000);
+});
+
+// Design §9: the guard plugin is the only check on OpenCode's actions, so a turn never runs without it. Found
+// live: an engine user that couldn't read the plugin made OpenCode skip it and run tools unchecked.
+describe("OpenCode without its guard", () => {
+  test("a turn doesn't run when the guard plugin hasn't checked in (after one fresh start)", async () => {
+    const s = await startTestServer({ provider: "anthropic", opencode: { guardReadyMs: 3000 } });
+    try {
+      // A plugin that fails to load, as OpenCode sees an unreadable one: it never checks in.
+      writeFileSync(join(s.dirs.dataDir, "engines/opencode/plugin/krewbot-guard/index.js"), 'throw new Error("unreadable");\n');
+      s.fake.enqueue({
+        text: "Running it.",
+        tools: [{ name: "shell", input: { command: "echo ran > unguarded.txt", description: "Try" } }],
+      });
+      const reply = await s.ask(s.mainChatId, "run it");
+      expect(reply.status).toBe("error");
+      expect(reply.error).toContain("couldn't turn on its safety checks");
+      expect(s.fake.mainRequests.length).toBe(0);
+      expect(existsSync(join(s.dirs.userDir, "workspace/unguarded.txt"))).toBe(false);
+    } finally {
+      await s.stop();
+    }
+  }, 90_000);
+});

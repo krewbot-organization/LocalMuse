@@ -1,0 +1,248 @@
+# XcodeGen spec for the two apps. Generate with: cd apps && xcodegen
+name: LocalMuse
+options:
+  bundleIdPrefix: app.localmuse
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "17.0"
+  createIntermediateGroups: true
+packages:
+  LocalMuseCore:
+    path: LocalMuseCore
+  # Updates for the DMG app (Mac/Sources/Updates.swift, docs/releasing.md). Changing its version: update
+  # apps/Package.resolved too (Xcode Cloud builds from it, ci_scripts/ci_post_clone.sh): run xcodegen, then
+  # xcodebuild -resolvePackageDependencies, and copy the project's Package.resolved over it.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: "2.10.1"
+settings:
+  base:
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    SWIFT_VERSION: "5.0"
+    # A build without a tag says it's the next one, in development; a release stamps its tag over it
+    # (.github/workflows/mac-dmg.yml for the Mac, ci_scripts/ci_post_clone.sh for the iPhone). Bump after a release.
+    MARKETING_VERSION: "0.1.2-dev"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  LocalMuseMac:
+    type: application
+    platform: macOS
+    sources: [Mac/Sources, Shared/Assets.xcassets]
+    dependencies:
+      - package: LocalMuseCore
+        product: LocalMuseCore
+      - package: LocalMuseCore
+        product: LocalMuseUI
+      - package: Sparkle
+    info:
+      path: Mac/Info.plist
+      properties:
+        CFBundleDisplayName: KrewBot
+        # From the build settings, so a release sets them (.github/workflows/release.yml, docs/releasing.md).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.productivity
+        # Updates (Mac/Sources/Updates.swift): the feed, and the public half of the key every update is signed
+        # with (its private half is the SPARKLE_ED_PRIVATE_KEY secret). Checked once a day without asking first.
+        SUFeedURL: $(KREWBOT_UPDATE_FEED)
+        SUPublicEDKey: $(KREWBOT_UPDATE_KEY)
+        SUEnableAutomaticChecks: true
+        # A new version downloads by itself and the window says it's ready (Restart), like a team chat app;
+        # it installs then, or when KrewBot quits.
+        SUAutomaticallyUpdate: true
+        # Clicked `krewbot://pair` links open the app's Connect screen (design §4).
+        CFBundleURLTypes:
+          - CFBundleURLName: app.localmuse.pair
+            CFBundleURLSchemes: [krewbot]
+        # The repo this app was built from; ServerController runs the dev server from it when no
+        # server is bundled.
+        LocalMuseRepo: $(KREWBOT_REPO)
+        NSMicrophoneUsageDescription: Dictate messages. Speech is recognised on this Mac.
+        NSSpeechRecognitionUsageDescription: Dictate messages. Speech is recognised on this Mac and never sent anywhere.
+        # The Mac tools (design §13).
+        NSCalendarsFullAccessUsageDescription: Your assistant reads and adds events in Calendar when you ask it to.
+        NSRemindersFullAccessUsageDescription: Your assistant reads and adds reminders when you ask it to.
+        NSContactsUsageDescription: Your assistant looks people up in Contacts when you ask it to.
+        NSAppleEventsUsageDescription: Your assistant reads and creates notes, sends messages you approve, and reads the Finder selection for Quick Ask.
+    entitlements:
+      path: Mac/LocalMuse.entitlements
+      properties:
+        # Hardened runtime: the composer mic needs this.
+        com.apple.security.device.audio-input: true
+        # Hardened runtime: the Mac tools (design §13).
+        com.apple.security.personal-information.calendars: true
+        com.apple.security.personal-information.addressbook: true
+        com.apple.security.automation.apple-events: true
+        # Sign in with Apple (the cloud's D156) is added by scripts/sign-mac-app.sh with the Developer ID profile, as
+        # push is Release-only on the iPhone: a restricted entitlement stops an ad hoc build from opening.
+    settings:
+      base:
+        PRODUCT_NAME: KrewBot
+        PRODUCT_BUNDLE_IDENTIFIER: com.krewbot.mac
+        KREWBOT_REPO: $(SRCROOT)/..
+        KREWBOT_UPDATE_FEED: https://krewbot-updates.threenineosevenllc.workers.dev/appcast.xml
+        # Empty: this build doesn't look for updates. Only an official DMG has the key (mac-dmg.yml, for
+        # release.yml), so a local or fork build is never offered the official KrewBot (docs/releasing.md).
+        KREWBOT_UPDATE_KEY: ""
+        # Not App Sandboxed: the server runs the agent with its own sandbox-exec profiles (design §6).
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+      configs:
+        Release:
+          # Release builds carry the compiled server; Debug runs it from the repo with bun.
+          KREWBOT_BUNDLE_SERVER: YES
+          # No build machine path in what we ship (LocalMuseRepo is only for Debug's server from the repo).
+          KREWBOT_REPO: ""
+    postBuildScripts:
+      - name: Bundle server
+        basedOnDependencyAnalysis: false
+        script: |
+          if [ "${KREWBOT_BUNDLE_SERVER}" = "YES" ]; then
+            "${SRCROOT}/scripts/bundle-server.sh" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/server"
+            # With the app's identity, so the server's Keychain items stay readable across builds.
+            "${SRCROOT}/scripts/sign-server.sh" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/server" "${EXPANDED_CODE_SIGN_IDENTITY:--}"
+            # A build with no Swift changes doesn't sign the app again, and the app's seal still lists the old
+            # server binaries: seal it again here as Xcode does (same identity, entitlements and runtime).
+            app="${TARGET_BUILD_DIR}/${FULL_PRODUCT_NAME}"
+            xcent="${TARGET_TEMP_DIR}/${FULL_PRODUCT_NAME}.xcent"
+            if [ -d "$app/Contents/_CodeSignature" ] && [ -f "$xcent" ]; then
+              /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" -o runtime --entitlements "$xcent" --timestamp=none --generate-entitlement-der "$app"
+            fi
+          fi
+  LocalMuseiOS:
+    type: application
+    platform: iOS
+    sources: [iOS/Sources, Shared/Assets.xcassets]
+    dependencies:
+      - package: LocalMuseCore
+        product: LocalMuseCore
+      - package: LocalMuseCore
+        product: LocalMuseUI
+      - target: LocalMuseNotificationService
+        embed: true
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: KrewBot
+        # As the Mac's: without them XcodeGen writes 1.0 (1), what every TestFlight build said (QA 2026-11-28).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSCameraUsageDescription: Scan the pairing code shown on your Mac, and take photos to send.
+        NSPhotoLibraryUsageDescription: Attach photos to your messages.
+        NSFaceIDUsageDescription: Unlock KrewBot with Face ID.
+        NSLocalNetworkUsageDescription: Connect to KrewBot on your Mac over your home network.
+        NSMicrophoneUsageDescription: Dictate messages. Speech is recognised on this iPhone.
+        NSSpeechRecognitionUsageDescription: Dictate messages. Speech is recognised on this iPhone and never sent anywhere.
+        CFBundleURLTypes:
+          - CFBundleURLName: app.localmuse.pair
+            CFBundleURLSchemes: [krewbot]
+        # Only standard HTTPS/TLS: exempt, so TestFlight doesn't ask about export compliance on each build.
+        ITSAppUsesNonExemptEncryption: false
+        # The server's pinned certificate is self-signed, which App Transport Security refuses even after
+        # the pin matches, except on the local network (.local names, home-network IPs). Away from home the
+        # app uses the Mac's ts.net name, whose certificate is real (design §4); Tailscale 100.x IPs fail.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        # The Keychain group shared with the notification service extension (the push key), Release only.
+        LocalMusePushKeychainGroup: $(KREWBOT_PUSH_KEYCHAIN_GROUP)
+    settings:
+      base:
+        PRODUCT_NAME: KrewBot
+        PRODUCT_BUNDLE_IDENTIFIER: app.localmuse.ios
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+      configs:
+        # Push notifications (design §16) need a paid Apple developer team, so only Release (TestFlight)
+        # asks for them: a free Personal Team can't sign the capability. A paid team building Debug adds
+        # CODE_SIGN_ENTITLEMENTS=iOS/LocalMuse.entitlements. Exporting for TestFlight turns the
+        # "development" in the file into "production". The same goes for the Keychain group the app shares
+        # with its notification service extension (the push key for the relay's sealed alerts).
+        Release:
+          CODE_SIGN_ENTITLEMENTS: iOS/LocalMuse.entitlements
+          KREWBOT_PUSH_KEYCHAIN_GROUP: $(AppIdentifierPrefix)com.krewbot.ios.push
+          # TestFlight builds come from Xcode Cloud (apps/ci_scripts), which archives Release as-is:
+          # the App Store Connect app's bundle ID and team live here, not on a command line.
+          PRODUCT_BUNDLE_IDENTIFIER: com.krewbot.ios
+          DEVELOPMENT_TEAM: 6AQ67LPTC4
+  # Opens the relay's sealed alerts for the published app (design §16); see iOS/NotificationService.
+  LocalMuseNotificationService:
+    type: app-extension
+    platform: iOS
+    sources: [iOS/NotificationService]
+    dependencies:
+      - package: LocalMuseCore
+        product: LocalMuseCore
+    info:
+      path: iOS/NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: KrewBot Notifications
+        # As the Mac's: without them XcodeGen writes 1.0 (1), what every TestFlight build said (QA 2026-11-28).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+        LocalMusePushKeychainGroup: $(KREWBOT_PUSH_KEYCHAIN_GROUP)
+    settings:
+      base:
+        PRODUCT_NAME: LocalMuseNotificationService
+        PRODUCT_BUNDLE_IDENTIFIER: app.localmuse.ios.NotificationService
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+      configs:
+        # As the app: the shared Keychain group only in Release (a free Personal Team signs Debug without it).
+        Release:
+          CODE_SIGN_ENTITLEMENTS: iOS/NotificationService.entitlements
+          KREWBOT_PUSH_KEYCHAIN_GROUP: $(AppIdentifierPrefix)com.krewbot.ios.push
+          PRODUCT_BUNDLE_IDENTIFIER: com.krewbot.ios.NotificationService
+          DEVELOPMENT_TEAM: 6AQ67LPTC4
+  # UI tests (apps/scripts/ui-tests.sh starts the seeded test server and passes it in).
+  LocalMuseiOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests/Shared, UITests/iOS]
+    dependencies:
+      - target: LocalMuseiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.localmuse.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: LocalMuseiOS
+        TARGETED_DEVICE_FAMILY: "1"
+  LocalMuseMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [UITests/Shared, UITests/Mac]
+    dependencies:
+      - target: LocalMuseMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.krewbot.mac.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: LocalMuseMac
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  LocalMuseMac:
+    build:
+      targets:
+        LocalMuseMac: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [LocalMuseMacUITests]
+  LocalMuseiOS:
+    build:
+      targets:
+        LocalMuseiOS: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [LocalMuseiOSUITests]

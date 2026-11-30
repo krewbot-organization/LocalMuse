@@ -1,0 +1,880 @@
+import { BUNDLED_LOGOS, composioLogo } from "../apps/logos.ts";
+import type { Services } from "../app.ts";
+import { importCookies } from "../browser/cookie-import.ts";
+import { loginFromCard } from "../browser/login-card.ts";
+import { completeCard, declineCard, findCard, skipOpenCards } from "../chats/cards.ts";
+import { MESSAGES_ON } from "../mcp/tools/mac.ts";
+import { macPermissions } from "../mac/mac-permissions.ts";
+import type { VaultInput } from "../vault/vault.ts";
+import type { Connector } from "../protocol/models.ts";
+import { AccountRefusal } from "../account/apple.ts";
+import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
+import { toConversation } from "../friends/friends.ts";
+import { wikiPages } from "../friends/answer.ts";
+import type { PublicJwk } from "../protocol/http.ts";
+import { ErrorCodes } from "../protocol/methods.ts";
+import { logger } from "../core/log.ts";
+import { YOUR_INSTRUCTIONS } from "../memory/wiki.ts";
+import { PROVIDERS } from "../runtime/providers.ts";
+import { finishSetup } from "../settings/first-run.ts";
+import { applyChange, submitSecret, undoChange } from "../settings/agent-settings.ts";
+import { removeAccount } from "../mcp/tools/configure.ts";
+import { RpcRouter } from "./router.ts";
+import { checkKeyProof } from "../relay/gate.ts";
+import { MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
+import { keyId } from "../relay/signed.ts";
+import { sharingWidened } from "../security/critical.ts";
+import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF } from "../settings/features.ts";
+import { checkGrant } from "../push/relay-push.ts";
+import { COMPACT_AT, modelName, type ModelUsage } from "../telemetry/usage.ts";
+
+/** Wire every protocol method to the services. Kept thin: logic lives in the services. */
+const log = logger("rpc");
+
+export function buildRouter(s: Services): RpcRouter {
+  const r = new RpcRouter();
+
+  r.on("server.info", () => s.info());
+  r.on("server.erase", async ({ passcode, confirm }, { device }) => {
+    // Erase keeps a typed confirmation from every device, the host too (decision D10): the word "erase", or,
+    // from an older app, the passcode.
+    if (confirm !== undefined) {
+      if (confirm !== "erase") throw RpcError.invalidParams('Type "erase" to confirm');
+    } else if (passcode !== undefined) await s.passcode.verify(passcode, device.name);
+    else throw RpcError.invalidParams('Type "erase" to confirm');
+    s.critical.announce(device, "Erasing everything");
+    // After this reply: the server stops, wipes its data and restarts empty (design §17).
+    setTimeout(() => void s.erase(), 250);
+    return { ok: true as const };
+  });
+  r.on("sync.since", ({ seq }) => s.events.since(seq));
+
+  r.on("chats.list", ({ includeArchived }) => ({ chats: s.chats.list(includeArchived) }));
+  r.on("chats.create", ({ title }) => ({ chat: s.chats.create(title) }));
+  r.on("chats.rename", ({ chatId, title }) => ({ chat: s.chats.rename(chatId, title) }));
+  r.on("chats.archive", ({ chatId, archived }) => ({ chat: s.chats.setArchived(chatId, archived) }));
+  r.on("chats.delete", ({ chatId }) => {
+    // Its workers stop with its process, and their chats go with it (D12).
+    s.turns.forget(chatId);
+    s.chats.delete(chatId);
+    return { ok: true as const };
+  });
+  r.on("chats.markRead", ({ chatId }) => ({ chat: s.chats.markRead(chatId) }));
+  r.on("workers.list", () => ({ workers: s.chats.workers() }));
+  r.on("workers.stop", async ({ id }) => {
+    await s.turns.stopWorker(id);
+    return { ok: true as const };
+  });
+  // Its transcript's events come to this connection only while it's open (workers D21).
+  r.on("workers.watch", ({ id }, ctx) => {
+    const connectionId = ctx.connectionId;
+    if (connectionId && s.transcripts.watch(connectionId, id)) ctx.onClose?.(() => s.transcripts.watch(connectionId));
+    return { ok: true as const };
+  });
+
+  r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
+  r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId }, { device }) => {
+    s.chats.get(chatId); // 404 before anything else
+    const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
+    if (sent) return { message: sent }; // a retry: its turn already ran or is queued
+    if (!text.trim() && !attachmentIds?.length) throw new RpcError(-32602, "Message is empty");
+    // A new message moves on from an open "Use your Chrome" card; the agent asks again if it still needs a browser.
+    s.chromeSetup.dismiss(chatId);
+    // So do the other request cards. A browser waiting on a login card stops waiting: the message may be about
+    // that very page, so it stays for this turn and closes with it, unless the agent uses it.
+    for (const f of skipOpenCards(s.chats, chatId)) if (f.card.login) s.browsers.release(f.card.login.browserId);
+    // A message sent while the user has one of the chat's browsers hands it back (decisions of 2026-11-15, take-over).
+    s.browsers.handBackForMessage(chatId);
+    const message = s.turns.send(chatId, text, attachmentIds ?? [], timeZone, clientMsgId, device.platform);
+    // After the user's 15th message, Start at login is offered once.
+    s.macAccess.userMessageSent(chatId);
+    return { message };
+  });
+  r.on("turn.cancel", ({ chatId }) => ({ cancelled: s.turns.cancel(chatId) }));
+
+  r.on("search.query", ({ q }) => ({
+    hits: [
+      ...s.chats.search(q),
+      ...s.library.search(q).map((item) => ({ kind: "library" as const, item })),
+      ...s.feed.search(q).map((post) => ({ kind: "feed" as const, post })),
+      ...s.tracking.search(q).map((item) => ({ kind: "tracking" as const, item })),
+    ],
+  }));
+
+  r.on("approvals.list", ({ status }) => ({ approvals: s.approvals.list(status === "pending") }));
+  r.on("approvals.decide", async ({ id, decision, fullAccess, always, text }, { device }) => {
+    const a = s.approvals.get(id);
+    if (fullAccess && (decision !== "approve" || !a.offersFullAccess))
+      throw RpcError.invalidParams("Only an approval that offers it can turn full access on");
+    // Ask-only: one tap, from any device (decision 12); announced like the same change made in Settings.
+    if (decision === "approve" && a.critical) s.critical.announce(device, `Approved #${id}: ${a.action.split("\n")[0]}`);
+    // Decided first (it throws if the card is stale), then full access on: the same change as in Settings.
+    // An editable card (a friend's drafted answer) sends `text` in place of its draft.
+    const approval = s.approvals.decide(id, decision, { always, text });
+    if (fullAccess && !s.settings.fullAccess) applyChange(s, a.chatId, { fullAccess: true }, false);
+    return { approval };
+  });
+  r.on("always.list", () => ({ always: s.approvals.alwaysList() }));
+  r.on("always.backToAsk", ({ kind, scope }) => {
+    s.approvals.backToAsk(kind, scope);
+    return { always: s.approvals.alwaysList() };
+  });
+
+  r.on("schedules.list", () => ({ schedules: s.schedules.list() }));
+  r.on("schedules.setPaused", ({ id, paused }) => ({ schedule: s.schedules.update(id, { paused }) }));
+  r.on("schedules.delete", ({ id }) => {
+    s.schedules.delete(id);
+    return { ok: true as const };
+  });
+  r.on("schedules.runNow", ({ id }) => {
+    s.schedules.runNow(id);
+    return { ok: true as const };
+  });
+
+  r.on("tracking.list", () => ({ items: s.tracking.list() }));
+  r.on("tracking.setDone", ({ id, done }) => ({ item: s.tracking.setDone(id, done) }));
+  r.on("tracking.snooze", ({ id, until }) => ({ item: s.tracking.snooze(id, until) }));
+  r.on("tracking.dismiss", ({ id }) => ({ item: s.tracking.dismiss(id) }));
+
+  r.on("feed.list", () => {
+    const lastSeenAt = s.feed.lastSeenAt;
+    // Friends off (alpha): its "ask a friend" suggestions stay, unseen, until it's back on.
+    const friendsOn = alphaOn(s.settings.file.value, "friends");
+    const posts = s.feed.list().filter((p) => friendsOn || p.sourceType !== "friend");
+    return { posts, ...(lastSeenAt ? { lastSeenAt } : {}) };
+  });
+  r.on("feed.markSeen", () => ({ lastSeenAt: s.feed.markSeen() }));
+  r.on("feed.hide", ({ id }) => ({ post: s.feed.hide(id) }));
+  r.on("feed.lessLikeThis", ({ id }) => ({ post: s.feed.lessLikeThis(id) }));
+  r.on("feed.track", ({ id }) => s.feed.track(id));
+  r.on("feed.instructions.get", () => s.feedInstructions.get());
+  r.on("feed.instructions.set", ({ text }) => s.feedInstructions.set(text));
+  r.on("feed.instructions.undo", () => s.feedInstructions.undo());
+
+  r.on("accounts.list", () => ({ accounts: s.accountsApi.all() }));
+  r.on("accounts.connectMail", async (p) => ({ account: await s.mailAccounts.connect(p) }));
+  r.on("accounts.remove", async ({ id }, { device }) => {
+    s.critical.announce(device, "Removing an account");
+    await removeAccount(s, id);
+    return { ok: true as const };
+  });
+
+  r.on("library.list", () => ({ items: s.library.list() }));
+  // Friends (docs/localmuse/friends.md).
+  // Friends is an alpha feature (docs/localmuse/alpha-features.md): while it's off, nothing of it is served. The
+  // lists come back empty (so an older app shows nothing), everything else is refused.
+  r.guard((method) => {
+    if (!method.startsWith("friends.") || alphaOn(s.settings.file.value, "friends")) return;
+    if (method === "friends.list" || method === "friends.invites") return;
+    throw RpcError.forbidden(FRIENDS_OFF);
+  });
+  r.on("friends.list", () => ({ friends: alphaOn(s.settings.file.value, "friends") ? s.friends.list() : [] }));
+  r.on("friends.createInvite", ({ label }) => s.friends.createInvite(label));
+  r.on("friends.useInvite", async ({ link }) => ({ friend: await s.friends.useInvite(link) }));
+  r.on("friends.invites", () => ({ invites: alphaOn(s.settings.file.value, "friends") ? s.friends.openInvites() : [] }));
+  r.on("friends.cancelInvite", ({ id }) => {
+    s.friends.cancelInvite(id);
+    return { ok: true as const };
+  });
+  r.on("friends.rename", ({ friendId, name }) => ({ friend: s.friends.rename(friendId, name) }));
+  r.on("friends.remove", ({ friendId }) => {
+    s.friends.remove(friendId);
+    return { ok: true as const };
+  });
+  r.on("friends.setSharing", ({ friendId, sharing }, { device }) => {
+    const f = s.friends.get(friendId);
+    if (f.status === "removed") throw RpcError.notFound("Friend");
+    const prev = s.settings.file.value.friends?.sharing?.[f.id];
+    // Widening is critical (friends.md; permissions model D1, D2, D7): the user doing it in the apps is
+    // announced to every device; the assistant can only ask for it (an Ask-only card). Narrowing is neither.
+    const wider = sharingWidened(prev, sharing);
+    if (wider.length) s.critical.announce(device, `Sharing more with ${f.label} (${wider.join(", ")})`);
+    s.settings.file.update((d) => {
+      ((d.friends ??= {}).sharing ??= {})[f.id] = { ...sharing, label: f.label };
+    });
+    return { friend: s.friends.toFriend(s.friends.get(f.id)) };
+  });
+  r.on("friends.ask", ({ friendId, message }) => {
+    const f = s.friends.get(friendId);
+    return { conversation: toConversation(s.friends.ask(f, message, null)) };
+  });
+  r.on("friends.wikiPages", () => ({ pages: wikiPages(s.wiki.dir) }));
+  r.on("friends.conversations", ({ friendId }) => ({ conversations: s.friends.conversations(s.friends.get(friendId).id) }));
+  r.on("friends.messages", ({ friendId, conversationId, before, limit }) => ({
+    messages: s.friends.messages(s.friends.get(friendId).id, { conversationId, before, limit }),
+  }));
+  r.on("spaces.list", () => ({ spaces: s.spaces.list() }));
+  r.on("spaces.get", ({ name }) => s.spaces.get(name));
+  r.on("spaces.saveState", ({ name, state }) => ({ space: s.spaces.saveState(name, state) }));
+  r.on("spaces.setPinned", ({ name, pinned }) => ({ space: s.spaces.setPinned(name, pinned) }));
+  r.on("spaces.delete", ({ name }) => {
+    s.spaces.delete(name);
+    return { ok: true as const };
+  });
+  r.on("library.delete", ({ id }) => {
+    s.library.delete(id);
+    s.events.publish({ type: "library.changed" });
+    return { ok: true as const };
+  });
+
+  r.on("devices.list", () => ({
+    devices: s.devices.list().map((d) => (s.account.isGuest(d.account) ? { ...d, shared: true as const } : d)),
+  }));
+  // Counted as use by the observer in app.ts (parking, cloud D126).
+  r.on("devices.opened", () => ({ ok: true as const }));
+  r.on("devices.setPushToken", async ({ token, environment, topic, grant }, { device }) => {
+    if (!token) {
+      s.devices.setPushAddress(device.id, null);
+      return { ok: true as const };
+    }
+    // A grant lets alerts go through the relay, sealed to the device's push key (design §16): checked before
+    // it's kept. Without one, any grant kept from before is dropped (the app stopped sending it). A grant that
+    // doesn't check out is logged and left out; the address is still saved (B6), for direct APNs.
+    const did = s.devices.didOf(device.id);
+    let relay: { grant: string; did: string; pushKey: string } | undefined;
+    if (grant)
+      try {
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        relay = { grant, did: did!, ...(await checkGrant(grant, { aid: s.relayGate.aid, did, token, environment, nowSeconds })) };
+      } catch (err) {
+        log.warn("push grant refused; the address is kept without it", { device: device.id, error: (err as Error).message });
+      }
+    s.devices.setPushAddress(device.id, { token, environment, topic, ...(relay ? { relay } : {}) });
+    return { ok: true as const };
+  });
+  r.on("push.setKey", async ({ keyId, teamId, key }) => {
+    try {
+      await s.settings.setApnsKey(key ? { keyId, teamId, pem: key } : undefined);
+    } catch (err) {
+      throw new RpcError(-32602, (err as Error).message);
+    }
+    return { ok: true as const };
+  });
+  r.on("push.test", () => s.push.test());
+  r.on("relay.status", () => s.relay.status());
+  // The KrewBot account (the cloud's apple-sign-in-spec.md §6): its owner is bound only from the host Mac.
+  const accountHost = (device: { isHost: boolean }) => {
+    if (!device.isHost) throw RpcError.forbidden("Only the Mac running KrewBot sets its account");
+  };
+  const accountError = (err: unknown) =>
+    err instanceof AccountRefusal ? new RpcError(ErrorCodes.AccountRefused, err.message, { error: err.code }) : err;
+  r.on("account.setOwner", async ({ apple, chain, key }, { device }) => {
+    accountHost(device);
+    return s.account.setOwner(apple, chain, key).catch((err) => {
+      throw accountError(err);
+    });
+  });
+  r.on("account.clearOwner", (_p, { device }) => {
+    accountHost(device);
+    try {
+      return s.account.clearOwner();
+    } catch (err) {
+      throw accountError(err);
+    }
+  });
+  r.on("account.registration", async (_p, { device }) => {
+    // A device that shares this assistant by a code grant puts it on its own account (D185), only that.
+    if (!device.isHost && (device.joinedVia !== "code-grant" || !device.account)) accountHost(device);
+    const shared = device.isHost ? undefined : device.account;
+    return { registration: await s.account.registration(shared).catch((err) => Promise.reject(accountError(err))) };
+  });
+  r.on("account.status", (_p, { device }) => {
+    accountHost(device);
+    return s.account.status();
+  });
+  r.on("account.removeGuest", ({ oh }, { device }) => {
+    // A guest's device can't remove its own account's sharing from here (the owner decides; D182).
+    if (device.account && device.account !== s.account.owner()?.oh)
+      throw RpcError.forbidden("Only the owner's devices remove a shared account");
+    s.critical.announce(device, "Removing a shared account");
+    try {
+      s.account.removeGuest(oh);
+    } catch (err) {
+      throw accountError(err);
+    }
+    return s.account.status();
+  });
+  // Only the Mac running the server holds the DeviceCheck token that speaks for it (design §4).
+  r.on("relay.registerDevice", ({ deviceCheck }, { device }) => {
+    if (!device.isHost) throw RpcError.forbidden("Join from the Mac running KrewBot");
+    return s.relay.registerDevice(deviceCheck);
+  });
+  // A device paired before this server joined the relay: its key, over its own (authenticated) connection, gets
+  // it the relay route, as /pair would have (approved 2026-11-12, "relay.enroll").
+  // Called again by an enrolled device, it renews the pass (C2). The key comes with a proof the device holds it
+  // (C1); a key another paired device holds isn't moved.
+  r.on("relay.enroll", async ({ publicJwk, proof }, { device }) => {
+    if (device.isHost) throw RpcError.forbidden("This device runs the server: it needs no relay route");
+    // A hosted assistant's gateway registered it: its devices renew their passes here too (D1).
+    const route = s.relayRoute({ orHosted: true });
+    if (!route) throw RpcError.conflict("This server isn't on the KrewBot relay");
+    let did: string;
+    try {
+      did = await keyId(publicJwk);
+    } catch {
+      throw new RpcError(-32602, "publicJwk isn't a P-256 public key");
+    }
+    try {
+      await checkKeyProof(proof, { did, aid: s.relayGate.aid, nonce: `enroll:${device.id}`, nowSeconds: Math.floor(Date.now() / 1000) });
+    } catch {
+      throw new RpcError(ErrorCodes.BadProof, BAD_PROOF_MESSAGE, { error: "bad_proof" });
+    }
+    if (s.devices.didOf(device.id) !== did) s.devices.setDid(device.id, did);
+    return { ...route, pass: await s.relayGate.issuePass(did) };
+  });
+  r.on("devices.remove", async ({ deviceId }, { device }) => {
+    s.critical.announce(device, "Removing a device");
+    s.devices.remove(deviceId);
+    return { ok: true as const };
+  });
+  r.on("migration.status", () => s.migration.status());
+  // The move to the cloud starts only on the Mac running the assistant (the cloud's D51); the iPhone follows it.
+  const hostOnly = (device: { isHost: boolean }) => {
+    if (!device.isHost) throw RpcError.forbidden("A move to the cloud is started on the Mac that runs this assistant");
+  };
+  const moveError = (err: unknown) => RpcError.conflict(err instanceof Error ? err.message : String(err));
+  r.on("migration.cloud.start", async ({ maxDevices }, { device }) => {
+    hostOnly(device);
+    return s.migration.cloudStart(maxDevices).catch((err) => {
+      throw moveError(err);
+    });
+  });
+  r.on("migration.cloud.cancel", async (_p, { device }) => {
+    hostOnly(device);
+    return s.migration.cloudCancel().catch((err) => {
+      throw moveError(err);
+    });
+  });
+  r.on("migration.cloud.answer", async (answer, { device }) => {
+    hostOnly(device);
+    return s.migration.cloudAnswered(answer).catch((err) => {
+      throw moveError(err);
+    });
+  });
+  r.on("migration.connectCredentials", async (_p, { device }) => {
+    if (!device.isHost) throw RpcError.forbidden("Only the Mac that ran this server can take its device on the new one");
+    // In the cloud: where it joins through the owner's KrewBot account (no link, no invite).
+    const join = s.migration.macJoin();
+    if (join) return { serverId: s.settings.serverId, name: s.settings.assistantName, join: { ...join, key: join.key as PublicJwk } };
+    // A fresh link from the new server each time (over the move's SSH), else the move's own while it lasts (S6).
+    let link: string;
+    try {
+      link = await s.migration.macLink();
+    } catch (err) {
+      throw RpcError.conflict(err instanceof Error ? err.message : String(err));
+    }
+    return { serverId: s.settings.serverId, name: s.settings.assistantName, link };
+  });
+  r.on("pairing.create", async ({ validMs }, { device }) => {
+    // Off (a gateway's sign-in, or hosted: B11): said first, whoever asks.
+    const off = s.devices.pairingOffReason;
+    if (off) throw RpcError.forbidden(off);
+    // D187: any of the owner's devices adds devices, a Mac or an iPhone; a guest's (D182) can't pass it on.
+    if (s.account.isGuest(device.account)) throw RpcError.forbidden(SHARED_ADD_DEVICE);
+    const noRoute = s.pairingNeedsRoute();
+    if (noRoute) throw RpcError.conflict(noRoute);
+    // Not announced from the host (2026-11-13): a code is minted on every QR refresh, `krewbot pair` and the
+    // move's handoff try (S6), and lets nobody in by itself.
+    // A longer-lived code is the server's own (`krewbot pair --valid`): a paired Mac can't leave one behind.
+    if (validMs !== undefined) {
+      if (!device.isHost) throw RpcError.forbidden("A longer-lived code is made on the server itself: krewbot pair --valid");
+      if (validMs > MAX_PAIRING_VALID_MS) throw new RpcError(-32602, "A code can last at most 30 days");
+      const { code, expiresAt } = await s.devices.createPairingCode(device.id, validMs);
+      return { code, expiresAt, link: await s.pairingLink(code, expiresAt) };
+    }
+    const { code, expiresAt } = await s.devices.createPairingCode(device.id);
+    return { code, expiresAt, link: await s.pairingLink(code) };
+  });
+
+  r.on("settings.setModel", async ({ provider, token, model, fastModel }, { device }) => {
+    s.critical.announce(device, "Changing the model");
+    if (!model && PROVIDERS[provider].engine === "opencode" && !PROVIDERS[provider].defaultModel)
+      throw new RpcError(-32602, `Choose a model for ${PROVIDERS[provider].label}`);
+    // Another model with the same provider keeps the token or key already saved (F1: picking Opus on a Claude
+    // subscription didn't mean signing in again).
+    const keepsToken = !token?.trim() && s.settings.file.value.model?.provider === provider && !!(await s.settings.modelToken());
+    if (!PROVIDERS[provider].keyless && !token?.trim() && !keepsToken)
+      throw new RpcError(-32602, `Paste the token or key for ${PROVIDERS[provider].label}`);
+    // The OpenAI API key and the ChatGPT plan are both OpenCode's `openai`: a saved ChatGPT sign-in would win.
+    if (provider === "openai") s.forgetChatGPTSignIn();
+    await s.settings.setModel(provider, token, { model, fastModel });
+    return { info: s.info() };
+  });
+  r.on("settings.signIn.start", async ({ provider, here }, { device }) => {
+    const started = await s.signIn.start(provider, here);
+    // Announced when the sign-in changes the model, once: not on each start (a retry, or a start given up, used
+    // to post one apiece, 2026-11-24).
+    void s.signIn.ended(started.id).then((end) => {
+      if (end.phase === "done") s.critical.announce(device, "Changing the model");
+    });
+    return started;
+  });
+  r.on("settings.signIn.status", ({ id }) => ({ state: s.signIn.status(id) }));
+  r.on("settings.signIn.code", ({ id, code }) => {
+    s.signIn.submitCode(id, code);
+    return { state: s.signIn.status(id) };
+  });
+  r.on("settings.signIn.cancel", ({ id }) => {
+    s.signIn.cancel(id);
+    return { ok: true as const };
+  });
+  r.on("settings.listModels", async ({ provider }) => ({ models: await s.modelCatalog.list(provider) }));
+  r.on("settings.modelHosting", async ({ provider, model }) => {
+    const hosting = await s.modelCatalog.hosting(provider, model);
+    return hosting ? { hosting } : {};
+  });
+  r.on("setup.finish", async () => {
+    await finishSetup(s);
+    return { info: s.info() };
+  });
+  r.on("settings.setAssistantName", ({ name }) => {
+    s.settings.setAssistantName(name);
+    return { info: s.info() };
+  });
+  r.on("settings.setUserName", ({ name }) => {
+    const trimmed = name.trim();
+    s.settings.file.update((d) => {
+      if (trimmed) d.user = { ...d.user, name: trimmed };
+      else if (d.user) delete d.user.name;
+    });
+    return { info: s.info() };
+  });
+  r.on("settings.setAppearance", (change) => {
+    s.settings.file.update((d) => void (d.appearance = { ...d.appearance, ...change }));
+    return { info: s.info() };
+  });
+  r.on("settings.setBrowser", ({ engine }) => {
+    s.settings.file.update((d) => void (d.browser = { ...d.browser, engine }));
+    return { info: s.info() };
+  });
+  // Any paired device: sharing less is never a risk, and turning it back on is the user's own choice.
+  r.on("settings.setBugReports", ({ enabled }) => {
+    s.settings.setBugReports(enabled);
+    return { info: s.info() };
+  });
+  r.on("bugReport.send", async ({ messageId, note }) => ({ message: await s.bugReports.send(messageId, note) }));
+  r.on("bugReport.preview", async ({ messageId }) => ({ report: await s.bugReports.preview(messageId) }));
+  r.on("settings.setAlpha", ({ id, enabled }, { device }) => {
+    const feature = ALPHA_FEATURES.find((f) => f.id === id);
+    if (!feature) throw RpcError.notFound("Alpha feature");
+    if (enabled && !alphaOn(s.settings.file.value, feature.id)) s.critical.announce(device, `Turning on ${feature.title} (alpha)`);
+    s.settings.file.update((d) => {
+      if (enabled) (d.alpha ??= {})[feature.id] = true;
+      else if (d.alpha) {
+        delete d.alpha[feature.id];
+        if (!Object.keys(d.alpha).length) delete d.alpha;
+      }
+    });
+    return { info: s.info() };
+  });
+  r.on("settings.setShareConversations", ({ enabled }) => {
+    s.settings.setShareConversations(enabled);
+    return { info: s.info() };
+  });
+  r.on("system.willSleep", async (_, { device }) => {
+    if (!device.isHost) throw RpcError.forbidden("Only the Mac running KrewBot says it's going to sleep");
+    await s.macSleep.willSleep();
+    return { ok: true as const };
+  });
+  r.on("system.didWake", (_, { device }) => {
+    if (!device.isHost) throw RpcError.forbidden("Only the Mac running KrewBot says it woke");
+    s.macSleep.didWake();
+    return { ok: true as const };
+  });
+  // Any paired device: keeping the Mac awake while plugged in changes nothing about what anyone can reach.
+  r.on("settings.setPower", (change) => {
+    s.settings.file.update((d) => void (d.power = { ...d.power, ...change }));
+    return { info: s.info() };
+  });
+  r.on("settings.setFullAccess", async ({ enabled }, { device }) => {
+    // Any paired device, one tap (Ask-only, decision 12 of 2026-11-15).
+    if (!s.onMac) throw RpcError.forbidden("A KrewBot server without a Mac always works with full access");
+    if (enabled) s.critical.announce(device, "Turning full access on");
+    s.settings.setFullAccess(enabled);
+    return { info: s.info() };
+  });
+  r.on("passcode.set", async ({ code, current }, { device }) => {
+    await s.passcode.set(code, current, device.name);
+    return { info: s.info() };
+  });
+  r.on("passcode.clear", async ({ current }, { device }) => {
+    await s.passcode.clear(current, device.name);
+    return { info: s.info() };
+  });
+  r.on("passcode.verify", async ({ code }, { device }) => {
+    await s.passcode.verify(code, device.name);
+    return { ok: true as const };
+  });
+  r.on("passcode.reset", (_p, { device }) => {
+    // Only on the server's machine (design §17): whoever is there can read everything anyway.
+    if (!device.isHost) throw RpcError.forbidden("The passcode can only be reset on the machine running KrewBot (krewbot passcode reset)");
+    s.passcode.reset();
+    s.notify("The passcode was reset on the server's machine.", "warning");
+    return { info: s.info() };
+  });
+  r.on("settings.undo", ({ messageId }) => {
+    undoChange(s, messageId);
+    return { info: s.info() };
+  });
+  // Request cards tell the agent when the user finishes them, so it can carry on (never with the values).
+  const tellAgent = (chatId: string, text: string) => void s.turns.sendSystem(chatId, text, { hidden: true });
+  r.on("secrets.submit", async ({ messageId, value }, { device }) => {
+    const message = await submitSecret(s, device, messageId, value);
+    const secret = message.parts.find((p) => p.type === "card" && p.card === "secret_request");
+    const what = secret?.type === "card" ? secretLabel(secret.secret) : "the secret";
+    tellAgent(message.chatId, `The user entered ${what}; it's saved. Carry on.`);
+    return { message };
+  });
+  r.on("skills.list", () => ({ skills: s.skills.list() }));
+  r.on("skills.setEnabled", ({ name, enabled }) => ({ skills: s.skills.setEnabled(name, enabled) }));
+  r.on("skills.remove", ({ name }) => ({ skills: s.skills.remove(name) }));
+  r.on("skills.undo", ({ messageId }) => ({ message: s.skills.undoCreated(s.chats, messageId) }));
+  r.on("connections.list", () => ({ connections: s.connections.list() }));
+  r.on("connections.setPermission", ({ id, permission, value }) => ({ connection: s.connections.setPermission(id, permission, value) }));
+  r.on("connections.setEnabled", ({ id, enabled }) => ({ connection: s.connections.setEnabled(id, enabled) }));
+  r.on("connections.removeAccount", async ({ id, accountId }, { device }) => {
+    s.critical.announce(device, "Removing an account");
+    return { connection: await s.connections.removeAccount(id, accountId) };
+  });
+  r.on("connections.disconnect", async ({ id }, { device }) => {
+    // Apple apps are only turned off; accounts lose their access, like removing them.
+    if (s.connections.get(id).usesAccounts) s.critical.announce(device, "Disconnecting accounts");
+    return { connection: await s.connections.disconnect(id) };
+  });
+  r.on("connectors.list", () => ({ connectors: s.connectors.list() }));
+  r.on("connectors.add", async ({ messageId, ...p }) => {
+    const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
+    const out = await s.connectors.add(p);
+    if (card) cardAdded(card, out.connector);
+    return out;
+  });
+  r.on("connectors.signIn", ({ id }) => s.connectors.signIn(id));
+  // The agent's connector cards are done once the app works, not when it's added: until the user has
+  // signed in, the card offers "Sign in…" (a cancelled or failed sign-in leaves it there).
+  const settleCards = (c: Connector) => {
+    if (!c.enabled || c.status !== "ok") return;
+    for (const found of s.chats.openCards("connector_request")) {
+      if (found.card.connector?.connectorId !== c.id) continue;
+      // Another account (connectors C1): done when that account works, not the app.
+      if (found.card.connector.action === "addAccount") {
+        const added = c.accounts?.find((a) => a.id === found.card.connector?.accountId);
+        if (added?.status !== "ok") continue;
+        completeCard(s.chats, found);
+        tellAgent(
+          found.message.chatId,
+          `Another ${c.name} account is connected: "${added.label}". ${c.name}'s tools now take \`account\` (${c.accounts!.map((a) => a.label).join(", ")}). Carry on.`,
+        );
+        continue;
+      }
+      const fresh = found.card.connector.action === "signin";
+      completeCard(s.chats, found);
+      tellAgent(
+        found.message.chatId,
+        fresh ? `${c.name} is connected; its tools are yours from your next turn. Carry on.` : `${c.name} is working again. Carry on.`,
+      );
+    }
+  };
+  s.connectors.onConnected(settleCards);
+  const cardAdded = (found: ReturnType<typeof findCard>, c: Connector) => {
+    if (c.enabled && c.status === "ok") {
+      completeCard(s.chats, found);
+      tellAgent(found.message.chatId, `The user connected ${c.name}; its tools are yours from your next turn. Carry on.`);
+      return;
+    }
+    found.card.connector = { ...found.card.connector!, action: "signin", connectorId: c.id };
+    s.chats.updateMessage(found.message);
+  };
+  r.on("connectors.addAccount", async ({ id, values, messageId }) => {
+    const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
+    const out = await s.connectors.addAccount(id, values);
+    if ("fields" in out) return { fields: out.fields };
+    if (card) {
+      card.card.connector = { ...card.card.connector!, accountId: out.accountId };
+      s.chats.updateMessage(card.message);
+    }
+    settleCards(out.connector);
+    return { connector: out.connector, ...(out.authUrl ? { authUrl: out.authUrl } : {}) };
+  });
+  r.on("connectors.completeSignIn", async ({ callbackUrl }) => {
+    const connector = await s.connectors.completeSignIn(callbackUrl);
+    settleCards(connector);
+    // The person sees a sign-in that didn't take (the card or sheet shows it), not an app that stays put.
+    if (connector.status === "error") {
+      const name = s.connectors.isComposioSignIn(connector.id) ? "Composio" : connector.name;
+      throw RpcError.conflict(`Couldn't finish signing in to ${name}. Try again.`);
+    }
+    return { connector };
+  });
+  r.on("connectors.setEnabled", ({ id, enabled }) => {
+    const connector = s.connectors.setEnabled(id, enabled);
+    settleCards(connector);
+    return { connector };
+  });
+  r.on("connectors.setToolAllowed", ({ id, tool, allowed }) => ({ connector: s.connectors.setToolAllowed(id, tool, allowed) }));
+  r.on("connectors.setPermission", ({ id, tool, permission }) => ({ connector: s.connectors.setPermission(id, tool, permission) }));
+  r.on("apps.directory", async ({ query }) => ({ apps: await s.directory.list(query) }));
+  r.on("apps.connect", async ({ id, values, messageId }) => {
+    const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
+    // With a key, the key's project (I1); otherwise the person's own Composio sign-in (R2).
+    const viaSignIn = !s.settings.hasComposioKey && s.connectors.composioSignedIn();
+    // A card that waited for the Composio sign-in names the app, not its toolkit: look it up now.
+    if (viaSignIn && card?.card.connector?.action === "composio") {
+      const hit = await s.connectors.findConnectApp(card.card.connector.name);
+      if (!hit) {
+        const c = card.card.connector;
+        completeCard(s.chats, card, (x) => void (x.connector = { ...c, action: "unavailable" }));
+        tellAgent(card.message.chatId, `${c.name} isn't available through Composio. Carry on without it.`);
+        throw RpcError.conflict(`${c.name} isn't available through Composio`);
+      }
+      id = hit.toolkit;
+    }
+    const out = viaSignIn
+      ? await s.connectors.addConnectApp(id)
+      : await s.connectors.addComposio({ toolkit: id, ...(values ? { values } : {}) });
+    if ("fields" in out) return { fields: out.fields };
+    if (card) cardAdded(card, out.connector);
+    return out;
+  });
+  r.on("apps.setUpComposio", async () => s.connectors.setUpComposio());
+  // Cards waiting for the Composio sign-in (R3): once it works, each looks its app up; Composio may not have it.
+  s.connectors.onComposioSignIn(() => {
+    if (!s.connectors.composioSignedIn()) return;
+    for (const found of s.chats.openCards("connector_request")) {
+      const c = found.card.connector;
+      if (c?.action !== "composio") continue;
+      void s.connectors
+        .findConnectApp(c.name)
+        .then((hit) => {
+          if (!hit) {
+            completeCard(s.chats, found, (card) => void (card.connector = { ...c, action: "unavailable" }));
+            tellAgent(found.message.chatId, `${c.name} isn't available through Composio. Carry on without it.`);
+            return;
+          }
+          const { action: _, ...rest } = c;
+          found.card.connector = {
+            ...rest,
+            name: hit.name,
+            url: `composio:${hit.toolkit}`,
+            ...(BUNDLED_LOGOS[hit.toolkit] ? { logo: BUNDLED_LOGOS[hit.toolkit] } : {}),
+          };
+          s.chats.updateMessage(found.message);
+          // Composio's logo for the app it found, once it's in (the card shows the plain tile until then).
+          void s.logos.fetch(composioLogo(hit.toolkit)).then((logoKey) => {
+            if (!logoKey || found.card.done || found.card.connector?.logoKey === logoKey) return;
+            found.card.connector = { ...found.card.connector!, logoKey };
+            s.chats.updateMessage(found.message);
+          });
+        })
+        .catch(() => undefined); // Still waiting; the card's button looks it up again when tapped.
+    }
+  });
+  r.on("apps.signOutComposio", async () => {
+    await s.connectors.signOutComposio();
+    return { info: s.info() };
+  });
+  r.on("apps.setComposioKey", async ({ key }) => {
+    // A key is checked with Composio before it's kept (a wrong one used to leave More apps loading for ever).
+    if (key) await s.connectors.checkComposioKey(key.trim());
+    await s.settings.setComposioKey(key);
+    await s.connectors.composioKeyChanged(!!key);
+    return { info: s.info() };
+  });
+  r.on("apps.logo", async ({ key }) => {
+    // A logo just listed may still be downloading: this waits for it.
+    const logo = await s.logos.load(key);
+    if (!logo) throw RpcError.notFound("Logo");
+    return { mime: logo.mime, data: logo.data.toString("base64") };
+  });
+  r.on("connectors.remove", async ({ id }) => {
+    await s.connectors.remove(id);
+    return { ok: true as const };
+  });
+  r.on("browsers.list", () => ({ browsers: s.browsers.list() }));
+  r.on("browser.watch", async ({ id }, ctx) => {
+    if (!ctx.notify || !ctx.connectionId) throw RpcError.conflict("Watching needs a live connection");
+    const notify = ctx.notify;
+    const backedUp = ctx.backedUp ?? (() => false);
+    const stop = await s.browsers.watch(id, ctx.connectionId, (f) => {
+      // A slow connection gets fewer frames rather than a growing queue (which would hold up chat events).
+      if (backedUp()) return false;
+      notify({ type: "browser.frame", browserId: id, data: f.data, width: f.width, height: f.height });
+      return true;
+    });
+    ctx.onClose?.(stop);
+    return { ok: true as const };
+  });
+  r.on("browser.unwatch", async ({ id }, ctx) => {
+    if (ctx.connectionId) await s.browsers.unwatchConnection(id, ctx.connectionId);
+    return { ok: true as const };
+  });
+  r.on("browser.takeOver", ({ id }) => ({ browser: s.browsers.setTakenOver(id, true) }));
+  r.on("browser.handBack", ({ id }) => {
+    const { browser, note } = s.browsers.handBack(id, "button");
+    // The agent is told, and carries on (design §14).
+    s.turns.sendSystem(browser.chatId, `${note} Take a fresh snapshot and carry on.`, { hidden: true });
+    return { browser };
+  });
+  r.on("browser.input", async ({ id, ...input }) => {
+    if (!s.browsers.get(id)) throw RpcError.notFound("Browser");
+    const r = await s.browsers.input(id, input).catch((err: Error) => {
+      throw RpcError.conflict(err.message);
+    });
+    return { ok: true as const, ...r };
+  });
+  r.on("browser.close", async ({ id }) => {
+    await s.browsers.close(id);
+    return { ok: true as const };
+  });
+  // Notes for the agent only (the card itself shows the user what happened).
+  r.on("browser.login", async (p) => ({ message: await loginFromCard({ ...s, tellAgent }, p) }));
+  r.on("browser.chooseProfile", async (p) => ({ message: await s.profileChoice.choose(p) }));
+  r.on("browser.access", async (p) => ({ message: await s.chromeSetup.act(p) }));
+  // Retry on a task stopped as stuck (turns/stuck.ts): once; the agent tries it again.
+  r.on("cards.retry", ({ messageId }) => {
+    const found = findCard(s.chats, messageId, "stuck", { open: true });
+    const message = completeCard(s.chats, found);
+    s.turns.sendSystem(
+      message.chatId,
+      `The user pressed Retry on the task that was stopped (it was stuck on ${found.card.stuck?.on ?? "something"}). Try it again; if the same step hangs, take another way.`,
+      { hidden: true },
+    );
+    return { message };
+  });
+  r.on("cards.decline", ({ messageId }) => {
+    const { message, note } = declineCard(s.chats, messageId);
+    s.macAccess.declined(messageId);
+    s.siteLogins.onDeclined(message);
+    s.bugReports.declined(message);
+    if (note) s.turns.sendSystem(message.chatId, note, { hidden: true });
+    return { message };
+  });
+  r.on("browser.answerSiteLogin", async (p) => ({ message: await s.siteLogins.answer(p) }));
+  r.on("browser.importCookies", ({ messageId, browser, site, cookies }, { device }) => {
+    if (device.platform !== "mac") throw RpcError.forbidden("Cookies are imported by the Mac app");
+    return importCookies({ ...s, tellAgent }, { messageId, browser, site, cookies });
+  });
+  r.on("mac.register", ({ tools, messageId }, ctx) => {
+    if (ctx.device.platform !== "mac") throw RpcError.forbidden("Only the Mac app runs Mac tools");
+    if (!ctx.notify || !ctx.connectionId) throw RpcError.conflict("Registering needs a live connection");
+    const connectionId = ctx.connectionId;
+    s.mac.register(connectionId, tools, ctx.notify, ctx.device.isHost);
+    // The host Mac back after a sleep whose didWake didn't arrive (the app quit meanwhile): carry on now.
+    if (ctx.device.isHost) s.macSleep.didWake();
+    ctx.onClose?.(() => s.mac.unregister(connectionId));
+    // In answer to a "turn on Messages" card: done once Messages is really on.
+    const card = messageId ? findCard(s.chats, messageId, "mac_access") : undefined;
+    if (card && !card.card.done && MESSAGES_ON.every((t) => tools.includes(t))) {
+      tellAgent(completeCard(s.chats, card).chatId, "The user turned on Messages. Carry on.");
+    }
+    return { ok: true as const };
+  });
+  // D137: the Mac app's screen locked or unlocked (its own connection, the one that runs the Mac tools).
+  r.on("mac.setLocked", ({ locked }, ctx) => {
+    if (ctx.device.platform !== "mac") throw RpcError.forbidden("Only the Mac app says its screen is locked");
+    if (!ctx.connectionId) throw RpcError.conflict("Saying it's locked needs a live connection");
+    s.mac.setLocked(ctx.connectionId, locked);
+    return { ok: true as const };
+  });
+  // Any paired device reads them (the iPhone shows the Mac's list); only the Mac app can change them.
+  r.on("mac.permissions", () => macPermissions(s.mac));
+  // A mac_access card's Check again (any device) and Remind me on my Mac (the iPhone).
+  r.on("mac.access", async ({ messageId, action }) => ({
+    message: action === "check" ? await s.macAccess.check(messageId) : await s.macAccess.remind(messageId),
+  }));
+  r.on("mac.result", ({ callId, text, isError, image, needs }, ctx) => {
+    if (!ctx.connectionId || !s.mac.result(ctx.connectionId, callId, { text, isError, image, needs }))
+      throw RpcError.notFound("Mac tool call");
+    return { ok: true as const };
+  });
+  r.on("vault.list", () => ({ entries: s.vault.list() }));
+  r.on("vault.set", async ({ messageId, ...p }) => {
+    // Check first: a bad card id saves nothing.
+    const card = messageId ? findCard(s.chats, messageId, "vault_request") : undefined;
+    const input: VaultInput =
+      p.kind === "secret"
+        ? { name: p.name, kind: "secret", site: p.site, value: p.value ?? "" }
+        : { name: p.name, kind: "login", site: p.site, username: p.username ?? "", password: p.password ?? "" };
+    const entries = await s.vault.set(input);
+    if (card && !card.card.done) {
+      completeCard(s.chats, card);
+      tellAgent(card.message.chatId, `The user saved "${input.name}" to the vault (${input.kind}). Carry on.`);
+    }
+    return { entries };
+  });
+  r.on("vault.remove", async ({ name }) => ({ entries: await s.vault.remove(name) }));
+  r.on("usage.get", () => {
+    const named = (rows: ModelUsage[]) =>
+      rows.map((m) => {
+        const name = s.modelCatalog.cachedName(m.model) ?? modelName(m.model);
+        return name ? { ...m, name } : m;
+      });
+    const { today, month } = s.usage.totals();
+    const chats = s.usage.contexts().map(({ compactAt, ...c }) => (compactAt ? { ...c, compactAt } : c));
+    const metricsHost = URL.parse(s.settings.metricsUrl ?? "")?.host;
+    const friends = s.usage.friendsTotals();
+    const usedByFriends = friends.month.runs > 0 || friends.month.input + friends.month.output > 0;
+    return {
+      today: named(today),
+      month: named(month),
+      chats,
+      ...(usedByFriends ? { friends } : {}),
+      compactAt: COMPACT_AT,
+      ...(metricsHost ? { metricsHost } : {}),
+    };
+  });
+  r.on("settings.setMetricsToken", async ({ token }) => {
+    await s.settings.setMetricsToken(token);
+    return { ok: true as const };
+  });
+  r.on("settings.setSearchKey", async ({ key }) => {
+    await s.settings.setTavilyKey(key);
+    return { info: s.info() };
+  });
+  r.on("settings.setCheckIn", (change) => {
+    try {
+      s.settings.setCheckIn(change);
+    } catch (err) {
+      throw new RpcError(-32602, (err as Error).message);
+    }
+    return { info: s.info() };
+  });
+  r.on("instructions.get", () => ({ text: s.wiki.read(YOUR_INSTRUCTIONS) }));
+  r.on("instructions.set", async ({ text }) => {
+    await s.wiki.write(YOUR_INSTRUCTIONS, text, "Edit your instructions");
+    return { text: s.wiki.read(YOUR_INSTRUCTIONS) };
+  });
+
+  r.on("tailscale.status", () => s.tailscale.state());
+  // Signing in is asking for the built-in node: it's turned on first (settings.json tailscale.enabled).
+  r.on("tailscale.login", ({ authKey }) => {
+    if (s.tailscale.state().enabled === false) setTailscaleEnabled(s, true);
+    return s.tailscale.login(authKey);
+  });
+  r.on("tailscale.setEnabled", ({ enabled }) => {
+    if (s.tailscale.state().enabled === undefined) throw RpcError.conflict("This server has no built-in Tailscale");
+    setTailscaleEnabled(s, enabled);
+    return s.tailscale.state();
+  });
+
+  r.assertComplete();
+  return r;
+}
+
+/** How a secret card's secret is named to the agent. */
+function secretLabel(secret: { kind: string; email?: string } | undefined): string {
+  switch (secret?.kind) {
+    case "model-token":
+      return "the model token";
+    case "tavily-key":
+      return "the Tavily key";
+    case "mail-password":
+      return `the app password for ${secret.email ?? "the mail account"}`;
+    default:
+      return "the secret";
+  }
+}
+
+/** settings.json tailscale.enabled: the built-in node starts or stops as the file changes. */
+function setTailscaleEnabled(s: Services, enabled: boolean): void {
+  s.settings.file.update((d) => void (d.tailscale = { ...d.tailscale, enabled }));
+}

@@ -1,0 +1,167 @@
+// Schedules (design §12): next run, pause, delete and "run now". Edits go through the agent.
+import LocalMuseCore
+import SwiftUI
+
+struct SchedulesView: View {
+    let session: Session
+    let openChat: (String) -> Void
+    @State private var confirmDelete: Schedule?
+    @State private var error: String?
+
+    private var sorted: [Schedule] {
+        session.schedules.sorted { a, b in
+            if a.paused != b.paused { return !a.paused }
+            return (a.nextRunAt ?? .max) < (b.nextRunAt ?? .max)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if session.schedules.isEmpty {
+                MuseEmptyState(title: "Nothing scheduled", symbol: "clock.arrow.circlepath",
+                               detail: "Ask in a chat, like “remind me Friday at 9 to call the bank” or “every Monday at 8, summarize my week”.")
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(sorted) { s in
+                            ScheduleRow(schedule: s, lastRun: session.lastRun(of: s.id), runLink: { w in
+                                WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat)
+                            }, menu: { menu(s) }, togglePause: {
+                                act { try await session.setSchedulePaused(s.id, paused: !s.paused) }
+                            })
+                            .contextMenu { menu(s) }
+                        }
+                        Label("To change a schedule, ask in its chat.", systemImage: "bubble.left")
+                            .font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                        if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+                    }
+                    .padding(24)
+                    .frame(maxWidth: MuseTheme.column)
+                    .frame(maxWidth: .infinity)
+                    .animation(.snappy, value: sorted.map(\.id))
+                }
+            }
+        }
+        .background(MuseTheme.canvas)
+        .navigationTitle("Schedules")
+        .confirmationDialog("Delete \"\(confirmDelete?.title ?? "")\"?", isPresented: .init(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                if let s = confirmDelete { act { try await session.deleteSchedule(s.id) } }
+            }
+        }
+    }
+
+    @ViewBuilder private func menu(_ s: Schedule) -> some View {
+        if s.kind == .task {
+            Button("Run now", systemImage: "play.circle") { act { try await session.runScheduleNow(s.id) } }
+        }
+        Button(s.paused ? "Resume" : "Pause", systemImage: s.paused ? "play" : "pause") {
+            act { try await session.setSchedulePaused(s.id, paused: !s.paused) }
+        }
+        Button("Open chat", systemImage: "bubble.left") { openChat(s.chatId) }
+        Divider()
+        Button("Delete…", systemImage: "trash", role: .destructive) { confirmDelete = s }
+    }
+
+    private func act(_ work: @escaping () async throws -> Void) {
+        error = nil
+        Task { do { try await work() } catch { self.error = error.localizedDescription } }
+    }
+
+    /// When a run was: its time today ("9:00"), otherwise its day too ("Mon 9:00"), never a bare old time.
+    static func when(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(date, inSameDayAs: now) { return time }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        let day = days == 1 ? "Yesterday" : days < 7 ? date.formatted(.dateTime.weekday(.abbreviated)) : date.formatted(.dateTime.month(.abbreviated).day())
+        return "\(day) \(time)"
+    }
+}
+
+struct ScheduleRow<MenuContent: View, RunView: View>: View {
+    let schedule: Schedule
+    /// Its newest run while Workers lists it (D20): running, or opened from its result line.
+    let lastRun: Worker?
+    @ViewBuilder let runLink: (Worker) -> RunView
+    @ViewBuilder let menu: () -> MenuContent
+    let togglePause: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: schedule.kind == .reminder ? "bell.fill" : "sparkles")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(schedule.kind == .reminder ? MuseTheme.apricot : MuseTheme.accent)
+                    .frame(width: 36, height: 36)
+                    .background((schedule.kind == .reminder ? MuseTheme.apricot : MuseTheme.accent).opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(schedule.title).font(MuseTheme.headline)
+                    HStack(spacing: 6) {
+                        if schedule.paused {
+                            MuseStatusPill(title: "Paused", symbol: "pause.fill", tint: .secondary)
+                        } else if let next = schedule.nextRunAt {
+                            MuseStatusPill(title: next.date.formatted(date: .abbreviated, time: .shortened), symbol: "calendar")
+                        } else {
+                            MuseStatusPill(title: "Done", symbol: "checkmark", tint: MuseTheme.sage)
+                        }
+                        Text(repeatText).font(.caption).foregroundStyle(.secondary)
+                    }
+                    // Each run's result, quiet ones too (D27): "9:00, no change"; "Running" while it runs (D20).
+                    // It opens the run's transcript while Workers keeps it.
+                    if let line = lastRunText {
+                        if let run = lastRun {
+                            NavigationLink { runLink(run) } label: {
+                                Label(line, systemImage: "chevron.right").labelStyle(TrailingIconLabelStyle())
+                            }
+                            .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .accessibilityHint("Opens this run")
+                        } else {
+                            Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                Button(action: togglePause) {
+                    Image(systemName: schedule.paused ? "play.fill" : "pause.fill").font(.caption)
+                        .frame(width: 28, height: 28).background(MuseTheme.wash, in: Circle())
+                        .foregroundStyle(MuseTheme.accent)
+                }
+                .buttonStyle(.plain)
+                .help(schedule.paused ? "Resume" : "Pause")
+                .accessibilityLabel(schedule.paused ? "Resume" : "Pause")
+                Menu { menu() } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle()) }
+                    .menuIndicator(.hidden).fixedSize().buttonStyle(.plain).foregroundStyle(.secondary)
+                    .accessibilityLabel("Schedule actions")
+            }
+            if let prompt = schedule.prompt, !prompt.isEmpty {
+                MuseDetails(title: "What I'll do", text: prompt).padding(.leading, 48)
+            }
+        }
+        .museCard()
+        .opacity(schedule.paused ? 0.7 : 1)
+    }
+
+    private var lastRunText: String? {
+        if lastRun?.state == .running { return "Running now" }
+        guard let result = schedule.lastResult, let at = schedule.lastRunAt else { return nil }
+        return "\(SchedulesView.when(at.date)), \(result)"
+    }
+
+    /// "Once" or "Repeats" plus the schedule's own time zone when it differs from this device's.
+    private var repeatText: String {
+        let base: String
+        switch schedule.when {
+        case .at: base = "Once"
+        case .cron: base = "Repeats"
+        }
+        return schedule.timeZone == TimeZone.current.identifier ? base : "\(base) · \(schedule.timeZone)"
+    }
+}
+
+/// Title first, then the icon ("Continue in chat →").
+struct TrailingIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) { configuration.title; configuration.icon }
+    }
+}

@@ -1,0 +1,44 @@
+// What a person sees around device attestation (design §4): past the relay's monthly limit, Sign in with Apple and
+// the account's voucher (D115; no email step any more, D173), the Mac's DeviceCheck join by RPC code (never by text),
+// and pairing again after signing in.
+import XCTest
+@testable import LocalMuseCore
+
+@MainActor
+final class AttestUXTests: XCTestCase {
+    /// The relay's monthly limit says to sign in with Apple, and the account's words for a voucher it can't give.
+    func testPastTheMonthlyLimitItSaysToSignInWithApple() {
+        XCTAssertEqual(RelayError.refused("device_limit").localizedDescription, AttestError.signInToUseAway)
+        XCTAssertTrue(AttestError.signInToUseAway.contains("sign in with Apple"))
+        XCTAssertEqual(AccountError.refused("signed_out").errorDescription, "You're signed out of KrewBot.")
+        XCTAssertEqual(AccountError.refused("suspended").errorDescription, "Your KrewBot account is suspended.")
+    }
+
+    /// D1: a published Mac's server joins the relay by itself; the join step shows only when it can't.
+    func testTheJoinStepShowsOnlyWhenTheMacCantJoinByItself() throws {
+        func status(_ extra: String) throws -> RelayStatus {
+            let json = #"{"url":"wss://r","aid":"a","link":"off"\#(extra)}"#
+            return try JSONDecoder().decode(RelayStatus.self, from: Data(json.utf8))
+        }
+        // No Mac to join by itself (a container, a self-built app): home network or Tailscale only (D155).
+        XCTAssertTrue(try status("").needsJoining)
+        // Joining by itself, or waiting quietly for Apple or the identity pool: no join step.
+        XCTAssertFalse(try status(#","byDevice":true"#).needsJoining)
+        XCTAssertFalse(try status(#","byDevice":true,"retry":{"at":1,"error":"identity_pool_full"}"#).needsJoining)
+        XCTAssertFalse(try status(#","byDevice":true,"retry":{"at":1,"error":"apple_unavailable"}"#).needsJoining)
+        // Any other failure (the month's limit, a token Apple didn't vouch for, not a publisher's relay): the step.
+        XCTAssertTrue(try status(#","byDevice":true,"retry":{"at":1,"error":"device_limit"}"#).needsJoining)
+        XCTAssertTrue(try status(#","byDevice":true,"retry":{"at":1,"error":"relay_not_allowed"}"#).needsJoining)
+        // A banned Mac shows its ID for support instead (D2).
+        let banned = try status(#","byDevice":true,"retry":{"at":1,"error":"device_banned"}"#)
+        XCTAssertFalse(banned.needsJoining)
+        XCTAssertTrue(banned.macBanned)
+        // Joined by the Mac: done.
+        XCTAssertFalse(try status(#","registeredBy":"device""#).needsJoining)
+    }
+
+    func testAfterSigningInASpentQRCodeMeansScanItAgain() {
+        XCTAssertEqual(Pairing.afterSignIn(PairingError.codeSpent).localizedDescription, "Scan the code again.")
+        XCTAssertEqual(PairingError.notUsableHere.localizedDescription, "KrewBot can't be used on this Mac.")
+    }
+}

@@ -1,0 +1,222 @@
+// A Space (design §16, decisions of 2026-11-08): the page the agent built, shown in a web view with no
+// network. The app fetches the HTML over its connection; a content policy put first in the page blocks
+// every load (scripts and styles only inline, pictures only data:), the web view keeps no data, and every
+// navigation is cancelled (links to websites open in the browser). The page keeps state through
+// window.krewbot.load() / save(value), which the app passes to the server.
+import LocalMuseCore
+import SwiftUI
+import WebKit
+
+/// The page as the web view gets it: the content policy first, then the page.
+enum SpaceDocument {
+    static let contentPolicy =
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+
+    /// Puts the policy before anything in the page can run (after a leading doctype, so the page keeps
+    /// standards mode). Later policies in the page can only add restrictions.
+    static func wrap(_ html: String) -> String {
+        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(contentPolicy)\">"
+        if let doctype = html.range(of: #"^\s*<!doctype[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+            return String(html[..<doctype.upperBound]) + meta + String(html[doctype.upperBound...])
+        }
+        return meta + html
+    }
+
+    /// window.krewbot, installed before the page's scripts. `state` is the saved JSON text (or nil).
+    static func bridge(state: String?) -> String {
+        let initial = state.flatMap { s in (try? JSONSerialization.jsonObject(with: Data(s.utf8), options: .fragmentsAllowed)) != nil ? s : nil } ?? "null"
+        return """
+        (() => {
+          let current = \(initial);
+          const post = (v) => window.webkit.messageHandlers.krewbot.postMessage(JSON.stringify(v));
+          Object.defineProperty(window, "krewbot", { value: Object.freeze({
+            load: () => Promise.resolve(current === null ? null : JSON.parse(JSON.stringify(current))),
+            save: (value) => { const text = JSON.stringify(value === undefined ? null : value); current = JSON.parse(text); post(current); return Promise.resolve(); },
+          }), writable: false, configurable: false });
+        })();
+        """
+    }
+}
+
+/// Runs one Space in a WKWebView. Separate from SwiftUI so tests can drive it.
+@MainActor
+final class SpaceWebController: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    let webView: WKWebView
+    /// Called with the JSON text the page saved (debounced).
+    var onSave: (String) -> Void = { _ in }
+    /// Called for a link to a website the user activated.
+    var onOpenLink: (URL) -> Void = { _ in }
+    private var pendingSave: Task<Void, Never>?
+    private let saveDelay: Duration
+
+    init(saveDelay: Duration = .milliseconds(400)) {
+        self.saveDelay = saveDelay
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+        #if os(iOS)
+        config.allowsInlineMediaPlayback = true
+        #endif
+        webView = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        config.userContentController.add(WeakHandler(self), name: "krewbot")
+        webView.navigationDelegate = self
+        #if os(macOS)
+        webView.setValue(false, forKey: "drawsBackground")
+        #else
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        #endif
+    }
+
+    func load(html: String, state: String?) {
+        flush()
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source: SpaceDocument.bridge(state: state), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView.loadHTMLString(SpaceDocument.wrap(html), baseURL: nil)
+    }
+
+    /// Saves anything still waiting (when the view goes away).
+    func flush() {
+        guard let task = pendingSave else { return }
+        task.cancel()
+        pendingSave = nil
+        if let last = lastSaved { onSave(last) }
+    }
+
+    private var lastSaved: String?
+
+    nonisolated func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let text = message.body as? String else { return }
+        MainActor.assumeIsolated {
+            lastSaved = text
+            pendingSave?.cancel()
+            pendingSave = Task { [weak self, saveDelay] in
+                try? await Task.sleep(for: saveDelay)
+                guard !Task.isCancelled, let self else { return }
+                self.pendingSave = nil
+                self.onSave(text)
+            }
+        }
+    }
+
+    /// Only the page itself loads; a link the user taps to a website opens in the browser; nothing else.
+    nonisolated func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        MainActor.assumeIsolated {
+            let url = action.request.url
+            if action.navigationType == .other, url?.absoluteString == "about:blank" || url == nil {
+                return decisionHandler(.allow)
+            }
+            if action.navigationType == .linkActivated, let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+                onOpenLink(url)
+            }
+            decisionHandler(.cancel)
+        }
+    }
+}
+
+/// WKUserContentController keeps its handlers alive; this breaks the cycle.
+private final class WeakHandler: NSObject, WKScriptMessageHandler {
+    weak var target: (any WKScriptMessageHandler)?
+    init(_ target: any WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { target?.userContentController(c, didReceive: m) }
+}
+
+#if os(macOS)
+private struct SpaceWebHost: NSViewRepresentable {
+    let controller: SpaceWebController
+    func makeNSView(context: Context) -> WKWebView { controller.webView }
+    func updateNSView(_ view: WKWebView, context: Context) {}
+}
+#else
+private struct SpaceWebHost: UIViewRepresentable {
+    let controller: SpaceWebController
+    func makeUIView(context: Context) -> WKWebView { controller.webView }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+}
+#endif
+
+/// A Space's screen: the page, with Pin and Delete in the toolbar.
+struct SpaceView: View {
+    let session: Session
+    let name: String
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+    @State private var controller = SpaceWebController()
+    @State private var loadedPage: Int64?
+    @State private var error: String?
+    /// The page's last save didn't reach the server.
+    @State private var saveError: String?
+    @State private var confirmDelete = false
+
+    private var space: Space? { session.spaces.first { $0.name == name } }
+
+    var body: some View {
+        ZStack {
+            SpaceWebHost(controller: controller)
+            if let error { ContentUnavailableView("Couldn't open this Space", systemImage: "exclamationmark.triangle", description: Text(error)) }
+            else if loadedPage == nil { ProgressView() }
+        }
+        .overlay(alignment: .bottom) {
+            if let saveError {
+                Text("Couldn't save this page's changes: \(saveError)")
+                    .font(.caption).foregroundStyle(MuseTheme.danger)
+                    .padding(8).background(.thinMaterial, in: Capsule()).padding(8)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: 1200).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(MuseTheme.canvas)
+        .navigationTitle(space?.title ?? name)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            if let space {
+                Button(space.pinned ? "Unpin" : "Pin", systemImage: space.pinned ? "pin.slash" : "pin") {
+                    Task { try? await session.setSpacePinned(name, pinned: !space.pinned) }
+                }
+                Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+            }
+        }
+        .confirmationDialog("Delete \(space?.title ?? name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                Task {
+                    try? await session.deleteSpace(name)
+                    dismiss()
+                }
+            }
+        } message: { Text("The page and what it saved are deleted from ~/KrewBot/spaces.") }
+        // Reload when the agent changes the page (not when only its saved state changed).
+        .task(id: "\(session.isConnected)-\(space?.pageUpdatedAt ?? 0)") { await load() }
+        .onAppear {
+            controller.onOpenLink = { openURL($0) }
+            controller.onSave = { text in
+                let save = session.saveSpaceState(name, state: text)
+                Task {
+                    do {
+                        try await save.value
+                        saveError = nil
+                    } catch {
+                        saveError = error.localizedDescription
+                    }
+                }
+            }
+        }
+        .onDisappear { controller.flush() }
+    }
+
+    private func load() async {
+        guard session.isConnected, let pageAt = space?.pageUpdatedAt, pageAt != loadedPage else { return }
+        controller.flush()
+        do {
+            let page = try await session.space(name)
+            controller.load(html: page.html, state: page.state)
+            loadedPage = page.space.pageUpdatedAt
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}

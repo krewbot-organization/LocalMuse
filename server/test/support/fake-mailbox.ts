@@ -1,0 +1,149 @@
+// An in-memory mail account for e2e tests that don't need real servers (the check-in, the Feed, setup
+// cards): a mailbox and a calendar behind the same provider interface IMAP/CalDAV accounts use. It's
+// attached to the real server's MailAccounts as an ordinary IMAP account; imap-caldav.test.ts covers the
+// real IMAP and CalDAV code against GreenMail and Radicale.
+import { newId } from "../../src/core/ids.ts";
+import { AccountApiError, type AccountProvider, type CalendarEvent, type MailMessage, type MailSummary } from "../../src/mail/types.ts";
+import type { TestServer } from "./harness.ts";
+
+export interface FakeMail {
+  id: string;
+  threadId: string;
+  from: string;
+  to: string;
+  subject: string;
+  date: string;
+  body: string;
+  unread?: boolean;
+}
+
+export type FakeEvent = Pick<CalendarEvent, "id" | "summary" | "start" | "end"> & Partial<CalendarEvent>;
+
+export class FakeMailbox {
+  /** Inbox mail; `seq` is when it arrived (0: before any cursor). */
+  readonly mail: Array<FakeMail & { seq: number }> = [];
+  readonly events: Array<CalendarEvent & { seq: number }> = [];
+  readonly sent: FakeMail[] = [];
+  /** The next cursor read says the history is gone (as after a long gap). */
+  expire = { mail: false, calendar: false };
+  private seq = 0;
+
+  constructor(readonly email: string) {}
+
+  /** Mail already there before KrewBot looked. */
+  add(...mail: FakeMail[]) {
+    for (const m of mail) this.mail.push({ unread: true, ...m, seq: 0 });
+  }
+  /** New mail arriving now. */
+  deliver(mail: FakeMail) {
+    this.mail.push({ unread: true, ...mail, seq: ++this.seq });
+  }
+  /** Adds or changes an event now. */
+  touchEvent(e: FakeEvent) {
+    const full: CalendarEvent & { seq: number } = { allDay: false, attendees: [], status: "confirmed", ...e, seq: ++this.seq };
+    const i = this.events.findIndex((x) => x.id === e.id);
+    if (i >= 0) this.events[i] = full;
+    else this.events.push(full);
+  }
+  /** An event already there before KrewBot looked. */
+  addEvent(e: FakeEvent) {
+    this.events.push({ allDay: false, attendees: [], status: "confirmed", ...e, seq: 0 });
+  }
+
+  private summary(m: FakeMail): MailSummary {
+    return {
+      id: m.id,
+      threadId: m.threadId,
+      from: m.from,
+      to: m.to,
+      subject: m.subject,
+      date: m.date,
+      snippet: m.body.slice(0, 100),
+      unread: !!m.unread,
+    };
+  }
+  private thread(id: string): MailMessage[] {
+    const t = this.mail.filter((m) => m.threadId === id);
+    if (!t.length) throw new AccountApiError(404, `No thread ${id}`);
+    return t.map((m) => ({ ...this.summary(m), cc: "", messageIdHeader: `<${m.id}@test>`, body: m.body }));
+  }
+  private event(id: string): CalendarEvent {
+    const e = this.events.find((x) => x.id === id);
+    if (!e) throw new AccountApiError(404, `No event ${id}`);
+    const { seq: _, ...rest } = e;
+    return rest;
+  }
+
+  readonly provider: AccountProvider = {
+    searchMail: async (_q, max) => this.mail.slice(-max).map((m) => this.summary(m)),
+    readThread: async (t) => this.thread(t),
+    threadInfo: async (t) => {
+      const [first] = this.thread(t);
+      return { from: first!.from, subject: first!.subject };
+    },
+    createDraft: async () => ({ id: newId() }),
+    send: async (m) => {
+      this.sent.push({
+        id: newId(),
+        threadId: m.threadId ?? newId(),
+        from: this.email,
+        to: m.to.join(", "),
+        subject: m.subject ?? "",
+        date: "",
+        body: m.body,
+      });
+      return { id: this.sent.at(-1)!.id, threadId: this.sent.at(-1)!.threadId };
+    },
+    mailCursor: async () => String(this.seq),
+    mailAddedSince: async (cursor) => {
+      if (this.expire.mail) {
+        this.expire.mail = false;
+        return "expired";
+      }
+      const added = this.mail.filter((m) => m.seq > Number(cursor));
+      return { messages: added.map((m) => ({ id: m.id, threadId: m.threadId })), historyId: String(this.seq) };
+    },
+    mailSummaries: async (ids) => this.mail.filter((m) => ids.includes(m.id)).map((m) => this.summary(m)),
+    calendarChanges: async (token) => {
+      if (token && this.expire.calendar) {
+        this.expire.calendar = false;
+        return "expired";
+      }
+      const changed = this.events.filter((e) => e.seq > Number(token ?? -1));
+      return { events: changed.map((e) => this.event(e.id)), syncToken: String(this.seq) };
+    },
+    listEvents: async () => this.events.map((e) => this.event(e.id)),
+    getEvent: async (id) => this.event(id),
+    createEvent: async (e) => {
+      const id = newId();
+      this.touchEvent({ id, summary: e.summary, start: e.start, end: e.end });
+      return this.event(id);
+    },
+    moveEvent: async (id, start, end) => {
+      this.touchEvent({ ...this.event(id), start, end });
+      return this.event(id);
+    },
+    cancelEvent: async (id) => {
+      this.event(id);
+      this.events.splice(
+        this.events.findIndex((e) => e.id === id),
+        1,
+      );
+    },
+  };
+}
+
+/** Adds the mailbox to the server as a connected mail account (no servers to reach). */
+export function connectFakeMailbox(t: TestServer, box: FakeMailbox, connectedAt = Date.now()): string {
+  const s = t.app.services;
+  const id = newId();
+  s.db
+    .query("INSERT INTO accounts (id, provider, email, scopes, status, connected_at) VALUES (?, 'imap', ?, '', 'ok', ?)")
+    .run(id, box.email, connectedAt);
+  const ma = s.mailAccounts;
+  const real = ma.provider.bind(ma);
+  ma.provider = async (accountId) => (accountId === id ? box.provider : real(accountId));
+  const account = ma.list().find((a) => a.id === id)!;
+  s.events.publish({ type: "account.upserted", account });
+  return id;
+}

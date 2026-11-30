@@ -1,0 +1,21 @@
+node_modules
+.DS_Store
+*.log
+/server/.tmp/
+/tailscale-helper/krewbot-tailscale
+/apps/LocalMuse.xcodeproj/
+/apps/Mac/Info.plist
+/apps/iOS/Info.plist
+/apps/iOS/NotificationService/Info.plist
+.build/
+.swiftpm/
+DerivedData/
+/apps/Mac/LocalMuse.entitlements
+/apps/.build-uitests/
+apps/.build-dev/
+
+# Local xcodebuild output (-derivedDataPath)
+apps/.build-*/
+apps/build/
+# Built by apps/scripts/build-libdatachannel.sh
+apps/LocalMuseCore/Frameworks/

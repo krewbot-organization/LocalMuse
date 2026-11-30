@@ -1,0 +1,470 @@
+// The Mac app driven like a user (design §16): one sidebar with every section. Data comes from the seeded
+// test server (server/test/support/seed-ui.ts).
+import AppKit
+import XCTest
+
+final class MacUITests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app = try launchApp()
+    }
+
+    override func tearDown() {
+        if let app {
+            let capture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+            capture.name = name
+            capture.lifetime = .keepAlways
+            add(capture)
+        }
+        app?.terminate()
+    }
+
+    private func settingsCategory(_ id: String) {
+        let row = app.descendants(matching: .any)["settings.\(id)"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no \(id) category in Settings")
+        row.click()
+    }
+
+    private func open(_ section: String) {
+        // Most destinations are sidebar rows; Devices and Settings are buttons in the sidebar's footer.
+        // The sidebar fills in once the app has connected (slower on a cold first launch).
+        XCTAssertTrue(app.outlines.firstMatch.waitForExistence(timeout: 20), "no sidebar")
+        let inSidebar = app.outlines.firstMatch.element(containing: section).waitForExistence(timeout: 15)
+        // Look the row up again right before clicking: the sidebar redraws as data arrives.
+        let row = inSidebar ? app.outlines.firstMatch.element(containing: section) : app.buttons[section].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "no \(section) in the sidebar")
+        row.click()
+    }
+
+    func testVisualLayoutsAtSmallAndLargeSizes() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        for size in [CGVector(dx: 900, dy: 650), CGVector(dx: 1440, dy: 900)] {
+            app.terminate()
+            app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-LocalMuseTestWidth", String(Int(size.dx)), "-LocalMuseTestHeight", String(Int(size.dy))]
+            app.launch()
+            XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+            let window = app.windows.firstMatch
+            XCTAssertEqual(window.frame.width, size.dx, accuracy: 8)
+            XCTAssertEqual(window.frame.height, size.dy, accuracy: 8)
+            let capture = XCTAttachment(screenshot: window.screenshot())
+            capture.name = "Chat-\(Int(size.dx))"
+            capture.lifetime = .keepAlways
+            add(capture)
+            open("Feed")
+            let feed = XCTAttachment(screenshot: window.screenshot())
+            feed.name = "Feed-\(Int(size.dx))"
+            feed.lifetime = .keepAlways
+            add(feed)
+            open("KrewBot")
+        }
+    }
+
+    /// The README's screenshots at 1440×900, against the showcase seed (apps/scripts/screenshots.sh);
+    /// skipped otherwise. Each screen waits for a known title, then until two captures in a row are the same.
+    func testReadmeScreenshots() throws {
+        try requireScreenshotRun()
+        app.terminate()
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-LocalMuseTestWidth", "1440", "-LocalMuseTestHeight", "900"]
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
+        app.waitFor("Lisbon in December", timeout: 20)
+        app.waitFor("Used 3 tools", timeout: 20).click()
+        app.waitFor("Open a browser")
+        XCTAssertTrue(app.buttons["Approve"].waitForExistence(timeout: 15))
+        attachSettled(window, "mac-chat")
+
+        open("Feed")
+        app.waitFor("Package arriving today")
+        attachSettled(window, "mac-feed")
+    }
+
+    func testChatSendsAndStreamsTheReply() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText("hello from the Mac\r")
+        app.waitFor("You said: hello from the Mac", timeout: 60)
+
+        // The copy button under the reply puts the whole reply on the clipboard.
+        NSPasteboard.general.clearContents()
+        let copy = app.buttons.matching(NSPredicate(format: "label == %@", "Copy message")).allElementsBoundByIndex.last { $0.isHittable }
+        XCTAssertNotNil(copy, "no copy button under the reply")
+        copy?.click()
+        XCTAssertTrue(NSPasteboard.general.string(forType: .string)?.contains("You said: hello from the Mac") == true)
+    }
+
+    /// The Mac slept mid-reply (the test server's "sleepmac:"): on waking it says what happened and offers keep
+    /// awake; Keep it awake turns it on and says so (decisions of 2026-11-15).
+    func testAfterASleepTheMacExplainsAndOffersKeepAwake() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText("sleepmac:lid closing\r")
+        let keep = app.buttons["Keep it awake"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 60), "no keep-awake offer after waking")
+        app.waitFor("Your Mac went to sleep at")
+        app.waitFor("Carrying on where I stopped.", timeout: 30)
+        attachSettled(app.windows.firstMatch, "Mac, after the sleep")
+        keep.click()
+        app.waitFor("Keep awake is on", timeout: 15)
+        attachSettled(app.windows.firstMatch, "Mac, keep awake on")
+    }
+
+    /// A worker (the test server's "worker:", workers D8, D12, D18): the chat goes on; Workers lists it running;
+    /// its transcript (its brief first) takes no messages; Stop there ends it. (A worker's words arrive whole, at its end.)
+    func testAWorkerShowsInWorkersWithItsLiveTranscriptAndStop() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText("worker:Compare lamp prices\r")
+        app.waitFor("I've handed it to a worker.", timeout: 60)
+        open("Workers")
+        app.waitFor("Compare lamp prices", timeout: 30)
+        app.waitFor("Running")
+        app.element(containing: "Compare lamp prices").click()
+        app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
+        XCTAssertFalse(app.composer.exists, "a worker's transcript takes no messages")
+        attachSettled(app.windows.firstMatch, "Mac, a worker's transcript")
+        app.waitFor("Stop").click()
+        app.waitFor("Stopped", timeout: 30)
+    }
+
+    /// A worker's approval card shows in the chat that started it, with the worker's name; answering it there
+    /// clears it (workers D17; the test server's "workerpush:", whose worker asks to push).
+    func testAWorkersApprovalShowsInItsChat() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText("workerpush:Push the code\r")
+        app.waitFor("From the worker “Push the code”", timeout: 60)
+        attachSettled(app.windows.firstMatch, "Mac, a worker's approval in its chat")
+        app.buttons["Don't allow"].firstMatch.click()
+        app.waitUntilGone("From the worker “Push the code”")
+    }
+
+    func testFeedCardsAndContextMenu() {
+        open("Feed")
+        app.waitFor("Dentist moved to Thu 15:00")
+        // An email read through Gmail by Composio shows as from Gmail too (B11).
+        app.waitFor("Parcel arrives Saturday")
+        app.waitFor("Gmail · mail.google.com")
+        attachSettled(app.windows.firstMatch, "feed-composio-gmail")
+        app.waitFor("Board meeting cancelled")
+        app.element(containing: "Humanoid robots reach a second carmaker").rightClick()
+        app.waitFor("Found by searching “humanoid robot pilots”")
+        app.menuItems["Hide"].click()
+        app.waitUntilGone("Humanoid robots reach a second carmaker")
+    }
+
+    func testTrackingLibrarySchedulesAndSettings() {
+        open("Tracking")
+        app.waitFor("Sign the Acme PO")
+        app.waitFor("Renew car insurance")
+
+        open("Library")
+        app.waitFor("q3-summary.md")
+        app.element(containing: "q3-summary.md").rightClick()
+        XCTAssertTrue(app.menuItems["Show in Finder"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+
+        open("Schedules")
+        app.waitFor("Call the bank")
+        app.waitFor("Weekly summary")
+
+        // Settings is in categories: open each one, then find its settings.
+        open("Settings")
+        settingsCategory("model")
+        app.scrollTo("Anthropic web search")
+        settingsCategory("usage")
+        app.waitFor("Claude Opus 5.5")
+        app.waitFor("4.6k") // input + output; cache reads stay in the small print
+        let vendors = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'usage.chat.' AND label BEGINSWITH 'Vendors'")).firstMatch // other tests' chats may come first
+        XCTAssertTrue(vendors.waitForExistence(timeout: 10), "no chat in Usage")
+        XCTAssertEqual(vendors.label, "Vendors, context 71 percent full")
+        XCTAssertFalse(app.descendants(matching: .any)["usage.metrics"].exists, "metrics are off: nothing about them")
+        settingsCategory("connections")
+        app.scrollTo("weekly-report")
+        app.scrollTo("Add connector")
+        app.scrollTo("Nothing saved yet.")
+        settingsCategory("advanced")
+        app.scrollTo("Background check-in")
+    }
+
+    /// B7 (beta feedback, 2026-11-25): clicking a Tracking item opens it, with its details and actions.
+    func testClickingATrackingItemOpensIt() {
+        open("Tracking")
+        app.element(containing: "Quote expires Friday").click()
+        XCTAssertTrue(app.element(containing: "From the chat").waitForExistence(timeout: 10), "clicking did nothing")
+        XCTAssertTrue(app.buttons["Open in chat"].exists)
+        attachSettled(app.windows.firstMatch, "tracking-detail")
+        app.buttons["Done"].click()
+        app.waitUntilGone("From the chat")
+    }
+
+    /// B8 (beta feedback, 2026-11-25): a message typed and not sent is still there after leaving the chat.
+    /// B3: the chat's header is solid, so messages don't show through it (screenshot attached).
+    func testAnUnsentDraftStaysWithTheChatAndTheHeaderIsSolid() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText("a half-written thought")
+        open("Schedules")
+        app.waitFor("Call the bank")
+        // A chat the sidebar shows without scrolling (on main the list runs under the sidebar's footer).
+        open("Password cards")
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 10), "this chat's box is empty: each chat has its own draft")
+        // Enough long messages that the chat scrolls, then scroll up a little: text passes under the title.
+        for i in 1...10 {
+            app.composer.click()
+            app.composer.typeText("message \(i) to fill the chat\r")
+            app.waitFor("You said: message \(i) to fill", timeout: 60)
+        }
+        app.element(containing: "You said: message 10 to fill").scroll(byDeltaX: 0, deltaY: 150)
+        attachSettled(app.windows.firstMatch, "chat-header-scrolled")
+        open("KrewBot")
+        // Found by its text: a box with text may no longer report its placeholder.
+        let kept = app.descendants(matching: .any).matching(NSPredicate(format: "value == 'a half-written thought'")).firstMatch
+        XCTAssertTrue(kept.waitForExistence(timeout: 10), "the draft was lost")
+    }
+
+    /// F3 (beta feedback, 2026-11-25): Shift+Return adds a line in the message box; Return sends both lines.
+    func testShiftReturnAddsALineAndReturnSends() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText("line one")
+        app.typeKey(.return, modifierFlags: .shift)
+        field.typeText("line two")
+        XCTAssertFalse(app.element(containing: "You said: line one").waitForExistence(timeout: 5), "Shift+Return sent the message")
+        attachSettled(app.windows.firstMatch, "shift-return-two-lines")
+        app.typeKey(.return, modifierFlags: [])
+        app.waitFor("You said: line one", timeout: 60)
+        app.waitFor("line two", timeout: 10)
+    }
+
+    /// F1 (beta feedback, 2026-11-25) and the review of 2026-11-27: the connection is one row (Change… opens the
+    /// providers); on a Claude subscription the chats' model is picked from a menu, applied at once, nothing pasted.
+    func testPickAnthropicModelOnTheSubscription() {
+        open("Settings")
+        settingsCategory("model")
+        app.waitFor("Claude subscription")
+        app.waitFor("Check-ins, Feed and titles")
+        XCTAssertFalse(app.buttons["Sign in with Claude"].exists, "signed in: no sign-in on the page")
+        app.buttons["model.change"].click()
+        app.waitFor("How KrewBot reaches a model")
+        attachSettled(app.windows.firstMatch, "provider-sheet")
+        app.buttons["Cancel"].click()
+        app.waitUntilGone("How KrewBot reaches a model")
+        let menu = app.popUpButtons["model.menu.Chats"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "no model menu on the subscription")
+        menu.click()
+        app.menuItems["Claude Opus 5.5"].click()
+        app.waitFor("Model saved.")
+        XCTAssertEqual(app.popUpButtons["model.menu.Chats"].value as? String, "Claude Opus 5.5")
+        attachSettled(app.windows.firstMatch, "model-saved")
+        // Back to the default (the shared test server's other tests expect it).
+        app.popUpButtons["model.menu.Chats"].click()
+        app.menuItems.matching(NSPredicate(format: "title CONTAINS[c] 'default'")).firstMatch.click()
+    }
+
+    /// The sidebar's profile (2026-11-27), at the bottom left as in the App Store: signed out, the soft "Sign in with
+    /// Apple" card sits right there (2026-11-28; Apple's web page on the Mac, D186).
+    func testProfileOffersSignInWithApple() {
+        let signIn = app.buttons["account.signInWithApple"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 15), "no Sign in with Apple at the bottom of the sidebar")
+        XCTAssertFalse(app.buttons["profile.signIn"].exists, "the plain Sign In row should give way to the Sign in with Apple card")
+        attachSettled(app.windows.firstMatch, "sidebar-profile")
+    }
+
+    func testSearchGroupsResults() {
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("dentist")
+        app.waitFor("Dentist moved to Thu 15:00")
+    }
+
+    func testLiveBrowserTakeOverAndHandBack() throws {
+        try requireSeededBrowser()
+        // Open browsers are rows in the sidebar's Live browsers group.
+        app.waitFor("Live browsers")
+        open("Seeded page")
+        XCTAssertTrue(app.descendants(matching: .any)["browser.live"].waitForExistence(timeout: 20))
+        app.buttons["browser.takeOver"].click()
+        XCTAssertTrue(app.buttons["browser.handBack"].waitForExistence(timeout: 10))
+        // Click the page's box and type: the keys go straight to the page (the box's text becomes its title).
+        let live = app.descendants(matching: .any)["browser.live"]
+        live.click()
+        // ⌫ deletes (it once arrived as a space): "Macz", ⌫, "!" reads "Mac!".
+        live.typeText("typed on a Macz")
+        live.typeKey(.delete, modifierFlags: [])
+        live.typeText("!")
+        app.waitFor("typed on a Mac!", timeout: 15)
+        // The trackpad scrolls the page under the pointer (the page sets its title once scrolled).
+        live.scroll(byDeltaX: 0, deltaY: -40)
+        app.waitFor("scrolled", timeout: 15)
+        app.buttons["browser.handBack"].click()
+        XCTAssertTrue(app.buttons["browser.takeOver"].waitForExistence(timeout: 10))
+        // Close is its own button and asks first; cancelling keeps the browser.
+        app.buttons["Close browser"].click()
+        // The dialog's Cancel in the window (the Touch Bar shows a copy of it too).
+        let cancel = app.windows.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.click()
+        XCTAssertTrue(app.buttons["browser.takeOver"].exists)
+    }
+
+    /// Copy and paste in the live view as in a browser window (decisions of 2026-11-16): ⌘A and ⌘C in a field
+    /// copy its text to the Mac's clipboard, ⌘V pastes the clipboard, a double click selects a word and a drag
+    /// selects text, and right-click offers Cut, Copy, Paste and Select All.
+    func testCopyAndPasteAsInABrowserWindow() throws {
+        try requireSeededBrowser()
+        open("Seeded page")
+        let live = app.descendants(matching: .any)["browser.live"]
+        XCTAssertTrue(live.waitForExistence(timeout: 20))
+        app.buttons["browser.takeOver"].click()
+        XCTAssertTrue(app.buttons["browser.handBack"].waitForExistence(timeout: 10))
+        let board = NSPasteboard.general
+        // A drag past a line's end takes its line break too, as in Chrome: compared without it.
+        func clipboard(is text: String, _ message: String, line: UInt = #line) {
+            let now = { board.string(forType: .string)?.trimmingCharacters(in: .newlines) }
+            let deadline = Date().addingTimeInterval(10)
+            while now() != text, Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+            XCTAssertEqual(now(), text, message, line: line)
+        }
+
+        // ⌘A, then typing replaces the box's text; ⌘A, ⌘C copies it.
+        live.click()
+        live.typeKey("a", modifierFlags: .command)
+        live.typeText("copied on a Mac")
+        app.waitFor("copied on a Mac", timeout: 15)
+        live.typeKey("a", modifierFlags: .command)
+        attachSettled(app.windows.firstMatch, "Mac, after ⌘A")
+        live.typeKey("c", modifierFlags: .command)
+        clipboard(is: "copied on a Mac", "⌘A ⌘C copies the field")
+
+        // ⌘V pastes the Mac's clipboard over the selection.
+        board.clearContents()
+        board.setString("pasted on a Mac", forType: .string)
+        live.typeKey("a", modifierFlags: .command)
+        live.typeKey("v", modifierFlags: .command)
+        app.waitFor("pasted on a Mac", timeout: 15)
+
+        // A double click on "Copyme" selects the word; ⌘C copies it.
+        let word = live.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.17))
+        word.doubleClick()
+        live.typeKey("c", modifierFlags: .command)
+        clipboard(is: "Copyme", "a double click selects the word")
+
+        // A drag across it selects it too. It ends on the word's last letter: "Copyme" is a fixed-position
+        // paragraph (x 20 to 223 of 1280), and past its end Chrome finds no line to extend the selection to and
+        // drops it, with a real mouse too (measured 2026-11-22).
+        board.clearContents()
+        live.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.17))
+            .click(forDuration: 0.1, thenDragTo: live.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.17)))
+        attachSettled(app.windows.firstMatch, "Mac, after a drag")
+        live.typeKey("c", modifierFlags: .command)
+        clipboard(is: "Copyme", "a drag selects text")
+
+        // Right-click: the browser's edit menu.
+        word.rightClick()
+        for item in ["Cut", "Copy", "Paste", "Select All"] {
+            XCTAssertTrue(app.menuItems[item].waitForExistence(timeout: 5), "right-click offers \(item)")
+        }
+        attachSettled(app.windows.firstMatch, "Mac, right-click menu")
+        app.typeKey(.escape, modifierFlags: [])
+        // The page's title back as it was, for the tests that find it by name.
+        live.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        live.typeKey("a", modifierFlags: .command)
+        live.typeText("Seeded page")
+        app.waitFor("Seeded page", timeout: 15)
+        app.buttons["browser.handBack"].click()
+    }
+
+    /// Pasting into the page what the app itself copied (a reply's Copy button), as a user does: ⌘V and the
+    /// right-click menu's Paste both reach the page. The test never touches the clipboard itself. Typed "<<"
+    /// first, so the text found (in the page's title) can't be the reply's.
+    func testPasteWhatTheAppCopiedIntoThePage() throws {
+        try requireSeededBrowser()
+        let word = "paste-\(Int(Date().timeIntervalSince1970) % 100_000)"
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText("\(word)\r")
+        app.waitFor("You said: \(word)", timeout: 60)
+        let copy = app.buttons.matching(NSPredicate(format: "label == %@", "Copy message")).allElementsBoundByIndex.last { $0.isHittable }
+        XCTAssertNotNil(copy, "no copy button under the reply")
+        copy?.click()
+
+        // The card opens the browser in control (whatever an earlier test left as its title).
+        field.click()
+        field.typeText("showuser:Please paste the code.\r")
+        app.waitFor("I need you in the browser", timeout: 20)
+        app.buttons["Open browser"].firstMatch.click()
+        let live = app.descendants(matching: .any)["browser.live"]
+        XCTAssertTrue(app.buttons["browser.handBack"].waitForExistence(timeout: 10), "opened in control")
+        let box = live.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
+        box.click()
+        live.typeKey("a", modifierFlags: .command)
+        live.typeText("<<")
+        live.typeKey("v", modifierFlags: .command)
+        let reply = "You said: \(word)"
+        app.waitFor("<<" + reply, timeout: 15)
+        attachSettled(app.windows.firstMatch, "Mac, pasted with ⌘V")
+
+        // Right-click, Paste: again, after it.
+        box.rightClick()
+        XCTAssertTrue(app.menuItems["Paste"].waitForExistence(timeout: 5), "right-click offers Paste")
+        // The right-click menu's, not the menu bar's Edit > Paste.
+        let paste = app.menuItems.matching(identifier: "Paste").allElementsBoundByIndex.first { $0.isHittable }
+            ?? app.menuItems.matching(NSPredicate(format: "title == %@", "Paste")).allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(paste, "the right-click menu's Paste")
+        paste?.click()
+        app.waitFor("<<" + reply + reply, timeout: 15)
+
+        // The page's title back as it was, for the tests that find it by name.
+        box.click()
+        live.typeKey("a", modifierFlags: .command)
+        live.typeText("Seeded page")
+        app.waitFor("Seeded page", timeout: 15)
+        app.buttons["browser.handBack"].click()
+    }
+
+    /// The assistant asks for the user in the browser (decisions of 2026-11-15, take-over): the card opens
+    /// the live view in control; typing goes to the page; the sidebar and the card say it's the user's while
+    /// they're elsewhere; a chat message hands it back.
+    func testTheCardOpensTheBrowserInControlAndAMessageHandsItBack() throws {
+        try requireSeededBrowser()
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
+        app.composer.click()
+        app.composer.typeText("showuser:Please type the message and send it.\r")
+        app.waitFor("I need you in the browser", timeout: 20)
+        app.buttons["Open browser"].firstMatch.click()
+        let live = app.descendants(matching: .any)["browser.live"]
+        XCTAssertTrue(live.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["browser.handBack"].waitForExistence(timeout: 10), "opened in control")
+        live.click()
+        live.typeText("from the Mac")
+        app.waitFor("from the Mac", timeout: 15)
+        attachSettled(app.windows.firstMatch, "Mac, typed in the page")
+        // Elsewhere, still in control: the sidebar and the card say so.
+        app.waitFor("You're in control", timeout: 10)
+        open("KrewBot")
+        app.waitFor("The browser is yours", timeout: 15)
+        attachSettled(app.windows.firstMatch, "Mac, card while the browser is yours")
+        app.composer.click()
+        app.composer.typeText("done, go on\r")
+        app.waitFor("You said: done, go on", timeout: 20)
+        app.waitFor("You handed the browser back", timeout: 10)
+        app.waitUntilGone("The browser is yours", timeout: 10)
+        app.waitUntilGone("You're in control", timeout: 10)
+    }
+
+    func testSpacesAreInTheSidebar() {
+        open("Spaces")
+        app.waitFor("Reading list")
+    }
+}

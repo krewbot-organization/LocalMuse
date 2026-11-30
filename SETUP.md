@@ -1,0 +1,399 @@
+# Setting up KrewBot (for AI agents)
+
+This file is written for an AI coding agent (Claude Code, Codex, Cursor, …) that a person asked to install
+and set up KrewBot for them. Follow it top to bottom. Everything here works from a terminal: no app
+screens are needed. People can follow it too.
+
+## Rules for the agent
+
+- **Ask the person only at the choices marked _Ask_.** Everything else has a default; use it and say so.
+- **Never print, log or commit a secret** (model tokens, API keys, passwords). Pass secrets on
+  stdin to `krewbot secret set`, as shown. Never put them in `settings.json`, a shell history line or a
+  file in the repo.
+- **Settings live in one file, `settings.json`** (see [Settings](#settings)). Edit it, then run
+  `krewbot settings check`. The running server applies a valid edit within a second, and it ignores an
+  invalid one (keeping the last good settings), so always check.
+- **The passcode only locks the apps.** Commands on the server's machine never need it. Never ask for
+  it; only the person types it, into their apps or the `passcode set` prompt.
+- **Check your work with `krewbot status`.** It lists what's done (`ok`) and what's left (`todo`); the
+  passcode is optional and never a `todo`. A bare `krewbot` prints the help; `krewbot serve` runs the
+  server (the container and the Mac app pass it).
+- Run `krewbot` commands on the machine where the server runs. In Docker, run them with
+  `docker exec krewbot krewbot …`, and add `-i` when piping a secret in.
+
+## 1. Choose where it runs
+
+_Ask:_ "Should KrewBot run on this Mac, or on an always-on Linux server (a VPS or a home server)?"
+
+| Where                     | Pick it when                                                                                | Section |
+| ------------------------- | ------------------------------------------------------------------------------------------- | ------- |
+| This Mac                  | You have a Mac that's on most of the time; you want the Mac tools (apps, files, Shortcuts). | 2a      |
+| A Linux server, in Docker | You want the assistant to keep running when the Mac sleeps.                                 | 2b      |
+
+A Mac setup can move to a server later; the assistant does that move itself, over SSH. Only the KrewBot Mac
+app's assistant (and hosted ones) are on the KrewBot relay: a server that isn't the Mac app is reached at home
+or over Tailscale.
+
+## 2a. Install on a Mac
+
+Prerequisites: macOS 14 or later, [Bun](https://bun.sh) 1.3 or later, and git.
+
+KrewBot used to be called LocalMuse. It doesn't read LocalMuse's data: an install that ran LocalMuse
+starts fresh (pair the devices again). Quit LocalMuse and delete `LocalMuse.app` from Applications, since
+both apps share the same bundle ID; `~/Library/Application Support/LocalMuse`, `~/LocalMuse`,
+`~/Library/Logs/LocalMuse` and the `LocalMuse*` items in the login Keychain (its model token and passwords)
+stay until the person deletes them, as do the old `localmuse1` / `localmuse-mac` machines in their Tailscale
+admin console. On an iPhone that updates, pair it again.
+
+An existing Docker install (container and volume named `localmuse`) starts fresh too: remove both
+(`docker rm -f localmuse && docker volume rm localmuse`) and start the new one below; rename every
+`LOCALMUSE_*` variable to `KREWBOT_*` (the server refuses `LOCALMUSE_SECRET_KEY`).
+
+```sh
+git clone https://github.com/krewbot-organization/localmuse.git ~/localmuse-src
+cd ~/localmuse-src/server
+bun install --frozen-lockfile
+alias krewbot="bun $HOME/localmuse-src/server/src/main.ts"   # for this session
+krewbot serve                                                # keep it running (a background job or a second terminal)
+```
+
+Data lives in `~/Library/Application Support/KrewBot` (settings, database, encrypted secrets in the
+Keychain). The assistant's files live in `~/KrewBot`. The Mac app is optional; to build it, see
+[apps/README.md](apps/README.md).
+
+The published Mac app's server joins the KrewBot relay by itself at first start: the app vouches for it with
+Apple's DeviceCheck, so nothing is asked (`"relay": {"url": ""}` in `settings.json` opts out: no join, and
+then devices pair only over Tailscale). When Apple or the relay asks to wait, it finishes by itself.
+`krewbot relay status` shows where it stands (the attestation, any wait and its reason). A server run without
+the Mac app (`krewbot serve` in a terminal, Docker, a VPS) isn't on the relay: devices pair with it at home or
+over Tailscale. Phones and Macs are checked by Apple (App Attest, DeviceCheck) the first time they use the
+relay; a device that can't be checked works on the home network only. A Mac the relay banned works on the home
+network only: `krewbot relay status` shows the assistant's ID to send to the support address it names.
+
+Signing in with Apple in the Mac app puts its assistant on the person's KrewBot account: their other devices
+then join it by signing in with the same Apple ID (approved on a device they already have), with no code.
+`krewbot account status` shows the account, accounts it's shared with, and the devices that came through them.
+
+The server also keeps a note from the relay that it's a real KrewBot install (its `lm-attest`), sent with the
+relay link and with shared conversations. There's nothing to set up: joining brings it (by the Mac app's
+DeviceCheck), and a hosted assistant gets its first from its gateway
+(`/run/secrets/krewbot_attest`, next to its identity key). It's renewed by itself and never shown; without
+one, shared conversations still go, just unverified. `krewbot relay status` says `home network only` if the
+relay ever bans this assistant. A server moved off the Mac that joined it (to Docker or a VPS) can't renew that
+way, and is reached at home or over Tailscale from then on.
+
+## 2b. Install on a Linux server (Docker)
+
+Prerequisites: Docker, and git.
+
+```sh
+git clone https://github.com/krewbot-organization/localmuse.git ~/localmuse-src
+cd ~/localmuse-src
+docker build -f container/Dockerfile -t krewbot .
+docker run -d --name krewbot --restart unless-stopped \
+  -v krewbot:/data \
+  -e KREWBOT_SECRET_KEY="$(openssl rand -hex 32)" \
+  krewbot
+docker logs -f krewbot          # stop following once you've seen the relay line (how to join it)
+```
+
+_Ask_ the person to save the `KREWBOT_SECRET_KEY` value in their password manager, without showing it
+again in this chat. The encrypted secrets can't be read without it. Better still, generate the key into a
+file only they can read, and pass it with `--env-file` rather than in the command line.
+
+Data lives in the `krewbot` volume at `/data`, so `settings.json` is at `/data/settings.json`. Edit it
+with `docker exec -it krewbot vi /data/settings.json`, or copy it out and back with `docker cp`.
+
+**Away from home.** A server in Docker isn't on the KrewBot relay (only the Mac app's assistant and hosted
+ones are). A phone reaches it on the same network, or from anywhere over Tailscale (below). Without a
+tailnet, no pairing code is made: a code that works on the home network only isn't offered (except with
+`pairing.localOnly` for development). Once it's on a tailnet, `docker exec -it krewbot krewbot pair` shows the
+QR (step 4).
+
+**Updating.** The relay refuses servers and apps from before device attestation (`unsupported_version`): a
+container built before it must be rebuilt from the current source (`git pull`, `docker rm -f krewbot`, then the `docker build` and
+`docker run` above, with the same volume and `KREWBOT_SECRET_KEY`) to keep reaching the relay.
+
+**Tailscale.** For a phone away from home, put the server on the person's own tailnet: set
+`"tailscale": {"enabled": true}` in `settings.json` (or pass `-e TS_AUTHKEY=…`, an auth key from the
+Tailscale admin console, on the first `docker run`). The log then shows a login link: _ask_ the person to
+open it and sign in. Their phone needs the Tailscale app on the same account. Once signed in, `docker exec
+-it krewbot krewbot pair` shows the QR.
+
+## 3. Connect a model
+
+_Ask:_ "Which model provider should the assistant use?"
+
+| `provider`            | What the person needs                       | How they get the token                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claude-subscription` | A Claude Pro or Max plan                    | Run `claude setup-token` (Claude Code) and copy the token it prints                                                                                                                                            |
+| `anthropic`           | An Anthropic API key                        | console.anthropic.com → API keys                                                                                                                                                                               |
+| `openai`              | An OpenAI API key; also set `model`         | platform.openai.com → API keys                                                                                                                                                                                 |
+| `openrouter`          | An OpenRouter key; also set `model`         | openrouter.ai → Keys                                                                                                                                                                                           |
+| `google`              | A Gemini API key; also set `model`          | aistudio.google.com → API keys                                                                                                                                                                                 |
+| `opencode-free`       | Nothing: OpenCode's free models, no account | No token: skip step 2. Default model `deepseek-v4.1-flash-free`, whose provider keeps no data; OpenCode's other free models may keep or train on prompts (opencode.ai/docs/zen), and each is free for a limited time |
+
+1. Write the provider (and, if needed, the model) into `settings.json`. You can skip this:
+   `krewbot secret set model-token --provider <provider> [--model <model>]` sets both, and without
+   `--provider` a Claude subscription token, an Anthropic, OpenRouter or Gemini key is told from its form.
+
+   ```json
+   {
+     "model": {
+       "provider": "claude-subscription",
+       "model": "",
+       "fastModel": ""
+     }
+   }
+   ```
+
+   An empty `model` uses the provider's default. Then run `krewbot settings check`.
+
+2. Have the person paste the token into a prompt that doesn't echo it, and pipe it in:
+
+   ```sh
+   read -rs TOKEN && printf %s "$TOKEN" | krewbot secret set model-token; unset TOKEN
+   ```
+
+   A person at a terminal can instead run `krewbot secret set model-token` and paste the token at its
+   prompt, which doesn't echo it (the same goes for `passcode set` and `connect-mail`).
+
+3. _Ask_ whether they want a 4-digit passcode (optional). It locks the apps on their devices (approvals
+   never ask for it). If yes, don't show it, and don't keep it:
+
+   ```sh
+   read -rs CODE && printf %s "$CODE" | krewbot passcode set; unset CODE
+   ```
+
+   A forgotten passcode can be reset only on this machine: `krewbot passcode reset`. (A hosted assistant's
+   user has no such machine: KrewBot support resets it.)
+
+4. _Ask_ whether they want to share their conversations with the KrewBot team to help improve it
+   (secrets and card numbers are hidden first; an anonymous ID per install). The default is no: change
+   nothing. Only if they say yes, set `"telemetry": {"shareConversations": true}` in settings.json and run
+   `krewbot settings check`. They can turn it off any time in Settings → Privacy & Security.
+
+5. Finish the first run. The assistant writes its greeting in the main chat; this also proves the model
+   works:
+
+   ```sh
+   krewbot finish-setup
+   ```
+
+   If this fails with "The model didn't answer", the token or the model name is wrong. Fix it and run it
+   again.
+
+## 4. Pair the phone (and other devices)
+
+**First, install the iPhone app.** It isn't in the App Store yet, so it's built from source with Xcode
+and a free Apple account. This needs the Mac with Xcode, the phone plugged in (or on the same Wi-Fi) with
+**Developer Mode** on (iPhone Settings → Privacy & Security → Developer Mode).
+
+1. _Ask_ the person to open Xcode once, add their Apple ID (Xcode → Settings → Accounts), and note their
+   **Personal Team** ID. `defaults read com.apple.dt.Xcode IDEProvisioningTeamByIdentifier` lists it
+   (`teamID`).
+2. Build and install:
+
+   ```sh
+   cd apps && xcodegen
+   xcrun devicectl list devices          # the phone's Identifier column; use it as <DEVICE_ID> below
+   xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseiOS -configuration Debug \
+     -destination "generic/platform=iOS" -derivedDataPath .build-phone \
+     -allowProvisioningUpdates DEVELOPMENT_TEAM=<TEAM_ID> CODE_SIGN_STYLE=Automatic build
+   xcrun devicectl device install app --device <DEVICE_ID> .build-phone/Build/Products/Debug-iphoneos/KrewBot.app
+   ```
+
+3. _Ask_ the person to trust the developer once on the phone: Settings → General → VPN & Device
+   Management → their Personal Team → Trust.
+4. Tell them: apps signed by a free team stop opening after **7 days**; run step 2 again to renew (their
+   data stays on the server).
+
+Then pair it:
+
+```sh
+krewbot pair
+```
+
+This prints a QR code and a `krewbot://pair?…` link, valid for 5 minutes (the time is printed with its
+time zone). At a terminal it waits: it says "✓ {device} paired" when one pairs, and prints a new code when
+one expires (three times, then run it again); piped or run by an agent, it prints one code and returns. Once a
+device pairs, every other open code stops working. For a QR left with someone who pairs later (an App
+Review), `krewbot pair --valid 48h` makes one code that lasts that long (`30m`, `48h`, `30d`; at most 30 days),
+prints it once and returns; it still works once, a device pairing by any code ends it, and so does a restart
+while no device is paired (the first-start rule). Only the server itself makes these (on a Mac running the app:
+`/Applications/KrewBot.app/Contents/Resources/server/krewbot-server pair --valid 48h`). A code is only made once the server is on the
+relay (the Mac app's) or on a tailnet: before that, `krewbot pair` says what's missing. The container's first-start QR (printed in its log while no device is paired, once joined) lasts 24
+hours, and a restart prints a fresh one. _Ask_ the person to scan the QR with the KrewBot iPhone app, or
+to open the link on a Mac that has the app. A phone on the same Wi-Fi pairs over the local network;
+anywhere else it pairs through the relay. The QR carries both routes, so a phone paired at home also
+reaches the server from anywhere. A phone paired before the server joined gets the relay route the next
+time it connects at home. Over Tailscale (optional) it pairs over the tailnet.
+
+## 5. Optional extras
+
+Offer these, one at a time. Skip any the person doesn't want.
+
+- **Name the assistant.** Set `"assistantName"` in `settings.json`.
+- **Gmail, Google Calendar, Google Drive, Outlook and other apps** come through Composio. In the Mac or
+  iPhone app: Settings → Connections → See all → More apps. The first time, the person signs in to their
+  own Composio account (connect.composio.dev); then to each app on Composio's page. No key is needed.
+  What the assistant may do in each app (Allow / Ask / Deny) is on its page, or in
+  `"connectors.permissions"` in `settings.json`.
+- **Web search fallback (Tavily).** Not needed with a Claude subscription (it searches with Claude Code's
+  built-in WebSearch) or an Anthropic, OpenAI or Gemini key (their own search); OpenRouter needs it.
+  `read -rs KEY && printf %s "$KEY" | krewbot secret set tavily-key; unset KEY`
+- **Composio with a project key instead** (optional). Instead of signing in to Composio, the person can
+  use their own [Composio](https://composio.dev) project: its logins and calls then go through that
+  project. They create a project and copy its API key, then:
+  `read -rs KEY && printf %s "$KEY" | krewbot secret set composio; unset KEY`
+  and add apps in Settings → Connections → All connections. Removing the key leaves the accounts in their
+  Composio project.
+- **Check-ins** (the assistant looks at mail and calendar during the day): edit `"checkIn"` (see below).
+- **Usage metrics to Prometheus** (optional). To watch tokens, each chat's context and compactions in the
+  person's own Prometheus (or any OTLP backend), set `"telemetry": {"metrics": {"url": "https://…/api/v1/otlp/v1/metrics"}}`
+  in settings.json (Prometheus needs `--web.enable-otlp-receiver`). If the endpoint needs a token:
+  `read -rs TOKEN && printf %s "$TOKEN" | krewbot secret set metrics-token; unset TOKEN`. Numbers only, every
+  minute; Settings → Usage shows the same numbers and where they go.
+- **Friends** (the person's assistant talks with a friend's KrewBot). Needs the relay. One side runs
+  `krewbot friends invite <their name>` and sends the printed link to the friend (it works once, for 24
+  hours, and opening it is enough: there's no accept step); the friend opens it in their app (Friends →
+  Add) or runs `krewbot friends add '<link>'`. Nothing is shared until the person chooses: in the apps
+  (Friends → the friend), or `"friends"` → `"sharing"` → `"<id>"` in `settings.json` (`krewbot friends
+list` shows the id). _Ask_ the person what to share; don't guess.
+- **iCloud or Yahoo mail and calendars.** The person creates an app-specific password (iCloud:
+  account.apple.com → Sign-In and Security → App-Specific Passwords; Yahoo: Account security → Generate
+  app password). Then:
+  `read -rs PW && printf %s "$PW" | krewbot connect-mail me@icloud.com --preset icloud; unset PW`
+- **Other mail providers.** The same command, with the servers instead of `--preset`:
+  `… | krewbot connect-mail me@example.com --imap imap.example.com:993 --smtp smtp.example.com:465 --caldav https://dav.example.com/`.
+  Leave out `--caldav` for mail only. Ports 993 and 465 use TLS from the start; others use STARTTLS.
+- **Push notifications to a self-built iPhone app.** The published app (once it's out) needs none of this:
+  its notifications come through the relay. Needs a paid Apple developer account, and the TestFlight app (or a
+  build signed by that team: add `CODE_SIGN_ENTITLEMENTS=iOS/LocalMuse.entitlements` to the build command in
+  step 4). Without it, the phone shows notifications only while the app is running.
+  1. _Ask_ the person to create a key at developer.apple.com → Certificates, Identifiers & Profiles →
+     Keys → + → **Apple Push Notifications service (APNs)**, download `AuthKey_<KEYID>.p8` (it downloads
+     only once), and note the **Key ID** and their **Team ID** (top right of the page).
+  2. Store it (the file stays on their machine; never paste it into a chat):
+     `krewbot push set-key --key-id <KEYID> --team-id <TEAMID> < ~/Downloads/AuthKey_<KEYID>.p8`
+  3. _Ask_ them to open the iPhone app once and allow notifications, then run `krewbot push test`. It
+     should say `Sent to 1 device.` and the phone shows "Push notifications work."
+  4. Tell them to keep the .p8 somewhere safe (or delete it; a new key can be made any time).
+     `krewbot push off` turns push off and deletes the stored key.
+
+## 6. Verify
+
+```sh
+krewbot status
+```
+
+Every line should say `ok`, except extras the person skipped. Show them the output.
+
+## Self-built apps
+
+The KrewBot relay serves only the published apps (the App Store / TestFlight iPhone app and the Developer
+ID-signed Mac app): it checks every device with Apple, and Apple's answers are bound to the team that signed
+the app. An app the person builds from source themselves is signed by their own team, so the relay can't take
+it; the apps know this from their own signature, never ask the relay, and show "Reach your assistant over your
+own tailnet instead (Settings → Advanced)". At home they work directly, as always. To reach the assistant away
+from home, use Tailscale:
+
+1. In `settings.json`: `"tailscale": {"enabled": true}` (the relay can stay as it is; to turn it off too:
+   `"relay": {"url": ""}`). Run `krewbot settings check`.
+2. Restart the server (`krewbot serve`, or the Mac app). The log shows a Tailscale login link: _ask_ the person to
+   open it and sign in. Without a browser: put an auth key from the Tailscale admin console in `TS_AUTHKEY`
+   for the first start instead. On a Mac with the Tailscale app already running, KrewBot uses it instead
+   and needs no sign-in.
+3. In the Tailscale admin console (DNS page), turn on MagicDNS and HTTPS certificates.
+4. `krewbot status` shows Tailscale `running`. Pair the device at home (`krewbot pair`); it learns the
+   tailnet address then. The iPhone needs the Tailscale app, signed in to the same tailnet.
+
+## Settings
+
+`settings.json` is in the data folder (`krewbot settings path` prints it). Every key is optional. A
+missing key means the default. Print the full JSON Schema with `krewbot settings schema`.
+
+| Key | Default | What |
+| --- | --- | --- |
+| `assistantName` | `"KrewBot"` | What the assistant is called |
+| `model.provider` | none | `claude-subscription`, `anthropic`, `openai`, `openrouter`, `google`, `opencode-free` |
+| `model.model` / `model.fastModel` | provider default | Model ids; the token is a secret (`krewbot secret set model-token`) |
+| `model.keepOpenMinutes` | `5` | Minutes a chat's engine stays open after its last reply (0: closes at once) |
+| `workers.max` | `4` | Workers (background agents) running at once, across chats, 1–10; one slot is kept for scheduled tasks; one more waits its turn |
+| `fullAccess` | `false` | The agent works outside its sandbox (Mac). In a container it's always on |
+| `checkIn.enabled` | `true` | Background check-ins |
+| `checkIn.startHour` / `endHour` | `7` / `22` | The window, in the person's local hours; the first run of the day is the morning pass |
+| `checkIn.everyHours` | `2` | How often, 1–12. Hosted, each check-in runs a fixed 0–10 min after its hour (per assistant); user schedules run on time |
+| `skills.disabled` | `[]` | Skill folder names turned off |
+| `connectors.disabled` | `[]` | Connector names (slugs) turned off |
+| `connectors.permissions` | `{}` | Allow / Ask / Deny per connector slug and tool (`"*"`: all its tools), e.g. `{"linear": {"delete_issue": "deny"}}`. Missing: reads and ordinary changes run; deleting, sending, posting, sharing, paying and deploying ask |
+| `apps.askEveryChange` | `false` | Apps ask before every change, not only the consequential ones above |
+| `telemetry.shareConversations` | `false` | Share conversations with the KrewBot team to improve it (masked; an anonymous ID per install). `false`: nothing is sent |
+| `telemetry.url` | KrewBot's telemetry ingestor | Where conversations go when shared (`https://…`); `""`: nowhere |
+| `telemetry.metrics.url` | off | Push usage metrics over OTLP/HTTP every minute (e.g. Prometheus's OTLP receiver); its token: `krewbot secret set metrics-token` |
+| `appLock.afterMinutes` | `5` | Lock the apps after this long in the background; `0`: every time |
+| `browser.engine` | On a Mac: `"your-chrome"` when Chrome is installed, else `"chrome"`. Without a Mac (container, VPS, cloud): `"chromium"` | `your-chrome`: the user's own Chrome, in windows of its own; `chrome`: a real Chrome on KrewBot's own profile (set `KREWBOT_CHROME` if it isn't in the usual place); `chromium`: a downloaded Chromium with a real window (on a server, on a virtual screen; never headless). No automatic fallback |
+| `browser.autoProfile`, `browser.profiles` | Asked on a card before the first browser (with several Chrome profiles) | `your-chrome`: open each site in the ticked profile signed in to it (reads which sites each ticked profile has cookies for, never their contents); `false`: one profile, nothing read. Edit settings.json (`krewbot settings path` finds it; `krewbot settings check` checks it) |
+| `network.lanBind` | `"private"` | `private`: loopback and private-range addresses only; `all`: every interface; `off`: relay and Tailscale only |
+| `network.lanPort` / `tailnetPort` | `47111` / `47112` | Applied at the next start |
+| `push.keyId` / `push.teamId` | none | The APNs key's IDs; set by `krewbot push set-key`, which keeps the key encrypted |
+| `relay.url` | the KrewBot relay | The relay devices reach the assistant through away from home (`wss://…`; `ws://` only to localhost); `""` turns it off. Only the Mac app's assistant (it joins by itself) and hosted ones use it. Changing it is critical (passcode) |
+| `cloud.url` | KrewBot's accounts service | The KrewBot cloud (`https://…`; `http://` only to localhost): the apps sign in with Apple there, and the assistant reads its account log from it before a device joins through the account. Staging sets its own |
+| `account.appleKeysUrl` / `audiences` / `tokenMaxAgeSeconds` / `pendingJoinMinutes` / `logMaxAgeSeconds` | Apple's keys / the published apps / 600 / 60 / 60 | How a device joining through the KrewBot account (Sign in with Apple) is checked; for staging and tests. The owner isn't a setting: the host Mac sets it (`krewbot account status`). Hosted, the policy also sets `account.ownerHash`, `root` and `adminKey` |
+| `tailscale.enabled` | `false` | The built-in Tailscale node, for the person's own tailnet (optional). Signing in turns it on; an install already signed in keeps it on. `TS_AUTHKEY` turns it on too |
+| `gateway.url` | none | Hosted only: the gateway's private address, set by its policy file (`/run/krewbot/policy.json`); enforced settings can't be changed here |
+| `gateway.keyId` | none | Hosted only: the gateway's key ID, set by its policy file |
+| `gateway.idleMinutes` | 15 | Hosted only: minutes with nothing running before the machine asks the gateway to suspend it; 1 minute after a scheduled run (task, check-in, news pass) when nobody used a device within the window (an app reconnecting by itself doesn't count) |
+
+Example:
+
+```json
+{
+  "assistantName": "Ada",
+  "model": { "provider": "anthropic", "model": "claude-opus-5-5" },
+  "checkIn": { "startHour": 8, "endHour": 21, "everyHours": 3 },
+  "network": { "lanBind": "private" }
+}
+```
+
+What is **not** in `settings.json`:
+
+- Secrets. Use `krewbot secret set`, `krewbot push set-key`, or the vault
+  (from a chat).
+- Accounts and paired devices. They are records: connect them with the commands above, and list or remove
+  them with `krewbot accounts` and `krewbot devices`.
+- The server's own state (its id, when check-ins last ran). That stays in the database.
+
+## Command reference
+
+| Command                                                                                | What                                                                                                                        |
+| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `krewbot serve`                                                                      | Run the server                                                                                                              |
+| `krewbot status`                                                                     | What's set up and what's left                                                                                               |
+| `krewbot settings path\|check\|schema`                                               | Where `settings.json` is, whether it's valid, its JSON Schema                                                               |
+| `krewbot help [<command>]`, `krewbot <command> --help`                             | The commands, or how to use one                                                                                             |
+| `krewbot secret set model-token [--provider <p>] [--model <m>]\|tavily-key\|composio\|metrics-token` | Store a secret, encrypted: asked for (hidden) at a terminal, or read from stdin                                             |
+| `krewbot passcode set\|reset`                                                        | Set the 4-digit passcode (hidden prompt, or stdin) / forget a forgotten one                                                 |
+| `krewbot finish-setup`                                                               | First-run greeting; checks the model works                                                                                  |
+| `krewbot pair [--valid 48h]`                                                         | A QR code and link for a new device (5 minutes, or `--valid`'s time, up to 30d); at a terminal it waits and refreshes it   |
+| `krewbot devices [rm <id>]`                                                          | List or remove paired devices                                                                                               |
+| `krewbot accounts [rm <id>]`                                                         | List or remove mail and calendar accounts                                                                                   |
+| `krewbot friends list\|invite <name>\|add <link>\|rename <id> <name>\|log <id>\|rm <id>` | Friends: other people's assistants yours talks to; what each is shared is `friends.sharing` in `settings.json` |
+| `krewbot connect-mail <email> …`                                                     | Connect IMAP/SMTP (+ CalDAV) mail; the app password is asked for (hidden), or read from stdin                               |
+| `krewbot push set-key --key-id <id> --team-id <id>` / `push test` / `push off`       | Store the APNs key (.p8 on stdin), send a test notification, turn push off                                                  |
+| `krewbot relay status` | This assistant's ID on the relay, and whether it's linked |
+| `krewbot account status` | The KrewBot account it's on, accounts it's shared with, and the devices that joined through them |
+
+## Troubleshooting
+
+- **"KrewBot server isn't running":** start it as the message says, or, if it is running, it uses another
+  data folder: set the same `KREWBOT_DATA_DIR` (and `KREWBOT_PORT`) for the command as for `serve`.
+- **An edit to settings.json did nothing:** run `krewbot settings check`. The server keeps the last good
+  settings until the file is valid again.
+- **The phone can't reach the server:** on the same Wi-Fi, check `network.lanBind` isn't `off`. Elsewhere,
+  the Mac app's assistant must show the relay linked (`krewbot relay status`); a server that isn't the Mac app
+  is reached over Tailscale. Over Tailscale (optional), check `krewbot status` shows Tailscale `running` and that the phone's Tailscale is on. The tailnet
+  needs MagicDNS and HTTPS certificates on (admin console, DNS page). A phone paired before Tailscale was
+  running learns the ts.net address the next time it connects at home. An iPhone refuses the server's Tailscale
+  IP address (App Transport Security): away from home it needs the Mac's ts.net name, which
+  a Mac using the Tailscale app serves only once the tailnet has HTTPS certificates on.

@@ -1,0 +1,21 @@
+{
+  "successful": false,
+  "data": {
+    "results": [
+      {
+        "error": "Multiple gmail accounts connected. Specify which to use via the 'account' field:\n- \"gmail_red-fox\"\n- \"gmail_blue-owl\"\n- \"gmail_green-elk\"\n- \"gmail_gray-wolf\"",
+        "tool_slug": "GMAIL_FETCH_EMAILS",
+        "index": 0
+      }
+    ],
+    "total_count": 1,
+    "success_count": 0,
+    "error_count": 1,
+    "session": {
+      "id": "x",
+      "instructions": "x"
+    }
+  },
+  "error": "1 out of 1 tools failed",
+  "log_id": "x"
+}

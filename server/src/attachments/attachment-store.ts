@@ -1,0 +1,94 @@
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { basename, extname, join } from "node:path";
+import type { Db } from "../db/database.ts";
+import { newId } from "../core/ids.ts";
+import { RpcError } from "../core/errors.ts";
+import type { Attachment } from "../protocol/models.ts";
+
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+const MODEL_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+interface Row {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: "image" | "file";
+  created_at: number;
+}
+
+/**
+ * Uploaded files (design §5): up to 25 MB each. Images the model supports are sent to it directly;
+ * other files are copied into the workspace for the agent's file tools.
+ */
+export class AttachmentStore {
+  constructor(
+    private readonly db: Db,
+    private readonly dir: string,
+    private readonly workspace: string,
+  ) {}
+
+  async save(body: ReadableStream<Uint8Array> | Blob, rawName: string, mime: string, deviceId?: string): Promise<Attachment> {
+    const id = newId();
+    const name = sanitizeName(rawName) || "file";
+    const path = join(this.dir, id);
+    const blob = body instanceof Blob ? body : await new Response(body).blob();
+    if (blob.size > MAX_ATTACHMENT_BYTES) throw new RpcError(413, "Attachments are limited to 25 MB");
+    if (blob.size === 0) throw new RpcError(400, "The file is empty");
+    await Bun.write(path, blob);
+    const kind = mime.startsWith("image/") ? "image" : "file";
+    this.db
+      .query("INSERT INTO attachments (id, name, mime, size, kind, created_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(id, name, mime || "application/octet-stream", blob.size, kind, Date.now(), deviceId ?? null);
+    return this.get(id);
+  }
+
+  get(id: string): Attachment {
+    const r = this.db.query("SELECT * FROM attachments WHERE id = ?").get(id) as Row | null;
+    if (!r) throw RpcError.notFound("Attachment");
+    return { id: r.id, name: r.name, mime: r.mime, size: r.size, kind: r.kind, createdAt: r.created_at };
+  }
+
+  /** Removes the stored file; messages that referenced it show it as missing. */
+  delete(id: string): void {
+    const path = this.filePath(id);
+    this.db.query("DELETE FROM attachments WHERE id = ?").run(id);
+    rmSync(path, { force: true });
+  }
+
+  filePath(id: string): string {
+    this.get(id);
+    return join(this.dir, id);
+  }
+
+  /** Whether the model can take this attachment as an image input. */
+  isModelImage(a: Attachment): boolean {
+    return a.kind === "image" && MODEL_IMAGE_TYPES.has(a.mime) && a.size <= 5 * 1024 * 1024;
+  }
+
+  readBase64(id: string): string {
+    return readFileSync(this.filePath(id)).toString("base64");
+  }
+
+  /** Copy into the workspace (workspace/attachments/name) and return the path, avoiding name clashes. */
+  copyToWorkspace(a: Attachment): string {
+    const dir = join(this.workspace, "attachments");
+    mkdirSync(dir, { recursive: true });
+    const ext = extname(a.name);
+    const stem = basename(a.name, ext);
+    let target = join(dir, a.name);
+    for (let i = 2; existsSync(target) && statSync(target).size !== a.size; i++) target = join(dir, `${stem} (${i})${ext}`);
+    if (!existsSync(target)) copyFileSync(this.filePath(a.id), target);
+    return target;
+  }
+}
+
+function sanitizeName(name: string): string {
+  return (
+    basename(name.replace(/\\/g, "/"))
+      // eslint-disable-next-line no-control-regex -- control characters are what this strips
+      .replace(/[\x00-\x1f]/g, "")
+      .replace(/^\.+/, "")
+      .slice(0, 200)
+  );
+}

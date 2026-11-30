@@ -1,0 +1,31 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`krewbot status` prints it, or Settings in the app."
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where KrewBot runs
+      options: [On a Mac (the app), In Docker, Other]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The lines around the problem. Check them for anything private first.
+      render: text

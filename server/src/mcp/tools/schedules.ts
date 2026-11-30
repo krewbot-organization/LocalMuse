@@ -1,0 +1,116 @@
+import { z } from "zod";
+import type { Schedule, ScheduleWhen } from "../../protocol/models.ts";
+import type { Schedules } from "../../schedules/schedules.ts";
+import { defineTool, type ToolResult } from "../endpoint.ts";
+
+const timing = {
+  at: z.string().optional().describe("One time: local date-time in the user's time zone, like 2026-11-08T09:30"),
+  cron: z
+    .string()
+    .optional()
+    .describe('Recurring: 5-field cron "minute hour day month weekday" in the user\'s time zone, e.g. "0 9 * * 1-5"'),
+};
+
+/** Schedules and reminders for the agent (design §12): created by asking; the agent confirms in one line. */
+export function scheduleTools(schedules: Schedules) {
+  return [
+    defineTool({
+      name: "create_schedule",
+      title: "Create a reminder or scheduled task",
+      description:
+        "Create a reminder (just a notification on the user's devices) or a scheduled task (at that time its prompt runs as a worker of its own, which doesn't see this chat; its result comes to you here, and the user is alerted). Give exactly one of `at` or `cron`. Times are in the user's time zone. Confirm to the user in one line.",
+      input: {
+        kind: z.enum(["reminder", "task"]),
+        title: z.string().min(1).max(200).describe("Short name shown in notifications and on the Schedules screen"),
+        prompt: z
+          .string()
+          .max(10_000)
+          .optional()
+          .describe("For tasks: a self-contained brief of what to do when it runs (the run doesn't see this chat)"),
+        ...timing,
+      },
+      handler: (ctx, args) => {
+        const when = pickWhen(args);
+        if ("error" in when) return when.error;
+        const s = schedules.create({
+          kind: args.kind,
+          title: args.title,
+          prompt: args.prompt,
+          chatId: ctx.chatId,
+          timeZone: ctx.timeZone,
+          when: when.when,
+        });
+        return { text: `Created ${describe(s)}` };
+      },
+    }),
+    defineTool({
+      name: "list_schedules",
+      title: "List schedules",
+      description: "List every reminder and scheduled task with its id, timing and next run.",
+      input: {},
+      readOnly: true,
+      handler: () => {
+        const all = schedules.list();
+        return { text: all.length ? all.map((s) => `- ${describe(s)}`).join("\n") : "No schedules." };
+      },
+    }),
+    defineTool({
+      name: "update_schedule",
+      title: "Change a schedule",
+      description:
+        "Change a reminder or scheduled task: its title, prompt, timing (`at` or `cron`) or pause it. New timing uses the user's current time zone.",
+      input: {
+        id: z.string().min(1),
+        title: z.string().min(1).max(200).optional(),
+        prompt: z.string().max(10_000).optional(),
+        paused: z.boolean().optional(),
+        ...timing,
+      },
+      handler: (ctx, args) => {
+        let when: ScheduleWhen | undefined;
+        if (args.at || args.cron) {
+          const picked = pickWhen(args);
+          if ("error" in picked) return picked.error;
+          when = picked.when;
+        }
+        const s = schedules.update(args.id, {
+          title: args.title,
+          prompt: args.prompt,
+          paused: args.paused,
+          ...(when ? { when, timeZone: ctx.timeZone } : {}),
+        });
+        return { text: `Updated ${describe(s)}` };
+      },
+    }),
+    defineTool({
+      name: "delete_schedule",
+      title: "Delete a schedule",
+      description: "Delete a reminder or scheduled task by id.",
+      input: { id: z.string().min(1) },
+      handler: (_ctx, { id }) => {
+        const s = schedules.get(id);
+        schedules.delete(id);
+        return { text: `Deleted ${s.kind} "${s.title}".` };
+      },
+    }),
+  ];
+}
+
+function pickWhen(args: { at?: string; cron?: string }): { when: ScheduleWhen } | { error: ToolResult } {
+  if (!!args.at === !!args.cron) return { error: { text: "Give exactly one of `at` (one time) or `cron` (recurring).", isError: true } };
+  return { when: args.at ? { at: args.at } : { cron: args.cron! } };
+}
+
+function describe(s: Schedule): string {
+  const timing = "at" in s.when ? `once at ${s.when.at}` : `cron "${s.when.cron}"`;
+  const next = s.paused ? "paused" : s.nextRunAt ? `next ${localString(s.nextRunAt, s.timeZone)}` : "done";
+  // A quiet run (workers D28) tells the chat's agent nothing: this is where it sees how the task went. The result is
+  // the last finished run's; lastRunAt moves when a run starts, so they're named apart.
+  const last = s.lastRunAt ? `, last run started ${localString(s.lastRunAt, s.timeZone)}` : "";
+  const result = s.lastResult ? `, last result: ${s.lastResult}` : "";
+  return `${s.kind} "${s.title}" [${s.id}]: ${timing} (${s.timeZone}), ${next}${last}${result}`;
+}
+
+function localString(ms: number, timeZone: string): string {
+  return new Date(ms).toLocaleString("en-US", { timeZone, dateStyle: "medium", timeStyle: "short" });
+}

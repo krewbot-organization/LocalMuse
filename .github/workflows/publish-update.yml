@@ -1,0 +1,143 @@
+# Offers a released KrewBot.dmg to everyone's Mac app as an update (docs/releasing.md): signs it with the update key,
+# uploads it to the krewbot-updates R2 bucket and rewrites the feed (appcast.xml) the app reads once a day, through
+# the updates Worker (updates/).
+# Runs when a stable release's draft is published, or by hand for any release, e.g. a dev one for the beta:
+#   gh workflow run publish-update.yml -f tag=v0.1.0-dev.8 -f feed=test        (Macs that asked for the test feed)
+#   gh workflow run publish-update.yml -f tag=v0.1.0-dev.8 -f feed=everyone
+# (A dev release is made by release.yml with the workflow's own token, which starts no other workflow: by hand.)
+name: Publish update
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to offer, like v0.1.0-dev.8
+        required: true
+        type: string
+      feed:
+        description: "everyone: every Mac's feed. test: only Macs that asked for the test feed (docs/releasing.md)"
+        type: choice
+        options: [test, everyone]
+        default: test
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-update
+
+env:
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+  # A published stable release goes to everyone; by hand, the test feed unless asked.
+  FEED: ${{ (inputs.feed || 'everyone') == 'everyone' && 'appcast.xml' || 'appcast-test.xml' }}
+  BASE_URL: https://krewbot-updates.threenineosevenllc.workers.dev
+  # Sparkle's tools (sign_update), the version the app ships, checked against its sha256.
+  SPARKLE_VERSION: "2.10.1"
+  SPARKLE_SHA256: 1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
+  # The Developer ID team every update must be signed by (Sparkle also refuses one signed by another).
+  TEAM_ID: 6AQ67LPTC4
+
+jobs:
+  publish:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: The update secrets are set
+        env:
+          KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          for s in KEY R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+            [ -n "${!s}" ] || { echo "Secret ${s/KEY/SPARKLE_ED_PRIVATE_KEY} isn't set (docs/releasing.md)." >&2; exit 1; }
+          done
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: apps/scripts
+      - name: Download the release's DMG and notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern KrewBot.dmg
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body > notes.md
+      - name: The DMG is notarized, signed by the team, and its app can take the next update
+        run: |
+          xcrun stapler validate KrewBot.dmg
+          spctl --assess --type open --context context:primary-signature -v KrewBot.dmg
+          mnt="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" KrewBot.dmg >/dev/null
+          app="$mnt/KrewBot.app"
+          team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+          info="$app/Contents/Info.plist"
+          build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info")"
+          feed="$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$info" 2>/dev/null || true)"
+          key="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$info" 2>/dev/null || true)"
+          hdiutil detach "$mnt" >/dev/null
+          [ "$team" = "$TEAM_ID" ] || { echo "KrewBot.app is signed by team '$team', not $TEAM_ID." >&2; exit 1; }
+          # Without these the app installed from this update could never be offered the one after.
+          [ "$feed" = "$BASE_URL/appcast.xml" ] || { echo "The app's SUFeedURL is '$feed', not $BASE_URL/appcast.xml." >&2; exit 1; }
+          [ -n "$key" ] || { echo "The app has no SUPublicEDKey (built by release.yml? mac-dmg.yml adds it with updates: true)." >&2; exit 1; }
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+          echo "APP_KEY=$key" >> "$GITHUB_ENV"
+      - name: Newer than what the feed offers now
+        run: |
+          current="$(curl -fsS "$BASE_URL/$FEED" 2>/dev/null | sed -n 's|.*<sparkle:version>\([0-9]*\)</sparkle:version>.*|\1|p' | head -1 || true)"
+          echo "The feed offers build ${current:-none}; this is $BUILD."
+          if [ -n "$current" ] && [ "$BUILD" -le "$current" ]; then
+            echo "$TAG (build $BUILD) isn't newer than what the feed already offers (build $current)." >&2
+            exit 1
+          fi
+      - name: Sign the DMG with the update key
+        env:
+          KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          curl -fsSL -o sparkle.tar.xz "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+          echo "$SPARKLE_SHA256  sparkle.tar.xz" | shasum -a 256 -c -
+          mkdir sparkle && tar -xf sparkle.tar.xz -C sparkle
+          keyfile="$RUNNER_TEMP/sparkle.key"
+          printf '%s' "$KEY" > "$keyfile"
+          sig="$(sparkle/bin/sign_update --ed-key-file "$keyfile" KrewBot.dmg)"
+          rm -f "$keyfile"
+          echo "SIGNATURE=$sig" >> "$GITHUB_ENV"
+          # The secret's key must be the app's: Sparkle would refuse the update otherwise.
+          # OpenSSL 3 (Homebrew's, on the runner): macOS's own LibreSSL can't verify Ed25519.
+          python3 - "$APP_KEY" "$sig" "$(brew --prefix openssl@3)/bin/openssl" <<'PY'
+          import base64, re, subprocess, sys, tempfile
+          app_key, sig, openssl = sys.argv[1], sys.argv[2], sys.argv[3]
+          signature = re.search(r'edSignature="([^"]+)"', sig)[1]
+          # Ed25519 verify with openssl: the public key in SubjectPublicKeyInfo DER, the signature over the whole DMG.
+          der = bytes.fromhex("302a300506032b6570032100") + base64.b64decode(app_key)
+          with tempfile.NamedTemporaryFile(suffix=".der") as pub, tempfile.NamedTemporaryFile() as s:
+              pub.write(der); pub.flush(); s.write(base64.b64decode(signature)); s.flush()
+              r = subprocess.run([openssl, "pkeyutl", "-verify", "-pubin", "-inkey", pub.name, "-keyform", "DER",
+                                  "-rawin", "-in", "KrewBot.dmg", "-sigfile", s.name], capture_output=True, text=True)
+          if r.returncode != 0:
+              sys.exit("The update key in SPARKLE_ED_PRIVATE_KEY isn't the one the app trusts (SUPublicEDKey): " + r.stdout + r.stderr)
+          print("The signature matches the app's SUPublicEDKey.")
+          PY
+      - name: Write the feed
+        run: |
+          python3 -I apps/scripts/make-appcast.py --tag "$TAG" --build "$BUILD" \
+            --dmg-url "$BASE_URL/KrewBot-$TAG.dmg" --signature "$SIGNATURE" --notes notes.md > "$FEED"
+          cat "$FEED"
+      - name: Upload (the DMG first, the feed last, so the feed never names a missing file)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          r2() { aws s3 cp --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          r2 KrewBot.dmg "s3://krewbot-updates/KrewBot-$TAG.dmg" --content-type application/x-apple-diskimage
+          # The website's download link: only what everyone gets.
+          if [ "$FEED" = appcast.xml ]; then r2 KrewBot.dmg s3://krewbot-updates/KrewBot.dmg --content-type application/x-apple-diskimage; fi
+          r2 "$FEED" "s3://krewbot-updates/$FEED" --content-type "application/xml; charset=utf-8"
+      - name: The Worker serves it
+        run: |
+          curl -fsS "$BASE_URL/$FEED" | grep -q "<sparkle:version>$BUILD</sparkle:version>"
+          size="$(curl -fsSI "$BASE_URL/KrewBot-$TAG.dmg" | tr -d '\r' | sed -n 's/^content-length: //Ip')"
+          [ "$size" = "$(stat -f %z KrewBot.dmg)" ] || { echo "The Worker serves $size bytes, not $(stat -f %z KrewBot.dmg)." >&2; exit 1; }
+          echo "Offered $TAG (build $BUILD) at $BASE_URL/$FEED"

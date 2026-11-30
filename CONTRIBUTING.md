@@ -1,0 +1,50 @@
+# Contributing
+
+Thanks for helping. KrewBot is a server (Bun + TypeScript), a Mac app and an iPhone app (SwiftUI), a
+small Go helper for Tailscale, and a container image. The design lives in
+[docs/localmuse/design.md](docs/localmuse/design.md): read the section you're touching first.
+
+## Before you start
+
+For anything bigger than a fix, open an issue first and describe what you want to change. KrewBot keeps
+a small number of mechanisms on purpose, and a new one (a new kind of setting, a new approval rule, a new
+background job) needs agreement before code.
+
+## Set up
+
+```sh
+cd server && bun install && bun run test     # needs bun 1.4.4+ (parallel runs), git and ripgrep
+cd apps/LocalMuseCore && swift test      # needs Xcode 16.4+ (macOS 15), bun, go
+cd tailscale-helper && go test ./...
+```
+
+[apps/README.md](apps/README.md) covers the app builds and UI tests; [server/README.md](server/README.md)
+the server's layout.
+
+## Rules the code follows
+
+- **Tested end to end.** Tests start the real server with a scripted model (`server/test/support`) and
+  talk to it like a client; mock only what's outside (model providers, Google, Microsoft, mail servers).
+- **The protocol has one source of truth.** A change to RPC methods, events or models updates the
+  schemas in `server/src/protocol`, the fixtures in `protocol/fixtures` (the server and the Swift tests
+  both check them) and the Swift types.
+- **Every setting is in settings.json** and every setup step works from the terminal (CLI and
+  [SETUP.md](SETUP.md)). Nothing is UI-only.
+- **The assistant knows itself.** A new tool or setting is described in the manual
+  (`server/src/manual`); a test checks that every tool and key is covered.
+- **Unfinished features ship as alpha.** A feature the maintainers mark alpha is off until its owner turns it
+  on (Settings → Alpha features) and does nothing while off. How to gate one, and how one becomes stable:
+  [docs/localmuse/alpha-features.md](docs/localmuse/alpha-features.md).
+- **Secrets never reach the model** or settings.json: they go to the secret store, typed by the user.
+
+## Before you open a pull request
+
+```sh
+cd server && bun run lint && bun run format:check && bun run typecheck && bun run test
+```
+
+CI runs the same, plus the Go and Swift checks. Keep commits focused, and say in the description what
+you changed and how you tested it.
+
+By contributing you agree that your work is released under the [PolyForm Noncommercial License](LICENSE), and
+that THREE NINE O SEVEN LLC may also license it under other terms, including commercial licenses.

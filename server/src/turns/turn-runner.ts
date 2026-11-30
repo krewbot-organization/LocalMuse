@@ -1,0 +1,1509 @@
+import { WORKER_NOTE } from "../runtime/claude/claude-engine.ts";
+import { realpathSync } from "node:fs";
+import { stopProcesses, treeOf } from "./process-tree.ts";
+import type { AttachmentStore } from "../attachments/attachment-store.ts";
+import { RpcError } from "../core/errors.ts";
+import { commandHosts, PLACEHOLDER, sendHosts, Vault } from "../vault/vault.ts";
+import type { Approvals } from "../approvals/approvals.ts";
+import { STOPPED, type ChatStore } from "../chats/chat-store.ts";
+import { logger } from "../core/log.ts";
+import type { McpEndpoint } from "../mcp/endpoint.ts";
+import { callKey, evaluate, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
+import { blockedMessage, sandboxHint } from "../permissions/access.ts";
+import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart } from "../protocol/models.ts";
+import type { EventHub } from "../core/events.ts";
+import type {
+  EngineId,
+  GuardDecision,
+  GuardRequest,
+  ImageInput,
+  ModelRuntime,
+  StartedWorker,
+  TurnFailureCode,
+  TurnOutcome,
+  TurnSink,
+  WorkerHost,
+} from "../runtime/types.ts";
+import { isValidTimeZone } from "../schedules/recurrence.ts";
+import { buildSeed } from "./seed.ts";
+import { SILENT_AFTER_MS, SILENT_CHECK_MS, SILENT_NOTE, STUCK_AFTER_MS, STUCK_CHECK_MS, TaskWatch, type CpuReader } from "./stuck.ts";
+import { friendlyToolName, toolSummary, truncate } from "./tool-display.ts";
+import type { ModelEndpoint } from "../runtime/model-access.ts";
+import { limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
+import { PROVIDERS } from "../runtime/providers.ts";
+import type { Telemetry } from "../telemetry/telemetry.ts";
+import { traced, type TurnTraceInfo } from "../telemetry/turn-trace.ts";
+import type { TurnResult, Usage } from "../telemetry/usage.ts";
+
+const log = logger("turns");
+
+function realPath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+const PERSIST_EVERY_MS = 750;
+
+/** Everything a turn needs from the environment, resolved fresh for each turn. */
+export interface TurnEnvironment {
+  runtime(): ModelRuntime | undefined;
+  systemPrompt(): string;
+  model(): string | undefined;
+  cwd: string;
+  guardContext(): GuardContext;
+  sandboxProfile(): string | undefined;
+  /** Token usage and context per chat (Settings → Usage, metrics). */
+  usage?: Usage;
+  mcpUrl: string;
+  /** Where model calls go (ModelAccess), read per turn. */
+  modelEndpoint(): ModelEndpoint;
+  /** Keeps the machine awake while a turn runs (WakeClock.hold); absent: nothing to hold. */
+  hold?(reason: string): () => void;
+  /** At most this many workers run at once (settings.json workers.max, D7). */
+  maxWorkers?(): number;
+  /** How long a chat's engine process stays open after its last reply (settings.json model.keepOpenMinutes). */
+  keepOpenMs?(): number;
+  /** How long scheduled results wait to go to a chat's agent together (D28); default a minute. */
+  resultWindowMs?(): number;
+  /** Other things the agent should hear at the start of its next turn in a chat, by heading. */
+  agentNotes?(chatId: string): Array<{ heading: string; notes: string[] }>;
+  /**
+   * Fills {{vault:…}} placeholders in allowed commands (design §15); `sendsTo` says whether the secrets may go
+   * to the command's hosts without asking, and `remember` keeps an approved host for a secret with no site.
+   */
+  vault?: Pick<Vault, "rewrite" | "sendsTo" | "remember" | "problem">;
+  /** The skill folders that exist now; skills a turn adds get a "Created skill" card with Undo (design §15). */
+  skillNames?(): string[];
+  /** Called after each reply, e.g. to commit the memory wiki. */
+  afterTurn(chatTitle: string, chatId: string): Promise<void>;
+  /** The model the engine ran a chat turn on (F1: what Claude Code picks when no model is chosen). */
+  engineModel?(engine: string, model: string): void;
+  /** The chat has nothing more to run (its task is over for now): e.g. close its finished browsers. */
+  chatIdle?(chatId: string): Promise<void>;
+  /** The user's time zone when a turn's messages name none (settings.json timeZone, else the apps' last). */
+  timeZone?(): string;
+  /** A user message came with the device's time zone (valid): remembered for the check-ins (C4). */
+  sawTimeZone?(timeZone: string): void;
+  /** A user message came from a device of this platform: the setup steps follow the device the user is on. */
+  sawPlatform?(platform: Platform): void;
+  /**
+   * Stuck-task detection (turns/stuck.ts): on when `on()` says so (hosted). Tests shorten the times and stand
+   * in for the CPU reading.
+   */
+  stuck?: { on(): boolean; cpu: CpuReader; afterMs?: number; checkEveryMs?: number; silentAfterMs?: number };
+  /** Conversation telemetry (design §21): each turn becomes a trace while the user hasn't turned it off. */
+  telemetry?: Telemetry;
+  /** What a trace says about the setup (its tags and metadata): the model provider and the version. */
+  traceContext?(): { provider?: string; version: string };
+  /** OpenCode's free models refused a turn (D148): a hosted assistant tells the cloud with its next heartbeat. */
+  freeLimit?(): void;
+  /** The model provider refused for a limit (model-limits L4): background passes wait until it lifts. */
+  modelLimit?(limit: ModelLimit): void;
+}
+
+/** A watched task: its signs of life, how to stop it, and (once stopped) what it was stuck on. */
+interface Watched {
+  watch: TaskWatch;
+  stop(): void;
+  stuckOn?: string;
+  /** Stopped by the silence rule (SILENT_AFTER_MS). */
+  silent?: boolean;
+  /** Whether the 30-minute stuck rule applies too (hosted only). */
+  stuckRule: boolean;
+  /** A worker's: its own events only, never the process it shares (D7). */
+  cpu?: CpuReader;
+}
+
+/** Friends' cards (tools named friend_…): the friends service acts on them, never the agent (friends/answer.ts). */
+export const isFriendCard = (tool: string) => tool.startsWith("friend_");
+
+/** A turn with no chat transcript (design §11: the background check-in runs as a hidden session). */
+export interface HiddenTurn {
+  /** Approvals and the agent's MCP tools act on behalf of this chat. */
+  chatId: string;
+  /** Names this run for its tools (e.g. which pass wrote a Feed post). */
+  passId?: string;
+  prompt: string;
+  model?: string;
+  timeZone: string;
+  /** Extra rule checked before the normal guard: a reason to refuse the call, or undefined to go on. */
+  refuse?(call: NeutralCall, rawName: string): string | undefined;
+  /**
+   * In place of the assistant's own instructions and workspace: a session that must not see the owner's
+   * memory (answering a friend, friends.md) gets its own prompt and an empty folder.
+   */
+  systemPrompt?: string;
+  cwd?: string;
+  /** In place of the usual sandbox profile (when there is one): e.g. one that opens only `cwd`. */
+  sandboxProfile?(): string | undefined;
+  /** Only these of our tools, and no built-in ones or skills (a friend session, friends.md). */
+  onlyTools?: readonly string[];
+  /** Only these of our KrewBot tools are shown; apps' and the engine's own stay (B16: the check-in). */
+  krewbotTools?: ReadonlySet<string>;
+  /**
+   * Never sent to telemetry (friends.md, owner's decision of 2026-11-18): a friend session carries another
+   * person's messages and what the owner shares with them, which neither agreed to upload.
+   */
+  untraced?: boolean;
+  /**
+   * `friends`: a friend session (answering, side chat, drafting). Its usage carries this source (decision of
+   * 2026-11-25: an "Answering friends" line in Usage), and the free models refusing it never warns the owner or
+   * shows a card: friend answering pauses instead (`code`).
+   */
+  source?: "friends";
+  /** The engine's state folder for this run, apart from the owner's sessions. */
+  stateDir?: string;
+  /**
+   * The engine session to resume (a friend conversation keeps one per conversation, friends.md): only for
+   * the engine that made it (`HiddenTurnResult.engine`).
+   */
+  resume?: { engine: string; sessionId: string };
+  signal?: AbortSignal;
+}
+
+export interface HiddenTurnResult {
+  ok: boolean;
+  /** The agent's final text block. */
+  text: string;
+  error?: string;
+  toolCalls: Array<{ rawName: string; ok: boolean }>;
+  /** The engine that ran it and its session (to resume next time). */
+  engine?: string;
+  sessionId?: string;
+  /** `resume` was asked for but the engine no longer has that session (missing, expired, other engine). */
+  resumeFailed?: boolean;
+  /** Why it failed, when it's something the caller acts on (`free_limit`: OpenCode's free models refused). */
+  code?: TurnFailureCode;
+}
+
+type MessageItem = { kind: "user"; message: Message; timeZone?: string } | { kind: "system"; message: Message };
+/** `wake`: take the reply the main agent started on its own (a worker's result woke it, D5). */
+type QueueItem = MessageItem | { kind: "wake" };
+
+/** How long an allowed worker start holds a slot before it starts (the engine says so within seconds). */
+const STARTING_MS = 60_000;
+/** Scheduled results landing this close together reach the chat's agent once, together (workers D28). */
+const RESULT_WINDOW_MS = 60_000;
+/** How a scheduled run ends its report: its Schedules row's words, and whether it's worth telling (D27, D28, D44). */
+const RUN_ENDING =
+  "End your report with two lines. `Result: <a few words for the schedule's list, like no change, 2 new emails, couldn't sign in>`. " +
+  "Then `Tell the user: yes` only if you found what the task looks for or a change it watches, or the user must do something " +
+  "(sign in again, solve a check, fix the task); otherwise `Tell the user: no`, also when some checks didn't finish " +
+  "(count them in the Result line, like no change, 31 unverified). A failure the user can fix (an expired login, a page gone, a block) is always yes.";
+/** How an engine says the session to resume is gone. */
+const SESSION_MISSING = /no conversation found|session.*not found/i;
+
+/**
+ * Runs agent turns (engine-neutral). One turn at a time per chat; messages that arrive while a turn
+ * runs are queued and sent together afterwards. Streams engine output into message parts, routes
+ * every tool call through the guard, and posts "#N approved, do it now" when the user approves.
+ */
+export class TurnRunner {
+  private queues = new Map<string, QueueItem[]>();
+  private running = new Map<string, AbortController>();
+  private idleWaiters = new Map<string, Array<() => void>>();
+  /** Set during a migration's handoff (design §17): why new turns can't start right now. */
+  private frozen: string | undefined;
+  /** Tasks watched for being stuck, and the timer that looks at them while there are any. */
+  private watched = new Set<Watched>();
+  private watchTimer?: ReturnType<typeof setInterval>;
+  /** The engines' processes (process-tree.ts), and the stops of running background passes. */
+  private engines = new Set<number>();
+  /** Each chat's open engine process's MCP token, and its hold (counts as work while open, hosted: D33). */
+  /** Keyed by engine and chat: after a switch, the old engine's process closing mustn't revoke the new one's token. */
+  private open = new Map<string, { token: string; release: () => void }>();
+  private hiddenStops = new Set<AbortController>();
+  /** Chats whose running turn the owner started (their message is in it): friend_ask's check (friends.md). */
+  private ownerTurns = new Set<string>();
+  /** Why a chat's running turn was stopped, shown on its reply instead of "Stopped". */
+  private stopNotes = new Map<string, string>();
+  private shuttingDown = false;
+  /** Workers waiting for a slot (D7), oldest first: their chat is told when one frees. */
+  /** When each worker start was allowed, until it starts (or STARTING_MS passes: it never did). */
+  private startingWorkers: number[] = [];
+  /** Workers stopped because the Mac is going to sleep (D16): left running, rerun on wake (D9). */
+  private slept = new Set<string>();
+  /** Chats whose last reply was stopped, and why: the next turn tells the agent (B14). */
+  private stoppedLast = new Map<string, string>();
+
+  constructor(
+    private readonly chats: ChatStore,
+    private readonly events: EventHub,
+    private readonly approvals: Approvals,
+    private readonly attachments: AttachmentStore,
+    private readonly mcp: McpEndpoint,
+    private readonly env: TurnEnvironment,
+  ) {
+    approvals.onDecision({
+      approved: (a) => this.approved(a),
+      rejected: () => {}, // told to the agent at the start of its next turn in that chat
+    });
+  }
+
+  /** A user message: store it and run (or queue) a turn. */
+  send(chatId: string, text: string, attachmentIds: string[] = [], timeZone?: string, clientMsgId?: string, platform?: Platform): Message {
+    if (this.frozen) throw RpcError.conflict(this.frozen);
+    const parts: Part[] = [];
+    for (const id of attachmentIds) {
+      const a = this.attachments.get(id);
+      parts.push({ type: "attachment", attachmentId: a.id, name: a.name, mime: a.mime, size: a.size, kind: a.kind });
+    }
+    if (text.trim()) parts.push({ type: "text", text });
+    if (!parts.length) throw new Error("Empty message");
+    const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId);
+    if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
+    if (platform) this.env.sawPlatform?.(platform);
+    this.enqueue(chatId, { kind: "user", message, timeZone });
+    return message;
+  }
+
+  /** A system message the agent should act on (approval results, schedules); `hidden` keeps it out of the chat. */
+  sendSystem(chatId: string, text: string, opts: { hidden?: boolean } = {}): Message {
+    const parts: Part[] = [{ type: "text", text }];
+    const message = opts.hidden ? this.chats.addHiddenMessage(chatId, "system", parts) : this.chats.addMessage(chatId, "system", parts);
+    this.enqueue(chatId, { kind: "system", message });
+    return message;
+  }
+
+  cancel(chatId: string): boolean {
+    const ctl = this.running.get(chatId);
+    this.queues.delete(chatId);
+    if (!ctl) return false;
+    ctl.abort();
+    return true;
+  }
+
+  /**
+   * Full access was turned off (decisions of 2026-11-15, Q1): every running turn and background pass stops now,
+   * and so does everything the engines started. Queued messages run next, sandboxed.
+   */
+  stopAll(note: string): void {
+    // Read the trees first: an engine that exits hands its children to launchd.
+    const pids = treeOf([...this.engines]);
+    this.engines.clear();
+    this.pause(note);
+    this.env.runtime()?.closeAll?.();
+    stopProcesses(pids);
+  }
+
+  /**
+   * Stops every running turn, saying `note` on its reply, and every background pass; the chats it stopped.
+   * shortcut: a message queued behind a stopped turn runs next even if the Mac is about to sleep; hold the
+   * queues too if that shows up.
+   */
+  pause(note: string): string[] {
+    const chats = [...this.running.keys()];
+    for (const [chatId, ctl] of this.running) {
+      this.stopNotes.set(chatId, note);
+      ctl.abort();
+    }
+    for (const ctl of this.hiddenStops) ctl.abort();
+    return chats;
+  }
+
+  /** The Mac is going to sleep: its workers stop, still running to the user, and are rerun on wake (D16). */
+  sleepWorkers(): void {
+    for (const w of this.chats.unendedWorkers()) {
+      const taskId = this.chats.taskOf(w.id);
+      if (!taskId) continue;
+      this.slept.add(w.id);
+      void this.env.runtime()?.stopWorker?.(w.chatId, taskId);
+    }
+  }
+
+  /** The Mac woke: the workers its sleep stopped are rerun from their briefs; nothing in the chat (D16). */
+  awake(): void {
+    const ids = [...this.slept];
+    this.slept.clear();
+    this.rerun(ids, "the Mac slept");
+  }
+
+  /** The chat's open process's token: kept while it's open, with this turn's time zone and id. */
+  private openToken(engine: string, chatId: string, timeZone: string): string {
+    const open = this.open.get(`${engine} ${chatId}`);
+    if (open) {
+      this.mcp.renewToken(open.token, timeZone);
+      return open.token;
+    }
+    const token = this.mcp.issueToken({ chatId, timeZone });
+    this.open.set(`${engine} ${chatId}`, { token, release: this.env.hold?.(`chat ${chatId} open`) ?? (() => {}) });
+    return token;
+  }
+
+  /** The engine closed the chat's process that holds `token`. */
+  private closed(engine: string, chatId: string, token: string) {
+    const open = this.open.get(`${engine} ${chatId}`);
+    if (open?.token !== token) return;
+    this.open.delete(`${engine} ${chatId}`);
+    this.mcp.revokeToken(token);
+    open.release();
+  }
+
+  /** An engine's process, known until it exits (a pid freed for reuse is never stopped). */
+  private process(pid: number, exited: Promise<unknown>, watched: Watched | undefined) {
+    this.engines.add(pid);
+    const drop = () => void this.engines.delete(pid);
+    exited.then(drop, drop); // an aborted spawn rejects: that's an exit too
+    watched?.watch.process(pid);
+  }
+
+  /** Chats with a turn running now (the owner's own work; friends' questions wait for it). */
+  busyCount(): number {
+    return this.running.size;
+  }
+
+  isBusy(chatId: string): boolean {
+    return this.running.has(chatId);
+  }
+
+  /** Whether the chat's running turn is one the owner started (friend_ask, friends.md). */
+  ownerTurn(chatId: string): boolean {
+    return this.ownerTurns.has(chatId);
+  }
+
+  /** Resolves when the chat has no running or queued turn (used by tests and shutdown). */
+  idle(chatId: string): Promise<void> {
+    if (!this.running.has(chatId) && !this.queues.get(chatId)?.length) return Promise.resolve();
+    return new Promise((r) => this.idleWaiters.set(chatId, [...(this.idleWaiters.get(chatId) ?? []), r]));
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    for (const [chatId, ctl] of this.running) {
+      this.queues.delete(chatId);
+      ctl.abort();
+    }
+    await Promise.all([...this.running.keys()].map((id) => this.idle(id)));
+    this.env.runtime()?.closeAll?.();
+  }
+
+  /**
+   * Runs one turn in a fresh engine session whose transcript isn't stored or shown. Tool calls go through
+   * the same guard and approvals as chat turns; approvals land in `chatId`.
+   */
+  async runHidden(t: HiddenTurn): Promise<HiddenTurnResult> {
+    const release = this.env.hold?.(`hidden run ${t.passId}`) ?? (() => {});
+    try {
+      return await this.runHiddenHeld(t);
+    } finally {
+      release();
+    }
+  }
+
+  private async runHiddenHeld(t: HiddenTurn): Promise<HiddenTurnResult> {
+    if (this.frozen) return { ok: false, text: "", error: this.frozen, toolCalls: [] };
+    const runtime = this.env.runtime();
+    if (!runtime) return { ok: false, text: "", error: "No model is set up", toolCalls: [] };
+    const blocks = new Map<string, string>();
+    let lastBlock = "";
+    const calls = new Map<string, { rawName: string; ok: boolean }>();
+    let sessionId: string | undefined;
+    if (t.resume && t.resume.engine !== runtime.engine)
+      return { ok: false, text: "", error: "the session was made by another engine", toolCalls: [], resumeFailed: true };
+    // Its own stop, so a stuck run can be ended whatever signal it came with.
+    const ctl = new AbortController();
+    const onAbort = () => ctl.abort();
+    t.signal?.addEventListener("abort", onAbort);
+    if (t.signal?.aborted) ctl.abort();
+    const watched = this.watch(() => ctl.abort());
+    this.hiddenStops.add(ctl);
+    const sink: TurnSink = this.watchedSink(watched, {
+      textDelta: (key, text) => {
+        blocks.set(key, (blocks.get(key) ?? "") + text);
+        lastBlock = key;
+      },
+      toolStarted: (c) => calls.set(c.toolCallId, { rawName: c.rawName, ok: true }),
+      toolFinished: (c) => {
+        const call = calls.get(c.toolCallId);
+        if (call) call.ok = c.ok;
+      },
+      checkpoint: () => {},
+      session: (id) => {
+        sessionId = id;
+      },
+      generation: (g) => this.env.usage?.generation(runtime.engine, g, undefined, t.source),
+    });
+    const mcpToken = this.mcp.issueToken({
+      chatId: t.chatId,
+      timeZone: t.timeZone,
+      ...(t.passId ? { turnId: t.passId } : {}),
+      ...(t.onlyTools ? { only: t.onlyTools } : {}),
+      ...(t.krewbotTools ? { krewbotTools: t.krewbotTools } : {}),
+    });
+    // A background pass's trace is named for its kind: "check-in 2026-…" → check-in.
+    const kind = (t.passId ?? "background").split(" ")[0]!;
+    const started = Date.now();
+    let counted = false;
+    try {
+      let outcome = await traced(
+        t.untraced ? undefined : this.env.telemetry,
+        this.traceInfo(kind, runtime.engine, { input: t.prompt, tags: ["background"] }),
+        sink,
+        (traceSink) =>
+          runtime.runTurn(
+            {
+              chatId: t.chatId,
+              prompt: t.prompt,
+              images: [],
+              systemPrompt: t.systemPrompt ?? this.env.systemPrompt(),
+              model: t.model,
+              cwd: t.cwd ?? this.env.cwd,
+              mcp: { url: this.env.mcpUrl, token: mcpToken },
+              // A friend session (onlyTools) lists only its own tools. An engine with one catalog connection
+              // (OpenCode) switches every other tool off for the turn.
+              ...(t.onlyTools
+                ? { bare: true, hiddenTools: this.mcp.catalogExcept(t.onlyTools) }
+                : { hiddenTools: [...this.mcp.hiddenFor(t.chatId), ...(t.krewbotTools ? this.mcp.notIn(t.krewbotTools) : [])] }),
+              ...(t.stateDir ? { stateDir: t.stateDir } : {}),
+              ...(t.resume ? { sessionId: t.resume.sessionId } : {}),
+              modelEndpoint: this.env.modelEndpoint(),
+              sandboxProfile: t.sandboxProfile ? t.sandboxProfile() : this.env.sandboxProfile(),
+              afterShell: this.afterShell(),
+              guard: (g) => {
+                const refusal = t.refuse?.(g.call, g.rawName);
+                if (refusal) return Promise.resolve({ decision: "deny", reason: refusal });
+                return this.guard(g);
+              },
+              signal: ctl.signal,
+              onProcess: (pid: number, exited: Promise<unknown>) => this.process(pid, exited, watched),
+            },
+            traceSink,
+          ),
+        (o) => ({ text: (blocks.get(lastBlock) ?? "").trim(), ...(o.ok ? {} : { error: o.error }) }),
+      );
+      const text = (blocks.get(lastBlock) ?? "").trim();
+      const toolCalls = [...calls.values()];
+      this.env.usage?.turn(
+        runtime.engine,
+        resultOf(outcome, !!(watched?.stuckOn || watched?.silent)),
+        (Date.now() - started) / 1000,
+        t.source,
+      );
+      counted = true;
+      const session = { engine: runtime.engine, ...(sessionId ? { sessionId } : {}) };
+      outcome = this.limited(outcome);
+      const note = this.stoppedNote(watched);
+      if (note) return { ok: false, text, error: note, toolCalls, ...session };
+      // A friend's run never warns the owner (decision of 2026-11-25): the friends service pauses on `code`.
+      if (!outcome.ok && outcome.code === "free_limit" && t.source !== "friends") this.env.freeLimit?.();
+      if (!outcome.ok && outcome.code) return { ok: false, text, error: outcome.error, toolCalls, ...session, code: outcome.code };
+      if (outcome.ok) return { ok: true, text, toolCalls, ...session };
+      const resumeFailed = !!t.resume && !outcome.cancelled && SESSION_MISSING.test(outcome.error);
+      return { ok: false, text, error: outcome.error, toolCalls, ...session, ...(resumeFailed ? { resumeFailed } : {}) };
+    } finally {
+      if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000, t.source);
+      this.unwatch(watched);
+      this.hiddenStops.delete(ctl);
+      t.signal?.removeEventListener("abort", onAbort);
+      this.mcp.revokeToken(mcpToken);
+    }
+  }
+
+  private get stuckAfterMs(): number {
+    return this.env.stuck?.afterMs ?? STUCK_AFTER_MS;
+  }
+
+  /** Starts watching a task for silence, and for being stuck when that's on; `stop` ends it. */
+  private watch(stop: () => void, cpu?: CpuReader): Watched | undefined {
+    const stuck = this.env.stuck;
+    if (!stuck) return undefined;
+    const w: Watched = { watch: new TaskWatch(Date.now()), stop, cpu, stuckRule: stuck.on() };
+    this.watched.add(w);
+    this.watchTimer ??= setInterval(() => this.lookAtWatched(), Math.min(stuck.checkEveryMs ?? STUCK_CHECK_MS, SILENT_CHECK_MS));
+    return w;
+  }
+
+  /** What a watched task that was stopped says, or undefined when it wasn't. */
+  private stoppedNote(w: Watched | undefined): string | undefined {
+    if (w?.silent) return SILENT_NOTE;
+    return w?.stuckOn ? stuckNote(w.stuckOn, this.stuckAfterMs) : undefined;
+  }
+
+  private unwatch(w: Watched | undefined) {
+    if (!w) return;
+    this.watched.delete(w);
+    if (!this.watched.size) {
+      clearInterval(this.watchTimer);
+      this.watchTimer = undefined;
+    }
+  }
+
+  private lookAtWatched() {
+    const stuck = this.env.stuck;
+    if (!stuck) return;
+    for (const w of this.watched) {
+      if (w.stuckOn || w.silent) continue;
+      if (w.watch.silentFor(Date.now()) >= (stuck.silentAfterMs ?? SILENT_AFTER_MS)) {
+        w.silent = true;
+        log.warn("stopping a silent task");
+        w.stop();
+        continue;
+      }
+      if (!w.stuckRule) continue;
+      const on = w.watch.check(Date.now(), w.cpu ?? stuck.cpu, this.stuckAfterMs);
+      if (!on) continue;
+      w.stuckOn = on;
+      log.warn("stopping a stuck task", { on });
+      w.stop();
+    }
+  }
+
+  /** The sink, with every call counted as a sign of life of the watched task. */
+  private watchedSink(w: Watched | undefined, sink: TurnSink): TurnSink {
+    if (!w) return sink;
+    const sign = () => w.watch.sign(Date.now());
+    return {
+      textDelta: (k, t) => (sign(), sink.textDelta(k, t)),
+      toolStarted: (t) => {
+        w.watch.toolStarted(
+          t.toolCallId,
+          `${friendlyToolName(t.rawName, (n) => this.mcp.title(n))}: ${toolSummary(t.rawName, t.input)}`,
+          Date.now(),
+        );
+        sink.toolStarted(t);
+      },
+      toolFinished: (t) => {
+        w.watch.toolFinished(t.toolCallId, Date.now());
+        sink.toolFinished(t);
+      },
+      checkpoint: (x) => (sign(), sink.checkpoint(x)),
+      session: (x) => (sign(), sink.session(x)),
+      activity: () => (sign(), sink.activity?.()),
+      waiting: (on) => ((w.watch.waiting = on), sign(), sink.waiting?.(on)),
+      quiet: (until) => ((w.watch.quietUntil = until), sign()),
+      generation: (g) => sink.generation?.(g),
+      compactsAt: (n) => sink.compactsAt?.(n),
+      ...(sink.engineModel ? { engineModel: (m: string) => sink.engineModel!(m) } : {}),
+    };
+  }
+
+  private approved(a: Approval) {
+    // A friend's answer, a wider sharing or a friend's proposal: the friends service acts on it (friends.md).
+    if (isFriendCard(a.tool)) return;
+    // The approval card already shows the decision: this note is for the agent only. A worker's goes to its
+    // chat's agent: the worker has moved on, and was told not to wait. Except a checkout (D24): a running worker
+    // waits on it and pays itself; an ended one's is finished by the chat's agent.
+    const parent = this.chats.exists(a.chatId) ? this.chats.parentOf(a.chatId) : undefined;
+    if (parent && a.kind === "purchase") {
+      if (this.chats.worker(a.chatId).state !== "running") this.checkoutLeft(parent, a);
+      return;
+    }
+    this.sendSystem(parent ?? a.chatId, `#${a.id} approved, do it now: ${a.action}`, { hidden: true });
+  }
+
+  /** An ended worker's approved checkout: its chat's agent finishes it in its own browser (D24). */
+  private checkoutLeft(chatId: string, a: Approval) {
+    const title = this.chats.worker(a.chatId).title;
+    this.sendSystem(
+      chatId,
+      `#${a.id} approved: the user said yes to the checkout of the worker "${title}", which ended before paying:\n${a.action}\n` +
+        "Finish it in your own browser (same profile: its login, and a signed-in site's cart). Pay only if the order matches what was approved; if anything differs (items, total), ask in the chat instead.",
+      { hidden: true },
+    );
+  }
+
+  private enqueue(chatId: string, item: QueueItem) {
+    const q = this.queues.get(chatId) ?? [];
+    q.push(item);
+    this.queues.set(chatId, q);
+    // Nothing new starts once shutting down: a worker ending then woke its chat on the closing database (CI).
+    if (!this.running.has(chatId) && !this.frozen && !this.shuttingDown) void this.drain(chatId);
+  }
+
+  /**
+   * The handoff's freeze: user messages and background passes are refused with `reason`; system messages
+   * queue and run after `unfreeze` (if the handoff fails). Resolves when no turn is running, cancelling
+   * what still runs after `timeoutMs`.
+   */
+  async freeze(reason: string, timeoutMs = 60_000): Promise<void> {
+    this.frozen = reason;
+    const running = [...this.running.keys()];
+    const idle = Promise.all(running.map((id) => this.idle(id)));
+    const late = await Promise.race([idle.then(() => false), Bun.sleep(timeoutMs).then(() => true)]);
+    if (late) {
+      for (const id of this.running.keys()) this.cancel(id);
+      await Promise.all([...this.running.keys()].map((id) => this.idle(id)));
+    }
+  }
+
+  unfreeze(): void {
+    this.frozen = undefined;
+    for (const chatId of this.queues.keys()) if (!this.running.has(chatId)) void this.drain(chatId);
+  }
+
+  get isFrozen(): boolean {
+    return !!this.frozen;
+  }
+
+  private async drain(chatId: string) {
+    const release = this.env.hold?.(`turn in ${chatId}`) ?? (() => {});
+    try {
+      await this.drainHeld(chatId);
+    } finally {
+      release();
+    }
+    // Idle only now, so whoever waits for it sees the machine free too.
+    for (const r of this.idleWaiters.get(chatId) ?? []) r();
+    this.idleWaiters.delete(chatId);
+  }
+
+  private async drainHeld(chatId: string) {
+    // A freeze lets the running turn finish but starts nothing new (the waiters are told it's idle).
+    while (!this.frozen && this.queues.get(chatId)?.length) {
+      // A turn with messages takes a waiting wake reply itself (the engine shows it first).
+      const items = this.queues
+        .get(chatId)!
+        .splice(0)
+        .filter((i): i is MessageItem => i.kind !== "wake");
+      const ctl = new AbortController();
+      this.running.set(chatId, ctl);
+      this.chats.setBusy(chatId, true);
+      try {
+        if (items.length) await this.runTurn(chatId, items, ctl.signal, () => ctl.abort());
+        else await this.runWake(chatId, ctl.signal, () => ctl.abort());
+      } catch (err) {
+        log.error("turn crashed", { chatId, error: String(err) });
+      } finally {
+        this.running.delete(chatId);
+        this.stopNotes.delete(chatId);
+        this.chats.setBusy(chatId, false);
+      }
+    }
+    if (!this.queues.get(chatId)?.length) {
+      try {
+        await this.env.chatIdle?.(chatId);
+      } catch (err) {
+        log.warn("chat-idle hook failed", { chatId, error: String(err) });
+      }
+    }
+  }
+
+  /** Workers (D4, D21): each of the chat's agent's background subagents is its own chat, streamed as it runs. */
+  private workerHost(chatId: string, engine: EngineId): WorkerHost {
+    return { started: (w) => this.workerStarted(chatId, engine, w), woke: () => this.enqueue(chatId, { kind: "wake" }) };
+  }
+
+  private workerStarted(chatId: string, engine: EngineId, w: { taskId: string; title: string; brief: string }): StartedWorker {
+    this.startingWorkers.shift();
+    const worker = this.chats.createWorker(chatId, w.title, { taskId: w.taskId });
+    // The brief is its first message (D22).
+    this.chats.addMessage(worker.id, "system", [{ type: "text", text: w.brief }]);
+    const stream = new ReplyStream(this.chats.addMessage(worker.id, "agent", [], "streaming"), this.chats, this.events, (n) =>
+      this.mcp.title(n),
+    );
+    const started = Date.now();
+    // The 30-minute stuck rule, per worker (D7): stopped alone, by the engine's stop-task.
+    const watched = this.watch(
+      () => void this.env.runtime()?.stopWorker?.(chatId, w.taskId),
+      () => 0,
+    );
+    return {
+      chatId: worker.id,
+      sink: this.watchedSink(watched, {
+        textDelta: (key, text) => stream.text(key, text),
+        toolStarted: (t) => stream.toolStarted(t.toolCallId, t.rawName, t.input),
+        toolFinished: (t) => stream.toolFinished(t.toolCallId, t.ok, t.output),
+        checkpoint: () => {},
+        session: () => {},
+        // Its tokens count; its context is its own chat's (Usage ripple).
+        generation: (g) => this.env.usage?.generation(engine, g, worker.id),
+        waiting: (on) => stream.waiting(on),
+      }),
+      guard: (g) => this.guard(g, stream),
+      cutOff: () => {
+        this.unwatch(watched);
+        if (!this.slept.has(worker.id)) this.rerun([worker.id], "its process ended");
+      },
+      end: (status, summary) => {
+        this.unwatch(watched);
+        if (!this.chats.exists(worker.id)) return; // its chat was deleted (D12)
+        const note = this.stoppedNote(watched);
+        if (note) {
+          status = "failed";
+          summary = note;
+        }
+        // Stopped for the Mac's sleep: still running to the user (no end), rerun on wake.
+        if (this.slept.has(worker.id)) return stream.finish("complete", STOPPED);
+        if (status === "completed") stream.finish("complete");
+        else if (status === "stopped") stream.finish("complete", STOPPED);
+        else stream.finish("error", summary || "The worker failed");
+        this.chats.endWorker(worker.id);
+        this.fillSlots();
+        // A checkout approved while it ran that it didn't pay (D24): its chat's agent finishes it.
+        for (const a of this.approvals.list())
+          if (a.chatId === worker.id && a.status === "approved" && a.kind === "purchase") this.checkoutLeft(worker.chatId, a);
+        // A worker's run is a turn of its own (Usage ripple); its browsers close with it (D23).
+        this.env.usage?.turn(engine, status === "completed" ? "complete" : status, (Date.now() - started) / 1000);
+        void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
+      },
+    };
+  }
+
+  /**
+   * Workers cut off before their end (D9: a restart, their process closed under them): the chat's agent
+   * reruns each from its brief, told what was approved while it ran (D25). The old worker goes, its approvals
+   * to its chat; the user sees nothing. Not while shutting down: the next start reruns them.
+   */
+  rerun(workerIds: string[], why: string): void {
+    if (this.shuttingDown) return;
+    for (const id of workerIds) {
+      if (!this.chats.exists(id)) continue; // its chat was deleted
+      const w = this.chats.worker(id);
+      const brief = this.chats.briefOf(id);
+      const approved = this.approvals
+        .moveChat(id, w.chatId)
+        .filter((a) => a.status === "approved" || a.status === "used")
+        .map((a) => `- #${a.id}: ${a.action}`);
+      this.chats.delete(id);
+      this.sendSystem(
+        w.chatId,
+        `The worker "${w.title}" was cut off before it finished (${why}). Start it again as a worker with the same brief, ` +
+          `telling it to first check what it already did and not do it again.` +
+          (approved.length
+            ? `\nApproved while it ran, maybe already done (it checks before doing any again):\n${approved.join("\n")}`
+            : "") +
+          `\n\nIts brief:\n${brief}`,
+        { hidden: true },
+      );
+    }
+  }
+
+  /** The chat is being deleted: nothing of it keeps running (its workers stop with its process, D12). */
+  forget(chatId: string): void {
+    this.cancel(chatId);
+    this.env.runtime()?.closeChat?.(chatId);
+  }
+
+  /** Chats' worker slots in use and how many there are: one of workers.max is kept for scheduled tasks (D30). */
+  private chatSlots(): { used: number; max: number } {
+    // Starts allowed but not started yet count too: two in a row can't both take the last slot (D7).
+    this.startingWorkers = this.startingWorkers.filter((at) => Date.now() - at < STARTING_MS);
+    const used = this.chats.unendedWorkers().filter((w) => !w.scheduleId).length + this.startingWorkers.length;
+    return { used, max: Math.max(1, (this.env.maxWorkers?.() ?? 4) - 1) };
+  }
+
+  /** Slots are free (a worker ended, or KrewBot started): the oldest waiting workers start, by themselves (D39). */
+  fillSlots(): void {
+    if (this.shuttingDown) return;
+    for (const w of this.chats.waitingWorkers()) {
+      const { used, max } = this.chatSlots();
+      if (used >= max) return;
+      void this.runWaiting(w.id).catch((err) => log.warn("a waiting worker failed to run", { workerId: w.id, error: String(err) }));
+    }
+  }
+
+  /**
+   * A worker that waited for its slot runs as its own engine session (D39), as a scheduled run does (D31), from
+   * its brief, under the same id; its report goes to the chat's agent, as any worker's result does.
+   */
+  private async runWaiting(id: string): Promise<void> {
+    const w = this.chats.startWaiting(id);
+    const [brief] = this.chats.listMessages(id, { limit: 1 }).messages;
+    if (brief) this.enqueue(id, { kind: "system", message: brief });
+    await this.idle(id);
+    this.env.runtime()?.closeChat?.(id);
+    if (!this.chats.exists(id)) return this.fillSlots(); // deleted meanwhile (D12)
+    const ended = this.chats.endWorker(id);
+    this.fillSlots();
+    if (!this.chats.exists(w.chatId)) return;
+    const last = this.chats
+      .listMessages(id, { limit: 5 })
+      .messages.filter((m) => m.author === "agent")
+      .pop();
+    const report = last ? textOf(last) || last.error || "" : "";
+    this.sendSystem(
+      w.chatId,
+      ended.state === "done"
+        ? `The worker "${w.title}" finished. Its report:\n${report}`
+        : `The worker "${w.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
+      { hidden: true },
+    );
+  }
+
+  /** Stop on a worker's row (D12): that worker only. */
+  async stopWorker(workerId: string): Promise<void> {
+    const w = this.chats.worker(workerId);
+    const taskId = this.chats.taskOf(workerId);
+    // One still waiting for its slot just goes (D39).
+    if (w.state === "waiting") {
+      this.chats.delete(workerId);
+      return;
+    }
+    if (w.state !== "running") return;
+    // Its cards go with it (D26).
+    this.approvals.expire("the worker was stopped", () => true, workerId);
+    if (this.slept.delete(workerId)) {
+      this.chats.endWorker(workerId); // held for the sleep: it just ends
+      return;
+    }
+    // Its own session (a scheduled run, D31; one that waited for its slot, D39): its turn is cancelled, and
+    // what ran it ends it.
+    if (w.scheduleId || !taskId) {
+      if (!this.cancel(workerId)) this.endStopped(workerId);
+      return;
+    }
+    // One its engine no longer runs (cut off meanwhile) just ends here.
+    if (!(await this.env.runtime()?.stopWorker?.(w.chatId, taskId))) this.endStopped(workerId);
+  }
+
+  /** Ended by Stop with nothing running it: it reads Stopped, not Done (D41). */
+  private endStopped(workerId: string) {
+    const m = this.chats.addMessage(workerId, "agent", [], "complete");
+    this.chats.updateMessage({ ...m, error: STOPPED });
+    this.chats.endWorker(workerId);
+  }
+
+  /**
+   * The chat's agent corrects a running worker (D26): noted in the worker's chat, and the worker gets it at its
+   * next step. False when it isn't running (it ended meanwhile).
+   */
+  async correctWorker(workerId: string, note: string): Promise<boolean> {
+    const w = this.chats.worker(workerId);
+    const taskId = this.chats.taskOf(workerId);
+    if (w.state !== "running" || !taskId || this.slept.has(workerId)) return false;
+    if (!(await this.env.runtime()?.correctWorker?.(w.chatId, taskId, note))) return false;
+    this.chats.addMessage(workerId, "system", [{ type: "text", text: `Correction: ${note}` }]);
+    return true;
+  }
+
+  /**
+   * A scheduled task's run as its own engine session (D31): a worker of the chat, the task's prompt its brief
+   * and first message. It doesn't open the chat's process; its own closes when it ends, and its result goes to
+   * the chat's agent. Resolves once that agent has answered it.
+   */
+  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string): Promise<{ result: string; told: Promise<void> }> {
+    const worker = this.chats.createWorker(chatId, title, { scheduleId });
+    // The hidden app tools its last run used are listed again, and those it uses remembered (§15, I10).
+    this.mcp.scheduleRunStarted(scheduleId, worker.id);
+    this.sendSystem(worker.id, `${brief}\n\n${RUN_ENDING}`);
+    try {
+      await this.idle(worker.id);
+    } finally {
+      this.mcp.scheduleRunEnded(scheduleId, worker.id);
+    }
+    this.env.runtime()?.closeChat?.(worker.id);
+    const told = Promise.resolve();
+    if (!this.chats.exists(worker.id)) return { result: "deleted", told }; // deleted meanwhile (D12)
+    this.chats.endWorker(worker.id);
+    const ended = this.chats.worker(worker.id);
+    const last = this.chats
+      .listMessages(worker.id, { limit: 5 })
+      .messages.filter((m) => m.author === "agent")
+      .pop();
+    const text = last ? textOf(last) || last.error || "" : "";
+    const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
+    const result = ended.result ?? "done"; // the same as its Workers row (chat-store runResult)
+    // Quiet when a success says so (D27, D44: nothing found and nothing for the user to do): it then shows in its Schedules row and its chat only (D28).
+    if (ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text)) return { result, told };
+    if (!this.chats.exists(chatId)) return { result, told };
+    return {
+      result,
+      told: this.tell(
+        chatId,
+        title,
+        ended.state === "done"
+          ? `The scheduled task "${title}" finished (its run is in Workers). Its result:\n${report}`
+          : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
+      ),
+    };
+  }
+
+  /** Scheduled results waiting to reach a chat's agent: those landing within the window go together (D28). */
+  private tells = new Map<string, { titles: string[]; notes: string[]; done: Promise<void> }>();
+
+  /** Settles once the chat's agent has answered the batch this result joins, and its alert is out. */
+  private tell(chatId: string, title: string, note: string): Promise<void> {
+    const pending = this.tells.get(chatId);
+    if (pending) {
+      pending.titles.push(title);
+      pending.notes.push(note);
+      return pending.done;
+    }
+    const batch = { titles: [title], notes: [note], done: Promise.resolve() };
+    batch.done = Bun.sleep(this.env.resultWindowMs?.() ?? RESULT_WINDOW_MS)
+      .then(async () => {
+        this.tells.delete(chatId);
+        if (!this.chats.exists(chatId)) return;
+        const wasOpen = [...this.open.keys()].some((k) => k.endsWith(` ${chatId}`));
+        const trigger = this.sendSystem(chatId, `${batch.notes.join("\n\n")}\nTell the user what matters, in one reply.`, { hidden: true });
+        await this.idle(chatId);
+        // Nobody was using the chat: its process doesn't stay open (and a hosted machine awake) after this reply
+        // (decided 2026-11-23), unless the reply started a worker or the user wrote meanwhile.
+        const used =
+          this.chats.unendedWorkers().some((w) => w.chatId === chatId) ||
+          this.chats.listMessages(chatId, { limit: 20 }).messages.some((m) => m.author === "user" && m.createdAt >= trigger.createdAt);
+        if (!wasOpen && !used) this.env.runtime()?.closeChat?.(chatId);
+        const reply = this.chats
+          .listMessages(chatId, { limit: 20 })
+          .messages.filter((m) => m.author === "agent" && m.createdAt >= trigger.createdAt)
+          .pop();
+        if (!reply) return;
+        this.events.publish({
+          type: "alert",
+          chatId,
+          messageId: reply.id,
+          title: batch.titles.length === 1 ? batch.titles[0]! : `${batch.titles.length} scheduled tasks`,
+          body: reply.status === "error" ? `Couldn't finish: ${reply.error ?? "error"}` : textOf(reply).slice(0, 240),
+        });
+      })
+      .catch((err) => log.warn("scheduled results couldn't reach the chat's agent", { chatId, error: String(err) }));
+    this.tells.set(chatId, batch);
+    return batch.done;
+  }
+
+  /** A reply the main agent started on its own (a worker's result): a turn of its own, if no other took it. */
+  private async runWake(chatId: string, signal: AbortSignal, stop: () => void) {
+    const runtime = this.env.runtime();
+    const open = runtime && this.open.get(`${runtime.engine} ${chatId}`);
+    if (!runtime || !open || !this.chats.exists(chatId)) return;
+    // Its reply appears only if there's one to take.
+    let stream: ReplyStream | undefined;
+    const out = () =>
+      (stream ??= new ReplyStream(this.chats.addMessage(chatId, "agent", [], "streaming"), this.chats, this.events, (n) =>
+        this.mcp.title(n),
+      ));
+    const watched = this.watch(stop);
+    const sink: TurnSink = this.watchedSink(watched, {
+      textDelta: (key, text) => out().text(key, text),
+      toolStarted: (t) => out().toolStarted(t.toolCallId, t.rawName, t.input),
+      toolFinished: (t) => out().toolFinished(t.toolCallId, t.ok, t.output),
+      checkpoint: (summary) => this.chats.addCheckpoint(chatId, runtime.engine, summary),
+      generation: (g) => this.env.usage?.generation(runtime.engine, g, chatId),
+      compactsAt: (n) => this.env.usage?.compactsAt(chatId, n),
+      session: (id) => this.chats.setEngineSession(chatId, runtime.engine, id),
+      waiting: (on) => out().waiting(on),
+    });
+    try {
+      const o = this.limited(
+        await runtime.runTurn(
+          {
+            chatId,
+            prompt: "",
+            images: [],
+            systemPrompt: this.env.systemPrompt(),
+            model: this.env.model(),
+            cwd: this.env.cwd,
+            mcp: { url: this.env.mcpUrl, token: open.token, listed: this.mcp.listedNames(chatId) },
+            modelEndpoint: this.env.modelEndpoint(),
+            sandboxProfile: this.env.sandboxProfile(),
+            guard: (g) => this.guard(g, out()),
+            signal,
+            sessionId: this.chats.engineSession(chatId, runtime.engine),
+            live: { idleMs: this.env.keepOpenMs?.() ?? 0, closed: () => this.closed(runtime.engine, chatId, open.token), wake: true },
+          },
+          sink,
+        ),
+      );
+      if (!stream) return;
+      if (this.chats.engineSession(chatId, runtime.engine))
+        this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
+      if (watched?.silent) stream.finish("error", SILENT_NOTE);
+      else if (o.ok) stream.finish("complete");
+      else stream.finish(o.cancelled ? "complete" : "error", o.cancelled ? (this.stopNotes.get(chatId) ?? STOPPED) : o.error);
+    } finally {
+      this.unwatch(watched);
+    }
+  }
+
+  private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal, stop: () => void) {
+    const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
+    const runtime = this.env.runtime();
+    if (!runtime) {
+      reply.status = "error";
+      reply.error = "No model is set up. Add a model token in Settings → Model.";
+      this.chats.updateMessage(reply);
+      return;
+    }
+
+    const timeZone = turnTimeZone(items, this.env.timeZone?.());
+    const { prompt, images } = this.buildPrompt(chatId, items, timeZone);
+    const worker = !!this.chats.parentOf(chatId);
+    const chat = this.chats.get(chatId);
+    // friend_ask runs only in a turn the owner started (friends.md); a process's token can't say so per turn.
+    if (items.some((i) => i.kind === "user")) this.ownerTurns.add(chatId);
+    else this.ownerTurns.delete(chatId);
+    // A process that outlives the turn keeps its token (its MCP header can't change): one per open process.
+    const turnToken = runtime.live ? undefined : this.mcp.issueToken({ chatId, timeZone });
+    const mcpFor = () => ({
+      url: this.env.mcpUrl,
+      token: turnToken ?? this.openToken(runtime.engine, chatId, timeZone),
+      listed: this.mcp.listedNames(chatId),
+    });
+    const stream = new ReplyStream(reply, this.chats, this.events, (n) => this.mcp.title(n));
+    const watched = this.watch(stop);
+    const sink: TurnSink = this.watchedSink(watched, {
+      textDelta: (key, text) => stream.text(key, text),
+      toolStarted: (t) => stream.toolStarted(t.toolCallId, t.rawName, t.input),
+      toolFinished: (t) => stream.toolFinished(t.toolCallId, t.ok, t.output),
+      checkpoint: (summary) => {
+        this.chats.addCheckpoint(chatId, runtime.engine, summary);
+        this.mcp.compacted(chatId);
+        this.env.usage?.compacted(chatId, runtime.engine);
+      },
+      generation: (g) => this.env.usage?.generation(runtime.engine, g, chatId),
+      compactsAt: (n) => this.env.usage?.compactsAt(chatId, n),
+      session: (id) => this.chats.setEngineSession(chatId, runtime.engine, id),
+      waiting: (on) => stream.waiting(on),
+      engineModel: (model) => this.env.engineModel?.(runtime.engine, model),
+    });
+    const guard = (g: GuardRequest) => this.guard(g, stream);
+    const started = Date.now();
+    let counted = false;
+    const skillsBefore = new Set(this.env.skillNames?.() ?? []);
+
+    try {
+      const base = {
+        chatId,
+        prompt,
+        images,
+        // A scheduled task's own session is a worker (D31): told so, and it can't start workers.
+        systemPrompt: worker ? `${this.env.systemPrompt()}\n\n${WORKER_NOTE}` : this.env.systemPrompt(),
+        model: this.env.model(),
+        cwd: this.env.cwd,
+        hiddenTools: this.mcp.hiddenFor(chatId),
+        modelEndpoint: this.env.modelEndpoint(),
+        sandboxProfile: this.env.sandboxProfile(),
+        afterShell: this.afterShell(),
+        guard,
+        signal,
+        onProcess: (pid: number, exited: Promise<unknown>) => this.process(pid, exited, watched),
+      };
+      const firstId = items[0]!.message.id;
+      const sessionId = this.chats.engineSession(chatId, runtime.engine);
+      const seed = buildSeed(this.chats, chatId, runtime.engine, firstId);
+      const asked = items.filter((i) => i.kind === "user");
+      let outcome = await traced(
+        this.env.telemetry,
+        this.traceInfo("chat-turn", runtime.engine, {
+          sessionId: chatId,
+          // What the user wrote (several queued messages: all of them); a turn the system started says so.
+          input: asked.length
+            ? asked.map((i) => textOf(i.message)).join("\n\n")
+            : `[system] ${items.map((i) => textOf(i.message)).join("\n")}`,
+          tags: [chat.kind === "main" ? "main-chat" : "side-chat", ...(asked.length ? [] : ["system"])],
+        }),
+        sink,
+        async (traceSink) => {
+          const live = (token: string) => ({
+            idleMs: this.env.keepOpenMs?.() ?? 0,
+            closed: () => this.closed(runtime.engine, chatId, token),
+            ...(worker ? {} : { workers: this.workerHost(chatId, runtime.engine) }),
+          });
+          const attempt = (sessionId: string | undefined, seed: string | undefined) => {
+            const mcp = mcpFor();
+            return runtime.runTurn({ ...base, mcp, sessionId, seed, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
+          };
+          let o = await attempt(sessionId, seed);
+          if (!o.ok && !o.cancelled && sessionId && SESSION_MISSING.test(o.error)) {
+            log.warn("engine session missing; starting a new one", { chatId });
+            this.chats.clearEngineSession(chatId, runtime.engine);
+            o = await attempt(undefined, buildSeed(this.chats, chatId, runtime.engine, firstId));
+          }
+          return o;
+        },
+        // The reply as streamed (ReplyStream builds it on `reply`; the copy on disk lags a little).
+        (o) => ({ text: textOf(reply), ...(o.ok ? {} : { error: o.cancelled ? STOPPED : o.error }) }),
+      );
+      this.env.usage?.turn(runtime.engine, resultOf(outcome, !!(watched?.stuckOn || watched?.silent)), (Date.now() - started) / 1000);
+      counted = true;
+      outcome = this.limited(outcome);
+      for (const skill of this.env.skillNames?.() ?? []) {
+        if (!skillsBefore.has(skill)) this.chats.addMessage(chatId, "system", [{ type: "card", card: "skill_created", skill }]);
+      }
+      // Everything up to now was part of this turn (including messages its tools posted).
+      if (this.chats.engineSession(chatId, runtime.engine))
+        this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
+      if (watched?.silent) {
+        // Stopped for silence: the reply says to send it again; the next queued message runs (drain).
+        stream.finish("error", SILENT_NOTE);
+      } else if (watched?.stuckOn) {
+        // Stopped as stuck: the reply says so, and a card offers Retry (cards.retry).
+        stream.finish("error", stuckNote(watched.stuckOn, this.stuckAfterMs));
+        this.chats.addMessage(chatId, "system", [{ type: "card", card: "stuck", stuck: { on: watched.stuckOn } }]);
+      } else if (outcome.ok) stream.finish("complete");
+      else if (outcome.cancelled) {
+        stream.finish("complete", this.stopNotes.get(chatId) ?? STOPPED);
+        this.stoppedLast.set(chatId, this.stopNotes.get(chatId)?.replace(/^Stopped:\s*/, "") ?? "the user pressed Stop");
+      } else if (outcome.code === "free_limit") {
+        // D148: the free models refused. The reply says so; the card offers the Claude and ChatGPT sign-ins.
+        stream.finish("error", outcome.error);
+        this.chats.addMessage(chatId, "system", [{ type: "card", card: "free_limit" }]);
+        this.env.freeLimit?.();
+      } else if (outcome.code === "model_limit" && outcome.limit) {
+        // model-limits L2: the reply says who refused and when it lifts; the card says it too, with what to do.
+        stream.finish("error", outcome.error);
+        this.chats.addMessage(chatId, "system", [{ type: "card", card: "model_limit", limit: this.limitCard(outcome.limit) }]);
+      } else stream.finish("error", outcome.error);
+    } catch (err) {
+      if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000);
+      stream.finish("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      this.ownerTurns.delete(chatId);
+      this.unwatch(watched);
+      if (turnToken) this.mcp.revokeToken(turnToken);
+      // Only turns the user started count towards hiding revealed tools (a schedule's run doesn't).
+      if (items.some((i) => i.kind === "user")) this.mcp.userTurnEnded(chatId);
+    }
+    try {
+      await this.env.afterTurn(chat.title, chatId);
+    } catch (err) {
+      log.warn("after-turn hook failed", { error: String(err) });
+    }
+  }
+
+  /** Settings → Model's name for the provider in use ("ChatGPT plan"). */
+  private providerLabel(): string {
+    const id = this.env.traceContext?.().provider;
+    return (id && PROVIDERS[id as keyof typeof PROVIDERS]?.label) || "model provider";
+  }
+
+  /**
+   * model-limits L2, L4: a provider's limit ends the turn in our words (who refused, why, when it lifts), never
+   * the provider's own text; background passes are told to wait.
+   */
+  private limited<T extends TurnOutcome>(o: T): T {
+    if (o.ok || o.code !== "model_limit" || !o.limit) return o;
+    log.warn("the model provider refused for a limit", { limit: o.limit, error: o.error });
+    this.env.modelLimit?.(o.limit);
+    return { ...o, error: limitMessage(this.providerLabel(), o.limit, Date.now(), this.env.timeZone?.()) };
+  }
+
+  private limitCard(limit: ModelLimit) {
+    return { provider: this.providerLabel(), kind: limit.kind, ...(limit.resetsAt ? { resetsAt: limit.resetsAt } : {}) };
+  }
+
+  /**
+   * The permission check, then the vault: an allowed command gets its {{vault:…}} placeholders filled. A
+   * secret going to a host other than its site (or, with no site, to a host it hasn't been used with) asks
+   * first (decisions of 2026-11-15).
+   */
+  private async guard(g: GuardRequest, stream?: ReplyStream): Promise<GuardDecision> {
+    // A worker over the limit is saved and waits its turn (D7, D39): the chat stays free, and it starts by itself.
+    // shortcut: workers started in one reply before any has started are counted once they start.
+    const { used, max } = this.chatSlots();
+    if (g.call.kind === "worker" && used >= max) {
+      const waiting = this.chats.createWorker(g.chatId, g.call.title, { waiting: true });
+      this.chats.addMessage(waiting.id, "system", [{ type: "text", text: g.call.brief }]); // its brief (D22)
+      // The call did its job (the worker is saved): its row isn't a refusal.
+      stream?.toolStatus(g.toolCallId, g.rawName, "done");
+      return {
+        decision: "deny",
+        reason: `All ${max} worker slots for chats are in use (one more is kept for scheduled tasks), so "${g.call.title}" is saved and waits its turn: it starts by itself when a slot frees, and you'll get its report like any worker's. Don't start it again. Carry on, and tell the user it's waiting its turn.`,
+      };
+    }
+    if (g.call.kind === "worker") this.startingWorkers.push(Date.now());
+    const verdict = evaluate(g.call, this.env.guardContext());
+    const vault = this.env.vault;
+    if (g.call.kind !== "bash" || !vault || !Vault.uses(g.call.command) || verdict.tier === "deny") return this.decide(g, verdict, stream);
+    const command = g.call.command;
+    const problem = vault.problem(command);
+    if (problem) {
+      stream?.toolStatus(g.toolCallId, g.rawName, "denied");
+      return { decision: "deny", reason: problem };
+    }
+    const sends = vault.sendsTo(command);
+    if (sends.ok) {
+      const d = await this.decide(g, verdict, stream);
+      return d.decision === "allow" ? this.fill(g, command, stream) : d;
+    }
+    // Asks first: the card names the secret and where it would go. Always covers those secrets to those hosts
+    // next time, whatever the command (the owner, 2026-11-26: every card has an Always; the card shows the
+    // command); one that names no host is "any command". The hosts of a plain curl are exact, of anything
+    // else commandHosts' reading. An Always for the host given before 2026-11-26 (any secret) still counts.
+    const hosts = sendHosts(command) ?? commandHosts(command);
+    const names = [...new Set([...command.matchAll(PLACEHOLDER)].map((m) => m[1]!.toLowerCase()))].sort();
+    const scope = `${names.join(", ")} → ${hosts?.length ? hosts.join(", ") : "any command"}`;
+    const legacy = hosts?.length === 1 && this.approvals.isAlways([{ kind: "vault-other-host", scope: hosts[0]! }]);
+    const asked: Verdict = {
+      ...verdict,
+      tier: "ask",
+      action: `${sends.question}: ${command}`,
+      kind: "vault-send",
+      scope,
+      asks: [
+        ...(verdict.tier === "ask" ? (verdict.asks ?? (verdict.kind ? [{ kind: verdict.kind, scope: verdict.scope ?? "" }] : [])) : []),
+        ...(legacy ? [] : [{ kind: "vault-send" as const, scope }]),
+      ],
+    };
+    if (!asked.asks!.length) {
+      vault.remember(command);
+      return this.fill(g, command, stream);
+    }
+    const d = await this.decide(g, asked, stream);
+    if (d.decision !== "allow") return d;
+    vault.remember(command);
+    return this.fill(g, command, stream);
+  }
+
+  private async fill(g: GuardRequest, command: string, stream?: ReplyStream): Promise<GuardDecision> {
+    try {
+      const vault = await this.env.vault!.rewrite(command);
+      // The values it used never reach a trace either (design §21).
+      this.env.telemetry?.addSecrets(vault.mask);
+      return { decision: "allow", vault };
+    } catch (err) {
+      stream?.toolStatus(g.toolCallId, g.rawName, "denied");
+      return { decision: "deny", reason: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  private async decide(g: GuardRequest, verdict: Verdict, stream?: ReplyStream): Promise<GuardDecision> {
+    if (verdict.tier === "allow") return { decision: "allow" };
+    if (verdict.tier === "deny") {
+      stream?.toolStatus(g.toolCallId, g.rawName, "denied");
+      return { decision: "deny", reason: blockedMessage(verdict) };
+    }
+    const key = callKey(g.call);
+    // The user set this kind and scope to Always (decision 3): it runs without a card.
+    const asks = verdict.asks ?? (verdict.kind ? [{ kind: verdict.kind, scope: verdict.scope ?? "" }] : []);
+    if (this.approvals.isAlways(asks)) return { decision: "allow" };
+    if (this.approvals.consumeApproved(g.chatId, key)) return { decision: "allow" };
+    const approval = this.approvals.queue(g.chatId, g.rawName, key, verdict.action, { kind: verdict.kind, scope: verdict.scope, asks });
+    stream?.toolStatus(g.toolCallId, g.rawName, "awaiting_approval", approval.id);
+    return {
+      decision: "queued",
+      approvalId: approval.id,
+      reason: `This needs the user's approval and is queued as #${approval.id}. Don't wait and don't retry: carry on with the rest of the work, and list #${approval.id} as pending at the end of your reply.`,
+    };
+  }
+
+  /** While sandboxed: a line to add to a shell command's output when the sandbox blocked it (decisions of 2026-11-15). */
+  private afterShell(): ((output: string) => string | undefined) | undefined {
+    const ctx = this.env.guardContext();
+    if (!ctx.sandboxRoots) return undefined;
+    const roots = ctx.sandboxRoots;
+    const homes = [...new Set([ctx.policy.home, realPath(ctx.policy.home)])];
+    return (output) => sandboxHint(output, homes, roots);
+  }
+
+  /** A turn's trace: its name, the tags and metadata every trace carries, and the turn's own. */
+  private traceInfo(name: string, engine: string, turn: { sessionId?: string; input: unknown; tags: string[] }): TurnTraceInfo {
+    const ctx = this.env.traceContext?.() ?? { version: "unknown" };
+    return {
+      name,
+      ...(turn.sessionId ? { sessionId: turn.sessionId } : {}),
+      input: turn.input,
+      tags: [name, `engine:${engine}`, ...(ctx.provider ? [`provider:${ctx.provider}`] : []), ...turn.tags],
+      metadata: { engine, version: ctx.version, ...(ctx.provider ? { provider: ctx.provider } : {}) },
+    };
+  }
+
+  private buildPrompt(chatId: string, items: MessageItem[], tz: string): { prompt: string; images: ImageInput[] } {
+    const chat = this.chats.get(chatId);
+    const images: ImageInput[] = [];
+    const context: string[] = [];
+    context.push(`Current time: ${formatNow(tz)}`);
+    if (chat.kind === "main") {
+      const side = this.chats.list().filter((c) => c.kind === "side");
+      if (side.length) {
+        context.push(
+          "Side chats:\n" +
+            side
+              .slice(0, 30)
+              .map((c) => `- "${c.title}" (last activity ${new Date(c.lastActivityAt).toISOString().slice(0, 16)})`)
+              .join("\n"),
+        );
+      }
+    }
+    // Its running workers, with their cards, so "don't buy it" has a meaning (D26).
+    const running = this.chats.workers().filter((w) => w.chatId === chatId && w.state === "running");
+    if (running.length) {
+      const pending = this.approvals.list(true);
+      context.push(
+        "Your running workers (stop or correct one with its id):\n" +
+          running
+            .map((w) => {
+              const cards = pending.filter((a) => a.chatId === w.id).map((a) => `#${a.id} ${a.action}`);
+              return `- ${w.id}: "${w.title}"${cards.length ? `, waiting for the user on ${cards.join("; ")}` : ""}`;
+            })
+            .join("\n"),
+      );
+    }
+    // Claude Code tells the agent a tool call cut short by Stop was refused ("The user doesn't want to take this
+    // action"), and the agent then told the user they had declined it (B14).
+    const stopped = this.stoppedLast.get(chatId);
+    this.stoppedLast.delete(chatId);
+    if (stopped)
+      context.push(
+        `Your previous reply was stopped (${stopped}). A tool call in it that was refused or interrupted was cut short by that stop: the user didn't decline it.`,
+      );
+    const notes = this.approvals.takeAgentNotes(chatId);
+    if (notes.length) context.push("Approval updates:\n" + notes.map((n) => `- ${n}`).join("\n"));
+    for (const extra of this.env.agentNotes?.(chatId) ?? []) {
+      if (extra.notes.length) context.push(`${extra.heading}:\n` + extra.notes.map((n) => `- ${n}`).join("\n"));
+    }
+
+    const body: string[] = [];
+    for (const item of items) {
+      const lines: string[] = [];
+      for (const p of item.message.parts) {
+        if (p.type === "text") lines.push(p.text);
+        else if (p.type === "attachment") lines.push(this.attachmentLine(p, images));
+      }
+      body.push(item.kind === "system" ? `[KrewBot] ${lines.join("\n")}` : lines.join("\n"));
+    }
+    return { prompt: `<context>\n${context.join("\n\n")}\n</context>\n\n${body.join("\n\n")}`, images };
+  }
+
+  private attachmentLine(p: AttachmentPart, images: ImageInput[]): string {
+    const a = this.attachments.get(p.attachmentId);
+    if (this.attachments.isModelImage(a)) {
+      images.push({ mime: a.mime, base64: this.attachments.readBase64(a.id) });
+      return `[Attached image: ${a.name}]`;
+    }
+    return `[Attached file: ${a.name}, saved at ${this.attachments.copyToWorkspace(a)}]`;
+  }
+}
+
+/** Accumulates one streaming agent reply into message parts and publishes it. */
+class ReplyStream {
+  private textParts = new Map<string, number>();
+  private toolParts = new Map<string, number>();
+  private pendingStatus = new Map<string, { status: ToolPart["status"]; approvalId?: number }>();
+  private lastPersist = 0;
+  private persistTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    private readonly message: Message,
+    private readonly chats: ChatStore,
+    private readonly events: EventHub,
+    /** Our endpoint's tool titles, for the names shown on tool rows. */
+    private readonly titles: (name: string) => string | undefined,
+  ) {}
+
+  text(key: string, text: string) {
+    let index = this.textParts.get(key);
+    if (index === undefined) {
+      index = this.message.parts.push({ type: "text", text: "" }) - 1;
+      this.textParts.set(key, index);
+      this.persist(true);
+    }
+    const part = this.message.parts[index] as { text: string };
+    const offset = part.text.length;
+    part.text += text;
+    this.events.publish({ type: "part.delta", chatId: this.message.chatId, messageId: this.message.id, partIndex: index, offset, text });
+    this.persist(false);
+  }
+
+  /**
+   * While the turn waits for other chats before the engine restarts (decisions of 2026-11-15, Q2): a line in the
+   * reply, taken out again when the wait ends, so it's never stored as the agent's words. Nothing else is in the
+   * reply yet: the engine hasn't started.
+   */
+  waiting(on: boolean) {
+    const index = this.textParts.get("waiting");
+    if (on && index === undefined) this.text("waiting", "Waiting for another chat to finish, so your new settings apply…");
+    if (!on && index !== undefined) {
+      this.message.parts.splice(index, 1);
+      this.textParts.delete("waiting");
+      this.persist(true);
+    }
+  }
+
+  toolStarted(id: string, rawName: string, input: unknown) {
+    if (this.toolParts.has(id)) return;
+    const pending = this.pendingStatus.get(id);
+    const part: ToolPart = {
+      type: "tool",
+      toolCallId: id,
+      name: friendlyToolName(rawName, (n) => this.titles(n)),
+      rawName,
+      status: pending?.status ?? "running",
+      summary: toolSummary(rawName, input),
+      input: truncate(JSON.stringify(input ?? {}), 4000),
+    };
+    if (pending?.approvalId) part.approvalId = pending.approvalId;
+    this.toolParts.set(id, this.message.parts.push(part) - 1);
+    this.persist(true);
+  }
+
+  toolStatus(id: string, rawName: string, status: ToolPart["status"], approvalId?: number) {
+    const index = this.toolParts.get(id);
+    if (index === undefined) {
+      this.pendingStatus.set(id, { status, approvalId });
+      return;
+    }
+    const part = this.message.parts[index] as ToolPart;
+    part.status = status;
+    if (approvalId) part.approvalId = approvalId;
+    this.persist(true);
+  }
+
+  toolFinished(id: string, ok: boolean, output: string) {
+    const index = this.toolParts.get(id);
+    if (index === undefined) return;
+    const part = this.message.parts[index] as ToolPart;
+    // Our own tools queue approvals themselves (mcp/approval.ts) and say so in their output: the row
+    // then waits for the approval like one the guard queued, so the chat shows its approve button. Also when
+    // the call failed: the browser-harness gate holds a click as an error, and the command exits with it.
+    const queued = part.status === "running" ? /needs the user's approval and is queued as #(\d+)\./.exec(output) : null;
+    if (queued) {
+      part.status = "awaiting_approval";
+      part.approvalId = Number(queued[1]);
+    } else if (part.status === "running") part.status = ok ? "done" : "error";
+    part.output = truncate(output, 4000);
+    this.persist(true);
+  }
+
+  finish(status: "complete" | "error", note?: string) {
+    clearTimeout(this.persistTimer);
+    for (const p of this.message.parts) if (p.type === "tool" && p.status === "running") p.status = status === "error" ? "error" : "done";
+    this.message.status = status;
+    if (note) this.message.error = note;
+    this.chats.updateMessage(this.message);
+  }
+
+  /** Publish structural changes now; text-only changes at most every PERSIST_EVERY_MS. */
+  private persist(now: boolean) {
+    if (now || Date.now() - this.lastPersist > PERSIST_EVERY_MS) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = undefined;
+      this.lastPersist = Date.now();
+      this.chats.updateMessage(this.message, { publish: now });
+    } else if (!this.persistTimer) {
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = undefined;
+        this.lastPersist = Date.now();
+        this.chats.updateMessage(this.message, { publish: false });
+      }, PERSIST_EVERY_MS);
+    }
+  }
+}
+
+/** What a task stopped as stuck says. */
+function stuckNote(on: string, afterMs: number): string {
+  return `Stopped: nothing happened for ${Math.round(afterMs / 60_000)} minutes (stuck on ${on})`;
+}
+
+function formatNow(timeZone: string): string {
+  const now = new Date();
+  try {
+    return `${now.toLocaleString("en-US", { timeZone, dateStyle: "full", timeStyle: "short" })} (${timeZone})`;
+  } catch {
+    return now.toISOString();
+  }
+}
+
+/** The time zone of the latest user message in the turn that named one; otherwise the user's (or the server's). */
+function turnTimeZone(items: MessageItem[], user?: string): string {
+  const sent = items
+    .map((i) => (i.kind === "user" ? i.timeZone : undefined))
+    .filter((tz): tz is string => !!tz && isValidTimeZone(tz))
+    .pop();
+  return sent ?? user ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/** A message's text: its text parts, joined. */
+function textOf(m: Message): string {
+  return m.parts
+    .filter((p): p is Extract<typeof p, { type: "text" }> => p.type === "text")
+    .map((p) => p.text)
+    .join("\n");
+}
+
+/** How a turn ended, for the metrics: stopped by the user or as stuck counts as stopped. */
+function resultOf(o: TurnOutcome, stuck: boolean): TurnResult {
+  return stuck ? "stopped" : o.ok ? "complete" : o.cancelled ? "stopped" : "failed";
+}

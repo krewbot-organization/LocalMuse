@@ -1,0 +1,19 @@
+{
+  "about": "A signed alert through the relay (C3): the sealed plaintext is an lm-alert JWS (UTF-8, not JSON-quoted) signed by the assistant (relay/signed.json keys.assistant), claims {aid, did, title, body, chatId?, iat}, sealed with push/hpke.json's push key and ephemeral. The extension opens it with privateKey, verifies the JWS against the assistant's pinned key (aid), checks did is its own (keys.device.id) and iat within 7 days of now, and shows title/body; anything else: the relay's generic text.",
+  "aid": "bwFCsJSMgig6pIWt7S3UVYKiLNHo1LPv4Ya8j5fXpuY",
+  "did": "ZYXv2wnuZCZZB936QsoSvGV2aTUcAdQGktsuxYH5TOo",
+  "pushKey": "OUjP4K0d22ldeA5ZB3GV2mxWUGsCcyl5SrAryoCBXE0",
+  "privateKey": "RhLFUCY_yK1YN13z9VeqxTHSaFCQPlWp8j8h2FNOisg",
+  "ephemeral": "UsSnWKgCzYuTbs7qMUQyeY1bry1-kjXcCEqxuc-i9zY",
+  "now": 1794474000,
+  "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWFsZXJ0IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoibHBQY0tsVC1ZNnkyYTRPcjd5TG5pY0xMNUg5V1dlbkhzLU96YUhwWlBScyIsInkiOiJMQzRiMFN2RDFWSjdWSkFldElpUWpKVE5Yb3NJYV9CUS14WGNWOFVvVEJBIn19.eyJhaWQiOiJid0ZDc0pTTWdpZzZwSVd0N1MzVVZZS2lMTkhvMUxQdjRZYThqNWZYcHVZIiwiZGlkIjoiWllYdjJ3bnVaQ1paQjkzNlFzb1N2R1YyYVRVY0FkUUdrdHN1eFlINVRPbyIsInRpdGxlIjoiRGFpbHkgc3VtbWFyeSIsImJvZHkiOiJZb3VyIHN1bW1hcnkgaXMgcmVhZHkuIiwiY2hhdElkIjoiMDFjaGF0MDAwMDAwMDAwMDAwMDAwMCIsImlhdCI6MTc5NDQ3MDQwMH0.F-uPSw9eiPnVuqDNhJzbECf-gwUKbVzFDRhw6d794wHueR4EN1Fwq8LNbUUY9H87AWRWrckHo_GEVhePMCtEog",
+  "sealed": "N_2jVnvb1ijohmjDyNfpfR0SU7bU6m1EwVD3QfG_RDGXBq-ztdINOE_dpWaqfW5VzzsFpKNiC-Z0g7J8_Qpe8if198mXJ9_8KZYYUJgGGj6FaZkibjsjZWUz2pN8xWEyiz6wmyeIfHaoD44frzItdIohF48jkPoD0ugaKpoz8OJPfIwTF76ZGvgnOpc6F7noZdRM-xGeg9IwpqzqKbAcifJIMR7L8yEUrKP-AhQZbCyF9YDDkdzvQBwA2CDRYo5N0udgp1xwzViutinVuJpoazjRWpRJEhF7YlrpxoEO0K_06AUkRmaQkCWthmOR3yYzYzWiCUJkdK089-P7IvP4BkBunGCoyjSyGurDyomWSjf58tGWRsuprIBMEMPXTiCGKM3HSlMyPo8BKhnoMumJkZWVowY4IgNNfuLNIWAjmlkmEHREMELXFU_eVrnZCrX59TJs7hJYmPUyHFYEOLk34Jk72CRjhjp7bRwjPeWmIu5kRriivfIc0xtK_ULo-IzrKcx1MjFgO7vUerXDeSVNpPa3I_RlS1HaC4G43iuNNt_Q8tYAZnXTEI8PKkEZ7BwuA5oxgn5HDXaHXA1sDoAznMTPetQVHRxYqdrvSUejyEZ9EUACLMnfYmVCHB9J5BB7EQoBUyq8bHUdkhplMFmPexZsC6cIwewkDQN-nw8A968o6fT-2IpLQ35VHLLZSFH7okPsHUoUxxZ41jCEN8p_C5NkrMoa4J_wR8Zz-C6V3u_gbcgmF44iy4NsZIBd7CJA-lD1O8sft-VNt7duuyL9BlIqtcn8jLcMNFlICvNUtSP-vXDYYaF2rOhArDAZrhY5F_N2QOraPUkB0TFsTOda",
+  "claims": {
+    "aid": "bwFCsJSMgig6pIWt7S3UVYKiLNHo1LPv4Ya8j5fXpuY",
+    "did": "ZYXv2wnuZCZZB936QsoSvGV2aTUcAdQGktsuxYH5TOo",
+    "title": "Daily summary",
+    "body": "Your summary is ready.",
+    "chatId": "01chat0000000000000000",
+    "iat": 1794470400
+  }
+}

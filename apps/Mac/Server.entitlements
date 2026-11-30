@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- For the Bun-compiled binaries in KrewBot.app/Contents/Resources/server when they are signed with the
+     hardened runtime (Developer ID, scripts/sign-mac-app.sh): JavaScriptCore's JIT needs writable,
+     executable memory, and native add-ons are loaded from outside the bundle. The assistant's AppleScript
+     (osascript, approved) runs under the server: without Apple Events it failed with "A privilege violation
+     occurred (-10004)" and macOS never asked (B13). -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

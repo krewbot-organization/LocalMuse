@@ -1,0 +1,50 @@
+# The container image (design §1, decisions of 2026-11-08): built for amd64 and arm64 and pushed to
+# ghcr.io/<owner>/krewbot, only by a release: every release as :edge, :sha-<commit> and its version (:X.Y.Z,
+# :X.Y.Z-dev.N or :X.Y.Z-beta); a stable one also as :X.Y and :latest. A live migration's target pulls :edge
+# (KREWBOT_IMAGE overrides the image).
+name: Container image
+
+on:
+  # Only a release builds the image (decided 2026-11-19), with release.yml's tags: stable vX.Y.Z, dev
+  # vX.Y.Z-dev.N, beta vX.Y.Z-beta(.N). A manual run builds the branch it's started on (tagged sha-<commit> only).
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/krewbot
+          tags: |
+            type=semver,pattern={{version}}
+            # Only a stable tag (no "-": not dev, not beta) is :X.Y and :latest.
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref, '-') }}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
+            type=raw,value=edge,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=sha,prefix=sha-
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: container/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: KREWBOT_VERSION=${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

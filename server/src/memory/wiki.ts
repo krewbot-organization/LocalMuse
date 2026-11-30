@@ -1,0 +1,214 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { logger } from "../core/log.ts";
+
+const log = logger("memory");
+
+const SEED: Record<string, string> = {
+  "index.md": `# Memory index
+
+One line per page: [Title](file.md) — what it's about.
+
+- [About me](about-me.md) — who the user is; always loaded.
+- [Log](log.md) — dated notes on what changed in memory.
+- [Feed](feed.md) — what the user wants in their Feed; shown on top of the Feed.
+`,
+  "log.md": `# Memory log
+
+Append one dated line whenever you add or change pages.
+`,
+  "about-me.md": `# About me
+
+(Nothing yet. The assistant fills this in as it learns about you.)
+`,
+  "your-instructions.md": `# Your instructions
+
+Tone, language and brevity preferences for the assistant. Edit this page, or ask the assistant to.
+`,
+  "feed.md": `# Feed
+
+What belongs in the Feed. The assistant keeps this page current from what you say and how you react to
+posts; you can edit it too.
+
+Interests: (add a few)
+Tone: clear and direct, quick to skim, no clickbait
+Skip: newsletters, promotions
+`,
+};
+
+export const ABOUT_ME = "about-me.md";
+export const SETUP_COMMIT = "Set up memory";
+/** The one commit of the current pages after a broken repo was set aside. */
+export const RECOVERY_COMMIT = "Recovered memory";
+/** A broken repo is moved here (kept, never deleted), with when: `.git.broken-<time>`. */
+export const BROKEN_PREFIX = ".git.broken-";
+export const YOUR_INSTRUCTIONS = "your-instructions.md";
+export const FEED_INSTRUCTIONS = "feed.md";
+
+/** One commit that touched a page. */
+export interface PageCommit {
+  hash: string;
+  at: number;
+  subject: string;
+}
+
+/**
+ * The memory wiki (design §7): Markdown pages in a git repo that the agent maintains with its file
+ * tools. The server commits once per agent reply that changed it; undo is done by asking the agent.
+ */
+export class Wiki {
+  /** git can't run concurrently in one repo: every git operation goes through this queue. */
+  private lock: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Off when the repo was broken and couldn't be mended: the pages are still read and written, nothing is
+   * committed and there's no history (logged at startup; the server runs rather than failing on its memory).
+   */
+  historyOff = false;
+
+  constructor(
+    readonly dir: string,
+    private readonly o: { now?: () => number } = {},
+  ) {}
+
+  private serialized<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.lock.then(fn, fn);
+    this.lock = run.catch(() => {});
+    return run;
+  }
+
+  async init(): Promise<void> {
+    for (const [name, content] of Object.entries(SEED)) {
+      const path = join(this.dir, name);
+      if (!existsSync(path)) writeFileSync(path, content);
+    }
+    try {
+      await this.setUp();
+      return;
+    } catch (err) {
+      // A repo whose refs or objects a lost write broke (staging: "refs/heads/main: reference broken"): set it
+      // aside and start the history again from the pages as they are.
+      log.warn("the memory's history is broken; setting it aside and starting it again", { error: String(err) });
+    }
+    try {
+      const aside = BROKEN_PREFIX + new Date(this.o.now?.() ?? Date.now()).toISOString().replace(/[:.]/g, "-");
+      renameSync(join(this.dir, ".git"), join(this.dir, aside));
+      await this.setUp(RECOVERY_COMMIT);
+      log.warn("the memory's history started again; the broken one is kept", { kept: aside });
+    } catch (err) {
+      this.historyOff = true;
+      log.error("the memory's history is off: its repo couldn't be mended (the pages still work)", { error: String(err) });
+    }
+  }
+
+  /** A repo for the pages (made when there's none), fsynced, checked readable, with the pages committed. */
+  private async setUp(firstCommit = SETUP_COMMIT): Promise<void> {
+    const fresh = !existsSync(join(this.dir, ".git"));
+    if (fresh) {
+      await this.git("init", "-q");
+      await this.git("symbolic-ref", "HEAD", "refs/heads/main");
+      await this.git("config", "user.name", "KrewBot");
+      await this.git("config", "user.email", "krewbot@localhost");
+    }
+    await this.durable(); // also on a repo made before this was set
+    mkdirSync(join(this.dir, ".git", "info"), { recursive: true });
+    writeFileSync(join(this.dir, ".git", "info", "exclude"), `${BROKEN_PREFIX}*\n`);
+    if (!fresh) {
+      // Its refs and the objects they reach are readable (a broken ref or a truncated object fails here).
+      await this.git("rev-parse", "--verify", "HEAD");
+      await this.git("fsck", "--connectivity-only", "--no-dangling", "--no-progress");
+    }
+    // Pages added in a newer version (or, made now, all of them).
+    await this.commitNow(fresh ? firstCommit : SETUP_COMMIT);
+  }
+
+  read(name: string): string {
+    const path = join(this.dir, name);
+    return existsSync(path) ? readFileSync(path, "utf8") : "";
+  }
+
+  write(name: string, content: string, commitMessage: string): Promise<string | undefined> {
+    return this.serialized(async () => {
+      writeFileSync(join(this.dir, name), content);
+      return this.commitNow(commitMessage);
+    });
+  }
+
+  /** Commit everything if anything changed. Returns the commit hash, or undefined if nothing changed. */
+  commitIfChanged(message: string): Promise<string | undefined> {
+    return this.serialized(() => this.commitNow(message));
+  }
+
+  log(limit = 20): Promise<string[]> {
+    return this.serialized(async () => {
+      if (this.historyOff) return [];
+      const out = await this.git("log", `-${limit}`, "--format=%s");
+      return out.split("\n").filter(Boolean);
+    });
+  }
+
+  /** The commits that changed one page, newest first. */
+  pageHistory(name: string, limit = 10): Promise<PageCommit[]> {
+    return this.serialized(async () => {
+      if (this.historyOff) return [];
+      const out = await this.git("log", `-${limit}`, "--format=%H%x09%ct%x09%s", "--", name);
+      return out
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => {
+          const [hash, at, ...subject] = l.split("\t");
+          return { hash: hash!, at: Number(at) * 1000, subject: subject.join("\t") };
+        });
+    });
+  }
+
+  /** The lines a commit added and removed in one page. */
+  pageChange(hash: string, name: string): Promise<{ added: string[]; removed: string[] }> {
+    return this.serialized(async () => {
+      if (this.historyOff) return { added: [], removed: [] };
+      const out = await this.git("show", "--format=", "-U0", hash, "--", name);
+      const lines = out.split("\n");
+      const pick = (sign: string) =>
+        lines
+          .filter((l) => l.startsWith(sign) && !l.startsWith(sign.repeat(3)))
+          .map((l) => l.slice(1).trim())
+          .filter(Boolean);
+      return { added: pick("+"), removed: pick("-") };
+    });
+  }
+
+  /** The page as it was before a commit ("" if the commit created it). */
+  pageBefore(hash: string, name: string): Promise<string> {
+    return this.serialized(() => (this.historyOff ? Promise.resolve("") : this.git("show", `${hash}^:${name}`).catch(() => "")));
+  }
+
+  /**
+   * Each commit on disk before git answers (objects, refs, index): a cloud Machine is suspended and may then be
+   * stopped (an image rollout) without the dirty pages ever written, and on staging the next boot found
+   * "refs/heads/main: reference broken", its commit failing and the server with it.
+   */
+  private async durable(): Promise<void> {
+    await this.git("config", "core.fsync", "added");
+  }
+
+  private async commitNow(message: string): Promise<string | undefined> {
+    if (this.historyOff) return undefined;
+    const status = await this.git("status", "--porcelain");
+    if (!status.trim()) return undefined;
+    await this.git("add", "-A");
+    await this.git("commit", "-q", "--no-verify", "-m", message);
+    return (await this.git("rev-parse", "HEAD")).trim();
+  }
+
+  private async git(...args: string[]): Promise<string> {
+    const p = Bun.spawn(["git", ...args], {
+      cwd: this.dir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    if (code !== 0) throw new Error(`git ${args[0]} failed: ${err.trim()}`);
+    return out;
+  }
+}

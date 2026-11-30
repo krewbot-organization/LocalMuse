@@ -1,0 +1,845 @@
+// The KrewBot account (the cloud's apple-sign-in-spec.md, D152–D184): Sign in with Apple is its only way in. The app
+// talks to the accounts service itself (spec §9): Apple's identity token, whose nonce binds this device's key
+// (JOIN_NONCE), gets an lm-account token, encrypted to a one-time key this app made, kept in this device's Keychain
+// with the device's approval chain (§4). Shared by the iPhone and Mac apps (first run, Settings → Account).
+#if canImport(AuthenticationServices)
+import AuthenticationServices
+#endif
+import CryptoKit
+import Foundation
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+/// The account's hashes and nonces (spec §1): what binds an Apple sign-in to a key, and the only form of Apple's user
+/// ID anything keeps.
+public enum AccountKeys {
+    /// JOIN_NONCE(key): base64url(SHA-256("krewbot-join" || SPKI-DER(key))), this device's Sign in with Apple nonce.
+    public static func joinNonce(_ key: PublicJWK) throws -> String { try nonce("krewbot-join", key) }
+    /// oh: base64url(SHA-256("krewbot-owner:" || sub)), the account hash.
+    public static func accountHash(sub: String) -> String { Data(SHA256.hash(data: Data("krewbot-owner:\(sub)".utf8))).base64URL }
+
+    private static func nonce(_ label: String, _ key: PublicJWK) throws -> String {
+        Data(SHA256.hash(data: Data(label.utf8) + (try key.publicKey().derRepresentation))).base64URL
+    }
+}
+
+/// What Apple's sheet gave back.
+public struct AppleCredential: Sendable, Equatable {
+    public var identityToken: String
+    public var authorizationCode: String
+    /// Apple's stable user ID for this team (the token's `sub`).
+    public var user: String
+    public init(identityToken: String, authorizationCode: String, user: String) {
+        self.identityToken = identityToken
+        self.authorizationCode = authorizationCode
+        self.user = user
+    }
+}
+
+/// Asks Apple to sign in with `nonce` (the email scope only, D167).
+public typealias AppleSignIn = @Sendable (_ nonce: String) async throws -> AppleCredential
+
+/// What the account says about itself (spec §9 "status").
+public struct AccountStatus: Codable, Hashable, Sendable {
+    public struct Features: Codable, Hashable, Sendable {
+        public var moveToCloud: Bool
+        public var cloudVouchers: Bool
+    }
+
+    public struct Hosted: Codable, Hashable, Sendable {
+        public var aid: String
+        public var devices: Int
+        public var uptimeHours: Double
+        public var uptimeBudgetHours: Double
+
+        /// "12 of 100 hours · resets Dec 1": this month's hours (UTC), and the day they start again.
+        public func hoursText(now: Date = Date(), locale: Locale = .current) -> String {
+            func n(_ h: Double) -> String { h.rounded() == h ? String(Int(h)) : String(format: "%.1f", h) }
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(identifier: "UTC")!
+            let month = utc.dateInterval(of: .month, for: now)?.end ?? now
+            let day = RelayError.day(month, locale: locale)
+            return "\(n(uptimeHours)) of \(n(uptimeBudgetHours)) \(uptimeBudgetHours == 1 ? "hour" : "hours") · resets \(day)"
+        }
+    }
+
+    /// A device signed in to the account.
+    public struct Device: Codable, Hashable, Sendable {
+        public var did: String
+        public var name: String
+        public var platform: String
+        public var approvedAt: Double?
+        public var lastUsedAt: Double?
+    }
+
+    /// An assistant on the account, and how to reach it (spec §9).
+    public struct Assistant: Codable, Hashable, Sendable {
+        public var aid: String
+        public var name: String?
+        public var publicJwk: PublicJWK
+        public var relayUrl: String
+        /// Hosted: its gateway, for vouchers past the relay's monthly limit (D185).
+        public var gatewayUrl: String?
+        /// "mac", "hosted" or "shared" (another account's, D182).
+        public var place: String
+        public var ownerName: String?
+        public var lastUsedAt: Double?
+
+        public var displayName: String { name ?? "Your assistant" }
+    }
+
+    /// A device waiting for approval (§8).
+    public struct Approval: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var did: String
+        public var name: String
+        public var platform: String
+        public var createdAt: Double?
+    }
+
+    public var code: String
+    public var email: String?
+    public var emailPrivate: Bool
+    public var autoJoin: Bool
+    public var plan: String
+    public var status: String
+    public var features: Features
+    public var maxDevices: MaxDevices
+    public var hosted: [Hosted]
+    public var devices: [Device]
+    public var assistants: [Assistant]
+    public var approvals: [Approval]
+
+    /// The plan in words: "hosted-basic" is "Hosted basic".
+    public var planName: String {
+        let words = plan.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    /// The Apple email, or "Private email (via Apple)" for a private relay address (D163, D179).
+    public var emailText: String { emailPrivate || email == nil ? "Private email (via Apple)" : email! }
+
+    /// The Devices line (UX-11, UX-14): the account's own hosted assistant's devices, and the cap only while the relay
+    /// enforces it (the cloud's D132 pauses it); nil when there's nothing to say.
+    public func devicesText(capEnforced: Bool) -> String? {
+        let used = hosted.first?.devices
+        guard capEnforced else { return used.map { "\($0) \($0 == 1 ? "device" : "devices")" } }
+        return used.map { "\($0) in use · \(maxDevices.perAssistant)" } ?? maxDevices.perAssistant
+    }
+
+    /// The cloud features turned on for the account, in words.
+    public var enabledFeatures: [String] {
+        [(features.moveToCloud, "Move to the cloud"),
+         (features.cloudVouchers, "Extra device sign-ins each month")]
+            .filter(\.0).map(\.1)
+    }
+}
+
+/// "Ada and Bo", "Ada, Bo and Cy".
+public func joinedNames(_ names: [String]) -> String {
+    guard let last = names.last else { return "" }
+    return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " and " + last
+}
+
+/// A refusal from the accounts service (its `error`), or no answer.
+public enum AccountError: Error, Equatable, LocalizedError {
+    case refused(String)
+    /// The voucher's `device_limit` (D125): the account's vouchers a month, and when the next is allowed.
+    case deviceLimit(limit: Int, resetsAt: Date)
+    case unreachable
+    /// The person closed Apple's sheet: nothing to say.
+    case cancelled
+
+    public var code: String? {
+        switch self {
+        case .refused(let c): c
+        case .deviceLimit: "device_limit"
+        case .unreachable, .cancelled: nil
+        }
+    }
+
+    public var errorDescription: String? {
+        switch self {
+        case .unreachable: "Couldn't reach KrewBot. Check your connection and try again."
+        case .cancelled: "Sign in with Apple was cancelled."
+        case .deviceLimit(let limit, let resetsAt): Self.deviceLimitText(limit: limit, resetsAt: resetsAt)
+        case .refused(let code):
+            switch code {
+            // Apple's token didn't check out, or is old (spec §2): a new sign-in fixes both.
+            case "bad_token", "not_fresh": "Sign in with Apple didn't go through. Try again."
+            case "retired": "KrewBot now uses Sign in with Apple. Sign in again to continue."
+            case "not_approved": "This device isn't approved on your account yet."
+            case "not_on_account": "That isn't on your KrewBot account any more."
+            // The accounts service's limit on every route (PROTOCOL.md "Answers").
+            case "rate_limited": "Too many tries for now. Wait a few minutes and try again."
+            case "signed_out": "You're signed out of KrewBot."
+            case "deleted": "That KrewBot account was deleted."
+            case "suspended": "Your KrewBot account is suspended."
+            case "move_running": "A move to the cloud is running. Wait for it to finish."
+            // Any request that expired unanswered (PROTOCOL.md "Answers").
+            case "try_later": "KrewBot didn't answer in time. Try again in a minute."
+            case "other_cloud": "This assistant uses a different KrewBot service from the one you signed in to, so your account can't be used with it."
+            default: "Couldn't do that right now. Try again later."
+            }
+        }
+    }
+
+    /// "This account has confirmed 3 devices this month. You can add another on Dec 1 or use another account.":
+    /// the day in UTC (UX-24), worded for the person's locale.
+    public static func deviceLimitText(limit: Int, resetsAt: Date, locale: Locale = .current) -> String {
+        "This account has confirmed \(limit) \(limit == 1 ? "device" : "devices") this month. "
+            + "You can add another on \(RelayError.day(resetsAt, locale: locale)) or use another account."
+    }
+}
+
+/// A one-time ECDH P-256 key (PROTOCOL.md "Keys and results"): secret results come back encrypted to it.
+public struct OneTimeKey: Sendable {
+    let key: P256.KeyAgreement.PrivateKey
+
+    public init() { key = P256.KeyAgreement.PrivateKey() }
+    init(_ key: P256.KeyAgreement.PrivateKey) { self.key = key }
+    init?(raw: Data) {
+        guard let k = try? P256.KeyAgreement.PrivateKey(rawRepresentation: raw) else { return nil }
+        key = k
+    }
+    var raw: Data { key.rawRepresentation }
+
+    var publicJWK: JSONValue {
+        let raw = key.publicKey.rawRepresentation
+        return .object(["kty": .string("EC"), "crv": .string("P-256"), "x": .string(raw.prefix(32).base64URL),
+                        "y": .string(raw.suffix(32).base64URL)])
+    }
+
+    /// Opens `box` (base64url epk "." iv "." ciphertext+tag) made for `requestId`: HKDF-SHA256 over the ECDH
+    /// secret (empty salt, info "krewbot-result:" + id), AES-256-GCM with the id as associated data.
+    func open(_ box: String, requestId: String) throws -> Data {
+        let parts = box.split(separator: ".").map { Data(base64URL: String($0)) }
+        guard parts.count == 3, let epk = parts[0], let iv = parts[1], let ct = parts[2], ct.count >= 16 else {
+            throw AccountError.refused("bad_answer")
+        }
+        let secret = try key.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(x963Representation: epk))
+        let k = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("krewbot-result:\(requestId)".utf8),
+                                               outputByteCount: 32)
+        let sealed = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: ct.dropLast(16), tag: ct.suffix(16))
+        return try AES.GCM.open(sealed, using: k, authenticating: Data(requestId.utf8))
+    }
+}
+
+/// The accounts service's routes (spec §9), each waiting out a 202 by asking for the result.
+struct AccountService: Sendable {
+    let base: URL
+    var post: RelayPost = DeviceAttestation.urlSessionPost
+    /// How long to keep asking for a pending request (each ask waits up to 20 s there).
+    var patience: TimeInterval = 120
+
+    /// POSTs `body` to `path`: the done request's id and result. `patience`: longer than usual (a deletion, an approval).
+    func call(_ path: String, _ body: [String: JSONValue], patience: TimeInterval? = nil) async throws -> (request: String, result: JSONValue) {
+        var answer = try await send(path, body)
+        let wait = patience ?? self.patience
+        let until = wait.isFinite ? Date().addingTimeInterval(wait) : .distantFuture
+        while answer.status == 202, Date() < until {
+            try Task.checkCancellation()
+            answer = try await send("v1/account/result", ["request": answer.body["request"] ?? .null, "secret": answer.body["secret"] ?? .null])
+        }
+        guard answer.status == 200, let request = answer.body["request"]?.stringValue, let result = answer.body["result"] else {
+            if answer.body["error"]?.stringValue == "device_limit", let limit = answer.body["limit"]?.numberValue,
+               let at = answer.body["resetsAt"]?.numberValue {
+                throw AccountError.deviceLimit(limit: Int(limit), resetsAt: Date(timeIntervalSince1970: at))
+            }
+            throw AccountError.refused(answer.body["error"]?.stringValue ?? "http_\(answer.status)")
+        }
+        return (request, result)
+    }
+
+    /// A secret result (★), opened with `key`.
+    func secret(_ path: String, _ body: [String: JSONValue], key: OneTimeKey) async throws -> Data {
+        var body = body
+        body["key"] = key.publicJWK
+        let r = try await call(path, body)
+        return try key.open(r.result.stringValue ?? "", requestId: r.request)
+    }
+
+    func send(_ path: String, _ body: [String: JSONValue]) async throws -> (status: Int, body: [String: JSONValue]) {
+        let reply: RelayReply
+        do { reply = try await post(base.appendingPathComponent(path), body) } catch is CancellationError { throw CancellationError() } catch {
+            throw AccountError.unreachable
+        }
+        return (reply.status, (try? JSONDecoder().decode([String: JSONValue].self, from: reply.body)) ?? [:])
+    }
+}
+
+/// An accounts service's answer as this app got it, handed to the paired server (the cloud's D136: the server never
+/// gets the token, only what came back): its HTTP status (0: not reached) and body.
+public struct AccountAnswer: Codable, Equatable, Sendable {
+    public var status: Int
+    public var body: [String: JSONValue]
+    public init(status: Int, body: [String: JSONValue]) {
+        self.status = status
+        self.body = body
+    }
+}
+
+/// The signed-in account on this device: its token, approval chain and email (Keychain, this device only), and its
+/// status as last read.
+@MainActor
+@Observable
+public final class KrewBotAccount {
+    public nonisolated static let defaultURL = URL(string: "https://krewbot-accounts.fly.dev")!
+    public static let shared = KrewBotAccount()
+
+    /// What this device keeps about its sign-in (one Keychain item, ThisDeviceOnly).
+    struct Saved: Codable, Equatable {
+        var token: String
+        var cloud: String
+        /// Apple's user ID (for the credential state at launch, D168) and its hash, the account's `oh`.
+        var user: String
+        var oh: String
+        var code: String
+        var email: String?
+        var emailPrivate: Bool
+        var root: String
+        /// This device's approval chain (§4), from the root down to it: [] for the root itself. nil: not approved.
+        var chain: [String]?
+        var autoJoin: Bool
+    }
+
+    private(set) var saved: Saved?
+    public private(set) var status: AccountStatus?
+    /// The account was deleted (on this device or another): "Deleted with your account" (D91).
+    public private(set) var deleted = false
+    /// Signed out by Apple's "Stop Using" (D168, credential state revoked): the first run says so once (D174).
+    public private(set) var stoppedUsing = false
+    /// Signed out by another device's Remove, or the token running out (UX-15): the page says so.
+    public private(set) var signedOutElsewhere = false
+    /// Waiting for an approved device to approve this one (D172).
+    public private(set) var waitingForApproval = false
+    /// The last Apple identity token for this device's key, and when it was given: an assistant takes it for 10 minutes
+    /// after its iat (D184), so joins in that window cost no second Face ID (D169).
+    private var lastJoinToken: (token: String, at: Date)?
+    var service: AccountService
+    private let keychainAccount: String
+    /// Whether an accounts service may be used (PublishedBuild.allowsAccounts; tests decide for themselves).
+    private let allowsCloud: @Sendable (URL) -> Bool
+    /// Apple's sheet (tests: a stand-in).
+    var apple: AppleSignIn
+    /// This device's key (DeviceIdentity, D181) and how it's named.
+    var identity: () throws -> DeviceIdentity
+    var deviceName: () -> String
+    var platform: String
+    /// Set by the app: this device left the account (signed out here, Stop Using, removed elsewhere): it forgets the
+    /// assistants it reached through the account (D159). `assistants`: their aids, as the account last listed them.
+    public var onLeft: ((_ assistants: Set<String>) -> Void)?
+
+    init(service: AccountService = AccountService(base: KrewBotAccount.defaultURL), keychainAccount: String = "krewbot-account",
+         allowsCloud: @escaping @Sendable (URL) -> Bool = PublishedBuild.allowsAccounts(_:),
+         apple: @escaping AppleSignIn = AppleIDSheet.default, identity: @escaping () throws -> DeviceIdentity = DeviceIdentity.load) {
+        self.service = service
+        self.keychainAccount = keychainAccount
+        self.allowsCloud = allowsCloud
+        self.apple = apple
+        self.identity = identity
+        deviceName = { DeviceNames.thisDevice }
+        #if os(iOS)
+        platform = AttestError.isPad ? "ipad" : "iphone"
+        #else
+        platform = "mac"
+        #endif
+        if let data = try? RelayKeychain.read(account: keychainAccount, service: Self.keychainService),
+           let s = try? JSONDecoder().decode(Saved.self, from: data) {
+            saved = s
+            // The token is good only at the accounts service that gave it (one this build may use).
+            if let cloud = URL(string: s.cloud), allowsCloud(cloud) { self.service = AccountService(base: cloud, post: service.post) }
+        } else {
+            // An email sign-in kept by an older version (D173: retired, no migration).
+            RelayKeychain.delete(account: keychainAccount, service: Self.keychainService)
+        }
+    }
+
+    /// The accounts service of the server this app is paired with (its cloud.url, in relay.status). Signed in,
+    /// the account stays where it signed in. A published app follows only the publisher's (security review L-1).
+    public func use(cloud: URL) {
+        guard !signedIn, cloud != service.base, allowsCloud(cloud) else { return }
+        service = AccountService(base: cloud, post: service.post, patience: service.patience)
+    }
+
+    static let keychainService = "KrewBot.account"
+    public var signedIn: Bool { saved != nil }
+    /// Approved on the account (D172): it may approve others, and joins with its chain.
+    public var approved: Bool { saved?.chain != nil }
+    /// Joins need no approval: approved, or the account lets new devices join by themselves (D172's Always option).
+    public var mayJoin: Bool { approved || (status?.autoJoin ?? saved?.autoJoin ?? false) }
+    public var chain: [String] { saved?.chain ?? [] }
+    /// The account hash (`oh`, spec §1).
+    public var accountHash: String? { saved?.oh }
+    public var accountCode: String? { status?.code ?? saved?.code }
+    public var emailText: String? {
+        guard let s = saved else { return nil }
+        return status?.emailText ?? (s.emailPrivate || s.email == nil ? "Private email (via Apple)" : s.email!)
+    }
+    /// This device's key ID on the account (`did`).
+    public var did: String? { try? identity().did }
+    /// This device's public key (its sign-in token's JOIN_NONCE is of it).
+    public var publicKey: PublicJWK? { try? identity().signer.publicJWK }
+
+    // MARK: - signing in
+
+    /// Sign in with Apple (D156): Apple's sheet, then the accounts service. Afterwards `approved` says whether joins
+    /// need an approval first (D172).
+    public func signIn() async throws {
+        let me = try identity()
+        try await complete(apple(AccountKeys.joinNonce(me.signer.publicJWK)), identity: me)
+    }
+
+    /// The nonce for Apple's own Sign in with Apple button (its request), as `signIn` asks with.
+    public func joinNonce() throws -> String { try AccountKeys.joinNonce(identity().signer.publicJWK) }
+
+    /// The Sign in with Apple button's answer (its request had `joinNonce()`).
+    public func complete(_ credential: AppleCredential) async throws { try await complete(credential, identity: identity()) }
+
+    private func complete(_ c: AppleCredential, identity me: DeviceIdentity) async throws {
+        lastJoinToken = (c.identityToken, Date())
+        let jwk = me.signer.publicJWK
+        let device: JSONValue = .object(["jwk": .object(["kty": .string(jwk.kty), "crv": .string(jwk.crv), "x": .string(jwk.x), "y": .string(jwk.y)]),
+                                         "name": .string(String(deviceName().prefix(64))), "platform": .string(platform)])
+        let plain = try await service.secret("v1/account/apple", ["identityToken": .string(c.identityToken),
+                                                                  "authorizationCode": .string(c.authorizationCode), "device": device], key: OneTimeKey())
+        let r = try JSONDecoder().decode(SignInResult.self, from: plain)
+        let isRoot = r.root == me.did
+        // The root needs no link; an approved device keeps the chain it was approved with (D180).
+        let chain: [String]? = isRoot ? [] : (r.device.approved ? saved?.chain : nil)
+        try save(Saved(token: r.token, cloud: service.base.absoluteString, user: c.user, oh: AccountKeys.accountHash(sub: c.user), code: r.code,
+                       email: r.email, emailPrivate: r.emailPrivate, root: r.root, chain: chain, autoJoin: r.autoJoin))
+        deleted = false
+        stoppedUsing = false
+        signedOutElsewhere = false
+        try? await refresh()
+    }
+
+    private struct SignInResult: Decodable {
+        struct Device: Decodable { var first: Bool; var approved: Bool }
+        var token: String
+        var code: String
+        var email: String?
+        var emailPrivate: Bool
+        var device: Device
+        var autoJoin: Bool
+        var root: String
+    }
+
+    /// An Apple identity token for this device's key that an assistant still takes (D184: 10 minutes after its iat, so
+    /// at most 9 here): the last one, or a new one from Apple's sheet (one Face ID, D171).
+    public func joinToken(now: Date = Date()) async throws -> String {
+        if let t = freshJoinToken(now: now) { return t }
+        let me = try identity()
+        let c = try await apple(AccountKeys.joinNonce(me.signer.publicJWK))
+        lastJoinToken = (c.identityToken, now)
+        return c.identityToken
+    }
+
+    /// The last token, while it's fresh (no sheet).
+    public func freshJoinToken(now: Date = Date()) -> String? {
+        guard let t = lastJoinToken, now.timeIntervalSince(t.at) < 540 else { return nil }
+        return t.token
+    }
+
+
+    // MARK: - approvals (§8, D172)
+
+    /// Asks the account's approved devices to approve this one, and waits (up to an hour, D184) for the answer: the
+    /// chain is kept. Refused `denied` when one said no.
+    public func askForApproval() async throws {
+        guard let s = saved, s.chain == nil else { return }
+        let me = try identity()
+        waitingForApproval = true
+        defer { waitingForApproval = false }
+        let asked = try await service.call("v1/account/approvals/ask", [
+            "token": .string(s.token),
+            "device": .object(["did": .string(me.did), "name": .string(String(deviceName().prefix(64))), "platform": .string(platform)]),
+        ])
+        guard let id = asked.result["id"]?.stringValue else { throw AccountError.refused("bad_answer") }
+        let answer = try await service.call("v1/account/approvals/wait", ["token": .string(s.token), "id": .string(id)], patience: 3700).result
+        if answer["denied"] == .bool(true) { throw AccountError.refused("denied") }
+        guard let approval = answer["approval"]?.stringValue, case .array(let links)? = answer["chain"] else { throw AccountError.refused("bad_answer") }
+        // The approver's chain, then the link naming this device (§4).
+        var updated = saved ?? s
+        updated.chain = links.compactMap(\.stringValue) + [approval]
+        try save(updated)
+    }
+
+    /// The card's Allow or Deny for a device waiting (D172): Allow signs its lm-approve, with this device's own chain.
+    public func answer(_ a: AccountStatus.Approval, allow: Bool, now: Double = Date().timeIntervalSince1970) async throws {
+        guard let s = saved else { throw AccountError.refused("signed_out") }
+        var body: [String: JSONValue] = ["token": .string(s.token), "id": .string(a.id)]
+        if allow {
+            guard let chain = s.chain else { throw AccountError.refused("not_approved") }
+            let me = try identity()
+            body["approval"] = .string(try Signed.sign(.approve, [
+                "oh": .string(s.oh), "did": .string(a.did), "name": .string(a.name), "platform": .string(a.platform),
+                "by": .string(me.did), "iat": .number(now.rounded(.down)), "jti": .string(UUID().uuidString.lowercased()),
+            ], with: me.signer))
+            body["chain"] = .array(chain.map(JSONValue.string))
+        } else {
+            body["deny"] = .bool(true)
+        }
+        _ = try await service.call("v1/account/approvals/answer", body)
+        status?.approvals.removeAll { $0.id == a.id }
+    }
+
+    // MARK: - the account log (§7): Remove, Forget, the setting, Sign out
+
+    /// An lm-acctlog entry signed by this device, with its chain.
+    func entry(_ op: String, _ extra: Claims = [:], now: Double = Date().timeIntervalSince1970) throws -> String {
+        guard let s = saved else { throw AccountError.refused("signed_out") }
+        let me = try identity()
+        var claims: Claims = ["oh": .string(s.oh), "op": .string(op), "iat": .number(now.rounded(.down)),
+                              "jti": .string(UUID().uuidString.lowercased()), "chain": .array((s.chain ?? []).map(JSONValue.string))]
+        claims.merge(extra) { _, new in new }
+        return try Signed.sign(.acctlog, claims, with: me.signer)
+    }
+
+    private func file(_ path: String, _ entry: String) async throws {
+        guard let s = saved else { throw AccountError.refused("signed_out") }
+        _ = try await service.call(path, ["token": .string(s.token), "entry": .string(entry)])
+    }
+
+    /// Remove (D163): that device leaves every assistant on the account and its session ends.
+    public func removeDevice(did: String) async throws {
+        try await file("v1/account/devices/remove", entry("remove", ["did": .string(did)]))
+        status?.devices.removeAll { $0.did == did }
+    }
+
+    /// Forget (D177): the assistant leaves the account and every switcher on it.
+    public func forgetAssistant(aid: String) async throws {
+        try await file("v1/account/assistants/forget", entry("forget", ["aid": .string(aid)]))
+        status?.assistants.removeAll { $0.aid == aid }
+    }
+
+    /// D188: names one of the account's hosted assistants (nil or blank: unnamed again), kept in the cloud.
+    public func nameAssistant(aid: String, name: String?) async throws {
+        guard let s = saved else { throw AccountError.refused("signed_out") }
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64).description
+        let given = trimmed?.isEmpty == false ? trimmed : nil
+        _ = try await service.call("v1/account/assistants/name",
+                                   ["token": .string(s.token), "aid": .string(aid), "name": given.map { .string($0) } ?? .null])
+        if let i = status?.assistants.firstIndex(where: { $0.aid == aid }) { status?.assistants[i].name = given }
+    }
+
+    /// The name of the assistant `aid` on the account, as shown (D188).
+    public func assistantName(_ aid: String) -> String {
+        status?.assistants.first { $0.aid == aid }?.displayName ?? "Your assistant"
+    }
+
+    /// "New devices on my Apple ID join automatically" (D172, off by default).
+    public func setAutoJoin(_ on: Bool) async throws {
+        try await file("v1/account/settings", entry("setting", ["value": .object(["autoJoin": .bool(on)])]))
+        status?.autoJoin = on
+        if var s = saved {
+            s.autoJoin = on
+            try? save(s)
+        }
+    }
+
+    /// The host Mac's assistant on the account (D160): its own signed lm-acctadd (account.registration), forwarded.
+    public func addAssistant(registration: String) async throws {
+        guard let s = saved else { throw AccountError.refused("signed_out") }
+        _ = try await service.call("v1/account/assistants/add", ["token": .string(s.token), "add": .string(registration)])
+        try? await refresh()
+    }
+
+    /// Sign out (D159): this device's session ends and it leaves every assistant it joined through the account.
+    /// `stoppedUsing`: Apple's credential state said revoked (D168): the first run says why.
+    public func signOut(stoppedUsing: Bool = false) async throws {
+        guard let s = saved else { return }
+        if let e = try? entry("remove", ["did": .string(try identity().did)]) {
+            do { _ = try await service.call("v1/account/sign-out", ["token": .string(s.token), "entry": .string(e)]) } catch let e as AccountError
+                where stoppedUsing || e.code == "signed_out" || e.code == "deleted" {}
+        }
+        leave(stoppedUsing: stoppedUsing)
+    }
+
+    /// Delete account (D161): confirmed with a fresh Apple sign-in; the accounts service revokes its Apple token.
+    /// Hosted assistants go with it after their goodbye (D113), so this waits until it's answered (UX-08).
+    public func delete() async throws {
+        guard let s = saved else { return }
+        // Always a new sheet: it confirms the deletion.
+        let identityToken = try await apple(AccountKeys.joinNonce(identity().signer.publicJWK)).identityToken
+        _ = try await service.call("v1/account/delete", ["token": .string(s.token), "identityToken": .string(identityToken),
+                                                        "key": OneTimeKey().publicJWK], patience: .infinity)
+        forget(deleted: true)
+    }
+
+    /// Apple's credential state at launch (D168): revoked or gone is "Stop Using", the same as a sign-out everywhere.
+    /// The iPhone only: the Mac signs in on the web (D186) and learns of Stop Using from the account log.
+    public func checkCredentialState() async {
+        #if os(iOS)
+        guard let user = saved?.user, PublishedBuild.isPublished, let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID: user)
+        else { return }
+        if state == .revoked || state == .notFound { try? await signOut(stoppedUsing: true) }
+        #endif
+    }
+
+    /// Watches for Apple revoking the credential while the app runs (credentialRevokedNotification, D168).
+    public func watchRevocation() {
+        #if os(iOS)
+        NotificationCenter.default.addObserver(forName: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in await KrewBotAccount.shared.checkCredentialState() }
+        }
+        #endif
+    }
+
+    /// The Stop Using notice was seen.
+    public func dismissStoppedUsing() { stoppedUsing = false }
+
+    // MARK: - status
+
+    /// Reads the account's status. Removed, signed out or deleted elsewhere: this device leaves the account.
+    public func refresh() async throws {
+        guard let s = saved else { return }
+        do {
+            let plain = try await service.secret("v1/account/status", ["token": .string(s.token)], key: OneTimeKey())
+            let st = try JSONDecoder().decode(AccountStatus.self, from: plain)
+            status = st
+            lastRead = Date()
+            var updated = saved ?? s
+            // D109: in its last 30 days the token comes back renewed; it replaces the kept one, quietly.
+            if let renewed = (try? JSONDecoder().decode(Renewal.self, from: plain))?.token { updated.token = renewed }
+            updated.code = st.code
+            updated.email = st.email
+            updated.emailPrivate = st.emailPrivate
+            updated.autoJoin = st.autoJoin
+            if updated != saved { try? save(updated) }
+        } catch let e as AccountError where ["signed_out", "deleted", "retired"].contains(e.code ?? "") {
+            if e.code == "deleted" { forget(deleted: true) } else { leave(stoppedUsing: false, elsewhere: true) }
+        }
+    }
+
+    private struct Renewal: Decodable { var token: String? }
+
+    /// The status read again when the last read is older than `maxAge` (each read is a request the admin answers).
+    public func refreshIfStale(maxAge: TimeInterval = 3600, now: Date = Date()) async {
+        guard signedIn, now.timeIntervalSince(lastRead ?? .distantPast) > maxAge else { return }
+        lastRead = now
+        try? await refresh()
+    }
+
+    private var lastRead: Date?
+
+    /// The kept account token (the suite puts an aged one in its place, D109).
+    var token: String? {
+        get { saved?.token }
+        set {
+            guard var s = saved, let newValue else { return }
+            s.token = newValue
+            try? save(s)
+        }
+    }
+
+    // MARK: - for the paired server
+
+    /// The token, for a call this app makes for the paired server (a move to the cloud, §7), only when the server's
+    /// accounts service is the one the token came from (security review L-1). Never handed to the server (D136).
+    func token(forServerCloud serverCloud: String?) throws -> String {
+        guard let token = saved?.token else { throw AccountError.refused("signed_out") }
+        let theirs = serverCloud.flatMap(URL.init(string:)) ?? Self.defaultURL
+        guard let issuer = PublishedBuild.origin(of: service.base), PublishedBuild.origin(of: theirs) == issuer else {
+            throw AccountError.refused("other_cloud")
+        }
+        return token
+    }
+
+    /// A move request the paired server signed (the cloud's §7: migration.cloud.start or .cancel), sent with this app's
+    /// token; the answer, encrypted to the server's one-time key, is for the server (migration.cloud.answer).
+    public func sendMove(_ move: String, key: JSONValue, serverCloud: String?) async throws -> AccountAnswer {
+        let token = try token(forServerCloud: serverCloud)
+        guard let r = try? await service.send("v1/account/move", ["token": .string(token), "move": .string(move), "key": key]) else {
+            return AccountAnswer(status: 0, body: ["error": .string("network")])
+        }
+        return AccountAnswer(status: r.status, body: r.body)
+    }
+
+    /// Past the relay's monthly limit (D115): a voucher (lm-gwvoucher) this device attests with. Refused
+    /// `device_limit` (`.deviceLimit`, D125), `signed_out`, `deleted`, `suspended`.
+    public func voucher(did: String) async throws -> String {
+        guard let token = saved?.token else { throw AccountError.refused("signed_out") }
+        do {
+            let r = try await service.call("v1/account/voucher", ["token": .string(token), "did": .string(did)])
+            guard let v = r.result["voucher"]?.stringValue else { throw AccountError.refused("bad_answer") }
+            return v
+        } catch let e as AccountError where e.code == "signed_out" || e.code == "deleted" {
+            if e.code == "deleted" { forget(deleted: true) } else { leave(stoppedUsing: false, elsewhere: true) }
+            throw e
+        }
+    }
+
+    // MARK: - private
+
+    /// This device is off the account: the app forgets what it reached through it (D159), then the sign-in goes.
+    private func leave(stoppedUsing: Bool, elsewhere: Bool = false) {
+        let aids = Set(status?.assistants.map(\.aid) ?? [])
+        forget(deleted: false)
+        self.stoppedUsing = stoppedUsing
+        signedOutElsewhere = elsewhere && !stoppedUsing
+        onLeft?(aids)
+    }
+
+    private func forget(deleted: Bool) {
+        RelayKeychain.delete(account: keychainAccount, service: Self.keychainService)
+        saved = nil
+        status = nil
+        lastJoinToken = nil
+        lastRead = nil
+        self.deleted = deleted
+        signedOutElsewhere = false
+    }
+
+    private func save(_ s: Saved) throws {
+        try RelayKeychain.write(JSONEncoder().encode(s), account: keychainAccount, service: Self.keychainService)
+        saved = s
+    }
+}
+
+#if canImport(AuthenticationServices)
+/// Apple's Sign in with Apple sheet (ASAuthorizationController), asking for the email only (D167).
+@MainActor
+public final class AppleIDSheet: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    private var continuation: CheckedContinuation<AppleCredential, Error>?
+    /// The sheet showing (the controller doesn't keep its delegate).
+    private static var showing: AppleIDSheet?
+
+    /// This app's way to sign in: the sheet on the iPhone, Apple's web page on the Mac (D186: Developer ID apps can't
+    /// have the sheet).
+    #if os(macOS)
+    public static let `default`: AppleSignIn = AppleWebSignIn.signIn(nonce:)
+    #else
+    public static let `default`: AppleSignIn = AppleIDSheet.signIn(nonce:)
+    #endif
+
+    @Sendable public nonisolated static func signIn(nonce: String) async throws -> AppleCredential {
+        try await MainActor.run { () -> AppleIDSheet in
+            let sheet = AppleIDSheet()
+            showing = sheet
+            return sheet
+        }.run(nonce: nonce)
+    }
+
+    private func run(nonce: String) async throws -> AppleCredential {
+        defer { Self.showing = nil }
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        request.requestedScopes = [.email]
+        request.nonce = nonce
+        return try await withCheckedThrowingContinuation { c in
+            continuation = c
+            let controller = ASAuthorizationController(authorizationRequests: [request])
+            controller.delegate = self
+            controller.presentationContextProvider = self
+            controller.performRequests()
+        }
+    }
+
+    /// Apple's answer as KrewBot uses it: the token and code as text, and the user ID.
+    public static func credential(_ authorization: ASAuthorization) throws -> AppleCredential {
+        guard let c = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let token = c.identityToken.flatMap({ String(data: $0, encoding: .utf8) }),
+              let code = c.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) })
+        else { throw AccountError.refused("bad_token") }
+        return AppleCredential(identityToken: token, authorizationCode: code, user: c.user)
+    }
+
+    /// Cancelled is quiet; anything else is "didn't go through".
+    public static func mapped(_ error: Error) -> AccountError {
+        (error as? ASAuthorizationError)?.code == .canceled ? .cancelled : .refused("bad_token")
+    }
+
+    public func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        continuation?.resume(with: Result { try Self.credential(authorization) })
+        continuation = nil
+    }
+
+    public func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        continuation?.resume(throwing: Self.mapped(error))
+        continuation = nil
+    }
+
+    public func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        #if os(iOS)
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
+        #else
+        NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+        #endif
+    }
+}
+#endif
+
+#if os(macOS)
+/// The Mac's Sign in with Apple (the cloud's D186): Apple's sign-in page in a system web sheet for the Services ID,
+/// the email only, this device's JOIN_NONCE and a random `state`. Apple posts its answer to the accounts service,
+/// which hands it on to `krewbot://apple-signin`; only this session's answer with its own `state` is taken.
+@MainActor
+public final class AppleWebSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
+    public static let servicesID = "com.krewbot.web.signin"
+    public static let callbackScheme = "krewbot"
+    /// The session showing (ASWebAuthenticationSession doesn't keep its context provider).
+    private static var showing: AppleWebSignIn?
+
+    @Sendable public nonisolated static func signIn(nonce: String) async throws -> AppleCredential {
+        try await MainActor.run { () -> AppleWebSignIn in
+            let s = AppleWebSignIn()
+            showing = s
+            return s
+        }.run(nonce: nonce, returnURL: KrewBotAccount.defaultURL.appendingPathComponent("v1/apple/return"))
+    }
+
+    /// Apple's authorize page: code and token posted back (`form_post`, which the email scope needs).
+    public nonisolated static func authorizeURL(nonce: String, state: String, returnURL: URL) -> URL {
+        var c = URLComponents(string: "https://appleid.apple.com/auth/authorize")!
+        c.queryItems = [URLQueryItem(name: "client_id", value: servicesID), URLQueryItem(name: "redirect_uri", value: returnURL.absoluteString),
+                        URLQueryItem(name: "response_type", value: "code id_token"), URLQueryItem(name: "response_mode", value: "form_post"),
+                        URLQueryItem(name: "scope", value: "email"), URLQueryItem(name: "nonce", value: nonce),
+                        URLQueryItem(name: "state", value: state)]
+        return c.url!
+    }
+
+    /// The answer handed back to the app: this session's `state`, then the token and code (the user ID is the
+    /// token's `sub`). Apple's cancel is quiet; anything else is "didn't go through".
+    public nonisolated static func credential(from callback: URL, state: String) throws -> AppleCredential {
+        let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func item(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        guard callback.scheme == callbackScheme, callback.host == "apple-signin", item("state") == state else { throw AccountError.refused("bad_token") }
+        if let error = item("error") { throw error == "user_cancelled_authorize" ? AccountError.cancelled : AccountError.refused("bad_token") }
+        guard let token = item("id_token"), let code = item("code"), let sub = subject(token) else { throw AccountError.refused("bad_token") }
+        return AppleCredential(identityToken: token, authorizationCode: code, user: sub)
+    }
+
+    private nonisolated static func subject(_ jwt: String) -> String? {
+        let parts = jwt.split(separator: ".")
+        guard parts.count == 3, let data = Data(base64URL: String(parts[1])), let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return claims["sub"] as? String
+    }
+
+    private func run(nonce: String, returnURL: URL) async throws -> AppleCredential {
+        defer { Self.showing = nil }
+        let state = Data((0..<24).map { _ in UInt8.random(in: 0...255) }).base64URL
+        let url = Self.authorizeURL(nonce: nonce, state: state, returnURL: returnURL)
+        return try await withCheckedThrowingContinuation { c in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: Self.callbackScheme) { callback, error in
+                if let error {
+                    c.resume(throwing: (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin ? AccountError.cancelled : AccountError.refused("bad_token"))
+                } else if let callback {
+                    c.resume(with: Result { try Self.credential(from: callback, state: state) })
+                } else {
+                    c.resume(throwing: AccountError.refused("bad_token"))
+                }
+            }
+            session.presentationContextProvider = self
+            if !session.start() { c.resume(throwing: AccountError.refused("bad_token")) }
+        }
+    }
+
+    public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+    }
+}
+#endif

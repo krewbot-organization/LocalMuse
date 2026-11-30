@@ -1,0 +1,234 @@
+// Host mode (design §1, §13): the Mac app runs the KrewBot server and is its own client.
+import Foundation
+import LocalMuseCore
+import Observation
+
+@MainActor
+@Observable
+final class ServerController {
+    enum Status: Equatable {
+        case starting
+        case running
+        case stopped(String)
+    }
+
+    private(set) var status: Status = .starting
+    private(set) var credentials: ServerCredentials?
+    private var process: Process?
+    private var stopping = false
+    private var restarts = 0
+
+    static let port = 47110
+    static let dataDir = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/KrewBot")
+    private var baseURL: URL { URL(string: "http://127.0.0.1:\(Self.port)")! }
+
+    func start() {
+        stopping = false
+        Task { await launch() }
+    }
+
+    private func launch() async {
+        status = .starting
+        // A server already running (e.g. started from the terminal while developing): just use it. Unless it's
+        // another KrewBot.app's bundled server, left running when that app crashed or was force-quit (an app only
+        // stops a server it started): after an update the old one would go on answering, so it stops and this
+        // app's own starts.
+        if let serverId = await health() {
+            guard await stopLeftoverServer() else {
+                await connect(serverId: serverId)
+                return
+            }
+        }
+        do {
+            let p = try makeProcess()
+            p.terminationHandler = { [weak self] proc in
+                Task { @MainActor in self?.exited(code: proc.terminationStatus) }
+            }
+            try p.run()
+            process = p
+        } catch {
+            NSLog("KrewBot: the server didn't launch: %@", error.localizedDescription) // the detail, for logs
+            status = .stopped("KrewBot couldn't start on this Mac. Quit and reopen KrewBot; if it keeps happening, reinstall it.")
+            return
+        }
+        for _ in 0..<120 {
+            if let serverId = await health() {
+                restarts = 0
+                await connect(serverId: serverId)
+                return
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        status = .stopped("KrewBot didn't start on this Mac. Quit and reopen KrewBot. (Details for support are in ~/Library/Logs/KrewBot/server.log.)")
+    }
+
+    /// The recovery text when the host token is missing (UX-40).
+    static let olderVersionText =
+        "KrewBot on this Mac is missing a file it needs. If an older version of KrewBot is still on this Mac, quit it and move it to the Trash, then reopen KrewBot."
+
+    private func connect(serverId: String) async {
+        let tokenURL = Self.dataDir.appendingPathComponent("host-token")
+        guard let token = try? String(contentsOf: tokenURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) else {
+            // Usually an older version (under KrewBot's old name, same bundle ID) still running and holding the port (UX-40:
+            // said without the old name).
+            status = .stopped(Self.olderVersionText)
+            return
+        }
+        credentials = ServerCredentials(serverId: serverId, name: "This Mac", token: token,
+                                        addresses: ["ws://127.0.0.1:\(Self.port)"], fingerprint: "")
+        status = .running
+    }
+
+    private func exited(code: Int32) {
+        process = nil
+        guard !stopping else { return }
+        // Restarting by itself is transparent (2026-11-13): "Starting…", not a stop the menu bar flags.
+        NSLog("KrewBot: the server exited (%d); restarting", code)
+        status = .starting
+        restarts += 1
+        let delay = UInt64(min(30, restarts * 2))
+        Task {
+            try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+            if !stopping { await launch() }
+        }
+    }
+
+    /// Stop the server and wait for it (used when quitting).
+    func stop() async {
+        stopping = true
+        guard let p = process, p.isRunning else { return }
+        p.terminate()
+        for _ in 0..<40 where p.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
+        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+    }
+
+    /// Stops the server listening on the port when it's another app's bundled `krewbot-server`. True if it did.
+    private func stopLeftoverServer() async -> Bool {
+        let ours = Bundle.main.resourceURL!.appendingPathComponent("server/krewbot-server").resolvingSymlinksInPath().path
+        guard FileManager.default.isExecutableFile(atPath: ours), let pid = Self.listeningPid(port: Self.port),
+              let path = Self.executablePath(pid), path.hasSuffix(".app/Contents/Resources/server/krewbot-server"),
+              URL(fileURLWithPath: path).resolvingSymlinksInPath().path != ours else { return false }
+        NSLog("KrewBot: stopping a server left by another copy of KrewBot (%d, %@)", pid, path)
+        kill(pid, SIGTERM)
+        for _ in 0..<40 where kill(pid, 0) == 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+        if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+        for _ in 0..<20 where await health() != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        return true
+    }
+
+    /// The process listening on a local TCP port (lsof, which every Mac has).
+    nonisolated private static func listeningPid(port: Int) -> pid_t? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        p.arguments = ["-nP", "-t", "-iTCP:\(port)", "-sTCP:LISTEN"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").first.flatMap { pid_t($0) }
+    }
+
+    nonisolated private static func executablePath(_ pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    private func health() async -> String? {
+        var r = URLRequest(url: baseURL.appendingPathComponent("health"))
+        r.timeoutInterval = 1
+        guard let (data, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let body = try? JSONDecoder().decode([String: AnyCodableValue].self, from: data),
+              case .string(let id) = body["serverId"] else { return nil }
+        return id
+    }
+
+    /// The bundled server (Resources/server) in a built app, or `bun run` from the repo while developing.
+    private func makeProcess() throws -> Process {
+        let p = Process()
+        var env: [String: String] = [
+            "HOME": NSHomeDirectory(),
+            "LANG": "en_US.UTF-8",
+            "USER": NSUserName(),
+            // GUI apps get a minimal PATH; the agent's shell needs the usual tools.
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "KREWBOT_PORT": "\(Self.port)",
+        ]
+        if let tmp = ProcessInfo.processInfo.environment["TMPDIR"] { env["TMPDIR"] = tmp }
+        let bundled = Bundle.main.resourceURL!.appendingPathComponent("server")
+        let serverBinary = bundled.appendingPathComponent("krewbot-server")
+        if FileManager.default.isExecutableFile(atPath: serverBinary.path) {
+            p.executableURL = serverBinary
+            p.arguments = ["serve"]
+            env["KREWBOT_CLAUDE_BIN"] = bundled.appendingPathComponent("claude").path
+            env["KREWBOT_OPENCODE_BIN"] = bundled.appendingPathComponent("opencode").path
+            env["KREWBOT_TAILSCALE_HELPER"] = bundled.appendingPathComponent("krewbot-tailscale").path
+        } else if let repo = Self.devRepo() {
+            p.executableURL = URL(fileURLWithPath: NSHomeDirectory() + "/.bun/bin/bun")
+            p.arguments = ["run", "src/main.ts", "serve"]
+            p.currentDirectoryURL = repo.appendingPathComponent("server")
+        } else {
+            throw NSError(domain: "KrewBot", code: 1, userInfo: [NSLocalizedDescriptionKey: "No server found in the app bundle"])
+        }
+        p.environment = env
+        let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/KrewBot")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        let logURL = logs.appendingPathComponent("server.log")
+        if !FileManager.default.fileExists(atPath: logURL.path) { FileManager.default.createFile(atPath: logURL.path, contents: nil) }
+        let log = try FileHandle(forWritingTo: logURL)
+        log.seekToEndOfFile()
+        p.standardOutput = log
+        p.standardError = log
+        return p
+    }
+
+    /// The read-only local copy a move to the cloud left (the cloud's §7.7), erased once its 7 days are over by the
+    /// server's own `erase-local-copy` (LocalCopy): for Connect mode, where this Mac runs no server.
+    static func eraseExpiredLocalCopy() async {
+        guard LocalCopy.due() else { return }
+        let bundled = Bundle.main.resourceURL!.appendingPathComponent("server/krewbot-server")
+        let env = [
+            "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8", "USER": NSUserName(),
+            "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        ]
+        let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/KrewBot")
+        try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        let logURL = logs.appendingPathComponent("server.log")
+        if !FileManager.default.fileExists(atPath: logURL.path) { FileManager.default.createFile(atPath: logURL.path, contents: nil) }
+        let log = try? FileHandle(forWritingTo: logURL)
+        log?.seekToEndOfFile()
+        defer { try? log?.close() }
+        var outcome: String?
+        if FileManager.default.isExecutableFile(atPath: bundled.path) {
+            outcome = await LocalCopy.eraseIfExpired(server: bundled, environment: env, dataDir: dataDir, log: log)
+        } else if let repo = devRepo() {
+            outcome = await LocalCopy.eraseIfExpired(
+                server: URL(fileURLWithPath: NSHomeDirectory() + "/.bun/bin/bun"), arguments: ["run", "src/main.ts"],
+                currentDirectory: repo.appendingPathComponent("server"), environment: env, dataDir: dataDir, log: log)
+        }
+        // Gone (or never a moved copy): nothing left to show or erase.
+        if outcome == "erased" || outcome == "none" { LocalCopy.until = nil }
+    }
+
+    /// While developing: KREWBOT_REPO, or the repo this app was built from.
+    static func devRepo() -> URL? {
+        if let env = ProcessInfo.processInfo.environment["KREWBOT_REPO"] { return URL(fileURLWithPath: env) }
+        if let built = Bundle.main.object(forInfoDictionaryKey: "LocalMuseRepo") as? String, !built.isEmpty,
+           FileManager.default.fileExists(atPath: built + "/server/src/main.ts") {
+            return URL(fileURLWithPath: built)
+        }
+        return nil
+    }
+}
+
+/// Just enough JSON to read /health.
+enum AnyCodableValue: Decodable {
+    case string(String), other
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) { self = .string(s) } else { self = .other }
+    }
+}
