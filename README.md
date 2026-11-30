@@ -5,12 +5,19 @@
   </picture>
 </p>
 
-A personal assistant you run yourself: on your Mac, or on an always-on server in Docker. You talk to it
-from the Mac and iPhone apps. It works with your mail and calendar, remembers what matters to you, keeps
-track of what's open, and does work in a browser and on your Mac. It runs on the model you choose: a Claude
-subscription, or an Anthropic, OpenAI, OpenRouter or Google key.
+**`localmuse` is the open-source code for Krewbot**, a personal assistant you run yourself.
 
-This repository, `localmuse`, is KrewBot's open-source code.
+Muse and other agents are great, but your personal intelligence (what your assistant knows about you, your
+people and your work) and your data should be private and local. We started `localmuse` for this. Your
+chats, memory, accounts and settings live on a machine you own: your Mac, or an always-on server of yours
+in Docker. Only what a reply needs goes to the model you choose: a Claude subscription, or an Anthropic,
+OpenAI, OpenRouter or Google key.
+
+You talk to it from the Mac and iPhone apps. It works with your mail and calendar, remembers what matters
+to you, keeps track of what's open, and does work in a browser and on your Mac.
+
+This repository is the whole assistant: the server that runs it, the Mac and iPhone apps, the embedded
+Tailscale node, the Docker image and the design ([Repository](#repository) has the map).
 
 > **Status:** early and moving fast.
 
@@ -56,21 +63,21 @@ flowchart LR
     iphone["iPhone app"] --> server
     mac["Mac app"] --> server
     others["Other Macs"] --> server
-    server["KrewBot server<br/>(Bun + SQLite)"] --> model["Model provider<br/>(your account)"]
+    server["Krewbot server<br/>(Bun + SQLite)"] --> model["Model provider<br/>(your account)"]
     server --> mail["Mail / calendar"]
     server --> web["Web, browser, connectors"]
     linkStyle 0,1,2 stroke-dasharray: 4
 ```
 
 On your Wi-Fi the apps reach the server directly, over TLS with a pinned certificate. Away from home they
-connect through the KrewBot relay: an end-to-end encrypted WebRTC channel whose keys both sides pin,
+connect through the Krewbot relay: an end-to-end encrypted WebRTC channel whose keys both sides pin,
 so the relay passes along bytes it can't read. Your
 own tailnet (Tailscale) is optional.
 
 - **One server per person** holds everything: chats, memory, accounts, settings. It runs inside the Mac app
   (Host mode) or headless in a container. Apps pair with it by scanning a QR code; away from home they
   reach it through the relay, with nothing else to install.
-- **The agent runs in an engine** (Claude Agent SDK or OpenCode) with KrewBot's tools over MCP. On a Mac
+- **The agent runs in an engine** (Claude Agent SDK or OpenCode) with Krewbot's tools over MCP. On a Mac
   it's sandboxed by the kernel to its workspace and memory unless you turn full access on.
 - **Approvals:** reading is free. Anything that leaves your machine or can't be undone (sending, paying,
   pushing, deleting) asks with one card: Allow once, Always allow (listed in Settings, with Back to Ask) or
@@ -87,9 +94,9 @@ The full design is in [docs/localmuse/design.md](docs/localmuse/design.md).
 
 ### Download
 
-- **Mac:** download the latest KrewBot from [krewbot.com](https://krewbot.com), open the DMG and drag
-  KrewBot to Applications. The app carries its own server, so there's nothing else to run.
-- **iPhone:** get KrewBot on the App Store<!-- TODO: App Store link once the listing is live -->, then scan
+- **Mac:** download the latest Krewbot from [krewbot.com](https://krewbot.com), open the DMG and drag
+  Krewbot to Applications. The app carries its own server, so there's nothing else to run.
+- **iPhone:** get Krewbot on the App Store<!-- TODO: App Store link once the listing is live -->, then scan
   the code from Devices → Add iPhone on your Mac.
 
 On first launch the Mac app asks you to:
@@ -100,10 +107,10 @@ On first launch the Mac app asks you to:
 
 ### Build from source
 
-For local development, or to build your own assistant on KrewBot. The easiest way: **ask your AI coding
+For local development, or to build your own assistant on Krewbot. The easiest way: **ask your AI coding
 agent** (Claude Code, Codex, Cursor, …) to set it up:
 
-> Set up KrewBot for me by following https://github.com/krewbot-organization/localmuse/blob/main/SETUP.md
+> Set up Krewbot for me by following https://github.com/krewbot-organization/localmuse/blob/main/SETUP.md
 
 [SETUP.md](SETUP.md) is written for agents and people alike. Everything is doable from a terminal. In short:
 
@@ -118,7 +125,7 @@ cp -R build/Build/Products/Release/KrewBot.app /Applications/
 open /Applications/KrewBot.app
 ```
 
-An app you build yourself can't use the KrewBot relay (it serves only the published apps); reach your
+An app you build yourself can't use the Krewbot relay (it serves only the published apps); reach your
 assistant away from home over your own tailnet instead ([SETUP.md, "Self-built apps"](SETUP.md#self-built-apps)).
 
 To build the iPhone app too, see [apps/README.md](apps/README.md).
@@ -158,8 +165,8 @@ Keep that secret key somewhere safe; [container/README.md](container/README.md) 
 | [`protocol/`](protocol/) | Shared fixtures for the app ↔ server protocol |
 | [`docs/localmuse/`](docs/localmuse/) | The design |
 
-Three services KrewBot talks to aren't in this repository: the relay (`localmuse-relay`, for reaching
-your assistant away from home), the hosted gateway (for the hosted version of KrewBot) and the telemetry
+Three services Krewbot talks to aren't in this repository: the relay (`localmuse-relay`, for reaching
+your assistant away from home), the hosted gateway (for the hosted version of Krewbot) and the telemetry
 ingestor (`localmuse-telemetry`). They're run privately. The tests that need the relay skip when it isn't
 checked out next to this one (`RELAY_DIR`); the server's messages to the gateway are tested against the
 gateway's own signed vectors (`protocol/fixtures/cloud`).
