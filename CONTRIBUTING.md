@@ -46,5 +46,4 @@ cd server && bun run lint && bun run format:check && bun run typecheck && bun ru
 CI runs the same, plus the Go and Swift checks. Keep commits focused, and say in the description what
 you changed and how you tested it.
 
-By contributing you agree that your work is released under the [PolyForm Noncommercial License](LICENSE), and
-that THREE NINE O SEVEN LLC may also license it under other terms, including commercial licenses.
+By contributing you agree that your work is released under the [MIT License](LICENSE).
