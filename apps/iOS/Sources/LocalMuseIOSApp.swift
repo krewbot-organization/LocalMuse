@@ -43,15 +43,17 @@ final class PhoneModel {
     init() {
         NotificationRouter.shared.install()
         // A fresh install starts unpaired: iOS kept the Keychain items of an install deleted before (FreshInstall).
-        if UITestServer.credentials() == nil,
+        if UITestServer.credentials() == nil, !UITestServer.isOnboarding,
            FreshInstall.isFirstLaunch(defaults: .standard, cacheDirectory: Self.cacheDirectory) {
             FreshInstall.clearKeychain()
         }
         // Only push keys and assistants' keys belong in the group the extension shares; anything older moves out.
         SharedKeychainCleanup.run(sharedGroup: PushKey.sharedAccessGroup())
         let test = UITestServer.credentials()
-        assistants = AssistantList(keepsAllConnected: false, defaults: test == nil ? .standard : nil) { [unowned self] creds in
-            self.makeSession(creds, cache: test == nil ? nil : UITestServer.cacheDirectory)
+        // A UI test keeps nothing between runs, also one that starts on the first-run screens.
+        let testing = test != nil || UITestServer.isOnboarding
+        assistants = AssistantList(keepsAllConnected: false, defaults: testing ? nil : .standard) { [unowned self] creds in
+            self.makeSession(creds, cache: testing ? UITestServer.cacheDirectory : nil)
         }
         assistants.onAdd = { [weak self] in self?.adding = true }
         assistants.onForget = { [weak self] s in self?.forgot(s) }
@@ -63,6 +65,7 @@ final class PhoneModel {
             assistants.add(test)
             return
         }
+        if UITestServer.isOnboarding { return }
         assistants.restore(CredentialStore.loadAll())
         watchAccount()
     }
@@ -99,7 +102,7 @@ final class PhoneModel {
     func paired(_ creds: ServerCredentials) {
         linkToPair = nil
         adding = false
-        try? CredentialStore.save(creds)
+        if !UITestServer.isOnboarding { try? CredentialStore.save(creds) }
         assistants.add(creds)
     }
 
@@ -226,9 +229,11 @@ struct LocalMuseIOSApp: App {
                     FirstRunView(session: session)
                 } else if let session = model.session {
                     RootView(session: session, features: PlatformFeatures(canAddDevices: true, onUnpair: { model.unpair() }))
-                } else if PublishedBuild.isPublished, !model.pairingByCode, model.linkToPair == nil, UITestServer.credentials() == nil {
-                    // The first run (D156): Sign in with Apple, or today's pairing.
-                    AccountWelcome(onPair: { model.pairingByCode = true })
+                } else if PublishedBuild.isPublished || UITestServer.isOnboarding, !model.pairingByCode, model.linkToPair == nil,
+                          UITestServer.credentials() == nil {
+                    // The first run (D156): your Mac's assistant (Sign in with Apple), a private server (KrewBot
+                    // Cloud, D189), or today's pairing.
+                    AccountWelcome(onPair: { model.pairingByCode = true }, onPaired: { creds in model.paired(creds) })
                 } else {
                     PairingView(startWith: model.linkToPair, onCancel: PublishedBuild.isPublished ? { model.pairingByCode = false } : nil) { creds in
                         model.paired(creds)
