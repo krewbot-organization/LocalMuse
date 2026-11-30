@@ -1,4 +1,9 @@
-# KrewBot
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.png">
+    <img src="docs/brand/banner-light.png" width="100%" alt="Krewbot: personal intelligence you own.">
+  </picture>
+</p>
 
 A personal assistant you run yourself: on your Mac, or on an always-on server in Docker. You talk to it
 from the Mac and iPhone apps. It works with your mail and calendar, remembers what matters to you, keeps
@@ -7,8 +12,7 @@ subscription, or an Anthropic, OpenAI, OpenRouter or Google key.
 
 This repository, `localmuse`, is KrewBot's open-source code.
 
-> **Status:** early and moving fast. There are no releases yet: you build the apps from source (a few
-> commands, below).
+> **Status:** early and moving fast.
 
 ## Screenshots
 
@@ -81,7 +85,23 @@ The full design is in [docs/localmuse/design.md](docs/localmuse/design.md).
 
 ## Get started
 
-The easiest way: **ask your AI coding agent** (Claude Code, Codex, Cursor, …) to set it up:
+### Download
+
+- **Mac:** download the latest KrewBot from [krewbot.com](https://krewbot.com), open the DMG and drag
+  KrewBot to Applications. The app carries its own server, so there's nothing else to run.
+- **iPhone:** get KrewBot on the App Store<!-- TODO: App Store link once the listing is live -->, then scan
+  the code from Devices → Add iPhone on your Mac.
+
+On first launch the Mac app asks you to:
+
+1. connect a model;
+2. choose a passcode;
+3. name your assistant.
+
+### Build from source
+
+For local development, or to build your own assistant on KrewBot. The easiest way: **ask your AI coding
+agent** (Claude Code, Codex, Cursor, …) to set it up:
 
 > Set up KrewBot for me by following https://github.com/krewbot-organization/localmuse/blob/main/SETUP.md
 
@@ -98,23 +118,10 @@ cp -R build/Build/Products/Release/KrewBot.app /Applications/
 open /Applications/KrewBot.app
 ```
 
-The app carries its own server, so there's nothing else to run. An app you build yourself can't use the KrewBot relay (it serves only the
-published apps); reach your assistant away from home over your own tailnet instead
-([SETUP.md, "Self-built apps"](SETUP.md#self-built-apps)). On first launch it asks you to:
+An app you build yourself can't use the KrewBot relay (it serves only the published apps); reach your
+assistant away from home over your own tailnet instead ([SETUP.md, "Self-built apps"](SETUP.md#self-built-apps)).
 
-1. connect a model;
-2. choose a passcode;
-3. name your assistant.
-
-**Or download a release.** The newest published release is at
-[releases/latest](../../releases/latest): download `KrewBot.dmg`, open it and drag KrewBot to Applications
-(how releases are made: [docs/releasing.md](docs/releasing.md)).
-
-**Or a dev release.** Builds for testing are dev releases (`vX.Y.Z-dev.N` tags, published as pre-releases
-on the releases page); CI never builds the apps ([docs/releasing.md](docs/releasing.md)).
-
-To use it on your iPhone, build the iPhone app (see [apps/README.md](apps/README.md)) and scan the
-code from Devices → Add iPhone.
+To build the iPhone app too, see [apps/README.md](apps/README.md).
 
 <details>
 <summary>Just the server, without the app</summary>
