@@ -172,5 +172,5 @@ Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) fi
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE): free for personal use; business use needs a license from
-THREE NINE O SEVEN LLC. Third-party notices are in [NOTICE.md](NOTICE.md).
+[MIT](LICENSE). Third-party notices are in [NOTICE.md](NOTICE.md). For use of our name and logo, see
+[TRADEMARKS.md](TRADEMARKS.md).

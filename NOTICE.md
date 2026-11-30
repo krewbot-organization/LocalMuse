@@ -1,7 +1,6 @@
 # Notice
 
-This repository is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): free for personal
-and other noncommercial use. Business use needs a license from THREE NINE O SEVEN LLC.
+This repository is licensed under the [MIT License](LICENSE).
 
 ## Third-party logos
 
