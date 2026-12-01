@@ -133,4 +133,10 @@ final class PairingTests: XCTestCase {
         XCTAssertFalse(try status(#"{"url":"wss://r","aid":"a","link":"off","byDevice":true}"#).joinCanBeTriedNow) // under way
         XCTAssertFalse(try status(#"{"url":"wss://r","aid":"a","link":"ready","registeredBy":"device","retry":{"at":1,"error":"unavailable"}}"#).joinCanBeTriedNow) // joined
     }
+
+    /// A plain ws:// address is used only on this device: elsewhere the token would go in the clear, unpinned.
+    func testPlainAddressesOnlyOnThisDevice() {
+        let c = ServerCredentials(serverId: "s", name: "KrewBot", token: "t", addresses: ["ws://192.168.1.20:7777", "http://mac.local:7777", "ws://127.0.0.1:7777", "wss://192.168.1.20:7777"], fingerprint: "f")
+        XCTAssertEqual(c.endpoints.map(\.url.absoluteString), ["ws://127.0.0.1:7777", "wss://192.168.1.20:7777"])
+    }
 }

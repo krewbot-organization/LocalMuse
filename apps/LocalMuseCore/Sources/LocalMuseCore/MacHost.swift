@@ -37,3 +37,26 @@ public extension MacHost {
     func openPermission(_ id: String) async {}
     func setPermission(_ id: String, on: Bool) async {}
 }
+
+/// The assistants the user let use this Mac's tools besides the ones that are theirs anyway (this Mac's own, one it
+/// moved to, one joined through their KrewBot account): by server id, on this Mac only. A pairing link alone never
+/// adds one: whoever runs that assistant would read this Mac's cookies, files and messages.
+public enum MacToolsTrust {
+    static let key = "macTools.allowed"
+
+    public static func allows(_ serverId: String, defaults: UserDefaults = .standard) -> Bool {
+        (defaults.stringArray(forKey: key) ?? []).contains(serverId)
+    }
+
+    /// The update that brought this (2026-12-01): the assistants already here keep the tools they had.
+    public static func keepExisting(_ serverIds: [String], defaults: UserDefaults = .standard) {
+        guard defaults.object(forKey: key) == nil else { return }
+        defaults.set(serverIds.sorted(), forKey: key)
+    }
+
+    public static func set(_ serverId: String, _ on: Bool, defaults: UserDefaults = .standard) {
+        var ids = Set(defaults.stringArray(forKey: key) ?? [])
+        if on { ids.insert(serverId) } else { ids.remove(serverId) }
+        defaults.set(ids.sorted(), forKey: key)
+    }
+}

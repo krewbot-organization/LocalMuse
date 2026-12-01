@@ -17,6 +17,9 @@ import { notification, type RpcRouter } from "../rpc/router.ts";
 import { lanBindAddresses, type LanBind, type LanCertificate } from "../net/tls.ts";
 import type { NamedCert } from "../tailscale/system-cert.ts";
 
+/** Files are shown, never run: an HTML or SVG file opened from here can't script this server's origin. */
+const FILE_HEADERS = { "x-content-type-options": "nosniff", "content-security-policy": "sandbox" };
+
 type TlsCert = { cert: string; key: string; serverName?: string };
 
 const log = logger("http");
@@ -256,7 +259,8 @@ export class HttpServers {
         return await this.pair(req);
       }
 
-      const token = bearer(req) ?? url.searchParams.get("token");
+      // The header only: a token in a URL ends up in histories, logs and a served page's own location.
+      const token = bearer(req);
       const auth = await this.s.auth.authenticate(token);
       if ("error" in auth) return Response.json({ error: auth.error }, { status: 401 });
 
@@ -279,7 +283,11 @@ export class HttpServers {
       if (m && req.method === "GET") {
         const a = this.s.attachments.get(m[1]!);
         return new Response(Bun.file(this.s.attachments.filePath(a.id)), {
-          headers: { "content-type": a.mime, "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(a.name)}` },
+          headers: {
+            ...FILE_HEADERS,
+            "content-type": a.mime,
+            "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(a.name)}`,
+          },
         });
       }
       const lib = path.match(/^\/library\/(.+)$/);
@@ -288,6 +296,7 @@ export class HttpServers {
         const disposition = url.searchParams.has("download") ? "attachment" : "inline";
         return new Response(Bun.file(file), {
           headers: {
+            ...FILE_HEADERS,
             "content-type": item.mime,
             "content-disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(item.name)}`,
           },

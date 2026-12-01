@@ -1,8 +1,8 @@
 // Several assistants on one device (decided 2026-11-24; the relay and the server already allow several per device):
 // some on this Mac, some on another machine, some hosted in the cloud. Each has its own Session, Keychain item
 // (CredentialStore), pass and push grant. One is in front: the window shows it, and the switcher (the Mac's rail,
-// the iPhone's picker) changes which. The Mac keeps every assistant connected, so each can use the Mac's tools and
-// the rail shows what's new on each; the iPhone connects only the one in front (connecting wakes a hosted assistant
+// the iPhone's picker) changes which. The Mac keeps every assistant connected, so the ones allowed can use the Mac's tools
+// (MacToolsTrust) and the rail shows what's new on each; the iPhone connects only the one in front (connecting wakes a hosted assistant
 // that's asleep), and the others reach it by push, each alert naming its assistant.
 import LocalMuseCore
 import Observation

@@ -203,6 +203,21 @@ public final class Session {
 
     /// The Mac app: runs the Mac tools and imports cookies (design §13, §14). nil on the iPhone.
     public var macHost: MacHost?
+    /// Whether this assistant may use the Mac's tools: this Mac's own, one it moved to, or one the user allowed in
+    /// its Settings. Another assistant on the rail isn't offered them, and a call from it is refused: pairing with
+    /// someone's assistant mustn't hand it this Mac's cookies, files and messages.
+    public var usesMacTools = false {
+        didSet {
+            guard oldValue != usesMacTools, let macHost, state == .connected, let connection else { return }
+            Task { [usesMacTools, screenLocked] in
+                try? await connection.macRegister(tools: usesMacTools ? macHost.availableTools : [])
+                if usesMacTools, screenLocked { try? await connection.macSetLocked(true) }
+            }
+        }
+    }
+    static let macToolsOff = "This Mac's tools are off for this assistant: turn them on in its Settings → Privacy & Security."
+    /// The Mac's tools when this assistant may use them.
+    private var macTools: MacHost? { usesMacTools ? macHost : nil }
 
     public var credentials: ServerCredentials
     /// Reaches the relay route; made from this device's key the first time it's needed (tests set their own).
@@ -937,7 +952,7 @@ public final class Session {
     /// cards that need someone here say "Unlock your Mac to continue" and carry on once it's unlocked.
     func screenLockChanged(_ locked: Bool) {
         screenLocked = locked
-        guard macHost != nil, state == .connected, let connection else { return }
+        guard macTools != nil, state == .connected, let connection else { return }
         Task { try? await connection.macSetLocked(locked) }
     }
 
@@ -1017,7 +1032,7 @@ public final class Session {
                     try await renewExpiredPass(over: c, relay: credentials.relay!)
                     try await synchronize(c)
                 }
-                if let macHost {
+                if let macHost = macTools {
                     try await c.macRegister(tools: macHost.availableTools)
                     if screenLocked { try? await c.macSetLocked(true) } // locked while it was away (D137)
                 }
@@ -1520,8 +1535,12 @@ public final class Session {
         case .browserFrame(let id, let data, let width, let height):
             if let jpeg = Data(base64Encoded: data) { browserFrames[id] = BrowserFrame(jpeg: jpeg, width: width, height: height) }
         case .macCall(let callId, let tool, let args):
-            guard let macHost, let conn = connection else { return }
+            guard let conn = connection, macHost != nil else { return }
             Task {
+                guard let macHost = macTools else {
+                    try? await conn.macResult(MacToolResult(text: Self.macToolsOff, isError: true), callId: callId)
+                    return
+                }
                 let result = await macHost.run(tool: tool, args: args)
                 try? await conn.macResult(result, callId: callId)
             }
@@ -2222,18 +2241,18 @@ public final class Session {
     // The Mac (design §13, §14).
     /// Turns Messages on in answer to an access card (or from Settings), then tells the server.
     public func turnOnMessages(answering messageId: String? = nil) async throws {
-        guard let macHost else { throw ConnectionError.rpc(code: 0, message: "Turn Messages on in KrewBot on your Mac.") }
+        guard let macHost = macTools else { throw ConnectionError.rpc(code: 0, message: macHost == nil ? "Turn Messages on in KrewBot on your Mac." : Self.macToolsOff) }
         try await macHost.enableMessages()
         try await conn().macRegister(tools: macHost.availableTools, messageId: messageId)
     }
     public func turnOffMessages() async {
         macHost?.disableMessages()
-        if let macHost { try? await conn().macRegister(tools: macHost.availableTools) }
+        if let macHost = macTools { try? await conn().macRegister(tools: macHost.availableTools) }
     }
     /// Reads the cookies on this Mac and sends them to the server's browser. Returns how many it took.
     @discardableResult
     public func importCookies(from browser: CookieBrowser, site: String?, answering messageId: String? = nil) async throws -> Int {
-        guard let macHost else { throw ConnectionError.rpc(code: 0, message: "Import cookies from KrewBot on your Mac.") }
+        guard let macHost = macTools else { throw ConnectionError.rpc(code: 0, message: macHost == nil ? "Import cookies from KrewBot on your Mac." : Self.macToolsOff) }
         let cookies = try await macHost.readCookies(from: browser, site: site)
         return try await conn().importCookies(ImportCookies(messageId: messageId, browser: browser, site: site, cookies: cookies)).imported
     }

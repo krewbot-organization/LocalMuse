@@ -398,6 +398,7 @@ final class IntegrationTests: XCTestCase {
     func testTheMacsScreenLockReachesTheiPhone() async throws {
         let host = Session(credentials: server.hostCredentials)
         host.macHost = LockTestMacHost()
+        host.usesMacTools = true // its own assistant
         host.screenLocked = true // locked before it connected
         host.start()
         try await eventually(15, "host connected") { host.isConnected }
@@ -424,6 +425,52 @@ final class IntegrationTests: XCTestCase {
         phone.screenLockChanged(false)
         try await Task.sleep(nanoseconds: 500_000_000)
         XCTAssertEqual(phone.info?.macLocked, true)
+    }
+
+    /// An assistant the Mac's tools aren't on for gets nothing of the Mac (not even its lock), until the user turns
+    /// them on in its Settings; a tool call meanwhile is refused.
+    @MainActor
+    func testTheMacsToolsOnlyOnceTurnedOn() async throws {
+        let host = Session(credentials: server.hostCredentials)
+        host.macHost = LockTestMacHost()
+        host.screenLocked = true
+        host.start()
+        try await eventually(15, "host connected") { host.isConnected }
+        let code = try await host.createPairingCode()
+        var payload = try PairingPayload(link: code.link)
+        payload.addresses = [server.info.lanUrl]
+        var creds = try await Pairing.pair(payload, deviceName: "Tools iPhone", platform: .iphone)
+        creds.addresses = [server.info.lanUrl]
+        let phone = Session(credentials: creds)
+        phone.start()
+        defer { phone.stop(); host.stop() }
+        try await eventually(15, "phone connected") { phone.isConnected }
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertNil(phone.info?.macLocked, "off: the Mac registered nothing")
+        do {
+            try await host.importCookies(from: .chrome, site: "example.com")
+            XCTFail("cookies went to an assistant the tools are off for")
+        } catch ConnectionError.rpc(_, let message) {
+            XCTAssertEqual(message, Session.macToolsOff)
+        }
+
+        host.usesMacTools = true
+        try await eventually(10, "on: it registers, and says it's locked") { phone.info?.macLocked == true }
+    }
+
+    /// Who may use the Mac's tools: kept per server id; the assistants already here when it came keep them.
+    func testMacToolsTrust() throws {
+        let d = try XCTUnwrap(UserDefaults(suiteName: "MacToolsTrustTests"))
+        d.removePersistentDomain(forName: "MacToolsTrustTests")
+        MacToolsTrust.keepExisting(["a", "b"], defaults: d)
+        XCTAssertTrue(MacToolsTrust.allows("a", defaults: d))
+        MacToolsTrust.set("a", false, defaults: d)
+        MacToolsTrust.keepExisting(["a"], defaults: d) // only once
+        XCTAssertFalse(MacToolsTrust.allows("a", defaults: d))
+        XCTAssertTrue(MacToolsTrust.allows("b", defaults: d))
+        XCTAssertFalse(MacToolsTrust.allows("c", defaults: d))
+        MacToolsTrust.set("c", true, defaults: d)
+        XCTAssertTrue(MacToolsTrust.allows("c", defaults: d))
     }
 
     /// The Tracking, Library and check-in actions behind the Phase 2 screens.

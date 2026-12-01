@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import { logger } from "../core/log.ts";
 
 const log = logger("memory");
@@ -73,8 +73,12 @@ export class Wiki {
 
   async init(): Promise<void> {
     for (const [name, content] of Object.entries(SEED)) {
-      const path = join(this.dir, name);
-      if (!existsSync(path)) writeFileSync(path, content);
+      // "wx": never through a link the agent left in a page's place.
+      try {
+        writeFileSync(join(this.dir, name), content, { flag: "wx" });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      }
     }
     try {
       await this.setUp();
@@ -117,15 +121,48 @@ export class Wiki {
   }
 
   read(name: string): string {
-    const path = join(this.dir, name);
-    return existsSync(path) ? readFileSync(path, "utf8") : "";
+    const path = this.page(name);
+    if (!path) return "";
+    let fd: number;
+    try {
+      fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    } catch (err) {
+      if (["ENOENT", "ELOOP"].includes((err as NodeJS.ErrnoException).code ?? "")) return "";
+      throw err;
+    }
+    try {
+      return readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
+    }
   }
 
   write(name: string, content: string, commitMessage: string): Promise<string | undefined> {
     return this.serialized(async () => {
-      writeFileSync(join(this.dir, name), content);
+      const path = this.page(name);
+      if (!path) throw new Error(`${name} isn't a page in the memory wiki`);
+      const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW);
+      try {
+        writeFileSync(fd, content);
+      } finally {
+        closeSync(fd);
+      }
       return this.commitNow(commitMessage);
     });
+  }
+
+  /** A page's path, or undefined when its folder is outside the wiki. The page itself is opened with O_NOFOLLOW: the
+   *  agent can make symlinks in its sandbox, and this process isn't sandboxed. As the Library does for the workspace.
+   *  shortcut: a folder swapped for a link between this check and the open still races; openat when it matters. */
+  private page(name: string): string | undefined {
+    const path = join(this.dir, name);
+    try {
+      const parent = realpathSync(dirname(path));
+      const root = realpathSync(this.dir);
+      return parent === root || parent.startsWith(root + sep) ? path : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Commit everything if anything changed. Returns the commit hash, or undefined if nothing changed. */

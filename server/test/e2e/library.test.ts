@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 
@@ -93,6 +93,32 @@ describe("library", () => {
     await expect(t.host.call("library.delete", { id: "ws:../memory/MEMORY.md" })).rejects.toThrow();
     expect(existsSync(join(t.dirs.userDir, "memory/MEMORY.md"))).toBe(true);
     expect((await t.host.call("library.list", {})).items.map((i) => i.name)).not.toContain(".secret");
+  });
+
+  test("memory pages that lead out of the wiki are neither read nor written (a symlink the agent made)", async () => {
+    const memory = join(t.dirs.userDir, "memory");
+    const tokenPath = join(t.dirs.dataDir, "host-token");
+    const token = readFileSync(tokenPath, "utf8");
+    rmSync(join(memory, "MEMORY.md"), { force: true });
+    symlinkSync(tokenPath, join(memory, "MEMORY.md"));
+    rmSync(join(memory, "SOUL.md"), { force: true });
+    symlinkSync(tokenPath, join(memory, "SOUL.md"));
+    expect(t.app.services.wiki.read("MEMORY.md")).toBe("");
+    expect(t.app.services.wiki.read("../../Library/x")).toBe("");
+    await expect(t.host.call("memory.set", { page: "soul", text: "overwritten" })).rejects.toThrow();
+    expect(readFileSync(tokenPath, "utf8")).toBe(token);
+  });
+
+  test("files are served as files: the token only in the header, never run as a page", async () => {
+    const token = readFileSync(t.app.hostTokenPath, "utf8");
+    const ws = join(t.dirs.userDir, "workspace");
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(join(ws, "page.html"), "<script>alert(1)</script>");
+    expect((await fetch(`${t.baseUrl}/library/${encodeURIComponent("ws:page.html")}?token=${token}`)).status).toBe(401);
+    const r = await get("ws:page.html");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("content-security-policy")).toBe("sandbox");
   });
 
   test("Tracking items show up in search too", async () => {

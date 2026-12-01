@@ -15,7 +15,7 @@ final class AppModel {
     let macTools = MacToolsHost()
     let dialer = makeTailnetDialer()
     /// Every assistant this Mac reaches: its own (Host mode) first, then the ones it's paired with elsewhere, on
-    /// another machine or in the cloud. All stay connected, each with this Mac's tools; the rail switches between them.
+    /// another machine or in the cloud. All stay connected; the rail switches between them. This Mac's tools go only to its own, one it moved to, one joined through the KrewBot account, and the ones the user allowed (MacToolsTrust).
     @ObservationIgnored private(set) var assistants: AssistantList!
     /// nil until the first launch's choice. Host: this Mac runs its own assistant too. Connect: it doesn't.
     private(set) var mode = AppMode.saved
@@ -77,6 +77,7 @@ final class AppModel {
         // The assistants this Mac is paired with, whichever the mode; the built-in Tailscale only for one on a
         // tailnet (decisions of 2026-11-12: the relay reaches the rest from anywhere).
         let saved = CredentialStore.loadAll()
+        MacToolsTrust.keepExisting(saved.map(\.serverId))
         if saved.contains(where: \.reachesTailnet) { dialer.start() }
         assistants.restore(saved)
         watchAccount()
@@ -92,6 +93,7 @@ final class AppModel {
         join.have = { [unowned self] in assistants.sessions.map(\.credentials) }
         join.onJoined = { [weak self] creds in
             try? CredentialStore.save(creds)
+            MacToolsTrust.set(creds.serverId, true) // theirs: joined through their own KrewBot account
             self?.assistants.add(creds, activate: false)
         }
         join.onOpen = { [weak self] aid in
@@ -154,6 +156,9 @@ final class AppModel {
 
     /// Paired with another assistant: it's kept, and comes to the front.
     func paired(_ creds: ServerCredentials) {
+        // A link names its own server id: one can't take an assistant's place here, nor its Mac tools.
+        guard creds.serverId != server.credentials?.serverId else { return }
+        MacToolsTrust.set(creds.serverId, false)
         try? CredentialStore.save(creds)
         if creds.reachesTailnet { dialer.start() }
         else if !(assistants.sessions.contains { $0.credentials.reachesTailnet }) { dialer.stop() } // started for a link that wasn't the one used
@@ -163,7 +168,7 @@ final class AppModel {
     }
 
     /// A pairing link, clicked: asks first, naming who and where (any web page can open a
-    /// link, and a paired assistant gets this Mac's tools). With assistants here: add this one beside them?
+    /// link). With assistants here: add this one beside them?
     /// Otherwise: pair?
     func offer(_ text: String) {
         guard let link = try? PairingLink(link: text) else { return }
@@ -180,6 +185,7 @@ final class AppModel {
     private func forgot(_ s: Session) {
         s.forgetOfflinePasscode()
         CredentialStore.delete(serverId: s.credentials.serverId)
+        MacToolsTrust.set(s.credentials.serverId, false)
         knownPending[s.credentials.serverId] = nil
         if !(assistants.sessions.contains { $0.credentials.reachesTailnet }) { dialer.stop() }
     }
@@ -220,10 +226,11 @@ final class AppModel {
         guard let creds else { return }
         // A new host token (Erase everything restarted the server empty) is a new assistant on this Mac.
         if let old = hostSession, old.credentials.serverId != creds.serverId { assistants.drop(old.credentials.serverId) }
-        assistants.add(creds, activate: assistants.isEmpty, first: true)
+        MacToolsTrust.set(creds.serverId, true)
+        assistants.add(creds, activate: assistants.isEmpty, first: true).usesMacTools = true
     }
 
-    /// A session for one assistant, with this Mac's tools; its notifications name it once there are several.
+    /// A session for one assistant, with this Mac's tools when it may use them; its notifications name it once there are several.
     private func makeSession(_ creds: ServerCredentials, test: Bool) -> Session {
         let cache = test ? UITestServer.cacheDirectory
             : FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("KrewBot")
@@ -238,10 +245,13 @@ final class AppModel {
             LocalNotifications.alert(alert, from: self.assistants.source(for: s))
         }
         s.macHost = macTools
+        // From what this Mac knows, never from the addresses: a pairing link chooses those.
+        s.usesMacTools = MacToolsTrust.allows(creds.serverId)
         // After a move to a server (design §17): this Mac connects there; its own copy stays on disk.
         s.onHandoff = { [weak self] creds in
             guard let self else { return }
             try? CredentialStore.save(creds)
+            MacToolsTrust.set(creds.serverId, true) // this Mac's own assistant, moved
             self.assistants.add(creds)
             self.choose(.connect)
         }
@@ -446,7 +456,7 @@ struct LocalMuseMacApp: App {
             } message: {
                 Text((["Your other assistants stay: switch between them from the left of the window (⌘1, ⌘2…)."] +
                     (model.addingLink?.link.confirmation.details ?? []) +
-                    ["Only pair with an assistant you set up or someone shared with you: it can use this Mac's tools."])
+                    ["Only pair with an assistant you set up or someone shared with you. It can use this Mac's tools only once you turn them on in its Settings."])
                     .joined(separator: "\n"))
             }
             .alert(model.openedLink?.link.confirmation.title ?? "", isPresented: Binding(
@@ -461,7 +471,7 @@ struct LocalMuseMacApp: App {
                 Button("Cancel", role: .cancel) { model.openedLink = nil }
             } message: {
                 Text(((model.openedLink?.link.confirmation.details ?? []) +
-                    ["Only pair with an assistant you set up or someone shared with you: it can use this Mac's tools."])
+                    ["Only pair with an assistant you set up or someone shared with you. It can use this Mac's tools only once you turn them on in its Settings."])
                     .joined(separator: "\n"))
             }
             #if DEBUG

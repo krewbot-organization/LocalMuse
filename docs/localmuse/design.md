@@ -195,10 +195,12 @@ This document records every decision from the two design interviews (2026-11-05 
   answer in 5 s), catches up with `sync.since`, and stops only when the pairing can't work as it stands
   (shown as "pair again"). Both apps take a relay link wherever they take a pairing link: pasted, scanned (iPhone),
   or clicked (`krewbot://`, registered by both apps; `PairingLink` tells `?d=` from `?a=`). A clicked
-  link always asks first (approved 2026-11-12): any web page can open one, and a paired assistant gets the
-  Mac's tools, so the app names who and where (server name and ID, or assistant ID and relay host) and
+  link always asks first (approved 2026-11-12): any web page can open one, so the app names who and where (server name and ID, or assistant ID and relay host) and
   pairs only on Pair; it never switches the Mac's mode by itself, and does nothing while already paired.
-  Pasted and scanned links pair at once (the person put them there). **Files through the relay
+  Pasted and scanned links pair at once (the person put them there). **The Mac's tools (2026-12-01):** only
+  for this Mac's own assistant, one it moved to, one joined through the user's KrewBot account, and one the user
+  allowed in its Settings → Privacy ("Use this Mac's tools", off by default): a pairing link alone never hands
+  someone's assistant this Mac's cookies, files and messages. A call from another is refused. **Files through the relay
   (approved 2026-11-12):** attachments and Library files are plain HTTP on the direct route; the relay route
   has no HTTP, so each upload or download gets a data channel of its own (label `file`) that the device opens
   on the session's peer connection once it has its pass (`server/src/relay/files.ts`, `Relay/ChannelFiles.swift`).

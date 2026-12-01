@@ -487,6 +487,19 @@ struct SettingsPageView: View {
         } footer: {
             Text("The boundary the assistant works within. Only you change these: the assistant can ask, never loosen them itself.")
         }
+        if session.macHost != nil, !session.thisDeviceIsHost {
+            Section {
+                Toggle("Use this Mac's tools", isOn: .init(
+                    get: { session.usesMacTools },
+                    set: { on in
+                        session.usesMacTools = on
+                        MacToolsTrust.set(session.credentials.serverId, on)
+                    }))
+                    .accessibilityIdentifier("privacy.macTools")
+            } footer: {
+                Text("On: this assistant can use this Mac like its own: screenshots, the clipboard, Notes, Messages and the browsers' sign-ins. Turn it on only for an assistant you trust.")
+            }
+        }
         MacPermissionsSection(session: session)
         AlwaysSection(session: session)
         if let line = session.calendarSharedWithFriends {

@@ -36,6 +36,18 @@ enum SpaceDocument {
         })();
         """
     }
+
+    /// Watches for the user's own clicks on links, in a world the page's scripts can't reach: a link opens only when
+    /// the user clicked it (`isTrusted`), never when a script clicks one with the page's data in its address. On the
+    /// window, at document start, so it hears the click before any listener of the page can change the link.
+    static let tapWatcher = """
+    const note = (e) => {
+      const a = e.isTrusted ? e.composedPath().find((n) => n instanceof HTMLAnchorElement && n.href) : null;
+      if (a) window.webkit.messageHandlers.krewbotTap.postMessage(a.href);
+    };
+    window.addEventListener("click", note, true);
+    window.addEventListener("auxclick", note, true);
+    """
 }
 
 /// Runs one Space in a WKWebView. Separate from SwiftUI so tests can drive it.
@@ -47,6 +59,10 @@ final class SpaceWebController: NSObject, WKNavigationDelegate, WKScriptMessageH
     /// Called for a link to a website the user activated.
     var onOpenLink: (URL) -> Void = { _ in }
     private var pendingSave: Task<Void, Never>?
+    /// Where the tap watcher runs, apart from the page.
+    let tapWorld = WKContentWorld.world(name: "krewbot-taps")
+    /// The link the user last clicked, and when.
+    private var tapped: (url: URL, at: ContinuousClock.Instant)?
     private let saveDelay: Duration
 
     init(saveDelay: Duration = .milliseconds(400)) {
@@ -60,6 +76,7 @@ final class SpaceWebController: NSObject, WKNavigationDelegate, WKScriptMessageH
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
         config.userContentController.add(WeakHandler(self), name: "krewbot")
+        config.userContentController.add(WeakHandler(self), contentWorld: tapWorld, name: "krewbotTap")
         webView.navigationDelegate = self
         #if os(macOS)
         webView.setValue(false, forKey: "drawsBackground")
@@ -74,6 +91,7 @@ final class SpaceWebController: NSObject, WKNavigationDelegate, WKScriptMessageH
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(WKUserScript(source: SpaceDocument.bridge(state: state), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.addUserScript(WKUserScript(source: SpaceDocument.tapWatcher, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: tapWorld))
         webView.loadHTMLString(SpaceDocument.wrap(html), baseURL: nil)
     }
 
@@ -90,6 +108,10 @@ final class SpaceWebController: NSObject, WKNavigationDelegate, WKScriptMessageH
     nonisolated func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let text = message.body as? String else { return }
         MainActor.assumeIsolated {
+            if message.name == "krewbotTap" {
+                if let url = URL(string: text) { tapped = (url, .now) }
+                return
+            }
             lastSaved = text
             pendingSave?.cancel()
             pendingSave = Task { [weak self, saveDelay] in
@@ -108,10 +130,19 @@ final class SpaceWebController: NSObject, WKNavigationDelegate, WKScriptMessageH
             if action.navigationType == .other, url?.absoluteString == "about:blank" || url == nil {
                 return decisionHandler(.allow)
             }
-            if action.navigationType == .linkActivated, let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
-                onOpenLink(url)
-            }
             decisionHandler(.cancel)
+            guard action.navigationType == .linkActivated, let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") else { return }
+            // The watcher's note of the click may arrive just after the navigation: wait for it a moment.
+            Task { [weak self] in
+                for _ in 0..<5 {
+                    guard let self else { return }
+                    if let t = self.tapped, t.url == url, ContinuousClock.now - t.at < .seconds(2) {
+                        self.tapped = nil
+                        return self.onOpenLink(url)
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
         }
     }
 }
