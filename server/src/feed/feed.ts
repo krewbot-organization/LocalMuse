@@ -57,7 +57,7 @@ export class Feed {
   /** Adds or updates a post. `passId` is the turn that wrote it (the cap counts posts per pass). Returns a refusal as a string. */
   post(input: PostInput, source: CheckedSource, passId: string): { post: FeedPost; updated: boolean } | string {
     const tracked = this.tracking.openBySource(source.sourceRef);
-    if (tracked) return `Already in Tracking as "${tracked.title}" [${tracked.id}]: don't post it to the Feed too.`;
+    if (tracked) return `Already in To-do as "${tracked.title}" [${tracked.id}]: don't post it to the Feed too.`;
 
     const bySource = this.rowBySource(source.sourceRef);
     let target: Row | undefined;
@@ -68,7 +68,7 @@ export class Feed {
         return `Another post [${bySource.id}] already uses ${source.sourceRef}; update that one instead.`;
     } else target = bySource;
 
-    if (target?.status === "tracked") return `The user moved this to Tracking: don't post it to the Feed again.`;
+    if (target?.status === "tracked") return `The user moved this to To-do: don't post it to the Feed again.`;
     if (target?.status === "hidden")
       return `This post was hidden${target.feedback ? " (the user wants less like it)" : ""}: don't post it again.`;
     if (target?.pass_id !== passId && this.countForPass(passId) >= MAX_POSTS_PER_PASS) {

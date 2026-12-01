@@ -1268,7 +1268,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const fromFriends = friendsOn() ? (friendNotes.get(chatId) ?? []) : [];
       if (friendsOn()) friendNotes.delete(chatId);
       return [
-        { heading: "Tracking updates", notes: services.tracking.takeAgentNotes(chatId) },
+        { heading: "To-do updates", notes: services.tracking.takeAgentNotes(chatId) },
         { heading: "Browsers", notes: services.browsers.takeAgentNotes(chatId) },
         { heading: "Cards", notes: takeSkippedNotes(chatId) },
         {

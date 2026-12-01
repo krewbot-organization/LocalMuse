@@ -189,14 +189,14 @@ describe("feed", () => {
     t.fake.enqueue(
       (req) => {
         expect(req.lastUser).toContain(
-          "How the user reacted to recent posts:\n- moved to Tracking: “e3” (me@example.com)\n- less like this: “e2” (me@example.com)",
+          "How the user reacted to recent posts:\n- moved to To-do: “e3” (me@example.com)\n- less like this: “e2” (me@example.com)",
         );
         return { tools: [feedPost("e1", "again", "cal:e1"), feedPost("e2", "again", "cal:e2"), feedPost("e3", "again", "cal:e3")] };
       },
       (req) => {
         expect(req.toolResults[0]!.text).toContain("This post was hidden: don't post it again.");
         expect(req.toolResults[1]!.text).toContain("the user wants less like it");
-        expect(req.toolResults[2]!.text).toContain('Already in Tracking as "e3"');
+        expect(req.toolResults[2]!.text).toContain('Already in To-do as "e3"');
         return { text: "Nothing urgent." };
       },
     );
@@ -215,7 +215,7 @@ describe("feed", () => {
     const { items } = await t.host.call("tracking.list", {});
     const tracked = items.find((i) => i.sourceRef === "cal:e4")!;
     t.fake.enqueue({ tools: [feedPost("e4", "again", "cal:e4")] }, (req) => {
-      expect(req.toolResults[0]!.text).toContain("Already in Tracking");
+      expect(req.toolResults[0]!.text).toContain("Already in To-do");
       return { text: "ok" };
     });
     await t.ask(t.mainChatId, "post e4");

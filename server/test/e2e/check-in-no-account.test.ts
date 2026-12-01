@@ -38,7 +38,7 @@ test("no account: the morning pass reviews Tracking; later slots skip", async ()
   t.fake.enqueue((req) => {
     expect(req.lastUser).toContain("No mail or calendar account is connected.");
     expect(req.lastUser).toContain("Pay rent — Due today (due 2026-11-09)");
-    expect(req.lastUser).toContain("This is the morning pass: look over the open Tracking items");
+    expect(req.lastUser).toContain("This is the morning pass: look over the open To-do items");
     expect(req.lastUser).not.toContain("today's calendar");
     return { text: "Nothing urgent." };
   });
@@ -82,7 +82,7 @@ test("apps: only those on for check-ins, reads only, in the morning pass; nothin
     await morning("2026-11-11", ([read, write], prompt) => {
       expect(read).toContain("ENG-1 Fix the gripper");
       expect(write).toContain("Background check-ins only read apps");
-      expect(prompt).toContain("Apps you may read for Tracking and the Feed");
+      expect(prompt).toContain("Apps you may read for the To-do list and the Feed");
       expect(prompt).toContain("Tracker");
     });
     expect(tracker.calls.map((c) => c.tool)).toEqual(["list_issues"]);

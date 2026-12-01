@@ -44,7 +44,7 @@ describe("background check-in", () => {
     const [req] = t.fake.mainRequests;
     expect(req!.body.model).toBe("claude-haiku-5-5");
     expect(req!.lastUser).toContain("This is the morning pass");
-    expect(req!.lastUser).toContain("Tracking is empty.");
+    expect(req!.lastUser).toContain("The To-do list is empty.");
     // First run: no cursors yet, so it can't tell what's new and says how to look.
     expect(req!.lastUser).toContain("search for `newer_than:1d` (IMAP searches by day)");
     // Nothing urgent: the chat stays untouched.
@@ -120,7 +120,7 @@ describe("background check-in", () => {
       (req) => {
         expect(req.lastUser).toContain("Calendar changes (1)");
         expect(req.lastUser).toContain("event board: “Board meeting” 2026-11-10T09:00:00-05:00");
-        expect(req.lastUser).toContain("Open Tracking items:");
+        expect(req.lastUser).toContain("Open To-do items:");
         return { tools: [{ name: "Bash", input: { command: "echo hi > /tmp/x" } }] };
       },
       (req) => {

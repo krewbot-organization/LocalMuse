@@ -78,7 +78,7 @@ struct TrackingView: View {
             }
         }
         .background(MuseTheme.canvas)
-        .navigationTitle("Tracking")
+        .navigationTitle("To-do")
         .sheet(isPresented: .init(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             // The live item, so ticking or snoozing it here shows at once.
             if let item = session.trackingItems.first(where: { $0.id == opened }) {
@@ -264,7 +264,7 @@ struct TrackingDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(MuseTheme.canvas)
-            .navigationTitle("Tracking")
+            .navigationTitle("To-do")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

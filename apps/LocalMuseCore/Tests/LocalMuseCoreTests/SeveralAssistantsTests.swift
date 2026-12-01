@@ -74,6 +74,18 @@ final class SeveralAssistantsTests: XCTestCase {
         l.stopAll()
     }
 
+    /// Navigation N7: the rail and the switcher only once there's a choice (two assistants); with one, none.
+    func testTheSwitcherShowsOnlyWithTwoOrMore() {
+        let l = list()
+        l.add(creds("a"))
+        XCTAssertFalse(l.showsSwitcher)
+        l.add(creds("b"))
+        XCTAssertTrue(l.showsSwitcher)
+        l.forget("b")
+        XCTAssertFalse(l.showsSwitcher)
+        l.stopAll()
+    }
+
     func testEveryAssistantHereHasItsOwnFace() {
         // Two left on the default colour: the first (by server id) keeps it, the other gets one nobody uses.
         XCTAssertEqual(AssistantList.faceColors([("b", "coral"), ("a", "coral")]), ["b": "ocean"])

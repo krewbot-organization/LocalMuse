@@ -74,7 +74,7 @@ changed by editing the file, every device gets a notice.
   deleting, sending or messaging, posting, sharing or inviting, paying and deploying or merging ask. Denied
   tools disappear. Change them only when the user asks; loosening one (to allow) is their call.
 - **connectors.feed:** per connector slug, true or false: whether background check-ins may read that app
-  for Tracking and the Feed. Missing: on for mail and calendar apps (Gmail, Google Calendar, Outlook) and
+  for the To-do list and the Feed. Missing: on for mail and calendar apps (Gmail, Google Calendar, Outlook) and
   the tested apps, off for the rest.
 - **apps.askEveryChange:** true makes apps ask before every change, not only the consequential ones.
 - **connections.off:** the Apple apps the user turned off in Settings → Connections (`apple_calendar`,

@@ -46,6 +46,9 @@ public final class AssistantList {
 
     public var active: Session? { sessions.first { $0.credentials.serverId == activeId } ?? sessions.first }
     public var isEmpty: Bool { sessions.isEmpty }
+    /// The rail (Mac) and the switcher (iPhone) only once there's a choice: two assistants, or one on the account
+    /// waiting to be added here. With one, another is added from Settings → Account.
+    public var showsSwitcher: Bool { sessions.count > 1 || !AccountJoin.shared.rows.isEmpty }
 
     // MARK: - adding and forgetting
 

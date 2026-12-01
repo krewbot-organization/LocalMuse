@@ -1,4 +1,4 @@
-// The iPhone app driven like a user (design §16): tabs for Chat, Feed, Tracking and Library, the side
+// The iPhone app driven like a user (design §16): tabs for Chat, Feed, To-do and Library, the side
 // menu for the rest. Data comes from the seeded test server (server/test/support/seed-ui.ts).
 import XCTest
 
@@ -30,7 +30,7 @@ final class PhoneUITests: XCTestCase {
             app.launchArguments = ["-AppleInterfaceStyle", appearance]
             app.launch()
             XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-            for destination in ["Chat", "Feed", "Tracking", "Library"] {
+            for destination in ["Chat", "Feed", "To-do", "Library"] {
                 tab(destination)
                 let capture = XCTAttachment(screenshot: app.screenshot())
                 capture.name = "\(destination)-\(appearance)"
@@ -58,14 +58,14 @@ final class PhoneUITests: XCTestCase {
 
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.waitFor("Lisbon in December")
-        app.swipeUp()  // the chats are below Live browsers and Spaces
+        app.swipeUp()  // the chats are below the browsers and Spaces
         attachSettled(app, "iphone-chats")
 
         tab("Feed")
         app.waitFor("Package arriving today")
         attachSettled(app, "iphone-feed")
 
-        tab("Tracking")
+        tab("To-do")
         app.waitFor("Dinner Friday at 7:30")
         attachSettled(app, "iphone-tracking")
 
@@ -88,24 +88,19 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("You said: hello from the UI test", timeout: 60)
     }
 
-    /// A worker (the test server's "worker:", workers D8, D18): the Workers tab lists it running; its transcript is
-    /// takes no messages; Stop there ends it. (A worker's words arrive whole, at its end.)
-    func testAWorkerShowsInTheWorkersTabWithItsLiveTranscriptAndStop() {
+    /// A worker (the test server's "worker:", workers D45): no Workers tab; while it runs, its chat shows it with
+    /// Stop, and it goes once stopped.
+    func testARunningWorkerShowsInItsChatWithStop() {
         let field = app.composer
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.tap()
         field.typeText("worker:Compare lamp prices")
         app.buttons["Send"].tap()
-        app.waitFor("I've handed it to a worker.", timeout: 60).swipeDown() // the keyboard covers the tab bar
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up")
-        tab("Workers")
-        app.waitFor("Compare lamp prices", timeout: 30)
-        app.waitFor("Running")
-        app.element(containing: "Compare lamp prices").tap()
-        app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
-        XCTAssertFalse(app.composer.exists, "a worker's transcript takes no messages")
-        app.waitFor("Stop").tap()
-        app.waitFor("Stopped", timeout: 30)
+        app.waitFor("I've handed it to a worker.", timeout: 60).swipeDown()
+        XCTAssertFalse(app.tabBars.buttons["Workers"].exists, "workers have no tab")
+        app.waitFor("Running", timeout: 30)
+        app.buttons["worker.stop"].tap()
+        app.waitUntilGone("Running", timeout: 30)
     }
 
     /// A worker's approval card shows in the chat that started it, with the worker's name; answering it there
@@ -135,10 +130,10 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Less like this"].exists)
         XCTAssertTrue(app.buttons["Hide"].exists)
 
-        // Track this: the post moves from the Feed to Tracking.
+        // Track this: the post moves from the Feed to To-do.
         app.buttons["Track this"].tap()
         app.waitUntilGone("Humanoid robots reach a second carmaker")
-        tab("Tracking")
+        tab("To-do")
         app.waitFor("Humanoid robots reach a second carmaker")
 
         // An email read through Gmail by Composio shows as from Gmail too (B11).
@@ -157,7 +152,7 @@ final class PhoneUITests: XCTestCase {
     }
 
     func testTrackingTickAndSnooze() {
-        tab("Tracking")
+        tab("To-do")
         app.waitFor("Sign the Acme PO")
         app.waitFor("Anna needs it signed by 5pm")
         app.waitFor("Renew car insurance")
@@ -178,7 +173,7 @@ final class PhoneUITests: XCTestCase {
 
     /// B7 (beta feedback, 2026-11-25): tapping a Tracking item opens it, with its details and actions.
     func testTappingATrackingItemOpensIt() {
-        tab("Tracking")
+        tab("To-do")
         app.element(containing: "Renew car insurance").tap()
         XCTAssertTrue(app.descendants(matching: .any)["tracking.detail"].waitForExistence(timeout: 10), "tapping did nothing")
         app.waitFor("Quote expires Friday")
@@ -252,7 +247,7 @@ final class PhoneUITests: XCTestCase {
         app.scrollTo("Vendors")
         app.swipeDown()  // back to the top of the side menu
 
-        // Spaces are always in the side menu.
+        // Spaces and Schedules show once there's one (the seed has both).
         app.element(containing: "Spaces").tap()
         app.waitFor("Reading list")
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -262,11 +257,11 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("Weekly summary")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        app.element(containing: "Search").tap()
+        // Search is the field at the top of the side menu: Return opens the results.
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
-        field.typeText("insurance")
+        field.typeText("insurance\n")
         app.waitFor("Renew car insurance")
         // Leave the search field, then go back to the side menu.
         // iOS 26 and later leave the field with Close, earlier ones with Cancel; then back with "KrewBot".
@@ -449,10 +444,9 @@ final class PhoneUITests: XCTestCase {
 
     func testLiveBrowserTakeOverAndHandBack() throws {
         try requireSeededBrowser()
-        // Open browsers are rows in the side menu's Live browsers group.
+        // An open browser is a row at the top of the side menu, while it's open.
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.waitFor("Live browsers")
         app.element(containing: "Seeded page").tap()
         // The screencast shows, and the user can take over, tap the page's box (the keyboard comes up), type
         // straight into the page (the box's text becomes its title) and hand back.

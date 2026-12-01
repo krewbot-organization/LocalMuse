@@ -12,7 +12,7 @@ question about KrewBot or change its configuration. Don't answer from memory.
 | `security`           | Approvals (system and user permissions, Always, Ask-only), the passcode, devices, secrets and the vault; see `access`                                                           |
 | `accounts`           | Accounts and connections: iCloud, Yahoo and other mail, Apple apps; their permissions (Gmail, Outlook: apps)                                                                    |
 | `devices`            | Pairing iPhones and Macs, Sign in with Apple, the local network, Tailscale, the app lock                                                                                        |
-| `features`           | Chats, memory, schedules, stuck tasks, Tracking, the Feed and check-ins, Spaces, the Library, the browser, Mac tools, skills, connectors, web search                            |
+| `features`           | Chats, memory, schedules, stuck tasks, To-do, the Feed and check-ins, Spaces, the Library, the browser, Mac tools, skills, connectors, web search                               |
 | `moving`             | Where data lives, backups, moving KrewBot to another machine, restarting                                                                                                        |
 | `troubleshooting`    | What to check when something doesn't work                                                                                                                                       |
 | `tools`              | Every tool you have, with its description (generated)                                                                                                                           |

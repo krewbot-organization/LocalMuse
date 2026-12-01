@@ -894,7 +894,7 @@ export class TurnRunner {
       .pop();
     const text = last ? textOf(last) || last.error || "" : "";
     const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
-    const result = ended.result ?? "done"; // the same as its Workers row (chat-store runResult)
+    const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
     // Quiet when a success says so (D27, D44: nothing found and nothing for the user to do): it then shows in its Schedules row and its chat only (D28).
     if (ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text)) return { result, told };
     if (!this.chats.exists(chatId)) return { result, told };
@@ -904,7 +904,7 @@ export class TurnRunner {
         chatId,
         title,
         ended.state === "done"
-          ? `The scheduled task "${title}" finished (its run is in Workers). Its result:\n${report}`
+          ? `The scheduled task "${title}" finished (its run opens from its Schedules row). Its result:\n${report}`
           : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
       ),
     };

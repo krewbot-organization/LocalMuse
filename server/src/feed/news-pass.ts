@@ -132,8 +132,7 @@ export class NewsPass {
         "How the user reacted to recent posts:\n" +
           signals
             .map(
-              (p) =>
-                `- ${p.status === "tracked" ? "moved to Tracking" : "less like this"}: “${p.title}” (${p.sourceLabel ?? p.sourceType})`,
+              (p) => `- ${p.status === "tracked" ? "moved to To-do" : "less like this"}: “${p.title}” (${p.sourceLabel ?? p.sourceType})`,
             )
             .join("\n"),
       );
@@ -177,7 +176,7 @@ Finish with one line saying what you posted, or "Nothing new."`;
 
 function postLine(p: FeedPost): string {
   const state =
-    p.status === "tracked" ? " (moved to Tracking)" : p.status === "hidden" ? (p.feedback ? " (hidden: less like this)" : " (hidden)") : "";
+    p.status === "tracked" ? " (moved to To-do)" : p.status === "hidden" ? (p.feedback ? " (hidden: less like this)" : " (hidden)") : "";
   return `${p.id}: “${p.title}” [${p.sourceRef}]${state}`;
 }
 

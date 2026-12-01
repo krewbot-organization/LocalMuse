@@ -253,6 +253,16 @@ struct ChatView: View {
                 .modifier(StaysAtEnd { settleAtBottom(proxy) })
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 0) {
+                        // Its running workers (no Workers screen): each its status and Stop, gone when it ends.
+                        if !readOnly {
+                            ForEach(session.workers.filter { $0.chatId == chat.id && $0.unended }) { w in
+                                WorkerRow(session: session, worker: w, title: w.title) {
+                                    Task { do { try await session.stopWorker(w.id) } catch { loadError = error.localizedDescription } }
+                                }
+                                .padding(.horizontal, 16).padding(.bottom, 6)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                            }
+                        }
                         if let first = needs.first {
                             NeedsYouTray(session: session, first: first, count: needs.count) {
                                 if first.messageId.isEmpty { navigate?(.approvals) } else { withAnimation { proxy.scrollTo(first.messageId, anchor: .center) } }
