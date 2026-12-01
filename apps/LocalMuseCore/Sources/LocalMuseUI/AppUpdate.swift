@@ -30,6 +30,18 @@ public final class AppUpdate {
     }
 
     public func restart() { restartNow?() }
+
+    /// Which feed this Mac updates from (docs/releasing.md): dev gets every release, beta the promoted ones,
+    /// prod what's on krewbot.com. Unset until the first check decides it (Updates.swift); Settings changes it.
+    nonisolated public static let channelKey = "KrewBot.updateChannel"
+    nonisolated public static let channels = ["dev", "beta", "prod"]
+
+    /// The channel for a new install: the most stable feed that already lists this version (a release reaches
+    /// dev, then beta, then prod), so a copy from krewbot.com stays on prod and one from GitHub on dev.
+    nonisolated public static func firstChannel(version: String, prodFeed: String, betaFeed: String) -> String {
+        let item = "<sparkle:shortVersionString>\(version)</sparkle:shortVersionString>"
+        return prodFeed.contains(item) ? "prod" : betaFeed.contains(item) ? "beta" : "dev"
+    }
 }
 
 public extension EnvironmentValues {
@@ -99,9 +111,14 @@ private struct UpdateNotes: View {
 /// Settings → Advanced → About, on the Mac: the app's version, and its update.
 struct AppVersionRows: View {
     let update: AppUpdate
+    @AppStorage(AppUpdate.channelKey) private var channel = "dev"
 
     var body: some View {
         LabeledContent("App", value: update.appVersion)
+        Picker("Updates", selection: $channel) {
+            ForEach(AppUpdate.channels, id: \.self) { Text($0.capitalized).tag($0) }
+        }
+        .accessibilityIdentifier("update.channel")
         if let version = update.readyVersion {
             LabeledContent("KrewBot \(version) is ready") {
                 Button("Restart to Update") { update.restart() }.buttonStyle(MusePrimaryButtonStyle())
