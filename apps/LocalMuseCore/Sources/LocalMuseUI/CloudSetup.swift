@@ -265,6 +265,7 @@ public final class CloudSetupFlow {
 /// The setup's screen: the offer, then what CloudSetupFlow is doing, with Try again, Restore purchases and Back.
 public struct CloudSetupView: View {
     @Bindable var flow: CloudSetupFlow
+    @State private var managing = false
 
     public init(flow: CloudSetupFlow) { self.flow = flow }
 
@@ -314,7 +315,15 @@ public struct CloudSetupView: View {
                     .buttonStyle(MusePrimaryButtonStyle())
                     .accessibilityIdentifier("cloud.retry")
                 Button("Restore purchases") { flow.restore() }
+                // The errors that say to cancel it (other_account) need Apple's sheet here: Settings is out of
+                // reach without a server.
+                if flow.store.signedEntitlement != nil {
+                    Button("Manage subscription") { managing = true }.accessibilityIdentifier("cloud.manageSubscription")
+                }
             }
+            #if os(iOS)
+            .manageSubscriptionsSheet(isPresented: $managing)
+            #endif
         }
     }
 
