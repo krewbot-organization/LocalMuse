@@ -1,8 +1,8 @@
 // Joining the account's assistants (the cloud's apple-sign-in-spec.md §5, D157, D169–D172, D178, D179): signed in with
 // Apple, this device joins every assistant on the account that it doesn't have yet, all at once, each through the
-// relay with an lm-join and, inside the end-to-end channel, its Apple token and approval chain. One it already has
-// (paired by code, matched by the assistant's key) counts as joined (D178). Shared by the iPhone and Mac apps: the
-// first run's "Connecting your assistants…", the switcher's rows, and Settings.
+// relay with an lm-join and, inside the end-to-end channel, its Apple token and approval chain. Only hosted assistants
+// are on an account (D193); one this device has already (matched by the assistant's key) isn't joined twice. Shared by
+// the iPhone and Mac apps: the first run's "Connecting your assistants…", the switcher's rows, and Settings.
 import Foundation
 
 @MainActor
@@ -54,11 +54,11 @@ public final class AccountJoin {
         }
     }
 
-    /// The account's assistants that aren't on this device: matched by the assistant's key (aid), so one paired by
-    /// code already is joined (D178).
+    /// The account's hosted assistants that aren't on this device, matched by the assistant's key (aid). D193: an
+    /// older cloud's Mac or shared entries aren't joined.
     public static func missing(_ assistants: [AccountStatus.Assistant], have: [ServerCredentials]) -> [AccountStatus.Assistant] {
         let here = Set(have.compactMap(\.relay?.aid))
-        return assistants.filter { !here.contains($0.aid) }
+        return assistants.filter { $0.place == "hosted" && !here.contains($0.aid) }
     }
 
     /// What a join's failure leaves the assistant in.
@@ -104,9 +104,7 @@ public final class AccountJoin {
     public func joinAll(apple: String? = nil) async {
         guard let status = account.status, let oh = account.accountHash, !connecting else { return }
         let todo = Self.missing(status.assistants, have: have()).filter { states[$0.aid] != .gone && $0.aid != ownAid }
-        // An account a purchase made has no Apple ID: its devices join with their approval chain alone (D190).
-        let token = apple ?? account.freshJoinToken()
-        guard token != nil || account.isPurchase else {
+        guard let token = apple ?? account.freshJoinToken() else {
             for a in todo where states[a.aid] == nil { states[a.aid] = .needsApple }
             return
         }
@@ -125,7 +123,7 @@ public final class AccountJoin {
 
     /// A row's tap: one Face ID if the sign-in is stale, then that assistant (and any other waiting).
     public func add(_ aid: String) async throws {
-        let token = account.isPurchase ? nil : try await account.joinToken()
+        let token = try await account.joinToken()
         if states[aid] == .gone { states[aid] = nil }
         await joinAll(apple: token)
     }
@@ -133,7 +131,7 @@ public final class AccountJoin {
     /// Signed out: nothing waits any more.
     public func reset() { states = [:] }
 
-    private func run(_ todo: [AccountStatus.Assistant], oh: String, token: String?) async {
+    private func run(_ todo: [AccountStatus.Assistant], oh: String, token: String) async {
         let proof = AccountProof(apple: token, chain: account.chain)
         for a in todo { states[a.aid] = .joining }
         let join = self.join

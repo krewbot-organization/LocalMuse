@@ -29,11 +29,11 @@ final class CloudSetupUITests: XCTestCase {
     func testGetAPrivateServer() {
         // The first screen (2026-11-30): your Mac, then the private server with what App Review asks to see before
         // buying (the price, the renewal terms, Terms of Use and Privacy Policy, Restore purchases); Sign in with
-        // Apple only once the Mac is chosen.
+        // Apple only under "Already have an account?".
         let cloud = app.buttons["welcome.cloud"]
         XCTAssertTrue(cloud.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["welcome.mac"].exists)
-        XCTAssertFalse(app.buttons["account.signInWithApple"].exists, "Sign in with Apple comes after choosing the Mac")
+        XCTAssertFalse(app.buttons["account.signInWithApple"].exists, "Sign in with Apple comes after choosing to sign in")
         app.waitFor("Use it with your Mac")
         app.waitFor("Get a private, secure server")
         XCTAssertTrue(app.staticTexts["cloud.price"].waitForExistence(timeout: 5))
@@ -45,21 +45,15 @@ final class CloudSetupUITests: XCTestCase {
         XCTAssertLessThan(app.buttons["welcome.mac"].frame.minY, cloud.frame.minY, "your Mac first, then the private server")
         attachSettled(app, "welcome")
 
-        // Your Mac: Sign in with Apple and pairing; Back to the choices.
-        app.buttons["welcome.mac"].tap()
+        // Already have an account: Sign in with Apple, or pair; Back to the choices.
+        app.buttons["welcome.signIn"].tap()
         XCTAssertTrue(app.buttons["account.signInWithApple"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Pair with a code instead"].exists)
-        attachSettled(app, "welcome-mac")
-        app.buttons["Back"].tap()
-
-        // Already have an account: Sign in with Apple, or (a private server bought without it, D190) Restore purchases.
-        app.buttons["welcome.signIn"].tap()
-        XCTAssertTrue(app.buttons["welcome.restore"].waitForExistence(timeout: 5))
         attachSettled(app, "welcome-sign-in")
         app.buttons["Back"].tap()
 
-        // A private server: one tap, then Apple's purchase sheet, which is the sign-in too (D190: no Sign in with Apple;
-        // stand-ins here); then creating, then the chat.
+        // A private server: one tap, then Sign in with Apple and Apple's purchase sheet (D192: signed in first; stand-ins
+        // here); then creating, then the chat.
         XCTAssertTrue(cloud.waitForExistence(timeout: 5))
         cloud.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Creating your private server'")).firstMatch
@@ -67,5 +61,15 @@ final class CloudSetupUITests: XCTestCase {
         attachSettled(app, "cloud-creating", timeout: 0.5)
         XCTAssertTrue(app.composer.waitForExistence(timeout: 30), "never reached the chat")
         attachSettled(app, "cloud-ready")
+    }
+
+    func testYourMacPairsWithACode() {
+        // D193: a Mac's assistant isn't on an account: "Use it with your Mac" is the pairing screen, no Sign in with Apple.
+        let mac = app.buttons["welcome.mac"]
+        XCTAssertTrue(mac.waitForExistence(timeout: 15))
+        mac.tap()
+        XCTAssertTrue(app.buttons["Scan QR code"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["account.signInWithApple"].exists)
+        attachSettled(app, "welcome-mac")
     }
 }

@@ -100,6 +100,8 @@ struct ConnectView: View {
     @State private var confirming: URL?
     /// Pairing again after signing in: a spent QR code then means "scan it again".
     @State private var afterSignIn = false
+    /// A hosted assistant's invite that needs Sign in with Apple (D196): connected again once signed in.
+    @State private var needsApple = false
 
     private var working: Bool { progress != nil }
 
@@ -129,6 +131,12 @@ struct ConnectView: View {
             if let progress {
                 PairingProgressView(progress: progress, name: (try? PairingLink(link: link))?.assistantName, onCancel: cancel)
                     .frame(maxWidth: 520, alignment: .leading)
+            }
+            if needsApple {
+                InviteSignIn(onGrant: { proof in
+                    needsApple = false
+                    pair(grant: proof)
+                }, onCancel: { needsApple = false })
             }
             if let error { Text(error).font(.callout).foregroundStyle(.red).multilineTextAlignment(.center).frame(maxWidth: 520) }
             Text(AttestError.lostOnlyDevice).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -178,9 +186,12 @@ struct ConnectView: View {
 
     private var linkReachesTailnet: Bool { (try? PairingLink(link: link))?.reachesTailnet ?? false }
 
-    private func pair() {
+    private func pair() { pair(grant: nil) }
+
+    private func pair(grant given: AccountProof?) {
         guard !working else { return }
         error = nil
+        needsApple = false
         let parsed: PairingLink
         do { parsed = try PairingLink(link: link) } catch {
             self.error = error.localizedDescription
@@ -191,10 +202,8 @@ struct ConnectView: View {
             defer { if !Task.isCancelled { progress = nil } }
             do {
                 let name = DeviceNames.thisDevice
-                // Signed in with Apple: the pairing grants the account too (D182).
-                let account = KrewBotAccount.shared
-                let grant = account.signedIn && parsed.carriesRelayRoute
-                    ? (try? await account.joinToken()).map { AccountProof(apple: $0, chain: account.chain) } : nil
+                // A hosted assistant's invite needs this Mac's Apple sign-in (D196): a fresh one goes with it.
+                let grant = given ?? (parsed.carriesRelayRoute ? Pairing.inviteGrant() : nil)
                 let creds = try await Pairing.pair(parsed, deviceName: name, platform: .mac, grant: grant) { p in
                     // Steps only go forward (they're reported from other threads).
                     Task { @MainActor in if let now = progress, p.step >= now.step { progress = p } }
@@ -202,6 +211,10 @@ struct ConnectView: View {
                 try Task.checkCancellation()
                 onPaired(creds)
             } catch is CancellationError {
+            } catch RelayError.refused("sign_in_needed") {
+                // D196: the code isn't spent: signed in, the same one works.
+                guard !Task.isCancelled else { return }
+                needsApple = true
             } catch RelayError.refused("device_limit") {
                 guard !Task.isCancelled else { return }
                 if let relay = parsed.relayURL { confirming = relay } else { self.error = AttestError.signInToUseAway }

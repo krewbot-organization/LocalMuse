@@ -253,9 +253,17 @@ public enum Pairing {
         return error
     }
 
+    /// A code pairing's Apple proof (D195, D196): a hosted assistant's invite is redeemed signed in with Apple, its token
+    /// for this device's key (JOIN_NONCE). Only a token still fresh: no Apple sheet for a code that may not need it (a
+    /// self-hosted assistant ignores it, D193); a hosted one answers `sign_in_needed` and the app asks then.
+    @MainActor public static func inviteGrant(_ account: KrewBotAccount = .shared) -> AccountProof? {
+        guard account.signedIn, let token = account.freshJoinToken() else { return nil }
+        return AccountProof(apple: token, chain: [])
+    }
+
     /// Pairs with the server or assistant in a link of either kind. `progress` hears each step (from any
-    /// thread); cancelling the task stops it. `grant`: this device is signed in with Apple, so a pairing through the
-    /// relay grants its account too (the cloud's apple-sign-in-spec.md §5.3, D182).
+    /// thread); cancelling the task stops it. `grant`: this device's Apple sign-in, which a hosted assistant's invite
+    /// needs (`inviteGrant`, D196).
     public static func pair(_ link: PairingLink, deviceName: String, platform: Platform, relayClient: RelayClient? = nil,
                             grant: AccountProof? = nil, progress: PairingProgressHandler? = nil) async throws -> ServerCredentials {
         switch link {

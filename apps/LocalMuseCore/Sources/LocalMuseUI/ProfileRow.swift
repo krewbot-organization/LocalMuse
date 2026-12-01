@@ -94,9 +94,8 @@ private extension String {
     func ifEmpty(_ other: String) -> String { isEmpty ? other : self }
 }
 
-/// "Sign In": Sign in with Apple (main's AppleSignInButton: on the Mac, Apple's web page, D186). On the host Mac its
-/// own assistant goes on the account too (D156, D160), then every assistant on the account joins (a hosted one an
-/// admin made on the account among them, cloud D165).
+/// "Sign In": Sign in with Apple (main's AppleSignInButton: on the Mac, Apple's web page, D186). The account's hosted
+/// assistants join (an admin-made one among them, cloud D165); D193: this Mac's own assistant isn't on an account.
 struct AppleSignInPanel: View {
     let session: Session?
     var account: KrewBotAccount
@@ -107,7 +106,7 @@ struct AppleSignInPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Sign in to KrewBot").font(.headline)
-            Text("Get every assistant on your account here, a hosted one too, and reach this Mac's assistant from your other devices. KrewBot on this Mac works without an account.")
+            Text("Get your private server (KrewBot Cloud) here. KrewBot on this Mac works without an account: your devices pair with it by code.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if SignInWithAppleCard.canSignIn {
                 AppleSignInButton(account: account) {

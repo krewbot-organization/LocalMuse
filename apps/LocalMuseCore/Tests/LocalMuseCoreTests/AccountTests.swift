@@ -176,7 +176,7 @@ final class AccountTests: XCTestCase {
         var approval = ""
 
         func status() -> String {
-            let a = assistants.map { #"{"aid":"\#($0.aid)","name":"\#($0.name)","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"relayUrl":"wss://relay.example","place":"mac","lastUsedAt":\#($0.lastUsedAt)}"# }
+            let a = assistants.map { #"{"aid":"\#($0.aid)","name":"\#($0.name)","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"relayUrl":"wss://relay.example","place":"hosted","lastUsedAt":\#($0.lastUsedAt)}"# }
             let p = approvals.map { #"{"id":"\#($0.id)","did":"\#($0.did)","name":"\#($0.name)","platform":"ipad","createdAt":1794470400}"# }
             return #"{"code":"7Q4M-2XRT","email":"ann@example.com","emailPrivate":false,"autoJoin":\#(autoJoin),"plan":"free","status":"active","features":{"moveToCloud":true,"cloudVouchers":false},"maxDevices":{"mac":1,"mobile":1},"hosted":[],"devices":[{"did":"\#(root)","name":"Mac","platform":"mac","approvedAt":1794470400,"lastUsedAt":1794470400}],"assistants":[\#(a.joined(separator: ","))],"approvals":[\#(p.joined(separator: ","))]"# + (renew.map { #","token":"\#($0)""# } ?? "") + "}"
         }
@@ -380,15 +380,65 @@ extension AccountTests {
 
     /// One already here (paired by code) counts as joined: matched by the assistant's key, its aid (D178).
     @MainActor
-    func testMissingMergesByAid() throws {
+    func testMissingMatchesByAidAndJoinsOnlyHostedOnes() throws {
         let plain = try vectors().status.plain
         var s = try JSONDecoder().decode(AccountStatus.self, from: Data(plain.utf8))
         var other = try XCTUnwrap(s.assistants.first)
         other.aid = "B"
         s.assistants.append(other)
+        // D193: an older cloud's Mac entry is never joined.
+        var mac = other
+        mac.aid = "M"
+        mac.place = "mac"
+        s.assistants.append(mac)
         let have = [Self.creds(aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc")]
         XCTAssertEqual(AccountJoin.missing(s.assistants, have: have).map(\.aid), ["B"])
         XCTAssertEqual(AccountJoin.missing(s.assistants, have: []).count, 2)
+        XCTAssertEqual(s.hostedAssistants.map(\.aid), ["kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc", "B"])
+    }
+
+    // D197, D198: each hosted assistant's subscription, from the cloud's own vector; Delete account waits while one
+    // renews; cancelled but paid for, the days left are said to be lost; ended, nothing waits.
+    func testTheSubscriptionDecidesWhetherDeleteWaits() throws {
+        var s = try JSONDecoder().decode(AccountStatus.self, from: Data(try vectors().status.plain.utf8))
+        let sub = try XCTUnwrap(s.assistants.first?.subscription)
+        XCTAssertEqual(sub, AccountStatus.Subscription(state: "active", autoRenew: true, endsAt: 1_797_062_400))
+        XCTAssertTrue(s.hasHostedAssistant, "D194: Get a private server hides")
+        XCTAssertTrue(s.deleteWaitsForCancel)
+        XCTAssertFalse(s.paidDaysLeft)
+        s.assistants[0].subscription?.autoRenew = false
+        XCTAssertFalse(s.deleteWaitsForCancel)
+        XCTAssertTrue(s.paidDaysLeft)
+        s.assistants[0].subscription = AccountStatus.Subscription(state: "ended", autoRenew: false)
+        XCTAssertFalse(s.deleteWaitsForCancel)
+        XCTAssertFalse(s.paidDaysLeft)
+        XCTAssertTrue(s.assistants[0].subscription?.ended == true)
+        // An admin-made one has none: nothing waits.
+        s.assistants[0].subscription = nil
+        XCTAssertFalse(s.deleteWaitsForCancel)
+        s.assistants = []
+        XCTAssertFalse(s.hasHostedAssistant)
+    }
+
+    // D196: a code pairing carries this device's Apple sign-in only while it's fresh (no sheet for a code that may not
+    // need it); a hosted assistant's `sign_in_needed` is said in words, and a paused one (D197) too.
+    @MainActor
+    func testAnInviteCarriesOnlyAFreshSignIn() async throws {
+        let account = Self.account(Cloud(), identity: try DeviceIdentity.ephemeral())
+        XCTAssertNil(Pairing.inviteGrant(account), "signed out: nothing")
+        try await account.signIn()
+        let grant = try XCTUnwrap(Pairing.inviteGrant(account))
+        XCTAssertEqual(grant.apple, account.freshJoinToken())
+        XCTAssertEqual(grant.chain, [])
+        XCTAssertTrue(RelayError.refused("sign_in_needed").localizedDescription.contains("Sign in with Apple"))
+        XCTAssertEqual(RelayError.from(["code": .string("asleep"), "reason": .string("subscription_ended")]), .refused("subscription_ended"))
+        XCTAssertTrue(RelayError.refused("subscription_ended").localizedDescription.contains("paused"))
+    }
+
+    // D194, D198: the cloud's new refusals, in words (`update_app` never reaches this app: it's for older builds).
+    func testTheRedesignsRefusalsAreSaidInWords() {
+        XCTAssertTrue(AccountError.refused("subscription_active").localizedDescription.contains("Manage subscription"))
+        XCTAssertTrue(AccountError.refused("one_per_account").localizedDescription.contains("already has a private server"))
     }
 
     @MainActor
@@ -432,7 +482,7 @@ extension AccountTests {
         }
         let seen = Seen()
         join.join = { a, oh, proof in
-            seen.add((a.aid, proof.apple ?? "", proof.chain))
+            seen.add((a.aid, proof.apple, proof.chain))
             switch a.aid {
             case "B" where proof.chain.isEmpty: throw RelayError.refused("approval_needed")
             case "C": throw URLError(.timedOut)

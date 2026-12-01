@@ -80,13 +80,8 @@ final class OnboardingCloudStandIn: CloudSetupBackend {
         signedIn = true
     }
 
-    func signIn(purchase signedTransaction: String) async throws {
-        try await Task.sleep(for: .milliseconds(300))
-        signedIn = true
-    }
-
     func create(signedTransaction: String) async throws -> CloudReady {
-        guard signedIn, signedTransaction.split(separator: ".").count == 3 else {
+        guard signedIn, signedTransaction.split(separator: ".").count == 3, !signedTransaction.contains("no-account") else {
             throw AccountError.refused("not_subscribed")
         }
         try await Task.sleep(for: .seconds(1))

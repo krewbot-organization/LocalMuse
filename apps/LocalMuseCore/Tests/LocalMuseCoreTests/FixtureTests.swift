@@ -90,7 +90,21 @@ final class FixtureTests: XCTestCase {
         let expired = try JSONDecoder().decode(Approval.self, from: load("approval-expired.json"))
         XCTAssertEqual(expired.status, .expired)
         XCTAssertEqual(expired.expiredReason, "the page was closed")
-        XCTAssertEqual(try JSONDecoder().decode(Device.self, from: load("device.json")).platform, .iphone)
+        // D196: a hosted assistant's guest device: its role and Apple email, for the owner's Devices list.
+        var guest = try JSONDecoder().decode(Device.self, from: load("device.json"))
+        XCTAssertEqual(guest.platform, .iphone)
+        XCTAssertEqual(guest.role, "guest")
+        XCTAssertEqual(guest.joinedVia, "invite")
+        XCTAssertTrue(guest.isGuest)
+        XCTAssertEqual(guest.emailText, "alex@example.com")
+        guest.emailPrivate = true
+        XCTAssertEqual(guest.emailText, "Private email (via Apple)")
+        guest.role = "owner"
+        XCTAssertFalse(guest.isGuest, "the role wins over an older server's `shared`")
+        guest.role = nil
+        XCTAssertTrue(guest.isGuest, "a server from before D196 says `shared`")
+        guest.shared = nil
+        XCTAssertFalse(guest.isGuest, "self-hosted: every device is equal (D193)")
         let info = try JSONDecoder().decode(ServerInfo.self, from: load("server-info.json"))
         XCTAssertEqual(info.tailscale.state, .running)
         XCTAssertEqual(info.userName, "Alex")
@@ -150,13 +164,9 @@ final class FixtureTests: XCTestCase {
         let M = "0mh8x2k1f0abcdefghijkl", C = "0mh8x2k1a0abcdefghijkl", S = "0mh8x2k1d0abcdefghijkl"
         let cases: [(String, any Encodable)] = [
             ("chats.create", TitleParams(title: "Trip")),
-            ("migration.cloud.start", CloudMoveStartParams(maxDevices: MaxDevices(mac: 2, mobile: 2))),
+            ("migration.cloud.start", CloudMoveStartParams(maxDevices: MaxDevices(mac: 2, mobile: 2), oh: "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A")),
             ("migration.cloud.answer", AccountAnswer(status: 202, body: ["request": .string("6f1c2b9e-4d3a-4f5e-8a7b-1c2d3e4f5a6b"),
                                                                         "secret": .string("c2VjcmV0")])),
-            ("account.setOwner", SetOwnerParams(apple: "eyJraWQiOiJrMSIsImFsZyI6IlJTMjU2In0.eyJub25jZSI6Im4ifQ.c2ln", chain: [],
-                                                key: PublicJWK(x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
-                                                               y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"))),
-            ("account.removeGuest", RemoveGuestParams(oh: "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A", passcode: "1234")),
             ("chats.archive", ArchiveParams(chatId: C, archived: true)),
             ("messages.list", MessagesParams(chatId: C, before: M, limit: 50)),
             ("messages.send", SendParams(chatId: C, text: "Hi", attachmentIds: [], timeZone: "Europe/Rome")),
@@ -394,11 +404,7 @@ final class FixtureTests: XCTestCase {
             "tailscale.setEnabled": decode(TailscaleState.self),
             "relay.status": decode(RelayStatus.self),
             "relay.registerDevice": decode(RelayStatus.self),
-            "account.setOwner": decode(AssistantAccount.self),
-            "account.clearOwner": decode(AssistantAccount.self),
-            "account.registration": decode(AccountRegistration.self),
             "account.status": decode(AssistantAccount.self),
-            "account.removeGuest": decode(AssistantAccount.self),
             "relay.enroll": decode(PairRelayRoute.self),
         ]
         XCTAssertEqual(Set(raw.keys), Set(types.keys), "every protocol method needs a Swift result type")
@@ -420,13 +426,15 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(join.oh, "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A")
     }
 
-    /// account.status names the owner and how each device came in (D182): a guest's is "Remove {name}'s account".
+    /// account.status (a hosted assistant's, D193) names the owner, its guests' accounts and how each device came in:
+    /// signed in with Apple, or an invite redeemed signed in (D196).
     func testAssistantAccount() throws {
         let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
         let a = try JSONDecoder().decode(AssistantAccount.self, from: JSONSerialization.data(withJSONObject: raw["account.status"]!))
         XCTAssertEqual(a.owner?.oh, "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A")
         XCTAssertEqual(a.guests.map(\.oh), ["Zq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2B"])
-        XCTAssertEqual(a.devices.map(\.joinedVia), ["host", "code-grant"])
+        XCTAssertEqual(a.devices.map(\.joinedVia), ["account", "invite"])
+        XCTAssertEqual(a.owner?.hosted, true)
         XCTAssertEqual(a.publicJwk.x, "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU") // D185: the assistant's key
     }
 

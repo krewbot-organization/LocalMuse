@@ -21,8 +21,6 @@ public protocol CloudSetupBackend: AnyObject {
     var signedIn: Bool { get }
     /// Sign in with Apple (Apple's sheet; on the Mac its web page).
     func signIn() async throws
-    /// D190: signed in by the subscription itself (Apple's signed transaction), no Apple ID.
-    func signIn(purchase signedTransaction: String) async throws
     /// The account's purchase token (`appAccountToken`), signed in.
     var purchaseToken: UUID? { get }
     /// Creates the hosted assistant on the account (or finds the one this subscription has) and joins it here.
@@ -130,16 +128,16 @@ public final class CloudSetupFlow {
     /// A purchase approved later (CloudSubscription.onApproved): its server, if this device was waiting for it and
     /// it's this account's (or no account's).
     public func approved(signedTransaction: String, account: UUID?) {
-        guard awaitingApproval, mine(account) else { return }
+        guard awaitingApproval, backend.signedIn, mine(account) else { return }
         if busy { approvalWhileBusy = true; return }
-        run { await self.signInAndCreate(signedTransaction) }
+        run { await self.create(signedTransaction) }
     }
 
     /// At launch and after signing in: an approval that came while the app couldn't create (offline, signed out, a
     /// failure) is finished now.
     public func resume() {
-        guard !busy, awaitingApproval, let signed = store.signedEntitlement, mine(store.entitlementAccount) else { return }
-        run { await self.signInAndCreate(signed) }
+        guard !busy, awaitingApproval, backend.signedIn, let signed = store.signedEntitlement, mine(store.entitlementAccount) else { return }
+        run { await self.create(signed) }
     }
 
     private var isFailed: Bool { if case .failed = phase { true } else { false } }
@@ -182,15 +180,20 @@ public final class CloudSetupFlow {
         return false
     }
 
-    /// The purchase first (D190: no sign-in before it); Apple's purchase sheet unless this Apple Account already has
-    /// the subscription (a new iPhone, a reinstall), which is used.
+    /// Sign in with Apple first (D192: the purchase is never the sign-in), then Apple's purchase sheet with the
+    /// account's `appAccountToken`, unless this Apple Account already has the subscription (a new iPhone, a
+    /// reinstall), which is used.
     private func begin() async {
+        guard await signedIn() else { return }
         phase = .buying
         await store.start()
-        if let signed = store.signedEntitlement { return await signInAndCreate(signed) }
+        if let signed = store.signedEntitlement {
+            guard owned() else { return }
+            return await create(signed)
+        }
         do {
             switch try await store.purchase(account: backend.purchaseToken) {
-            case .purchased(let signed): await signInAndCreate(signed)
+            case .purchased(let signed): await create(signed)
             case .pending:
                 awaitingApproval = true
                 phase = .waitingForApproval
@@ -208,36 +211,20 @@ public final class CloudSetupFlow {
         }
     }
 
+    /// Restore purchases (D192): signed in with Apple first, then the transaction goes to cloud/create again.
     private func restorePurchases() async {
+        guard await signedIn() else { return }
         phase = .buying
         do {
             guard let signed = try await store.restore() else {
                 phase = .failed("No KrewBot Cloud subscription was found for this Apple Account.")
                 return
             }
-            await signInAndCreate(signed)
+            guard owned() else { return }
+            await create(signed)
         } catch {
             phase = .failed(error.localizedDescription)
         }
-    }
-
-    /// Not signed in: the subscription signs in (D190), with no Apple sheet; one bought while signed in with Apple asks
-    /// for that sign-in instead. Signed in: it has to be this account's. Then its server.
-    private func signInAndCreate(_ signedTransaction: String) async {
-        if backend.signedIn {
-            guard owned() else { return }
-        } else {
-            phase = .signingIn
-            do {
-                try await backend.signIn(purchase: signedTransaction)
-            } catch let e as AccountError where e.code == "sign_in_with_apple" {
-                guard await signedIn() else { return }
-            } catch {
-                phase = .failed(error.localizedDescription)
-                return
-            }
-        }
-        await create(signedTransaction)
     }
 
     /// Apple allows one subscription per group on an Apple Account: one bought for another KrewBot account can't be
@@ -356,11 +343,14 @@ public struct PrivateServerCard: View {
     public init() {}
 
     public var body: some View {
-        WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server", detail: detail, id: "welcome.cloud",
-                      note: toBuy ? flow.store.priceText : nil) {
-            flow.open()
+        // D194: one per account for now: once the account has one, there's nothing to get.
+        if !(toBuy && KrewBotAccount.shared.status?.hasHostedAssistant == true) {
+            WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server", detail: detail, id: "welcome.cloud",
+                          note: toBuy ? flow.store.priceText : nil) {
+                flow.open()
+            }
+            .task { await flow.store.start() }
         }
-        .task { await flow.store.start() }
     }
 
     /// Still to be bought (not once it's under way or waiting).

@@ -164,18 +164,14 @@ struct DevicesView: View {
     @State private var pairing: PairingCode?
     @State private var error: String?
     @State private var confirmRemove: Device?
-    /// A device of an account shared here (D182), whose account is to be removed.
-    @State private var confirmGuest: Device?
-    /// The assistant's owner (account.status, on its host Mac); elsewhere this device's own account stands for it.
-    @State private var ownerHash: String?
     private var account: KrewBotAccount { .shared }
 
-    /// A device that came in through another Apple ID than the owner's (a guest's, D182).
-    private func isGuest(_ d: Device) -> Bool {
-        if d.shared == true { return true }
-        guard let oh = d.account, let owner = ownerHash ?? (session.thisDeviceIsHost ? nil : account.accountHash) else { return false }
-        return oh != owner
-    }
+    /// This device is a guest on a hosted assistant (D196): no Add device, no Remove; it can leave (Settings).
+    private var thisIsGuest: Bool { session.devices.first(where: session.isThisDevice)?.isGuest == true }
+    /// A hosted assistant's owner device sees its devices in two parts, the owner's and the guests' (D196).
+    private var owners: [Device] { session.devices.filter { !$0.isGuest } }
+    private var guests: [Device] { session.devices.filter(\.isGuest) }
+    private var split: Bool { session.onHostedAssistant && !thisIsGuest && !guests.isEmpty }
 
     #if os(macOS)
     static let signInThere = "On your iPhone, open KrewBot and sign in with Apple"
@@ -193,81 +189,26 @@ struct DevicesView: View {
             if session.relayNeedsSignIn != nil, !session.devices.contains(where: { session.isThisDevice($0) }) {
                 AwayFromHomeRow(session: session).museCard(padding: 14)
             }
-            ForEach(session.devices) { d in
-                HStack(spacing: 14) {
-                    Image(systemName: d.platform == .iphone ? "iphone" : d.platform == .mac ? "laptopcomputer" : "server.rack")
-                        .font(.system(size: 20))
-                        .foregroundStyle(MuseTheme.accent)
-                        .frame(width: 46, height: 46)
-                        .background(MuseTheme.wash, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                        .overlay(alignment: .bottomTrailing) {
-                            if shownConnected(d) {
-                                Circle().fill(MuseTheme.sage).frame(width: 12, height: 12)
-                                    .overlay(Circle().strokeBorder(MuseTheme.surface, lineWidth: 2)).offset(x: 3, y: 3)
-                                    .accessibilityLabel("Connected")
-                            }
-                        }
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(session.deviceLabel(d)).font(MuseTheme.headline)
-                            if session.isThisDevice(d) { MuseStatusPill(title: "This device", symbol: "location.fill") }
-                            if d.isHost { MuseStatusPill(title: "Assistant", symbol: "sparkles") }
-                        }
-                        Text(subtitle(d)).font(.caption).foregroundStyle(.secondary)
-                        // Its relay key is known (paired with the relay route, or enrolled since): it reaches the
-                        // assistant from anywhere; otherwise only directly. This device can't use the relay
-                        // (banned, or no App Attest / DeviceCheck): home only (design §4).
-                        switch session.awayFromHome(d) {
-                        case .homeOnly:
-                            // Hosted: no home network to claim (design §4).
-                            if !session.onHostedAssistant {
-                                Label("Home network only", systemImage: "house")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Text(session.homeOnlyMessage).font(.caption).foregroundStyle(.secondary)
-                            // Banned (D2): this device's full ID, for support to review.
-                            if session.relayHomeOnlyReason == AttestError.banned.code, let did = session.relayDeviceId {
-                                BanReview(id: did)
-                            }
-                        case .needsSignIn:
-                            AwayFromHomeRow(session: session)
-                        case .notYet:
-                            Label(session.finishesByItselfMessage, systemImage: "clock")
-                                .font(.caption).foregroundStyle(.secondary)
-                        case .ready:
-                            Label("Away from home: ready", systemImage: "globe").font(.caption).foregroundStyle(MuseTheme.sage)
-                        case .directOnly:
-                            Label("Direct only", systemImage: "house").font(.caption).foregroundStyle(.secondary)
-                        case nil:
-                            EmptyView()
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if isGuest(d) {
-                        Button("Remove \(d.name)'s account", role: .destructive) { confirmGuest = d }
-                            .font(.caption).buttonStyle(.plain).foregroundStyle(MuseTheme.danger)
-                            .accessibilityIdentifier("devices.removeGuest")
-                    }
-                    if !d.isHost {
-                        Button(role: .destructive) { confirmRemove = d } label: {
-                            Image(systemName: "trash").font(.callout).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Remove \(session.deviceLabel(d))")
-                        .accessibilityLabel("Remove \(session.deviceLabel(d))")
-                    }
-                }
-                .museCard(padding: 14)
+            if split {
+                Text("Owner devices").font(MuseTheme.headline).accessibilityIdentifier("devices.owners")
+                ForEach(owners) { d in row(d) }
+                Text("Guests").font(MuseTheme.headline).padding(.top, 6).accessibilityIdentifier("devices.guests")
+                Text("They use \(session.info?.assistantName ?? "your assistant") fully: chats, memory and connected apps.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(guests) { d in row(d) }
+            } else {
+                ForEach(session.devices) { d in row(d) }
             }
-            // D187: any of the owner's devices adds devices; a guest's (D182) doesn't pass the assistant on.
-            if canAddDevices, session.devices.first(where: session.isThisDevice)?.shared != true {
+            // Self-hosted, every paired device adds devices (D193); hosted, the owner's devices make invites, a guest's
+            // don't (D196).
+            if canAddDevices, !thisIsGuest {
                 VStack(spacing: 12) {
                     PairingFlow(session: session, pairing: $pairing, error: $error) { begin in
                         Image(systemName: "qrcode").font(.system(size: 28)).foregroundStyle(MuseTheme.glow)
-                        if account.signedIn {
-                            // D178: signing in with Apple first, the code below it.
+                        if session.onHostedAssistant, account.signedIn {
+                            // Hosted (D195): the owner's other devices sign in with Apple; anyone else uses a code.
                             Text(Self.signInThere).font(MuseTheme.headline).multilineTextAlignment(.center)
-                            Text("To share with someone, or for a device that isn't signed in, show a pairing code:")
+                            Text("To share with someone, show a code. They sign in with Apple to use it, and you'll see their email.")
                                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         } else {
                             Text(Self.bringIt).font(MuseTheme.headline)
@@ -299,21 +240,74 @@ struct DevicesView: View {
                 }
             }
         }
-        .confirmationDialog("Remove \(confirmGuest?.name ?? "")'s account?", isPresented: .init(get: { confirmGuest != nil }, set: { if !$0 { confirmGuest = nil } }),
-                            titleVisibility: .visible) {
-            Button("Remove", role: .destructive) {
-                guard let oh = confirmGuest?.account else { return }
-                Task {
-                    do { try await session.removeSharedAccount(oh: oh) } catch { self.error = error.localizedDescription }
+    }
+
+    private func row(_ d: Device) -> some View {
+            HStack(spacing: 14) {
+                Image(systemName: d.platform == .iphone ? "iphone" : d.platform == .mac ? "laptopcomputer" : "server.rack")
+                    .font(.system(size: 20))
+                    .foregroundStyle(MuseTheme.accent)
+                    .frame(width: 46, height: 46)
+                    .background(MuseTheme.wash, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) {
+                        if shownConnected(d) {
+                            Circle().fill(MuseTheme.sage).frame(width: 12, height: 12)
+                                .overlay(Circle().strokeBorder(MuseTheme.surface, lineWidth: 2)).offset(x: 3, y: 3)
+                                .accessibilityLabel("Connected")
+                        }
+                    }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(session.deviceLabel(d)).font(MuseTheme.headline)
+                        if session.isThisDevice(d) { MuseStatusPill(title: "This device", symbol: "location.fill") }
+                        if d.isHost { MuseStatusPill(title: "Assistant", symbol: "sparkles") }
+                    }
+                    if split, d.isGuest {
+                        // D196: the guest's Apple email, so the owner knows who it is.
+                        Text(d.emailText ?? "No email shared").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("devices.guestEmail")
+                    }
+                    Text(subtitle(d)).font(.caption).foregroundStyle(.secondary)
+                    // Its relay key is known (paired with the relay route, or enrolled since): it reaches the
+                    // assistant from anywhere; otherwise only directly. This device can't use the relay
+                    // (banned, or no App Attest / DeviceCheck): home only (design §4).
+                    switch session.awayFromHome(d) {
+                    case .homeOnly:
+                        // Hosted: no home network to claim (design §4).
+                        if !session.onHostedAssistant {
+                            Label("Home network only", systemImage: "house")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(session.homeOnlyMessage).font(.caption).foregroundStyle(.secondary)
+                        // Banned (D2): this device's full ID, for support to review.
+                        if session.relayHomeOnlyReason == AttestError.banned.code, let did = session.relayDeviceId {
+                            BanReview(id: did)
+                        }
+                    case .needsSignIn:
+                        AwayFromHomeRow(session: session)
+                    case .notYet:
+                        Label(session.finishesByItselfMessage, systemImage: "clock")
+                            .font(.caption).foregroundStyle(.secondary)
+                    case .ready:
+                        Label("Away from home: ready", systemImage: "globe").font(.caption).foregroundStyle(MuseTheme.sage)
+                    case .directOnly:
+                        Label("Direct only", systemImage: "house").font(.caption).foregroundStyle(.secondary)
+                    case nil:
+                        EmptyView()
+                    }
+                }
+                Spacer(minLength: 0)
+                // A guest removes no one; it leaves from Settings (D196).
+                if !d.isHost, !thisIsGuest {
+                    Button(role: .destructive) { confirmRemove = d } label: {
+                        Image(systemName: "trash").font(.callout).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove \(session.deviceLabel(d))")
+                    .accessibilityLabel("Remove \(session.deviceLabel(d))")
                 }
             }
-        } message: {
-            Text("Every device signed in with that Apple ID stops reaching \(session.info?.assistantName ?? "your assistant").")
-        }
-        .task(id: session.state == .connected) {
-            guard session.thisDeviceIsHost, session.state == .connected else { return }
-            ownerHash = (try? await session.assistantAccount())?.owner?.oh
-        }
+            .museCard(padding: 14)
     }
 
     private var confirmTitle: String {
