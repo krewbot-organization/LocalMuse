@@ -2118,6 +2118,9 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - **V4 — iPhone and Mac; on the iPhone a real call.** A call button in chat on both. The iPhone uses CallKit:
     it keeps going with the screen locked, shows in the Dynamic Island, works with AirPods and CarPlay, and Siri
     can start it ("Call KrewBot"). The Mac has an in-app call screen.
+  - **V5 — Approvals by voice, except Ask-only.** The assistant reads a card aloud and you say yes or no; the
+    card also shows on screen and a tap works too. Ask-only cards (`looseningChanges`, alpha features) can't be
+    approved by voice: they wait on screen and the call says so.
 
 **Push notifications:**
 
