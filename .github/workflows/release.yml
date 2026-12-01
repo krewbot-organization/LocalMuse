@@ -65,7 +65,9 @@ jobs:
           name: KrewBot-release
       - run: sha256sum KrewBot.dmg | tee KrewBot.dmg.sha256
       # Check with: gh attestation verify KrewBot.dmg --repo krewbot-organization/localmuse
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      # GitHub stores attestations for public repositories only (on this plan): on once it's open-sourced.
+      - if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: KrewBot.dmg
       - env:
