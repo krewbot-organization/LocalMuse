@@ -428,28 +428,28 @@ export const SettingsSchema = Type.Object(
             Type.String({
               pattern: "^[A-Za-z0-9_-]{43}$",
               description:
-                "Hosted only: the owner's account hash; set by the gateway's policy file, never by hand (a self-hosted assistant's owner is set by its host Mac and kept in the database)",
+                "Hosted only: the owner's account hash; set by the gateway's policy file (a self-hosted assistant's owner is set by its host Mac and kept in the database)",
             }),
           ),
           root: Type.Optional(
             Type.String({
               pattern: "^[A-Za-z0-9_-]{43}$",
               description:
-                "Hosted only: the owner's account's first device (its approval chain's root); set by the gateway's policy file, never by hand",
+                "Hosted only: the owner's account's first device (its approval chain's root); set by the gateway's policy file",
             }),
           ),
           adminKey: Type.Optional(
             Type.String({
               pattern: "^[A-Za-z0-9_-]{43}$",
               description:
-                "Hosted only: the key ID whose approvals (lm-approve) an admin signs to add a device for someone who lost all theirs (D183); set by the gateway's policy file, never by hand",
+                "Hosted only: the key ID whose approvals (lm-approve) an admin signs to add a device for someone who lost all theirs (D183); set by the gateway's policy file",
             }),
           ),
         },
         {
           additionalProperties: false,
           description:
-            "The KrewBot account (Sign in with Apple): how this assistant checks the devices that join it through their account; for staging and tests, leave them unless the user asks. Its owner isn't a setting: the host Mac sets it and the database keeps it, so editing settings can't change it (krewbot account status shows it)",
+            "The KrewBot account (Sign in with Apple): how this assistant checks the devices that join it through their account; for staging and tests. Its owner isn't a setting: the host Mac sets it and the database keeps it, so editing settings can't change it (krewbot account status shows it)",
         },
       ),
     ),
