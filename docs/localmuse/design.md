@@ -2128,8 +2128,11 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     Gemini API free tier (an AI Studio key; Google may use and human-review the content; limits unpublished),
     and local models (Moshi) are weak and Apple Silicon only. If alpha shows the turn-based call isn't smooth
     enough, realtime with the user's own key comes back for a decision.
-- **Interrupting (by precedent):** talking over the assistant stops its speech at once; what you say is sent
-  like a message typed while it works.
+  - **V8 — Interrupting (by precedent):** talking over the assistant stops its speech at once; what you say is
+    sent like a message typed while it works.
+  - **V9 — Spoken status while it works:** during tool work the assistant says one short first-person line
+    taken from the running tool ("Checking your calendar…"), at most every few seconds, over a soft working
+    tone. The line comes from the tool's name; no extra model call.
 
 **Push notifications:**
 
