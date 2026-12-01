@@ -432,7 +432,7 @@ extension AccountTests {
         }
         let seen = Seen()
         join.join = { a, oh, proof in
-            seen.add((a.aid, proof.apple, proof.chain))
+            seen.add((a.aid, proof.apple ?? "", proof.chain))
             switch a.aid {
             case "B" where proof.chain.isEmpty: throw RelayError.refused("approval_needed")
             case "C": throw URLError(.timedOut)

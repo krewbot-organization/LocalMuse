@@ -115,6 +115,13 @@ public final class CloudSubscription: CloudStore {
         }
     }
 
+    /// The subscription's latest signed transaction on this Apple Account, ended too (Delete account's proof for an
+    /// account a purchase made, D190).
+    public func latestSigned() async -> String? {
+        guard let result = await Transaction.latest(for: Self.productID), case .verified = result else { return nil }
+        return result.jwsRepresentation
+    }
+
     /// Restore purchases: asks the App Store for this Apple ID's transactions (it may ask to sign in), then reads
     /// the subscription again. The signed transaction when there is one in force.
     public func restore() async throws -> String? {

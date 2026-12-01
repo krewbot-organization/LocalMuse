@@ -21,6 +21,8 @@ public protocol CloudSetupBackend: AnyObject {
     var signedIn: Bool { get }
     /// Sign in with Apple (Apple's sheet; on the Mac its web page).
     func signIn() async throws
+    /// D190: signed in by the subscription itself (Apple's signed transaction), no Apple ID.
+    func signIn(purchase signedTransaction: String) async throws
     /// The account's purchase token (`appAccountToken`), signed in.
     var purchaseToken: UUID? { get }
     /// Creates the hosted assistant on the account (or finds the one this subscription has) and joins it here.
@@ -128,16 +130,16 @@ public final class CloudSetupFlow {
     /// A purchase approved later (CloudSubscription.onApproved): its server, if this device was waiting for it and
     /// it's this account's (or no account's).
     public func approved(signedTransaction: String, account: UUID?) {
-        guard awaitingApproval, backend.signedIn, mine(account) else { return }
+        guard awaitingApproval, mine(account) else { return }
         if busy { approvalWhileBusy = true; return }
-        run { await self.create(signedTransaction) }
+        run { await self.signInAndCreate(signedTransaction) }
     }
 
     /// At launch and after signing in: an approval that came while the app couldn't create (offline, signed out, a
     /// failure) is finished now.
     public func resume() {
-        guard !busy, awaitingApproval, backend.signedIn, let signed = store.signedEntitlement, mine(store.entitlementAccount) else { return }
-        run { await self.create(signed) }
+        guard !busy, awaitingApproval, let signed = store.signedEntitlement, mine(store.entitlementAccount) else { return }
+        run { await self.signInAndCreate(signed) }
     }
 
     private var isFailed: Bool { if case .failed = phase { true } else { false } }
@@ -180,17 +182,15 @@ public final class CloudSetupFlow {
         return false
     }
 
+    /// The purchase first (D190: no sign-in before it); Apple's purchase sheet unless this Apple Account already has
+    /// the subscription (a new iPhone, a reinstall), which is used.
     private func begin() async {
-        guard await signedIn() else { return }
         phase = .buying
         await store.start()
-        if let signed = store.signedEntitlement {
-            guard owned() else { return }
-            return await create(signed)
-        }
+        if let signed = store.signedEntitlement { return await signInAndCreate(signed) }
         do {
             switch try await store.purchase(account: backend.purchaseToken) {
-            case .purchased(let signed): await create(signed)
+            case .purchased(let signed): await signInAndCreate(signed)
             case .pending:
                 awaitingApproval = true
                 phase = .waitingForApproval
@@ -209,18 +209,35 @@ public final class CloudSetupFlow {
     }
 
     private func restorePurchases() async {
-        guard await signedIn() else { return }
         phase = .buying
         do {
             guard let signed = try await store.restore() else {
                 phase = .failed("No KrewBot Cloud subscription was found for this Apple Account.")
                 return
             }
-            guard owned() else { return }
-            await create(signed)
+            await signInAndCreate(signed)
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    /// Not signed in: the subscription signs in (D190), with no Apple sheet; one bought while signed in with Apple asks
+    /// for that sign-in instead. Signed in: it has to be this account's. Then its server.
+    private func signInAndCreate(_ signedTransaction: String) async {
+        if backend.signedIn {
+            guard owned() else { return }
+        } else {
+            phase = .signingIn
+            do {
+                try await backend.signIn(purchase: signedTransaction)
+            } catch let e as AccountError where e.code == "sign_in_with_apple" {
+                guard await signedIn() else { return }
+            } catch {
+                phase = .failed(error.localizedDescription)
+                return
+            }
+        }
+        await create(signedTransaction)
     }
 
     /// Apple allows one subscription per group on an Apple Account: one bought for another KrewBot account can't be
@@ -319,43 +336,26 @@ public struct CloudSetupView: View {
     }
 }
 
-/// "Get a private, secure server" (iPhone): the first run's main choice (2026-11-30), and "No assistant yet"'s. It
-/// carries what App Review asks to be seen before a subscription is bought (Guideline 3.1.2): the price in the
-/// person's currency (with the free week, when there is one), the renewal terms, the Terms of Use (Apple's standard
-/// EULA) and Privacy Policy, and Restore purchases; a tap goes straight to Apple's sheets (CloudSetupFlow). With the
-/// setup closed, it says how it's going.
+/// "Get a private, secure server" (iPhone): the first run's second choice, and "No assistant yet"'s. Its price line
+/// (with the free week, when there is one) is all it says of the terms: Apple's sheet says the rest, and the screen's
+/// PrivateServerTerms carries Restore purchases, the Terms of Use and the Privacy Policy (App Review, Guideline 3.1.2;
+/// the owner's call of 2026-12-01: no paragraph on the card). A tap goes straight to Apple's purchase sheet
+/// (CloudSetupFlow); with the setup closed, it says how it's going.
 public struct PrivateServerCard: View {
     var flow: CloudSetupFlow = .shared
 
     public init() {}
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server", detail: detail, id: "welcome.cloud") {
-                flow.open()
-            }
-            if showsTerms {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("\(flow.store.priceText). Cancel anytime.").font(.footnote.weight(.semibold))
-                        .accessibilityIdentifier("cloud.price")
-                    Text("Renews automatically each month unless cancelled at least 24 hours before the period ends. Charged to your Apple Account; manage it in its settings.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 14) {
-                        Link("Terms of Use", destination: CloudSetupFlow.termsURL)
-                        Link("Privacy Policy", destination: CloudSetupFlow.privacyURL)
-                        Button("Restore purchases") { flow.restore() }.buttonStyle(.plain).accessibilityIdentifier("cloud.restore")
-                    }
-                    .font(.caption).foregroundStyle(MuseTheme.accent)
-                }
-                .padding(.horizontal, 6)
-                .frame(maxWidth: 380, alignment: .leading)
-            }
+        WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server", detail: detail, id: "welcome.cloud",
+                      note: toBuy ? flow.store.priceText : nil) {
+            flow.open()
         }
         .task { await flow.store.start() }
     }
 
-    /// The terms while it's still to be bought (not once it's under way or waiting).
-    private var showsTerms: Bool {
+    /// Still to be bought (not once it's under way or waiting).
+    private var toBuy: Bool {
         switch flow.phase {
         case .idle, .failed: true
         default: false
@@ -372,12 +372,35 @@ public struct PrivateServerCard: View {
     }
 }
 
+/// The subscription's small print on a screen that sells it (one line, at its foot): Restore purchases (also how a
+/// new iPhone gets its server back, D190), the Terms of Use (Apple's standard EULA) and the Privacy Policy.
+public struct PrivateServerTerms: View {
+    var flow: CloudSetupFlow = .shared
+
+    public init() {}
+
+    public var body: some View {
+        HStack(spacing: 6) {
+            Button("Restore purchases") { flow.restore() }.buttonStyle(.plain).accessibilityIdentifier("cloud.restore")
+            Text("·")
+            Link("Terms", destination: CloudSetupFlow.termsURL)
+            Text("·")
+            Link("Privacy", destination: CloudSetupFlow.privacyURL)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .tint(.secondary)
+    }
+}
+
 /// One of the first run's choices (2026-11-29): an icon, what it is and a line about it, as a card.
 struct WelcomeChoice: View {
     let symbol: String
     let title: String
     let detail: String
     let id: String
+    /// A short line under the detail (the private server's price).
+    var note: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -387,6 +410,9 @@ struct WelcomeChoice: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.body.weight(.semibold)).foregroundStyle(.primary)
                     Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let note {
+                        Text(note).font(.footnote.weight(.semibold)).foregroundStyle(MuseTheme.accent).accessibilityIdentifier("cloud.price")
+                    }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)

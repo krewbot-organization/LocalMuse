@@ -96,4 +96,15 @@ final class CloudSetupTests: XCTestCase {
         await XCTAssertThrowsErrorAsync(try await account.createHostedAssistant(signedTransaction: "a.b.c"))
         XCTAssertFalse(account.signedIn)
     }
+
+    func testAPurchaseAccount_itsHashFromTheTransaction_andAProofWithNoAppleToken() throws {
+        // StoreKit's signed transaction: the original transaction ID in its payload.
+        let payload = Data(#"{"originalTransactionId":"2000000123456789","productId":"p"}"#.utf8).base64URL
+        XCTAssertEqual(KrewBotAccount.originalTransactionID("h.\(payload).s"), "2000000123456789")
+        XCTAssertNil(KrewBotAccount.originalTransactionID("nope"))
+        // The cloud's oh for it: ownerHash("purchase:" + it), as the app makes it.
+        XCTAssertEqual(AccountKeys.accountHash(sub: "purchase:2000000123456789").count, 43)
+        // A purchase account's join proof carries the chain only (D190).
+        XCTAssertEqual(AccountProof(apple: nil, chain: ["c"]).json, .object(["chain": .array([.string("c")])]))
+    }
 }
