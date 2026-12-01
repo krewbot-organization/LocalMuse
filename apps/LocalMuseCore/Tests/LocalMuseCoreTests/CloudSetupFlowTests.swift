@@ -64,11 +64,9 @@ final class CloudSetupFlowTests: XCTestCase {
     func testBuysCreatesAndCloses() async {
         let backend = Backend(), store = Store()
         let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        // A tap goes straight to Apple's sheets (the terms are on the card that opens it).
         flow.open()
-        // The offer first: nothing bought until its button.
-        XCTAssertEqual(flow.phase, .offer)
-        XCTAssertFalse(flow.busy)
-        flow.subscribe()
+        XCTAssertTrue(flow.busy)
         await settle(flow)
         XCTAssertEqual(backend.creates, ["bought"])
         XCTAssertEqual(flow.phase, .idle)
@@ -189,7 +187,8 @@ final class CloudSetupFlowTests: XCTestCase {
         await settle(flow)
         XCTAssertEqual(flow.phase, .waitingForApproval)
         flow.stopWaiting()
-        XCTAssertEqual(flow.phase, .offer)
+        XCTAssertEqual(flow.phase, .idle)
+        XCTAssertFalse(flow.presented)
         XCTAssertEqual(CloudSetupFlow(backend: backend, store: store, defaults: defaults).phase, .idle, "not kept for the next launch")
         flow.subscribe()
         await settle(flow)
