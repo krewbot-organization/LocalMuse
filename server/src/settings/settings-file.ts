@@ -18,10 +18,21 @@ export type FriendSharingData = FriendSharing;
 export const SettingsSchema = Type.Object(
   {
     $schema: Type.Optional(Type.String()),
-    assistantName: Type.Optional(Type.String({ minLength: 1, maxLength: 60, description: "What the assistant is called" })),
+    assistantName: Type.Optional(
+      Type.String({ minLength: 1, maxLength: 60, description: "What the assistant is called; the user can rename it (default KrewBot)" }),
+    ),
     user: Type.Optional(
       Type.Object(
-        { name: Type.Optional(Type.String({ minLength: 1, maxLength: 60, description: "What the assistant calls the user" })) },
+        {
+          name: Type.Optional(
+            Type.String({
+              minLength: 1,
+              maxLength: 60,
+              description:
+                "What the assistant calls the user; the apps greet them with it. Set it when they say their name or what to call them",
+            }),
+          ),
+        },
         { additionalProperties: false },
       ),
     ),
@@ -49,39 +60,50 @@ export const SettingsSchema = Type.Object(
           provider: Type.Optional(
             Type.Union(
               PROVIDER_IDS.map((p) => Type.Literal(p)),
-              { description: "The token is a secret: `krewbot secret set model-token`" },
+              {
+                description:
+                  "A Claude or ChatGPT plan connects with its Sign in in Settings → Model (a ChatGPT plan has no token); an API key is a secret: request_secret (kind model-token); opencode-free (OpenCode's free models) needs no account or token",
+              },
             ),
           ),
           model: Type.Optional(Type.String({ description: "The main model; empty = the provider's default" })),
-          fastModel: Type.Optional(Type.String({ description: "The quick model for small jobs; empty = the provider's default" })),
+          fastModel: Type.Optional(
+            Type.String({
+              description: "The quick model for small jobs (check-ins, titles, the news pass); empty = the provider's default",
+            }),
+          ),
           keepOpenMinutes: Type.Optional(
             Type.Integer({
               minimum: 0,
               maximum: 60,
               description:
-                "How long a chat's engine stays open after its last reply, so the next one starts warm (default 5; 0: closes at once)",
+                "Claude engine: how long a chat's engine stays open after its last reply, so the next one starts warm (default 5; 0: closes at once). An open engine uses memory, and keeps a hosted machine up until it closes",
             }),
           ),
         },
         { additionalProperties: false },
       ),
     ),
-    fullAccess: Type.Optional(Type.Boolean({ description: "The agent works outside its sandbox (design §9)" })),
+    fullAccess: Type.Optional(
+      Type.Boolean({ description: "The assistant works outside its sandbox (manual: access). Always on in a container" }),
+    ),
     timeZone: Type.Optional(
       Type.String({
         minLength: 1,
         maxLength: 64,
         description:
-          "The user's time zone (IANA, e.g. Europe/Rome), for the check-ins, the news pass and the agent's sense of time. Absent: the one the apps last sent with a message, else the server's",
+          "The user's time zone (IANA, e.g. Europe/Rome), for the check-ins, the news pass and the assistant's sense of now in turns no message started (schedules, approvals). Absent: the one the apps last sent with a message, else the server's (a hosted machine runs on UTC). Set it when the user says where they live or check-ins come at the wrong hours",
       }),
     ),
     checkIn: Type.Optional(
       Type.Object(
         {
-          enabled: Type.Optional(Type.Boolean()),
-          startHour: Type.Optional(Hour("First run of the day; that run is the morning pass")),
-          endHour: Type.Optional(Hour("No runs start after this hour", 1, 24)),
-          everyHours: Type.Optional(Type.Integer({ minimum: 1, maximum: 12 })),
+          enabled: Type.Optional(Type.Boolean({ description: "The background check-in runs (default true)" })),
+          startHour: Type.Optional(
+            Hour("First run of the day, in the user's time zone; that run is the morning pass. Before endHour (default 7)"),
+          ),
+          endHour: Type.Optional(Hour("No runs start after this hour (default 22)", 1, 24)),
+          everyHours: Type.Optional(Type.Integer({ minimum: 1, maximum: 12, description: "Hours between runs (default 2)" })),
         },
         { additionalProperties: false },
       ),
@@ -104,7 +126,7 @@ export const SettingsSchema = Type.Object(
         {
           additionalProperties: false,
           description:
-            "Push notifications to the iPhone app through Apple (design §16). The key itself is in the secrets store: `krewbot push set-key`.",
+            "Push notifications to a self-built iPhone app through Apple (design §16). Set only on the server's machine with `krewbot push set-key`, which stores the key itself, encrypted; don't change them.",
         },
       ),
     ),
@@ -114,13 +136,13 @@ export const SettingsSchema = Type.Object(
           shareConversations: Type.Optional(
             Type.Boolean({
               description:
-                "Share conversations with the KrewBot team to improve KrewBot (design §21): masked, sent to the telemetry ingestor (default false)",
+                "Share conversations with the KrewBot team to improve KrewBot (design §21), through the telemetry ingestor to Langfuse: secrets and card numbers masked, the install an anonymous ID (default false). Stop it when the user asks; only they turn it on (the first run's checkbox, or Settings → Privacy & Security)",
             }),
           ),
           bugReports: Type.Optional(
             Type.Boolean({
               description:
-                "The assistant may offer to send a bug report to the KrewBot team when something goes wrong; each report is sent only once the user says yes (default true)",
+                "The assistant may offer to send a bug report to the KrewBot team when something goes wrong; each report is sent only once the user says yes (default true). You may turn it off when the user asks; only they turn it back on (Settings → Privacy & Security). Off, you never offer, but a report the user asks for still opens",
             }),
           ),
           url: Type.Optional(
@@ -137,7 +159,7 @@ export const SettingsSchema = Type.Object(
                   Type.String({
                     pattern: "^(|https://[^\\s]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/[^\\s]*)?)$",
                     description:
-                      'Push usage metrics (tokens, context per chat, compactions, turns) every minute over OTLP/HTTP to this endpoint, e.g. Prometheus\'s OTLP receiver at https://…/api/v1/otlp/v1/metrics (https://…; http:// only to localhost). Absent or "": off. A bearer token, if the endpoint needs one, is a secret: `krewbot secret set metrics-token`',
+                      "Push usage metrics every minute over OTLP/HTTP to this endpoint, e.g. Prometheus's OTLP receiver at https://…/api/v1/otlp/v1/metrics (https://…; http:// only to localhost). Numbers only: tokens by engine and model, each recently used chat's context (by chat id, never its title), compactions and turns. Absent or \"\": off. A bearer token, if the endpoint needs one, is a secret: `krewbot secret set metrics-token`. Settings → Usage shows what's used and where metrics go",
                   }),
                 ),
               },
@@ -155,7 +177,8 @@ export const SettingsSchema = Type.Object(
             Type.Integer({
               minimum: 0,
               maximum: 1440,
-              description: "Lock the apps after this long in the background; 0: every time they open (default 5)",
+              description:
+                "Lock the apps after this many minutes in the background; 0: every time they open (default 5). Face ID or Touch ID unlocks them, the passcode is the fallback",
             }),
           ),
         },
@@ -170,7 +193,7 @@ export const SettingsSchema = Type.Object(
               minimum: 1,
               maximum: 10,
               description:
-                "At most this many workers (background agents) run at once, across chats, one slot kept for scheduled tasks; one more waits its turn (default 4)",
+                "At most this many workers (background agents) run at once, across chats; one slot is kept for scheduled tasks, so chats' workers get the rest (at least one). One more waits its turn, and you're told when a slot frees (default 4)",
             }),
           ),
         },
@@ -183,10 +206,15 @@ export const SettingsSchema = Type.Object(
           keepAwake: Type.Optional(
             Type.Boolean({
               description:
-                "The Mac running KrewBot doesn't go to sleep while it's plugged in, so the assistant stays reachable (default false)",
+                "The Mac running KrewBot doesn't sleep when idle while it's plugged in, so the iPhone can reach the assistant and schedules run on time (default false). The screen still turns off; closing a laptop's lid still sleeps it (unless an external display is connected); on battery it sleeps as usual. The Mac app holds it (a macOS power assertion, no admin rights), so only while KrewBot runs on that Mac. Also in Settings → Privacy & Security and the Mac's menu bar",
             }),
           ),
-          keepDiskAwake: Type.Optional(Type.Boolean({ description: "That Mac's disks don't sleep while it's plugged in (default false)" })),
+          keepDiskAwake: Type.Optional(
+            Type.Boolean({
+              description:
+                "That Mac's disks don't spin down or sleep when idle while it's plugged in, e.g. for an external drive (default false); same rules as keepAwake",
+            }),
+          ),
         },
         { additionalProperties: false },
       ),
@@ -197,20 +225,20 @@ export const SettingsSchema = Type.Object(
           engine: Type.Optional(
             Type.Union([Type.Literal("your-chrome"), Type.Literal("chrome"), Type.Literal("chromium")], {
               description:
-                "your-chrome: the user's own Chrome, in windows of the assistant's own (the default on a Mac with Chrome); chrome: a real Chrome on KrewBot's own profile; chromium: a downloaded Chromium with a real window (the container's default, which has no Chrome)",
+                "your-chrome (only when set): the user's own Chrome, in windows of the assistant's own (manual: features); chrome (the default on a Mac): a real Chrome on KrewBot's own profile, with a debugging port on this machine only, kept hidden until the user is needed, never touching the user's Chrome; chromium: a downloaded Chromium with a real window, never headless (the default without a Mac, e.g. a container). A change applies at once (open browsers close). No automatic fallback: with chrome and no Chrome installed, install it, set KREWBOT_CHROME to its path, or switch to chromium",
             }),
           ),
           profile: Type.Optional(
             Type.Union([Type.Literal("fresh"), Type.Literal("imported")], {
               description:
-                "How the browser's profile began: imported from the user's Chrome, or fresh. Set when the user answers the question before the first browser; remove it to be asked again.",
+                "No longer asked: KrewBot's own Chrome starts fresh. imported (a whole Chrome profile copied before 2026-11-20) is cleared once at startup",
             }),
           ),
           importedFrom: Type.Optional(Type.String({ description: "With profile imported: the Chrome profile's name" })),
           syncFromMac: Type.Optional(
             Type.Boolean({
               description:
-                "A server's browser: before opening a site, take its cookies from the user's Chrome on their connected Mac (default true)",
+                "A server's browser (not on the Mac itself): before opening a site, take its cookies from the user's Chrome on their connected Mac, so it's signed in like them (default true). Needs KrewBot open on that Mac; the first time macOS asks to let KrewBot read Chrome's keychain item. false keeps the server's logins separate",
             }),
           ),
           chromeProfile: Type.Optional(
@@ -222,7 +250,7 @@ export const SettingsSchema = Type.Object(
           autoProfile: Type.Optional(
             Type.Boolean({
               description:
-                "your-chrome: open each site in the ticked profile signed in to it, read from which sites each profile has cookies for (never their contents). Set when the user answers the profile card (false: they declined); absent: not asked yet",
+                "your-chrome with several Chrome profiles: open each site in the ticked profile signed in to it, read from which sites each profile has cookies for (names and times, never their contents). Set when the user answers the profile card (false: they chose one profile, nothing is read); absent: not asked yet",
             }),
           ),
           profiles: Type.Optional(
@@ -233,25 +261,25 @@ export const SettingsSchema = Type.Object(
           discovery: Type.Optional(
             Type.Boolean({
               description:
-                "KrewBot's own browser: before opening a site, check which of the user's browser profiles are signed in to it (cookie names only) and offer to sign in from there. Set when the user answers the card (false: they declined); absent: not asked yet",
+                "chrome on a Mac: before opening a site, check which of the user's Chrome, Brave, Edge and Arc profiles are signed in to it (cookie names only, never values) and offer to sign in from there with a card (one profile proposed, or several to pick from). Set when the user answers the one-time card (false: they declined, nothing is read); absent: not asked yet",
             }),
           ),
           siteLogins: Type.Optional(
             Type.Record(Type.String(), Type.Object({ browser: Type.String(), profile: Type.String() }, { additionalProperties: false }), {
               description:
-                'KrewBot\'s own browser: sites the user always allows signing in from one of their profiles (e.g. {"amazon.com": {"browser": "chrome", "profile": "Profile 4"}}); re-imported whenever the site is signed out',
+                'KrewBot\'s own browser: sites the user always allows signing in from one of their profiles (e.g. {"amazon.com": {"browser": "chrome", "profile": "Profile 4"}}): all the site\'s cookies are imported again, without a card, whenever it\'s signed out. Remove an entry to be asked again',
             }),
           ),
           borrowFrom: Type.Optional(
             Type.Array(Type.Object({ browser: Type.String(), profile: Type.String() }, { additionalProperties: false }), {
               description:
-                'KrewBot\'s own browser: the user\'s profiles it may borrow a bot-protected site\'s cookies from when none is signed in to it (e.g. [{"browser": "chrome", "profile": "Profile 1"}]), with a line in the chat. Set when the user answers the one-time card ([]: none); absent: not asked yet',
+                'KrewBot\'s own browser: the user\'s profiles it may borrow a bot-protected site\'s cookies from when none is signed in to it (e.g. [{"browser": "chrome", "profile": "Profile 1"}]). Borrowed before a site opens where one passed its bot check, or after a captcha (the page then loads again), from the allowed profile that used the site last, and again only once the user has used the site since; a line in the chat says so, once per site per chat. Never a login. Set when the user answers the one-time card listing every profile ([]: none); absent: not asked yet',
             }),
           ),
           siteProfiles: Type.Optional(
             Type.Record(Type.String(), Type.String(), {
               description:
-                'your-chrome: the Chrome profile folder each site opens in, chosen by the user (e.g. {"linkedin.com": "Profile 3"}); other sites open in the profile signed in to them',
+                'your-chrome: the Chrome profile folder each site opens in, chosen by the user with browser_open\'s profile (e.g. {"linkedin.com": "Profile 3"}); it wins over the choice from cookies. Remove an entry to let it choose again',
             }),
           ),
         },
@@ -262,18 +290,20 @@ export const SettingsSchema = Type.Object(
       Type.Object(
         {
           disabled: Type.Optional(
-            Type.Array(Type.String(), { description: "Connector slugs turned off (`krewbot status` and connectors list them)" }),
+            Type.Array(Type.String(), {
+              description: "Connector slugs turned off: the tools disappear, the sign-in is kept (krewbot_status lists them)",
+            }),
           ),
           permissions: Type.Optional(
             Type.Record(Type.String(), Type.Record(Type.String(), PermissionValue), {
               description:
-                'Per connector slug, per tool name ("*": all its tools): allow | ask | deny. Missing: reads and ordinary changes run; deleting, sending, posting, sharing, paying and deploying ask',
+                'Per connector slug, per tool name ("*": all its tools; a tool\'s own level wins), e.g. {"linear": {"*": "ask", "list_issues": "allow"}}. Missing: reads and ordinary changes (creating, editing, labelling, moving) run; deleting, sending or messaging, posting, sharing or inviting, paying and deploying or merging ask. Denied tools disappear. Change only when the user asks',
             }),
           ),
           feed: Type.Optional(
             Type.Record(Type.String(), Type.Boolean(), {
               description:
-                "Per connector slug: whether background check-ins may read it for Tracking and the Feed (read tools only). Missing: on for mail, calendar and the tested apps, off for others",
+                "Per connector slug: whether background check-ins may read it for Tracking and the Feed (read tools only). Missing: on for mail and calendar apps (Gmail, Google Calendar, Outlook) and the tested apps, off for others",
             }),
           ),
         },
@@ -297,12 +327,15 @@ export const SettingsSchema = Type.Object(
       Type.Object(
         {
           off: Type.Optional(
-            Type.Array(ConnectionId, { description: "Apple apps turned off (apple_calendar, apple_reminders, apple_contacts)" }),
+            Type.Array(ConnectionId, {
+              description:
+                "Apple apps turned off in Settings → Connections (apple_calendar, apple_reminders, apple_contacts): their tools disappear",
+            }),
           ),
           permissions: Type.Optional(
             Type.Record(Type.String(), Type.Record(Type.String(), PermissionValue), {
               description:
-                "Per connection (imap, apple_calendar…), per permission (send, create_events…): allow | ask | deny. Missing: the default",
+                'Per connection (imap, apple_calendar…), per permission (send, create_events…), e.g. {"imap": {"drafts": "ask"}}. Missing: the default (reading, drafts and new events allowed; sending asks). The tools check it: a denied use fails saying so (don\'t get round it), and a tool whose every use is denied isn\'t offered. With allow, inviting other people to events, or changing events they\'re in, still asks. Change only when the user asks',
             }),
           ),
         },
@@ -335,7 +368,7 @@ export const SettingsSchema = Type.Object(
             Type.String({
               pattern: "^(https://[^\\s]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/[^\\s]*)?)$",
               description:
-                "The KrewBot accounts service (https://…; http:// only to localhost): the apps sign in with Apple there, and this assistant reads its account log from it (§7). Absent: KrewBot's (DEFAULT_CLOUD_URL)",
+                "The KrewBot accounts service (https://…; http:// only to localhost): the apps sign in with Apple there (they read this setting from the server they're paired with), and this assistant reads its account log (removals, Forget, automatic join) from it before a device joins through the account (§7). Absent: KrewBot's (https://krewbot-accounts.fly.dev)",
             }),
           ),
           moveKeyIds: Type.Optional(
@@ -418,7 +451,7 @@ export const SettingsSchema = Type.Object(
         {
           additionalProperties: false,
           description:
-            "The KrewBot account (Sign in with Apple): how this assistant checks the devices that join it through their account. Its owner isn't a setting: the host Mac sets it (krewbot account status shows it)",
+            "The KrewBot account (Sign in with Apple): how this assistant checks the devices that join it through their account; for staging and tests, leave them unless the user asks. Its owner isn't a setting: the host Mac sets it and the database keeps it, so editing settings can't change it (krewbot account status shows it)",
         },
       ),
     ),
@@ -492,7 +525,7 @@ export const SettingsSchema = Type.Object(
           enabled: Type.Optional(
             Type.Boolean({
               description:
-                "The server's built-in Tailscale node, to reach it over your own tailnet (default false: devices reach it away from home through the relay). Turned on for installs that were already signed in",
+                "The server's built-in Tailscale node, to reach it over the user's own tailnet (default false: devices reach it away from home through the relay). Signing in (tailscale_sign_in, or the Settings card) turns it on; installs already signed in keep it on",
             }),
           ),
         },
@@ -502,7 +535,7 @@ export const SettingsSchema = Type.Object(
     alpha: Type.Optional(
       Type.Record(Type.String({ pattern: "^[a-z][a-z0-9-]{0,40}$" }), Type.Boolean(), {
         description:
-          "Alpha features turned on for this assistant, by id (`krewbot settings` lists them; docs/localmuse/alpha-features.md): off unless true. Turning one on is critical: an Ask-only card when the assistant asks. Unknown ids are ignored",
+          "Alpha features turned on for this assistant, by id (friends: Friends; Settings → Alpha features lists them): off unless true. Off, a feature is dormant: nothing of it shows or runs, its data is kept. Unknown ids are ignored",
       }),
     ),
     friends: Type.Optional(
@@ -522,7 +555,8 @@ export const SettingsSchema = Type.Object(
             Type.Integer({
               minimum: 1,
               maximum: 10,
-              description: "Friends' questions answered at once, across all friends; your own chats go first (default 2)",
+              description:
+                "Friends' questions answered at once, across all friends, alongside the user's own chats and workers; past the caps friends hear \"busy\" (default 2)",
             }),
           ),
           maxAnswersPerHour: Type.Optional(
@@ -542,7 +576,7 @@ export const SettingsSchema = Type.Object(
           sharing: Type.Optional(
             Type.Record(Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" }), FriendSharing, {
               description:
-                "Per friend (by the id in `krewbot friends list`): what their assistant may learn. Widening it is critical: announced from the apps, an Ask-only card when the assistant asks",
+                'Per friend (by the id in `krewbot friends list`): what their assistant may learn; it limits both what answers them and what a side chat asking them may say. A new friend starts with nothing shared. Narrowing applies at once; widening is announced from the apps. A change to one friend ({"friends": {"sharing": {"<id>": {…}}}}) merges into its entry',
             }),
           ),
         },

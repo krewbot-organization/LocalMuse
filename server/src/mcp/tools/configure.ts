@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Services } from "../../app.ts";
 import { recentProblems } from "../../core/log.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { criticalChanges, forbiddenChanges } from "../../security/critical.ts";
+import { ASK_FIRST_SETTINGS, criticalChanges, forbiddenChanges, REFUSED_SETTINGS } from "../../security/critical.ts";
 import { applyChange, checkChange, differences, merge, withDefaults, type SettingsChange } from "../../settings/agent-settings.ts";
 import { checkSettings, SettingsSchema } from "../../settings/settings-file.ts";
 import { withApproval } from "../approval.ts";
@@ -14,24 +14,46 @@ export async function removeAccount(s: Services, id: string): Promise<void> {
   await s.mailAccounts.remove(id);
 }
 
-/** What each settings key does, from the schema (the same text `krewbot settings schema` prints). */
+interface SchemaNode {
+  description?: string;
+  type?: string;
+  properties?: Record<string, SchemaNode>;
+  patternProperties?: Record<string, SchemaNode>;
+  anyOf?: SchemaNode[];
+  const?: unknown;
+  items?: SchemaNode;
+  minimum?: number;
+  maximum?: number;
+}
+
+/**
+ * What each settings key does, from the schema (the same text `krewbot settings schema` prints): its type or
+ * values, its range, and its description. Objects and records (`friends.sharing.<key>`) are walked, so every
+ * sub-key is listed under its own path.
+ */
 export function describeSettings(): string {
   const lines: string[] = [];
-  const walk = (schema: { properties?: Record<string, unknown> }, path: string) => {
-    for (const [k, v] of Object.entries(schema.properties ?? {})) {
-      if (k === "$schema") continue;
-      const node = v as { description?: string; properties?: Record<string, unknown>; anyOf?: Array<{ const?: unknown }>; type?: string };
-      const key = path ? `${path}.${k}` : k;
-      if (node.properties) walk(node, key);
-      else {
-        const options = node.anyOf?.map((o) => JSON.stringify(o.const)).join(" | ");
-        lines.push(
-          `- ${key}${options ? ` (${options})` : node.type ? ` (${node.type})` : ""}${node.description ? `: ${node.description}` : ""}`,
-        );
-      }
-    }
+  const kind = (n: SchemaNode): string => {
+    if (n.anyOf?.every((o) => o.const !== undefined)) return n.anyOf.map((o) => JSON.stringify(o.const)).join(" | ");
+    if (n.type === "array" && n.items) return `array of ${kind(n.items)}`;
+    const range =
+      n.minimum !== undefined && n.maximum !== undefined
+        ? ` ${n.minimum}–${n.maximum}`
+        : n.minimum !== undefined
+          ? ` ≥ ${n.minimum}`
+          : n.maximum !== undefined
+            ? ` ≤ ${n.maximum}`
+            : "";
+    return `${n.type ?? "any"}${range}`;
   };
-  walk(SettingsSchema as never, "");
+  const walk = (n: SchemaNode, key: string) => {
+    const record = n.patternProperties ? Object.values(n.patternProperties)[0] : undefined;
+    if (key && (n.description || !(n.properties || record)))
+      lines.push(`- ${key}${n.properties || record ? "" : ` (${kind(n)})`}${n.description ? `: ${n.description}` : ""}`);
+    for (const [k, v] of Object.entries(n.properties ?? {})) if (k !== "$schema") walk(v, key ? `${key}.${k}` : k);
+    if (record) walk(record, `${key}.<key>`);
+  };
+  walk(SettingsSchema as SchemaNode, "");
   return lines.join("\n");
 }
 
@@ -50,7 +72,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
       name: "settings_get",
       title: "Read KrewBot's settings",
       description:
-        "KrewBot's settings (settings.json) as they are now, with the defaults filled in, and what each key does. Secrets are never in it. Read the manual (manual/settings.md) for the details.",
+        "KrewBot's settings (settings.json) as they are now, with the defaults filled in, and what each key does. Secrets and records (accounts, devices, connectors) are never in it. Your file tools can't reach the file, on purpose: it controls the sandbox. The apps' Settings and edits to the file on the server change the same file; an invalid edit is refused and the last good settings stay (krewbot_status says so). Keys a hosting policy enforces can't be changed: the service that hosts the assistant manages them.",
       input: {},
       readOnly: true,
       handler: () => ({
@@ -60,8 +82,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
     defineTool({
       name: "settings_update",
       title: "Change KrewBot's settings",
-      description:
-        'Change settings.json. `change` holds only the sections to change, e.g. {"checkIn": {"startHour": 8}} or {"skills": {"disabled": ["notes"]}}; objects merge one level deep (friends.sharing per friend: {"friends": {"sharing": {"<id>": {"calendar": "free-busy"}}}} changes only that friend), arrays replace, null removes a key (back to its default). Only the user changes where KrewBot connects (network, the relay or gateway, where conversations are sent): those are refused. Changes that loosen a permission or touch security (full access on, the model or provider, a connection or an app action set to allow, apps asking less, an Apple app back on, sharing conversations again, a longer app lock, sharing more with a friend) ask the user with one tap; the rest apply right away with an Undo card. Model tokens and other secrets aren\'t settings: use request_secret.',
+      description: `Change settings.json. \`change\` holds only the sections to change, e.g. {"checkIn": {"startHour": 8}} or {"skills": {"disabled": ["notes"]}}; objects merge one level deep (friends.sharing per friend: {"friends": {"sharing": {"<id>": {"calendar": "free-busy"}}}} changes only that friend), arrays replace, null removes a key (back to its default). Refused (only the user changes these, in Settings or settings.json): ${REFUSED_SETTINGS.join("; ")}. Asks the user first, with a one-tap card that never offers Always: ${ASK_FIRST_SETTINGS.join("; ")}. Everything else applies right away with an Undo card. Model tokens and other secrets aren't settings: use request_secret.`,
       input: {
         change: z.record(z.string(), z.unknown()).describe("The sections to change"),
       },

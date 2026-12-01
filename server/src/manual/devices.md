@@ -76,8 +76,6 @@
   pass by itself when it's next opened; only one unopened for over about 7 months (its pass ran out over
   180 days ago) has to pair again. A device on the KrewBot account joins again by signing in with Apple; one
   with a direct route pairs again from the Mac (Devices → Add device).
-- **Removing a device:** remove_device. It's critical, and the device is disconnected at once. The server's
-  own device can't be removed.
 - **The local network.** On the same network, devices connect directly, with an encrypted connection to
   the server's own certificate. `network.lanBind` controls it: `private` (the default) means home and
   office addresses only, so a server with a public address never listens on the internet.
@@ -94,18 +92,13 @@
   for now) and no device is refused for it. Only devices that use the relay count, not the Mac KrewBot runs on. A
   device past it isn't paired: the Mac's Add device and the device itself say "You can have <the cap> on
   this assistant. Remove one in Devices first." Removing a device frees its place at once.
-- **Tailscale (optional)** puts KrewBot on the user's own tailnet. KrewBot has its own Tailscale built
-  in, off unless the user turns it on (`tailscale.enabled`, or signing in).
-  - The user signs in once (offer_setup `tailscale`, or tailscale_sign_in, which shows a card), and their
-    phone needs the Tailscale app on the same account.
+- **Tailscale (optional)** puts KrewBot on the user's own tailnet (`tailscale.enabled`); their phone needs the
+  Tailscale app on the same account.
   - If the machine's own Tailscale app is connected, KrewBot uses it instead: nothing to sign in, and
     tailscale_status says "through the Tailscale app". The built-in one starts only when there's none.
     If that tailnet has HTTPS certificates on (Tailscale admin console, DNS page), KrewBot also serves
     the machine's own ts.net name with a real certificate and lists it first in pairing codes: the iPhone
     needs it, since it refuses the Tailscale IP address. Without it, the iPhone connects only at home.
-  - tailscale_status shows the state and the server's name on the tailnet.
-- **The app lock.** The apps lock after `appLock.afterMinutes` in the background. Face ID or Touch ID
-  unlocks them, with the passcode as the fallback. The passcode unlocks them offline too (see `security`).
 - **Messages sent while you're asleep or the phone is offline** wait in the app, for up to 60 s each, and
   go out in order once it connects; after that the app shows "Not delivered" with Retry. Hosted, they wait as
   long as starting you takes (up to 90 s), with "Starting your assistant…" after 3 s, and then show "Not sent"

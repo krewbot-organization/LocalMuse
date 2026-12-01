@@ -39,7 +39,8 @@ bun run lint && bun run format:check && bun run typecheck
   `apps/LocalMuseCore/Sources/LocalMuseCore`, and the Swift fixture tests.
 - **Settings go in settings.json** (`server/src/settings/settings-file.ts`), never the database's kv or
   UI-only state; every setup step gets a CLI path and a SETUP.md entry.
-- **New tools and settings go in the manual** (`server/src/manual/*.md`); `manual.test.ts` fails otherwise.
+- **One home per fact:** a tool's facts go in its description, a setting's in its schema `description`
+  (`configure-manual.test.ts` fails without one), the rest in the manual (`server/src/manual/*.md`).
 - **Every approval names its kind and scope** (`server/src/permissions/kinds.ts`, passed to
   `withApproval`); critical actions use an Ask-only kind (one tap, never Always). The passcode only locks
   the apps (`server/src/security/critical.ts`). Only the user sets Always or Back to Ask: no tool may.

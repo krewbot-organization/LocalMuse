@@ -149,7 +149,7 @@ export class McpEndpoint {
     return this.tools.filter((t) => t.available?.() ?? true).map((t) => t.name);
   }
 
-  /** Our tools with their descriptions (the manual's generated tools page). */
+  /** Our tools with their descriptions. */
   describeTools(): Array<{ name: string; title: string; description: string }> {
     // find_tools and run_tool too while they're offered: the manual is what the agent checks when unsure,
     // and without them it concluded an app's tools "weren't loaded yet" (2026-11-15).

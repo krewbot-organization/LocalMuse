@@ -1,5 +1,15 @@
 # Data, moving and restarting
 
+## Where KrewBot runs
+
+- **On a Mac:** the Mac app runs the server; the user's iPhone and other Macs connect to it.
+- **On a Linux server, in Docker:** an always-on machine (a VPS or a home server) runs the server headless,
+  and every Mac and iPhone connects to it.
+- **Hosted:** in the KrewBot cloud (krewbot_status says "hosted"); the KrewBot account set up the model, the
+  relay and the devices.
+- Someone can also set KrewBot up without the apps, by following SETUP.md in the repository with an AI coding
+  agent, all in the terminal (`cli`).
+
 ## Where things live
 
 - **On a Mac:**

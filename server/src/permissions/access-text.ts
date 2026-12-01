@@ -59,7 +59,7 @@ export const TOOL_ASKS = [
   "connector writes",
   "in the browser: paying (a card every time), sending, deleting, and submitting with the browser tools (not browser-harness)",
   "installing a skill",
-  "settings that change security (full access on, the network, the model)",
+  "settings that loosen a permission or touch security (settings_update lists them)",
   "removing a device or an account",
 ];
 
@@ -90,14 +90,6 @@ function groupLines(g: { what: string } & Partial<Policy>): string {
   ].filter(Boolean);
   return `- **${g.what}**: ${parts.join("; ")}.`;
 }
-
-/** Ask-only actions and the passcode (decision 12). */
-export const PASSCODE = `Some actions are Ask-only: buying or paying for something, pairing or removing a device, removing an
-account, changing the model, a longer app lock, loosening a permission (a connection set to allow, an Apple
-app back on, sharing conversations again), turning full access on, and the move. Their card is one tap from
-any device and never offers Always. The network, relay, gateway, Google or Microsoft client and where
-conversations go are the user's alone: settings_update refuses them. The passcode only locks the app: it's
-never asked to approve anything, and never ask for it in the chat.`;
 
 /** The `access` manual page: the full rules. */
 export function accessPage(): string {
@@ -219,9 +211,10 @@ A server in a container has no sandbox: it always works with full access, under 
   an \`Authorization\`/\`Cookie\` header (curl drops those on a redirect to another host). Anything else
   asks; its card's Always covers that secret to that host (or, naming no host, in any command).
 
-## Ask-only and the passcode
+## Ask-only
 
-${PASSCODE}
+Some actions are Ask-only: one tap from any device, never Always. The \`security\` page lists them, and what
+settings_update refuses.
 
 ## Examples
 
