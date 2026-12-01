@@ -35,7 +35,7 @@ export const COMMANDS: Record<string, CommandHelp> = {
       "krewbot friends rename <id> <name>",
       "krewbot friends log <id>          everything the two assistants said",
       "krewbot friends rm <id>           remove (silent; only a new invite from you undoes it)",
-      "What each friend is shared: settings.json, friends.sharing.<id> (calendar, wikiPages, spaces, library, note, rules, mode).",
+      "What each friend is shared: settings.json, friends.sharing.<id> (spaces, calendar, note, rules, mode).",
     ],
   },
   accounts: { summary: "list or remove mail and calendar accounts", usage: ["krewbot accounts list", "krewbot accounts rm <id>"] },

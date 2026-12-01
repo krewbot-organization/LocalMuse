@@ -563,9 +563,8 @@ test("user actions: everything but the apps' own reconnect, sync and screen relo
   }
   // C3: Settings pages reloading on reconnect, and marking a chat read (unread or not).
   // S9: the Feed marking itself seen.
-  for (const m of ["skills.list", "vault.list", "feed.instructions.get", "instructions.get", "chats.markRead", "feed.markSeen"])
-    expect(isUserAction(m)).toBe(false);
-  for (const m of ["messages.send", "approvals.decide", "schedules.runNow", "settings.setModel", "instructions.set", "a.newMethod"]) {
+  for (const m of ["skills.list", "vault.list", "memory.get", "chats.markRead", "feed.markSeen"]) expect(isUserAction(m)).toBe(false);
+  for (const m of ["messages.send", "approvals.decide", "schedules.runNow", "settings.setModel", "memory.set", "a.newMethod"]) {
     expect(isUserAction(m)).toBe(true);
   }
 });

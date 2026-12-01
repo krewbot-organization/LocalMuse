@@ -128,7 +128,7 @@ test("an app reconnecting and syncing isn't a user action, nor is marking a chat
     await mac.call("library.list", {});
     await mac.call("skills.list", {});
     await mac.call("vault.list", {});
-    await mac.call("feed.instructions.get", {});
+    await mac.call("memory.get", { page: "memory" });
     await mac.call("messages.list", { chatId });
     await mac.call("chats.markRead", { chatId }); // an open chat with nothing unread
     expect(c.userActions).toBe(before);

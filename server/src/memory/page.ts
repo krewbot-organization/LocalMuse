@@ -1,5 +1,5 @@
-import type { FeedInstructions } from "../protocol/models.ts";
-import { SETUP_COMMIT, type Wiki } from "./wiki.ts";
+import type { MemoryPageInfo } from "../protocol/models.ts";
+import { type PageCommit, SETUP_COMMIT, type Wiki } from "./wiki.ts";
 
 /**
  * One of the two pages the user sees (SOUL.md, MEMORY.md; decided 2026-11-30): the agent maintains it, the
@@ -24,39 +24,49 @@ export class MemoryPage {
     return this.wiki.read(this.name);
   }
 
-  async get(): Promise<FeedInstructions> {
-    const latest = await this.latestAgentChange();
-    if (!latest) return { text: this.text() };
-    const { added, removed } = await this.wiki.pageChange(latest.hash, this.name);
-    const summary =
-      added.length && removed.length
-        ? `Changed to “${added[0]}”`
-        : added.length
-          ? `Added “${added[0]}”`
-          : removed.length
-            ? `Removed “${removed[0]}”`
-            : "Edited";
-    const more = Math.max(added.length, removed.length) > 1 ? " and more" : "";
-    return { text: this.text(), lastAgentChange: { at: latest.at, summary: oneLine(summary + more, 140) } };
+  async get(): Promise<MemoryPageInfo> {
+    const [newest] = await this.wiki.pageHistory(this.name, 1);
+    const info: MemoryPageInfo = { text: this.text(), ...(newest ? { changedAt: newest.at } : {}) };
+    if (!this.byAgent(newest)) return info;
+    return { ...info, lastAgentChange: { at: newest.at, summary: summary(await this.wiki.pageChange(newest.hash, this.name)) } };
   }
 
-  async set(text: string): Promise<FeedInstructions> {
+  /** One line on what a commit changed in the page, or undefined when it didn't touch it. */
+  async changeIn(hash: string): Promise<string | undefined> {
+    const change = await this.wiki.pageChange(hash, this.name);
+    return change.added.length || change.removed.length ? summary(change) : undefined;
+  }
+
+  async set(text: string): Promise<MemoryPageInfo> {
     await this.wiki.write(this.name, text.endsWith("\n") ? text : `${text}\n`, this.userEdit);
     return this.get();
   }
 
   /** Puts back the page as it was before the agent's latest change. Nothing to undo → unchanged. */
-  async undo(): Promise<FeedInstructions> {
-    const latest = await this.latestAgentChange();
-    if (latest) await this.wiki.write(this.name, await this.wiki.pageBefore(latest.hash, this.name), this.undoMessage);
+  async undo(): Promise<MemoryPageInfo> {
+    const [newest] = await this.wiki.pageHistory(this.name, 1);
+    if (this.byAgent(newest)) await this.wiki.write(this.name, await this.wiki.pageBefore(newest.hash, this.name), this.undoMessage);
     return this.get();
   }
 
-  /** The newest commit to the page, if the agent made it (a later user edit or undo means there's nothing to show). */
-  private async latestAgentChange() {
-    const [latest] = await this.wiki.pageHistory(this.name, 1);
-    return latest && !this.notAgent.has(latest.subject) ? latest : undefined;
+  /** Whether the newest commit to the page is the agent's (a later user edit or undo means there's nothing to show). */
+  private byAgent(c: PageCommit | undefined): c is PageCommit {
+    return !!c && !this.notAgent.has(c.subject);
   }
+}
+
+/** A change to a page in one line. */
+function summary({ added, removed }: { added: string[]; removed: string[] }): string {
+  const line =
+    added.length && removed.length
+      ? `Changed to “${added[0]}”`
+      : added.length
+        ? `Added “${added[0]}”`
+        : removed.length
+          ? `Removed “${removed[0]}”`
+          : "Edited";
+  const more = Math.max(added.length, removed.length) > 1 ? " and more" : "";
+  return oneLine(line + more, 140);
 }
 
 function oneLine(s: string, max: number): string {

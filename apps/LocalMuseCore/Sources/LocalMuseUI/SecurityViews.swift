@@ -409,6 +409,8 @@ struct NoticeCard: View {
     @State private var busy = false
     @State private var error: String?
     @State private var notNow = false
+    /// SOUL.md is open in its sheet, from the notice that the assistant changed it.
+    @State private var showingSoul = false
 
     /// The keep-awake offer after the Mac slept mid-reply (sleep Q5): a Mac only, the one place it applies; its
     /// buttons go once keep awake is on or the person said Not now.
@@ -445,6 +447,14 @@ struct NoticeCard: View {
                             .disabled(busy || !session.isConnected)
                             .accessibilityLabel("Remove \(session.deviceLabel(d))")
                     }
+                    // The assistant changed SOUL.md (2026-11-30): the page opens, and its own Undo shows what it reverts.
+                    if n.action?.kind == .showSoul {
+                        Spacer(minLength: 8)
+                        Button("Open SOUL.md") { showingSoul = true }
+                            .buttonStyle(MuseSecondaryButtonStyle())
+                            .disabled(!session.isConnected)
+                            .accessibilityIdentifier("notice.showSoul")
+                    }
                 }
                 if offersKeepAwake {
                     HStack(spacing: 8) {
@@ -471,6 +481,12 @@ struct NoticeCard: View {
                     guard let d = confirmRemove else { return }
                     remove(d)
                 }
+            }
+            .sheet(isPresented: $showingSoul) {
+                MemoryPageSheet(session: session, name: .soul, info: nil, changed: { _ in })
+                    #if os(macOS)
+                    .frame(minWidth: 520, idealWidth: 620, minHeight: 460, idealHeight: 620)
+                    #endif
             }
         }
     }

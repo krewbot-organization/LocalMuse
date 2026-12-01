@@ -206,7 +206,7 @@ changed by editing the file, every device gets a notice.
   **friends.maxAnswersPerHour**, **friends.maxOutboundPerHour:** what each friend's assistant may learn (see
   `features`, Friends): `label` (who the entry is for, informational), `mode` (`on-request`, the default, or
   `also-proactive`: check-ins may suggest asking them), `calendar` (`off`, `free-busy` or `details`),
-  `wikiPages`, `spaces`, `library` (ids), `note` (what you may tell them, in the user's words) and `rules`
+  `spaces` (names), `note` (what you may tell them, in the user's words) and `rules`
   (plain-language limits). It limits both what answers them and what a side chat asking them may say.
   Narrowing applies at once. Widening (a source added, a higher calendar level, `also-proactive`) is critical:
   change it with settings_update, which asks the user with a one-tap card (Ask-only, never Always), never by

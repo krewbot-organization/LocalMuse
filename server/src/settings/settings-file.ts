@@ -566,6 +566,11 @@ export type SettingsData = Static<typeof SettingsSchema>;
  */
 const RETIRED_KEYS = ["google", "microsoft"];
 const RETIRED_CONNECTIONS = ["gmail", "google_calendar", "google_drive", "outlook"];
+/**
+ * What a friend could be shared and no longer can (2026-11-30): wiki pages (the memory is SOUL.md and
+ * MEMORY.md now, never shared) and Library items. A friend is shared Spaces, a calendar level, a note and rules.
+ */
+const RETIRED_FRIEND_SHARING = ["wikiPages", "library"];
 
 function retire(path: string, text: string): string {
   let data: Record<string, unknown>;
@@ -588,6 +593,15 @@ function retire(path: string, text: string): string {
         delete perms[k];
         changed = true;
       }
+  const sharing = (data.friends as { sharing?: Record<string, unknown> } | undefined)?.sharing;
+  if (sharing && typeof sharing === "object")
+    for (const entry of Object.values(sharing))
+      if (entry && typeof entry === "object")
+        for (const k of RETIRED_FRIEND_SHARING)
+          if (k in entry) {
+            delete (entry as Record<string, unknown>)[k];
+            changed = true;
+          }
   if (!changed) return text;
   const next = `${JSON.stringify(data, null, 2)}\n`;
   const tmp = join(dirname(path), `.${basename(path)}.tmp`);
