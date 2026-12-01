@@ -373,12 +373,6 @@ export const Methods = {
     }),
     result: Type.Object({ friend: Friend }),
   },
-  "friends.wikiPages": {
-    params: Empty,
-    result: Type.Object({
-      pages: Type.Array(Type.String(), { description: "The memory wiki's pages, as paths: to choose what to share" }),
-    }),
-  },
   "friends.ask": {
     params: Type.Object({
       friendId: Type.String({ maxLength: 64 }),

@@ -191,10 +191,9 @@ final class FixtureTests: XCTestCase {
             ("friends.ask", FriendAskParams(friendId: "3f2a9c", message: "Is Marco free Thursday evening?")),
             ("friends.conversations", FriendIdParams(friendId: "3f2a9c")),
             ("friends.setSharing", FriendSharingParams(friendId: "3f2a9c", sharing: FriendSharing(
-                mode: .onRequest, calendar: .freeBusy, wikiPages: ["food.md"], note: "Happy to share plans", rules: "Nothing about work"))),
+                mode: .onRequest, calendar: .freeBusy, spaces: ["trips"], note: "Happy to share plans", rules: "Nothing about work"))),
             ("friends.messages", FriendMessagesParams(friendId: "3f2a9c", conversationId: "c0ffee00c0ffee00", before: nil, limit: 50)),
             ("friends.list", EmptyParams()),
-            ("friends.wikiPages", EmptyParams()),
             ("friends.createInvite", FriendLabelParams(label: "Marco")),
             ("browser.input", BrowserInput(id: "b1", kind: .click, x: 640, y: 400)),
             ("browser.login", BrowserLogin(messageId: M, username: "lee", password: "hunter2-pass", saveAs: "shop-example-com")),
@@ -295,7 +294,6 @@ final class FixtureTests: XCTestCase {
             "friends.cancelInvite": decode(OkResult.self),
             "friends.ask": decode(FriendConversationResult.self),
             "friends.conversations": decode(FriendConversationsResult.self),
-            "friends.wikiPages": decode(WikiPagesResult.self),
             "friends.setSharing": decode(FriendResult.self),
             "friends.messages": decode(FriendMessagesResult.self),
             "library.list": decode(LibraryResult.self),
@@ -508,7 +506,7 @@ final class FixtureTests: XCTestCase {
         guard case .friendUpserted(let friend) = frames[37].params.event else { return XCTFail() }
         XCTAssertEqual(friend.status, .friends)
         XCTAssertEqual(friend.theirName, "Marco Rossi")
-        XCTAssertEqual(friend.sharing, FriendSharing(mode: .onRequest, calendar: .freeBusy, wikiPages: ["food.md"],
+        XCTAssertEqual(friend.sharing, FriendSharing(mode: .onRequest, calendar: .freeBusy, spaces: ["trips"],
                                                      note: "Happy to share plans", label: "Marco"))
         guard case .friendMessage(let fm) = frames[38].params.event else { return XCTFail() }
         XCTAssertEqual(fm.direction, .out)

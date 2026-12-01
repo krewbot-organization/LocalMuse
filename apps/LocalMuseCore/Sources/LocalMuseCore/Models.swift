@@ -1254,32 +1254,27 @@ public struct SpacePage: Decodable, Sendable {
     public var state: String?
 }
 
-/// What one friend's assistant may learn (docs/localmuse/friends.md). The sources are the hard limit; `rules`
-/// narrow it further. Missing means the default: on-request, calendar off, nothing chosen.
+/// What one friend's assistant may learn (docs/localmuse/friends.md): Spaces, a calendar level, a note and rules
+/// (2026-11-30). The sources are the hard limit; `rules` narrow it further. Missing means the default:
+/// on-request, calendar off, nothing chosen.
 public struct FriendSharing: Codable, Hashable, Sendable {
     public enum Mode: String, Codable, CaseIterable, Sendable { case onRequest = "on-request", alsoProactive = "also-proactive" }
     public enum Calendar: String, Codable, CaseIterable, Sendable { case off, freeBusy = "free-busy", details }
     public var mode: Mode?
     public var calendar: Calendar?
-    /// Memory wiki pages, as paths in the wiki.
-    public var wikiPages: [String]?
     /// Spaces, by name.
     public var spaces: [String]?
-    /// Library items, by id.
-    public var library: [String]?
     public var note: String?
     public var rules: String?
     /// Who the entry is for (informational, written by the server so settings.json reads by hand).
     public var label: String?
 
-    public init(mode: Mode? = nil, calendar: Calendar? = nil, wikiPages: [String]? = nil, spaces: [String]? = nil,
-                library: [String]? = nil, note: String? = nil, rules: String? = nil, label: String? = nil) {
+    public init(mode: Mode? = nil, calendar: Calendar? = nil, spaces: [String]? = nil, note: String? = nil,
+                rules: String? = nil, label: String? = nil) {
         self.label = label
         self.mode = mode
         self.calendar = calendar
-        self.wikiPages = wikiPages
         self.spaces = spaces
-        self.library = library
         self.note = note
         self.rules = rules
     }
@@ -1304,7 +1299,7 @@ public struct FriendSharing: Codable, Hashable, Sendable {
             return s.isEmpty ? nil : s
         }
         return FriendSharing(mode: mode == .alsoProactive ? mode : nil, calendar: calendar == .off ? nil : calendar,
-                             wikiPages: list(wikiPages), spaces: list(spaces), library: list(library), note: text(note), rules: text(rules))
+                             spaces: list(spaces), note: text(note), rules: text(rules))
     }
 }
 

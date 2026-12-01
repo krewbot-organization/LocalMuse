@@ -769,13 +769,7 @@ export const FriendSharing = Type.Object(
     calendar: Type.Optional(
       Type.Union([Type.Literal("off"), Type.Literal("free-busy"), Type.Literal("details")], { description: "Default off" }),
     ),
-    wikiPages: Type.Optional(
-      Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { maxItems: 200, description: "Memory wiki pages, as paths in the wiki" }),
-    ),
     spaces: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 48 }), { maxItems: 100, description: "Spaces, by name" })),
-    library: Type.Optional(
-      Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 200, description: "Library items, by id" }),
-    ),
     note: Type.Optional(Type.String({ maxLength: 4000, description: "What your assistant may tell this friend, in your words" })),
     rules: Type.Optional(Type.String({ maxLength: 4000, description: "Plain-language limits within what's shared" })),
     label: Type.Optional(

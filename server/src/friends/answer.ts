@@ -6,10 +6,10 @@
 //   with the owner (an editable card, drafted by the drafting session); actions become suggestions.
 // - side chat: the owner asked a friend something; it writes to their assistant from the request and only
 //   what that friend is shared, and its one way out is relaying the result (quoted) to the owner's chat.
-// - drafting: writes the answer the owner's card proposes; it may read the owner's wiki and calendar, but it
-//   never talks to the friend and can't act.
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+// - drafting: writes the answer the owner's card proposes; it may read the owner's calendar (never the memory:
+//   SOUL.md and MEMORY.md are never shared, 2026-11-30), but it never talks to the friend and can't act.
+//
+// What a friend is shared is exactly: Spaces, a calendar level, a note and rules (2026-11-30).
 import { z } from "zod";
 import type { Approvals } from "../approvals/approvals.ts";
 import type { EventHub } from "../core/events.ts";
@@ -29,7 +29,7 @@ export const ANSWER_TOOLS = [...READ_TOOLS, "friend_check_with_owner", "friend_p
 /** The tools of a side chat (asking a friend). */
 export const SIDE_TOOLS = [...READ_TOOLS, "friend_send", "friend_done", "friend_need_owner"];
 /** The tools of the drafting session. */
-export const DRAFT_TOOLS = ["friend_owner_pages", "friend_owner_read", "friend_owner_calendar", "friend_submit_draft"];
+export const DRAFT_TOOLS = ["friend_owner_calendar", "friend_submit_draft"];
 const MAX_READ = 60_000;
 /**
  * A conversation's engine session is resumed for each reply, with only what's new. When it can't be (gone,
@@ -39,8 +39,7 @@ const MAX_HISTORY = 40_000;
 
 /**
  * Widening that "always share" would add: only what the Friends screen shows and the owner can review there
- * (2026-11-26): a calendar level, or a line added to the friend's note. Wiki pages shared through settings.json
- * still count when answering, but are never suggested.
+ * (2026-11-26): a calendar level, or a line added to the friend's note.
  */
 export interface Widen {
   calendar?: "free-busy" | "details";
@@ -73,9 +72,7 @@ export interface AnswerDeps {
   stateDir: string;
   /** A sandbox profile that opens only those folders (and what the engine needs), when the server sandboxes. */
   sandboxProfile(): string | undefined;
-  wiki: { dir: string; read(name: string): string };
   spaces: { has(name: string): boolean; get(name: string): { space: { title: string }; html: string; state: string | null } };
-  library: { resolve(id: string): { path: string; item: { name: string; mime: string; size: number } } };
   /** Every connected calendar's events in this range. */
   /** The owner's calendar (friends/calendar.ts): read under the connections' rules, unread sources counted. */
   calendarEvents(from: string, to: string): Promise<OwnerCalendar>;
@@ -340,8 +337,8 @@ export class FriendAnswerer {
         ].join("\n"),
         systemPrompt: [
           `You are ${this.d.assistantName()}, ${owner}'s personal assistant (KrewBot). ${friend.label}'s assistant asked something that ${owner} doesn't share with ${friend.label}. ${owner} will see your draft on a card, may edit it, and decides whether to send it.`,
-          `Look it up in ${owner}'s wiki and calendar (friend_owner_ tools). Write a short, friendly answer with only what the question needs. If you can't find it, say so in the draft.`,
-          `Optionally suggest what to always share with ${friend.label} from now on, so a question like this could be answered without asking ${owner}: a calendar level, or one short line to add to the note of what ${owner} lets you tell ${friend.label}, in plain words (like "Alice is vegetarian and loves Sichuan food"). Never wiki pages. Suggest little.`,
+          `Look it up in ${owner}'s calendar (friend_owner_calendar) if it helps. Write a short, friendly answer with only what the question needs. If you can't find it, say so in the draft: ${owner} will fill it in.`,
+          `Optionally suggest what to always share with ${friend.label} from now on, so a question like this could be answered without asking ${owner}: a calendar level, or one short line to add to the note of what ${owner} lets you tell ${friend.label}, in plain words (like "Alice is vegetarian and loves Sichuan food"). Suggest little.`,
           `Shared with ${friend.label} now: calendar ${shared.calendar ?? "off"}; the note: ${shared.note ? `"""${clip(shared.note, 1000)}"""` : "none"}.`,
           `You can't contact anyone or change anything: your only output is friend_submit_draft.`,
         ].join("\n\n"),
@@ -417,7 +414,8 @@ export class FriendAnswerer {
       defineTool({
         name: "friend_shared_list",
         title: "What this friend is shared",
-        description: "List what the owner shares with this friend: wiki pages, Spaces, Library items and the calendar level.",
+        description:
+          "List what the owner shares with this friend: Spaces and the calendar level (the note and rules are in your instructions).",
         input: {},
         readOnly: true,
         handler: (ctx) => {
@@ -425,43 +423,30 @@ export class FriendAnswerer {
           if ("isError" in s) return s;
           const sh = shared(s);
           return {
-            text: [
-              `Calendar: ${sh.calendar ?? "off"}`,
-              `Wiki pages: ${(sh.wikiPages ?? []).join(", ") || "none"}`,
-              `Spaces: ${(sh.spaces ?? []).join(", ") || "none"}`,
-              `Library items: ${(sh.library ?? []).join(", ") || "none"}`,
-            ].join("\n"),
+            text: [`Calendar: ${sh.calendar ?? "off"}`, `Spaces: ${(sh.spaces ?? []).join(", ") || "none"}`].join("\n"),
           };
         },
       }),
       defineTool({
         name: "friend_shared_read",
-        title: "Read something shared",
-        description: "Read one wiki page, Space or Library item that the owner shares with this friend (ids from friend_shared_list).",
-        input: { kind: z.enum(["wiki", "space", "library"]), id: z.string().min(1).max(200) },
+        title: "Read a shared Space",
+        description: "Read one Space that the owner shares with this friend (names from friend_shared_list).",
+        input: { id: z.string().min(1).max(48).describe("The Space's name") },
         readOnly: true,
-        handler: (ctx, { kind, id }) => {
+        handler: (ctx, { id }) => {
           const s = this.session(ctx, "read");
           if ("isError" in s) return s;
           const sh = shared(s);
           const notShared = { text: `That isn't shared with ${s.friend.label}.`, isError: true as const };
           try {
-            if (kind === "wiki") {
-              if (!(sh.wikiPages ?? []).includes(id) || !safePage(id)) return notShared;
-              return { text: this.d.wiki.read(id).slice(0, MAX_READ) || "(empty page)" };
-            }
-            if (kind === "space") {
-              if (!(sh.spaces ?? []).includes(id)) return notShared;
-              const sp = this.d.spaces.get(id);
-              return {
-                text: `Space "${sp.space.title}"\n\nPage:\n${sp.html.slice(0, MAX_READ)}\n\nSaved state:\n${sp.state ?? "none"}`.slice(
-                  0,
-                  MAX_READ,
-                ),
-              };
-            }
-            if (!(sh.library ?? []).includes(id)) return notShared;
-            return { text: this.readLibrary(id) };
+            if (!(sh.spaces ?? []).includes(id)) return notShared;
+            const sp = this.d.spaces.get(id);
+            return {
+              text: `Space "${sp.space.title}"\n\nPage:\n${sp.html.slice(0, MAX_READ)}\n\nSaved state:\n${sp.state ?? "none"}`.slice(
+                0,
+                MAX_READ,
+              ),
+            };
           } catch {
             return { text: "That item no longer exists.", isError: true };
           }
@@ -580,31 +565,6 @@ export class FriendAnswerer {
         },
       }),
       defineTool({
-        name: "friend_owner_pages",
-        title: "The owner's wiki pages",
-        description: "List the owner's wiki pages.",
-        input: {},
-        readOnly: true,
-        handler: (ctx) => {
-          const s = this.session(ctx, "draft");
-          if ("isError" in s) return s;
-          return { text: wikiPages(this.d.wiki.dir).join("\n") || "No pages." };
-        },
-      }),
-      defineTool({
-        name: "friend_owner_read",
-        title: "Read an owner's wiki page",
-        description: "Read one of the owner's wiki pages (names from friend_owner_pages).",
-        input: { page: z.string().min(1).max(200) },
-        readOnly: true,
-        handler: (ctx, { page }) => {
-          const s = this.session(ctx, "draft");
-          if ("isError" in s) return s;
-          if (!safePage(page)) return { text: "No such page.", isError: true };
-          return { text: this.d.wiki.read(page).slice(0, MAX_READ) || "No such page (or it's empty)." };
-        },
-      }),
-      defineTool({
         name: "friend_owner_calendar",
         title: "The owner's calendar",
         description: "The owner's events between two times (ISO 8601 with offset).",
@@ -645,14 +605,6 @@ export class FriendAnswerer {
 
   private async calendar(from: string, to: string, level: "free-busy" | "details"): Promise<string> {
     return describeCalendar(await this.d.calendarEvents(from, to), level);
-  }
-
-  private readLibrary(id: string): string {
-    const { path, item } = this.d.library.resolve(id);
-    const textual = /^text\/|json|xml|csv|markdown/.test(item.mime) && statSync(path).size <= 2_000_000;
-    return textual
-      ? readFileSync(path, "utf8").slice(0, MAX_READ)
-      : `${item.name} (${item.mime}, ${item.size} bytes): not readable as text.`;
   }
 
   // ---- the owner decided a card ----
@@ -743,29 +695,6 @@ export function describeWiden(w: Widen | undefined): string {
 export function appendNote(note: string | undefined, line: string): string {
   const base = (note ?? "").trimEnd();
   return base ? `${base}\n${line}` : line;
-}
-
-/** The wiki's pages (markdown files), as paths in it. */
-export function wikiPages(dir: string): string[] {
-  const out: string[] = [];
-  const walk = (d: string) => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      if (e.name.startsWith(".")) continue;
-      const p = join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.name.endsWith(".md")) out.push(relative(dir, p));
-    }
-  };
-  try {
-    walk(dir);
-  } catch {
-    // no wiki yet
-  }
-  return out.sort();
-}
-
-function safePage(p: string): boolean {
-  return p.endsWith(".md") && !p.startsWith("/") && !p.split("/").some((seg) => seg === ".." || seg.startsWith("."));
 }
 
 function oneLine(s: string) {

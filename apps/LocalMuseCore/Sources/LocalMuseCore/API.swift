@@ -141,7 +141,6 @@ public struct FriendResult: Decodable, Sendable { public let friend: Friend }
 /// A one-time friend invite: the link (for a QR code or a message) and when it runs out (24 hours).
 public struct FriendInvite: Decodable, Sendable, Hashable { public let link: String; public let expiresAt: Int64 }
 public struct FriendMessagesResult: Decodable, Sendable { public let messages: [FriendMessage] }
-public struct WikiPagesResult: Decodable, Sendable { public let pages: [String] }
 public struct FriendConversationsResult: Decodable, Sendable { public let conversations: [FriendConversation] }
 public struct FriendConversationResult: Decodable, Sendable { public let conversation: FriendConversation }
 /// An invite of yours nobody has opened yet (friends.md, 2026-11-27): `id` cancels it.
@@ -401,7 +400,6 @@ public extension Connection {
     func askFriend(_ id: String, _ message: String) async throws -> FriendConversation {
         try await call("friends.ask", FriendAskParams(friendId: id, message: message), as: FriendConversationResult.self).conversation
     }
-    func wikiPages() async throws -> [String] { try await call("friends.wikiPages", as: WikiPagesResult.self).pages }
     func friendConversations(_ id: String) async throws -> [FriendConversation] {
         try await call("friends.conversations", FriendIdParams(friendId: id), as: FriendConversationsResult.self).conversations
     }

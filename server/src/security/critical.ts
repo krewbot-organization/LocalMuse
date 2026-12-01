@@ -142,14 +142,9 @@ export function sharingWidened(prev: FriendSharingData | undefined, next: Friend
   const out: string[] = [];
   if (next.mode === "also-proactive" && prev?.mode !== "also-proactive") out.push("contact on its own");
   if (CALENDAR_LEVEL[next.calendar ?? "off"] > CALENDAR_LEVEL[prev?.calendar ?? "off"]) out.push(`calendar (${next.calendar})`);
-  const added = (key: "wikiPages" | "spaces" | "library", label: string) => {
-    const had = new Set(prev?.[key] ?? []);
-    const extra = (next[key] ?? []).filter((x) => !had.has(x));
-    if (extra.length) out.push(`${label} ${extra.join(", ")}`);
-  };
-  added("wikiPages", "wiki pages");
-  added("spaces", "Spaces");
-  added("library", "Library items");
+  const had = new Set(prev?.spaces ?? []);
+  const extra = (next.spaces ?? []).filter((x) => !had.has(x));
+  if (extra.length) out.push(`Spaces ${extra.join(", ")}`);
   if ((next.note ?? "") !== (prev?.note ?? "") && next.note) out.push("a changed note");
   // Rules only narrow; dropping or loosening them widens what the model may say.
   if ((next.rules ?? "") !== (prev?.rules ?? "")) out.push("changed rules");

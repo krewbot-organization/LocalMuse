@@ -1459,9 +1459,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             remote: remotePort(modelAccess.endpoint().baseUrl),
           })
         : undefined,
-    wiki,
     spaces: services.spaces,
-    library: services.library,
     calendarEvents: ownerCalendar({
       accounts: services.accountsApi,
       connections: services.connections,

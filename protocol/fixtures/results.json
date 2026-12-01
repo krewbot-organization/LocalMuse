@@ -567,7 +567,7 @@
         "sharing": {
           "mode": "on-request",
           "calendar": "free-busy",
-          "wikiPages": ["food.md"],
+          "spaces": ["trips"],
           "note": "Happy to share plans",
           "label": "Marco"
         },
@@ -601,7 +601,7 @@
       "sharing": {
         "mode": "on-request",
         "calendar": "free-busy",
-        "wikiPages": ["food.md"],
+        "spaces": ["trips"],
         "note": "Happy to share plans",
         "label": "Marco"
       },
@@ -633,9 +633,6 @@
       "updatedAt": 1794296460000
     }
   },
-  "friends.wikiPages": {
-    "pages": ["about-me.md", "food.md", "people/marco.md"]
-  },
   "friends.conversations": {
     "conversations": [
       {
@@ -660,7 +657,7 @@
       "sharing": {
         "mode": "on-request",
         "calendar": "free-busy",
-        "wikiPages": ["food.md"],
+        "spaces": ["trips"],
         "note": "Happy to share plans",
         "label": "Marco"
       },

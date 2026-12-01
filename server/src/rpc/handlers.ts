@@ -10,7 +10,6 @@ import type { Connector } from "../protocol/models.ts";
 import { AccountRefusal } from "../account/apple.ts";
 import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
 import { toConversation } from "../friends/friends.ts";
-import { wikiPages } from "../friends/answer.ts";
 import type { PublicJwk } from "../protocol/http.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
@@ -194,7 +193,6 @@ export function buildRouter(s: Services): RpcRouter {
     const f = s.friends.get(friendId);
     return { conversation: toConversation(s.friends.ask(f, message, null)) };
   });
-  r.on("friends.wikiPages", () => ({ pages: wikiPages(s.wiki.dir) }));
   r.on("friends.conversations", ({ friendId }) => ({ conversations: s.friends.conversations(s.friends.get(friendId).id) }));
   r.on("friends.messages", ({ friendId, conversationId, before, limit }) => ({
     messages: s.friends.messages(s.friends.get(friendId).id, { conversationId, before, limit }),

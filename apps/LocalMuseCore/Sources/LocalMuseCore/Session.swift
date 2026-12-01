@@ -2173,7 +2173,6 @@ public final class Session {
         if id == AlphaFeatures.friends, enabled { try? await reloadFriends() }
     }
     /// The memory wiki's pages, to choose which to share with a friend.
-    public func wikiPages() async throws -> [String] { try await conn().wikiPages() }
     public func loadFriendConversations(_ id: String) async throws {
         friendConversations[id] = try await conn().friendConversations(id)
     }

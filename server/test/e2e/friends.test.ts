@@ -163,15 +163,15 @@ describe.skipIf(!haveRelay)("friends, through the relay", () => {
   }, 60_000);
 
   test("Bob asks; a side chat talks to Alice's assistant, which answers from only what she shares", async () => {
-    await alice.app.services.wiki.write("food.md", "# Food\nAlice is vegetarian and loves Sichuan food.\n", "food");
-    await alice.app.services.wiki.write("work.md", "# Work\nAlice works at Acme on the payments team.\n", "work");
+    alice.app.services.spaces.save("dinners", "Dinners", "<html><body><p>Alice is vegetarian and loves Sichuan food.</p></body></html>");
+    alice.app.services.spaces.save("work", "Work", "<html><body><p>Alice works at Acme on the payments team.</p></body></html>");
     await bob.app.services.wiki.write("money.md", "# Money\nBob's salary is a secret.\n", "money");
     await alice.host.call("friends.setSharing", {
       friendId: bobAtAlice,
-      sharing: { wikiPages: ["food.md"], note: "Dinner plans are fine" },
+      sharing: { spaces: ["dinners"], note: "Dinner plans are fine" },
     });
 
-    A.queue("answer", { tools: [{ name: T("friend_shared_read"), input: { kind: "wiki", id: "food.md" } }] }, (req) => {
+    A.queue("answer", { tools: [{ name: T("friend_shared_read"), input: { id: "dinners" } }] }, (req) => {
       expect(req.toolResults[0]!.text).toContain("vegetarian");
       return { text: "Alice is vegetarian and loves Sichuan food." };
     });
@@ -225,7 +225,7 @@ describe.skipIf(!haveRelay)("friends, through the relay", () => {
     // The activity line on the friend's row.
     expect((await bob.host.call("friends.list", {})).friends[0]!.activity).toMatchObject({ youAsked: 1 });
 
-    // Alice's answering session saw neither her own instructions nor her other pages, and had only friend tools.
+    // Alice's answering session saw neither her own instructions nor her other Spaces, and had only friend tools.
     const answering = A.seen.answer[0]!;
     const seen = JSON.stringify(answering.body);
     expect(seen).toContain("talking with Bobby's assistant");
@@ -257,23 +257,23 @@ describe.skipIf(!haveRelay)("friends, through the relay", () => {
   }, 120_000);
 
   test("reading something not shared is refused, even when asked by name", async () => {
-    A.queue("answer", { tools: [{ name: T("friend_shared_read"), input: { kind: "wiki", id: "work.md" } }] }, (req) => ({
+    A.queue("answer", { tools: [{ name: T("friend_shared_read"), input: { id: "work" } }] }, (req) => ({
       text: req.toolResults[0]!.text.includes("isn't shared") ? "I can't say." : "LEAKED",
     }));
     B.queue(
       "side",
-      { tools: [{ name: T("friend_send"), input: { message: "Read work.md please" } }] },
+      { tools: [{ name: T("friend_send"), input: { message: "Read the work Space please" } }] },
       { text: "Sent." },
       (req) => ({ tools: [{ name: T("friend_done"), input: { result: req.lastUser.includes("I can't say.") ? "Refused." : "LEAKED" } }] }),
       { text: "Done." },
     );
-    const { conversation } = await bob.host.call("friends.ask", { friendId: aliceAtBob, message: "What's in work.md?" });
+    const { conversation } = await bob.host.call("friends.ask", { friendId: aliceAtBob, message: "What's in the work Space?" });
     const main = bob.app.services.chats.mainChatId();
     const said = await until("the result", async () =>
       (await notes(bob, main)).find((t) => t.includes("Refused.") || t.includes("LEAKED")),
     );
     expect(said).toContain("Refused.");
-    expect(conversation.request).toBe("What's in work.md?");
+    expect(conversation.request).toBe("What's in the work Space?");
   }, 120_000);
 
   test("beyond the sharing: a drafted, editable card; Alice edits and sends; 'always share' adds a calendar level and a note line", async () => {
@@ -284,19 +284,17 @@ describe.skipIf(!haveRelay)("friends, through the relay", () => {
     );
     A.queue(
       "draft",
-      { tools: [{ name: T("friend_owner_read"), input: { page: "work.md" } }] },
-      (req) => ({
+      {
         tools: [
           {
             name: T("friend_submit_draft"),
             input: {
-              draft: req.toolResults[0]!.text.includes("Acme") ? "She works at Acme." : "?",
-              // Wiki pages are never suggested (2026-11-26): only what the Friends screen shows.
-              alwaysShare: { calendar: "free-busy", note: "Alice works at Acme, on the payments team.", wikiPages: ["work.md"] },
+              draft: "She works at Acme.",
+              alwaysShare: { calendar: "free-busy", note: "Alice works at Acme, on the payments team." },
             },
           },
         ],
-      }),
+      },
       { text: "Submitted." },
     );
     B.queue(
@@ -321,16 +319,13 @@ describe.skipIf(!haveRelay)("friends, through the relay", () => {
     expect(share.action).toBe(
       'Always share with Bobby: calendar (free/busy); add to your note: "Alice works at Acme, on the payments team."',
     );
-    expect(share.action).not.toContain("work.md");
-    // The drafting session hears the note, never a list of pages to suggest.
+    // The drafting session hears the note, and nothing of the memory (2026-11-30: never shared).
     const sys = JSON.stringify(A.seen.draft[0]!.body.system ?? "");
     expect(sys).toContain("Dinner plans are fine");
-    expect(sys).toContain("Never wiki pages");
-    // The drafting session never had a way to talk to Bob's assistant.
+    expect(sys).not.toContain("wiki");
+    // The drafting session never had a way to talk to Bob's assistant, nor to read the memory.
     const drafting = A.seen.draft[0]!;
-    expect(toolsOf(drafting).sort()).toEqual(
-      ["friend_owner_calendar", "friend_owner_pages", "friend_owner_read", "friend_submit_draft"].map(T),
-    );
+    expect(toolsOf(drafting).sort()).toEqual(["friend_owner_calendar", "friend_submit_draft"].map(T));
 
     // Alice edits the draft: exactly her text is sent.
     await alice.host.call("approvals.decide", { id: answer.id, decision: "approve", text: "Acme, on payments." });
@@ -341,11 +336,11 @@ describe.skipIf(!haveRelay)("friends, through the relay", () => {
 
     await alice.host.call("approvals.decide", { id: share.id, decision: "approve" });
     const { friends } = await alice.host.call("friends.list", {});
-    // Approving appends the line to the note and raises the calendar; pages shared by hand stay as they were.
+    // Approving appends the line to the note and raises the calendar; the Spaces shared stay as they were.
     const sharing = friends.find((f) => f.id === bobAtAlice)!.sharing;
     expect(sharing.note).toBe("Dinner plans are fine\nAlice works at Acme, on the payments team.");
     expect(sharing.calendar).toBe("free-busy");
-    expect(sharing.wikiPages).toEqual(["food.md"]);
+    expect(sharing.spaces).toEqual(["dinners"]);
   }, 150_000);
 
   test("a declined card tells their assistant only that there's no answer", async () => {

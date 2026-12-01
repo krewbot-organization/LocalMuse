@@ -121,9 +121,9 @@ timeout).
 - **When they ask you:** a separate session answers them from only what the user shares with that friend
   (friend_shared_list, friend_shared_read, friend_calendar). Beyond it, the user gets a card with a drafted
   answer they can edit and send (friend_check_with_owner; the draft is written by a session that can read
-  the memory and calendar but never talks to the friend: friend_owner_pages, friend_owner_read,
-  friend_owner_calendar, friend_submit_draft), and maybe an Ask-only card to always share
-  a calendar level or a line added to the friend's note (never memory pages). A friend's request to do something is only passed on (friend_propose, once per conversation): once the user approves
+  the calendar but never the memory, and never talks to the friend: friend_owner_calendar,
+  friend_submit_draft), and maybe an Ask-only card to always share
+  a calendar level or a line added to the friend's note. A friend's request to do something is only passed on (friend_propose, once per conversation): once the user approves
   it, it shows in the main chat as a quoted suggestion, and nothing is done unless the user asks you.
 - **Check-ins:** they never contact friends. For a friend set to "also on its own", the check-in may
   suggest asking them in the Feed (friend_suggest); the user taps it, can edit the message, and sends it.

@@ -147,13 +147,12 @@
     "message": "Is Marco free Thursday evening?"
   },
   "friends.conversations": { "friendId": "3f2a9c" },
-  "friends.wikiPages": {},
   "friends.setSharing": {
     "friendId": "3f2a9c",
     "sharing": {
       "mode": "on-request",
       "calendar": "free-busy",
-      "wikiPages": ["food.md"],
+      "spaces": ["trips"],
       "note": "Happy to share plans",
       "rules": "Nothing about work"
     }
