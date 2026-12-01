@@ -423,10 +423,16 @@ extension AccountTests {
         join.onJoined = { here.append($0) }
         var opened: String?
         join.onOpen = { opened = $0 }
-        final class Seen: @unchecked Sendable { var calls: [(String, String, [String])] = [] }
+        // The joins run at once (a task group): their calls are recorded under a lock.
+        final class Seen: @unchecked Sendable {
+            private let lock = NSLock()
+            private var all: [(String, String, [String])] = []
+            var calls: [(String, String, [String])] { lock.withLock { all } }
+            func add(_ call: (String, String, [String])) { lock.withLock { all.append(call) } }
+        }
         let seen = Seen()
         join.join = { a, oh, proof in
-            seen.calls.append((a.aid, proof.apple, proof.chain))
+            seen.add((a.aid, proof.apple, proof.chain))
             switch a.aid {
             case "B" where proof.chain.isEmpty: throw RelayError.refused("approval_needed")
             case "C": throw URLError(.timedOut)
