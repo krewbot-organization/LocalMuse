@@ -2124,6 +2124,12 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - **V6 — Details (decided by precedent, 2026-12-01):** a call joins the chat it's started from; from Siri or
     CarPlay it goes to the main chat (like Quick Ask). Settings → Voice picks the Kokoro voice (one default).
     FluidAudio's streaming recognition is English only, so other languages use Apple's speech recognition.
+  - **V7 — Realtime: not now, revisit after alpha.** No subscription includes it; the only free route is the
+    Gemini API free tier (an AI Studio key; Google may use and human-review the content; limits unpublished),
+    and local models (Moshi) are weak and Apple Silicon only. If alpha shows the turn-based call isn't smooth
+    enough, realtime with the user's own key comes back for a decision.
+- **Interrupting (by precedent):** talking over the assistant stops its speech at once; what you say is sent
+  like a message typed while it works.
 
 **Push notifications:**
 
