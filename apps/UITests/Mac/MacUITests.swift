@@ -193,6 +193,33 @@ final class MacUITests: XCTestCase {
         app.scrollTo("Background check-in")
     }
 
+    /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards (2026-11-30): open one, edit and save it.
+    func testSoulAndMemoryCards() {
+        open("Settings")
+        settingsCategory("muse")
+        XCTAssertFalse(app.staticTexts["Your instructions"].exists)
+        _ = app.scrollTo("Soul and memory")
+        let soul = app.descendants(matching: .any)["memory.card.soul"]
+        XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
+        XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
+        attachSettled(app.windows.firstMatch, "mac-soul-memory-cards")
+        soul.click()
+        app.waitFor("You're not a chatbot", timeout: 10)
+        app.buttons["memory.edit"].click()
+        let editor = app.textViews["memory.editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.click()
+        editor.typeKey(.downArrow, modifierFlags: .command)
+        editor.typeText("\n- Use metric units.")
+        app.buttons["memory.save"].click()
+        app.waitFor("Use metric units.", timeout: 10)
+        attachSettled(app.windows.firstMatch, "mac-soul-saved")
+        app.buttons["Done"].click()
+        app.descendants(matching: .any)["memory.card.memory"].click()
+        app.waitFor("What I know about you", timeout: 10)
+        attachSettled(app.windows.firstMatch, "mac-memory-sheet")
+    }
+
     /// B7 (beta feedback, 2026-11-25): clicking a Tracking item opens it, with its details and actions.
     func testClickingATrackingItemOpensIt() {
         open("Tracking")
