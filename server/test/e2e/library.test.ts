@@ -86,12 +86,12 @@ describe("library", () => {
     mkdirSync(ws, { recursive: true });
     writeFileSync(join(ws, ".secret"), "hidden");
     symlinkSync(join(t.dirs.dataDir, "host-token"), join(ws, "token-link"));
-    for (const id of ["ws:../memory/about-me.md", "ws:.secret", "ws:token-link", "ws:/etc/hosts", "nope"]) {
+    for (const id of ["ws:../memory/SOUL.md", "ws:.secret", "ws:token-link", "ws:/etc/hosts", "nope"]) {
       expect((await get(id)).status).toBe(404);
     }
     expect((await get("ws:chart.png", "not-a-token")).status).toBe(401);
-    await expect(t.host.call("library.delete", { id: "ws:../memory/index.md" })).rejects.toThrow();
-    expect(existsSync(join(t.dirs.userDir, "memory/index.md"))).toBe(true);
+    await expect(t.host.call("library.delete", { id: "ws:../memory/MEMORY.md" })).rejects.toThrow();
+    expect(existsSync(join(t.dirs.userDir, "memory/MEMORY.md"))).toBe(true);
     expect((await t.host.call("library.list", {})).items.map((i) => i.name)).not.toContain(".secret");
   });
 

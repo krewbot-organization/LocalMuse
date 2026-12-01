@@ -153,7 +153,7 @@ describe("daily news pass", () => {
     return t.app.services.checkIn.tick();
   };
 
-  test("waits for the morning check-in (which can't search the web) and for interests in feed.md", async () => {
+  test("waits for the morning check-in (which can't search the web) and for Feed interests in MEMORY.md", async () => {
     expect(await news("2026-11-09T06:45")).toEqual({ ran: false, reason: "not_due" });
     // Email content must never reach a search query: the check-in has no web search.
     // Nor anything else that sends what it read elsewhere: the browser, the Mac's tools.
@@ -183,24 +183,24 @@ describe("daily news pass", () => {
     );
     expect(await checkIn("2026-11-09T07:01")).toMatchObject({ ran: true, morning: true, ok: true });
     expect(t.fake.searches).toHaveLength(0);
-    // The template's "Interests: (add a few)" doesn't count.
+    // MEMORY.md has no Feed interests yet.
     expect(await news("2026-11-09T07:02")).toEqual({ ran: false, reason: "no_interests" });
     expect(t.fake.mainRequests).toHaveLength(2);
   }, 60_000);
 
   test("searches the interests, posts what it found, within its limits and tools; once a day", async () => {
-    const text = (await t.host.call("feed.instructions.get", {})).text.replace(
-      "Interests: (add a few)",
-      "Interests: humanoid robots, grippers",
-    );
-    await t.host.call("feed.instructions.set", { text });
+    await t.app.services.memory.set("# MEMORY.md\n\n- Works on robot hands\n\n## Feed\n- humanoid robots\n- grippers\n");
     t.fake.searchResults = () => RESULTS;
     t.fake.enqueue(
       (req) => {
         expect(req.body.model).toBe("claude-haiku-5-5");
         expect(req.lastUser).toContain("[KrewBot news pass]");
-        expect(req.lastUser).toContain("Interests: humanoid robots, grippers");
-        expect(req.lastUser).toContain("About the user (about-me.md):");
+        expect(req.lastUser).toContain("The Feed's interests (from MEMORY.md): humanoid robots; grippers");
+        // Its own prompt: SOUL.md and MEMORY.md, not the chat's instructions (decided 2026-11-30).
+        const system = JSON.stringify(req.body.system);
+        expect(system).toContain("You're not a chatbot.");
+        expect(system).toContain("Works on robot hands");
+        expect(system).not.toContain("## The browser");
         expect(req.lastUser).toContain("“Gripper benchmark out” [web:robots.example.org/gripper-benchmark]");
         return { tools: [search("humanoid robots")] };
       },

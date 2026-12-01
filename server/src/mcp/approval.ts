@@ -42,6 +42,6 @@ export async function withApproval(
   if (what.kind === "purchase" && approvals.takeCheckout(ctx.chatId, (args as { url?: string }).url)) return act();
   const a = approvals.queue(ctx.chatId, tool, key, action, what);
   return {
-    text: `This needs the user's approval and is queued as #${a.id}. Don't wait and don't retry: carry on with the rest of the work, and list #${a.id} as pending at the end of your reply. When it's approved you'll be told to do it; then call this tool again with exactly the same arguments.`,
+    text: `This needs the user's approval and is queued as #${a.id}. Don't wait and don't retry: carry on with the rest of the work, and list #${a.id} as pending at the end of your reply, with what it does (never tell the user to ignore or decline it: one you no longer need simply isn't used). When it's approved you'll be told to do it; then call this tool again with exactly the same arguments.`,
   };
 }

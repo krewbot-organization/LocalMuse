@@ -1,4 +1,4 @@
-import { WORKER_NOTE } from "../runtime/claude/claude-engine.ts";
+import { WORKER_NOTE } from "../memory/instructions.ts";
 import { realpathSync } from "node:fs";
 import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
@@ -590,7 +590,7 @@ export class TurnRunner {
       if (this.chats.worker(a.chatId).state !== "running") this.checkoutLeft(parent, a);
       return;
     }
-    this.sendSystem(parent ?? a.chatId, `#${a.id} approved, do it now: ${a.action}`, { hidden: true });
+    this.sendSystem(parent ?? a.chatId, `#${a.id} approved, do it now: ${a.action}. Do exactly that if the task still needs it; if you have since got there another way, don't redo it, and say so in one line.`, { hidden: true });
   }
 
   /** An ended worker's approved checkout: its chat's agent finishes it in its own browser (D24). */
@@ -1265,7 +1265,7 @@ export class TurnRunner {
     return {
       decision: "queued",
       approvalId: approval.id,
-      reason: `This needs the user's approval and is queued as #${approval.id}. Don't wait and don't retry: carry on with the rest of the work, and list #${approval.id} as pending at the end of your reply.`,
+      reason: `This needs the user's approval and is queued as #${approval.id}. Don't wait and don't retry: carry on with the rest of the work, and list #${approval.id} as pending at the end of your reply, with what it does. Never tell the user to ignore or decline it: an approval you no longer need simply isn't used.`,
     };
   }
 

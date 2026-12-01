@@ -44,9 +44,10 @@ describe("the prompt's Access section", () => {
     }
   });
 
-  test("names every ask group and every forbidden group from the policy", () => {
-    const s = accessSummary({ sandboxed: true, onMac: true }).replace(/\n {2}/g, " ");
-    for (const g of [...ASKS, ...FORBIDDEN]) expect(s).toContain(g.short);
+  test("names no ask or forbidden list: a call's reply says what happens (decided 2026-11-30)", () => {
+    const s = accessSummary({ sandboxed: true, onMac: true });
+    for (const g of [...ASKS, ...FORBIDDEN]) expect(s).not.toContain(g.short);
+    expect(s).toContain("the tool's reply says what to do next");
   });
 
   test("offers the card only where there's a sandbox", () => {
@@ -65,13 +66,6 @@ describe("the prompt's Access section", () => {
     }
   });
 
-  test("the browser's asks match the browser rules: paying on a card, sending, deleting (2026-11-19)", () => {
-    const s = accessSummary({ sandboxed: true, onMac: true }).replace(/\n {2}/g, " ");
-    expect(s).toContain(
-      "in the browser: paying (a card every time), sending, deleting, and submitting with the browser tools (not browser-harness)",
-    );
-    expect(s).not.toContain("buying or posting in the browser");
-  });
 });
 
 describe("the access page", () => {

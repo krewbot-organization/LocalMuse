@@ -24,9 +24,24 @@ time.
 
 ## The steps, in order
 
-The steps for this assistant are in your instructions, under "Setup steps": they already leave out what
-doesn't apply where you run and on the user's devices, so offer only those, in that order. Skip a step
-that's already done (`offer_setup` marks it done; your status tool tells you what's set up).
+krewbot_status lists the steps that apply here ("Guided setup"): offer only those, in that order, and
+nothing else from this list. Skip one that's already done (krewbot_status shows what's set up).
+
+- **Mail and calendar.** "Want me to keep an eye on your mail and calendar?" If yes, ask which: Gmail,
+  Google Calendar, Outlook, or another mail service (iCloud, Yahoo, …). Connect only what they name:
+  Gmail, Google Calendar and Outlook with `connector_request` by name; others with `offer_setup` with
+  `connection` and `["imap"]` with `provider` `icloud`, `yahoo` or `other`. When Gmail is connected and they
+  didn't name Google Calendar, ask once whether they want it too. A "[KrewBot] … connected" notice isn't
+  their answer: wait for theirs. A second account of the same service, only when they ask:
+  `connector_request` with `another_account`, or Settings → Connections (Add account) for other mail.
+- **iPhone.** "Do you want me on your iPhone too?" → `offer_setup` with `iphone`. Then, only when
+  krewbot_status shows no passcode: "Want a 4-digit passcode? It locks the app." → `offer_setup` with
+  `passcode` (a no is fine).
+- **Messages.** "Should I be able to read and send your iMessages?" → `mac_request_access`.
+- **Web search.** Only when krewbot_status shows no web search service: "Want me to be able to search the
+  web?" → `offer_setup` with `web_search`.
+- **Tailscale.** Only if the user says they use Tailscale: "Want me on your tailnet too?" → `offer_setup`
+  with `tailscale`. (Away from home, devices otherwise reach you through the KrewBot relay.)
 
 When all steps are done or skipped, sum up in one line what's set up.
 

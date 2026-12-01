@@ -1,6 +1,6 @@
 // One lifecycle for every chat (workers D33, decided 2026-11-21): a chat's Claude engine process stays open
 // between replies and closes after model.keepOpenMinutes idle; Stop ends the reply, not the process; a turn
-// that needs something else (new instructions, about-me, model, sandbox) gets a new process on the same session.
+// that needs something else (new instructions, memory, model, sandbox) gets a new process on the same session.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -88,13 +88,13 @@ describe("a chat's engine process", () => {
     expect(lives().get(chat.id)).toBe(live);
   }, 60_000);
 
-  test("new about-me: the next reply gets a new process, on the same session, with it in its instructions", async () => {
+  test("a new MEMORY.md: the next reply gets a new process, on the same session, with it in its instructions", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Prompt" });
     t.fake.enqueue({ text: "one" });
     await t.ask(chat.id, "first");
     const first = lives().get(chat.id)!;
 
-    writeFileSync(join(t.app.services.paths.memory, "about-me.md"), "# About me\n\nMy dog is called Pepper.\n");
+    writeFileSync(join(t.app.services.paths.memory, "MEMORY.md"), "# MEMORY.md\n\n- My dog is called Pepper.\n");
     let saw = "";
     t.fake.enqueue((req) => {
       saw = systemOf(req.body);
