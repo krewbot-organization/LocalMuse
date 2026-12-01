@@ -1,5 +1,5 @@
 // The Feed (feed-design.md §6): cards grouped by day with a thin "New" divider; its interests are in MEMORY.md.
-// Tapping a card opens its source; the menu has Open in chat, Track this, Less like this and Hide. On the
+// Tapping a card opens its source; the menu has Open in chat, Add to To-do, Less like this and Hide. On the
 // iPhone, swipe right tracks and swipe left hides.
 import LocalMuseCore
 import SwiftUI
@@ -59,7 +59,7 @@ struct FeedView: View {
                             .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                             #if os(iOS)
                             .swipeActions(edge: .leading) {
-                                Button { act { try await session.trackFeedPost(post.id) } } label: { Label("Track", systemImage: "checklist") }.tint(MuseTheme.sage)
+                                Button { act { try await session.trackFeedPost(post.id) } } label: { Label("Add to To-do", systemImage: "checklist") }.tint(MuseTheme.sage)
                             }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) { act { try await session.hideFeedPost(post.id) } } label: { Label("Hide", systemImage: "eye.slash") }
@@ -100,13 +100,13 @@ struct FeedView: View {
         }
     }
 
-    /// One post with its quick actions: Track, Less like this, Hide, and the menu for the rest.
+    /// One post with its quick actions: Add to To-do, Less like this, Hide, and the menu for the rest.
     private func card(_ post: FeedPost) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             FeedCard(post: post, isNew: isNew(post)) { selected = post }
             HStack(spacing: 6) {
                 Button { act { try await session.trackFeedPost(post.id) } } label: {
-                    Label("Track", systemImage: "checklist").font(.caption.weight(.semibold))
+                    Label("Add to To-do", systemImage: "checklist").font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .foregroundStyle(MuseTheme.accent)
                         .background(MuseTheme.wash, in: Capsule())
@@ -193,7 +193,7 @@ struct FeedView: View {
 
     @ViewBuilder private func postActions(_ post: FeedPost) -> some View {
         Button("Open in chat", systemImage: "bubble.left") { openInChat(post) }
-        Button("Track this", systemImage: "checklist") { act { try await session.trackFeedPost(post.id) } }
+        Button("Add to To-do", systemImage: "checklist") { act { try await session.trackFeedPost(post.id) } }
         Button("Less like this", systemImage: "hand.thumbsdown") { act { try await session.lessLikeThis(post.id) } }
     }
 
@@ -383,7 +383,7 @@ struct FeedPostDetail<MenuContent: View>: View {
                         .buttonStyle(MuseSecondaryButtonStyle())
                     }
                     HStack(spacing: 18) {
-                        Button("Track", systemImage: "checklist", action: actions.track)
+                        Button("Add to To-do", systemImage: "checklist", action: actions.track)
                         Button("Less like this", systemImage: "hand.thumbsdown", action: actions.lessLikeThis)
                         Button("Hide", systemImage: "eye.slash", role: .destructive, action: actions.hide)
                         Spacer()

@@ -240,7 +240,8 @@ Offer these, one at a time. Skip any the person doesn't want.
   What the assistant may do in each app (Allow / Ask / Deny) is on its page, or in
   `"connectors.permissions"` in `settings.json`.
 - **Web search fallback (Tavily).** Not needed with a Claude subscription (it searches with Claude Code's
-  built-in WebSearch) or an Anthropic, OpenAI or Gemini key (their own search); OpenRouter needs it.
+  built-in WebSearch) or an Anthropic, OpenAI or Gemini key (their own search). Other providers (a ChatGPT
+  plan, OpenRouter, the free models) search with Exa, which needs no key; Tavily is used when Exa fails.
   `read -rs KEY && printf %s "$KEY" | krewbot secret set tavily-key; unset KEY`
 - **Composio with a project key instead** (optional). Instead of signing in to Composio, the person can
   use their own [Composio](https://composio.dev) project: its logins and calls then go through that

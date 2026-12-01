@@ -251,6 +251,8 @@ export interface AppOptions {
   logoFetch?: { fetch: typeof fetch; resolve: Resolver };
   /** Tavily's API origin (tests point it at a fake). */
   tavilyUrl?: string;
+  /** Exa's MCP server, the keyless web search (tests point it at a fake). */
+  exaUrl?: string;
   /** The GitHub REST API base for installing skills (tests use a fake). */
   githubApi?: string;
   dataDir: string;
@@ -1572,6 +1574,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     tavilyKey: () => settings.tavilyKey(),
     hasTavilyKey: () => settings.hasTavilyKey,
     tavilyUrl: opts.tavilyUrl,
+    ...(opts.exaUrl ? { exaUrl: opts.exaUrl } : {}),
   });
   mcp.register(
     ...chatSearchTools(chats),

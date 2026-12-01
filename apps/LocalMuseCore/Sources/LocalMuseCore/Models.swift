@@ -633,6 +633,8 @@ public struct Message: Codable, Identifiable, Hashable, Sendable {
     public var status: Status
     public var parts: [Part]
     public var error: String?
+    /// A user message: the id its app sent it with, so the outbox knows it's delivered.
+    public var clientMsgId: String? = nil
 
     public var text: String {
         parts.compactMap { if case .text(let t) = $0 { return t.text } else { return nil } }.joined()

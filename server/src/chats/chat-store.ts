@@ -30,6 +30,7 @@ interface MessageRow {
   status: Message["status"];
   parts: string;
   error: string | null;
+  client_msg_id?: string | null;
 }
 
 export const MAIN_CHAT_TITLE = "Main";
@@ -539,6 +540,7 @@ function toMessage(row: MessageRow): Message {
     parts: JSON.parse(row.parts),
   };
   if (row.error) m.error = row.error;
+  if (row.client_msg_id) m.clientMsgId = row.client_msg_id;
   return m;
 }
 

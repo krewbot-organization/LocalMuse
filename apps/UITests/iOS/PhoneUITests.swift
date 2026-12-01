@@ -131,8 +131,8 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Less like this"].exists)
         XCTAssertTrue(app.buttons["Hide"].exists)
 
-        // Track this: the post moves from the Feed to To-do.
-        app.buttons["Track this"].tap()
+        // Add to To-do: the post moves from the Feed to To-do (the card's chip and its menu item share the label).
+        app.buttons["Add to To-do"].firstMatch.tap()
         app.waitUntilGone("Humanoid robots reach a second carmaker")
         tab("To-do")
         app.waitFor("Humanoid robots reach a second carmaker")

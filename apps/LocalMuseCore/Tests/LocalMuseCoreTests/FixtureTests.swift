@@ -561,6 +561,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(f.result.id, 7)
         let message = try JSONDecoder().decode(MessageResult.self, from: f.result.result!.data).message
         XCTAssertEqual(message.text, "Hi")
+        XCTAssertEqual(message.clientMsgId, "c-7f3a")
         XCTAssertEqual(f.error.error?.code, 1001)
     }
 

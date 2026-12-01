@@ -168,6 +168,24 @@ final class OutboxTests: XCTestCase {
         s.stop()
     }
 
+    /// A send cut off by a dropped connection, whose message the reload then brought: it showed twice (the outbox
+    /// copy after the real one, 2026-12-01). The server's `clientMsgId` takes it out of the outbox.
+    func testAMessageTheServerHasLeavesTheOutboxByItsId() async throws {
+        let gate = Gate()
+        gate.reachable = true
+        let s = try session(gate)
+        let chat = server.info.mainChatId
+        s.start()
+        try await eventually(15, "connected") { s.state == .connected }
+        // Waiting in the outbox, no send under way (the one that delivered it was cut off).
+        s.outbox[chat] = [OutgoingMessage(id: "app-twice", chatId: chat, text: "only once", attachments: [], createdAt: Date(), status: .sending)]
+        try await s.send("only once", in: chat, clientMsgId: "app-twice")
+        try await s.loadMessages(chat)
+        XCTAssertNil(s.outbox[chat]?.first { $0.id == "app-twice" })
+        XCTAssertEqual(s.messages[chat]?.first { $0.text == "only once" }?.clientMsgId, "app-twice")
+        s.stop()
+    }
+
     /// Terminated with messages in the outbox: the next launch puts their text in the composer, never sends it.
     func testUnsentTextComesBackAsADraftAfterARelaunch() async throws {
         let suite = "LocalMuseOutboxTests.\(UUID().uuidString)"
