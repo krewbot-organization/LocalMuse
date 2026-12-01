@@ -1,0 +1,213 @@
+// KrewBot Cloud's subscription (2026-11-27): an assistant hosted for someone with only an iPhone, sold in the app
+// with StoreKit 2. One auto-renewing product, $9.99 a month, with a week free as its introductory offer (App Store
+// Connect: the "KrewBot Cloud" group; one free week per Apple ID, which Apple enforces). The cloud knows a
+// subscription by its original transaction (the same after a restore on another iPhone), and by the KrewBot account
+// (`appAccountToken`) when the person signed in first. Apple's signed transaction (a JWS) goes to the cloud, which checks it before creating the
+// assistant (KrewBotAccount.createCloudAssistant). Money and payment details never reach this code.
+// Tests: apps/iOS/KrewBotCloud.storekit (the iOS scheme's StoreKit configuration) stands in for the App Store.
+import Foundation
+import StoreKit
+
+/// What the setup needs from the App Store (CloudSubscription; a stand-in in UI tests, where Xcode's StoreKit testing
+/// doesn't reach an app launched from the command line).
+@MainActor
+public protocol CloudStore: AnyObject {
+    var priceText: String { get }
+    var buyTitle: String { get }
+    var trialEligible: Bool { get }
+    var signedEntitlement: String? { get }
+    /// The KrewBot account the subscription in force was bought for (its `appAccountToken`), if any.
+    var entitlementAccount: UUID? { get }
+    var loadNote: String { get }
+    func start() async
+    func purchase(account: UUID?) async throws -> PurchaseOutcome
+    func restore() async throws -> String?
+}
+
+@MainActor
+@Observable
+public final class CloudSubscription: CloudStore {
+    public nonisolated static let productID = "com.krewbot.ios.cloud.monthly"
+    public static let shared = CloudSubscription()
+
+    /// The product as the App Store has it (its price in the person's currency); nil until loaded or when the
+    /// store can't be reached.
+    public private(set) var product: Product?
+    /// This Apple ID can still get the free week (Apple says; one per subscription group).
+    public private(set) var trialEligible = true
+    /// The subscription in force on this Apple ID (in its free week, paid, or in billing retry), if any.
+    public private(set) var entitlement: Transaction?
+    /// Its signed form, for the cloud.
+    public private(set) var signedEntitlement: String?
+    /// The KrewBot account it was bought for (`appAccountToken`).
+    public var entitlementAccount: UUID? { entitlement?.appAccountToken }
+    /// Whether it renews (false: turned off in Manage subscription); nil when the App Store didn't say.
+    public private(set) var willRenew: Bool?
+    /// A purchase that arrived on its own (Ask to Buy or a bank's check approved later, a renewal, one made on
+    /// another device): its signed transaction and the account it was bought for. CloudSetupFlow.approved decides
+    /// (only a purchase this device is waiting for gets a server).
+    public var onApproved: ((_ signedTransaction: String, _ account: UUID?) async -> Void)?
+    /// The subscription in words for Settings → Account: "Free week until Dec 4", "Renews Dec 4", "Ends Dec 4" (turned
+    /// off); nil when there's none.
+    public private(set) var summary: String?
+    /// Loading the product failed (no connection, or the store didn't answer).
+    public private(set) var unavailable = false
+    /// What loading said (Debug builds show it to UI tests).
+    public private(set) var loadNote = "not loaded"
+
+    private var updates: Task<Void, Never>?
+
+    public init() {}
+
+    /// Loads the product, whether the free week is still on offer, and the current subscription; then follows
+    /// renewals, refunds and purchases made elsewhere (Family Sharing doesn't apply: it's off for this product).
+    /// The app calls it at launch (PhoneModel), so Transaction.updates is watched from the start, as StoreKit expects.
+    public func start() async {
+        if updates == nil {
+            updates = Task { [weak self] in
+                for await result in Transaction.updates {
+                    guard case .verified(let t) = result else { continue }
+                    await t.finish()
+                    await self?.readEntitlement()
+                    if t.productID == Self.productID, t.revocationDate == nil, (t.expirationDate ?? .distantFuture) > Date(),
+                       let onApproved = self?.onApproved {
+                        // Not awaited here: a creation takes minutes, and refunds or renewals keep being read meanwhile.
+                        let signed = result.jwsRepresentation, account = t.appAccountToken
+                        Task { await onApproved(signed, account) }
+                    }
+                }
+            }
+        }
+        do {
+            let found = try await Product.products(for: [Self.productID])
+            product = found.first
+            unavailable = product == nil
+            loadNote = "products: \(found.count)"
+        } catch {
+            unavailable = true
+            loadNote = "error: \(error)"
+        }
+        if let sub = product?.subscription { trialEligible = await sub.isEligibleForIntroOffer }
+        await readEntitlement()
+    }
+
+    /// Buys the subscription, for `account` when there is one (the KrewBot account's purchase token; the cloud
+    /// otherwise knows it by its original transaction). Cancelled, or waiting for approval (Ask to Buy, a bank's
+    /// check): the outcome says which.
+    public func purchase(account: UUID?) async throws -> PurchaseOutcome {
+        guard let product else { throw SubscriptionError.unavailable }
+        switch try await product.purchase(options: account.map { [.appAccountToken($0)] } ?? []) {
+        case .success(let result):
+            guard case .verified(let t) = result else { throw SubscriptionError.unverified }
+            await t.finish()
+            trialEligible = false
+            // Everything Settings shows (summary, renewal) read again, as at launch.
+            await readEntitlement()
+            if signedEntitlement == nil {
+                // Not in currentEntitlements yet: this one, as bought.
+                entitlement = t
+                signedEntitlement = result.jwsRepresentation
+            }
+            return .purchased(signedTransaction: result.jwsRepresentation)
+        case .pending: return .pending
+        case .userCancelled: return .cancelled
+        @unknown default: return .cancelled
+        }
+    }
+
+    /// Restore purchases: asks the App Store for this Apple ID's transactions (it may ask to sign in), then reads
+    /// the subscription again. The signed transaction when there is one in force.
+    public func restore() async throws -> String? {
+        try await AppStore.sync()
+        await readEntitlement()
+        return signedEntitlement
+    }
+
+    /// "1 week free, then $9.99/month" (or "$9.99/month" once the week is used), in the person's currency.
+    public var priceText: String {
+        guard let product else { return "$9.99/month" }
+        let price = "\(product.displayPrice)/\(Self.unit(product.subscription?.subscriptionPeriod))"
+        guard trialEligible, let offer = product.subscription?.introductoryOffer, offer.paymentMode == .freeTrial else { return price }
+        return "\(Self.length(offer.period)) free, then \(price)"
+    }
+
+    /// The button: "Start your free week", or "Subscribe" once the free week is used.
+    public var buyTitle: String {
+        guard trialEligible, let offer = product?.subscription?.introductoryOffer, offer.paymentMode == .freeTrial else { return "Subscribe" }
+        return offer.period.value == 1 && offer.period.unit == .week ? "Start your free week" : "Start free trial"
+    }
+
+    private func readEntitlement() async {
+        var found: (Transaction, String)?
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let t) = result, t.productID == Self.productID, t.revocationDate == nil else { continue }
+            found = (t, result.jwsRepresentation)
+        }
+        entitlement = found?.0
+        signedEntitlement = found?.1
+        willRenew = await renews(found?.0)
+        summary = describe(found?.0)
+    }
+
+    /// The renewal status from the App Store by the subscription's group (no need for the product to have loaded).
+    private func renews(_ t: Transaction?) async -> Bool? {
+        guard let t, let group = t.subscriptionGroupID,
+              let statuses = try? await Product.SubscriptionInfo.status(for: group),
+              let mine = statuses.first(where: { if case .verified(let x) = $0.transaction { x.originalID == t.originalID } else { false } }),
+              case .verified(let info) = mine.renewalInfo else { return nil }
+        return info.willAutoRenew
+    }
+
+    private func describe(_ t: Transaction?) -> String? {
+        guard let t, let end = t.expirationDate else { return nil }
+        let day = end.formatted(.dateTime.month(.abbreviated).day())
+        switch willRenew {
+        case .some(false): return "Ends \(day)"
+        case .none: return "Active until \(day)"
+        default: break
+        }
+        let introductory: Bool
+        if #available(iOS 17.2, macOS 14.2, *) { introductory = t.offer?.type == .introductory } else { introductory = t.offerType == .introductory }
+        // The price only as the App Store has it (in the person's currency): not loaded, none.
+        guard introductory else { return "Renews \(day)" }
+        return product == nil ? "Free week until \(day)" : "Free week until \(day), then \(priceText)"
+    }
+
+    /// "month", "3 months".
+    static func unit(_ period: Product.SubscriptionPeriod?) -> String {
+        guard let period else { return "month" }
+        return period.value == 1 ? name(period.unit) : "\(period.value) \(name(period.unit))s"
+    }
+
+    /// "1 week", "2 weeks".
+    static func length(_ period: Product.SubscriptionPeriod) -> String {
+        "\(period.value) \(name(period.unit))\(period.value == 1 ? "" : "s")"
+    }
+
+    static func name(_ unit: Product.SubscriptionPeriod.Unit) -> String {
+        switch unit {
+        case .day: "day"
+        case .week: "week"
+        case .month: "month"
+        case .year: "year"
+        @unknown default: "period"
+        }
+    }
+}
+
+public enum PurchaseOutcome: Equatable, Sendable {
+    case purchased(signedTransaction: String)
+    case pending
+    case cancelled
+}
+
+public enum SubscriptionError: LocalizedError, Equatable {
+    case unavailable, unverified
+
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable: "The App Store can't be reached right now. Check your connection and try again."
+        case .unverified: "The App Store's answer couldn't be checked. Try again, or use Restore purchases."
+        }
+    }
+}

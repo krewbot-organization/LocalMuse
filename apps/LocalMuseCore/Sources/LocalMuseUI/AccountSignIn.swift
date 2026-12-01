@@ -78,8 +78,9 @@ public struct AppleSignInButton: View {
     }
 }
 
-/// The first run of a published app (D156): "Sign in with Apple", with "Pair with a code instead" below. Signed in,
-/// what the account is doing: connecting (D157), waiting for approval (D172), or nothing on it yet (D158).
+/// The first run of a published app (D156). On the iPhone, two choices first (2026-11-29): "Use it with your Mac"
+/// (then "Sign in with Apple", with "Pair with a code instead" below) or "Get a private, secure server" (KrewBot Cloud,
+/// D189); on the Mac, the sign-in at once. Signed in, what the account is doing: connecting (D157), waiting for approval (D172), or nothing on it yet (D158).
 public struct AccountWelcome: View {
     var account: KrewBotAccount = .shared
     var join: AccountJoin = .shared
@@ -87,6 +88,10 @@ public struct AccountWelcome: View {
     let onPair: () -> Void
     /// Signed in: what this device does next (the default: join every assistant on the account).
     var onSignedIn: (() async -> Void)?
+    /// The iPhone's first choice made: your Mac's assistant (sign in, or pair).
+    @State private var usingMac = false
+    /// Came through "Already have an account? Sign in": any assistant on the account, not only a Mac's.
+    @State private var signingIn = false
 
     public init(onPair: @escaping () -> Void, onSignedIn: (() async -> Void)? = nil) {
         self.onPair = onPair
@@ -103,10 +108,26 @@ public struct AccountWelcome: View {
                     Text("You turned off Sign in with Apple for KrewBot in your Apple ID settings, so this device left your assistants. Sign in again to continue.")
                         .font(.callout).multilineTextAlignment(.center).accessibilityIdentifier("account.stoppedUsing")
                 }
-                AppleSignInButton(account: account) {
-                    if let onSignedIn { await onSignedIn() } else { await join.joinAll() }
+                #if os(iOS)
+                if usingMac {
+                    macSignIn
+                    Button("Back") { usingMac = false; signingIn = false }.buttonStyle(.plain).foregroundStyle(.secondary).frame(minHeight: 44)
+                } else {
+                    // Two ways to have an assistant (2026-11-29): on your own Mac, free; or a private server we run
+                    // for you (KrewBot Cloud, D189). Already on an account (a Mac, or a subscription bought on another
+                    // iPhone): signing in finds it.
+                    WelcomeChoice(symbol: "laptopcomputer", title: "Use it with your Mac",
+                                  detail: "Free. KrewBot runs on your Mac, and you reach it from here.", id: "welcome.mac") {
+                        usingMac = true
+                    }
+                    PrivateServerCard()
+                    Button("Already have an account? Sign in") { usingMac = true; signingIn = true }
+                        .buttonStyle(.plain).font(.footnote).foregroundStyle(MuseTheme.accent).frame(minHeight: 44)
+                        .accessibilityIdentifier("welcome.signIn")
                 }
-                pairButton("Pair with a code instead")
+                #else
+                macSignIn
+                #endif
             } else if account.waitingForApproval {
                 ProgressView()
                 Text("Waiting for approval on your other devices").font(MuseTheme.headline).multilineTextAlignment(.center)
@@ -128,6 +149,18 @@ public struct AccountWelcome: View {
         .background(MuseTheme.softGlow.opacity(0.5).ignoresSafeArea())
         .museAppearance()
         .onDisappear { account.dismissStoppedUsing() }
+    }
+
+    /// Your Mac's assistant: Sign in with the Apple ID used in KrewBot on the Mac (it appears by itself), or pair
+    /// with a code.
+    @ViewBuilder private var macSignIn: some View {
+        AppleSignInButton(account: account) {
+            if let onSignedIn { await onSignedIn() } else { await join.joinAll() }
+        }
+        Text(signingIn ? "Sign in with the Apple ID you use for KrewBot, and your assistants appear here, on your Mac or our servers."
+                       : "Sign in with the Apple ID you use in KrewBot on your Mac, and your assistant appears here.")
+            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 320)
+        pairButton("Pair with a code instead")
     }
 
     /// "Your iPad Pro and Mac": the account's other devices, where the approval is asked.
@@ -180,8 +213,8 @@ public struct HostAccountWelcome: View {
     }
 }
 
-/// Signed in with nothing on the account (D158, D179): an assistant set up on a Mac appears by itself; "Get a secure
-/// server" (Coming soon, disabled, D175); today's pairing. It keeps watching the account and joins one once added.
+/// Signed in with nothing on the account (D158, D179): an assistant set up on a Mac appears by itself; "Get a private,
+/// secure server" on the iPhone (KrewBot Cloud, 2026-11-28; was Coming soon, D175); today's pairing. It keeps watching the account and joins one once added.
 struct NoAssistantYet: View {
     var account: KrewBotAccount = .shared
     var join: AccountJoin = .shared
@@ -192,16 +225,14 @@ struct NoAssistantYet: View {
             Text("No assistant yet").font(.system(.title2, design: .rounded, weight: .bold)).accessibilityIdentifier("account.noAssistant")
             Text("An assistant on a Mac running the KrewBot app, signed in with the same Apple ID, appears here by itself.")
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button {} label: {
-                HStack(spacing: 8) {
-                    Text("Get a secure server")
-                    Text("Coming soon").font(.caption.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(MuseTheme.line))
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(MusePrimaryButtonStyle())
-            .disabled(true)
+            #if os(iOS)
+            // KrewBot Cloud (2026-11-28): bought in the app, the assistant goes on this account and joins here.
+            PrivateServerCard()
+            #else
+            // The Mac can't buy it (a Developer ID app has no in-app purchase): it's bought on the iPhone.
+            Text("No Mac to run it on? Get a private server from KrewBot on your iPhone.")
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            #endif
             Button(action: onPair) { Text("Pair with a code").frame(maxWidth: .infinity) }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .accessibilityIdentifier("account.pairInstead")

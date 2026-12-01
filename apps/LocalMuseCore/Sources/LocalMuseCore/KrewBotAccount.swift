@@ -179,6 +179,10 @@ public enum AccountError: Error, Equatable, LocalizedError {
             case "deleted": "That KrewBot account was deleted."
             case "suspended": "Your KrewBot account is suspended."
             case "move_running": "A move to the cloud is running. Wait for it to finish."
+            // A private server (createHostedAssistant): Apple's transaction didn't check out, or ran out.
+            case "not_subscribed": "The App Store didn't confirm your subscription. Try Restore purchases."
+            case "subscription_expired": "Your KrewBot Cloud subscription has ended. Subscribe again to keep your assistant."
+            case "other_account": "The KrewBot Cloud subscription on this Apple Account belongs to a different KrewBot account. Sign out of KrewBot and sign in to the KrewBot account you used when you subscribed, or cancel that subscription in Manage subscription."
             // Any request that expired unanswered (PROTOCOL.md "Answers").
             case "try_later": "KrewBot didn't answer in time. Try again in a minute."
             case "other_cloud": "This assistant uses a different KrewBot service from the one you signed in to, so your account can't be used with it."
@@ -668,6 +672,42 @@ public final class KrewBotAccount {
             let r = try await service.call("v1/account/voucher", ["token": .string(token), "did": .string(did)])
             guard let v = r.result["voucher"]?.stringValue else { throw AccountError.refused("bad_answer") }
             return v
+        } catch let e as AccountError where e.code == "signed_out" || e.code == "deleted" {
+            if e.code == "deleted" { forget(deleted: true) } else { leave(stoppedUsing: false, elsewhere: true) }
+            throw e
+        }
+    }
+
+    // MARK: - a private server (KrewBot Cloud)
+
+    /// The UUID this account's App Store purchases carry (`appAccountToken`): made from the account hash (`oh`), so
+    /// it's the same on every device of the account and the cloud can tell whose subscription a transaction is.
+    /// Nil signed out.
+    public var purchaseToken: UUID? {
+        guard let oh = saved?.oh else { return nil }
+        return Self.purchaseToken(accountHash: oh)
+    }
+
+    /// A v5-style (name-based) UUID of SHA-256("krewbot-cloud:" + oh).
+    public nonisolated static func purchaseToken(accountHash oh: String) -> UUID {
+        var b = Array(SHA256.hash(data: Data("krewbot-cloud:\(oh)".utf8)).prefix(16))
+        b[6] = (b[6] & 0x0F) | 0x50
+        b[8] = (b[8] & 0x3F) | 0x80
+        return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
+    }
+
+    /// A private server: Apple's signed transaction for the subscription gets a hosted assistant on this account (or
+    /// the one it already has: the cloud knows it by the original transaction). No invite (D165): the assistant is on
+    /// the account, and every device signed in to it joins it (AccountJoin), this one first. Placing a machine takes
+    /// a while: waits up to 5 minutes. The answer: the new assistant's `aid`.
+    public func createHostedAssistant(signedTransaction: String) async throws -> String {
+        guard let token = saved?.token else { throw AccountError.refused("signed_out") }
+        do {
+            let r = try await service.call("v1/account/cloud/create", ["token": .string(token), "transaction": .string(signedTransaction)],
+                                           patience: 300)
+            guard let aid = r.result["aid"]?.stringValue else { throw AccountError.refused("bad_answer") }
+            try? await refresh()
+            return aid
         } catch let e as AccountError where e.code == "signed_out" || e.code == "deleted" {
             if e.code == "deleted" { forget(deleted: true) } else { leave(stoppedUsing: false, elsewhere: true) }
             throw e

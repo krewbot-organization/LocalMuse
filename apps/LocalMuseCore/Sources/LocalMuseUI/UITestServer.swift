@@ -7,6 +7,44 @@ public enum UITestServer {
     /// Credentials for the test server named in the launch environment, if the app was launched by a UI test.
     public static func credentials() -> ServerCredentials? {
         #if DEBUG
+        // Starting unpaired, for the first-run screens (KREWBOT_UI_TEST_ONBOARDING): the test server comes later.
+        if isOnboarding { return nil }
+        return testCredentials()
+        #else
+        return nil
+        #endif
+    }
+
+    /// Launched by a UI test that starts on the first-run screens: unpaired, nothing kept between runs, and the App
+    /// Store and the cloud stood in for (OnboardingStoreStandIn, OnboardingCloudStandIn).
+    public static var isOnboarding: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_ONBOARDING"] == "1"
+        #else
+        false
+        #endif
+    }
+
+    /// The stand-in for KrewBot Cloud in an onboarding UI test; nil otherwise.
+    @MainActor public static func cloudStandIn() -> CloudSetupBackend? {
+        #if DEBUG
+        isOnboarding ? OnboardingCloudStandIn() : nil
+        #else
+        nil
+        #endif
+    }
+
+    /// The App Store in an onboarding UI test (a stand-in); nil otherwise.
+    @MainActor public static func storeStandIn() -> CloudStore? {
+        #if DEBUG
+        isOnboarding ? OnboardingStoreStandIn() : nil
+        #else
+        nil
+        #endif
+    }
+
+    private static func testCredentials() -> ServerCredentials? {
+        #if DEBUG
         guard let json = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_SERVER"], let data = json.data(using: .utf8) else { return nil }
         struct Info: Decodable { let baseUrl: String; let hostToken: String; let fingerprint: String; let serverId: String; let phoneToken: String? }
         guard let info = try? JSONDecoder().decode(Info.self, from: data) else { return nil }
@@ -28,3 +66,58 @@ public enum UITestServer {
         FileManager.default.temporaryDirectory.appendingPathComponent("KrewBot-uitest-\(UUID().uuidString)")
     }
 }
+
+#if DEBUG
+/// The cloud in an onboarding UI test: signing in takes a moment (no Apple sheet), and "creating" the assistant
+/// pairs with the seeded test server as an iPhone (in place of joining it through the account).
+@MainActor
+final class OnboardingCloudStandIn: CloudSetupBackend {
+    private(set) var signedIn = false
+    var purchaseToken: UUID? { signedIn ? KrewBotAccount.purchaseToken(accountHash: "ui-test") : nil }
+
+    func signIn() async throws {
+        try await Task.sleep(for: .milliseconds(300))
+        signedIn = true
+    }
+
+    func create(signedTransaction: String) async throws -> CloudReady {
+        guard signedIn, signedTransaction.split(separator: ".").count == 3, !signedTransaction.contains("no-account") else {
+            throw AccountError.refused("not_subscribed")
+        }
+        try await Task.sleep(for: .seconds(1))
+        setenv("KREWBOT_UI_TEST_AS_PHONE", "1", 1)
+        guard let creds = UITestServer.testCredentialsForOnboarding() else { throw AccountError.unreachable }
+        return .paired(creds)
+    }
+}
+
+/// The App Store in an onboarding UI test: KrewBot Cloud at $9.99 with its free week; buying returns a transaction
+/// shaped like Apple's (three dot-separated parts) for the account it was bought for.
+@MainActor
+@Observable
+final class OnboardingStoreStandIn: CloudStore {
+    private(set) var trialEligible = true
+    private(set) var signedEntitlement: String?
+    private(set) var entitlementAccount: UUID?
+    var loadNote: String { "stand-in" }
+    var priceText: String { trialEligible ? "1 week free, then $9.99/month" : "$9.99/month" }
+    var buyTitle: String { trialEligible ? "Start your free week" : "Subscribe" }
+
+    func start() async {}
+
+    func purchase(account: UUID?) async throws -> PurchaseOutcome {
+        try await Task.sleep(for: .milliseconds(300))
+        let signed = "stand-in.\(account?.uuidString ?? "no-account").signature"
+        signedEntitlement = signed
+        entitlementAccount = account
+        trialEligible = false
+        return .purchased(signedTransaction: signed)
+    }
+
+    func restore() async throws -> String? { signedEntitlement }
+}
+
+extension UITestServer {
+    static func testCredentialsForOnboarding() -> ServerCredentials? { testCredentials() }
+}
+#endif

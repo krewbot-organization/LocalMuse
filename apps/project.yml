@@ -243,6 +243,8 @@ schemes:
         LocalMuseiOS: all
     run:
       config: Debug
+      # KrewBot Cloud's subscription without the App Store (CloudSubscription): Xcode's StoreKit testing.
+      storeKitConfiguration: iOS/KrewBotCloud.storekit
     test:
       config: Debug
       targets: [LocalMuseiOSUITests]

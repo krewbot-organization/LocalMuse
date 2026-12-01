@@ -4,7 +4,11 @@
 // "Shared by …", Forget, D177; on its host Mac, Add or Remove it from the account, D160), automatic join (D172), plan,
 // device cap and use, hosted hours, Sign out (D159) and Delete account (D161), each saying what happens (D174).
 import LocalMuseCore
+import StoreKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 struct AccountSection: View {
     let session: Session
@@ -85,6 +89,7 @@ struct AccountSection: View {
 
     @ViewBuilder private var signedIn: some View {
         Section { AccountApprovalCards() }
+        CloudSubscriptionSection(subscription: .shared)
         Section {
             LabeledContent("Email", value: account.emailText ?? "")
             if let code = account.accountCode {
@@ -263,7 +268,11 @@ struct AccountSection: View {
 
     /// D174: what Delete account does.
     private var deleteMessage: String {
-        "Your KrewBot account and hosted assistants are deleted. Your Mac's assistant keeps running, and this \(AttestError.deviceWord) stays connected to it."
+        let words = "Your KrewBot account and hosted assistants are deleted. Your Mac's assistant keeps running, and this \(AttestError.deviceWord) stays connected to it."
+        // D189: Apple bills the subscription, not KrewBot: deleting the account doesn't end it.
+        let sub = CloudSubscription.shared
+        guard sub.entitlement != nil, sub.willRenew != false else { return words }
+        return words + " Your KrewBot Cloud subscription isn't cancelled: cancel it in Manage subscription first."
     }
 
     private func run(_ work: @escaping () async throws -> Void) {
@@ -447,3 +456,36 @@ struct MoveToCloudSection: View {
     }
 }
 
+
+/// KrewBot Cloud's subscription on this Apple Account (2026-11-28): what it is and when it renews, and Apple's own
+/// sheet to change or cancel it (what App Review expects). Only when there is one.
+struct CloudSubscriptionSection: View {
+    let subscription: CloudSubscription
+    @State private var managing = false
+
+    var body: some View {
+        Group {
+            if let summary = subscription.summary {
+                Section {
+                    LabeledContent("KrewBot Cloud", value: summary)
+                    Button("Manage subscription") {
+                        #if os(iOS)
+                        managing = true
+                        #else
+                        NSWorkspace.shared.open(URL(string: "https://apps.apple.com/account/subscriptions")!)
+                        #endif
+                    }
+                    .accessibilityIdentifier("account.manageSubscription")
+                } footer: {
+                    Text("Billed to your Apple Account. Cancel at least a day before it renews.")
+                }
+            }
+        }
+        // The cloud learns of renewals from Apple's notifications (D189); nothing is sent from here, so opening
+        // Settings never creates or re-attaches an assistant.
+        .task { await subscription.start() }
+        #if os(iOS)
+        .manageSubscriptionsSheet(isPresented: $managing)
+        #endif
+    }
+}

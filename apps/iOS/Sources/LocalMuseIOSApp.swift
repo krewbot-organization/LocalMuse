@@ -42,16 +42,20 @@ final class PhoneModel {
 
     init() {
         NotificationRouter.shared.install()
+        // A private server's assistant in a UI test is paired straight away (otherwise it's joined through the account).
+        CloudSetupFlow.shared.onPaired = { [unowned self] creds in self.paired(creds) }
         // A fresh install starts unpaired: iOS kept the Keychain items of an install deleted before (FreshInstall).
-        if UITestServer.credentials() == nil,
+        if UITestServer.credentials() == nil, !UITestServer.isOnboarding,
            FreshInstall.isFirstLaunch(defaults: .standard, cacheDirectory: Self.cacheDirectory) {
             FreshInstall.clearKeychain()
         }
         // Only push keys and assistants' keys belong in the group the extension shares; anything older moves out.
         SharedKeychainCleanup.run(sharedGroup: PushKey.sharedAccessGroup())
         let test = UITestServer.credentials()
-        assistants = AssistantList(keepsAllConnected: false, defaults: test == nil ? .standard : nil) { [unowned self] creds in
-            self.makeSession(creds, cache: test == nil ? nil : UITestServer.cacheDirectory)
+        // A UI test keeps nothing between runs, also one that starts on the first-run screens.
+        let testing = test != nil || UITestServer.isOnboarding
+        assistants = AssistantList(keepsAllConnected: false, defaults: testing ? nil : .standard) { [unowned self] creds in
+            self.makeSession(creds, cache: testing ? UITestServer.cacheDirectory : nil)
         }
         assistants.onAdd = { [weak self] in self?.adding = true }
         assistants.onForget = { [weak self] s in self?.forgot(s) }
@@ -63,8 +67,21 @@ final class PhoneModel {
             assistants.add(test)
             return
         }
+        if UITestServer.isOnboarding { return }
         assistants.restore(CredentialStore.loadAll())
         watchAccount()
+        watchCloudSubscription()
+    }
+
+    /// KrewBot Cloud (D189): StoreKit's updates watched from launch; a purchase this iPhone was waiting for (Ask to
+    /// Buy, a bank's check) gets its server when approved, also one approved while the app couldn't (CloudSetupFlow).
+    private func watchCloudSubscription() {
+        let subscription = CloudSubscription.shared, flow = CloudSetupFlow.shared
+        subscription.onApproved = { signed, owner in flow.approved(signedTransaction: signed, account: owner) }
+        Task {
+            await subscription.start()
+            flow.resume()
+        }
     }
 
     /// The KrewBot account (the cloud's D152–D184): joins put assistants in the switcher, the most recent in front
@@ -99,7 +116,7 @@ final class PhoneModel {
     func paired(_ creds: ServerCredentials) {
         linkToPair = nil
         adding = false
-        try? CredentialStore.save(creds)
+        if !UITestServer.isOnboarding { try? CredentialStore.save(creds) }
         assistants.add(creds)
     }
 
@@ -226,8 +243,10 @@ struct LocalMuseIOSApp: App {
                     FirstRunView(session: session)
                 } else if let session = model.session {
                     RootView(session: session, features: PlatformFeatures(canAddDevices: true, onUnpair: { model.unpair() }))
-                } else if PublishedBuild.isPublished, !model.pairingByCode, model.linkToPair == nil, UITestServer.credentials() == nil {
-                    // The first run (D156): Sign in with Apple, or today's pairing.
+                } else if PublishedBuild.isPublished || UITestServer.isOnboarding, !model.pairingByCode, model.linkToPair == nil,
+                          UITestServer.credentials() == nil {
+                    // The first run (D156): your Mac's assistant (Sign in with Apple), a private server (KrewBot
+                    // Cloud, D189), or today's pairing.
                     AccountWelcome(onPair: { model.pairingByCode = true })
                 } else {
                     PairingView(startWith: model.linkToPair, onCancel: PublishedBuild.isPublished ? { model.pairingByCode = false } : nil) { creds in
@@ -241,6 +260,13 @@ struct LocalMuseIOSApp: App {
             // Adding another assistant: the pairing screen over the one in front, which stays paired.
             .sheet(isPresented: $model.adding, onDismiss: { model.linkToPair = nil }) {
                 PairingView(startWith: model.linkToPair, onCancel: { model.adding = false }) { creds in model.paired(creds) }
+            }
+            // A private server's setup (KrewBot Cloud, D189), over whatever is in front: signing in may change the
+            // screen under it (to an assistant already on the account), and that doesn't end it.
+            .fullScreenCover(isPresented: Bindable(CloudSetupFlow.shared).presented) { CloudSetupView(flow: .shared) }
+            // Signed in again: a purchase approved meanwhile gets its server. Signed out: nothing waits for it.
+            .onChange(of: KrewBotAccount.shared.signedIn) { _, signedIn in
+                if signedIn { CloudSetupFlow.shared.resume() } else { CloudSetupFlow.shared.signedOut() }
             }
             // The launch animation, once each time the app starts.
             .launchSplash()
