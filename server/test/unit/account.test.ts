@@ -386,9 +386,12 @@ describe("the account at an assistant", () => {
     nowS += 120;
     expect(await refusal(tokenless(stranger))).toBe("approval_needed");
     expect(pushed.at(-1)!.n.join).toMatchObject({ did: stranger.id, oh: poh });
-    // Approved by the root, or by the cloud's admin key (a restore on a new iPhone, D190): in.
+    // Approved by the root, or by the cloud's admin key (a restore on a new iPhone, D190): in, and the account's
+    // devices here hear of it.
     expect(await refusal(tokenless(second, [await approve(first, second.id, poh)]))).toBe("admitted");
+    pushed = [];
     expect(await refusal(tokenless(stranger, [await approve(admin, stranger.id, poh)]))).toBe("admitted");
+    expect(pushed.at(-1)!.n.join).toMatchObject({ did: stranger.id, joined: true });
     // A chain for another account, or a removed key, doesn't do.
     const other = await generateIdentity();
     expect(await refusal(tokenless(other, [await approve(first, other.id, oh)]))).toBe("approval_needed");

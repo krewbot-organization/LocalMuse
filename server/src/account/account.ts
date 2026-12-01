@@ -309,6 +309,8 @@ export class Account {
         throw new AccountRefusal("approval_needed");
       }
       this.pending.delete(j.did);
+      // Approved by another device or the cloud (a restore): the account's devices here hear of it (D162).
+      if (j.did !== trust.root) this.tell(j.oh, j, true);
       return { joinIat: now };
     }
     const nonce = await joinNonce(j.key);
