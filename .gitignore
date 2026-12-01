@@ -19,3 +19,6 @@ apps/.build-*/
 apps/build/
 # Built by apps/scripts/build-libdatachannel.sh
 apps/LocalMuseCore/Frameworks/
+
+# bun build --compile temp files
+*.bun-build
