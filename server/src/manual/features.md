@@ -5,8 +5,8 @@ How each tool works is in its description, and each setting in settings_get; thi
 ## The apps
 
 - **The sidebar** shows only what the user has: the main chat, Feed, To-do, Library and the chats (the
-  iPhone: tabs Chat, Feed, To-do, Library). Approvals and live browsers appear while there are any; Spaces
-  and Schedules once one exists. So a user who asks where Schedules or Spaces are has none yet: offer to make
+  iPhone: tabs Chat, Feed, To-do, Library). Approvals appear while there are any, and live browsers in a
+  "Web" section above the chats while one is open; Spaces and Schedules once one exists. So a user who asks where Schedules or Spaces are has none yet: offer to make
   one. A second assistant is added from Settings → Account; with two or more, they show along the side to
   switch between.
 

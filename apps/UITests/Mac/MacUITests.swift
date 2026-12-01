@@ -313,6 +313,25 @@ final class MacUITests: XCTestCase {
         app.waitFor("Dentist moved to Thu 15:00")
     }
 
+    /// Open browsers have their own "Web" section just above Chats, and no section while none is open
+    /// (2026-12-01). Run with and without KREWBOT_SEED_BROWSER=1 to check both.
+    func testWebSectionOnlyWhileABrowserIsOpen() {
+        XCTAssertTrue(app.outlines.firstMatch.waitForExistence(timeout: 20), "no sidebar")
+        let sidebar = app.outlines.firstMatch
+        let chats = sidebar.staticTexts["Chats"]
+        XCTAssertTrue(chats.waitForExistence(timeout: 15))
+        let web = sidebar.staticTexts["Web"]
+        if hasSeededBrowser {
+            XCTAssertTrue(web.waitForExistence(timeout: 20), "no Web section with a browser open")
+            let row = sidebar.descendants(matching: .any)["sidebar.browser"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            XCTAssertLessThan(web.frame.minY, row.frame.minY, "the browser isn't under Web")
+            XCTAssertLessThan(row.frame.minY, chats.frame.minY, "Web isn't above Chats")
+        } else {
+            XCTAssertFalse(web.waitForExistence(timeout: 3), "a Web section with no browser open")
+        }
+    }
+
     func testLiveBrowserTakeOverAndHandBack() throws {
         try requireSeededBrowser()
         // An open browser is a row at the top of the sidebar, while it's open.
