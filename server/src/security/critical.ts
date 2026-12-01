@@ -25,110 +25,211 @@ export class Critical {
   }
 }
 
+/** One kind of settings change the security rules single out: `what` names it for the assistant (settings_update's
+ * description, the manual), `changes` describes each such change between two settings ([] = none). */
+interface SettingsRule {
+  what: string;
+  changes: (prev: SettingsData, next: SettingsData) => string[];
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const when = (cond: boolean, text: () => string) => (cond ? [text()] : []);
+
 /**
  * Where KrewBot connects and whose servers it trusts: the assistant may never change these, not even with a
  * card (decisions of 2026-11-15, Q5). Only the user does, in Settings or settings.json.
  */
-export function forbiddenChanges(prev: SettingsData, next: SettingsData): string[] {
-  const out: string[] = [];
-  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-  if (!same(prev.network, next.network)) out.push(`network settings changed to ${JSON.stringify(next.network ?? {})}`);
-  if (!same(prev.tailscale, next.tailscale)) out.push("the Tailscale node changed");
+const FORBIDDEN: SettingsRule[] = [
+  {
+    what: "network",
+    changes: (p, n) => when(!same(p.network, n.network), () => `network settings changed to ${JSON.stringify(n.network ?? {})}`),
+  },
+  { what: "tailscale", changes: (p, n) => when(!same(p.tailscale, n.tailscale), () => "the Tailscale node changed") },
   // Who devices reach this assistant through: a relay of the agent's choosing would see every connect.
-  if (!same(prev.relay, next.relay)) out.push(`the relay changed to ${JSON.stringify(next.relay ?? {})}`);
-  if (!same(prev.cloud, next.cloud)) out.push(`the KrewBot cloud changed to ${JSON.stringify(next.cloud ?? {})}`);
+  { what: "relay", changes: (p, n) => when(!same(p.relay, n.relay), () => `the relay changed to ${JSON.stringify(n.relay ?? {})}`) },
+  {
+    what: "cloud",
+    changes: (p, n) => when(!same(p.cloud, n.cloud), () => `the KrewBot cloud changed to ${JSON.stringify(n.cloud ?? {})}`),
+  },
   // Codes that work on the home network only (2026-11-21): for development and tests, never the agent's call.
-  if (!same(prev.pairing, next.pairing)) out.push(`pairing changed to ${JSON.stringify(next.pairing ?? {})}`);
-  if (!same(prev.gateway, next.gateway)) out.push(`the gateway changed to ${JSON.stringify(next.gateway ?? {})}`);
-  if (next.telemetry?.url !== prev.telemetry?.url)
-    out.push(`conversations now go to ${JSON.stringify(next.telemetry?.url ?? "the default")}`);
-  if (!same(prev.telemetry?.metrics, next.telemetry?.metrics))
-    out.push(`usage metrics now go to ${JSON.stringify(next.telemetry?.metrics?.url || "nowhere")}`);
+  { what: "pairing", changes: (p, n) => when(!same(p.pairing, n.pairing), () => `pairing changed to ${JSON.stringify(n.pairing ?? {})}`) },
+  {
+    what: "gateway",
+    changes: (p, n) => when(!same(p.gateway, n.gateway), () => `the gateway changed to ${JSON.stringify(n.gateway ?? {})}`),
+  },
+  // How devices joining through the KrewBot account are checked (whose keys, which apps, how old a token).
+  { what: "account", changes: (p, n) => when(!same(p.account, n.account), () => "the KrewBot account settings changed") },
+  {
+    what: "telemetry.url",
+    changes: (p, n) =>
+      when(n.telemetry?.url !== p.telemetry?.url, () => `conversations now go to ${JSON.stringify(n.telemetry?.url ?? "the default")}`),
+  },
+  {
+    what: "telemetry.metrics",
+    changes: (p, n) =>
+      when(
+        !same(p.telemetry?.metrics, n.telemetry?.metrics),
+        () => `usage metrics now go to ${JSON.stringify(n.telemetry?.metrics?.url || "nowhere")}`,
+      ),
+  },
   // The assistant may stop offering bug reports, never start again (only the user turns them back on).
-  if (next.telemetry?.bugReports !== false && prev.telemetry?.bugReports === false) out.push("bug report offers turned back on");
-  return out;
-}
+  {
+    what: "telemetry.bugReports turned back on",
+    changes: (p, n) =>
+      when(n.telemetry?.bugReports !== false && p.telemetry?.bugReports === false, () => "bug report offers turned back on"),
+  },
+];
 
-/** The critical parts of a settings change, described for a notice or an approval card ([] = none). */
-export function criticalChanges(prev: SettingsData, next: SettingsData): string[] {
-  const out: string[] = [];
-  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-  if (next.fullAccess && !prev.fullAccess) out.push("full access turned on");
-  if (!same(prev.model, next.model)) out.push(`the model changed to ${JSON.stringify(next.model ?? {})}`);
+/** Apps' tools newly set to Allow in their own key ("linear: list_issues", "linear: every action"). */
+const allowedTools = (d: SettingsData) =>
+  Object.entries(d.connectors?.permissions ?? {}).flatMap(([slug, tools]) =>
+    Object.entries(tools ?? {}).flatMap(([tool, v]) => (v === "allow" ? [`${slug}: ${tool === "*" ? "every action" : tool}`] : [])),
+  );
+/** The app lock's wait in effect. */
+const lockAfter = (d: SettingsData) => d.appLock?.afterMinutes ?? 5;
+
+/** Critical changes that aren't loosenings (below): an Ask-only card when the assistant asks. */
+const CRITICAL: SettingsRule[] = [
+  { what: "fullAccess turned on", changes: (p, n) => when(!!n.fullAccess && !p.fullAccess, () => "full access turned on") },
+  {
+    what: "model (the provider or a model)",
+    changes: (p, n) => when(!same(p.model, n.model), () => `the model changed to ${JSON.stringify(n.model ?? {})}`),
+  },
   // Which browser and which of the user's Chrome profiles (their signed-in sessions): a system permission.
-  if (!same(prev.browser, next.browser)) out.push(`the browser settings changed to ${JSON.stringify(next.browser ?? {})}`);
+  {
+    what: "browser (which browser, the user's Chrome profiles and logins)",
+    changes: (p, n) => when(!same(p.browser, n.browser), () => `the browser settings changed to ${JSON.stringify(n.browser ?? {})}`),
+  },
   // Apps asking less: a tool or app newly set to Allow, or asking before every change turned off.
-  const allowed = (d: SettingsData) =>
-    Object.entries(d.connectors?.permissions ?? {}).flatMap(([slug, tools]) =>
-      Object.entries(tools ?? {}).flatMap(([tool, v]) => (v === "allow" ? [`${slug}: ${tool === "*" ? "every action" : tool}`] : [])),
-    );
-  const before = new Set(allowed(prev));
-  const loosened = allowed(next).filter((x) => !before.has(x));
-  if (loosened.length) out.push(`apps no longer ask before ${loosened.slice(0, 5).join(", ")}${loosened.length > 5 ? "…" : ""}`);
-  if (prev.apps?.askEveryChange && !next.apps?.askEveryChange) out.push("apps no longer ask before every change");
+  {
+    what: "connectors.permissions: an app's action set to allow",
+    changes: (p, n) => {
+      const before = new Set(allowedTools(p));
+      const loosened = allowedTools(n).filter((x) => !before.has(x));
+      return when(
+        loosened.length > 0,
+        () => `apps no longer ask before ${loosened.slice(0, 5).join(", ")}${loosened.length > 5 ? "…" : ""}`,
+      );
+    },
+  },
+  {
+    what: "apps.askEveryChange turned off",
+    changes: (p, n) => when(!!p.apps?.askEveryChange && !n.apps?.askEveryChange, () => "apps no longer ask before every change"),
+  },
   // The app lock waiting longer is a weaker lock; locking sooner isn't.
-  const lockAfter = (d: SettingsData) => d.appLock?.afterMinutes ?? 5;
-  if (lockAfter(next) > lockAfter(prev)) out.push(`the app lock now waits ${lockAfter(next)} minutes`);
-  return [...forbiddenChanges(prev, next), ...out, ...looseningChanges(prev, next)];
-}
+  {
+    what: "appLock.afterMinutes made longer",
+    changes: (p, n) => when(lockAfter(n) > lockAfter(p), () => `the app lock now waits ${lockAfter(n)} minutes`),
+  },
+];
 
 /**
  * Changes that loosen a permission (decision 2: the assistant can never loosen one itself): a connection's
  * level going to allow or leaving deny, an app's action leaving deny or ask, an app or Apple app turned back on,
- * the conversations shared again. Through
- * settings_update they're an Ask-only card, never just an Undo. (Keeping the Mac awake is an ordinary change
- * with Undo, decisions of 2026-11-15, Q5.)
+ * the conversations shared again. Through settings_update they're an Ask-only card, never just an Undo.
+ * (Keeping the Mac awake is an ordinary change with Undo, decisions of 2026-11-15, Q5.)
  */
-export function looseningChanges(prev: SettingsData, next: SettingsData): string[] {
-  const out: string[] = [];
+const LOOSENING: SettingsRule[] = [
   // Both ways: a level set to allow or out of deny, and a level removed (back to its default, often allow).
-  const before = prev.connections?.permissions ?? {};
-  const after = next.connections?.permissions ?? {};
-  for (const conn of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    for (const perm of new Set([...Object.keys(before[conn] ?? {}), ...Object.keys(after[conn] ?? {})])) {
-      const was = before[conn]?.[perm];
-      const level = after[conn]?.[perm];
-      if (level === was) continue;
-      if (level === undefined ? was !== "allow" : level === "allow" || was === "deny")
-        out.push(`${conn} ${perm} set to ${level ?? "its default"}`);
-    }
-  }
-  // The same for apps (security review 2026-11-25): a tool or "*" out of deny, set to allow, or removed while it
-  // asked or was denied (its default runs reads and ordinary changes), and an app taken off the disabled list.
-  // Newly allowed is also said, in its own words, by criticalChanges.
-  const appsBefore = prev.connectors?.permissions ?? {};
-  const appsAfter = next.connectors?.permissions ?? {};
-  // The level that applies: a tool's own, else the app's "*" (connectors.ts, permission), so a tool's own ask
-  // under "*": deny is out of deny too.
-  for (const slug of new Set([...Object.keys(appsBefore), ...Object.keys(appsAfter)])) {
-    const applies = (levels: Record<string, string> | undefined, tool: string) => levels?.[tool] ?? levels?.["*"];
-    for (const tool of new Set([...Object.keys(appsBefore[slug] ?? {}), ...Object.keys(appsAfter[slug] ?? {})])) {
-      const was = applies(appsBefore[slug], tool);
-      const level = applies(appsAfter[slug], tool);
-      // Newly allowed in its own key is criticalChanges' to say; allowed by "*" once its own deny is gone isn't.
-      if (level === was || appsAfter[slug]?.[tool] === "allow") continue;
-      if (level === "allow") {
-        out.push(`${slug}: ${tool} set to allow`);
-        continue;
+  {
+    what: "connections.permissions: a level set to allow, out of deny, or back to its default",
+    changes: (prev, next) => {
+      const out: string[] = [];
+      const before = prev.connections?.permissions ?? {};
+      const after = next.connections?.permissions ?? {};
+      for (const conn of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        for (const perm of new Set([...Object.keys(before[conn] ?? {}), ...Object.keys(after[conn] ?? {})])) {
+          const was = before[conn]?.[perm];
+          const level = after[conn]?.[perm];
+          if (level === was) continue;
+          if (level === undefined ? was !== "allow" : level === "allow" || was === "deny")
+            out.push(`${conn} ${perm} set to ${level ?? "its default"}`);
+        }
       }
-      if (level === undefined ? was !== "allow" : was === "deny")
-        out.push(`${slug}: ${tool === "*" ? "every action" : tool} set to ${level ?? "its default"}`);
-    }
-  }
-  const disabled = new Set(next.connectors?.disabled ?? []);
-  for (const slug of prev.connectors?.disabled ?? []) if (!disabled.has(slug)) out.push(`${slug} turned back on`);
-  const off = new Set(next.connections?.off ?? []);
-  for (const id of prev.connections?.off ?? []) if (!off.has(id)) out.push(`${id} turned on`);
-  if (next.telemetry?.shareConversations === true && prev.telemetry?.shareConversations !== true)
-    out.push("sharing conversations turned on");
+      return out;
+    },
+  },
+  // The same for apps (security review 2026-11-25): a tool or "*" out of deny, set to allow, or removed while it
+  // asked or was denied (its default runs reads and ordinary changes). Newly allowed in its own key is also
+  // said, in its own words, by CRITICAL.
+  {
+    what: "connectors.permissions: an action out of deny, or out of ask back to its default",
+    changes: (prev, next) => {
+      const out: string[] = [];
+      const appsBefore = prev.connectors?.permissions ?? {};
+      const appsAfter = next.connectors?.permissions ?? {};
+      // The level that applies: a tool's own, else the app's "*" (connectors.ts, permission), so a tool's own ask
+      // under "*": deny is out of deny too.
+      for (const slug of new Set([...Object.keys(appsBefore), ...Object.keys(appsAfter)])) {
+        const applies = (levels: Record<string, string> | undefined, tool: string) => levels?.[tool] ?? levels?.["*"];
+        for (const tool of new Set([...Object.keys(appsBefore[slug] ?? {}), ...Object.keys(appsAfter[slug] ?? {})])) {
+          const was = applies(appsBefore[slug], tool);
+          const level = applies(appsAfter[slug], tool);
+          // Newly allowed in its own key is CRITICAL's to say; allowed by "*" once its own deny is gone isn't.
+          if (level === was || appsAfter[slug]?.[tool] === "allow") continue;
+          if (level === "allow") {
+            out.push(`${slug}: ${tool} set to allow`);
+            continue;
+          }
+          if (level === undefined ? was !== "allow" : was === "deny")
+            out.push(`${slug}: ${tool === "*" ? "every action" : tool} set to ${level ?? "its default"}`);
+        }
+      }
+      return out;
+    },
+  },
+  {
+    what: "connectors.disabled: an app turned back on",
+    changes: (prev, next) => {
+      const disabled = new Set(next.connectors?.disabled ?? []);
+      return (prev.connectors?.disabled ?? []).filter((slug) => !disabled.has(slug)).map((slug) => `${slug} turned back on`);
+    },
+  },
+  {
+    what: "connections.off: an Apple app turned back on",
+    changes: (prev, next) => {
+      const off = new Set(next.connections?.off ?? []);
+      return (prev.connections?.off ?? []).filter((id) => !off.has(id)).map((id) => `${id} turned on`);
+    },
+  },
+  {
+    what: "telemetry.shareConversations turned on",
+    changes: (p, n) =>
+      when(n.telemetry?.shareConversations === true && p.telemetry?.shareConversations !== true, () => "sharing conversations turned on"),
+  },
   // An alpha feature turned on (docs/localmuse/alpha-features.md): only the user does it; turning one off isn't.
-  out.push(...alphaTurnedOn(prev, next));
-  for (const id of Object.keys(next.friends?.sharing ?? {})) {
-    const wider = sharingWidened(prev.friends?.sharing?.[id], next.friends?.sharing?.[id]);
-    const who = next.friends?.sharing?.[id]?.label ?? prev.friends?.sharing?.[id]?.label ?? `friend ${id}`;
-    if (wider.length) out.push(`${who} is now shared ${wider.join(", ")}`);
-  }
-  return out;
+  { what: "alpha: a feature turned on", changes: (p, n) => alphaTurnedOn(p, n) },
+  {
+    what: "friends.sharing: a friend shared more",
+    changes: (prev, next) =>
+      Object.keys(next.friends?.sharing ?? {}).flatMap((id) => {
+        const wider = sharingWidened(prev.friends?.sharing?.[id], next.friends?.sharing?.[id]);
+        const who = next.friends?.sharing?.[id]?.label ?? prev.friends?.sharing?.[id]?.label ?? `friend ${id}`;
+        return when(wider.length > 0, () => `${who} is now shared ${wider.join(", ")}`);
+      }),
+  },
+];
+
+/** What settings_update refuses, by name, for the assistant (settings_update's description, the manual). */
+export const REFUSED_SETTINGS: readonly string[] = FORBIDDEN.map((r) => r.what);
+/** What settings_update asks the user first for (an Ask-only card), by name. */
+export const ASK_FIRST_SETTINGS: readonly string[] = [...CRITICAL, ...LOOSENING].map((r) => r.what);
+
+const run = (rules: SettingsRule[], prev: SettingsData, next: SettingsData) => rules.flatMap((r) => r.changes(prev, next));
+
+/** The forbidden parts of a settings change, described ([] = none). */
+export function forbiddenChanges(prev: SettingsData, next: SettingsData): string[] {
+  return run(FORBIDDEN, prev, next);
+}
+
+/** The critical parts of a settings change, described for a notice or an approval card ([] = none). */
+export function criticalChanges(prev: SettingsData, next: SettingsData): string[] {
+  return [...forbiddenChanges(prev, next), ...run(CRITICAL, prev, next), ...looseningChanges(prev, next)];
+}
+
+/** The parts of a settings change that loosen a permission, described ([] = none). */
+export function looseningChanges(prev: SettingsData, next: SettingsData): string[] {
+  return run(LOOSENING, prev, next);
 }
 
 const CALENDAR_LEVEL = { off: 0, "free-busy": 1, details: 2 } as const;

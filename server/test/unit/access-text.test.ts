@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MANUAL_PAGES } from "../../src/mcp/tools/manual.ts";
+import { MANUAL_NAMES, manualPage } from "../../src/mcp/tools/manual.ts";
 import { buildSystemInstructions } from "../../src/memory/instructions.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
 import { blockedMessage, OUTSIDE_SANDBOX_TOOL, sandboxHint, USE_FILE_TOOL } from "../../src/permissions/access.ts";
@@ -101,7 +101,7 @@ describe("the wrong claims stay gone (sandbox-design, contradictions 1, 2, 7, 9)
   const toolSources = readdirSync(join(import.meta.dir, "../../src/mcp/tools")).map((f) =>
     readFileSync(join(import.meta.dir, "../../src/mcp/tools", f), "utf8"),
   );
-  const texts = [prompt(true), prompt(false), prompt(false, "server"), accessPage(), ...Object.values(MANUAL_PAGES), ...toolSources];
+  const texts = [prompt(true), prompt(false), prompt(false, "server"), accessPage(), ...MANUAL_NAMES.map((n) => manualPage(n)!), ...toolSources];
   test.each([
     [/anything external/i],
     [/only (read and write )?(the|your) workspace(,)? and the memory/i],

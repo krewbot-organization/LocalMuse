@@ -1634,7 +1634,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
           profile: () => (useSandbox ? fullAccessProfile(sandboxPaths) : undefined),
         })
       : []),
-    ...manualTools(mcp),
+    ...manualTools(),
   );
   watchSetupCards(
     events,
