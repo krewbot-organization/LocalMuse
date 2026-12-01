@@ -2100,6 +2100,21 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     speech recognition and text-to-speech. This replaces the "parts version" above.
   - Open when work resumes: which model talks when the main assistant is Claude (a separate voice
     setting, calls only with OpenAI/Gemini as the main model, or one provider to start).
+- **Decisions (owner, 2026-12-01), resumed:**
+  - **V1 — Turn-based on your own engine first.** No subscription (ChatGPT, Claude, Google) officially
+    includes a realtime voice API (checked 2026-12-01: the Realtime API and Gemini Live need an API key;
+    reusing the Codex login token is undocumented). So the first call version is the parts chain on the
+    normal agent, which works with the Claude subscription at no extra cost. This reverses the 2026-11-08
+    "realtime instead of parts" decision for now. Realtime with a user's own key: not decided.
+  - **V2 — On-device Swift stack, built for smoothness:** FluidAudio (Apache 2.0): Silero voice detection,
+    Parakeet streaming recognition, Kokoro voices; Pipecat's Smart Turn model (BSD) for end of turn; Apple's
+    voice-processing audio (echo cancellation) so you can interrupt it. The reply is spoken sentence by
+    sentence as it streams. Audio never leaves the device; the agent gets text over the existing connection,
+    so the server needs no audio stack. Macs without Apple Silicon fall back to Apple's speech recognition
+    and voices. Not chosen: Pipecat on the server (adds Python and audio streaming), LiveKit Agents (needs
+    its media server; its turn model is licensed only for LiveKit).
+  - **V3 — Starts alpha** (`alpha.voiceCalls`, [alpha-features.md](alpha-features.md)): off for every
+    assistant until its owner turns it on.
 
 **Push notifications:**
 
