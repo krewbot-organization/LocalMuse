@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.2.3](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.2...v0.2.3) (2026-12-01)
+
+
+### Features
+
+* a hosted assistant takes a purchase-made account's devices by key and approval (D190) ([#16](https://github.com/krewbot-organization/LocalMuse/issues/16)) ([d5f6063](https://github.com/krewbot-organization/LocalMuse/commit/d5f60634a7c2fa6d4f5b49e7607591efa06354af))
+* a minimal sidebar that shows only what you have ([#15](https://github.com/krewbot-organization/LocalMuse/issues/15)) ([7c35524](https://github.com/krewbot-organization/LocalMuse/commit/7c355245f04562bf5ee84ce5afdfbe65993421a2))
+* buying KrewBot Cloud on the iPhone signs you in, no Sign in with Apple (D190) ([#20](https://github.com/krewbot-organization/LocalMuse/issues/20)) ([4b10f06](https://github.com/krewbot-organization/LocalMuse/commit/4b10f06e301d22bea1400001afe1d90195617d30))
+* friends share spaces, calendar, a note and rules only ([6bcff4a](https://github.com/krewbot-organization/LocalMuse/commit/6bcff4abf478cd2687fb663f10827815c2e42882))
+* one short prompt on both engines: SOUL.md, tool basics, instructions, MEMORY.md ([60625eb](https://github.com/krewbot-organization/LocalMuse/commit/60625ebfda355c4ff552e1ecaa22c88538ad8adc))
+* SOUL.md and MEMORY.md cards at the end of Settings → KrewBot ([046c565](https://github.com/krewbot-organization/LocalMuse/commit/046c565a28bead11c1899939b1fe13da239fb247))
+
+
+### Bug Fixes
+
+* no git-commit attribution note in the Claude engine's requests ([8d2c89a](https://github.com/krewbot-organization/LocalMuse/commit/8d2c89a78b37397ec776d08e1ac9314cd69a37f9))
+* review: memory cards follow-ups ([0cf3f2d](https://github.com/krewbot-organization/LocalMuse/commit/0cf3f2d2487280e77fcb4979dc90aee8fd88beb9))
+* review: one home per fact in the prompt, manual and news pass ([b748f77](https://github.com/krewbot-organization/LocalMuse/commit/b748f77072e787e04366fcc237e1ef7dd3f0c7d3))
+* review: refuse account settings, shorter settings_get, one home per fact ([408d4ce](https://github.com/krewbot-organization/LocalMuse/commit/408d4ce8a0c0c9ea7e4b725c477e63260c7a676c))
+* the account settings' text no longer says what the refusal enforces ([1f382a5](https://github.com/krewbot-organization/LocalMuse/commit/1f382a50f396d08ee011830922ce68af0172cc3f))
+* the server tests that failed on CI by timing, and a move channel bug behind one ([#24](https://github.com/krewbot-organization/LocalMuse/issues/24)) ([e727cc0](https://github.com/krewbot-organization/LocalMuse/commit/e727cc066640eb9012bce20584be78fdc2eaa3c1))
+* the SOUL.md / MEMORY.md sheet shows the whole page; iPhone UI test for the cards ([89d75ac](https://github.com/krewbot-organization/LocalMuse/commit/89d75ac00ddfdba15c79fd4bf6157a0685fa20c3))
+
+
+### Miscellaneous Chores
+
+* release 0.2.3 ([#22](https://github.com/krewbot-organization/LocalMuse/issues/22)) ([68f493b](https://github.com/krewbot-organization/LocalMuse/commit/68f493bbd6a11fe244b7d0fc8a9eaaa97de0a313))
+
 ## [0.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.1...v0.2.2) (2026-12-01)
 
 
