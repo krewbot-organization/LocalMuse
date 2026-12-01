@@ -161,9 +161,10 @@ timeout).
   filling in, a site that blocks a plain fetch). A question a search answers goes to web search; one
   public page that serves its text goes to web fetch. When a fetch comes back without the content (a
   page that loads its prices or listings with JavaScript), the browser reads it as the user sees it.
-- **Which Chrome:** on a Mac it's the user's own Chrome (settings: browser.engine), in windows of
-  your own, already signed in where they are, with the fewest bot checks. Otherwise it's KrewBot's own
-  Chrome, which they can start from a copy of one of their Chrome profiles.
+- **Which Chrome:** on a Mac it's KrewBot's own Chrome by default (browser.engine `chrome`), signed in
+  site by site from the user's Chrome profiles. The user's own Chrome (`your-chrome`) only when set: in
+  windows of your own, already signed in where they are, with the fewest bot checks. Elsewhere it's a
+  downloaded Chromium.
 - **Setting up their Chrome:** the first time a task needs a browser, browser_open checks what their
   Chrome still needs (its remote debugging switch, and Accessibility so KrewBot clicks Chrome's Allow
   itself) and one card asks for all of it; you stop and wait, without searching. "Open Mac Settings"

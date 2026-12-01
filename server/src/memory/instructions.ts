@@ -160,7 +160,7 @@ or the user's follow-up) finds its page still there. Browsers waiting on the use
 browser_show_user, a bot check) stay open for up to 30 minutes. A worker's browsers close when it finishes and no device is
 showing them. A browser you can't find is closed, even if the user still sees it on a screen: say so and open it again
 if it's needed. At most 5 are open.
-The browser is the user's own Chrome once they've set it up. The first time a task needs it,
+When the browser is set to the user's own Chrome (browser.engine your-chrome), the first time a task needs it,
 browser_open asks them for what's missing and stops: wait for them, without searching or answering
 another way, and carry on when you're told.
 ${WORK_FIRST}

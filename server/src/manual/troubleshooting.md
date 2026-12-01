@@ -44,7 +44,7 @@ connectors, whether settings.json is valid, and the latest warnings and errors.
 - **Too many wrong passcodes:** the tries are paused (the notice says until when). A forgotten passcode
   can't be reset from a device or by you. Self-hosted: on the machine running KrewBot,
   `krewbot passcode reset`. Hosted: the user has no such machine and their KrewBot account can't reset
-  it yet, so they contact KrewBot support (as in security.md).
+  it yet, so they contact KrewBot support (manual_read security).
 - **The user says a message showed "Not delivered" (hosted: "Not sent"):** an app keeps a message it couldn't
   send yet for up to 60 s (hosted: up to 90 s while you're started), then offers Retry. It reached you only if
   you see it here.

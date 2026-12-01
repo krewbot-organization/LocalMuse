@@ -23,8 +23,8 @@ The user manages all of this in **Settings → Connections**. It has two groups:
 - They're kept in `connections.permissions` and checked by the tools themselves, so a denied use fails
   with a message saying so. Don't try to get round it another way: tell the user what you'd need.
 - A tool whose every use is denied isn't offered to you at all.
-- Sending mail can only be Ask or Deny. With Allow, inviting other people to events, or changing events
-  they're in, still asks.
+- Sending mail can be Allow, Ask or Deny: Allow is possible, but the card warns it isn't recommended. Even
+  with Allow, inviting other people to events, or changing events they're in, still asks.
 - Defaults: reading is allowed; drafts and new events are allowed; sending asks.
 
 ## Mail and calendar

@@ -197,13 +197,13 @@ export const SettingsSchema = Type.Object(
           engine: Type.Optional(
             Type.Union([Type.Literal("your-chrome"), Type.Literal("chrome"), Type.Literal("chromium")], {
               description:
-                "your-chrome: the user's own Chrome, in windows of the assistant's own (the default on a Mac with Chrome); chrome: a real Chrome on KrewBot's own profile; chromium: a downloaded Chromium with a real window (the container's default, which has no Chrome)",
+                "your-chrome: the user's own Chrome, in windows of the assistant's own (only when set); chrome: a real Chrome on KrewBot's own profile, signed in site by site (the default on a Mac); chromium: a downloaded Chromium with a real window (the default elsewhere, such as the container)",
             }),
           ),
           profile: Type.Optional(
             Type.Union([Type.Literal("fresh"), Type.Literal("imported")], {
               description:
-                "How the browser's profile began: imported from the user's Chrome, or fresh. Set when the user answers the question before the first browser; remove it to be asked again.",
+                "Left from before 2026-11-20, when the browser could start from an imported Chrome profile. An imported profile is cleared at startup and KrewBot's browser starts fresh; nothing sets it now.",
             }),
           ),
           importedFrom: Type.Optional(Type.String({ description: "With profile imported: the Chrome profile's name" })),

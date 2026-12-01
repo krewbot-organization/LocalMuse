@@ -14,7 +14,7 @@ it, installs, full access, vault secrets) is on its own page, generated from the
   `npm install -g`) stay after restarts and upgrades.
 - **The way out of the sandbox** is run_outside_sandbox (a command) or use_file (one file): one tap on the
   card, from the Mac or the iPhone. The card says **Allow** (that command, or that one file),
-  **Turn on full access**, or **Don't allow**: a crossing is never Always. Approving any other action
+  **Turn on full access**, or **Don't allow**: a crossing is never Always, except starting an app. Approving any other action
   doesn't take it out of the sandbox.
 
 ## What macOS lets KrewBot do
@@ -66,7 +66,7 @@ it, installs, full access, vault secrets) is on its own page, generated from the
     message (an iMessage, a post or reply on a website) can be Always, but the card warns it isn't
     recommended.
   - **A connection's own levels** (Settings → Connections: Gmail's Send emails, Drive's edits…) are **Ask**,
-    **Always** or **Off**. Always allow on such a card sets that level to Always there; it's listed in
+    **Always** or **Off** (in settings.json: ask, allow, deny). Always allow on such a card sets that level to Always there; it's listed in
     Privacy & Security too, and changed in the connection.
   - **An app's action** (Gmail through Composio, GitHub, Notion…): Always allow covers that one action of
     that app, not the whole app: it sets the action to Allow on the app's page, and it's listed in Privacy &

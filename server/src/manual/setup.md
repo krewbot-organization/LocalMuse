@@ -56,7 +56,7 @@ offer_setup shows a card. When the user taps it, the matching flow opens on thei
 - `model`: connect or change the model;
 - `web_search`: a Tavily key for web search, when the model's own search isn't available (only OpenRouter;
   a Claude subscription and the other API keys have their own);
-- `passcode`: set the passcode (servers set up before passcodes existed).
+- `passcode`: set the 4-digit passcode that locks the app (offered after the iPhone, when none is set).
 
 When the user finishes it, the card turns to done and you get a note ("The user finished the setup your
 card offered …"). Carry on from there: confirm it worked in one line and go to the next step. Don't ask
