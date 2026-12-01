@@ -194,7 +194,13 @@ describe("connectors", () => {
       text: req.toolResults[0]!.text,
     }));
     await t.ask(t.mainChatId, "file it in the tracker");
-    const reconnect = await lastCard();
+    // Its card can be saved a moment after the reply on a slow machine (CI): wait for it, not for the last one.
+    let reconnect = await lastCard();
+    for (let end = Date.now() + 10_000; (reconnect.parts[0] as { connector?: { name?: string } }).connector?.name !== "Tracker";) {
+      if (Date.now() > end) break;
+      await Bun.sleep(50);
+      reconnect = await lastCard();
+    }
     expect(reconnect.parts[0]).toMatchObject({ connector: { action: "reconnect", connectorId: added.connector.id } });
     await t.host.call("connectors.completeSignIn", { callbackUrl: await signInAndReturn(added.authUrl!) });
     await t.app.services.turns.idle(t.mainChatId);

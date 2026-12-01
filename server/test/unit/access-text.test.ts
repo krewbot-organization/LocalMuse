@@ -65,7 +65,6 @@ describe("the prompt's Access section", () => {
       expect(flat(m)).toContain("install what the task needs without asking, and say so in your reply");
     }
   });
-
 });
 
 describe("the access page", () => {
@@ -101,7 +100,14 @@ describe("the wrong claims stay gone (sandbox-design, contradictions 1, 2, 7, 9)
   const toolSources = readdirSync(join(import.meta.dir, "../../src/mcp/tools")).map((f) =>
     readFileSync(join(import.meta.dir, "../../src/mcp/tools", f), "utf8"),
   );
-  const texts = [prompt(true), prompt(false), prompt(false, "server"), accessPage(), ...MANUAL_NAMES.map((n) => manualPage(n)!), ...toolSources];
+  const texts = [
+    prompt(true),
+    prompt(false),
+    prompt(false, "server"),
+    accessPage(),
+    ...MANUAL_NAMES.map((n) => manualPage(n)!),
+    ...toolSources,
+  ];
   test.each([
     [/anything external/i],
     [/only (read and write )?(the|your) workspace(,)? and the memory/i],

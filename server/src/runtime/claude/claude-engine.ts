@@ -45,7 +45,6 @@ export const CLAUDE_TOOLS = [
 ];
 const LEFT_OUT = ["mcp__krewbot__web_search"];
 
-
 export interface ClaudeEngineOptions {
   /** The generated plugin folder holding the user's enabled skills (design §15). */
   skillsPlugin?: string;

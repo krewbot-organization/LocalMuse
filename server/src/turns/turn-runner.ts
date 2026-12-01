@@ -591,7 +591,11 @@ export class TurnRunner {
       if (this.chats.worker(a.chatId).state !== "running") this.checkoutLeft(parent, a);
       return;
     }
-    this.sendSystem(parent ?? a.chatId, `#${a.id} approved, do it now: ${a.action}. Do exactly that if the task still needs it; if you have since got there another way, don't redo it, and say so in one line.`, { hidden: true });
+    this.sendSystem(
+      parent ?? a.chatId,
+      `#${a.id} approved, do it now: ${a.action}. Do exactly that if the task still needs it; if you have since got there another way, don't redo it, and say so in one line.`,
+      { hidden: true },
+    );
   }
 
   /** An ended worker's approved checkout: its chat's agent finishes it in its own browser (D24). */

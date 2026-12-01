@@ -20,11 +20,15 @@ let now = at("2026-11-09T06:00");
 let t: TestServer;
 
 beforeAll(async () => {
+  // Off (no token for the Claude engine, as in CI): every scenario is skipped, and there's nothing to start.
+  if (engine === "claude" && !tokenFile) return;
   const common = { clock: () => now, configureModel: false } as const;
   t = await startTestServer({ ...common, liveToken: engine === "claude" ? readFileSync(tokenFile!, "utf8").trim() : "unused" });
   await t.host.call(
     "settings.setModel",
-    engine === "claude" ? { provider: "claude-subscription", token: readFileSync(tokenFile!, "utf8").trim() } : { provider: "opencode-free" },
+    engine === "claude"
+      ? { provider: "claude-subscription", token: readFileSync(tokenFile!, "utf8").trim() }
+      : { provider: "opencode-free" },
   );
 }, 60_000);
 afterAll(async () => {
@@ -35,9 +39,14 @@ afterAll(async () => {
 const tools = (m: Message) => m.parts.filter((p): p is ToolPart => (p as ToolPart).type === "tool");
 const rawNames = (ms: Message[]) => ms.flatMap(tools).map((p) => p.rawName);
 const isTool = (raw: string, name: string) => raw === name || raw.endsWith(`krewbot__${name}`) || raw === `krewbot_${name}`;
-const agentMessages = async (chatId: string) => (await t.host.call("messages.list", { chatId, limit: 50 })).messages.filter((m) => m.author === "agent");
+const agentMessages = async (chatId: string) =>
+  (await t.host.call("messages.list", { chatId, limit: 50 })).messages.filter((m) => m.author === "agent");
 
-async function record(name: string, run: () => Promise<{ tools: string[]; reply: string }>, check: (r: { tools: string[]; reply: string }) => void | Promise<void>) {
+async function record(
+  name: string,
+  run: () => Promise<{ tools: string[]; reply: string }>,
+  check: (r: { tools: string[]; reply: string }) => void | Promise<void>,
+) {
   const r = await run();
   const entry: (typeof report)[number] = { scenario: name, ok: false, tools: r.tools, reply: r.reply.slice(0, 600) };
   report.push(entry);
@@ -113,7 +122,10 @@ live(
     await record(
       "web search",
       async () => {
-        const reply = await t.ask(chat.id, "What's the latest stable release of Node.js right now? Give the version number and cite where you found it.");
+        const reply = await t.ask(
+          chat.id,
+          "What's the latest stable release of Node.js right now? Give the version number and cite where you found it.",
+        );
         return { tools: tools(reply).map((p) => p.rawName), reply: textOf(reply) };
       },
       (r) => {

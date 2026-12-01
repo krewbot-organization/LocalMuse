@@ -248,4 +248,3 @@ export function accessSummary(o: { sandboxed: boolean; onMac: boolean }): string
     "Some actions ask the user first and some are always refused: the tool's reply says what to do next. Never work around a refusal, and never suggest the card's Always allow. Before telling the user you can't do something, read manual_read access.",
   ].join("\n");
 }
-

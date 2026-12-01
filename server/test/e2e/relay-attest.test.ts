@@ -162,7 +162,8 @@ describe("a published Mac's server: joins the relay by itself (D1)", () => {
     a.kick();
     await until("the renewal", () => relay.attested.length > n);
     expect(relay.attested.at(-1)).toMatchObject({ kind: "devicecheck", previous: true });
-    expect(attestClaims(a.current(), aid)!.exp).toBeGreaterThan(nowS() + 80 * DAY);
+    // The relay saw the request first; the renewed attest is kept once its answer is back (a slow machine: later).
+    await until("the renewed attest", () => (attestClaims(a.current(), aid)?.exp ?? 0) > nowS() + 80 * DAY);
     // Not due: nothing asked.
     a.kick();
     await stays("another renewal", () => relay.attested.length > n + 1, 300);

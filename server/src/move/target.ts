@@ -116,6 +116,9 @@ export async function serveSplice(o: {
           status = 400;
           answer = new TextEncoder().encode(JSON.stringify({ error: "not a transfer request" }));
         } else if (target) {
+          // A GET sends no body on: its (empty) one is still read to its end, as the channel needs before the next
+          // message (unread, its end could be taken for the next head, sometimes: the connection then broke).
+          if (target.method === "GET") await new Response(body).arrayBuffer();
           const res = await fetch(target.url, {
             method: target.method,
             headers: target.headers,

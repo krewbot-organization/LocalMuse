@@ -24,9 +24,12 @@ async function until(what: string, f: () => unknown, ms = 10_000) {
 const linked = () => until("the link", async () => (await t.host.call("relay.status", {})).link === "ready");
 /** The relay drops the link, and it links again at once (not after its backoff). */
 async function relinked() {
+  // Waits for the new link's hello, not to see the link down: it links again so fast the down state can come and go
+  // between two looks (seen on CI).
+  const before = relay.hellos.length;
   relay.dropLinks();
-  await until("the drop", async () => (await t.host.call("relay.status", {})).link !== "ready");
   t.app.services.relayLink.relink();
+  await until("a new link", () => relay.hellos.length > before);
   await linked();
 }
 

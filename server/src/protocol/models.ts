@@ -904,10 +904,13 @@ export const MemoryPageInfo = Type.Object({
   text: Type.String(),
   changedAt: Type.Optional(Type.Integer({ description: "When the page last changed, by anyone" })),
   lastAgentChange: Type.Optional(
-    Type.Object({
-      at: Type.Integer(),
-      summary: Type.String({ description: "One line describing the assistant's latest edit" }),
-    }, { description: "The assistant's latest edit, until the user edits or undoes it: the card's Undo" }),
+    Type.Object(
+      {
+        at: Type.Integer(),
+        summary: Type.String({ description: "One line describing the assistant's latest edit" }),
+      },
+      { description: "The assistant's latest edit, until the user edits or undoes it: the card's Undo" },
+    ),
   ),
 });
 export type MemoryPageInfo = Static<typeof MemoryPageInfo>;

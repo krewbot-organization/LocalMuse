@@ -6,7 +6,6 @@ import type { CalendarEvent, MailSummary } from "../mail/types.ts";
 import type { NeutralCall } from "../permissions/guard.ts";
 import type { Account, CheckInSettings, FeedPost, TrackingItem } from "../protocol/models.ts";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 import { localTime, localToInstant } from "../schedules/recurrence.ts";
 import type { Feed } from "../feed/feed.ts";
 import type { Tracking } from "../tracking/tracking.ts";
