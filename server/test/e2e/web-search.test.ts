@@ -195,11 +195,14 @@ describe("daily news pass", () => {
       (req) => {
         expect(req.body.model).toBe("claude-haiku-5-5");
         expect(req.lastUser).toContain("[KrewBot news pass]");
-        expect(req.lastUser).toContain("The Feed's interests (from MEMORY.md): humanoid robots; grippers");
+        // The interests come from MEMORY.md's Feed section, in its system prompt, not copied into the message.
+        expect(req.lastUser).toContain("build queries only from the Feed section of MEMORY.md");
+        expect(req.lastUser).not.toContain("humanoid robots");
         // Its own prompt: SOUL.md and MEMORY.md, not the chat's instructions (decided 2026-11-30).
         const system = JSON.stringify(req.body.system);
         expect(system).toContain("You're not a chatbot.");
         expect(system).toContain("Works on robot hands");
+        expect(system).toContain("## Feed\\n- humanoid robots\\n- grippers");
         expect(system).not.toContain("## The browser");
         expect(req.lastUser).toContain("“Gripper benchmark out” [web:robots.example.org/gripper-benchmark]");
         return { tools: [search("humanoid robots")] };

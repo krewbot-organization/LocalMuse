@@ -5,7 +5,7 @@
 - **On a Mac:**
   - The private data (database, attachments, settings.json, encrypted secrets) is in
     `~/Library/Application Support/KrewBot`.
-  - The wiki, workspace, skills and Spaces are in `~/KrewBot`.
+  - The memory folder (SOUL.md, MEMORY.md), workspace, skills and Spaces are in `~/KrewBot`.
   - Secrets are in the Keychain.
   - Time Machine covers all of it.
 - **In Docker:** everything is in the `/data` volume, and secrets are in an encrypted file there. The key

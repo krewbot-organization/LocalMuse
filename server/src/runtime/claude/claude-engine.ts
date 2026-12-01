@@ -86,7 +86,7 @@ export class ClaudeEngine implements ModelRuntime {
     const key = JSON.stringify([processKey(req), this.opts.turnEnv?.(req.chatId), this.skillsState()]);
     let live = req.live ? this.lives.get(req.chatId) : undefined;
     // What a process starts with is fixed for its life: a turn that needs something else gets a new one, on
-    // the same engine session (a new name, instructions, about-me, model, sandbox or token).
+    // the same engine session (a new name, instructions, memory, model, sandbox or token).
     // A process already closing (idle, or closed by closeAll) can't take a turn: a new one does, and the closing
     // one, marked replaced, leaves the chat's token to it.
     // A wake turn takes the reply its process started; with none open, there's nothing to take.

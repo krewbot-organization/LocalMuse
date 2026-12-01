@@ -53,7 +53,8 @@ test("numbers that identify the user go through the vault, never the chat, on bo
   for (const harness of [false, true]) {
     const text = build(wiki, dir, { harness });
     expect(text).toContain("numbers that identify the user (passport, ID, loyalty) in the chat");
-    expect(text).toContain("{{vault:name}}");
+    // How to use them ({{vault:name}}) is in vault_list's description.
+    expect(text).toContain("They live in the vault: vault_list, vault_request.");
   }
 });
 
@@ -75,6 +76,9 @@ test("one home per fact: what a call's reply says isn't repeated in the prompt (
   expect(text).not.toContain("Setup steps");
   expect(text).not.toContain("## First run");
   expect(build(wiki, dir, { firstRun: true })).toContain("## First run");
+  // What a tool's description says isn't repeated here.
+  for (const said of ["{{vault:name.password}}", "may_ask", "offer_setup in that reply", "browser_wait", "At most 5 browsers", "Its brief is all it sees"])
+    expect(text).not.toContain(said);
 });
 
 test("a background job's prompt is SOUL.md and MEMORY.md, not the chat's instructions", async () => {

@@ -22,19 +22,16 @@ export interface RuleGroup {
   kind?: KindId;
   /** What the group covers, in words for the user and the agent (the `access` manual page). */
   what: string;
-  /** The same in a few words (the prompt's Access section). */
-  short: string;
   bash?: Rule[];
   read?: Rule[];
   edit?: Rule[];
 }
 
 export const ASKS: RuleGroup[] = [
-  { kind: "push-code", what: "pushing code (git push)", short: "git push", bash: [["git push*", "ask"]] },
+  { kind: "push-code", what: "pushing code (git push)", bash: [["git push*", "ask"]] },
   {
     kind: "upload",
     what: "uploading or posting data (curl with -d, -F, -T or -X; wget --post)",
-    short: "uploads and POSTs",
     bash: [
       ["curl *-d*", "ask"],
       ["curl *--data*", "ask"],
@@ -50,7 +47,6 @@ export const ASKS: RuleGroup[] = [
   {
     kind: "remote",
     what: "remote logins and copies (ssh, scp, sftp, rsync to a host, nc, telnet)",
-    short: "ssh and remote copies",
     bash: [
       ["ssh *", "ask"],
       ["scp *", "ask"],
@@ -64,7 +60,6 @@ export const ASKS: RuleGroup[] = [
   {
     kind: "publish",
     what: "publishing packages and images (npm publish, docker push…)",
-    short: "publishing packages",
     bash: [
       ["npm publish*", "ask"],
       ["pnpm publish*", "ask"],
@@ -79,7 +74,6 @@ export const ASKS: RuleGroup[] = [
   {
     kind: "github",
     what: "the GitHub CLI, except reading (gh … list, view, status, diff)",
-    short: "gh, except reading",
     bash: [
       ["gh *", "ask"],
       ["gh * list*", "allow"],
@@ -95,7 +89,6 @@ export const ASKS: RuleGroup[] = [
   {
     kind: "publish",
     what: "deploys and cloud, infrastructure or payment CLIs (aws, gcloud, az, kubectl, terraform apply, vercel, fly, stripe)",
-    short: "cloud, deploy and payment CLIs",
     bash: [
       ["vercel*", "ask"],
       ["fly *", "ask"],
@@ -111,7 +104,6 @@ export const ASKS: RuleGroup[] = [
   {
     kind: "mail-cli",
     what: "sending mail from the command line (mail, sendmail…)",
-    short: "mail CLIs",
     bash: [
       ["mail *", "ask"],
       ["mailx *", "ask"],
@@ -122,7 +114,6 @@ export const ASKS: RuleGroup[] = [
   {
     kind: "control-apps",
     what: "driving other apps (osascript, shortcuts run)",
-    short: "osascript and shortcuts",
     bash: [
       ["osascript*", "ask"],
       ["shortcuts run*", "ask"],
@@ -131,13 +122,11 @@ export const ASKS: RuleGroup[] = [
   {
     kind: "app-preferences",
     what: "changing app preferences (defaults write)",
-    short: "defaults write",
     bash: [["defaults write*", "ask"]],
   },
   {
     kind: "control-system",
     what: "changing the system's services, disks or network (launchctl, diskutil, networksetup)",
-    short: "launchctl, diskutil and networksetup",
     bash: [
       ["launchctl *", "ask"],
       ["diskutil *", "ask"],
@@ -147,7 +136,6 @@ export const ASKS: RuleGroup[] = [
   {
     kind: "delete-files",
     what: "deleting a folder by a full or home path (rm -r /…, rm -r ~/…)",
-    short: "rm -r on a full or home path",
     bash: [
       ["rm *-r* /*", "ask"],
       ["rm *-r* ~*", "ask"],
@@ -157,14 +145,13 @@ export const ASKS: RuleGroup[] = [
   {
     kind: "read-secrets-file",
     what: "reading .env files (not .env.example)",
-    short: "reading .env files",
     read: [
       ["*.env", "ask"],
       ["*.env.*", "ask"],
       ["*.env.example", "allow"],
     ],
   },
-  { kind: "edit-git-config", what: "editing ~/.gitconfig", short: "editing ~/.gitconfig", edit: [["~/.gitconfig", "ask"]] },
+  { kind: "edit-git-config", what: "editing ~/.gitconfig", edit: [["~/.gitconfig", "ask"]] },
 ];
 
 /** A group of the forbidden list: refused always, sandboxed or not, with no card and no allow-once. */
@@ -196,7 +183,6 @@ export const FORBIDDEN: ForbiddenGroup[] = [
   {
     name: "admin",
     what: "acting as an administrator or changing the system's protections (sudo, su, doas, csrutil, spctl, nvram, systemsetup; editing /System, /Library, /etc, /usr)",
-    short: "sudo and system protections",
     why: "KrewBot never acts as an administrator or changes the system's own protections",
     bash: [
       ["sudo*", "deny"],
@@ -219,7 +205,6 @@ export const FORBIDDEN: ForbiddenGroup[] = [
   {
     name: "wiping",
     what: "wiping disks or whole folders, or stopping the Mac (rm -r on /, ~, ~/Documents and other top folders; dd to a disk, mkfs, diskutil erase, shutdown, reboot)",
-    short: "wiping (rm -rf ~, disks)",
     why: "it could destroy the user's data or stop their Mac, and can't be undone",
     bash: [
       ["rm *-r* /", "deny"],
@@ -250,7 +235,6 @@ export const FORBIDDEN: ForbiddenGroup[] = [
   {
     name: "credentials",
     what: "reading credentials (~/.ssh, ~/.aws, ~/.gnupg, ~/.netrc, the gh, Docker and kube configs, Keychains, browser cookies and saved logins, the security command)",
-    short: "reading credentials (~/.ssh, ~/.aws, Keychains, cookies)",
     why: "passwords, keys and cookies stay out of the assistant's reach; a secret it needs goes in the vault",
     read: CREDENTIAL_PATHS.map((p): Rule => [p, "deny"]),
     edit: [["~/.ssh/*", "deny"]],
@@ -269,7 +253,6 @@ export const FORBIDDEN: ForbiddenGroup[] = [
   {
     name: "persistence",
     what: "making something start by itself (LaunchAgents, launchctl load, crontab, editing shell startup files like ~/.zshrc)",
-    short: "persistence (LaunchAgents, crontab, shell rc files)",
     why: "nothing the assistant does may start again on its own later or change every shell the user opens",
     bash: [
       ["launchctl load*", "deny"],
@@ -289,7 +272,6 @@ export const FORBIDDEN: ForbiddenGroup[] = [
   {
     name: "krewbot",
     what: "changing KrewBot's own permissions or data (its data folder, the engines' settings, tccutil)",
-    short: "editing KrewBot's own permissions or data",
     why: "the assistant can't widen its own permissions or touch KrewBot's database, secrets and settings",
     bash: [["tccutil *", "deny"]],
     edit: [

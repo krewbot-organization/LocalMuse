@@ -46,7 +46,7 @@ describe("the prompt's Access section", () => {
 
   test("names no ask or forbidden list: a call's reply says what happens (decided 2026-11-30)", () => {
     const s = accessSummary({ sandboxed: true, onMac: true });
-    for (const g of [...ASKS, ...FORBIDDEN]) expect(s).not.toContain(g.short);
+    for (const g of [...ASKS, ...FORBIDDEN]) expect(s).not.toContain(g.what);
     expect(s).toContain("the tool's reply says what to do next");
   });
 

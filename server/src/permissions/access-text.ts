@@ -233,7 +233,7 @@ ${rows.join("\n")}
 `;
 }
 
-/** The prompt's Access section: the essentials, about 15 lines, ending with a pointer to the page. */
+/** The prompt's Access section: the essentials, ending with a pointer to the page. */
 export function accessSummary(o: { sandboxed: boolean; onMac: boolean }): string {
   // What each call may do is said where it happens (decided 2026-11-30): a queued or refused call's reply says
   // what to do next, and a sandbox block's says the way through. Here only what shapes a plan up front.

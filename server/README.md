@@ -34,7 +34,7 @@ KREWBOT_LIVE_TOKEN_FILE=… bun test test/live   # opt-in, real Anthropic API
 | `vault/`, `skills/`, `library/`                               | Saved secrets and logins, skills, the files library.                                                                                                                                   |
 | `schedules/`, `tracking/`, `checkin/`, `feed/`, `search/`     | Reminders and recurring runs, the Tracking list, check-ins, the Feed, web search.                                                                                                      |
 | `core/`, `db/`, `net/`                                        | Shared helpers (ids, errors, logging, a per-key mutex), SQLite, TLS.                                                                                                                   |
-| `memory/`                                                     | The git-backed memory wiki and the system instructions.                                                                                                                                |
+| `memory/`                                                     | The git-backed memory (SOUL.md, MEMORY.md) and the system instructions.                                                                                                                |
 | `tailscale/`                                                  | Supervisor for the bundled `tailscale-helper`.                                                                                                                                         |
 
 ## Tests

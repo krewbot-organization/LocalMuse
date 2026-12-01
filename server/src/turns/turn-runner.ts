@@ -7,6 +7,7 @@ import { commandHosts, PLACEHOLDER, sendHosts, Vault } from "../vault/vault.ts";
 import type { Approvals } from "../approvals/approvals.ts";
 import { STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
+import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
 import { callKey, evaluate, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
 import { blockedMessage, sandboxHint } from "../permissions/access.ts";
@@ -131,8 +132,8 @@ export interface HiddenTurn {
   /** Extra rule checked before the normal guard: a reason to refuse the call, or undefined to go on. */
   refuse?(call: NeutralCall, rawName: string): string | undefined;
   /**
-   * In place of the assistant's own instructions and workspace: a session that must not see the owner's
-   * memory (answering a friend, friends.md) gets its own prompt and an empty folder.
+   * In place of the assistant's own instructions: a background job's (the check-in, the news pass, titles), or
+   * a session that must not see the owner's memory (answering a friend, friends.md; it gets an empty folder too).
    */
   systemPrompt?: string;
   cwd?: string;
@@ -1265,7 +1266,7 @@ export class TurnRunner {
     return {
       decision: "queued",
       approvalId: approval.id,
-      reason: `This needs the user's approval and is queued as #${approval.id}. Don't wait and don't retry: carry on with the rest of the work, and list #${approval.id} as pending at the end of your reply, with what it does. Never tell the user to ignore or decline it: an approval you no longer need simply isn't used.`,
+      reason: queuedText(approval.id),
     };
   }
 

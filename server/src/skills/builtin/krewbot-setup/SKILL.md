@@ -67,5 +67,5 @@ End with one line on what they can ask you any time.
 
 - Keep each message to two or three short lines.
 - Secrets are never typed in the chat: the card's screen asks for them.
-- During the setup steps, don't call other tools. In the last part, use only the tool for the offer
+- During the setup steps, call only krewbot_status and the step's own tool. In the last part, use only the tool for the offer
   they said yes to.

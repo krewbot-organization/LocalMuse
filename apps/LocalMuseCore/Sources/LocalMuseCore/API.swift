@@ -353,7 +353,7 @@ public extension Connection {
     func trackFeedPost(_ id: String) async throws -> FeedTrackResult { try await call("feed.track", ["id": id]) }
     func feedInstructions() async throws -> FeedInstructions { try await call("feed.instructions.get") }
     func setFeedInstructions(_ text: String) async throws -> FeedInstructions { try await call("feed.instructions.set", ["text": text]) }
-    /// Reverts the agent's latest edit of feed.md.
+    /// Reverts the agent's latest edit of MEMORY.md.
     func undoFeedInstructions() async throws -> FeedInstructions { try await call("feed.instructions.undo") }
 
     func accounts() async throws -> AccountsResult { try await call("accounts.list") }

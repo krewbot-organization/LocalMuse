@@ -357,7 +357,7 @@ export class CheckIn {
     }
   }
 
-  /** What the agent needs for the Feed: its instructions, recent posts, posts whose source changed, the user's reactions. */
+  /** What the agent needs for the Feed (its interests are in MEMORY.md, in the system prompt): recent posts, posts whose source changed, the user's reactions. */
   private feedContext(changes: AccountChanges[]): string[] {
     const out: string[] = [];
     const recent = this.d.feed.recent(30);

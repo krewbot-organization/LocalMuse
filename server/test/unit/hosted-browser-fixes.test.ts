@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { hasLoginForm } from "../../src/browser/actions.ts";
 import type { Tab } from "../../src/browser/tab.ts";
 import { browserTools } from "../../src/mcp/tools/browser.ts";
+import { queuedText } from "../../src/mcp/approval.ts";
 import { macTools } from "../../src/mcp/tools/mac.ts";
 import { buildSystemInstructions } from "../../src/memory/instructions.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
@@ -136,15 +137,16 @@ test("the prompt: hosted with only an iPhone signs in through the login card or 
     ["hosted", ["cli", "iphone", "mac"]],
   ] as const) {
     const q = build(runsOn, [...paired]);
-    expect(q).toContain("browser_import_cookies brings over a site's login");
+    // The cookie import is said by its own tool's description, offered only with a Mac.
+    expect(q).not.toContain("no cookie import");
     expect(q).toContain("mac_* tools reach the user's Mac");
   }
 });
 
 test("an approval no longer needed is never one the user is told to ignore or decline: said where approvals happen (2026-11-30)", async () => {
-  const approval = await Bun.file(new URL("../../src/mcp/approval.ts", import.meta.url)).text();
+  // One text for our own tools and the engine's hook.
+  expect(queuedText(7)).toContain("Never tell the user to ignore or decline it");
   const runner = await Bun.file(new URL("../../src/turns/turn-runner.ts", import.meta.url)).text();
-  expect(approval).toContain("never tell the user to ignore or decline it");
-  expect(runner).toContain("Never tell the user to ignore or decline it");
+  expect(runner).toContain("reason: queuedText(approval.id)");
   expect(runner).toContain("Do exactly that if the task still needs it");
 });
