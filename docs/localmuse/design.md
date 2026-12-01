@@ -2121,6 +2121,9 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - **V5 — Approvals by voice, except Ask-only.** The assistant reads a card aloud and you say yes or no; the
     card also shows on screen and a tap works too. Ask-only cards (`looseningChanges`, alpha features) can't be
     approved by voice: they wait on screen and the call says so.
+  - **V6 — Details (decided by precedent, 2026-12-01):** a call joins the chat it's started from; from Siri or
+    CarPlay it goes to the main chat (like Quick Ask). Settings → Voice picks the Kokoro voice (one default).
+    FluidAudio's streaming recognition is English only, so other languages use Apple's speech recognition.
 
 **Push notifications:**
 
