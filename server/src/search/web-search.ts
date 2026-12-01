@@ -1,7 +1,8 @@
 // Web search (feed-design.md, approved changes): the model provider's built-in search, run by our own
 // small backend through the key proxy, so the server sees every result (Feed posts about a web page must
-// cite a URL from these results). Tavily is the fallback when its key is saved. Search is in the Allow
-// tier, disclosed: Settings names the service.
+// cite a URL from these results). A provider without built-in search (the ChatGPT plan, OpenRouter, the free
+// models) searches with Exa, which needs no key (owner's choice, 2026-12-01). Tavily is the fallback when its
+// key is saved. Search is in the Allow tier, disclosed: Settings names the service.
 //
 // The Claude subscription is the exception (approved 2026-11-08): Anthropic takes that token only from
 // Claude Code itself, so the Claude engine searches with Claude Code's built-in WebSearch, and the engine
@@ -36,6 +37,8 @@ export interface WebSearchDeps {
   hasTavilyKey(): boolean;
   /** Tavily's API origin (tests point it at a fake). */
   tavilyUrl?: string;
+  /** Exa's MCP server (tests point it at a fake). */
+  exaUrl?: string;
 }
 
 type Native = (query: string) => Promise<SearchOutcome>;
@@ -46,7 +49,7 @@ export class WebSearch {
   /** The service searches go to, as named in Settings, or undefined when there's none. */
   service(): string | undefined {
     if (this.inEngine() || this.native()) return NATIVE_LABEL[this.d.provider()!];
-    return this.d.hasTavilyKey() ? "Tavily" : undefined;
+    return "Exa";
   }
 
   async search(query: string): Promise<SearchOutcome> {
@@ -61,11 +64,16 @@ export class WebSearch {
         log.warn("built-in search failed; using Tavily", { error: String(err) });
       }
     }
+    if (!native) {
+      try {
+        return await this.exa(query);
+      } catch (err) {
+        if (!(await this.d.tavilyKey())) throw err;
+        log.warn("Exa search failed; using Tavily", { error: String(err) });
+      }
+    }
     const key = await this.d.tavilyKey();
-    if (!key)
-      throw new Error(
-        "Web search isn't set up: the model provider has no built-in search and no Tavily key is saved (Settings → Web search).",
-      );
+    if (!key) throw new Error("Web search failed. Try again in a moment.");
     return this.tavily(query, key);
   }
 
@@ -86,7 +94,7 @@ export class WebSearch {
       case "google":
         return (q) => this.gemini(q, model);
       default:
-        return undefined; // OpenRouter: Tavily only
+        return undefined; // the ChatGPT plan, OpenRouter, the free models: Exa
     }
   }
 
@@ -168,6 +176,38 @@ export class WebSearch {
     return { service: NATIVE_LABEL.google, results: dedupe(results), ...(summary ? { summary } : {}) };
   }
 
+  /** Exa's free MCP server (no key): one stateless tools/call; its text lists each result as Title/URL/Highlights. */
+  private async exa(query: string): Promise<SearchOutcome> {
+    const res = await fetch(this.d.exaUrl ?? "https://mcp.exa.ai/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "web_search_exa", arguments: { query, numResults: MAX_RESULTS } },
+      }),
+    });
+    const raw = await res.text();
+    if (!res.ok) throw new Error(`Exa search failed (${res.status}): ${raw.slice(0, 300)}`);
+    // Answered as JSON or as one server-sent event.
+    const json = raw.trimStart().startsWith("{")
+      ? raw
+      : raw
+          .split("\n")
+          .filter((l) => l.startsWith("data:"))
+          .map((l) => l.slice(5).trim())
+          .join("");
+    const body = JSON.parse(json) as {
+      result?: { content?: Array<{ type?: string; text?: string }>; isError?: boolean };
+      error?: { message?: string };
+    };
+    if (body.error || body.result?.isError)
+      throw new Error(`Exa search failed: ${(body.error?.message ?? body.result?.content?.[0]?.text ?? "unknown error").slice(0, 300)}`);
+    const text = body.result?.content?.find((c) => c.type === "text" && c.text)?.text ?? "";
+    return { service: "Exa", results: dedupe(parseExa(text)).slice(0, MAX_RESULTS) };
+  }
+
   private async tavily(query: string, key: string): Promise<SearchOutcome> {
     const res = await fetch(`${this.d.tavilyUrl ?? "https://api.tavily.com"}/search`, {
       method: "POST",
@@ -185,13 +225,24 @@ export class WebSearch {
 
 const NATIVE_LABEL: Record<ProviderId, string> = {
   "claude-subscription": "Anthropic web search",
-  "chatgpt-subscription": "Tavily",
+  "chatgpt-subscription": "Exa",
   anthropic: "Anthropic web search",
   openai: "OpenAI web search",
   google: "Google Search (Gemini)",
-  openrouter: "Tavily",
-  "opencode-free": "Tavily",
+  openrouter: "Exa",
+  "opencode-free": "Exa",
 };
+
+/** Exa's results: blocks split by "---", each with "Title:", "URL:" and "Highlights:" (or "Text:") lines. */
+export function parseExa(text: string): SearchResult[] {
+  return text.split(/\n\n---\n\n/).flatMap((block) => {
+    const url = block.match(/^URL:\s*(.+)$/m)?.[1]?.trim();
+    if (!url) return [];
+    const title = block.match(/^Title:\s*(.+)$/m)?.[1]?.trim();
+    const body = block.match(/^(?:Highlights|Text):\s*\n?([\s\S]*)$/m)?.[1]?.trim();
+    return [{ title: title && title !== "N/A" ? title : url, url, ...(body ? { snippet: oneLine(body, 300) } : {}) }];
+  });
+}
 
 /**
  * The Feed's key for a web page (feed-design.md §1): lowercase host, no "www.", no fragment, no tracking

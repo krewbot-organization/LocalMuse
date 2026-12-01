@@ -28,7 +28,9 @@ const SESSION_META = "ai.opencode/sessionID";
  * OpenCode's own tools the agent gets; every other one (subagents, `question`, which would wait on a terminal,
  * image generation, OpenCode's session and worktree tools) is kept from the model. KrewBot's MCP tools come on top.
  */
-export const BUILTIN_TOOLS = ["read", "write", "edit", "patch", "glob", "grep", "shell", "webfetch", "websearch", "skill", "todowrite"];
+// No "websearch": OpenCode's has no search service set up and failed beside KrewBot's web_search, which the Feed's
+// citations need anyway (2026-12-01). One search tool.
+export const BUILTIN_TOOLS = ["read", "write", "edit", "patch", "glob", "grep", "shell", "webfetch", "skill", "todowrite"];
 
 /**
  * OpenCode's own permission prompts are off: our guard plugin is the single gate (design §9). Code Mode's

@@ -1254,8 +1254,12 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
     request is refused. The Claude engine gets WebSearch instead of `web_search`; the engine reports each
     search's results to the server, so Feed posts are still checked against them, and the news pass's
     budget counts WebSearch calls. The background check-in can't use it either.
-  - The fallback is an OpenCode-supported service (Tavily by default) if its key is added. It backs
-    `web_search` only, so it isn't used with a Claude subscription.
+  - **Owner's choice 2026-12-01: a provider without built-in search (a ChatGPT plan, OpenRouter, the
+    free models) searches with Exa's free MCP server, which needs no key.** The ChatGPT plan searched only
+    with a Tavily key, so the agent asked for one mid-task. OpenCode's own `websearch` tool is no longer
+    offered: `web_search` is the one search tool.
+  - The fallback is Tavily if its key is added. It backs `web_search` only, so it isn't used with a
+    Claude subscription.
   - Search is in the **Allow** tier, with disclosure: Settings names the service, and news posts show their
     query.
   - Chats can use it too.
