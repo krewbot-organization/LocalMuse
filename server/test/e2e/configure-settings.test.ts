@@ -12,7 +12,9 @@ describe("the assistant configures KrewBot", () => {
   test("settings_get shows the settings with defaults and what each key does", async () => {
     const text = await agentCalls("settings_get", {});
     expect(text).toContain('"startHour": 7');
-    expect(text).toContain('- network.lanBind ("private" | "all" | "off")');
+    expect(text).toContain("- checkIn.startHour (integer 0–23): ");
+    // What isn't the assistant's to change is named, not described.
+    expect(text).toContain("- network, tailscale, relay, cloud, pairing, gateway, account,");
     // Asked what's set to Always, the assistant looks here: it's told where the user sees them (F9).
     expect(text).toContain("Settings → Privacy & Security");
   }, 60_000);

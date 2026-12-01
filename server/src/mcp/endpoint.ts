@@ -149,14 +149,6 @@ export class McpEndpoint {
     return this.tools.filter((t) => t.available?.() ?? true).map((t) => t.name);
   }
 
-  /** Our tools with their descriptions. */
-  describeTools(): Array<{ name: string; title: string; description: string }> {
-    // find_tools and run_tool too while they're offered: the manual is what the agent checks when unsure,
-    // and without them it concluded an app's tools "weren't loaded yet" (2026-11-15).
-    const reveal = this.offeredExternal("").anyHidden ? this.revealTools() : [];
-    return [...this.tools, ...reveal].map((t) => ({ name: t.name, title: t.title, description: t.description }));
-  }
-
   /** A tool's title (ours, or a connector's "Linear: List issues"), for showing it to the user. */
   title(name: string): string | undefined {
     const ours = this.tools.find((t) => t.name === name);

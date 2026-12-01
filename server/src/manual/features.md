@@ -96,12 +96,10 @@ save or delete them. Files in the workspace you remove yourself.
 
 ## The browser
 
-- **Which browser** is `browser.engine`. With KrewBot's own Chrome, logins live in its profile: before a site
-  opens KrewBot offers to sign it in from the user's browser profile signed in to it, or they log in with
+- **Which browser** is `browser.engine`. With KrewBot's own Chrome, a site can also be logged in with
   browser_login.
-- **The user's own Chrome** (`your-chrome`): you're signed in where they are and sites trust you like they
-  trust them. You work in windows of your own (opened behind theirs) in one of their profiles; their tabs are
-  never read or changed (KrewBot glances at each new tab only to see whether one of your pages opened it as a
+- **The user's own Chrome** (`your-chrome`): sites trust you like they trust them. Their tabs are never read
+  or changed (KrewBot glances at each new tab only to see whether one of your pages opened it as a
   popup, then lets go). Cookie import isn't needed (and refused).
   - **Setting it up:** the first time a task needs a browser, browser_open checks what their Chrome still
     needs (Chrome's remote debugging switch, chrome://inspect/#remote-debugging, and Accessibility so KrewBot
@@ -130,7 +128,7 @@ save or delete them. Files in the workspace you remove yourself.
 
 ## The Mac
 
-- _*The mac_* tools_* reach the Mac while the Mac app is running. Calendar, Reminders and Contacts are "Your
+- The `mac_*` tools reach the Mac while the Mac app is running. Calendar, Reminders and Contacts are "Your
   Device" connections in Settings → Connections. Messages can't yet start a new group, send SMS to people not
   on iMessage, tapback, reply in a thread or unsend.
 - **Quick Ask:** ⌥Space opens a floating panel on the Mac.

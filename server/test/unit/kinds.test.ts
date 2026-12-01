@@ -348,6 +348,11 @@ describe("settings the assistant can never change (decisions of 2026-11-15, Q5)"
   test("where KrewBot connects and whose servers it trusts: refused, with no card", () => {
     expect(forbiddenChanges({}, { telemetry: { url: "https://elsewhere.example" } })).toHaveLength(1);
     expect(forbiddenChanges({}, { relay: { url: "wss://evil.example" } })).toHaveLength(1);
+    // How devices joining through the account are checked: whose keys, which apps.
+    expect(forbiddenChanges({}, { account: { appleKeysUrl: "https://evil.example/keys" } })).toEqual([
+      "the KrewBot account settings changed",
+    ]);
+    expect(forbiddenChanges({ account: { audiences: ["com.krewbot.ios"] } }, {})).toHaveLength(1);
     expect(forbiddenChanges({}, { model: { provider: "openai" } } as never)).toEqual([]);
   });
 });

@@ -12,7 +12,6 @@ import {
   SETUP_KINDS as KINDS,
   type SetupKind,
 } from "../../protocol/models.ts";
-import { PROVIDERS } from "../../runtime/providers.ts";
 import { defineTool } from "../endpoint.ts";
 
 /** A setup card's offer: the kind, and for `connection` what it connects. */
@@ -39,14 +38,6 @@ const WHAT: Record<Exclude<SetupKind, "connection">, string> = {
   web_search: "add a web search key",
   passcode: "set the passcode",
 };
-
-/** The model card's providers, from the provider list: how each connects. */
-const MODEL_PROVIDERS = Object.values(PROVIDERS)
-  .map(
-    (p) =>
-      `${p.label} (${p.signIn ? `Sign in with ${p.signIn === "claude" ? "Claude" : "ChatGPT"}` : p.keyless ? "no account" : "an API key"})`,
-  )
-  .join(", ");
 
 const isCurrent = (id: string): id is ConnectionId => (CONNECTION_IDS as readonly string[]).includes(id);
 
@@ -116,7 +107,7 @@ export function setupDone(s: Services): (offer: SetupOffer) => boolean {
  */
 export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => boolean, s: Pick<Services, "connections">) {
   const kinds = KINDS.filter((k) => k !== "connection")
-    .map((k) => `"${k}" (${WHAT[k as Exclude<SetupKind, "connection">]}${k === "model" ? `: ${MODEL_PROVIDERS}` : ""})`)
+    .map((k) => `"${k}" (${WHAT[k as Exclude<SetupKind, "connection">]})`)
     .join(", ");
   return [
     defineTool({

@@ -27,12 +27,19 @@ interface SchemaNode {
 }
 
 /**
+ * Settings that aren't the assistant's to change, named in one line rather than described: the ones settings_update
+ * refuses (critical.ts) and the push key, set with `krewbot push set-key`.
+ */
+export const HANDS_OFF: readonly string[] = [...REFUSED_SETTINGS.filter((w) => /^[\w.]+$/.test(w)), "push"];
+
+/**
  * What each settings key does, from the schema (the same text `krewbot settings schema` prints): its type or
  * values, its range, and its description. Objects and records (`friends.sharing.<key>`) are walked, so every
- * sub-key is listed under its own path.
+ * sub-key is listed under its own path; a record's sub-keys without a description of their own are left to its
+ * line, and the hands-off settings get one line.
  */
 export function describeSettings(): string {
-  const lines: string[] = [];
+  const lines: string[] = [`- ${HANDS_OFF.join(", ")}: set by the user or the host; settings_update refuses most of them.`];
   const kind = (n: SchemaNode): string => {
     if (n.anyOf?.every((o) => o.const !== undefined)) return n.anyOf.map((o) => JSON.stringify(o.const)).join(" | ");
     if (n.type === "array" && n.items) return `array of ${kind(n.items)}`;
@@ -47,8 +54,9 @@ export function describeSettings(): string {
     return `${n.type ?? "any"}${range}`;
   };
   const walk = (n: SchemaNode, key: string) => {
+    if (HANDS_OFF.includes(key)) return;
     const record = n.patternProperties ? Object.values(n.patternProperties)[0] : undefined;
-    if (key && (n.description || !(n.properties || record)))
+    if (key && (n.description || !(n.properties || record || key.includes("<key>"))))
       lines.push(`- ${key}${n.properties || record ? "" : ` (${kind(n)})`}${n.description ? `: ${n.description}` : ""}`);
     for (const [k, v] of Object.entries(n.properties ?? {})) if (k !== "$schema") walk(v, key ? `${key}.${k}` : k);
     if (record) walk(record, `${key}.<key>`);
@@ -72,7 +80,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
       name: "settings_get",
       title: "Read KrewBot's settings",
       description:
-        "KrewBot's settings (settings.json) as they are now, with the defaults filled in, and what each key does. Secrets and records (accounts, devices, connectors) are never in it. Your file tools can't reach the file, on purpose: it controls the sandbox. The apps' Settings and edits to the file on the server change the same file; an invalid edit is refused and the last good settings stay (krewbot_status says so). Keys a hosting policy enforces can't be changed: the service that hosts the assistant manages them.",
+        "KrewBot's settings (settings.json) as they are now, with the defaults filled in, and what each key does. Secrets and records (accounts, devices, connectors) are never in it. Your file tools can't reach the file, on purpose: it controls the sandbox. The apps' Settings and edits to the file on the server change the same file. Keys a hosting policy enforces can't be changed: the service that hosts the assistant manages them.",
       input: {},
       readOnly: true,
       handler: () => ({

@@ -13,9 +13,7 @@ Start with **krewbot_status**.
   - `network.lanBind` must not be `off`.
   - The phone has to be on the same network.
   - Some guest Wi-Fi networks block devices from reaching each other: the relay route works there.
-- **The phone can't connect away from home:** the server must be on the relay (krewbot_status). The KrewBot
-  Mac app's assistant joins by itself (Settings → Connections → Away from home shows how it's going); a
-  server that isn't the Mac app isn't on the relay: use Tailscale.
+- **The phone can't connect away from home:** the server must be on the relay: krewbot_status; see devices.
   - "Couldn't connect from this network. Try Wi-Fi.": the network blocks the direct path and the relay had
     no TURN to offer. The phone tries again later by itself, and at once on another network.
 - **A device signed in with Apple can't join:** "Waiting for approval": Allow it on another of the user's

@@ -84,9 +84,7 @@ export const SettingsSchema = Type.Object(
         { additionalProperties: false },
       ),
     ),
-    fullAccess: Type.Optional(
-      Type.Boolean({ description: "The assistant works outside its sandbox (manual: access). Always on in a container" }),
-    ),
+    fullAccess: Type.Optional(Type.Boolean({ description: "The assistant works outside its sandbox (manual: access)" })),
     timeZone: Type.Optional(
       Type.String({
         minLength: 1,
@@ -136,13 +134,13 @@ export const SettingsSchema = Type.Object(
           shareConversations: Type.Optional(
             Type.Boolean({
               description:
-                "Share conversations with the KrewBot team to improve KrewBot (design §21), through the telemetry ingestor to Langfuse: secrets and card numbers masked, the install an anonymous ID (default false). Stop it when the user asks; only they turn it on (the first run's checkbox, or Settings → Privacy & Security)",
+                "Share conversations with the KrewBot team to improve KrewBot (design §21), through the telemetry ingestor to Langfuse: secrets and card numbers masked, the install an anonymous ID (default false; the first run's checkbox, or Settings → Privacy & Security)",
             }),
           ),
           bugReports: Type.Optional(
             Type.Boolean({
               description:
-                "The assistant may offer to send a bug report to the KrewBot team when something goes wrong; each report is sent only once the user says yes (default true). You may turn it off when the user asks; only they turn it back on (Settings → Privacy & Security). Off, you never offer, but a report the user asks for still opens",
+                "The assistant may offer to send a bug report to the KrewBot team when something goes wrong; each report is sent only once the user says yes (default true; Settings → Privacy & Security). Off, you never offer, but a report the user asks for still opens",
             }),
           ),
           url: Type.Optional(
@@ -297,7 +295,7 @@ export const SettingsSchema = Type.Object(
           permissions: Type.Optional(
             Type.Record(Type.String(), Type.Record(Type.String(), PermissionValue), {
               description:
-                'Per connector slug, per tool name ("*": all its tools; a tool\'s own level wins), e.g. {"linear": {"*": "ask", "list_issues": "allow"}}. Missing: reads and ordinary changes (creating, editing, labelling, moving) run; deleting, sending or messaging, posting, sharing or inviting, paying and deploying or merging ask. Denied tools disappear. Change only when the user asks',
+                'Per connector slug, per tool name ("*": all its tools; a tool\'s own level wins), e.g. {"linear": {"*": "ask", "list_issues": "allow"}}. Missing: reads and ordinary changes (creating, editing, labelling, moving) run; deleting, sending or messaging, posting, sharing or inviting, paying and deploying or merging ask. Denied tools disappear',
             }),
           ),
           feed: Type.Optional(
@@ -335,7 +333,7 @@ export const SettingsSchema = Type.Object(
           permissions: Type.Optional(
             Type.Record(Type.String(), Type.Record(Type.String(), PermissionValue), {
               description:
-                'Per connection (imap, apple_calendar…), per permission (send, create_events…), e.g. {"imap": {"drafts": "ask"}}. Missing: the default (reading, drafts and new events allowed; sending asks). The tools check it: a denied use fails saying so (don\'t get round it), and a tool whose every use is denied isn\'t offered. With allow, inviting other people to events, or changing events they\'re in, still asks. Change only when the user asks',
+                'Per connection (imap, apple_calendar…), per permission (send, create_events…), e.g. {"imap": {"drafts": "ask"}}. Missing: the default (reading, drafts and new events allowed; sending asks). The tools check it: a denied use fails saying so (don\'t get round it), and a tool whose every use is denied isn\'t offered. With allow, inviting other people to events, or changing events they\'re in, still asks',
             }),
           ),
         },
@@ -461,20 +459,20 @@ export const SettingsSchema = Type.Object(
           url: Type.Optional(
             Type.String({
               pattern: "^https?://[^\\s]+$",
-              description: "The gateway's private address; set by the gateway that hosts this assistant (policy file), never by hand",
+              description: "The gateway's private address; set by the gateway that hosts this assistant (policy file)",
             }),
           ),
           publicUrl: Type.Optional(
             Type.String({
               pattern: "^https?://[^\\s]+$",
               description:
-                "The gateway's public address (its PUBLIC_URL), which devices reach: given to the apps for hosted credentials that lack it; set by the gateway (policy file), never by hand",
+                "The gateway's public address (its PUBLIC_URL), which devices reach: given to the apps for hosted credentials that lack it; set by the gateway (policy file)",
             }),
           ),
           keyId: Type.Optional(
             Type.String({
               pattern: "^[A-Za-z0-9_-]{43}$",
-              description: "The gateway's key ID; set by the gateway (policy file), never by hand",
+              description: "The gateway's key ID; set by the gateway (policy file)",
             }),
           ),
           idleMinutes: Type.Optional(
@@ -576,7 +574,7 @@ export const SettingsSchema = Type.Object(
           sharing: Type.Optional(
             Type.Record(Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" }), FriendSharing, {
               description:
-                'Per friend (by the id in `krewbot friends list`): what their assistant may learn; it limits both what answers them and what a side chat asking them may say. A new friend starts with nothing shared. Narrowing applies at once; widening is announced from the apps. A change to one friend ({"friends": {"sharing": {"<id>": {…}}}}) merges into its entry',
+                "Per friend (by the id in `krewbot friends list`): what their assistant may learn; it limits both what answers them and what a side chat asking them may say. A new friend starts with nothing shared. Narrowing applies at once; widening is announced from the apps",
             }),
           ),
         },

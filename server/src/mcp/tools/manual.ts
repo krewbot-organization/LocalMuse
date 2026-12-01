@@ -7,11 +7,7 @@ import security from "../../manual/security.md" with { type: "text" };
 import troubleshooting from "../../manual/troubleshooting.md" with { type: "text" };
 import { accessPage } from "../../permissions/access-text.ts";
 import { KINDS, type Kind } from "../../permissions/kinds.ts";
-import { ASK_FIRST_SETTINGS, REFUSED_SETTINGS } from "../../security/critical.ts";
 import { defineTool } from "../endpoint.ts";
-
-/** The hand-written pages (src/manual), compiled into the server so they ship with every build. */
-export const MANUAL_PAGES = { features, security, devices, moving, troubleshooting } as const;
 
 const kinds = (pick: (k: Kind) => boolean | undefined) =>
   Object.values(KINDS as Record<string, Kind>)
@@ -20,21 +16,19 @@ const kinds = (pick: (k: Kind) => boolean | undefined) =>
     .join("; ");
 
 /** The security page's Ask-only lists, generated from the kinds of action and the settings rules. */
-export function askOnlySection(): string {
+function askOnlySection(): string {
   return `## Ask-only actions
 
 Generated from KrewBot's rules.
 
 - **One tap from any device, never Always:** ${kinds((k) => k.askOnly)}.
-- **Settings changes that ask first** (settings_update turns them into that card): ${ASK_FIRST_SETTINGS.join("; ")}.
 - **Allow once, never Always, but not Ask-only:** ${kinds((k) => k.noAlways)}.
-- **Never yours to change, not even with a card** (settings_update refuses them; tell the user where: Settings,
-  or settings.json): ${REFUSED_SETTINGS.join("; ")}.
+- settings_update's description lists the settings changes that ask first or are refused.
 `;
 }
 
 /** The `cli` page: the krewbot command, from its own help. */
-export function cliPage(): string {
+function cliPage(): string {
   return `# The krewbot command
 
 On the machine that runs KrewBot (in Docker: \`docker exec krewbot krewbot …\`); a hosted assistant has no
@@ -50,7 +44,7 @@ ${Object.entries(COMMANDS)
 const PAGES: Record<string, { about: string; text: () => string }> = {
   features: {
     about:
-      "what KrewBot does: chats, schedules, workers, Tracking, the Feed and check-ins, Spaces, Friends, the Library, the browser and the user's own Chrome, the Mac and keeping it awake, skills, connectors and mail accounts, web search",
+      "what KrewBot does: chats, schedules, workers, Tracking, the Feed and check-ins, Friends, the Library, the browser and the user's own Chrome, the Mac and keeping it awake, skills, connectors and mail accounts, web search",
     text: () => features,
   },
   security: {
@@ -64,7 +58,7 @@ const PAGES: Record<string, { about: string; text: () => string }> = {
     text: accessPage,
   },
   devices: {
-    about: "pairing iPhones and Macs, Sign in with Apple, the relay, the local network, Tailscale, push notifications, the app lock",
+    about: "pairing iPhones and Macs, Sign in with Apple, the relay, the local network, Tailscale, push notifications",
     text: () => devices,
   },
   moving: {

@@ -57,6 +57,8 @@ const FORBIDDEN: SettingsRule[] = [
     what: "gateway",
     changes: (p, n) => when(!same(p.gateway, n.gateway), () => `the gateway changed to ${JSON.stringify(n.gateway ?? {})}`),
   },
+  // How devices joining through the KrewBot account are checked (whose keys, which apps, how old a token).
+  { what: "account", changes: (p, n) => when(!same(p.account, n.account), () => "the KrewBot account settings changed") },
   {
     what: "telemetry.url",
     changes: (p, n) =>
@@ -198,7 +200,7 @@ const LOOSENING: SettingsRule[] = [
   // An alpha feature turned on (docs/localmuse/alpha-features.md): only the user does it; turning one off isn't.
   { what: "alpha: a feature turned on", changes: (p, n) => alphaTurnedOn(p, n) },
   {
-    what: "friends.sharing: a friend shared more (contacted on its own, a higher calendar level, more Spaces, a changed note or rules)",
+    what: "friends.sharing: a friend shared more",
     changes: (prev, next) =>
       Object.keys(next.friends?.sharing ?? {}).flatMap((id) => {
         const wider = sharingWidened(prev.friends?.sharing?.[id], next.friends?.sharing?.[id]);

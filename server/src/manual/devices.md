@@ -8,8 +8,7 @@
   device on another of your devices, or `krewbot pair`) and scan again. Pairing is
   one tap on a Mac (it doesn't ask for the passcode). The owner's iPhone adds devices the same way; a device
   on an assistant only shared with it (a guest's) can't. The QR
-  carries the relay route when this assistant is on the relay (`relay.url`: the KrewBot Mac app's assistant joins
-  it by itself; a server that isn't the Mac app stays off it): a device at home pairs directly and can then reach
+  carries the relay route when this assistant is on the relay: a device at home pairs directly and can then reach
   it from anywhere through the relay too; a device that can't reach it directly pairs through the relay instead.
   A code is only made once there's a way to reach the assistant away from home: the relay, or a
   tailnet address. Before that, Add device waits for the Mac to finish joining; there's
