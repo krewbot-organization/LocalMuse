@@ -138,14 +138,18 @@ struct MemoryPageSheet: View {
                     .accessibilityIdentifier("memory.editor")
             } else {
                 ScrollView {
-                    MuseFormattedText(text: info?.text ?? "")
+                    // The page in full (MuseFormattedText caps prose at 320pt, for tool output).
+                    MuseMarkdown(text: info?.text ?? "").font(.callout)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                 }
+                .frame(maxHeight: .infinity)
             }
             if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
         }
         .padding(20)
+        // The whole sheet, top down: the text scrolls in the space left under the buttons.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(MuseTheme.canvas)
         #if os(iOS)
         .presentationDetents([.large])

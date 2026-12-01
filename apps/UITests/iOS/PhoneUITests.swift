@@ -293,6 +293,51 @@ final class PhoneUITests: XCTestCase {
         app.scrollTo("Background check-in")
     }
 
+    /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards (2026-11-30): tap one to read it, edit and save it;
+    /// the Feed has no instructions card any more.
+    func testSoulAndMemoryCards() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        tab("Feed")
+        XCTAssertFalse(app.staticTexts["Read instructions"].waitForExistence(timeout: 3), "the Feed still has its instructions card")
+        tab("Chat")
+        // Settings is behind the gear, in the side menu (Back from the chat).
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let gear = app.buttons["Settings and devices"]
+        XCTAssertTrue(gear.waitForExistence(timeout: 10))
+        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["Settings"].tap()
+        settingsCategory("muse")
+        XCTAssertFalse(app.staticTexts["Your instructions"].exists)
+        let soul = app.descendants(matching: .any)["memory.card.soul"]
+        _ = app.scrollTo("Soul and memory")
+        for _ in 0..<3 where !soul.isHittable { app.swipeUp() }
+        XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
+        XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
+        attachSettled(app, "settings-soul-memory-cards")
+
+        soul.tap()
+        app.waitFor("You're not a chatbot", timeout: 10)
+        attachSettled(app, "soul-sheet")
+        app.buttons["memory.edit"].tap()
+        let editor = app.textViews["memory.editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        // At the end of the text, as a person adding a line would.
+        editor.tap()
+        for _ in 0..<4 { editor.swipeUp() }
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.99)).tap()
+        editor.typeText("\n- Use metric units.")
+        app.buttons["memory.save"].tap()
+        app.swipeUp()
+        app.swipeUp()
+        app.waitFor("Use metric units.", timeout: 10)
+        attachSettled(app, "soul-saved")
+        app.buttons["Done"].tap()
+
+        app.descendants(matching: .any)["memory.card.memory"].tap()
+        app.waitFor("What I know about you", timeout: 10)
+        attachSettled(app, "memory-sheet")
+    }
+
     /// Settings → Connections: an app's page, and Back, from the list and from All apps (B4: Back left an empty page).
     func testConnectorPageAndBack() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
