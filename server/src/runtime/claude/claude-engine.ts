@@ -163,6 +163,8 @@ export class ClaudeEngine implements ModelRuntime {
       // and tool definitions still come with each request.
       systemPrompt: { type: "custom" as const, prompt: req.systemPrompt, snapshot: false },
       settingSources: [],
+      // No git-commit attribution note in each request: KrewBot isn't a coding tool (2026-11-30).
+      settings: { attribution: false },
       // A bare run (friends.md): none of Claude Code's own tools, only our MCP tools.
       tools: req.bare ? [] : req.live?.workers ? [...CLAUDE_TOOLS, "Agent"] : CLAUDE_TOOLS,
       disallowedTools: LEFT_OUT,
