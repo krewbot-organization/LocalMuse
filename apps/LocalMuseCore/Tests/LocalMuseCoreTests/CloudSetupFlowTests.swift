@@ -12,6 +12,8 @@ final class CloudSetupFlowTests: XCTestCase {
         var purchaseToken: UUID? { signedIn ? KrewBotAccount.purchaseToken(accountHash: "me") : nil }
         var creates: [String] = []
         var fail: Error?
+        /// Fails this many more creates (then succeeds).
+        var failures = 0
         var gate: CheckedContinuation<Void, Never>?
         var holds = false
 
@@ -20,6 +22,10 @@ final class CloudSetupFlowTests: XCTestCase {
         func create(signedTransaction: String) async throws -> CloudReady {
             creates.append(signedTransaction)
             if holds { await withCheckedContinuation { gate = $0 } }
+            if failures > 0 {
+                failures -= 1
+                throw AccountError.unreachable
+            }
             if let fail { throw fail }
             return .joined(aid: "aid")
         }
@@ -59,6 +65,10 @@ final class CloudSetupFlowTests: XCTestCase {
         let backend = Backend(), store = Store()
         let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         flow.open()
+        // The offer first: nothing bought until its button.
+        XCTAssertEqual(flow.phase, .offer)
+        XCTAssertFalse(flow.busy)
+        flow.subscribe()
         await settle(flow)
         XCTAssertEqual(backend.creates, ["bought"])
         XCTAssertEqual(flow.phase, .idle)
@@ -70,11 +80,12 @@ final class CloudSetupFlowTests: XCTestCase {
         backend.holds = true
         let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         flow.open()
+        flow.subscribe()
         for _ in 0..<200 where backend.gate == nil { try? await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(flow.phase, .creating)
         flow.close()
         flow.open()
-        flow.retry()
+        flow.subscribe()
         XCTAssertEqual(backend.creates.count, 1)
         backend.gate?.resume()
         await settle(flow)
@@ -87,6 +98,7 @@ final class CloudSetupFlowTests: XCTestCase {
         backend.fail = AccountError.refused("try_later")
         let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         flow.open()
+        flow.subscribe()
         flow.close()
         await settle(flow)
         guard case .failed = flow.phase else { return XCTFail("\(flow.phase)") }
@@ -94,7 +106,7 @@ final class CloudSetupFlowTests: XCTestCase {
         flow.open()
         XCTAssertEqual(backend.creates.count, 1)
         backend.fail = nil
-        flow.retry()
+        flow.subscribe()
         await settle(flow)
         XCTAssertEqual(flow.phase, .idle)
     }
@@ -105,6 +117,7 @@ final class CloudSetupFlowTests: XCTestCase {
         store.entitlementAccount = KrewBotAccount.purchaseToken(accountHash: "them")
         let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         flow.open()
+        flow.subscribe()
         await settle(flow)
         XCTAssertEqual(backend.creates, [])
         XCTAssertEqual(flow.phase, .failed(AccountError.refused("other_account").localizedDescription))
@@ -122,6 +135,7 @@ final class CloudSetupFlowTests: XCTestCase {
         await settle(flow)
         XCTAssertEqual(backend.creates, [])
         flow.open()
+        flow.subscribe()
         await settle(flow)
         XCTAssertEqual(flow.phase, .waitingForApproval)
         // Another account's approval: nothing.
@@ -143,6 +157,7 @@ final class CloudSetupFlowTests: XCTestCase {
         store.outcome = .pending
         let first = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         first.open()
+        first.subscribe()
         await settle(first)
         // Approved while the app couldn't create (failed): still waiting.
         backend.fail = AccountError.unreachable
@@ -162,6 +177,58 @@ final class CloudSetupFlowTests: XCTestCase {
         let again = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         again.resume()
         await settle(again)
+        XCTAssertEqual(backend.creates.count, 2)
+    }
+
+    func testWaitingThatNeverEndsCanBeStoppedAndSigningOutForgetsIt() async {
+        let backend = Backend(), store = Store()
+        store.outcome = .pending
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        flow.subscribe()
+        await settle(flow)
+        XCTAssertEqual(flow.phase, .waitingForApproval)
+        flow.stopWaiting()
+        XCTAssertEqual(flow.phase, .offer)
+        XCTAssertEqual(CloudSetupFlow(backend: backend, store: store, defaults: defaults).phase, .idle, "not kept for the next launch")
+        flow.subscribe()
+        await settle(flow)
+        XCTAssertEqual(flow.phase, .waitingForApproval)
+        flow.signedOut()
+        XCTAssertEqual(flow.phase, .idle)
+        XCTAssertEqual(CloudSetupFlow(backend: backend, store: store, defaults: defaults).phase, .idle)
+    }
+
+    func testASubscriptionWithNoAccount_anOfferCode_isUsed() async {
+        let backend = Backend(), store = Store()
+        store.signedEntitlement = "offer-code"
+        store.entitlementAccount = nil
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        flow.subscribe()
+        await settle(flow)
+        XCTAssertEqual(backend.creates, ["offer-code"])
+    }
+
+    func testAnApprovalDuringOtherWorkIsLookedAtOnceItsDone() async {
+        let backend = Backend(), store = Store()
+        store.outcome = .pending
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        flow.subscribe()
+        await settle(flow)
+        // Check again is under way (holding in create) when the approval comes.
+        store.outcome = .purchased(signedTransaction: "approved")
+        backend.holds = true
+        flow.subscribe()
+        for _ in 0..<200 where backend.gate == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        backend.failures = 1
+        flow.approved(signedTransaction: "approved", account: backend.purchaseToken)
+        backend.holds = false
+        backend.gate?.resume()
+        // The held create failed; the approval that came meanwhile is then finished.
+        for _ in 0..<200 where flow.phase != .idle { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(flow.phase, .idle)
         XCTAssertEqual(backend.creates.count, 2)
     }
 }

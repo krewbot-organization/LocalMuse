@@ -90,6 +90,8 @@ public struct AccountWelcome: View {
     var onSignedIn: (() async -> Void)?
     /// The iPhone's first choice made: your Mac's assistant (sign in, or pair).
     @State private var usingMac = false
+    /// Came through "Already have an account? Sign in": any assistant on the account, not only a Mac's.
+    @State private var signingIn = false
 
     public init(onPair: @escaping () -> Void, onSignedIn: (() async -> Void)? = nil) {
         self.onPair = onPair
@@ -109,7 +111,7 @@ public struct AccountWelcome: View {
                 #if os(iOS)
                 if usingMac {
                     macSignIn
-                    Button("Back") { usingMac = false }.buttonStyle(.plain).foregroundStyle(.secondary).frame(minHeight: 44)
+                    Button("Back") { usingMac = false; signingIn = false }.buttonStyle(.plain).foregroundStyle(.secondary).frame(minHeight: 44)
                 } else {
                     // Two ways to have an assistant (2026-11-29): on your own Mac, free; or a private server we run
                     // for you (KrewBot Cloud, D189). Already on an account (a Mac, or a subscription bought on another
@@ -119,7 +121,7 @@ public struct AccountWelcome: View {
                         usingMac = true
                     }
                     PrivateServerCard()
-                    Button("Already have an account? Sign in") { usingMac = true }
+                    Button("Already have an account? Sign in") { usingMac = true; signingIn = true }
                         .buttonStyle(.plain).font(.footnote).foregroundStyle(MuseTheme.accent).frame(minHeight: 44)
                         .accessibilityIdentifier("welcome.signIn")
                 }
@@ -155,7 +157,8 @@ public struct AccountWelcome: View {
         AppleSignInButton(account: account) {
             if let onSignedIn { await onSignedIn() } else { await join.joinAll() }
         }
-        Text("Sign in with the Apple ID you use in KrewBot on your Mac, and your assistant appears here.")
+        Text(signingIn ? "Sign in with the Apple ID you use for KrewBot, and your assistants appear here, on your Mac or our servers."
+                       : "Sign in with the Apple ID you use in KrewBot on your Mac, and your assistant appears here.")
             .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 320)
         pairButton("Pair with a code instead")
     }

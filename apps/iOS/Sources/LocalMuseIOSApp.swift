@@ -264,8 +264,10 @@ struct LocalMuseIOSApp: App {
             // A private server's setup (KrewBot Cloud, D189), over whatever is in front: signing in may change the
             // screen under it (to an assistant already on the account), and that doesn't end it.
             .fullScreenCover(isPresented: Bindable(CloudSetupFlow.shared).presented) { CloudSetupView(flow: .shared) }
-            // Signed in again: a purchase approved meanwhile gets its server.
-            .onChange(of: KrewBotAccount.shared.signedIn) { _, signedIn in if signedIn { CloudSetupFlow.shared.resume() } }
+            // Signed in again: a purchase approved meanwhile gets its server. Signed out: nothing waits for it.
+            .onChange(of: KrewBotAccount.shared.signedIn) { _, signedIn in
+                if signedIn { CloudSetupFlow.shared.resume() } else { CloudSetupFlow.shared.signedOut() }
+            }
             // The launch animation, once each time the app starts.
             .launchSplash()
             .onOpenURL { url in

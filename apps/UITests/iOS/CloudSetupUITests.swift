@@ -44,9 +44,18 @@ final class CloudSetupUITests: XCTestCase {
         attachSettled(app, "welcome-mac")
         app.buttons["Back"].tap()
 
-        // A private server: signed in, then Apple's purchase sheet at once (stand-ins here); then creating, then the chat.
+        // A private server: the offer first (price, renewal terms, Terms and Privacy Policy, Restore purchases), then
+        // signed in and Apple's purchase sheet (stand-ins here); then creating, then the chat.
         XCTAssertTrue(cloud.waitForExistence(timeout: 5))
         cloud.tap()
+        let subscribe = app.buttons["cloud.subscribe"]
+        XCTAssertTrue(subscribe.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["cloud.price"].label.contains("$9.99"))
+        XCTAssertTrue(app.buttons["cloud.restore"].exists)
+        XCTAssertTrue(app.links["Terms of Use"].exists || app.buttons["Terms of Use"].exists)
+        XCTAssertTrue(app.links["Privacy Policy"].exists || app.buttons["Privacy Policy"].exists)
+        attachSettled(app, "cloud-offer")
+        subscribe.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Creating your private server'")).firstMatch
             .waitForExistence(timeout: 10))
         attachSettled(app, "cloud-creating", timeout: 0.5)

@@ -100,9 +100,14 @@ public final class CloudSubscription: CloudStore {
         case .success(let result):
             guard case .verified(let t) = result else { throw SubscriptionError.unverified }
             await t.finish()
-            entitlement = t
-            signedEntitlement = result.jwsRepresentation
             trialEligible = false
+            // Everything Settings shows (summary, renewal) read again, as at launch.
+            await readEntitlement()
+            if signedEntitlement == nil {
+                // Not in currentEntitlements yet: this one, as bought.
+                entitlement = t
+                signedEntitlement = result.jwsRepresentation
+            }
             return .purchased(signedTransaction: result.jwsRepresentation)
         case .pending: return .pending
         case .userCancelled: return .cancelled
@@ -163,7 +168,9 @@ public final class CloudSubscription: CloudStore {
         }
         let introductory: Bool
         if #available(iOS 17.2, macOS 14.2, *) { introductory = t.offer?.type == .introductory } else { introductory = t.offerType == .introductory }
-        return introductory ? "Free week until \(day), then \(priceText)" : "Renews \(day)"
+        // The price only as the App Store has it (in the person's currency): not loaded, none.
+        guard introductory else { return "Renews \(day)" }
+        return product == nil ? "Free week until \(day)" : "Free week until \(day), then \(priceText)"
     }
 
     /// "month", "3 months".
