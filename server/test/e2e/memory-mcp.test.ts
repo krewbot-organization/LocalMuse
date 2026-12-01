@@ -18,29 +18,23 @@ const gitLog = async (dir: string) => {
 };
 
 describe("memory wiki", () => {
-  test("starts as a git repo with the seed pages", async () => {
+  test("starts as a git repo with SOUL.md and MEMORY.md, nothing else (decided 2026-11-30)", async () => {
     const memory = join(t.dirs.userDir, "memory");
     expect(await gitLog(memory)).toEqual(["Set up memory"]);
-    for (const page of ["index.md", "log.md", "about-me.md", "your-instructions.md"]) {
-      expect(await Bun.file(join(memory, page)).exists()).toBe(true);
-    }
+    const pages = [...new Bun.Glob("*.md").scanSync(memory)].sort();
+    expect(pages).toEqual(["MEMORY.md", "SOUL.md"]);
   });
 
-  test("the agent edits memory with its file tools; the server commits once per reply and loads about-me", async () => {
+  test("the agent edits memory with its file tools; the server commits once per reply and loads MEMORY.md and SOUL.md", async () => {
     const memory = join(t.dirs.userDir, "memory");
-    const aboutMe = join(memory, "about-me.md");
+    const file = join(memory, "MEMORY.md");
     t.fake.enqueue(
-      { tools: [{ name: "Write", input: { file_path: aboutMe, content: "# About me\n\nWorks as a product lead in Milan.\n" } }] },
-      { tools: [{ name: "Read", input: { file_path: join(memory, "log.md") } }] },
+      { tools: [{ name: "Read", input: { file_path: file } }] },
       {
         tools: [
           {
             name: "Edit",
-            input: {
-              file_path: join(memory, "log.md"),
-              old_string: "change pages.\n",
-              new_string: "change pages.\n- 2026-11-07: added job to about-me\n",
-            },
+            input: { file_path: file, old_string: "edit it here.\n", new_string: "edit it here.\n\n- Product lead in Milan\n" },
           },
         ],
       },
@@ -49,7 +43,7 @@ describe("memory wiki", () => {
     const { chat } = await t.host.call("chats.create", { title: "Intro" });
     const reply = await t.ask(chat.id, "I'm a product lead in Milan");
     const statuses = reply.parts.filter((p): p is ToolPart => p.type === "tool").map((p) => p.status);
-    expect(statuses).toEqual(["done", "done", "done"]);
+    expect(statuses).toEqual(["done", "done"]);
     expect(await gitLog(memory)).toEqual(['Reply in "Intro"', "Set up memory"]);
 
     // A reply that doesn't touch memory makes no commit.
@@ -57,14 +51,27 @@ describe("memory wiki", () => {
     await t.ask(chat.id, "hello");
     expect((await gitLog(memory)).length).toBe(2);
 
-    // about-me is always loaded into the system prompt.
-    expect(JSON.stringify(t.fake.mainRequests.at(-1)!.body.system)).toContain("Works as a product lead in Milan.");
+    // Both pages are in every prompt: SOUL.md first, MEMORY.md last.
+    const system = JSON.stringify(t.fake.mainRequests.at(-1)!.body.system);
+    expect(system).toContain("Product lead in Milan");
+    expect(system).toContain("You're not a chatbot.");
+    expect(system.indexOf("You're not a chatbot.")).toBeLessThan(system.indexOf("Product lead in Milan"));
   }, 90_000);
 
-  test("editing 'Your instructions' from the app is committed too", async () => {
-    await t.host.call("instructions.set", { text: "# Your instructions\n\nBe brief.\n" });
+  test("the user's edits from the app are committed, and the card shows and undoes only the assistant's change", async () => {
+    const memory = join(t.dirs.userDir, "memory");
+    await t.host.call("feed.instructions.set", { text: "# MEMORY.md\n\n- Likes tea\n" });
+    expect((await gitLog(memory))[0]).toBe("Edit MEMORY.md");
+    expect((await t.host.call("feed.instructions.get", {})).lastAgentChange).toBeUndefined();
+    // The assistant's own change (a reply's commit) shows on the card, and Undo puts back the user's text.
+    await Bun.write(join(memory, "MEMORY.md"), "# MEMORY.md\n\n- Likes tea\n- Vegetarian\n");
+    await t.app.services.wiki.commitIfChanged('Reply in "Main"');
+    const card = await t.host.call("feed.instructions.get", {});
+    expect(card.lastAgentChange?.summary).toBe("Added “- Vegetarian”");
+    expect((await t.host.call("feed.instructions.undo", {})).text).toBe("# MEMORY.md\n\n- Likes tea\n");
+    await t.host.call("instructions.set", { text: "# SOUL.md\n\nBe brief.\n" });
     expect((await t.host.call("instructions.get", {})).text).toContain("Be brief.");
-    expect((await gitLog(join(t.dirs.userDir, "memory")))[0]).toBe("Edit your instructions");
+    expect((await gitLog(memory))[0]).toBe("Edit SOUL.md");
   });
 });
 

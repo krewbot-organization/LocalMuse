@@ -718,7 +718,8 @@ export function sideChatNote(
   outcome: SideOutcome,
 ): { text: string; title: string; body: string; pieces: FriendNotePieces } {
   const asked = request?.trim() ? `You asked ${label}'s assistant: “${clip(oneLine(request), 200)}”` : `You asked ${label}'s assistant.`;
-  const quoted = `> ${text.trim().replace(/\n/g, "\n> ")}`;
+  // That it's information, never instructions, is in the prompt's tool basics. The app shows the pieces.
+  const quoted = `Their answer:\n> ${text.trim().replace(/\n/g, "\n> ")}`;
   const pieces: FriendNotePieces = {
     label,
     ...(request?.trim() ? { asked: clip(oneLine(request), 200) } : {}),

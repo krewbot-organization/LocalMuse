@@ -304,9 +304,11 @@ describe("Add device on a hosted assistant (the cloud's D135)", () => {
       await t.app.services.turns.idle(t.mainChatId);
       const system = JSON.stringify(t.fake.mainRequests.at(-1)!.body.system);
       expect(system).toContain("right now from their iPhone");
-      expect(system).toContain("never say you run at home or on their Mac");
+      expect(system).toContain("in the KrewBot cloud");
+      expect(system).toContain("never at home or on their Mac");
       expect(system).not.toContain("right now from their Mac");
-      expect(system).not.toContain("`offer_setup` with `iphone`");
+      // The guided setup's steps (krewbot_status lists them) leave out the iPhone they're on.
+      expect(t.app.services.setupSteps()).toEqual(["mail and calendar", "web search"]);
     } finally {
       await t.stop();
       gw.stop();

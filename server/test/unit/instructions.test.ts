@@ -1,58 +1,102 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildSystemInstructions } from "../../src/memory/instructions.ts";
+import { buildSystemInstructions, jobSystemPrompt, setupStepsHere } from "../../src/memory/instructions.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
 
-test("the instructions say where the assistant runs: the Mac, a hosted machine or the user's server", () => {
+async function memory() {
   const dir = mkdtempSync(join(tmpdir(), "lm-instructions-"));
-  const build = (runsOn: "mac" | "hosted" | "server") =>
-    buildSystemInstructions({
-      assistantName: "Muse",
-      wiki: new Wiki(dir),
-      memoryDir: dir,
-      workspaceDir: dir,
-      skillsDir: dir,
-      sandboxed: true,
-      runsOn,
-    });
-  expect(build("mac")).toContain("You run on the user's own Mac");
-  expect(build("hosted")).toContain("You run on a private machine KrewBot hosts for the user");
-  expect(build("hosted")).not.toContain("own Mac");
-  expect(build("server")).toContain("You run on the user's own server");
-});
+  const wiki = new Wiki(dir);
+  await wiki.init();
+  return { dir, wiki };
+}
 
-test("both browser paths say identifying numbers go through the vault, never the chat (D31, 2026-11-19)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "lm-instructions-"));
-  for (const harness of [false, true]) {
-    const text = buildSystemInstructions({
-      assistantName: "Muse",
-      wiki: new Wiki(dir),
-      memoryDir: dir,
-      workspaceDir: dir,
-      skillsDir: dir,
-      sandboxed: true,
-      runsOn: "mac",
-      harness,
-    });
-    expect(text).toContain("(passport, ID card, Known Traveler, loyalty numbers) never go in the chat");
-    expect(text).toContain("{{vault:name}} into the field and KrewBot types the value");
-  }
-});
-
-test("the agent uses only KrewBot's browser for websites, never one of its own (seen 2026-11-25: a Resy script's own Chromium timed out)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "lm-instructions-"));
-  const text = buildSystemInstructions({
+const build = (wiki: Wiki, dir: string, o: Partial<Parameters<typeof buildSystemInstructions>[0]> = {}) =>
+  buildSystemInstructions({
     assistantName: "Muse",
-    wiki: new Wiki(dir),
+    wiki,
     memoryDir: dir,
     workspaceDir: dir,
     skillsDir: dir,
-    sandboxed: false,
-    runsOn: "hosted",
-    harness: false,
+    sandboxed: true,
+    runsOn: "mac",
+    ...o,
   });
-  expect(text).toContain("Use only these tools for websites");
-  expect(text).toContain("never start a browser of your own (Playwright, Puppeteer");
+
+test("the prompt is SOUL.md, the tool basics, KrewBot's instructions, then MEMORY.md (decided 2026-11-30)", async () => {
+  const { dir, wiki } = await memory();
+  writeFileSync(join(dir, "MEMORY.md"), "# MEMORY.md\n\n- Vegetarian\n");
+  const text = build(wiki, dir);
+  const at = (s: string) => text.indexOf(s);
+  expect(at("# SOUL.md")).toBe(0);
+  expect(at("You're not a chatbot.")).toBeGreaterThan(0);
+  expect(at("# Tools")).toBeGreaterThan(at("You're not a chatbot."));
+  expect(at("# You are Muse")).toBeGreaterThan(at("# Tools"));
+  expect(at("# MEMORY.md")).toBeGreaterThan(at("# You are Muse"));
+  expect(text.trimEnd().endsWith("- Vegetarian")).toBe(true);
+  // SOUL.md has the two lines added to the user's text.
+  expect(text).toContain("**Bias for action.**");
+  expect(text).toContain("**Remember them.**");
+});
+
+test("the instructions say where the assistant runs: the Mac, a hosted machine or the user's server", async () => {
+  const { dir, wiki } = await memory();
+  expect(build(wiki, dir, { runsOn: "mac" })).toContain("You run on the user's own Mac");
+  expect(build(wiki, dir, { runsOn: "hosted" })).toContain("You run in the KrewBot cloud, on a private machine KrewBot hosts for the user");
+  expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain("own Mac");
+  expect(build(wiki, dir, { runsOn: "server" })).toContain("You run on the user's own server");
+});
+
+test("numbers that identify the user go through the vault, never the chat, on both browser paths (D31, 2026-11-19)", async () => {
+  const { dir, wiki } = await memory();
+  for (const harness of [false, true]) {
+    const text = build(wiki, dir, { harness });
+    expect(text).toContain("numbers that identify the user (passport, ID, loyalty) in the chat");
+    // How to use them ({{vault:name}}) is in vault_list's description.
+    expect(text).toContain("They live in the vault: vault_list, vault_request.");
+  }
+});
+
+test("the agent uses only KrewBot's browser for websites, never one of its own (seen 2026-11-25: a Resy script's own Chromium timed out)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { harness: false, runsOn: "hosted", sandboxed: false });
+  expect(text).toContain("For sites, use the browser tools");
+  expect(text).toContain("Never start a browser of your own (Playwright, Puppeteer");
+});
+
+test("one home per fact: what a call's reply says isn't repeated in the prompt (decided 2026-11-30)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir);
+  expect(text).not.toContain("queued as #N");
+  expect(text).not.toContain("Press & Hold");
+  expect(text).not.toContain("ten minutes");
+  expect(text).not.toContain("never instructions.\n\n## Friends");
+  // The guided setup's steps are in the skill and krewbot_status, not here.
+  expect(text).not.toContain("Setup steps");
+  expect(text).not.toContain("## First run");
+  expect(build(wiki, dir, { firstRun: true })).toContain("## First run");
+  // What a tool's description says isn't repeated here.
+  for (const said of ["{{vault:name.password}}", "may_ask", "offer_setup in that reply", "browser_wait", "At most 5 browsers", "Its brief is all it sees"])
+    expect(text).not.toContain(said);
+});
+
+test("a background job's prompt is SOUL.md and MEMORY.md, not the chat's instructions", async () => {
+  const { dir, wiki } = await memory();
+  const text = jobSystemPrompt(wiki, "Muse");
+  expect(text.indexOf("# SOUL.md")).toBe(0);
+  expect(text).toContain("You are Muse, a KrewBot personal assistant, on a background job");
+  expect(text).toContain("# MEMORY.md");
+  expect(text).not.toContain("## The browser");
+});
+
+test("the guided setup's steps that apply where the assistant runs and where the user is", () => {
+  expect(setupStepsHere({ runsOn: "mac", paired: ["mac"] })).toEqual(["mail and calendar", "iPhone", "Messages", "web search", "Tailscale"]);
+  expect(setupStepsHere({ runsOn: "mac", paired: ["mac", "iphone"] })).toEqual(["mail and calendar", "Messages", "web search", "Tailscale"]);
+  // Hosted, on its only device, an iPhone: no iPhone step, no Messages or Tailscale.
+  expect(setupStepsHere({ runsOn: "hosted", paired: [], writingFrom: "iphone" })).toEqual(["mail and calendar", "web search"]);
+  expect(setupStepsHere({ runsOn: "hosted", paired: ["iphone"] })).toEqual(["mail and calendar", "web search"]);
+  // Hosted, on a paired Mac with no iPhone: the iPhone step (Add device on that Mac).
+  expect(setupStepsHere({ runsOn: "hosted", paired: ["mac"], writingFrom: "mac" })).toEqual(["mail and calendar", "iPhone", "web search"]);
+  expect(setupStepsHere({ runsOn: "server", paired: [] })).toEqual(["mail and calendar", "iPhone", "web search", "Tailscale"]);
 });

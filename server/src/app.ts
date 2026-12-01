@@ -47,7 +47,7 @@ import { ownerCalendar } from "./friends/calendar.ts";
 import { Spaces } from "./spaces/spaces.ts";
 import { tailscaleTools } from "./mcp/tools/tailscale.ts";
 import { buildSystemInstructions } from "./memory/instructions.ts";
-import { hasMac } from "./skills/setup-steps.ts";
+import { hasMac, jobSystemPrompt, setupStepsHere } from "./memory/instructions.ts";
 import { Wiki } from "./memory/wiki.ts";
 import { flushAll } from "./core/flush.ts";
 import { ensureLanCertificate, type LanCertificate } from "./net/tls.ts";
@@ -107,7 +107,7 @@ import { TurnRunner } from "./turns/turn-runner.ts";
 import { procCpuSeconds, type CpuReader } from "./turns/stuck.ts";
 import { CheckIn, checkInOffsetMs } from "./checkin/check-in.ts";
 import { Feed } from "./feed/feed.ts";
-import { FeedInstructionsPage } from "./feed/instructions.ts";
+import { MemoryPage } from "./memory/page.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
 import { NewsPass } from "./feed/news-pass.ts";
@@ -153,7 +153,7 @@ import { Connections } from "./connections/connections.ts";
 import { MailAccounts } from "./mail/mail-accounts.ts";
 import { connectorTools } from "./mcp/tools/connectors.ts";
 import { webSearchTools } from "./mcp/tools/web-search.ts";
-import { ABOUT_ME } from "./memory/wiki.ts";
+import { MEMORY, SOUL } from "./memory/wiki.ts";
 import { feedTools } from "./mcp/tools/feed.ts";
 import { bugReportTools } from "./mcp/tools/bug-report.ts";
 import { BugReports } from "./telemetry/bug-reports.ts";
@@ -378,7 +378,11 @@ export interface Services {
   tracking: Tracking;
   feed: Feed;
   bugReports: BugReports;
-  feedInstructions: FeedInstructionsPage;
+  /** SOUL.md and MEMORY.md, the two pages the user sees (decided 2026-11-30). */
+  soul: MemoryPage;
+  memory: MemoryPage;
+  /** The guided setup's steps that apply here (krewbot_status lists them). */
+  setupSteps(): string[];
   checkIn: CheckIn;
   /** Names side chats still called "New chat" after their first exchange (F2). */
   chatTitles?: ChatTitler;
@@ -1093,7 +1097,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
       }),
       now: opts.clock,
     }),
-    feedInstructions: new FeedInstructionsPage(wiki),
+    soul: new MemoryPage(wiki, SOUL),
+    memory: new MemoryPage(wiki, MEMORY),
+    setupSteps: () => setupStepsHere({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform), writingFrom: lastPlatform() }),
     library: new Library(db, paths.workspace, attachments),
     spaces: new Spaces(paths.spaces, events),
     mailAccounts: new MailAccounts(db, events, secrets, opts.clock),
@@ -1239,6 +1245,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         paired: devices.list().map((d) => d.platform),
         writingFrom: lastPlatform(),
         harness: harnessGate.available,
+        firstRun: !settings.setupDone,
         friends: !friendsOn()
           ? undefined
           : late.friends
@@ -1666,7 +1673,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     api: services.accountsApi,
     tracking: services.tracking,
     feed: services.feed,
-    feedInstructions: () => services.feedInstructions.text(),
+    systemPrompt: () => jobSystemPrompt(wiki, settings.assistantName),
     commitMemory: (message) => wiki.commitIfChanged(message),
     chats,
     runHidden: (t) => services.turns.runHidden(t),
@@ -1711,8 +1718,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     timeZone: () => userTimeZone(),
     searchService: () => services.webSearch.service(),
     feed: services.feed,
-    feedInstructions: () => services.feedInstructions.text(),
-    aboutMe: () => wiki.read(ABOUT_ME),
+    memory: () => wiki.read(MEMORY),
+    systemPrompt: () => jobSystemPrompt(wiki, settings.assistantName),
     searches: searchLog,
     chats,
     runHidden: (t) => services.turns.runHidden(t),

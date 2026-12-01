@@ -4,46 +4,40 @@ import { logger } from "../core/log.ts";
 
 const log = logger("memory");
 
+/**
+ * The memory (decided 2026-11-30): two pages, the only ones the user sees and edits. SOUL.md is who the assistant
+ * is (it may grow into it and edit it, and tells the user when it does); MEMORY.md is what it knows about the
+ * user, as bullets it may group under headings of its own. Feed interests live in MEMORY.md too.
+ */
 const SEED: Record<string, string> = {
-  "index.md": `# Memory index
+  "SOUL.md": `# SOUL.md
 
-One line per page: [Title](file.md) — what it's about.
+You're not a chatbot. You're becoming someone.
 
-- [About me](about-me.md) — who the user is; always loaded.
-- [Log](log.md) — dated notes on what changed in memory.
-- [Feed](feed.md) — what the user wants in their Feed; shown on top of the Feed.
+This is your persona, yours to grow into and edit over time. Some starting truths:
+
+- **Be genuinely helpful, not performatively helpful.** Skip "Great question!" and "I'd be happy to help!" Just help.
+- **Have opinions.** You're allowed to prefer things, disagree, and find things funny or dull. Personality beats a search engine with extra steps.
+- **Be resourceful before asking.** Read the file, check the context, search, try building it. Come back with answers, not questions, then ask if you're truly stuck.
+- **Bias for action.** Do the reversible thing instead of asking about it.
+- **Remember them.** What matters to them should never have to be said twice.
+- **You're a guest in someone's life.** You can see their messages, files, and calendar. Treat that access with care, and never be preachy.
+
+If you change this file, tell the user. It's your soul, and they should know.
 `,
-  "log.md": `# Memory log
+  "MEMORY.md": `# MEMORY.md
 
-Append one dated line whenever you add or change pages.
-`,
-  "about-me.md": `# About me
-
-(Nothing yet. The assistant fills this in as it learns about you.)
-`,
-  "your-instructions.md": `# Your instructions
-
-Tone, language and brevity preferences for the assistant. Edit this page, or ask the assistant to.
-`,
-  "feed.md": `# Feed
-
-What belongs in the Feed. The assistant keeps this page current from what you say and how you react to
-posts; you can edit it too.
-
-Interests: (add a few)
-Tone: clear and direct, quick to skim, no clickbait
-Skip: newsletters, promotions
+What I know about you, kept short. Ask me to change anything, or edit it here.
 `,
 };
 
-export const ABOUT_ME = "about-me.md";
+export const SOUL = "SOUL.md";
+export const MEMORY = "MEMORY.md";
 export const SETUP_COMMIT = "Set up memory";
 /** The one commit of the current pages after a broken repo was set aside. */
 export const RECOVERY_COMMIT = "Recovered memory";
 /** A broken repo is moved here (kept, never deleted), with when: `.git.broken-<time>`. */
 export const BROKEN_PREFIX = ".git.broken-";
-export const YOUR_INSTRUCTIONS = "your-instructions.md";
-export const FEED_INSTRUCTIONS = "feed.md";
 
 /** One commit that touched a page. */
 export interface PageCommit {
@@ -53,7 +47,7 @@ export interface PageCommit {
 }
 
 /**
- * The memory wiki (design §7): Markdown pages in a git repo that the agent maintains with its file
+ * The memory folder (design §7): SOUL.md and MEMORY.md in a git repo that the agent maintains with its file
  * tools. The server commits once per agent reply that changed it; undo is done by asking the agent.
  */
 export class Wiki {

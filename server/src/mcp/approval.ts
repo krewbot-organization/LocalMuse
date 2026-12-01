@@ -40,8 +40,10 @@ export async function withApproval(
   }
   // Workers D24: the chat's agent finishing an ended worker's approved checkout pays on that approval (same site).
   if (what.kind === "purchase" && approvals.takeCheckout(ctx.chatId, (args as { url?: string }).url)) return act();
-  const a = approvals.queue(ctx.chatId, tool, key, action, what);
-  return {
-    text: `This needs the user's approval and is queued as #${a.id}. Don't wait and don't retry: carry on with the rest of the work, and list #${a.id} as pending at the end of your reply. When it's approved you'll be told to do it; then call this tool again with exactly the same arguments.`,
-  };
+  return { text: queuedText(approvals.queue(ctx.chatId, tool, key, action, what).id) };
+}
+
+/** What the agent is told when a call is queued for the user's approval: by our own tools and by the engine's hook. */
+export function queuedText(id: number): string {
+  return `This needs the user's approval and is queued as #${id}. Don't wait and don't retry: carry on with the rest of the work, and list #${id} as pending at the end of your reply, with what it does. Never tell the user to ignore or decline it: an approval you no longer need simply isn't used. When it's approved you'll be told to do it; then call this tool again with exactly the same arguments.`;
 }

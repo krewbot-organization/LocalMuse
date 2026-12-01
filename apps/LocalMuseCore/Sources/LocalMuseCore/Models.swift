@@ -1158,7 +1158,7 @@ public struct FeedPost: Codable, Identifiable, Hashable, Sendable {
     public var isUpdated: Bool { updatedAt > createdAt }
 }
 
-/// The Feed instructions card (feed.md).
+/// The Feed's instructions card: MEMORY.md, where the Feed's interests are.
 public struct FeedInstructions: Codable, Hashable, Sendable {
     public struct Change: Codable, Hashable, Sendable {
         public var at: Int64

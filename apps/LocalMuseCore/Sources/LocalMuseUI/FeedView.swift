@@ -1,6 +1,6 @@
-// The Feed (feed-design.md §6): the instructions card (feed.md) on top, then cards grouped by day with a
-// thin "New" divider. Tapping a card opens its source; the menu has Open in chat, Track this, Less like
-// this and Hide. On the iPhone, swipe right tracks and swipe left hides.
+// The Feed (feed-design.md §6): the MEMORY.md card (where the Feed's interests are) on top, then cards grouped
+// by day with a thin "New" divider. Tapping a card opens its source; the menu has Open in chat, Track this,
+// Less like this and Hide. On the iPhone, swipe right tracks and swipe left hides.
 import LocalMuseCore
 import SwiftUI
 
@@ -210,7 +210,7 @@ struct FeedView: View {
 
     private func suggestInterests() {
         guard let main = session.mainChat else { return }
-        session.drafts[main.id] = "Suggest a few interests for my Feed from what you know about me, and add the ones I pick to feed.md."
+        session.drafts[main.id] = "Suggest a few interests for my Feed from what you know about me, and add the ones I pick to my memory."
         openChat(main.id)
     }
 
@@ -323,7 +323,7 @@ struct NewDivider: View {
     }
 }
 
-/// feed.md as a card: collapsed to 2 lines with Edit; the agent's latest change in one line with Undo.
+/// MEMORY.md (where the Feed's interests are) as a card: collapsed to 2 lines with Edit; the agent's latest change in one line with Undo.
 struct FeedInstructionsCard: View {
     let session: Session
     let startExpanded: Bool

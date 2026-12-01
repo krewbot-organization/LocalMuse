@@ -896,7 +896,7 @@ export const FeedPost = Type.Object({
 });
 export type FeedPost = Static<typeof FeedPost>;
 
-/** The Feed instructions page (feed.md in the memory wiki), shown as the card on top of the Feed. */
+/** MEMORY.md, where the Feed's interests are, shown as the card on top of the Feed. */
 export const FeedInstructions = Type.Object({
   text: Type.String(),
   lastAgentChange: Type.Optional(
