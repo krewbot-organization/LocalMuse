@@ -188,8 +188,9 @@ changed by editing the file, every device gets a notice.
   how long a device waiting for approval may come back with the token it asked with (default 60);
   logMaxAgeSeconds how recent the account log must be (default 60: older, it's read again first, and the join
   is refused while it can't be). Leave them as they are unless the user asks: they're for staging and tests.
-- **account.ownerHash**, **account.root**, **account.adminKey:** hosted only, set by the gateway's policy (the
-  owner's account, its first device, and the admin's approval key). Anywhere else they mean nothing: a
+- **account.ownerHash**, **account.root**, **account.adminKey**, **account.purchase:** hosted only, set by the
+  gateway's policy (the owner's account, its first device, the admin's approval key, and whether a KrewBot Cloud
+  purchase made the account: then its devices join with their key and approval alone, having no Apple ID). Anywhere else they mean nothing: a
   self-hosted assistant's owner is set by its host Mac and kept in its database, not in settings.json, so
   editing settings can't change who owns it (`krewbot account status` shows it).
 - **cloud.moveKeyIds:** the key IDs of the KrewBot cloud's move key, which signs the ticket of a move to the cloud

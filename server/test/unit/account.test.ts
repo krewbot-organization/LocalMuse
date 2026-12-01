@@ -153,7 +153,7 @@ describe("the account at an assistant", () => {
   let logUp: boolean;
   let reads: number;
   let pushed: Array<{ to: string[]; n: Notice }>;
-  let hosted: { ownerHash?: string; root?: string; adminKey?: string } | undefined;
+  let hosted: { ownerHash?: string; root?: string; adminKey?: string; purchase?: true } | undefined;
   let mac: Identity;
 
   const joinToken = async (key: Identity, sub = SUB, iat = nowS) => apple.token({ sub, nonce: await joinNonce(key.publicJwk), iat });
@@ -359,6 +359,56 @@ describe("the account at an assistant", () => {
     nowS += 120;
     await account.syncAll();
     expect(account.status().owner?.oh).toBe(oh);
+  });
+
+  test("D190: a purchase-made account (no Apple ID): the root and chained devices get in by their key; nothing else", async () => {
+    const poh = await accountHash("purchase:2000000000000001");
+    const [first, second, stranger, admin] = await Promise.all([
+      generateIdentity(),
+      generateIdentity(),
+      generateIdentity(),
+      generateIdentity(),
+    ]);
+    hosted = { ownerHash: poh, root: first.id, adminKey: admin.id, purchase: true };
+    const tokenless = (key: Identity, chain: string[] = []) =>
+      account.admitJoin({ did: key.id, key: key.publicJwk, oh: poh, join: { chain }, name: "iPhone", platform: "iphone" });
+    // The root (the cloud wrote it into the policy), with no token at all.
+    expect(await refusal(tokenless(first))).toBe("admitted");
+    await devices.addRelayDevice(first.id, "iPhone", "iphone", { oh: poh, joinedVia: "account" });
+    // Another key: waits for approval (a card on the root), even with autoJoin on.
+    log.push(
+      await sign(
+        "lm-acctlog",
+        { oh: poh, iat: nowS, jti: crypto.randomUUID(), chain: [], op: "setting", value: { autoJoin: true } },
+        first,
+      ),
+    );
+    nowS += 120;
+    expect(await refusal(tokenless(stranger))).toBe("approval_needed");
+    expect(pushed.at(-1)!.n.join).toMatchObject({ did: stranger.id, oh: poh });
+    // Approved by the root, or by the cloud's admin key (a restore on a new iPhone, D190): in, and the account's
+    // devices here hear of it.
+    expect(await refusal(tokenless(second, [await approve(first, second.id, poh)]))).toBe("admitted");
+    pushed = [];
+    expect(await refusal(tokenless(stranger, [await approve(admin, stranger.id, poh)]))).toBe("admitted");
+    expect(pushed.at(-1)!.n.join).toMatchObject({ did: stranger.id, joined: true });
+    // A chain for another account, or a removed key, doesn't do.
+    const other = await generateIdentity();
+    expect(await refusal(tokenless(other, [await approve(first, other.id, oh)]))).toBe("approval_needed");
+    log.push(await sign("lm-acctlog", { oh: poh, iat: nowS, jti: crypto.randomUUID(), chain: [], op: "remove", did: second.id }, first));
+    nowS += 120;
+    await account.syncAll();
+    expect(await refusal(tokenless(second, [await approve(first, second.id, poh)]))).toBe("removed_key");
+  });
+
+  test("D190: without the purchase mark, a hosted account still needs Apple's token", async () => {
+    const first = await generateIdentity();
+    hosted = { ownerHash: oh, root: first.id };
+    expect(
+      await refusal(
+        account.admitJoin({ did: first.id, key: first.publicJwk, oh, join: { chain: [] }, name: "iPhone", platform: "iphone" }),
+      ),
+    ).toBe("bad_token");
   });
 
   test("registration: an lm-acctadd for the accounts service, signed by this assistant", async () => {
