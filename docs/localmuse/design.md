@@ -2115,6 +2115,9 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     its media server; its turn model is licensed only for LiveKit).
   - **V3 — Starts alpha** (`alpha.voiceCalls`, [alpha-features.md](alpha-features.md)): off for every
     assistant until its owner turns it on.
+  - **V4 — iPhone and Mac; on the iPhone a real call.** A call button in chat on both. The iPhone uses CallKit:
+    it keeps going with the screen locked, shows in the Dynamic Island, works with AirPods and CarPlay, and Siri
+    can start it ("Call KrewBot"). The Mac has an in-app call screen.
 
 **Push notifications:**
 
