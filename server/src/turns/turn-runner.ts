@@ -1,4 +1,4 @@
-import { WORKER_NOTE } from "../runtime/claude/claude-engine.ts";
+import { WORKER_NOTE } from "../memory/instructions.ts";
 import { realpathSync } from "node:fs";
 import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
@@ -7,6 +7,7 @@ import { commandHosts, PLACEHOLDER, sendHosts, Vault } from "../vault/vault.ts";
 import type { Approvals } from "../approvals/approvals.ts";
 import { STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
+import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
 import { callKey, evaluate, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
 import { blockedMessage, sandboxHint } from "../permissions/access.ts";
@@ -131,8 +132,8 @@ export interface HiddenTurn {
   /** Extra rule checked before the normal guard: a reason to refuse the call, or undefined to go on. */
   refuse?(call: NeutralCall, rawName: string): string | undefined;
   /**
-   * In place of the assistant's own instructions and workspace: a session that must not see the owner's
-   * memory (answering a friend, friends.md) gets its own prompt and an empty folder.
+   * In place of the assistant's own instructions: a background job's (the check-in, the news pass, titles), or
+   * a session that must not see the owner's memory (answering a friend, friends.md; it gets an empty folder too).
    */
   systemPrompt?: string;
   cwd?: string;
@@ -590,7 +591,11 @@ export class TurnRunner {
       if (this.chats.worker(a.chatId).state !== "running") this.checkoutLeft(parent, a);
       return;
     }
-    this.sendSystem(parent ?? a.chatId, `#${a.id} approved, do it now: ${a.action}`, { hidden: true });
+    this.sendSystem(
+      parent ?? a.chatId,
+      `#${a.id} approved, do it now: ${a.action}. Do exactly that if the task still needs it; if you have since got there another way, don't redo it, and say so in one line.`,
+      { hidden: true },
+    );
   }
 
   /** An ended worker's approved checkout: its chat's agent finishes it in its own browser (D24). */
@@ -894,7 +899,7 @@ export class TurnRunner {
       .pop();
     const text = last ? textOf(last) || last.error || "" : "";
     const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
-    const result = ended.result ?? "done"; // the same as its Workers row (chat-store runResult)
+    const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
     // Quiet when a success says so (D27, D44: nothing found and nothing for the user to do): it then shows in its Schedules row and its chat only (D28).
     if (ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text)) return { result, told };
     if (!this.chats.exists(chatId)) return { result, told };
@@ -904,7 +909,7 @@ export class TurnRunner {
         chatId,
         title,
         ended.state === "done"
-          ? `The scheduled task "${title}" finished (its run is in Workers). Its result:\n${report}`
+          ? `The scheduled task "${title}" finished (its run opens from its Schedules row). Its result:\n${report}`
           : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
       ),
     };
@@ -1265,7 +1270,7 @@ export class TurnRunner {
     return {
       decision: "queued",
       approvalId: approval.id,
-      reason: `This needs the user's approval and is queued as #${approval.id}. Don't wait and don't retry: carry on with the rest of the work, and list #${approval.id} as pending at the end of your reply.`,
+      reason: queuedText(approval.id),
     };
   }
 

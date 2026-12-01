@@ -10,11 +10,9 @@ import type { Connector } from "../protocol/models.ts";
 import { AccountRefusal } from "../account/apple.ts";
 import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
 import { toConversation } from "../friends/friends.ts";
-import { wikiPages } from "../friends/answer.ts";
 import type { PublicJwk } from "../protocol/http.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
-import { YOUR_INSTRUCTIONS } from "../memory/wiki.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
 import { finishSetup } from "../settings/first-run.ts";
 import { applyChange, submitSecret, undoChange } from "../settings/agent-settings.ts";
@@ -147,9 +145,6 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("feed.hide", ({ id }) => ({ post: s.feed.hide(id) }));
   r.on("feed.lessLikeThis", ({ id }) => ({ post: s.feed.lessLikeThis(id) }));
   r.on("feed.track", ({ id }) => s.feed.track(id));
-  r.on("feed.instructions.get", () => s.feedInstructions.get());
-  r.on("feed.instructions.set", ({ text }) => s.feedInstructions.set(text));
-  r.on("feed.instructions.undo", () => s.feedInstructions.undo());
 
   r.on("accounts.list", () => ({ accounts: s.accountsApi.all() }));
   r.on("accounts.connectMail", async (p) => ({ account: await s.mailAccounts.connect(p) }));
@@ -198,7 +193,6 @@ export function buildRouter(s: Services): RpcRouter {
     const f = s.friends.get(friendId);
     return { conversation: toConversation(s.friends.ask(f, message, null)) };
   });
-  r.on("friends.wikiPages", () => ({ pages: wikiPages(s.wiki.dir) }));
   r.on("friends.conversations", ({ friendId }) => ({ conversations: s.friends.conversations(s.friends.get(friendId).id) }));
   r.on("friends.messages", ({ friendId, conversationId, before, limit }) => ({
     messages: s.friends.messages(s.friends.get(friendId).id, { conversationId, before, limit }),
@@ -838,11 +832,11 @@ export function buildRouter(s: Services): RpcRouter {
     }
     return { info: s.info() };
   });
-  r.on("instructions.get", () => ({ text: s.wiki.read(YOUR_INSTRUCTIONS) }));
-  r.on("instructions.set", async ({ text }) => {
-    await s.wiki.write(YOUR_INSTRUCTIONS, text, "Edit your instructions");
-    return { text: s.wiki.read(YOUR_INSTRUCTIONS) };
-  });
+  // SOUL.md and MEMORY.md, the cards at the end of Settings → KrewBot (decided 2026-11-30).
+  const pages = { soul: s.soul, memory: s.memory };
+  r.on("memory.get", ({ page }) => pages[page].get());
+  r.on("memory.set", ({ page, text }) => pages[page].set(text));
+  r.on("memory.undo", ({ page }) => pages[page].undo());
 
   r.on("tailscale.status", () => s.tailscale.state());
   // Signing in is asking for the built-in node: it's turned on first (settings.json tailscale.enabled).

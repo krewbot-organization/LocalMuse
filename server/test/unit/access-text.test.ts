@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MANUAL_PAGES } from "../../src/mcp/tools/manual.ts";
+import { MANUAL_NAMES, manualPage } from "../../src/mcp/tools/manual.ts";
 import { buildSystemInstructions } from "../../src/memory/instructions.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
 import { blockedMessage, OUTSIDE_SANDBOX_TOOL, sandboxHint, USE_FILE_TOOL } from "../../src/permissions/access.ts";
@@ -44,9 +44,10 @@ describe("the prompt's Access section", () => {
     }
   });
 
-  test("names every ask group and every forbidden group from the policy", () => {
-    const s = accessSummary({ sandboxed: true, onMac: true }).replace(/\n {2}/g, " ");
-    for (const g of [...ASKS, ...FORBIDDEN]) expect(s).toContain(g.short);
+  test("names no ask or forbidden list: a call's reply says what happens (decided 2026-11-30)", () => {
+    const s = accessSummary({ sandboxed: true, onMac: true });
+    for (const g of [...ASKS, ...FORBIDDEN]) expect(s).not.toContain(g.what);
+    expect(s).toContain("the tool's reply says what to do next");
   });
 
   test("offers the card only where there's a sandbox", () => {
@@ -63,14 +64,6 @@ describe("the prompt's Access section", () => {
       expect(flat(m)).not.toContain("ask in a line");
       expect(flat(m)).toContain("install what the task needs without asking, and say so in your reply");
     }
-  });
-
-  test("the browser's asks match the browser rules: paying on a card, sending, deleting (2026-11-19)", () => {
-    const s = accessSummary({ sandboxed: true, onMac: true }).replace(/\n {2}/g, " ");
-    expect(s).toContain(
-      "in the browser: paying (a card every time), sending, deleting, and submitting with the browser tools (not browser-harness)",
-    );
-    expect(s).not.toContain("buying or posting in the browser");
   });
 });
 
@@ -107,7 +100,14 @@ describe("the wrong claims stay gone (sandbox-design, contradictions 1, 2, 7, 9)
   const toolSources = readdirSync(join(import.meta.dir, "../../src/mcp/tools")).map((f) =>
     readFileSync(join(import.meta.dir, "../../src/mcp/tools", f), "utf8"),
   );
-  const texts = [prompt(true), prompt(false), prompt(false, "server"), accessPage(), ...Object.values(MANUAL_PAGES), ...toolSources];
+  const texts = [
+    prompt(true),
+    prompt(false),
+    prompt(false, "server"),
+    accessPage(),
+    ...MANUAL_NAMES.map((n) => manualPage(n)!),
+    ...toolSources,
+  ];
   test.each([
     [/anything external/i],
     [/only (read and write )?(the|your) workspace(,)? and the memory/i],

@@ -99,7 +99,12 @@ export default {
     // Each model request: the turn's instructions, and only the tools KrewBot lets it see.
     await ctx.session.hook("context", async (e) => {
       const turn = await ask("/context", { sessionID: e.sessionID });
-      if (turn.system) e.system.push({ type: "text", text: turn.system });
+      // The agent's own system prompt is the first block (a stand-in, so OpenCode's coding prompt is left out):
+      // the turn's prompt takes its place. The blocks after it (the model, the date and environment, skills) stay.
+      if (turn.system) {
+        if (e.system[0]) e.system[0] = { ...e.system[0], text: turn.system };
+        else e.system.push({ type: "text", text: turn.system });
+      }
       const builtin = turn.builtin || [];
       const hidden = turn.hidden || [];
       for (const name of Object.keys(e.tools)) {

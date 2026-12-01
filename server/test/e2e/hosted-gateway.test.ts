@@ -96,6 +96,9 @@ describe("a hosted machine and its gateway", () => {
     expect(idle!.nextDueAt as number).toBeLessThan(idle!.nextUserDueAt as number);
     // D117: no message sent yet, so no use to count from; D120: the answer's park date names when to tell the devices.
     expect(idle!.lastUseAt).toBeNull();
+    // The gateway saw the hand-over first; its answer (the park date) is kept once it's back (a slow machine: later).
+    const parking = t.app.services.parking as unknown as { num(key: string): number | undefined };
+    await until("the hand-over's answer", () => parking.num("parking.parksAt") !== undefined);
     expect(t.app.services.parking.noticeDueAt()).toBeUndefined(); // parked: nothing to say
     t.app.services.parking.upReported({});
     expect(t.app.services.parking.noticeDueAt()).toBe((parksAt - 86_400) * 1000);
@@ -304,9 +307,11 @@ describe("Add device on a hosted assistant (the cloud's D135)", () => {
       await t.app.services.turns.idle(t.mainChatId);
       const system = JSON.stringify(t.fake.mainRequests.at(-1)!.body.system);
       expect(system).toContain("right now from their iPhone");
-      expect(system).toContain("never say you run at home or on their Mac");
+      expect(system).toContain("in the KrewBot cloud");
+      expect(system).toContain("never at home or on their Mac");
       expect(system).not.toContain("right now from their Mac");
-      expect(system).not.toContain("`offer_setup` with `iphone`");
+      // The guided setup's steps (krewbot_status lists them) leave out the iPhone they're on.
+      expect(t.app.services.setupSteps()).toEqual(["mail and calendar", "web search"]);
     } finally {
       await t.stop();
       gw.stop();

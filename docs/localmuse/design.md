@@ -563,7 +563,7 @@ This document records every decision from the two design interviews (2026-11-05 
   (re)connect, which the Mac's relay watch does on every wake (decided 2026-11-12): `BACKGROUND_METHODS` in
   `wake-clock.ts` (server.info, sync.since, the list reloads, messages.list, mac.register,
   devices.setPushToken, relay.status/enroll, mac.result, and an open screen's reload: library.list,
-  spaces.get, browser.watch/unwatch, skills.list, vault.list, feed.instructions.get, instructions.get).
+  spaces.get, browser.watch/unwatch, skills.list, vault.list, memory.get).
   `chats.markRead` never counts (2026-11-13: an open chat marks itself read on every reconnect), nor does
   `feed.markSeen` (S9: the Feed marks itself seen when shown). A user
   action always re-arms the usual window, and every finished scheduled run tells the clock (C5/C6). New methods count by default. Connecting alone doesn't. Same `lm-idle` and next due time; the
@@ -854,19 +854,15 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
 
 ## 7. Memory and identity
 
-- **Memory is a Karpathy-style LLM wiki only:**
-  - Markdown pages, `index.md` and `log.md`;
-  - an always-loaded **"about me"** page;
-  - no work-shaped categories.
-- **The agent maintains it** with its file tools, following auto-loaded instructions, and updates it inline
-  during conversations. Transcripts are not copied into `raw/`, because SQLite has them.
-- **The wiki is a git repo.**
-  - The server commits once per agent reply that changed it.
-  - You undo by asking the agent; there is no history screen.
+- **Memory is two pages** (decided 2026-11-30), both in every prompt: **SOUL.md**, who the assistant is (it
+  may edit it, and tells you), and **MEMORY.md**, what it knows about you (the Feed's interests under a Feed
+  heading). The agent maintains them with its file tools; the folder is a git repo, committed once per agent
+  reply that changed it.
 - **Identity:**
   - You name the assistant at first run (the default is the app name).
   - Built-in instructions are ours and update with the app.
-  - One **"Your instructions"** page holds tone, language and brevity. You can edit it, or ask the agent to.
+  - The **SOUL.md and MEMORY.md cards** at the end of Settings → KrewBot open each page to read and edit, with
+    Undo for the assistant's latest change.
 
 ## 8. Agent tools: our MCP endpoint
 
@@ -1918,30 +1914,31 @@ Messages and container behaviour:
 
 ## 16. iPhone, navigation and other surfaces
 
-**iPhone:**
+**Only what you have (2026-11-30):** fewer choices on screen. A row shows only once there's something
+behind it, so a new user sees the main chat, Feed, To-do, Library and chats, and the rest arrives as they
+use it. To-do is the user-facing name of Tracking (§11; tools, protocol and storage keep `tracking`).
 
-- **Tabs:** Chat (the pinned main chat), Feed, Tracking and Library.
-- **Side menu:**
-  - side chats (unread dots, archived folded);
-  - New chat and Search;
-  - live browsers, while any are open;
-  - Spaces and pinned Spaces;
-  - Settings, Schedules, Approvals waiting and Devices.
+**Mac and iPad:** one flat sidebar, no group headers, in this order:
 
-**Mac:** a sidebar grouped around what you do. On top is the main chat, with Muse's face and what she's
-up to. Below it come five groups:
+- the main chat, with Muse's face and what she's up to;
+- **Approvals**, only while one is waiting (with the count), and one row per **live browser** (its page
+  title), only while it's open: they need you now. A row opens the live view; a browser card's "Open
+  browser" opens the same screen;
+- **Feed**, **To-do** (with the open count) and **Library**;
+- **Spaces** (the Library's Spaces) with the pinned Spaces, once there's a Space, and **Schedules**, once
+  there's a schedule (paused ones count);
+- Friends (alpha, §friends);
+- **Chats:** New chat as the first row (⌘N), then side chats and Archived.
 
-- **Needs you:** Tracking and Approvals waiting.
-- **Live browsers:** one row per open browser (its page title), shown only while any are open. A row
-  opens the live view; a browser card's "Open browser" opens the same screen.
-- **What's new:** the Feed.
-- **Your stuff:** the Library, Spaces (always there: the Library's Spaces) and pinned Spaces.
-- **Automation:** Schedules.
-- **Chats:** New chat as the first row (⌘N), then side chats.
+When the last approval, browser, Space or schedule goes while its page is open, the main chat opens. Workers
+(§12) have no screen: while one runs, its chat shows it above the message box with its status and Stop, and a
+schedule's runs open from its Schedules row. Devices and Settings sit in the sidebar's footer. Search is the
+sidebar's field (⌘K).
 
-Devices and Settings sit in the sidebar's footer. Search is the sidebar's field (⌘K). The iPhone keeps its
-four tabs (Chat, Feed, Tracking, Library). Its chat list has the same groups for the remaining destinations,
-live browsers and Spaces included.
+**iPhone:** four tabs, Chat (the pinned main chat), Feed, To-do and Library. The Chat tab's list (one step
+back from the main chat) has the same rows for the rest: approvals and browsers on top, then Spaces and
+Schedules when there are any, then the chats. Search is the field at the top of that list. Settings and
+Devices are behind its gear.
 
 **Several assistants (2026-11-24; the relay and the server already allowed several per device):** a device
 can be paired with several assistants at once: the Mac's own (Host mode), ones on another machine, ones
@@ -1951,6 +1948,9 @@ and push grant, offline cache and unsent text. `AssistantList` (`LocalMuseUI`) k
 person sets and knows which one is in front; forgetting one removes only what this device kept for it, and
 the assistant and its data stay where it runs.
 
+- **Only once there's a choice:** the rail and the iPhone's switcher show with two or more assistants (or one
+  on the account waiting to be added here). With one, another is added from Settings → Account → "Add an
+  assistant…".
 - **Switcher, Mac:** a rail along the window's left edge, as in a team chat app. Each assistant shows as its
   own face in its colours, with a pill beside the one in front, a status dot (connected, connecting, asleep,
   not connected) and a count of what's new (unread and approvals). A tooltip names it and where it runs (on

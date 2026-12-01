@@ -113,23 +113,19 @@ final class MacUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "Mac, keep awake on")
     }
 
-    /// A worker (the test server's "worker:", workers D8, D12, D18): the chat goes on; Workers lists it running;
-    /// its transcript (its brief first) takes no messages; Stop there ends it. (A worker's words arrive whole, at its end.)
-    func testAWorkerShowsInWorkersWithItsLiveTranscriptAndStop() {
+    /// A worker (the test server's "worker:", workers D45): the chat goes on and shows it running with Stop; no
+    /// Workers row; stopped, it goes.
+    func testARunningWorkerShowsInItsChatWithStop() {
         let field = app.composer
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.click()
         field.typeText("worker:Compare lamp prices\r")
         app.waitFor("I've handed it to a worker.", timeout: 60)
-        open("Workers")
-        app.waitFor("Compare lamp prices", timeout: 30)
-        app.waitFor("Running")
-        app.element(containing: "Compare lamp prices").click()
-        app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
-        XCTAssertFalse(app.composer.exists, "a worker's transcript takes no messages")
-        attachSettled(app.windows.firstMatch, "Mac, a worker's transcript")
-        app.waitFor("Stop").click()
-        app.waitFor("Stopped", timeout: 30)
+        app.waitFor("Running", timeout: 30)
+        XCTAssertFalse(app.outlines.firstMatch.element(containing: "Workers").exists, "workers have no sidebar row")
+        attachSettled(app.windows.firstMatch, "Mac, a running worker in its chat")
+        app.buttons["worker.stop"].click()
+        app.waitUntilGone("Running", timeout: 30)
     }
 
     /// A worker's approval card shows in the chat that started it, with the worker's name; answering it there
@@ -140,9 +136,12 @@ final class MacUITests: XCTestCase {
         field.click()
         field.typeText("workerpush:Push the code\r")
         app.waitFor("From the worker “Push the code”", timeout: 60)
+        // The Approvals row shows only while one waits.
+        XCTAssertTrue(app.outlines.firstMatch.element(containing: "Approvals").waitForExistence(timeout: 10))
         attachSettled(app.windows.firstMatch, "Mac, a worker's approval in its chat")
         app.buttons["Don't allow"].firstMatch.click()
         app.waitUntilGone("From the worker “Push the code”")
+        XCTAssertTrue(app.outlines.firstMatch.element(containing: "Approvals").waitForNonExistence(timeout: 10))
     }
 
     func testFeedCardsAndContextMenu() {
@@ -159,8 +158,8 @@ final class MacUITests: XCTestCase {
         app.waitUntilGone("Humanoid robots reach a second carmaker")
     }
 
-    func testTrackingLibrarySchedulesAndSettings() {
-        open("Tracking")
+    func testToDoLibrarySchedulesAndSettings() {
+        open("To-do")
         app.waitFor("Sign the Acme PO")
         app.waitFor("Renew car insurance")
 
@@ -193,9 +192,36 @@ final class MacUITests: XCTestCase {
         app.scrollTo("Background check-in")
     }
 
+    /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards (2026-11-30): open one, edit and save it.
+    func testSoulAndMemoryCards() {
+        open("Settings")
+        settingsCategory("muse")
+        XCTAssertFalse(app.staticTexts["Your instructions"].exists)
+        _ = app.scrollTo("Soul and memory")
+        let soul = app.descendants(matching: .any)["memory.card.soul"]
+        XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
+        XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
+        attachSettled(app.windows.firstMatch, "mac-soul-memory-cards")
+        soul.click()
+        app.waitFor("You're not a chatbot", timeout: 10)
+        app.buttons["memory.edit"].click()
+        let editor = app.textViews["memory.editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.click()
+        editor.typeKey(.downArrow, modifierFlags: .command)
+        editor.typeText("\n- Use metric units.")
+        app.buttons["memory.save"].click()
+        app.waitFor("Use metric units.", timeout: 10)
+        attachSettled(app.windows.firstMatch, "mac-soul-saved")
+        app.buttons["Done"].click()
+        app.descendants(matching: .any)["memory.card.memory"].click()
+        app.waitFor("What I know about you", timeout: 10)
+        attachSettled(app.windows.firstMatch, "mac-memory-sheet")
+    }
+
     /// B7 (beta feedback, 2026-11-25): clicking a Tracking item opens it, with its details and actions.
     func testClickingATrackingItemOpensIt() {
-        open("Tracking")
+        open("To-do")
         app.element(containing: "Quote expires Friday").click()
         XCTAssertTrue(app.element(containing: "From the chat").waitForExistence(timeout: 10), "clicking did nothing")
         XCTAssertTrue(app.buttons["Open in chat"].exists)
@@ -289,8 +315,7 @@ final class MacUITests: XCTestCase {
 
     func testLiveBrowserTakeOverAndHandBack() throws {
         try requireSeededBrowser()
-        // Open browsers are rows in the sidebar's Live browsers group.
-        app.waitFor("Live browsers")
+        // An open browser is a row at the top of the sidebar, while it's open.
         open("Seeded page")
         XCTAssertTrue(app.descendants(matching: .any)["browser.live"].waitForExistence(timeout: 20))
         app.buttons["browser.takeOver"].click()

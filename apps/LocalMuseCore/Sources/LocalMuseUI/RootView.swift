@@ -1,7 +1,8 @@
-// Navigation shared by the Mac, iPad and iPhone (design §13, §16). The Mac and iPad have one grouped
-// sidebar: Muse's chat; Needs you; Live browsers (while any are open); What's new; Your stuff (with
-// Spaces); Automation; Chats; Friends, Devices and Settings at the bottom. The iPhone has tabs (Chat, Feed, Tracking, Library, Workers); the Chat tab opens on Muse, with the grouped
-// list one step back and Settings, Friends and Devices behind its gear.
+// Navigation shared by the Mac, iPad and iPhone (design §13, §16). The Mac and iPad have one flat sidebar that
+// shows only what the person has: Muse's chat; Approvals and live browsers while there are any; Feed, To-do,
+// Library; Spaces and Schedules once one exists; Friends (alpha); Chats; Devices and Settings at the bottom. The
+// iPhone has tabs (Chat, Feed, To-do, Library); the Chat tab opens on Muse, with the list one step back and Settings
+// and Devices behind its gear. Workers have no screen of their own: a running one shows in its chat.
 import LocalMuseCore
 import SwiftUI
 
@@ -14,7 +15,6 @@ public enum Destination: Hashable {
     case spaces
     case search
     case schedules
-    case workers
     case approvals
     case devices
     /// Other people's assistants (friends.md); with Devices, since both are invited by QR or link.
@@ -113,7 +113,7 @@ public struct RootView: View {
     @State private var friendsOff = false
 
     #if os(iOS)
-    enum Tab: Hashable { case chat, feed, tracking, library, workers }
+    enum Tab: Hashable { case chat, feed, tracking, library }
     @State private var tab: Tab = .chat
 
     public var body: some View {
@@ -157,16 +157,12 @@ public struct RootView: View {
                 .tabItem { Label("Feed", systemImage: "newspaper") }
                 .tag(Tab.feed)
             NavigationStack { screen(.tracking) }
-                .tabItem { Label("Tracking", systemImage: "checklist") }
+                .tabItem { Label("To-do", systemImage: "checklist") }
                 .badge(openTracking)
                 .tag(Tab.tracking)
             NavigationStack { screen(.library) }
                 .tabItem { Label("Library", systemImage: "books.vertical") }
                 .tag(Tab.library)
-            NavigationStack { screen(.workers) }
-                .tabItem { Label("Workers", systemImage: "person.2.wave.2") }
-                .badge(session.runningWorkers)
-                .tag(Tab.workers)
         }
     }
     #else
@@ -310,13 +306,25 @@ public struct RootView: View {
         #endif
     }
 
-    /// The Mac and iPad sidebar has every destination; on the iPhone, Feed, Tracking and Library are tabs.
+    /// The Mac and iPad sidebar has every destination; on the iPhone, Feed, To-do and Library are tabs.
     private var showsAll: Bool {
         #if os(macOS)
         true
         #else
         sizeClass == .regular
         #endif
+    }
+
+    /// Rows for what comes and goes appear only while there's something there; an open page whose row went
+    /// (the last approval answered, the last browser closed) gives way to the main chat.
+    private func shows(_ d: Destination) -> Bool {
+        switch d {
+        case .approvals: !session.pendingApprovals.isEmpty
+        case .browser(let id): session.browsers.contains { $0.id == id }
+        case .spaces: !session.spaces.isEmpty
+        case .schedules: !session.schedules.isEmpty
+        default: true
+        }
     }
 
     private var chatSplit: some View {
@@ -413,10 +421,13 @@ public struct RootView: View {
         .onChange(of: session.mainChat?.id) { _, id in
             if selection == nil, let id { selection = .chat(id) }
         }
+        .onChange(of: selection.map(shows) == false) { _, gone in
+            if gone, let main = session.mainChat { selection = .chat(main.id) }
+        }
     }
 
-    /// Grouped around what you do (design §13): talk to Muse; what needs you; what's new; your stuff;
-    /// what runs on its own; then your other chats. Devices and Settings sit at the bottom.
+    /// Only what the person has (design §16): Muse's chat; what needs you now; Feed, To-do, Library; Spaces and
+    /// Schedules once there's one; then the other chats. Devices and Settings sit at the bottom.
     /// The sidebar: its list, and on the Mac the footer under it (stacked, not over it: the sidebar list ignores a
     /// bottom inset, so an inset footer covered its last chats).
     @ViewBuilder private var sidebar: some View {
@@ -446,6 +457,10 @@ public struct RootView: View {
         .navigationSplitViewColumnWidth(min: 220, ideal: 250)
         #else
         sidebarList
+            // Return opens the results (their page has its own field); the list leaves search mode, so its gear
+            // and title are back when you come back.
+            .searchable(text: $searchQuery, isPresented: $searchPresented, prompt: "Search")
+            .onSubmit(of: .search) { searchPresented = false; selection = .search; preferredColumn = .detail }
         #endif
     }
 
@@ -456,53 +471,37 @@ public struct RootView: View {
                     .tag(Destination.chat(main.id))
                     .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
             }
-            Section("Needs you") {
-                if showsAll {
-                    Label("Tracking", systemImage: "checklist").badge(openTracking).tag(Destination.tracking)
-                }
-                Label("Approvals waiting", systemImage: "hand.raised")
+            if shows(.approvals) {
+                Label("Approvals", systemImage: "hand.raised")
                     .badge(session.pendingApprovals.count).tag(Destination.approvals)
             }
-            if !session.browsers.isEmpty {
-                Section("Live browsers") {
-                    ForEach(session.browsers) { browser in
-                        Label {
-                            VStack(alignment: .leading) {
-                                Text(browser.title.isEmpty ? browser.url : browser.title).lineLimit(1)
-                                if browser.takenOver { Text("You're in control").font(.caption).foregroundStyle(.orange) }
-                            }
-                        } icon: { Image(systemName: browser.takenOver ? "hand.raised" : "globe") }
-                            .tag(Destination.browser(browser.id))
+            ForEach(session.browsers) { browser in
+                Label {
+                    VStack(alignment: .leading) {
+                        Text(browser.title.isEmpty ? browser.url : browser.title).lineLimit(1)
+                        if browser.takenOver { Text("You're in control").font(.caption).foregroundStyle(.orange) }
                     }
-                }
+                } icon: { Image(systemName: browser.takenOver ? "hand.raised" : "globe") }
+                    .tag(Destination.browser(browser.id))
             }
             if showsAll {
-                Section("What's new") {
-                    Label("Feed", systemImage: "sparkles.rectangle.stack").tag(Destination.feed)
-                }
+                Label("Feed", systemImage: "sparkles.rectangle.stack").tag(Destination.feed)
+                Label("To-do", systemImage: "checklist").badge(openTracking).tag(Destination.tracking)
+                Label("Library", systemImage: "books.vertical").tag(Destination.library)
             }
-            Section("Your stuff") {
-                if showsAll {
-                    Label("Library", systemImage: "books.vertical").tag(Destination.library)
-                }
+            if shows(.spaces) {
                 Label("Spaces", systemImage: "rectangle.on.rectangle").tag(Destination.spaces)
                 ForEach(session.pinnedSpaces) { space in
                     Label(space.title, systemImage: "pin").lineLimit(1).tag(Destination.space(space.name))
                 }
-                #if os(iOS)
-                Label("Search", systemImage: "magnifyingglass").tag(Destination.search)
-                #endif
             }
-            Section("Automation") {
+            if shows(.schedules) {
                 Label("Schedules", systemImage: "clock.arrow.circlepath").tag(Destination.schedules)
-                Label("Workers", systemImage: "person.2.wave.2").badge(session.runningWorkers).tag(Destination.workers)
             }
             // Friends is something you use, like the rest of the list, not a setting (owner, 2026-11-26).
             // Friends is alpha (docs/localmuse/alpha-features.md): no row at all while it's off.
             if session.friendsGate.showsFriendsRow {
-                Section("People") {
-                    Label("Friends", systemImage: "person.2").badge(session.friendsGate.badge(session.friendsToSetUp.count)).tag(Destination.friends)
-                }
+                Label("Friends", systemImage: "person.2").badge(session.friendsGate.badge(session.friendsToSetUp.count)).tag(Destination.friends)
             }
             Section("Chats") {
                 // New chat is the section's first row, like every other row (⌘N).
@@ -543,7 +542,7 @@ public struct RootView: View {
         .background(MuseTheme.sidebar)
         .toolbar {
             // Which assistant: its face; tapping it lists them all, to switch or add one.
-            if let assistants {
+            if let assistants, assistants.showsSwitcher {
                 ToolbarItem(placement: .topBarLeading) { AssistantSwitcherButton(list: assistants) }
             }
             if !showsAll {
@@ -631,8 +630,6 @@ public struct RootView: View {
             SearchView(session: session, openChat: openChat, query: $searchQuery)
         case .schedules:
             SchedulesView(session: session, openChat: openChat)
-        case .workers:
-            WorkersView(session: session, openChat: openChat)
         case .approvals:
             ApprovalsView(session: session, openChat: openChat)
         case .devices:

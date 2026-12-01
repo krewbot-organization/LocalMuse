@@ -90,7 +90,7 @@ describe("chatting", () => {
   test("the main chat's agent sees the side chats; the system prompt carries name and instructions", async () => {
     await t.host.call("chats.create", { title: "Trip to Lisbon" });
     await t.host.call("settings.setAssistantName", { name: "Ada" });
-    await t.host.call("instructions.set", { text: "# Your instructions\n\nAlways answer in British English." });
+    await t.host.call("memory.set", { page: "soul", text: "# SOUL.md\n\nAlways answer in British English." });
     t.fake.enqueue({ text: "ok" });
     await t.ask(t.mainChatId, "What's going on?");
     const req = t.fake.mainRequests.at(-1)!;

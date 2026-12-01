@@ -36,11 +36,12 @@ test("no answer: the done marker on the machine decides; with neither, not taken
 test("S3: finishing keeps it waiting past the no-answer wait; only silence for the whole wait gives up", async () => {
   const started = Date.now();
   const took = await tookFinalCopy({
-    // Finishing for 3 waits' worth, then silent for less than a wait, then done.
-    status: async () => (Date.now() - started < 90 ? "finishing" : Date.now() - started < 110 ? undefined : "done"),
+    // Finishing for 3 waits' worth, then silent for a quarter of a wait, then done (waits long enough that a slow
+    // machine's scheduling never stretches the silence into a whole one).
+    status: async () => (Date.now() - started < 900 ? "finishing" : Date.now() - started < 975 ? undefined : "done"),
     marker: async () => false,
-    waitMs: 30,
-    everyMs: 1,
+    waitMs: 300,
+    everyMs: 5,
   });
   expect(took).toBe(true);
 });

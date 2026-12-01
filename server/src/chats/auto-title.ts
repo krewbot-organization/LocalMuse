@@ -48,6 +48,8 @@ export class ChatTitler {
         model: this.d.fastModel(),
         timeZone: this.d.timeZone(),
         refuse: () => "Naming the chat: answer with the title only, no tools.",
+        // Its own prompt only (decided 2026-11-30): naming a chat needs neither the assistant's instructions nor its memory.
+        systemPrompt: "You name the chats in KrewBot's chat list.",
       });
       const title = result.ok ? cleanTitle(result.text) : undefined;
       if (!title) {

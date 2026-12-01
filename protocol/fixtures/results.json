@@ -567,7 +567,7 @@
         "sharing": {
           "mode": "on-request",
           "calendar": "free-busy",
-          "wikiPages": ["food.md"],
+          "spaces": ["trips"],
           "note": "Happy to share plans",
           "label": "Marco"
         },
@@ -601,7 +601,7 @@
       "sharing": {
         "mode": "on-request",
         "calendar": "free-busy",
-        "wikiPages": ["food.md"],
+        "spaces": ["trips"],
         "note": "Happy to share plans",
         "label": "Marco"
       },
@@ -633,9 +633,6 @@
       "updatedAt": 1794296460000
     }
   },
-  "friends.wikiPages": {
-    "pages": ["about-me.md", "food.md", "people/marco.md"]
-  },
   "friends.conversations": {
     "conversations": [
       {
@@ -660,7 +657,7 @@
       "sharing": {
         "mode": "on-request",
         "calendar": "free-busy",
-        "wikiPages": ["food.md"],
+        "spaces": ["trips"],
         "note": "Happy to share plans",
         "label": "Marco"
       },
@@ -1529,11 +1526,21 @@
       ]
     }
   },
-  "instructions.get": {
-    "text": "Keep replies short."
+  "memory.get": {
+    "text": "# SOUL.md\n\nYou're not a chatbot. You're becoming someone.\n\n- Use metric units.\n",
+    "changedAt": 1794207200000,
+    "lastAgentChange": {
+      "at": 1794207200000,
+      "summary": "Added “- Use metric units.”"
+    }
   },
-  "instructions.set": {
-    "text": "Keep replies short."
+  "memory.set": {
+    "text": "# MEMORY.md\n\n- Vegetarian\n\n## Feed\n- humanoid robots\n",
+    "changedAt": 1794207260000
+  },
+  "memory.undo": {
+    "text": "# SOUL.md\n\nYou're not a chatbot. You're becoming someone.\n",
+    "changedAt": 1794207300000
   },
   "tailscale.status": {
     "state": "running",
@@ -1680,19 +1687,6 @@
       "updatedAt": 1762538400000,
       "closedAt": 1762540000000
     }
-  },
-  "feed.instructions.get": {
-    "text": "# Feed\n\nInterests: robotics hiring in NYC, Bun releases\nTone: clear and direct\nSkip: newsletters, promotions\n",
-    "lastAgentChange": {
-      "at": 1794207200000,
-      "summary": "Added “Skip: shipping notifications”"
-    }
-  },
-  "feed.instructions.set": {
-    "text": "# Feed\n\nInterests: robotics hiring in NYC, Bun releases\nTone: clear and direct\nSkip: newsletters, promotions\n"
-  },
-  "feed.instructions.undo": {
-    "text": "# Feed\n\nInterests: robotics hiring in NYC, Bun releases\nTone: clear and direct\nSkip: newsletters, promotions\n"
   },
   "settings.setSearchKey": {
     "info": {

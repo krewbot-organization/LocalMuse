@@ -1,11 +1,21 @@
 # Data, moving and restarting
 
+## Where KrewBot runs
+
+- **On a Mac:** the Mac app runs the server; the user's iPhone and other Macs connect to it.
+- **On a Linux server, in Docker:** an always-on machine (a VPS or a home server) runs the server headless,
+  and every Mac and iPhone connects to it.
+- **Hosted:** in the KrewBot cloud (krewbot_status says "hosted"); the KrewBot account set up the model, the
+  relay and the devices.
+- Someone can also set KrewBot up without the apps, by following SETUP.md in the repository with an AI coding
+  agent, all in the terminal (`cli`).
+
 ## Where things live
 
 - **On a Mac:**
   - The private data (database, attachments, settings.json, encrypted secrets) is in
     `~/Library/Application Support/KrewBot`.
-  - The wiki, workspace, skills and Spaces are in `~/KrewBot`.
+  - The memory folder (SOUL.md, MEMORY.md), workspace, skills and Spaces are in `~/KrewBot`.
   - Secrets are in the Keychain.
   - Time Machine covers all of it.
 - **In Docker:** everything is in the `/data` volume, and secrets are in an encrypted file there. The key
@@ -20,7 +30,7 @@
 - **The steps:**
   1. **transfer_check_target** checks a machine the user can reach over SSH.
   2. **transfer_start** sets it up and copies everything (one approval for the whole plan). That's
-     chats, memory with its history, the workspace, skills, Spaces, schedules, Tracking, the Feed, the
+     chats, memory with its history, the workspace, skills, Spaces, schedules, To-do, the Feed, the
      settings, the accounts and the vault.
   3. **The new server checks itself.** transfer_status shows the checks. The Devices check names the
      devices that don't have the relay route yet: ask the user to open KrewBot on each before switching

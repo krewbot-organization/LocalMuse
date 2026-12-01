@@ -375,8 +375,8 @@ struct LocalMuseMacApp: App {
     var body: some Scene {
         Window("KrewBot", id: "main") {
             HStack(spacing: 0) {
-                // The rail of assistants (AssistantSwitcher): once there's one to show.
-                if !model.assistants.isEmpty, UITestServer.credentials() == nil {
+                // The rail of assistants (AssistantSwitcher): once there's a choice to make.
+                if model.assistants.showsSwitcher, UITestServer.credentials() == nil {
                     AssistantRail(list: model.assistants)
                         // Up to the window's top edge, under the traffic lights, like a team chat app's rail.
                         .ignoresSafeArea(.container, edges: .top)

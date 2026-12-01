@@ -32,12 +32,13 @@ function gatewayClock(
   idleMs = 60_000,
   extra: Partial<ConstructorParameters<typeof GatewayClock>[0]> = {},
   fetch?: typeof globalThis.fetch,
+  generation = 7,
 ) {
   const link = { up: true, starts: 0, start: () => ((link.up = true), link.starts++), stop: () => (link.up = false) };
   // The tests below that aren't about the empty window (D3) set it to the idle window, so nobody connected
   // behaves as before.
   const clock = new GatewayClock({
-    gateway: new Gateway({ identity, url: () => `http://localhost:${gateway.port}`, generation: 7, fetch }),
+    gateway: new Gateway({ identity, url: () => `http://localhost:${gateway.port}`, generation, fetch }),
     link,
     idleMs: () => idleMs,
     emptyMs: idleMs,
@@ -247,13 +248,14 @@ describe("the gateway clock", () => {
   test("after a scheduled run with no recent user action it asks after the short window, not the idle window", async () => {
     received.length = 0;
     answer = 202;
-    const { clock } = gatewayClock(60_000, { afterRunMs: 100 });
+    // Its own generation: an earlier test's clock may still have an ask on its way on a slow machine (CI).
+    const { clock } = gatewayClock(60_000, { afterRunMs: 100 }, undefined, 8);
     clock.start();
     const release = clock.hold("hidden run check-in");
     release();
     clock.scheduledRunDone();
     await Bun.sleep(250);
-    expect(received).toHaveLength(1);
+    expect(received.filter((r) => r.generation === 8)).toHaveLength(1);
     expect(clock.asleep).toBe(true);
     clock.stop();
   });
@@ -563,9 +565,8 @@ test("user actions: everything but the apps' own reconnect, sync and screen relo
   }
   // C3: Settings pages reloading on reconnect, and marking a chat read (unread or not).
   // S9: the Feed marking itself seen.
-  for (const m of ["skills.list", "vault.list", "feed.instructions.get", "instructions.get", "chats.markRead", "feed.markSeen"])
-    expect(isUserAction(m)).toBe(false);
-  for (const m of ["messages.send", "approvals.decide", "schedules.runNow", "settings.setModel", "instructions.set", "a.newMethod"]) {
+  for (const m of ["skills.list", "vault.list", "memory.get", "chats.markRead", "feed.markSeen"]) expect(isUserAction(m)).toBe(false);
+  for (const m of ["messages.send", "approvals.decide", "schedules.runNow", "settings.setModel", "memory.set", "a.newMethod"]) {
     expect(isUserAction(m)).toBe(true);
   }
 });

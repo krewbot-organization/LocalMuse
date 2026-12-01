@@ -127,7 +127,7 @@ describe("skills", () => {
       await expect(t.host.call("skills.setEnabled", { name, enabled: false })).rejects.toThrow();
       await expect(t.host.call("skills.remove", { name })).rejects.toThrow();
     }
-    expect(existsSync(join(t.dirs.userDir, "memory/index.md"))).toBe(true);
+    expect(existsSync(join(t.dirs.userDir, "memory/MEMORY.md"))).toBe(true);
   });
 
   test("installing from a link: the approval shows every file; approved, it's written and shown with Undo", async () => {

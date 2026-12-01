@@ -14,6 +14,7 @@ struct AccountSection: View {
     let session: Session
     var account = KrewBotAccount.shared
     var join = AccountJoin.shared
+    @Environment(\.museAssistants) private var assistants
     /// The Mac that moved to the cloud: opens its read-only local copy (UX-07).
     var openLocalCopy: (() -> Void)?
     @State private var busy = false
@@ -37,6 +38,15 @@ struct AccountSection: View {
     var body: some View {
         Group {
             if account.signedIn { signedIn } else { signedOut }
+            // The one place to add an assistant while there's only one (the rail and switcher show from two).
+            if let add = assistants?.onAdd {
+                Section {
+                    Button("Add an assistant…", systemImage: "plus.circle") { add() }
+                        .accessibilityIdentifier("account.addAssistant")
+                } footer: {
+                    Text("Another Mac, a server or KrewBot Cloud. With two or more, they show along the side to switch between.")
+                }
+            }
         }
         .task(id: session.state == .connected) {
             guard session.state == .connected else { return }

@@ -41,7 +41,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .muse: "The assistant's name, look and instructions, and what it calls you."
+        case .muse: "The assistant's name and look, what it calls you, and its soul and memory."
         case .model: "The model the assistant runs on, and where web searches go."
         case .usage: "The tokens the assistant used, and how full each chat's context is."
         case .connections: "Accounts, apps and services the assistant can use, with what it may do in each; the vault, skills, and reaching it away from home."
@@ -66,7 +66,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     /// Words a search matches, besides the title.
     var keywords: [String] {
         switch self {
-        case .muse: ["name", "color", "colour", "theme", "dark", "light", "appearance", "instructions", "tone", "avatar", "you"]
+        case .muse: ["name", "color", "colour", "theme", "dark", "light", "appearance", "instructions", "tone", "avatar", "you", "soul", "memory", "feed", "interests"]
         case .model: ["provider", "token", "key", "claude", "openai", "anthropic", "web search", "tavily", "search"]
         case .usage: ["tokens", "context", "cost", "compaction", "metrics", "prometheus"]
         case .connections: [
@@ -217,8 +217,6 @@ struct SettingsPageView: View {
     @State private var tavilyKey = ""
     @State private var name = ""
     @State private var userName = ""
-    @State private var instructions = ""
-    @State private var instructionsLoaded = false
     @State private var message: String?
     @State private var error: String?
 
@@ -276,11 +274,6 @@ struct SettingsPageView: View {
             name = session.info?.assistantName ?? ""
             userName = session.info?.userName ?? ""
             syncModelChoice()
-            guard page == .muse, session.isConnected, !instructionsLoaded else { return }
-            if let text = try? await session.instructions() {
-                instructions = text
-                instructionsLoaded = true
-            }
         }
     }
 
@@ -336,18 +329,15 @@ struct SettingsPageView: View {
         } footer: {
             Text("The color of the assistant's face, and light or dark, on all your devices.")
         }
+        // SOUL.md and MEMORY.md (decided 2026-11-30): the only memory you see, at the end.
         Section {
-            MuseDetails(title: "Read instructions", text: instructions.isEmpty ? "No custom instructions yet." : instructions)
-            DisclosureGroup("Edit instructions") {
-                TextEditor(text: $instructions).frame(minHeight: 140).font(.body)
-                Button("Save instructions") { run { try await session.setInstructions(instructions); message = "Instructions saved." } }
-                    .buttonStyle(MusePrimaryButtonStyle())
-                    .disabled(!instructionsLoaded)
-            }
+            MemoryCards(session: session)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
         } header: {
-            Text("Your instructions")
+            Text("Soul and memory")
         } footer: {
-            Text("Tone, language and brevity. You can also just ask the assistant to change them.")
+            Text("Your assistant keeps these up to date. You can edit them, or just ask it to change something.")
         }
     }
 
@@ -536,7 +526,7 @@ struct SettingsPageView: View {
         } header: {
             Text("Background check-in")
         } footer: {
-            Text("Looks at new mail and calendar changes, keeps Tracking current and posts to the Feed. It messages you only when something is urgent.")
+            Text("Looks at new mail and calendar changes, keeps your To-do current and posts to the Feed. It messages you only when something is urgent.")
         }
         if !session.isHosted { // a hosted assistant is reached through the relay only (UX 5)
             Section {

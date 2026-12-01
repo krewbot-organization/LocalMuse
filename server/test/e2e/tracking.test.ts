@@ -59,12 +59,12 @@ describe("tracking", () => {
     t.fake.enqueue({ text: "Noted." });
     await t.ask(chatId, "anything else?");
     const prompt = t.fake.mainRequests.at(-1)!.lastUser;
-    expect(prompt).toContain(`The user marked done Tracking item "Send W-9 to Acme" [${item.id}]`);
-    expect(prompt).toContain(`The user dismissed (don't re-add it) Tracking item "Renew passport"`);
+    expect(prompt).toContain(`The user marked done To-do item "Send W-9 to Acme" [${item.id}]`);
+    expect(prompt).toContain(`The user dismissed (don't re-add it) To-do item "Renew passport"`);
 
     t.fake.enqueue({ text: "Hi." });
     await t.ask(chatId, "hello");
-    expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain("Tracking updates");
+    expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain("To-do updates");
 
     // Closed items stay listed for a day so a tick can be undone, then only open ones show.
     const { item: reopened } = await t.host.call("tracking.setDone", { id: item.id, done: false });

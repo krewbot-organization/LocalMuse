@@ -1,3 +1,4 @@
+import { WORKER_NOTE } from "../../memory/instructions.ts";
 import { once } from "node:events";
 import { LIMIT_WAIT_MS, limitFromClaudeError, limitFromClaudeEvent, type ModelLimit } from "../model-limit.ts";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -44,10 +45,6 @@ export const CLAUDE_TOOLS = [
 ];
 const LEFT_OUT = ["mcp__krewbot__web_search"];
 
-/** A worker's own instructions, after the usual ones (D3). The test model tells a worker's calls by its first words. */
-export const WORKER_NOTE =
-  "You are a KrewBot worker: you run in the background on a brief from the chat's agent, not talking with the user. Do the task in the brief, then end with a short report for the chat's agent: what you did, what you found, and anything the user must do.";
-
 export interface ClaudeEngineOptions {
   /** The generated plugin folder holding the user's enabled skills (design §15). */
   skillsPlugin?: string;
@@ -88,7 +85,7 @@ export class ClaudeEngine implements ModelRuntime {
     const key = JSON.stringify([processKey(req), this.opts.turnEnv?.(req.chatId), this.skillsState()]);
     let live = req.live ? this.lives.get(req.chatId) : undefined;
     // What a process starts with is fixed for its life: a turn that needs something else gets a new one, on
-    // the same engine session (a new name, instructions, about-me, model, sandbox or token).
+    // the same engine session (a new name, instructions, memory, model, sandbox or token).
     // A process already closing (idle, or closed by closeAll) can't take a turn: a new one does, and the closing
     // one, marked replaced, leaves the chat's token to it.
     // A wake turn takes the reply its process started; with none open, there's nothing to take.
@@ -161,8 +158,12 @@ export class ClaudeEngine implements ModelRuntime {
       env: this.env(req),
       pathToClaudeCodeExecutable: req.sandboxProfile ? await this.sandboxWrapper(req.sandboxProfile) : this.executable,
       // Rendered fresh for every process: a turn whose prompt differs starts a new one (processKey).
-      systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: req.systemPrompt, snapshot: false },
+      // Ours only (decided 2026-11-30): Claude Code's own coding prompt is left out; the environment, skills
+      // and tool definitions still come with each request.
+      systemPrompt: { type: "custom" as const, prompt: req.systemPrompt, snapshot: false },
       settingSources: [],
+      // No git-commit attribution note in each request: KrewBot isn't a coding tool (2026-11-30).
+      settings: { attribution: false },
       // A bare run (friends.md): none of Claude Code's own tools, only our MCP tools.
       tools: req.bare ? [] : req.live?.workers ? [...CLAUDE_TOOLS, "Agent"] : CLAUDE_TOOLS,
       disallowedTools: LEFT_OUT,
