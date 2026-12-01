@@ -1,6 +1,6 @@
-// A private server from a new iPhone (2026-11-28, simplified 2026-11-30): the first screen (the private server first,
-// with its price, terms and Restore purchases; your Mac below), then signing in and the purchase at once (no screen
-// in between), the
+// A private server from a new iPhone (2026-11-28, simplified 2026-11-30): the first screen (your Mac, then the private
+// server with its price, terms and Restore purchases), then signing in and the purchase at once (no screen in
+// between), the
 // assistant "created", and its chat. The account, the App Store and the cloud are stand-ins (UITestServer: signing in
 // succeeds; the purchase succeeds; creating pairs with the seeded test server in place of the account's join):
 // Xcode's StoreKit testing doesn't reach an app launched from the command line. Apple's real sheet with the free
@@ -27,8 +27,8 @@ final class CloudSetupUITests: XCTestCase {
     }
 
     func testGetAPrivateServer() {
-        // The first screen (2026-11-30): the private server first, with what App Review asks to see before buying (the
-        // price, the renewal terms, Terms of Use and Privacy Policy, Restore purchases); your Mac below; Sign in with
+        // The first screen (2026-11-30): your Mac, then the private server with what App Review asks to see before
+        // buying (the price, the renewal terms, Terms of Use and Privacy Policy, Restore purchases); Sign in with
         // Apple only once the Mac is chosen.
         let cloud = app.buttons["welcome.cloud"]
         XCTAssertTrue(cloud.waitForExistence(timeout: 15))
@@ -41,7 +41,7 @@ final class CloudSetupUITests: XCTestCase {
         XCTAssertTrue(app.buttons["cloud.restore"].exists)
         XCTAssertTrue(app.links["Terms of Use"].exists || app.buttons["Terms of Use"].exists)
         XCTAssertTrue(app.links["Privacy Policy"].exists || app.buttons["Privacy Policy"].exists)
-        XCTAssertLessThan(cloud.frame.minY, app.buttons["welcome.mac"].frame.minY, "the private server comes first")
+        XCTAssertLessThan(app.buttons["welcome.mac"].frame.minY, cloud.frame.minY, "your Mac first, then the private server")
         attachSettled(app, "welcome")
 
         // Your Mac: Sign in with Apple and pairing; Back to the choices.
