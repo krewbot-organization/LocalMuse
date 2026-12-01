@@ -2133,6 +2133,10 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - **V9 — Spoken status while it works:** during tool work the assistant says one short first-person line
     taken from the running tool ("Checking your calendar…"), at most every few seconds, over a soft working
     tone. The line comes from the tool's name; no extra model call.
+  - **V10 — Speech models from our own copy.** Turning on `alpha.voiceCalls` downloads pinned versions of the
+    FluidAudio models (Parakeet, Kokoro, Smart Turn; about 0.5–1 GB) from our Cloudflare R2 copy, with progress
+    and Wi-Fi only by default; no third party sees the download. Turning it off keeps them (off is dormant).
+    The R2 copy is filled by a checked-in idempotent script.
 
 **Push notifications:**
 
