@@ -30,7 +30,11 @@ export function buildSystemInstructions(opts: {
   firstRun?: boolean;
 }): string {
   const { assistantName: name, wiki } = opts;
-  const facts: SetupFacts = { runsOn: opts.runsOn, paired: opts.paired ?? [], ...(opts.writingFrom ? { writingFrom: opts.writingFrom } : {}) };
+  const facts: SetupFacts = {
+    runsOn: opts.runsOn,
+    paired: opts.paired ?? [],
+    ...(opts.writingFrom ? { writingFrom: opts.writingFrom } : {}),
+  };
   const where = {
     mac: "on the user's own Mac",
     hosted: "in the KrewBot cloud, on a private machine KrewBot hosts for the user (never at home or on their Mac)",
@@ -95,7 +99,9 @@ ${friendsSection(opts.friends ?? [])}${opts.firstRun ? FIRST_RUN : ""}`,
  * What the job is, and its rules, come in its message.
  */
 export function jobSystemPrompt(wiki: Wiki, assistantName: string): string {
-  return [soul(wiki), `You are ${assistantName}, a KrewBot personal assistant, on a background job for the user.`, memory(wiki)].join("\n\n");
+  return [soul(wiki), `You are ${assistantName}, a KrewBot personal assistant, on a background job for the user.`, memory(wiki)].join(
+    "\n\n",
+  );
 }
 
 /** A worker's own note, after the usual instructions (D3). The test model tells a worker's calls by its first words. */
@@ -211,8 +217,7 @@ export function hasMac(f: Pick<SetupFacts, "runsOn" | "paired">): boolean {
  */
 export function setupStepsHere(f: SetupFacts): string[] {
   const now = current(f);
-  const iphone =
-    !f.paired.includes("iphone") && now !== "iphone" && (f.runsOn !== "hosted" || (f.paired.includes("mac") && now === "mac"));
+  const iphone = !f.paired.includes("iphone") && now !== "iphone" && (f.runsOn !== "hosted" || (f.paired.includes("mac") && now === "mac"));
   return [
     "mail and calendar",
     ...(iphone ? ["iPhone"] : []),

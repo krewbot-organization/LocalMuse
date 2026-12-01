@@ -77,12 +77,19 @@ test("one home per fact: what a call's reply says isn't repeated in the prompt (
   expect(text).not.toContain("## First run");
   expect(build(wiki, dir, { firstRun: true })).toContain("## First run");
   // What a tool's description says isn't repeated here.
-  for (const said of ["{{vault:name.password}}", "may_ask", "offer_setup in that reply", "browser_wait", "At most 5 browsers", "Its brief is all it sees"])
+  for (const said of [
+    "{{vault:name.password}}",
+    "may_ask",
+    "offer_setup in that reply",
+    "browser_wait",
+    "At most 5 browsers",
+    "Its brief is all it sees",
+  ])
     expect(text).not.toContain(said);
 });
 
 test("a background job's prompt is SOUL.md and MEMORY.md, not the chat's instructions", async () => {
-  const { dir, wiki } = await memory();
+  const { wiki } = await memory();
   const text = jobSystemPrompt(wiki, "Muse");
   expect(text.indexOf("# SOUL.md")).toBe(0);
   expect(text).toContain("You are Muse, a KrewBot personal assistant, on a background job");
@@ -91,8 +98,19 @@ test("a background job's prompt is SOUL.md and MEMORY.md, not the chat's instruc
 });
 
 test("the guided setup's steps that apply where the assistant runs and where the user is", () => {
-  expect(setupStepsHere({ runsOn: "mac", paired: ["mac"] })).toEqual(["mail and calendar", "iPhone", "Messages", "web search", "Tailscale"]);
-  expect(setupStepsHere({ runsOn: "mac", paired: ["mac", "iphone"] })).toEqual(["mail and calendar", "Messages", "web search", "Tailscale"]);
+  expect(setupStepsHere({ runsOn: "mac", paired: ["mac"] })).toEqual([
+    "mail and calendar",
+    "iPhone",
+    "Messages",
+    "web search",
+    "Tailscale",
+  ]);
+  expect(setupStepsHere({ runsOn: "mac", paired: ["mac", "iphone"] })).toEqual([
+    "mail and calendar",
+    "Messages",
+    "web search",
+    "Tailscale",
+  ]);
   // Hosted, on its only device, an iPhone: no iPhone step, no Messages or Tailscale.
   expect(setupStepsHere({ runsOn: "hosted", paired: [], writingFrom: "iphone" })).toEqual(["mail and calendar", "web search"]);
   expect(setupStepsHere({ runsOn: "hosted", paired: ["iphone"] })).toEqual(["mail and calendar", "web search"]);

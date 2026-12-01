@@ -89,7 +89,10 @@ describe("memory wiki", () => {
     const notes = (await t.host.call("messages.list", { chatId: chat.id })).messages.flatMap((m) =>
       m.parts.filter((p) => p.type === "card" && p.card === "notice"),
     ) as Array<{ notice: { text: string; action?: { kind: string } } }>;
-    expect(notes.at(-1)!.notice).toMatchObject({ text: "I updated my soul: Changed to “Be brief. Use metric units.”", action: { kind: "showSoul" } });
+    expect(notes.at(-1)!.notice).toMatchObject({
+      text: "I updated my soul: Changed to “Be brief. Use metric units.”",
+      action: { kind: "showSoul" },
+    });
     expect((await t.host.call("memory.undo", { page: "soul" })).text).toBe(before);
   }, 60_000);
 });

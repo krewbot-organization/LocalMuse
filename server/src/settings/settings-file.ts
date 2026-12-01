@@ -434,8 +434,7 @@ export const SettingsSchema = Type.Object(
           root: Type.Optional(
             Type.String({
               pattern: "^[A-Za-z0-9_-]{43}$",
-              description:
-                "Hosted only: the owner's account's first device (its approval chain's root); set by the gateway's policy file",
+              description: "Hosted only: the owner's account's first device (its approval chain's root); set by the gateway's policy file",
             }),
           ),
           purchase: Type.Optional(
