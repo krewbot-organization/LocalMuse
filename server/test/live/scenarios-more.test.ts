@@ -20,6 +20,8 @@ let now = at("2026-11-09T06:00");
 let t: TestServer;
 
 beforeAll(async () => {
+  // Off (no token for the Claude engine, as in CI): every scenario is skipped, and there's nothing to start.
+  if (engine === "claude" && !tokenFile) return;
   const common = { clock: () => now, configureModel: false } as const;
   t = await startTestServer({ ...common, liveToken: engine === "claude" ? readFileSync(tokenFile!, "utf8").trim() : "unused" });
   await t.host.call(
