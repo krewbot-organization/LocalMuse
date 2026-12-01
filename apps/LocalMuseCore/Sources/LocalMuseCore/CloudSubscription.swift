@@ -43,9 +43,9 @@ public final class CloudSubscription: CloudStore {
     public var entitlementAccount: UUID? { entitlement?.appAccountToken }
     /// Whether it renews (false: turned off in Manage subscription); nil when the App Store didn't say.
     public private(set) var willRenew: Bool?
-    /// A first purchase that arrived on its own (Ask to Buy or a bank's check approved later, or bought on another
-    /// device of this Apple Account): its signed transaction and the account it was bought for. The app creates
-    /// the server for it (PhoneModel); renewals don't come here.
+    /// A purchase that arrived on its own (Ask to Buy or a bank's check approved later, a renewal, one made on
+    /// another device): its signed transaction and the account it was bought for. CloudSetupFlow.approved decides
+    /// (only a purchase this device is waiting for gets a server).
     public var onApproved: ((_ signedTransaction: String, _ account: UUID?) async -> Void)?
     /// The subscription in words for Settings → Account: "Free week until Dec 4", "Renews Dec 4", "Ends Dec 4" (turned
     /// off); nil when there's none.
@@ -69,9 +69,11 @@ public final class CloudSubscription: CloudStore {
                     guard case .verified(let t) = result else { continue }
                     await t.finish()
                     await self?.readEntitlement()
-                    if t.productID == Self.productID, t.id == t.originalID, t.revocationDate == nil,
-                       (t.expirationDate ?? .distantFuture) > Date() {
-                        await self?.onApproved?(result.jwsRepresentation, t.appAccountToken)
+                    if t.productID == Self.productID, t.revocationDate == nil, (t.expirationDate ?? .distantFuture) > Date(),
+                       let onApproved = self?.onApproved {
+                        // Not awaited here: a creation takes minutes, and refunds or renewals keep being read meanwhile.
+                        let signed = result.jwsRepresentation, account = t.appAccountToken
+                        Task { await onApproved(signed, account) }
                     }
                 }
             }

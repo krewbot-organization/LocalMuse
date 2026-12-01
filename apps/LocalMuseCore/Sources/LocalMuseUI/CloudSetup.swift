@@ -35,52 +35,197 @@ extension KrewBotAccount: CloudSetupBackend {
     }
 }
 
-public struct CloudSetupView: View {
-    let backend: CloudSetupBackend
-    let subscription: CloudStore
-    let onBack: () -> Void
-    let onReady: (CloudReady) -> Void
-
-    private enum Step: Equatable { case signingIn, buying, creating, stopped }
-    @State private var step: Step = .signingIn
-    @State private var error: String?
-    @State private var note: String?
-
-    public init(backend: CloudSetupBackend, subscription: CloudStore, onBack: @escaping () -> Void,
-                onReady: @escaping (CloudReady) -> Void) {
-        self.backend = backend
-        self.subscription = subscription
-        self.onBack = onBack
-        self.onReady = onReady
+/// The private-server setup (2026-11-30): one for the app, above every screen, so signing in (which changes the first
+/// screen, or leaves it for an assistant already on the account) doesn't end it, and closing it doesn't stop it. It
+/// owns the one creation in flight, what went wrong, and a purchase waiting for approval (Ask to Buy, a bank's check),
+/// which it finishes when Apple approves it, also after a relaunch. Nothing else creates a server: a renewal, a
+/// restore elsewhere or opening Settings never brings back an assistant the person removed.
+@MainActor
+@Observable
+public final class CloudSetupFlow {
+    public enum Phase: Equatable {
+        case idle, signingIn, buying, creating, waitingForApproval
+        case failed(String)
     }
+
+    public static let shared = CloudSetupFlow(
+        backend: UITestServer.cloudStandIn() ?? KrewBotAccount.shared,
+        store: UITestServer.storeStandIn() ?? CloudSubscription.shared,
+        defaults: UITestServer.isOnboarding ? nil : .standard)
+
+    public private(set) var phase: Phase = .idle
+    /// The setup screen is showing (the app presents CloudSetupView over everything while it is).
+    public var presented = false
+    /// A UI test's assistant, paired straight away (the app's PhoneModel.paired).
+    public var onPaired: (ServerCredentials) -> Void = { _ in }
+
+    let backend: CloudSetupBackend
+    let store: CloudStore
+    private let defaults: UserDefaults?
+    private var work: Task<Void, Never>?
+    private static let awaitingKey = "krewbot.cloud.awaitingApproval"
+
+    init(backend: CloudSetupBackend, store: CloudStore, defaults: UserDefaults?) {
+        self.backend = backend
+        self.store = store
+        self.defaults = defaults
+        if defaults?.bool(forKey: Self.awaitingKey) == true { phase = .waitingForApproval }
+    }
+
+    /// Something is under way (signing in, buying, creating).
+    public var busy: Bool { work != nil }
+
+    /// "Get a private, secure server": the setup over the screen; it starts unless it's already under way, waiting
+    /// for approval, or stopped on an error (which it shows, with Try again).
+    public func open() {
+        presented = true
+        if phase == .idle { run { await self.begin() } }
+    }
+
+    /// Back: the screen goes; what's under way carries on (the first screen shows how it's going).
+    public func close() { presented = false }
+
+    public func retry() { run { await self.begin() } }
+
+    public func restore() { run { await self.restorePurchases() } }
+
+    /// A purchase approved later (CloudSubscription.onApproved): its server, if this device was waiting for it and
+    /// it was bought for the account signed in.
+    public func approved(signedTransaction: String, account: UUID?) {
+        guard awaitingApproval, backend.signedIn, account != nil, account == backend.purchaseToken else { return }
+        run { await self.create(signedTransaction) }
+    }
+
+    /// At launch and after signing in: an approval that came while the app couldn't create (offline, signed out, a
+    /// failure) is finished now.
+    public func resume() {
+        guard awaitingApproval, backend.signedIn, let signed = store.signedEntitlement,
+              store.entitlementAccount == backend.purchaseToken else { return }
+        run { await self.create(signed) }
+    }
+
+    private var awaitingApproval: Bool {
+        get { phase == .waitingForApproval || defaults?.bool(forKey: Self.awaitingKey) == true }
+        set { if newValue { defaults?.set(true, forKey: Self.awaitingKey) } else { defaults?.removeObject(forKey: Self.awaitingKey) } }
+    }
+
+    /// One thing at a time: asking again while one is under way joins it.
+    private func run(_ body: @escaping () async -> Void) {
+        guard work == nil else { return }
+        work = Task {
+            await body()
+            self.work = nil
+        }
+    }
+
+    /// Signed in (Apple's sheet when not), then: already subscribed on this Apple Account, that subscription;
+    /// otherwise Apple's purchase sheet, at once.
+    private func begin() async {
+        if !backend.signedIn {
+            phase = .signingIn
+            do { try await backend.signIn() } catch let e as AccountError where e == .cancelled {
+                phase = .idle
+                presented = false
+                return
+            } catch {
+                phase = .failed(error.localizedDescription)
+                return
+            }
+        }
+        phase = .buying
+        await store.start()
+        if let signed = store.signedEntitlement {
+            guard owned() else { return }
+            return await create(signed)
+        }
+        do {
+            switch try await store.purchase(account: backend.purchaseToken) {
+            case .purchased(let signed): await create(signed)
+            case .pending:
+                awaitingApproval = true
+                phase = .waitingForApproval
+            case .cancelled:
+                // Closed Apple's sheet: back to where it was opened.
+                phase = .idle
+                presented = false
+            }
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    private func restorePurchases() async {
+        phase = .buying
+        do {
+            guard let signed = try await store.restore() else {
+                phase = .failed("No KrewBot Cloud subscription was found for this Apple Account.")
+                return
+            }
+            guard owned() else { return }
+            await create(signed)
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Apple allows one subscription per group on an Apple Account: one bought for another KrewBot account can't be
+    /// used here, and a second can't be bought.
+    private func owned() -> Bool {
+        if store.entitlementAccount == backend.purchaseToken { return true }
+        phase = .failed(AccountError.refused("other_account").localizedDescription)
+        return false
+    }
+
+    private func create(_ signedTransaction: String) async {
+        phase = .creating
+        do {
+            let ready = try await backend.create(signedTransaction: signedTransaction)
+            awaitingApproval = false
+            phase = .idle
+            presented = false
+            if case .paired(let creds) = ready { onPaired(creds) }
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+}
+
+/// The setup's screen: what CloudSetupFlow is doing, and Try again, Restore purchases and Back.
+public struct CloudSetupView: View {
+    @Bindable var flow: CloudSetupFlow
+
+    public init(flow: CloudSetupFlow) { self.flow = flow }
 
     public var body: some View {
         NavigationStack {
             Form {
                 Section {
                     VStack(spacing: 14) {
-                        MuseAvatar(size: 72, mood: step == .stopped ? .happy : .thinking)
+                        MuseAvatar(size: 72, mood: stopped ? .happy : .thinking)
                         Text(title).font(.headline).multilineTextAlignment(.center).accessibilityIdentifier("cloud.working")
-                        if step == .creating {
-                            Text("This takes about a minute. Keep KrewBot open.")
+                        if flow.phase == .creating {
+                            Text("This takes about a minute.")
                                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
-                        if step != .stopped { ProgressView() }
+                        if !stopped { ProgressView() }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 20)
                     .listRowBackground(Color.clear)
                 }
-                if let note { Section { Text(note).foregroundStyle(.secondary) } }
-                if let error {
-                    Section { Text(error).foregroundStyle(MuseTheme.danger).accessibilityIdentifier("cloud.error") }
-                }
-                if step == .stopped {
+                if flow.phase == .waitingForApproval {
                     Section {
-                        Button("Try again") { Task { await start() } }
+                        Text("Your purchase is waiting for approval. Your server is created as soon as it's approved.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if case .failed(let error) = flow.phase {
+                    Section { Text(error).foregroundStyle(MuseTheme.danger).accessibilityIdentifier("cloud.error") }
+                    Section {
+                        Button("Try again") { flow.retry() }
                             .buttonStyle(MusePrimaryButtonStyle())
                             .accessibilityIdentifier("cloud.retry")
-                        if backend.signedIn { Button("Restore purchases") { Task { await restore() } } }
+                        if flow.backend.signedIn { Button("Restore purchases") { flow.restore() } }
                     }
                 }
             }
@@ -91,137 +236,49 @@ public struct CloudSetupView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                // Also while creating: the creation carries on (create(_:)), and the assistant joins when it's ready.
-                ToolbarItem(placement: .cancellationAction) { Button("Back") { onBack() } }
+                // Also while creating: it carries on, and the first screen shows how it's going.
+                ToolbarItem(placement: .cancellationAction) { Button("Back") { flow.close() } }
             }
         }
-        .task { await start() }
+    }
+
+    private var stopped: Bool {
+        switch flow.phase {
+        case .failed, .waitingForApproval, .idle: true
+        default: false
+        }
     }
 
     private var title: String {
-        switch step {
+        switch flow.phase {
         case .signingIn: "Signing in…"
         case .buying: "Opening the App Store…"
         case .creating: "Creating your private server…"
-        case .stopped: "Your private server"
-        }
-    }
-
-    /// Signed in (Apple's sheet when not), then: already subscribed on this Apple Account, that subscription;
-    /// otherwise Apple's purchase sheet, at once.
-    private func start() async {
-        error = nil
-        note = nil
-        if !backend.signedIn {
-            step = .signingIn
-            do { try await backend.signIn() } catch let e as AccountError where e == .cancelled {
-                return onBack()
-            } catch {
-                step = .stopped
-                self.error = error.localizedDescription
-                return
-            }
-        }
-        step = .buying
-        await subscription.start()
-        if let signed = subscription.signedEntitlement {
-            // Apple allows one subscription per group on an Apple Account: one bought for another KrewBot account
-            // can't be used here, and a second can't be bought.
-            if subscription.entitlementAccount != backend.purchaseToken {
-                step = .stopped
-                error = "This Apple Account already has a KrewBot Cloud subscription, bought for another KrewBot account. "
-                    + "Sign in to KrewBot with the Apple ID you used when you subscribed, or cancel that subscription in Manage subscription."
-                return
-            }
-            return await create(signed)
-        }
-        do {
-            switch try await subscription.purchase(account: backend.purchaseToken) {
-            case .purchased(let signed): await create(signed)
-            case .pending:
-                step = .stopped
-                // CloudSubscription.onApproved creates it when the approval comes (PhoneModel).
-                note = "Your purchase is waiting for approval. Your server is created as soon as it's approved."
-            case .cancelled:
-                // Closed Apple's sheet: back to the first screen.
-                onBack()
-            }
-        } catch {
-            step = .stopped
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func restore() async {
-        error = nil
-        note = nil
-        do {
-            guard let signed = try await subscription.restore() else {
-                note = "No subscription was found for this Apple Account."
-                return
-            }
-            await create(signed)
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func create(_ signedTransaction: String) async {
-        step = .creating
-        do {
-            // Not tied to this screen: closing it, or the first-run screen changing under it, doesn't cancel the
-            // creation or the join (the cloud matches a repeat by the original transaction anyway).
-            let backend = backend
-            onReady(try await Task { try await backend.create(signedTransaction: signedTransaction) }.value)
-        } catch {
-            step = .stopped
-            self.error = error.localizedDescription
+        case .waitingForApproval: "Waiting for approval"
+        case .idle, .failed: "Your private server"
         }
     }
 }
 
 /// "Get a private, secure server" (iPhone): the first run's second choice, after "Use it with your Mac", and "No
-/// assistant yet"'s. The setup it opens is presented by AccountWelcome (privateServerSetup), which stays on screen while
-/// signing in turns the first screen into "Connecting…" or "No assistant yet".
+/// assistant yet"'s. It opens CloudSetupFlow's screen; with the screen closed, it says how the setup is going.
 public struct PrivateServerCard: View {
-    let action: () -> Void
+    var flow: CloudSetupFlow = .shared
 
-    public init(action: @escaping () -> Void) { self.action = action }
+    public init() {}
 
     public var body: some View {
-        WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server",
-                      detail: "No Mac needed. We run your assistant for you, 24/7.", id: "welcome.cloud", action: action)
-    }
-}
-
-extension View {
-    /// The private-server setup over this view while `open`.
-    func privateServerSetup(open: Binding<Bool>, onPaired: @escaping (ServerCredentials) -> Void) -> some View {
-        modifier(PrivateServerSetup(open: open, onPaired: onPaired))
-    }
-}
-
-private struct PrivateServerSetup: ViewModifier {
-    @Binding var open: Bool
-    let onPaired: (ServerCredentials) -> Void
-    /// The KrewBot account (a stand-in in UI tests), kept for the whole setup.
-    @State private var backend: CloudSetupBackend = UITestServer.cloudStandIn() ?? KrewBotAccount.shared
-    /// The App Store (a stand-in in UI tests).
-    @State private var store: CloudStore = UITestServer.storeStandIn() ?? CloudSubscription.shared
-
-    func body(content: Content) -> some View {
-        content
-            #if os(iOS)
-            .fullScreenCover(isPresented: $open) { setup }
-            #else
-            .sheet(isPresented: $open) { setup }
-            #endif
+        WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server", detail: detail, id: "welcome.cloud") {
+            flow.open()
+        }
     }
 
-    private var setup: some View {
-        CloudSetupView(backend: backend, subscription: store, onBack: { open = false }) { ready in
-            open = false
-            if case .paired(let creds) = ready { onPaired(creds) }
+    private var detail: String {
+        switch flow.phase {
+        case .signingIn, .buying, .creating: "Creating your private server…"
+        case .waitingForApproval: "Waiting for your purchase to be approved."
+        case .failed: "Setting it up didn't finish. Tap to see why."
+        case .idle: "No Mac needed. We run your assistant for you, 24/7."
         }
     }
 }

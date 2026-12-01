@@ -182,7 +182,7 @@ public enum AccountError: Error, Equatable, LocalizedError {
             // A private server (createHostedAssistant): Apple's transaction didn't check out, or ran out.
             case "not_subscribed": "The App Store didn't confirm your subscription. Try Restore purchases."
             case "subscription_expired": "Your KrewBot Cloud subscription has ended. Subscribe again to keep your assistant."
-            case "other_account": "That subscription was bought for another KrewBot account. Sign in with the Apple ID you used when you subscribed."
+            case "other_account": "The KrewBot Cloud subscription on this Apple Account belongs to a different KrewBot account. Sign out of KrewBot and sign in to the KrewBot account you used when you subscribed, or cancel that subscription in Manage subscription."
             // Any request that expired unanswered (PROTOCOL.md "Answers").
             case "try_later": "KrewBot didn't answer in time. Try again in a minute."
             case "other_cloud": "This assistant uses a different KrewBot service from the one you signed in to, so your account can't be used with it."

@@ -42,6 +42,8 @@ final class PhoneModel {
 
     init() {
         NotificationRouter.shared.install()
+        // A private server's assistant in a UI test is paired straight away (otherwise it's joined through the account).
+        CloudSetupFlow.shared.onPaired = { [unowned self] creds in self.paired(creds) }
         // A fresh install starts unpaired: iOS kept the Keychain items of an install deleted before (FreshInstall).
         if UITestServer.credentials() == nil, !UITestServer.isOnboarding,
            FreshInstall.isFirstLaunch(defaults: .standard, cacheDirectory: Self.cacheDirectory) {
@@ -71,16 +73,15 @@ final class PhoneModel {
         watchCloudSubscription()
     }
 
-    /// KrewBot Cloud (D189): StoreKit's updates watched from launch. A purchase approved later (Ask to Buy, a bank's
-    /// check) or made on another device of this Apple Account gets its server here, for the account it was bought for.
+    /// KrewBot Cloud (D189): StoreKit's updates watched from launch; a purchase this iPhone was waiting for (Ask to
+    /// Buy, a bank's check) gets its server when approved, also one approved while the app couldn't (CloudSetupFlow).
     private func watchCloudSubscription() {
-        let subscription = CloudSubscription.shared
-        subscription.onApproved = { signed, owner in
-            let account = KrewBotAccount.shared
-            guard account.signedIn, owner != nil, owner == account.purchaseToken else { return }
-            _ = try? await account.create(signedTransaction: signed)
+        let subscription = CloudSubscription.shared, flow = CloudSetupFlow.shared
+        subscription.onApproved = { signed, owner in flow.approved(signedTransaction: signed, account: owner) }
+        Task {
+            await subscription.start()
+            flow.resume()
         }
-        Task { await subscription.start() }
     }
 
     /// The KrewBot account (the cloud's D152–D184): joins put assistants in the switcher, the most recent in front
@@ -246,7 +247,7 @@ struct LocalMuseIOSApp: App {
                           UITestServer.credentials() == nil {
                     // The first run (D156): your Mac's assistant (Sign in with Apple), a private server (KrewBot
                     // Cloud, D189), or today's pairing.
-                    AccountWelcome(onPair: { model.pairingByCode = true }, onPaired: { creds in model.paired(creds) })
+                    AccountWelcome(onPair: { model.pairingByCode = true })
                 } else {
                     PairingView(startWith: model.linkToPair, onCancel: PublishedBuild.isPublished ? { model.pairingByCode = false } : nil) { creds in
                         model.paired(creds)
@@ -260,6 +261,11 @@ struct LocalMuseIOSApp: App {
             .sheet(isPresented: $model.adding, onDismiss: { model.linkToPair = nil }) {
                 PairingView(startWith: model.linkToPair, onCancel: { model.adding = false }) { creds in model.paired(creds) }
             }
+            // A private server's setup (KrewBot Cloud, D189), over whatever is in front: signing in may change the
+            // screen under it (to an assistant already on the account), and that doesn't end it.
+            .fullScreenCover(isPresented: Bindable(CloudSetupFlow.shared).presented) { CloudSetupView(flow: .shared) }
+            // Signed in again: a purchase approved meanwhile gets its server.
+            .onChange(of: KrewBotAccount.shared.signedIn) { _, signedIn in if signedIn { CloudSetupFlow.shared.resume() } }
             // The launch animation, once each time the app starts.
             .launchSplash()
             .onOpenURL { url in
