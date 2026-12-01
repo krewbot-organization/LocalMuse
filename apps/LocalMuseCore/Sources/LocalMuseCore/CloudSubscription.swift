@@ -16,6 +16,8 @@ public protocol CloudStore: AnyObject {
     var buyTitle: String { get }
     var trialEligible: Bool { get }
     var signedEntitlement: String? { get }
+    /// The KrewBot account the subscription in force was bought for (its `appAccountToken`), if any.
+    var entitlementAccount: UUID? { get }
     var loadNote: String { get }
     func start() async
     func purchase(account: UUID?) async throws -> PurchaseOutcome
@@ -37,6 +39,14 @@ public final class CloudSubscription: CloudStore {
     public private(set) var entitlement: Transaction?
     /// Its signed form, for the cloud.
     public private(set) var signedEntitlement: String?
+    /// The KrewBot account it was bought for (`appAccountToken`).
+    public var entitlementAccount: UUID? { entitlement?.appAccountToken }
+    /// Whether it renews (false: turned off in Manage subscription); nil when the App Store didn't say.
+    public private(set) var willRenew: Bool?
+    /// A first purchase that arrived on its own (Ask to Buy or a bank's check approved later, or bought on another
+    /// device of this Apple Account): its signed transaction and the account it was bought for. The app creates
+    /// the server for it (PhoneModel); renewals don't come here.
+    public var onApproved: ((_ signedTransaction: String, _ account: UUID?) async -> Void)?
     /// The subscription in words for Settings → Account: "Free week until Dec 4", "Renews Dec 4", "Ends Dec 4" (turned
     /// off); nil when there's none.
     public private(set) var summary: String?
@@ -51,6 +61,7 @@ public final class CloudSubscription: CloudStore {
 
     /// Loads the product, whether the free week is still on offer, and the current subscription; then follows
     /// renewals, refunds and purchases made elsewhere (Family Sharing doesn't apply: it's off for this product).
+    /// The app calls it at launch (PhoneModel), so Transaction.updates is watched from the start, as StoreKit expects.
     public func start() async {
         if updates == nil {
             updates = Task { [weak self] in
@@ -58,6 +69,10 @@ public final class CloudSubscription: CloudStore {
                     guard case .verified(let t) = result else { continue }
                     await t.finish()
                     await self?.readEntitlement()
+                    if t.productID == Self.productID, t.id == t.originalID, t.revocationDate == nil,
+                       (t.expirationDate ?? .distantFuture) > Date() {
+                        await self?.onApproved?(result.jwsRepresentation, t.appAccountToken)
+                    }
                 }
             }
         }
@@ -123,19 +138,27 @@ public final class CloudSubscription: CloudStore {
         }
         entitlement = found?.0
         signedEntitlement = found?.1
-        summary = await describe(found?.0)
+        willRenew = await renews(found?.0)
+        summary = describe(found?.0)
     }
 
-    private func describe(_ t: Transaction?) async -> String? {
+    /// The renewal status from the App Store by the subscription's group (no need for the product to have loaded).
+    private func renews(_ t: Transaction?) async -> Bool? {
+        guard let t, let group = t.subscriptionGroupID,
+              let statuses = try? await Product.SubscriptionInfo.status(for: group),
+              let mine = statuses.first(where: { if case .verified(let x) = $0.transaction { x.originalID == t.originalID } else { false } }),
+              case .verified(let info) = mine.renewalInfo else { return nil }
+        return info.willAutoRenew
+    }
+
+    private func describe(_ t: Transaction?) -> String? {
         guard let t, let end = t.expirationDate else { return nil }
         let day = end.formatted(.dateTime.month(.abbreviated).day())
-        var renews = true
-        if let statuses = try? await product?.subscription?.status,
-           let mine = statuses.first(where: { if case .verified(let x) = $0.transaction { x.originalID == t.originalID } else { false } }),
-           case .verified(let info) = mine.renewalInfo {
-            renews = info.willAutoRenew
+        switch willRenew {
+        case .some(false): return "Ends \(day)"
+        case .none: return "Active until \(day)"
+        default: break
         }
-        if !renews { return "Ends \(day)" }
         let introductory: Bool
         if #available(iOS 17.2, macOS 14.2, *) { introductory = t.offer?.type == .introductory } else { introductory = t.offerType == .introductory }
         return introductory ? "Free week until \(day), then \(priceText)" : "Renews \(day)"

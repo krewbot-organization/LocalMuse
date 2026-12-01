@@ -68,6 +68,19 @@ final class PhoneModel {
         if UITestServer.isOnboarding { return }
         assistants.restore(CredentialStore.loadAll())
         watchAccount()
+        watchCloudSubscription()
+    }
+
+    /// KrewBot Cloud (D189): StoreKit's updates watched from launch. A purchase approved later (Ask to Buy, a bank's
+    /// check) or made on another device of this Apple Account gets its server here, for the account it was bought for.
+    private func watchCloudSubscription() {
+        let subscription = CloudSubscription.shared
+        subscription.onApproved = { signed, owner in
+            let account = KrewBotAccount.shared
+            guard account.signedIn, owner != nil, owner == account.purchaseToken else { return }
+            _ = try? await account.create(signedTransaction: signed)
+        }
+        Task { await subscription.start() }
     }
 
     /// The KrewBot account (the cloud's D152–D184): joins put assistants in the switcher, the most recent in front

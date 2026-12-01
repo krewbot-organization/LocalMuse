@@ -62,7 +62,7 @@ public struct CloudSetupView: View {
                         MuseAvatar(size: 72, mood: step == .stopped ? .happy : .thinking)
                         Text(title).font(.headline).multilineTextAlignment(.center).accessibilityIdentifier("cloud.working")
                         if step == .creating {
-                            Text("This takes about a minute. You can leave the app; it carries on.")
+                            Text("This takes about a minute. Keep KrewBot open.")
                                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                         if step != .stopped { ProgressView() }
@@ -91,9 +91,8 @@ public struct CloudSetupView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                if step != .creating {
-                    ToolbarItem(placement: .cancellationAction) { Button("Back") { onBack() } }
-                }
+                // Also while creating: the creation carries on (create(_:)), and the assistant joins when it's ready.
+                ToolbarItem(placement: .cancellationAction) { Button("Back") { onBack() } }
             }
         }
         .task { await start() }
@@ -125,12 +124,23 @@ public struct CloudSetupView: View {
         }
         step = .buying
         await subscription.start()
-        if let signed = subscription.signedEntitlement { return await create(signed) }
+        if let signed = subscription.signedEntitlement {
+            // Apple allows one subscription per group on an Apple Account: one bought for another KrewBot account
+            // can't be used here, and a second can't be bought.
+            if subscription.entitlementAccount != backend.purchaseToken {
+                step = .stopped
+                error = "This Apple Account already has a KrewBot Cloud subscription, bought for another KrewBot account. "
+                    + "Sign in to KrewBot with the Apple ID you used when you subscribed, or cancel that subscription in Manage subscription."
+                return
+            }
+            return await create(signed)
+        }
         do {
             switch try await subscription.purchase(account: backend.purchaseToken) {
             case .purchased(let signed): await create(signed)
             case .pending:
                 step = .stopped
+                // CloudSubscription.onApproved creates it when the approval comes (PhoneModel).
                 note = "Your purchase is waiting for approval. Your server is created as soon as it's approved."
             case .cancelled:
                 // Closed Apple's sheet: back to the first screen.
@@ -159,7 +169,10 @@ public struct CloudSetupView: View {
     private func create(_ signedTransaction: String) async {
         step = .creating
         do {
-            onReady(try await backend.create(signedTransaction: signedTransaction))
+            // Not tied to this screen: closing it, or the first-run screen changing under it, doesn't cancel the
+            // creation or the join (the cloud matches a repeat by the original transaction anyway).
+            let backend = backend
+            onReady(try await Task { try await backend.create(signedTransaction: signedTransaction) }.value)
         } catch {
             step = .stopped
             self.error = error.localizedDescription
@@ -167,28 +180,42 @@ public struct CloudSetupView: View {
     }
 }
 
-/// "Get a private, secure server" (iPhone): the first run's second choice, after Sign in with Apple (which reaches
-/// an assistant on a Mac), and "No assistant yet"'s. It opens the setup over the screen.
+/// "Get a private, secure server" (iPhone): the first run's second choice, after "Use it with your Mac", and "No
+/// assistant yet"'s. The setup it opens is presented by AccountWelcome (privateServerSetup), which stays on screen while
+/// signing in turns the first screen into "Connecting…" or "No assistant yet".
 public struct PrivateServerCard: View {
-    @State private var open = false
+    let action: () -> Void
+
+    public init(action: @escaping () -> Void) { self.action = action }
+
+    public var body: some View {
+        WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server",
+                      detail: "No Mac needed. We run your assistant for you, 24/7.", id: "welcome.cloud", action: action)
+    }
+}
+
+extension View {
+    /// The private-server setup over this view while `open`.
+    func privateServerSetup(open: Binding<Bool>, onPaired: @escaping (ServerCredentials) -> Void) -> some View {
+        modifier(PrivateServerSetup(open: open, onPaired: onPaired))
+    }
+}
+
+private struct PrivateServerSetup: ViewModifier {
+    @Binding var open: Bool
+    let onPaired: (ServerCredentials) -> Void
     /// The KrewBot account (a stand-in in UI tests), kept for the whole setup.
     @State private var backend: CloudSetupBackend = UITestServer.cloudStandIn() ?? KrewBotAccount.shared
     /// The App Store (a stand-in in UI tests).
     @State private var store: CloudStore = UITestServer.storeStandIn() ?? CloudSubscription.shared
-    /// A UI test's assistant, paired straight away.
-    let onPaired: (ServerCredentials) -> Void
 
-    public init(onPaired: @escaping (ServerCredentials) -> Void = { _ in }) { self.onPaired = onPaired }
-
-    public var body: some View {
-        WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server",
-                      detail: "No Mac needed. We run your assistant for you, 24/7.", id: "welcome.cloud") { open = true }
-        .task { await store.start() }
-        #if os(iOS)
-        .fullScreenCover(isPresented: $open) { setup }
-        #else
-        .sheet(isPresented: $open) { setup }
-        #endif
+    func body(content: Content) -> some View {
+        content
+            #if os(iOS)
+            .fullScreenCover(isPresented: $open) { setup }
+            #else
+            .sheet(isPresented: $open) { setup }
+            #endif
     }
 
     private var setup: some View {

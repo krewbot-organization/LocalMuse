@@ -92,6 +92,8 @@ public struct AccountWelcome: View {
     var onPaired: (ServerCredentials) -> Void = { _ in }
     /// The iPhone's first choice made: your Mac's assistant (sign in, or pair).
     @State private var usingMac = false
+    /// The private-server setup is open (presented here, not by the card: signing in replaces the card).
+    @State private var cloudSetup = false
 
     public init(onPair: @escaping () -> Void, onSignedIn: (() async -> Void)? = nil,
                 onPaired: @escaping (ServerCredentials) -> Void = { _ in }) {
@@ -122,7 +124,7 @@ public struct AccountWelcome: View {
                                   detail: "Free. KrewBot runs on your Mac, and you reach it from here.", id: "welcome.mac") {
                         usingMac = true
                     }
-                    PrivateServerCard(onPaired: onPaired)
+                    PrivateServerCard { cloudSetup = true }
                     Button("Already have an account? Sign in") { usingMac = true }
                         .buttonStyle(.plain).font(.footnote).foregroundStyle(MuseTheme.accent).frame(minHeight: 44)
                         .accessibilityIdentifier("welcome.signIn")
@@ -142,7 +144,7 @@ public struct AccountWelcome: View {
                 AccountJoinRows(join: join)
                 pairButton("Pair with a code")
             } else {
-                NoAssistantYet(onPair: onPair)
+                NoAssistantYet(onPair: onPair, onCloud: { cloudSetup = true })
             }
         }
         .padding(24)
@@ -150,6 +152,7 @@ public struct AccountWelcome: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(MuseTheme.softGlow.opacity(0.5).ignoresSafeArea())
         .museAppearance()
+        .privateServerSetup(open: $cloudSetup, onPaired: onPaired)
         .onDisappear { account.dismissStoppedUsing() }
     }
 
@@ -220,6 +223,8 @@ struct NoAssistantYet: View {
     var account: KrewBotAccount = .shared
     var join: AccountJoin = .shared
     let onPair: () -> Void
+    /// Opens the private-server setup (presented by AccountWelcome).
+    var onCloud: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 14) {
@@ -228,7 +233,7 @@ struct NoAssistantYet: View {
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
             #if os(iOS)
             // KrewBot Cloud (2026-11-28): bought in the app, the assistant goes on this account and joins here.
-            PrivateServerCard()
+            PrivateServerCard(action: onCloud)
             #else
             // The Mac can't buy it (a Developer ID app has no in-app purchase): it's bought on the iPhone.
             Text("No Mac to run it on? Get a private server from KrewBot on your iPhone.")

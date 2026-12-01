@@ -270,7 +270,8 @@ struct AccountSection: View {
     private var deleteMessage: String {
         let words = "Your KrewBot account and hosted assistants are deleted. Your Mac's assistant keeps running, and this \(AttestError.deviceWord) stays connected to it."
         // D189: Apple bills the subscription, not KrewBot: deleting the account doesn't end it.
-        guard CloudSubscription.shared.summary != nil else { return words }
+        let sub = CloudSubscription.shared
+        guard sub.entitlement != nil, sub.willRenew != false else { return words }
         return words + " Your KrewBot Cloud subscription isn't cancelled: cancel it in Manage subscription first."
     }
 
@@ -480,14 +481,9 @@ struct CloudSubscriptionSection: View {
                 }
             }
         }
-        .task {
-            await subscription.start()
-            // The cloud learns of renewals from Apple; the app's own current transaction too (D189), in case Apple's
-            // notification is late: it moves the subscription's end on (the same assistant, nothing new made).
-            if let signed = subscription.signedEntitlement, KrewBotAccount.shared.signedIn {
-                _ = try? await KrewBotAccount.shared.createHostedAssistant(signedTransaction: signed)
-            }
-        }
+        // The cloud learns of renewals from Apple's notifications (D189); nothing is sent from here, so opening
+        // Settings never creates or re-attaches an assistant.
+        .task { await subscription.start() }
         #if os(iOS)
         .manageSubscriptionsSheet(isPresented: $managing)
         #endif

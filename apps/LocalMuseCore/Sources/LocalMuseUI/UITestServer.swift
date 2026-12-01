@@ -98,6 +98,7 @@ final class OnboardingCloudStandIn: CloudSetupBackend {
 final class OnboardingStoreStandIn: CloudStore {
     private(set) var trialEligible = true
     private(set) var signedEntitlement: String?
+    private(set) var entitlementAccount: UUID?
     var loadNote: String { "stand-in" }
     var priceText: String { trialEligible ? "1 week free, then $9.99/month" : "$9.99/month" }
     var buyTitle: String { trialEligible ? "Start your free week" : "Subscribe" }
@@ -108,6 +109,7 @@ final class OnboardingStoreStandIn: CloudStore {
         try await Task.sleep(for: .milliseconds(300))
         let signed = "stand-in.\(account?.uuidString ?? "no-account").signature"
         signedEntitlement = signed
+        entitlementAccount = account
         trialEligible = false
         return .purchased(signedTransaction: signed)
     }
