@@ -3,6 +3,7 @@
 //   KREWBOT_LIVE_TOKEN_FILE=~/.krewbot-live-token bun test test/live/scenarios-more.test.ts       (Claude engine)
 //   KREWBOT_LIVE_ENGINE=opencode bun test test/live/scenarios-more.test.ts       (OpenCode, its free models)
 // KREWBOT_SCENARIO_REPORT=<file.json> writes each scenario's result and the tools it used.
+import { interests } from "../../src/feed/news-pass.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import type { Message, ToolPart } from "../../src/protocol/models.ts";
@@ -181,12 +182,15 @@ live(
     await record(
       "news pass",
       async () => {
+        // The interests went into MEMORY.md, where the news pass finds them (decided 2026-11-30).
+        const found = interests(t.app.services.memory.text()) ?? "none";
         now = at("2026-11-09T07:30");
         const outcome = await t.app.services.newsPass.tick();
         const posts = (await t.host.call("feed.list", {})).posts.map((p: { title: string }) => p.title);
-        return { tools: [], reply: `${JSON.stringify(outcome)} posts: ${posts.join(" | ")}` };
+        return { tools: [], reply: `interests: ${found}; ${JSON.stringify(outcome)} posts: ${posts.join(" | ")}` };
       },
       (r) => {
+        expect(r.reply).toMatch(/interests: [^;]*robot/i);
         expect(r.reply).toContain('"ran":true');
         expect(r.reply).toContain('"ok":true');
         expect(r.reply).not.toContain('"posts":0');
