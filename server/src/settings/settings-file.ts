@@ -407,6 +407,12 @@ export const SettingsSchema = Type.Object(
                 "Hosted only: the owner's account's first device (its approval chain's root); set by the gateway's policy file, never by hand",
             }),
           ),
+          purchase: Type.Optional(
+            Type.Boolean({
+              description:
+                "Hosted only: the owner's account was made by a KrewBot Cloud purchase, with no Apple ID (D190): its devices join by their key and approval chain alone; set by the gateway's policy file, never by hand",
+            }),
+          ),
           adminKey: Type.Optional(
             Type.String({
               pattern: "^[A-Za-z0-9_-]{43}$",
@@ -618,14 +624,15 @@ export function moveKeyIdsOf(data: SettingsData): readonly string[] {
  */
 export function hostedAccountOf(
   enforced: Record<string, unknown> | undefined,
-): { ownerHash?: string; root?: string; adminKey?: string } | undefined {
+): { ownerHash?: string; root?: string; adminKey?: string; purchase?: true } | undefined {
   const gateway = enforced?.gateway as { url?: string } | undefined;
   if (!gateway?.url) return undefined;
-  const a = (enforced?.account ?? {}) as { ownerHash?: string; root?: string; adminKey?: string };
+  const a = (enforced?.account ?? {}) as { ownerHash?: string; root?: string; adminKey?: string; purchase?: boolean };
   return {
     ...(a.ownerHash ? { ownerHash: a.ownerHash } : {}),
     ...(a.root ? { root: a.root } : {}),
     ...(a.adminKey ? { adminKey: a.adminKey } : {}),
+    ...(a.purchase === true ? { purchase: true as const } : {}),
   };
 }
 

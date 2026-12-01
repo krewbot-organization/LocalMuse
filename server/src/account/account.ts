@@ -35,6 +35,8 @@ export interface HostedAccount {
   ownerHash?: string;
   root?: string;
   adminKey?: string;
+  /** D190: the owner's account was made by a KrewBot Cloud purchase: it has no Apple ID to sign in with. */
+  purchase?: true;
 }
 
 export interface AccountDeps {
@@ -76,6 +78,8 @@ export interface Trust {
   root?: string;
   autoJoin: boolean;
   hosted?: true;
+  /** D190: hosted, and its account has no Apple ID (a purchase made it). */
+  purchase?: true;
 }
 
 /** What a device hello asks to join with (§5.2) or grant with (§5.3). */
@@ -128,7 +132,14 @@ export class Account {
       if (!hosted.ownerHash) return undefined;
       const row = this.row(hosted.ownerHash);
       const root = hosted.root ?? row?.root ?? undefined;
-      return { oh: hosted.ownerHash, role: "owner", ...(root ? { root } : {}), autoJoin: row?.auto_join === 1, hosted: true };
+      return {
+        oh: hosted.ownerHash,
+        role: "owner",
+        ...(root ? { root } : {}),
+        autoJoin: row?.auto_join === 1,
+        hosted: true,
+        ...(hosted.purchase ? { purchase: true as const } : {}),
+      };
     }
     const row = this.d.db.query("SELECT * FROM account_trust WHERE role = 'owner'").get() as TrustRow | null;
     return row ? { oh: row.oh, role: "owner", ...(row.root ? { root: row.root } : {}), autoJoin: row.auto_join === 1 } : undefined;
@@ -286,6 +297,20 @@ export class Account {
     const now = this.nowSeconds();
     const p = this.pending.get(j.did);
     const waiting = p && p.oh === j.oh && p.until >= now ? p : undefined;
+    // D190: an account a purchase made has no Apple ID: its devices bring no token, and only their key and approval
+    // count. The lm-join is the device's own signature, so nothing else may let one in: not the first-device rule,
+    // not autoJoin (both lean on Apple's token saying whose device it is).
+    if (trust.purchase && j.join.apple === undefined) {
+      if (this.removedAt(j.oh, j.did) !== undefined) throw new AccountRefusal("removed_key");
+      const ok = j.did === trust.root || (await chainApproves(j.join.chain, this.chainCheck(j.oh, trust.root, j.did)));
+      if (!ok) {
+        if (!waiting) this.tell(j.oh, j, false);
+        this.pending.set(j.did, { oh: j.oh, hash: "", until: waiting?.until ?? now + pendingFor });
+        throw new AccountRefusal("approval_needed");
+      }
+      this.pending.delete(j.did);
+      return { joinIat: now };
+    }
     const nonce = await joinNonce(j.key);
     let t: CheckedToken;
     try {
