@@ -4,34 +4,37 @@
 # the rollout stays a person's step (decided 2026-11-29), the console's or the admin API's startRollout with that
 # image (docs/releasing.md "Hosted assistants").
 #
-# Secret: FLY_ASSISTANTS_DEPLOY_TOKEN, a deploy token of krewbot-assistants only (docs/releasing.md). A
-# manual run builds the branch it's started on.
+# Secret: FLY_ASSISTANTS_DEPLOY_TOKEN, a deploy token of krewbot-assistants only, in the release environment
+# (docs/releasing.md).
 name: Hosted assistant image
 
 on:
-  push:
-    tags: ["v*.*.*"]
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
 
 permissions:
   contents: read
-
-concurrency:
-  group: fly-image-${{ github.ref }}
 
 jobs:
   fly-image:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    environment: release
     steps:
-      - uses: actions/checkout@v7
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
         with:
           version: 0.5.14
       - name: Build and push to Fly's registry
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_ASSISTANTS_DEPLOY_TOKEN }}
-          KREWBOT_VERSION: ${{ github.ref_name }}
+          KREWBOT_VERSION: ${{ inputs.ref }}
         run: |
           [ -n "$FLY_API_TOKEN" ] || { echo "::error::FLY_ASSISTANTS_DEPLOY_TOKEN isn't set (docs/releasing.md)"; exit 1; }
           label=$(git rev-parse --short=12 HEAD)

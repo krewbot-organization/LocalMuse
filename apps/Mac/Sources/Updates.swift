@@ -5,8 +5,10 @@
 // as a team chat app does. Restart installs it and opens KrewBot again; otherwise it installs when KrewBot quits.
 // Check for Updates… (the KrewBot menu, the menu bar's menu, Settings) still shows Sparkle's window.
 // Only an official DMG has the key (mac-dmg.yml): any other build doesn't look for updates.
-// Trying a release before everyone gets it: `defaults write com.krewbot.mac KrewBot.updateFeed appcast-test.xml`
-// reads the test feed instead (on the same server), where publish-update.yml puts it with feed=test.
+// Three channels, one feed each on the same server: /dev/appcast.xml (every release), /beta/ and /prod/ (what was
+// promoted there, publish-update.yml). SUFeedURL is prod's; this Mac reads its channel's (KrewBot.updateChannel,
+// Settings → Advanced → About). A new install's channel is decided once, before the first check: the most stable
+// feed that already lists its version (AppUpdate.firstChannel), dev when none does.
 import AppKit
 import Combine
 import LocalMuseUI
@@ -30,7 +32,12 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     func start() {
         guard controller == nil, let state else { return }
         state.checkNow = { [weak self] in self?.checkNow() }
-        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
+        controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+        // Sparkle starts once the channel is decided, so a new install's first check never reads the wrong feed.
+        Task {
+            if UserDefaults.standard.string(forKey: AppUpdate.channelKey) == nil { await Self.decideChannel() }
+            controller?.startUpdater()
+        }
     }
 
     static var configured: Bool {
@@ -47,13 +54,32 @@ final class Updates: NSObject, SPUUpdaterDelegate {
 
     func checkNow() { controller?.checkForUpdates(nil) }
 
+    /// The prod feed with another channel's folder: …/prod/appcast.xml → …/beta/appcast.xml.
+    nonisolated static func feed(_ channel: String) -> URL? {
+        (Bundle.main.infoDictionary?["SUFeedURL"] as? String).flatMap(URL.init(string:))?
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(channel).appendingPathComponent("appcast.xml")
+    }
+
+    /// Saved only when both feeds answered: offline, this check reads dev and the next launch tries again.
+    private static func decideChannel() async {
+        func text(_ channel: String) async -> String? {
+            guard let url = feed(channel), let (data, response) = try? await URLSession.shared.data(from: url),
+                  let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 404 else { return nil }
+            return status == 200 ? String(decoding: data, as: UTF8.self) : ""
+        }
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        guard let prod = await text("prod"), let beta = await text("beta") else { return }
+        let channel = AppUpdate.firstChannel(version: version, prodFeed: prod, betaFeed: beta)
+        if UserDefaults.standard.string(forKey: AppUpdate.channelKey) == nil { UserDefaults.standard.set(channel, forKey: AppUpdate.channelKey) }
+    }
+
     // MARK: - SPUUpdaterDelegate
 
-    /// The test feed when this Mac asked for it (see the top), next to the usual one.
+    /// This Mac's channel's feed (see the top); dev until it's decided.
     nonisolated func feedURLString(for updater: SPUUpdater) -> String? {
-        guard let name = UserDefaults.standard.string(forKey: "KrewBot.updateFeed"), name.range(of: #"^appcast(-[a-z0-9]+)?\.xml$"#, options: .regularExpression) != nil,
-              let feed = (Bundle.main.infoDictionary?["SUFeedURL"] as? String).flatMap(URL.init(string:)) else { return nil }
-        return feed.deletingLastPathComponent().appendingPathComponent(name).absoluteString
+        let saved = UserDefaults.standard.string(forKey: AppUpdate.channelKey) ?? "dev"
+        return Self.feed(AppUpdate.channels.contains(saved) ? saved : "dev")?.absoluteString
     }
 
     /// Downloaded by itself and ready: the window says so (true: Sparkle shows nothing of its own). Restart

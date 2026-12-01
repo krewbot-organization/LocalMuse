@@ -172,7 +172,10 @@ describe("an OpenCode worker", () => {
     const chat = { chatId: "c1", sessionId: "main", req: {}, briefs: [] };
     (e as any).workers.set("w1", { chat, worker: { end: (status: string, text: string) => (result = [status, text]) } });
     (e as any).turns.set("w1", { sink: {}, end: () => {}, steps: new Map(), worker: true });
-    (e as any).onEvent({ type: "session.execution.failed", created: 1, data: { sessionID: "w1", error: CHATGPT_LIMIT } });
+    // The engine reads the real clock: a reset 3 hours from now, not from NOW.
+    const error = structuredClone(CHATGPT_LIMIT);
+    error.response.body = CHATGPT_LIMIT.response.body.replace(String(RESET_S), String(Math.floor(Date.now() / 1000) + 3 * 3600));
+    (e as any).onEvent({ type: "session.execution.failed", created: 1, data: { sessionID: "w1", error } });
     expect(result?.[0]).toBe("failed");
     expect(result?.[1]).toMatch(/^Your ChatGPT plan has reached its usage limit, so I can't answer right now\. It resets at /);
   });

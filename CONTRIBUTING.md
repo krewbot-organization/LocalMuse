@@ -43,7 +43,11 @@ the server's layout.
 cd server && bun run lint && bun run format:check && bun run typecheck && bun run test
 ```
 
-CI runs the same, plus the Go and Swift checks. Keep commits focused, and say in the description what
-you changed and how you tested it.
+CI runs the same, plus the Go checks, and must pass to merge. Keep commits focused, and say in the
+description what you changed and how you tested it.
+
+Pull requests are squash-merged, so the **title** becomes the commit on `main` and must be a
+[Conventional Commit](https://www.conventionalcommits.org): `feat: …`, `fix: …`, `docs: …`, `chore: …`
+(`feat!: …` for a breaking change). Releases are made from these ([docs/releasing.md](docs/releasing.md)).
 
 By contributing you agree that your work is released under the [MIT License](LICENSE).

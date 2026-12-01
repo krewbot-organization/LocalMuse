@@ -2,14 +2,14 @@
 
 CI can publish two things from `main`, with a paid Apple Developer account:
 
-- **The iPhone app to TestFlight** — not GitHub Actions: **Xcode Cloud** builds it on every push to `main`
-  and uploads it to TestFlight. Xcode Cloud always has the newest Xcode, which the iPhone Duo needs: apps built
+- **The iPhone app to TestFlight** — not GitHub Actions: **Xcode Cloud** builds it for every release tag (`v*`)
+  and uploads it to TestFlight (the Dev Team group; promoting is in [releasing.md](releasing.md)). Xcode Cloud always has the newest Xcode, which the iPhone Duo needs: apps built
   with an SDK older than iOS 27.1 run in a phone-sized canvas on its inner display. `apps/ci_scripts/ci_post_clone.sh`
   generates the Xcode project with XcodeGen; the app's bundle ID and team are in `apps/project.yml` (Release).
   Xcode Cloud signs in the cloud and numbers the builds itself. The workflow is managed in App Store Connect →
   the app → Xcode Cloud.
 - **The Mac app as a Developer ID–signed, notarized `.dmg`** (`mac-dmg.yml`, universal: Apple silicon and
-  Intel), only by a release: a stable tag makes a draft release, a dev tag a pre-release, see
+  Intel), only by a release, see
   [releasing.md](releasing.md); a release fails without these settings. It opens with a double-click, without
   "Open Anyway". The Mac app can't go to TestFlight: that needs App Sandbox, and KrewBot runs its
   agent in its own `sandbox-exec` profiles, which can't run inside it.

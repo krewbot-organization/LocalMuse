@@ -80,7 +80,7 @@ targets:
         PRODUCT_NAME: KrewBot
         PRODUCT_BUNDLE_IDENTIFIER: com.krewbot.mac
         KREWBOT_REPO: $(SRCROOT)/..
-        KREWBOT_UPDATE_FEED: https://krewbot-updates.threenineosevenllc.workers.dev/appcast.xml
+        KREWBOT_UPDATE_FEED: https://krewbot-updates.threenineosevenllc.workers.dev/prod/appcast.xml
         # Empty: this build doesn't look for updates. Only an official DMG has the key (mac-dmg.yml, for
         # release.yml), so a local or fork build is never offered the official KrewBot (docs/releasing.md).
         KREWBOT_UPDATE_KEY: ""

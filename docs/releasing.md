@@ -1,56 +1,86 @@
-# Releasing the Mac app
+# Releasing
 
-A release is made by CI from a version tag, and published by a person: nothing reaches users until someone
-presses **Publish** on GitHub. (Based on droboticsarchitect's release script, PR #44, moved into CI.)
+One line, `main`, and three stages every release goes through: **dev → beta → prod**. Each version is built
+once, at its tag; promoting it never builds again, it offers the very same files to more people.
 
-- **Where:** this repository's [releases](../../../releases). The workflow publishes to the repository it runs
-  in, which needs the signing settings of [release-signing.md](release-signing.md).
-- **The download link** never changes and always serves the newest published release:
-  `https://github.com/<owner>/<repo>/releases/latest/download/KrewBot.dmg`. Link to it through a redirect
-  we control (e.g. `krewbot.com/download`), so hosting can change without touching the website.
-
-## Making a release
-
-Only a release builds the apps and the container image; CI only checks, and only when started before a merge
-(decided 2026-11-19). A release is **stable** (`vX.Y.Z`: a draft a person publishes), **dev**
-(`vX.Y.Z-dev.N`: published at once as a pre-release, for testing; never "latest") or **beta**
-(`vX.Y.Z-beta`, or `vX.Y.Z-beta.N` for another of the same version: the beta users' build, tagged on `beta`,
-published at once as a pre-release; never "latest", and the image isn't `:latest` either). Both are signed and
-notarized, and both push the image (:edge and the version; stable also :X.Y and :latest), and the hosted
-assistants' image to Fly (below).
-
-Tag the commit to release (usually the tip of `main`) with the version, and push the tag (for a dev release,
-`v0.2.0-dev.1`):
-
-```sh
-git fetch origin && git tag -a v0.2.0 -m "KrewBot 0.2.0" origin/main && git push origin v0.2.0
+```
+PR (Conventional title) ── CI ──▶ main ── merge "chore(main): release X.Y.Z" ──▶ tag vX.Y.Z
+DEV   automatic: tests again; KrewBot.dmg (signed, notarized) → GitHub pre-release + the dev update feed;
+      Xcode Cloud → TestFlight "Dev Team"; the container image and the hosted assistants' image
+BETA  promote (by hand): the same DMG → the beta feed + /beta/KrewBot.dmg; the same iPhone build → "Beta" group
+PROD  promote (by hand): the same DMG → the prod feed + /prod/KrewBot.dmg (krewbot.com), the GitHub release
+      marked Latest; the same iPhone build submitted for App Store review
 ```
 
-The **Release** workflow (`.github/workflows/release.yml`) builds that commit with the version set, signs it
-with the Developer ID, checks its bundled server starts, notarizes the DMG, and creates a **draft** release
-`v0.2.0` with `KrewBot.dmg` attached and notes listing the pull requests merged since the last release. About
-20 minutes, much of it Apple's notary. It stops if the tag isn't `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-dev.N`, if a release with that
-tag exists (a draft counts), or if the signing settings are missing.
+The `release` skill in localmuse-development walks through all of it; this page is the reference.
 
-Then:
-1. Open the draft, download the DMG and try it (`fresh-install-test` in localmuse-development does a clean
-   install).
-2. Test the browser on a real Mac and iPhone: `browser-qa` in localmuse-development (`run.sh --release
-   v0.2.0`) attaches its report to the draft as `browser-qa.md`. Publish only on ✅, or with every ❌ one of
-   its known open items.
-3. Edit the notes for people: what's new, in their words.
-4. Press **Publish**. From then on the download link serves this version.
+## Pull requests and versions
 
-To go back, publish the previous release again (Edit → "Set as the latest release"), or delete the bad one.
-A failed run leaves the tag: delete it (`git push --delete origin v0.2.0 && git tag -d v0.2.0`), fix, and tag
-again.
+Pull requests are squash-merged, so a pull request's **title** becomes its commit on `main`, and it must be a
+[Conventional Commit](https://www.conventionalcommits.org) (checked by `pr-title.yml`): `feat: …` makes the next
+release a minor one, `fix: …` a patch, `feat!: …` a major one; `docs:`, `chore:`, `ci:`, `refactor:`, `test:`,
+`perf:` and `build:` don't release by themselves. CI (`ci.yml`: the server and the tailscale helper on Linux) must
+pass to merge.
 
-Versions: `MAJOR.MINOR.PATCH`, from the tag (`apps/project.yml` keeps a placeholder). The build number is the
-UTC time of the build, so it always grows.
+[release-please](https://github.com/googleapis/release-please) (`release.yml`, on every push to `main`) keeps one
+pull request open, **`chore(main): release X.Y.Z`**, with the next version and `CHANGELOG.md`. Merging it is the
+decision to release. The version is the tag's, for the Mac app, its server and the images
+(`.release-please-manifest.json` holds the last one released). The iPhone app stays **1.0** with Xcode Cloud's
+build number (a lower version never shows as an update on testers' phones): the build for a tag is found by its
+commit, and its TestFlight notes say the tag.
+
+## Dev: the tag (automatic)
+
+When release-please tags `vX.Y.Z` (about 30 minutes, much of it Apple's notary), `release.yml`:
+
+1. runs CI again on the tagged commit;
+2. builds the Mac app with the version, signs it as THREE NINE O SEVEN LLC, checks its bundled server starts and
+   notarizes the DMG (`mac-dmg.yml`, [release-signing.md](release-signing.md));
+3. attaches `KrewBot.dmg`, `KrewBot.dmg.sha256` and a build attestation to the GitHub release, a **pre-release**
+   (anyone can check where a DMG came from: `gh attestation verify KrewBot.dmg --repo krewbot-organization/localmuse`);
+4. offers it on the **dev** update channel (`publish-update.yml`), and uploads it once to `/dmg/KrewBot-vX.Y.Z.dmg`;
+5. builds the container image (`image.yml`: `:X.Y.Z`, `:edge`, `:sha-<commit>`) and the hosted assistants' image
+   (`fly-image.yml`, below).
+
+Xcode Cloud sees the same tag and sends the iPhone build to the TestFlight group **Dev Team**.
+
+A failed run: **Re-run failed jobs** on it. A bad release is fixed by the next one (roll forward): Sparkle never
+installs an older version.
+
+## Promoting: beta, then prod (by hand)
+
+After testing on dev (`fresh-install-test` and `browser-qa` in localmuse-development):
+
+```sh
+gh workflow run publish-update.yml -f tag=v0.2.0 -f channel=beta   # later: -f channel=prod
+```
+
+It downloads the release's DMG, checks it against `KrewBot.dmg.sha256`, its notarization, its team and its update
+key, and that it's newer than what the channel offers; then it points the channel's feed at `/dmg/KrewBot-vX.Y.Z.dmg`
+and copies it to the channel's link (`/beta/KrewBot.dmg` for testers, `/prod/KrewBot.dmg` for krewbot.com).
+`prod` also marks the GitHub release **Latest**.
+
+The iPhone side is in App Store Connect: at beta, add the tag's build to the external group **Beta** (Apple
+reviews each build for external testers, usually within hours); at prod, submit it for App Store review.
+
+## Update channels
+
+The update server (`updates/`, the `krewbot-updates` Worker and R2 bucket) serves:
+
+| Path | What |
+| --- | --- |
+| `/dev/appcast.xml`, `/beta/appcast.xml`, `/prod/appcast.xml` | each channel's feed |
+| `/beta/KrewBot.dmg`, `/prod/KrewBot.dmg` | the channel's download link (dev's is the GitHub pre-release) |
+| `/dmg/KrewBot-vX.Y.Z.dmg` | each released version, uploaded once, never changed |
+
+A Mac reads its channel's feed (`KrewBot.updateChannel`: `dev`, `beta` or `prod`). On its first launch it picks
+the most stable channel whose feed already lists its own version: from krewbot.com that's prod, from the beta link
+beta, from a GitHub pre-release dev. **Settings → Advanced → About → Updates** changes it. A Mac that moves to a
+less advanced channel stays on its newer version until that channel catches up.
 
 ## Hosted assistants (decided 2026-11-29)
 
-Every release also builds the hosted assistants' image (`fly-image.yml`) and pushes it to Fly's registry as
+Every release (at its tag) also builds the hosted assistants' image (`fly-image.yml`) and pushes it to Fly's registry as
 `registry.fly.io/krewbot-assistants:<commit>`, the tagged commit's first 12 characters. Nothing changes for the
 hosted assistants until a person rolls it out: the console's pool page, or the admin API's `startRollout`
 (`{image, phase}`: `canary`, then `all`; the cloud's ADMIN.md). Asleep assistants update at once; an awake one
@@ -61,11 +91,11 @@ that rollout, whatever the apps do.
 
 ### Setting it up (once)
 
-A deploy token of `krewbot-assistants` alone, as the repository secret `FLY_ASSISTANTS_DEPLOY_TOKEN` (needs admin
+A deploy token of `krewbot-assistants` alone, as the secret `FLY_ASSISTANTS_DEPLOY_TOKEN` of the `release` environment (needs admin
 on the repository and on the `krewbot-production` Fly org):
 
     fly tokens create deploy -a krewbot-assistants -n "GitHub: hosted assistant image" -x 8760h \
-      | gh secret set FLY_ASSISTANTS_DEPLOY_TOKEN -R krewbot-organization/localmuse
+      | gh secret set FLY_ASSISTANTS_DEPLOY_TOKEN --env release -R krewbot-organization/localmuse
 
 It can build and push that app's images and change its Machines, nothing else in the org; the admin's own token
 does the rollouts. It expires in a year: make a new one the same way.
@@ -83,49 +113,38 @@ in the menu bar's menu and Settings) shows Sparkle's own window. About shows the
 When the app starts and finds another copy's bundled server still answering on its port (left by a crash or a
 force-quit), it stops it and starts its own, so an update never goes on talking to the old server.
 
-- **The feed** is `https://krewbot-updates.threenineosevenllc.workers.dev/appcast.xml` (`SUFeedURL`, from
-  `KREWBOT_UPDATE_FEED` in `apps/project.yml`), served by the `krewbot-updates` Worker (`updates/`) from the
-  `krewbot-updates` R2 bucket. The repository is private, so the GitHub releases can't be the feed. The URL is in
-  every app people have: moving it means one update that points at the new place, while the old one still works.
+- **The feed** is the channel's (above); `SUFeedURL` (from `KREWBOT_UPDATE_FEED` in `apps/project.yml`) is
+  prod's, and the app swaps the folder for its channel. The URL is in every app people have: moving it means one
+  update that points at the new place, while the old one still works.
 - **The update key:** every update's DMG is signed with an Ed25519 key, and the app only installs one signed by
   it (`SUPublicEDKey`), and signed by the same Developer ID. Only an official DMG carries the key: `release.yml`
   builds with `updates: true`, and `mac-dmg.yml` sets `KREWBOT_UPDATE_KEY` from its `UPDATE_KEY`. Every other
-  build (local, CI test DMGs, anyone's build of the open-source code) has it empty and never checks, so it's
-  never offered the official KrewBot in place of itself. Losing the private key means a manual reinstall for everyone, so it
-  is kept in the publisher's Keychain as well as the secret.
-- **Offering a release** (`.github/workflows/publish-update.yml`): it takes the release's notarized
-  `KrewBot.dmg`, checks it's signed by the team, carries the feed and key, and is newer than what the feed offers,
-  signs it, uploads `KrewBot-<tag>.dmg` and rewrites the feed. A published stable release goes to everyone at
-  once. A dev release (the beta), by hand:
+  build (local, anyone's build of the open-source code) has it empty and never checks, so it's never offered the
+  official KrewBot in place of itself. Losing the private key means a manual reinstall for everyone, so it is
+  kept in the login Keychain of the release Mac (account `krewbot`) and in `~/krewbot-llc-secrets.env`
+  as well as the secret. (Made 2026-11-30; the earlier key was lost with the old repository's secret.)
+- **The shown version** is the tag's (`0.2.0`), in the feed and in the app; Sparkle compares the build numbers
+  (the build's UTC time).
 
-  ```sh
-  gh workflow run publish-update.yml -f tag=v0.1.0-dev.8 -f feed=test       # Macs that asked for the test feed
-  gh workflow run publish-update.yml -f tag=v0.1.0-dev.8 -f feed=everyone   # then everyone
-  ```
+## Secrets
 
-  A Mac reads the test feed after
-  `defaults write com.krewbot.mac KrewBot.updateFeed appcast-test.xml` (undo: `defaults delete
-  com.krewbot.mac KrewBot.updateFeed`). Try the update on it before offering it to everyone. Going back means
-  offering a newer build: Sparkle never installs an older one.
-- **The shown version** is the tag (`0.1.0-dev.8`), in the feed and in the app (`release.yml` builds with the
-  whole tag, and its server says the same, compiled in by `bundle-server.sh`). Sparkle compares the build numbers
-  (the build's UTC time). The iPhone app (Xcode Cloud, `apps/ci_scripts/ci_post_clone.sh`) carries the tag's numbers
-  only (always 1.0, what TestFlight already had; the build number goes up), and the image the tag (`KREWBOT_VERSION`). A build
-  without a tag says `project.yml`'s `MARKETING_VERSION`, the next version with `-dev`: bump it after a release.
-- **`https://krewbot-updates.threenineosevenllc.workers.dev/KrewBot.dmg`** is always what everyone was offered
-  last: a download link for the website that works without GitHub access.
+All in the **`release` environment** (Settings → Environments; only `main` can use it), never repository-wide:
+`MAC_DEVELOPER_ID_P12`, `MAC_DEVELOPER_ID_P12_PASSWORD`, `MAC_PROVISIONING_PROFILE`, `ASC_KEY_ID`, `ASC_ISSUER_ID`,
+`ASC_KEY_P8` ([release-signing.md](release-signing.md)), `SPARKLE_ED_PRIVATE_KEY`, `R2_ACCOUNT_ID`,
+`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (below) and `FLY_ASSISTANTS_DEPLOY_TOKEN` (above). Workflows pin every
+action to a commit and keep the signing identity out of the logs.
 
 ### Setting it up (once)
 
-1. **The update key.** From Sparkle's tools (`Sparkle-2.10.1.tar.xz` on its releases page): `bin/generate_keys`
+1. **The update key.** From Sparkle's tools (`Sparkle-2.10.1.tar.xz` on its releases page): `bin/generate_keys --account krewbot`
    makes the key in your login Keychain and prints the public half. Put that in `UPDATE_KEY`
-   (`.github/workflows/mac-dmg.yml`). `bin/generate_keys -x sparkle-key.txt` exports the private half: paste the file's
-   contents into the repository secret **`SPARKLE_ED_PRIVATE_KEY`**, then delete the file.
+   (`.github/workflows/mac-dmg.yml`). `bin/generate_keys --account krewbot -x sparkle-key.txt` exports the private half: paste the file's
+   contents into the `release` environment secret **`SPARKLE_ED_PRIVATE_KEY`**, then delete the file.
 2. **The bucket.** In Cloudflare (the account with the relay): R2 → create the bucket **`krewbot-updates`**.
    Then R2 → Manage API tokens → a token with **Object Read & Write** on that bucket only. Secrets:
    **`R2_ACCOUNT_ID`** (the account id), **`R2_ACCESS_KEY_ID`** and **`R2_SECRET_ACCESS_KEY`** (the token's).
 3. **The Worker.** `cd updates && npx wrangler@4 deploy` (it asks you to sign in to Cloudflare the first time).
-   `https://krewbot-updates.threenineosevenllc.workers.dev/appcast.xml` then answers 404 until the first update.
+   `https://krewbot-updates.threenineosevenllc.workers.dev/dev/appcast.xml` then answers 404 until the first release.
 
 People who installed a build from before the updater have no way to hear of a new one: they need one DMG by
-hand (email them `…workers.dev/KrewBot.dmg`). From then on it comes in the app.
+hand (email them `…workers.dev/beta/KrewBot.dmg` or `/prod/KrewBot.dmg`). From then on it comes in the app.
