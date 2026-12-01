@@ -19,12 +19,17 @@ extension XCTestCase {
 }
 
 extension XCTestCase {
+    /// The test server was seeded with a live browser (KREWBOT_SEED_BROWSER=1).
+    var hasSeededBrowser: Bool {
+        let info = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_SERVER"]
+            .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        return info?["browser"] as? Bool == true
+    }
+
     /// The live-browser tests need the browser the fixture seeds only with KREWBOT_SEED_BROWSER=1 (it
     /// starts a real Chrome on this Mac); skipped otherwise.
     func requireSeededBrowser() throws {
-        let info = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_SERVER"]
-            .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-        guard info?["browser"] as? Bool == true else {
+        guard hasSeededBrowser else {
             throw XCTSkip("No live browser seeded: run with KREWBOT_SEED_BROWSER=1 (it starts Chrome on this Mac)")
         }
     }

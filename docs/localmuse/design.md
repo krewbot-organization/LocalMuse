@@ -1918,16 +1918,16 @@ Messages and container behaviour:
 behind it, so a new user sees the main chat, Feed, To-do, Library and chats, and the rest arrives as they
 use it. To-do is the user-facing name of Tracking (§11; tools, protocol and storage keep `tracking`).
 
-**Mac and iPad:** one flat sidebar, no group headers, in this order:
+**Mac and iPad:** one sidebar, in this order, with headers only on Web and Chats:
 
 - the main chat, with Muse's face and what she's up to;
-- **Approvals**, only while one is waiting (with the count), and one row per **live browser** (its page
-  title), only while it's open: they need you now. A row opens the live view; a browser card's "Open
-  browser" opens the same screen;
+- **Approvals**, only while one is waiting (with the count): it needs you now;
 - **Feed**, **To-do** (with the open count) and **Library**;
 - **Spaces** (the Library's Spaces) with the pinned Spaces, once there's a Space, and **Schedules**, once
   there's a schedule (paused ones count);
 - Friends (alpha, §friends);
+- **Web:** one row per **live browser** (its page title), only while it's open; no section while none is
+  (2026-12-01). A row opens the live view; a browser card's "Open browser" opens the same screen;
 - **Chats:** New chat as the first row (⌘N), then side chats and Archived.
 
 When the last approval, browser, Space or schedule goes while its page is open, the main chat opens. Workers
@@ -1936,8 +1936,8 @@ schedule's runs open from its Schedules row. Devices and Settings sit in the sid
 sidebar's field (⌘K).
 
 **iPhone:** four tabs, Chat (the pinned main chat), Feed, To-do and Library. The Chat tab's list (one step
-back from the main chat) has the same rows for the rest: approvals and browsers on top, then Spaces and
-Schedules when there are any, then the chats. Search is the field at the top of that list. Settings and
+back from the main chat) has the same rows for the rest: approvals on top, then Spaces and Schedules when
+there are any, then the Web section while a browser is open, then the chats. Search is the field at the top of that list. Settings and
 Devices are behind its gear.
 
 **Several assistants (2026-11-24; the relay and the server already allowed several per device):** a device

@@ -475,15 +475,6 @@ public struct RootView: View {
                 Label("Approvals", systemImage: "hand.raised")
                     .badge(session.pendingApprovals.count).tag(Destination.approvals)
             }
-            ForEach(session.browsers) { browser in
-                Label {
-                    VStack(alignment: .leading) {
-                        Text(browser.title.isEmpty ? browser.url : browser.title).lineLimit(1)
-                        if browser.takenOver { Text("You're in control").font(.caption).foregroundStyle(.orange) }
-                    }
-                } icon: { Image(systemName: browser.takenOver ? "hand.raised" : "globe") }
-                    .tag(Destination.browser(browser.id))
-            }
             if showsAll {
                 Label("Feed", systemImage: "sparkles.rectangle.stack").tag(Destination.feed)
                 Label("To-do", systemImage: "checklist").badge(openTracking).tag(Destination.tracking)
@@ -502,6 +493,22 @@ public struct RootView: View {
             // Friends is alpha (docs/localmuse/alpha-features.md): no row at all while it's off.
             if session.friendsGate.showsFriendsRow {
                 Label("Friends", systemImage: "person.2").badge(session.friendsGate.badge(session.friendsToSetUp.count)).tag(Destination.friends)
+            }
+            // The browsers the assistant has open, in their own section just above Chats; no section while none is
+            // open (owner, 2026-12-01).
+            if !session.browsers.isEmpty {
+                Section("Web") {
+                    ForEach(session.browsers) { browser in
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text(browser.title.isEmpty ? browser.url : browser.title).lineLimit(1)
+                                if browser.takenOver { Text("You're in control").font(.caption).foregroundStyle(.orange) }
+                            }
+                        } icon: { Image(systemName: browser.takenOver ? "hand.raised" : "globe") }
+                            .tag(Destination.browser(browser.id))
+                            .accessibilityIdentifier("sidebar.browser")
+                    }
+                }
             }
             Section("Chats") {
                 // New chat is the section's first row, like every other row (⌘N).
