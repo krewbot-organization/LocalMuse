@@ -17,7 +17,21 @@ final class CloudSetupFlowTests: XCTestCase {
         var gate: CheckedContinuation<Void, Never>?
         var holds = false
 
-        func signIn() async throws { signedIn = true }
+        var appleSignIns = 0
+        var purchaseSignIns: [String] = []
+        /// What the cloud answers a purchase sign-in (nil: signed in).
+        var purchaseRefusal: AccountError?
+
+        func signIn() async throws {
+            appleSignIns += 1
+            signedIn = true
+        }
+
+        func signIn(purchase signedTransaction: String) async throws {
+            purchaseSignIns.append(signedTransaction)
+            if let purchaseRefusal { throw purchaseRefusal }
+            signedIn = true
+        }
 
         func create(signedTransaction: String) async throws -> CloudReady {
             creates.append(signedTransaction)
@@ -229,5 +243,40 @@ final class CloudSetupFlowTests: XCTestCase {
         for _ in 0..<200 where flow.phase != .idle { try? await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(flow.phase, .idle)
         XCTAssertEqual(backend.creates.count, 2)
+    }
+
+    func testSignedOut_thePurchaseIsTheSignIn_noAppleSheet() async {
+        let backend = Backend(), store = Store()
+        backend.signedIn = false
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(backend.appleSignIns, 0)
+        XCTAssertEqual(backend.purchaseSignIns, ["bought"])
+        XCTAssertEqual(backend.creates, ["bought"])
+        XCTAssertEqual(flow.phase, .idle)
+    }
+
+    func testSignedOut_aNewIPhoneUsesTheSubscriptionItHas() async {
+        let backend = Backend(), store = Store()
+        backend.signedIn = false
+        store.signedEntitlement = "restored"
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.restore()
+        await settle(flow)
+        XCTAssertEqual(backend.purchaseSignIns, ["restored"])
+        XCTAssertEqual(backend.creates, ["restored"])
+    }
+
+    func testASubscriptionOfAnAppleAccount_asksForThatSignIn() async {
+        let backend = Backend(), store = Store()
+        backend.signedIn = false
+        backend.purchaseRefusal = .refused("sign_in_with_apple")
+        store.signedEntitlement = "apple-account's"
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(backend.appleSignIns, 1)
+        XCTAssertEqual(backend.creates, ["apple-account's"])
     }
 }

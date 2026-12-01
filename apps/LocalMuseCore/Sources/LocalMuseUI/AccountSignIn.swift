@@ -116,7 +116,8 @@ public struct AccountWelcome: View {
                     // Two ways to have an assistant (2026-11-29): on your own Mac, free; or a private server we run
                     // for you (KrewBot Cloud, D189). Already on an account (a Mac, or a subscription bought on another
                     // iPhone): signing in finds it.
-                    // Your Mac first, then the private server with its price and terms (the owner's order, 2026-11-30).
+                    // Your Mac first, then the private server with its price (the owner's order, 2026-11-30); its small
+                    // print is the screen's last line (PrivateServerTerms).
                     WelcomeChoice(symbol: "laptopcomputer", title: "Use it with your Mac",
                                   detail: "Free. KrewBot runs on your Mac, and you reach it from here.", id: "welcome.mac") {
                         usingMac = true
@@ -125,6 +126,7 @@ public struct AccountWelcome: View {
                     Button("Already have an account? Sign in") { usingMac = true; signingIn = true }
                         .buttonStyle(.plain).font(.footnote).foregroundStyle(MuseTheme.accent).frame(minHeight: 44)
                         .accessibilityIdentifier("welcome.signIn")
+                    PrivateServerTerms().padding(.top, 8)
                 }
                 #else
                 macSignIn
@@ -161,6 +163,14 @@ public struct AccountWelcome: View {
         Text(signingIn ? "Sign in with the Apple ID you use for KrewBot, and your assistants appear here, on your Mac or our servers."
                        : "Sign in with the Apple ID you use in KrewBot on your Mac, and your assistant appears here.")
             .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 320)
+        #if os(iOS)
+        if signingIn {
+            // D190: a private server bought without signing in has no Apple ID to sign in with: its purchase brings it back.
+            Button("Bought a private server? Restore purchases") { CloudSetupFlow.shared.restore() }
+                .buttonStyle(.plain).font(.footnote).foregroundStyle(MuseTheme.accent).frame(minHeight: 44)
+                .accessibilityIdentifier("welcome.restore")
+        }
+        #endif
         pairButton("Pair with a code instead")
     }
 
@@ -229,6 +239,7 @@ struct NoAssistantYet: View {
             #if os(iOS)
             // KrewBot Cloud (2026-11-28): bought in the app, the assistant goes on this account and joins here.
             PrivateServerCard()
+            PrivateServerTerms()
             #else
             // The Mac can't buy it (a Developer ID app has no in-app purchase): it's bought on the iPhone.
             Text("No Mac to run it on? Get a private server from KrewBot on your iPhone.")
