@@ -121,7 +121,8 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("Dentist moved to Thu 15:00")
         app.waitFor("Gmail · Lee Dental")
         app.waitFor("Today")
-        app.waitFor("Instructions")
+        // No instructions card: the Feed's interests live in MEMORY.md (2026-11-30).
+        XCTAssertFalse(app.staticTexts["Instructions"].exists)
 
         // The web card's menu discloses the search that found it.
         app.element(containing: "Humanoid robots reach a second carmaker").press(forDuration: 1.2)
