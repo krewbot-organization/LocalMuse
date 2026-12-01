@@ -1,22 +1,21 @@
-// Serves the Mac app's updates from the krewbot-updates R2 bucket (docs/releasing.md):
-//   /appcast.xml           the feed KrewBot reads once a day (SUFeedURL), rewritten by publish-update.yml
-//   /appcast-test.xml      the test feed, for a Mac that asked for it (apps/Mac/Sources/Updates.swift)
-//   /KrewBot-<tag>.dmg     each published version, never changed once uploaded
-//   /KrewBot.dmg           the latest, for a download link on the website
+// Serves the Mac app's updates from the krewbot-updates R2 bucket (docs/releasing.md), one folder per channel:
+//   /{dev,beta,prod}/appcast.xml   each channel's feed, read once a day by the Macs on it (apps/Mac/Sources/Updates.swift)
+//   /{beta,prod}/KrewBot.dmg       the channel's download link: beta for testers, prod for krewbot.com
+//   /dmg/KrewBot-<tag>.dmg         each released version, uploaded once and never changed
 // Read-only: only the workflow writes to the bucket, with its own R2 token.
 export default {
   async fetch(request, env) {
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
     const key = decodeURIComponent(new URL(request.url).pathname.slice(1));
-    if (!/^(appcast(-test)?\.xml|KrewBot(-[A-Za-z0-9.+-]+)?\.dmg)$/.test(key)) return new Response("Not found", { status: 404 });
+    if (!/^((dev|beta|prod)\/appcast\.xml|(beta|prod)\/KrewBot\.dmg|dmg\/KrewBot-v[0-9]+\.[0-9]+\.[0-9]+\.dmg)$/.test(key)) return new Response("Not found", { status: 404 });
     const object = request.method === "HEAD" ? await env.UPDATES.head(key) : await env.UPDATES.get(key, { range: request.headers, onlyIf: request.headers });
     if (!object) return new Response("Not found", { status: 404 });
     const headers = new Headers();
     object.writeHttpMetadata(headers);
     headers.set("etag", object.httpEtag);
     headers.set("accept-ranges", "bytes");
-    // The feed and the "latest" DMG change with each release; a versioned DMG never does.
-    headers.set("cache-control", key.endsWith(".xml") || key === "KrewBot.dmg" ? "public, max-age=300" : "public, max-age=31536000, immutable");
+    // The feeds and the channels' links change with each promotion; a versioned DMG never does.
+    headers.set("cache-control", key.startsWith("dmg/") ? "public, max-age=31536000, immutable" : "public, max-age=300");
     if (key.endsWith(".xml")) headers.set("content-type", "application/xml; charset=utf-8");
     else headers.set("content-type", "application/x-apple-diskimage");
     if (request.method === "HEAD") {

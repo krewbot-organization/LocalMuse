@@ -13,8 +13,8 @@ browser, Tailscale), and after a second approval it takes over: a pause of a few
 and this Mac reconnect to it. The Mac's own copy stays on disk.
 
 While the image is private, save a GitHub token that can read packages in the vault as a login named
-`ghcr`. The image is built by `.github/workflows/image.yml`: `:edge` (and `:sha-<commit>`) on every push to `main`,
-`:latest` and the version on release tags. Migration pulls `:edge` unless `KREWBOT_IMAGE` says otherwise.
+`ghcr`. The image is built by `.github/workflows/image.yml`: `:X.Y.Z`, `:edge` and `:sha-<commit>` on every
+release (docs/releasing.md). Migration pulls `:edge` unless `KREWBOT_IMAGE` says otherwise.
 
 ## Run it
 

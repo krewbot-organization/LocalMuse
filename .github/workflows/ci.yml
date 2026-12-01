@@ -1,27 +1,33 @@
-# The checks before a merge: the server (lint, format, types, tests on Linux) and the tailscale helper, plus the
-# apps (Swift package tests against a real server, Mac and iPhone builds) when asked. Only on demand (decided
-# 2026-11-19): nothing runs on a push or a pull request; start it when a pull request is ready to merge:
+# The checks: the server (lint, format, types, tests on Linux) and the tailscale helper, plus the apps (Swift
+# package tests against a real server, Mac and iPhone builds) when asked.
 #
-#   gh workflow run ci.yml --ref <branch>              # server + tailscale helper
-#   gh workflow run ci.yml --ref <branch> -f apps=true # also the apps (macOS minutes cost about ten times more)
-#
-# The apps are built for people only by a release (release.yml, docs/releasing.md).
+# - Every pull request into main runs the server and tailscale-helper jobs; they must pass to merge.
+# - release.yml runs the same checks on the release commit before anything is signed.
+# - By hand: gh workflow run ci.yml --ref <branch> [-f apps=true] (macOS minutes cost about ten times more).
 name: CI
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       apps:
         description: "Also test and build the apps (macOS, slower and costlier)"
         type: boolean
         default: false
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to check (release.yml passes the release's)
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   server:
@@ -31,8 +37,11 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.4
       # xvfb: the browser always has a window (never headless), so the tests give it a virtual screen.
@@ -41,7 +50,7 @@ jobs:
       - run: bun run lint
       - run: bun run format:check
       - run: bun run typecheck
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('server/bun.lock') }}
@@ -74,8 +83,11 @@ jobs:
       run:
         working-directory: tailscale-helper
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: tailscale-helper/go.mod
           cache-dependency-path: tailscale-helper/go.sum
@@ -86,22 +98,22 @@ jobs:
 
   # Only when asked (-f apps=true): macOS minutes cost about ten times Linux ones.
   apps:
-    if: inputs.apps
+    if: github.event_name == 'workflow_dispatch' && inputs.apps
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.4
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: tailscale-helper/go.mod
           cache-dependency-path: tailscale-helper/go.sum
       - run: sudo xcode-select -s /Applications/Xcode_16.4.app
       - run: brew install xcodegen ninja
       # LocalMuseCore's WebRTC library (libdatachannel + mbedTLS), built from source once per script version.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/Library/Caches/krewbot
           key: libdatachannel-${{ hashFiles('apps/scripts/build-libdatachannel.sh') }}

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Writes the update feed (appcast.xml) KrewBot's Sparkle reads, for one published version (publish-update.yml).
 
-Usage: make-appcast.py --tag v0.1.0-dev.8 --build 202611251200 --dmg-url https://…/KrewBot-v0.1.0-dev.8.dmg \
+Usage: make-appcast.py --tag v0.2.0 --build 202611251200 --dmg-url https://…/dmg/KrewBot-v0.2.0.dmg \
          --signature "sparkle:edSignature=\"…\" length=\"…\"" --notes notes.md [--min-macos 14.0] > appcast.xml
 
 Only the newest version is listed: Sparkle needs nothing else. It compares --build (CFBundleVersion) with the running
-app's; the shown version is the tag without its v ("0.1.0-dev.8"), as the app and its server say.
+app's; the shown version is the tag without its v ("0.2.0"), as the app and its server say.
 The notes are the GitHub release's Markdown, shown in the update window as simple HTML.
 """
 import argparse

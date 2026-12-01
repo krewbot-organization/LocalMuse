@@ -1,37 +1,43 @@
-# Offers a released KrewBot.dmg to everyone's Mac app as an update (docs/releasing.md): signs it with the update key,
-# uploads it to the krewbot-updates R2 bucket and rewrites the feed (appcast.xml) the app reads once a day, through
-# the updates Worker (updates/).
-# Runs when a stable release's draft is published, or by hand for any release, e.g. a dev one for the beta:
-#   gh workflow run publish-update.yml -f tag=v0.1.0-dev.8 -f feed=test        (Macs that asked for the test feed)
-#   gh workflow run publish-update.yml -f tag=v0.1.0-dev.8 -f feed=everyone
-# (A dev release is made by release.yml with the workflow's own token, which starts no other workflow: by hand.)
+# Offers a release's KrewBot.dmg on one update channel (docs/releasing.md): dev, beta or prod. Each Mac reads its
+# channel's feed (/dev, /beta or /prod/appcast.xml) on the krewbot-updates Worker (updates/) once a day.
+#
+# - dev: release.yml calls it for every new release. The DMG is uploaded once, to /dmg/KrewBot-<tag>.dmg.
+# - beta, prod: promoting, by hand (or the release skill):
+#     gh workflow run publish-update.yml -f tag=v0.2.0 -f channel=beta
+#   The same file: never rebuilt or uploaded again, only checked against the release's SHA-256 and copied to the
+#   channel's fixed link (/beta or /prod/KrewBot.dmg). prod also marks the GitHub release "Latest".
 name: Publish update
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      channel:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       tag:
-        description: The release to offer, like v0.1.0-dev.8
+        description: The release to offer, like v0.2.0
         required: true
         type: string
-      feed:
-        description: "everyone: every Mac's feed. test: only Macs that asked for the test feed (docs/releasing.md)"
+      channel:
+        description: The channel to offer it on
         type: choice
-        options: [test, everyone]
-        default: test
+        options: [beta, prod, dev]
+        default: beta
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: publish-update
 
 env:
-  TAG: ${{ inputs.tag || github.event.release.tag_name }}
-  # A published stable release goes to everyone; by hand, the test feed unless asked.
-  FEED: ${{ (inputs.feed || 'everyone') == 'everyone' && 'appcast.xml' || 'appcast-test.xml' }}
+  TAG: ${{ inputs.tag }}
+  CHANNEL: ${{ inputs.channel }}
+  FEED: ${{ inputs.channel }}/appcast.xml
   BASE_URL: https://krewbot-updates.threenineosevenllc.workers.dev
   # Sparkle's tools (sign_update), the version the app ships, checked against its sha256.
   SPARKLE_VERSION: "2.10.1"
@@ -43,7 +49,14 @@ jobs:
   publish:
     runs-on: macos-15
     timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
     steps:
+      - name: A channel and a release tag
+        run: |
+          [[ "$CHANNEL" =~ ^(dev|beta|prod)$ ]] || { echo "The channel is dev, beta or prod, not '$CHANNEL'." >&2; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "A release tag looks like v1.2.3, not '$TAG'." >&2; exit 1; }
       - name: The update secrets are set
         env:
           KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
@@ -54,14 +67,15 @@ jobs:
           for s in KEY R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
             [ -n "${!s}" ] || { echo "Secret ${s/KEY/SPARKLE_ED_PRIVATE_KEY} isn't set (docs/releasing.md)." >&2; exit 1; }
           done
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: apps/scripts
-      - name: Download the release's DMG and notes
+      - name: Download the release's DMG and notes (the DMG must match the release's SHA-256)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern KrewBot.dmg
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern KrewBot.dmg --pattern KrewBot.dmg.sha256
+          shasum -a 256 -c KrewBot.dmg.sha256
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body > notes.md
       - name: The DMG is notarized, signed by the team, and its app can take the next update
         run: |
@@ -78,7 +92,7 @@ jobs:
           hdiutil detach "$mnt" >/dev/null
           [ "$team" = "$TEAM_ID" ] || { echo "KrewBot.app is signed by team '$team', not $TEAM_ID." >&2; exit 1; }
           # Without these the app installed from this update could never be offered the one after.
-          [ "$feed" = "$BASE_URL/appcast.xml" ] || { echo "The app's SUFeedURL is '$feed', not $BASE_URL/appcast.xml." >&2; exit 1; }
+          [ "$feed" = "$BASE_URL/prod/appcast.xml" ] || { echo "The app's SUFeedURL is '$feed', not $BASE_URL/prod/appcast.xml." >&2; exit 1; }
           [ -n "$key" ] || { echo "The app has no SUPublicEDKey (built by release.yml? mac-dmg.yml adds it with updates: true)." >&2; exit 1; }
           echo "BUILD=$build" >> "$GITHUB_ENV"
           echo "APP_KEY=$key" >> "$GITHUB_ENV"
@@ -90,6 +104,7 @@ jobs:
             echo "$TAG (build $BUILD) isn't newer than what the feed already offers (build $current)." >&2
             exit 1
           fi
+      # Ed25519 signatures are deterministic: the same DMG gets the same signature on every channel.
       - name: Sign the DMG with the update key
         env:
           KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
@@ -120,8 +135,9 @@ jobs:
           PY
       - name: Write the feed
         run: |
+          mkdir -p "$CHANNEL"
           python3 -I apps/scripts/make-appcast.py --tag "$TAG" --build "$BUILD" \
-            --dmg-url "$BASE_URL/KrewBot-$TAG.dmg" --signature "$SIGNATURE" --notes notes.md > "$FEED"
+            --dmg-url "$BASE_URL/dmg/KrewBot-$TAG.dmg" --signature "$SIGNATURE" --notes notes.md > "$FEED"
           cat "$FEED"
       - name: Upload (the DMG first, the feed last, so the feed never names a missing file)
         env:
@@ -130,14 +146,27 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
         run: |
-          r2() { aws s3 cp --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
-          r2 KrewBot.dmg "s3://krewbot-updates/KrewBot-$TAG.dmg" --content-type application/x-apple-diskimage
-          # The website's download link: only what everyone gets.
-          if [ "$FEED" = appcast.xml ]; then r2 KrewBot.dmg s3://krewbot-updates/KrewBot.dmg --content-type application/x-apple-diskimage; fi
-          r2 "$FEED" "s3://krewbot-updates/$FEED" --content-type "application/xml; charset=utf-8"
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          dmg="s3://krewbot-updates/dmg/KrewBot-$TAG.dmg"
+          # Once per version: a later channel offers the very same file.
+          if size="$(s3 ls "$dmg" | awk '{print $3}')" && [ -n "$size" ]; then
+            [ "$size" = "$(stat -f %z KrewBot.dmg)" ] || { echo "$dmg is $size bytes, not this DMG's $(stat -f %z KrewBot.dmg)." >&2; exit 1; }
+          else
+            s3 cp KrewBot.dmg "$dmg" --content-type application/x-apple-diskimage
+          fi
+          # The channel's download link (beta: for testers, prod: krewbot.com). Dev's is the GitHub pre-release.
+          if [ "$CHANNEL" != dev ]; then
+            s3 cp "$dmg" "s3://krewbot-updates/$CHANNEL/KrewBot.dmg" --content-type application/x-apple-diskimage --metadata-directive REPLACE
+          fi
+          s3 cp "$FEED" "s3://krewbot-updates/$FEED" --content-type "application/xml; charset=utf-8"
       - name: The Worker serves it
         run: |
           curl -fsS "$BASE_URL/$FEED" | grep -q "<sparkle:version>$BUILD</sparkle:version>"
-          size="$(curl -fsSI "$BASE_URL/KrewBot-$TAG.dmg" | tr -d '\r' | sed -n 's/^content-length: //Ip')"
+          size="$(curl -fsSI "$BASE_URL/dmg/KrewBot-$TAG.dmg" | tr -d '\r' | sed -n 's/^content-length: //Ip')"
           [ "$size" = "$(stat -f %z KrewBot.dmg)" ] || { echo "The Worker serves $size bytes, not $(stat -f %z KrewBot.dmg)." >&2; exit 1; }
           echo "Offered $TAG (build $BUILD) at $BASE_URL/$FEED"
+      - name: A prod release is the GitHub release marked Latest
+        if: env.CHANNEL == 'prod'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
