@@ -5,6 +5,8 @@ import { EventEnvelope } from "./events.ts";
 import { PairRelayRoute, PublicJwk } from "./http.ts";
 import {
   BugReportContents,
+  MemoryPageInfo,
+  MemoryPageName,
   Account,
   Connection,
   ConnectionId,
@@ -20,7 +22,6 @@ import {
   CheckInSettings,
   Device,
   MaxDevices,
-  FeedInstructions,
   FeedPost,
   Friend,
   FriendConversation,
@@ -291,9 +292,6 @@ export const Methods = {
   "feed.hide": { params: Type.Object({ id: Id }), result: one("post", FeedPost) },
   "feed.lessLikeThis": { params: Type.Object({ id: Id }), result: one("post", FeedPost) },
   "feed.track": { params: Type.Object({ id: Id }), result: Type.Object({ post: FeedPost, item: TrackingItem }) },
-  "feed.instructions.get": { params: Empty, result: FeedInstructions },
-  "feed.instructions.set": { params: Type.Object({ text: Type.String({ maxLength: 20_000 }) }), result: FeedInstructions },
-  "feed.instructions.undo": { params: Empty, result: FeedInstructions },
 
   "accounts.list": { params: Empty, result: Type.Object({ accounts: Type.Array(Account) }) },
   "accounts.remove": { params: Type.Object({ id: Id, passcode: Pass }), result: Ok },
@@ -1009,8 +1007,10 @@ export const Methods = {
     result: Info,
   },
   "settings.setCheckIn": { params: Type.Partial(CheckInSettings), result: Info },
-  "instructions.get": { params: Empty, result: Type.Object({ text: Type.String() }) },
-  "instructions.set": { params: Type.Object({ text: Type.String({ maxLength: 50_000 }) }), result: Type.Object({ text: Type.String() }) },
+  // SOUL.md and MEMORY.md, the cards at the end of Settings → KrewBot (decided 2026-11-30).
+  "memory.get": { params: Type.Object({ page: MemoryPageName }), result: MemoryPageInfo },
+  "memory.set": { params: Type.Object({ page: MemoryPageName, text: Type.String({ maxLength: 50_000 }) }), result: MemoryPageInfo },
+  "memory.undo": { params: Type.Object({ page: MemoryPageName }), result: MemoryPageInfo },
 
   "tailscale.status": { params: Empty, result: TailscaleState },
   "tailscale.login": { params: Type.Object({ authKey: Type.Optional(Type.String({ maxLength: 500 })) }), result: TailscaleState },

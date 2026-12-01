@@ -58,21 +58,40 @@ describe("memory wiki", () => {
     expect(system.indexOf("You're not a chatbot.")).toBeLessThan(system.indexOf("Product lead in Milan"));
   }, 90_000);
 
-  test("the user's edits from the app are committed, and the card shows and undoes only the assistant's change", async () => {
+  test("the cards: the user's edits are committed, and only the assistant's change shows, with Undo (2026-11-30)", async () => {
     const memory = join(t.dirs.userDir, "memory");
-    await t.host.call("feed.instructions.set", { text: "# MEMORY.md\n\n- Likes tea\n" });
+    const set = await t.host.call("memory.set", { page: "memory", text: "# MEMORY.md\n\n- Likes tea\n" });
     expect((await gitLog(memory))[0]).toBe("Edit MEMORY.md");
-    expect((await t.host.call("feed.instructions.get", {})).lastAgentChange).toBeUndefined();
+    expect(set).toMatchObject({ page: "memory", text: "# MEMORY.md\n\n- Likes tea\n" });
+    expect(set.changedAt).toBeNumber();
+    expect(set.lastAgentChange).toBeUndefined();
     // The assistant's own change (a reply's commit) shows on the card, and Undo puts back the user's text.
     await Bun.write(join(memory, "MEMORY.md"), "# MEMORY.md\n\n- Likes tea\n- Vegetarian\n");
     await t.app.services.wiki.commitIfChanged('Reply in "Main"');
-    const card = await t.host.call("feed.instructions.get", {});
+    const card = await t.host.call("memory.get", { page: "memory" });
     expect(card.lastAgentChange?.summary).toBe("Added “- Vegetarian”");
-    expect((await t.host.call("feed.instructions.undo", {})).text).toBe("# MEMORY.md\n\n- Likes tea\n");
-    await t.host.call("instructions.set", { text: "# SOUL.md\n\nBe brief.\n" });
-    expect((await t.host.call("instructions.get", {})).text).toContain("Be brief.");
+    expect((await t.host.call("memory.undo", { page: "memory" })).text).toBe("# MEMORY.md\n\n- Likes tea\n");
+    await t.host.call("memory.set", { page: "soul", text: "# SOUL.md\n\nBe brief.\n" });
+    expect((await t.host.call("memory.get", { page: "soul" })).text).toContain("Be brief.");
     expect((await gitLog(memory))[0]).toBe("Edit SOUL.md");
   });
+
+  test("when the assistant changes SOUL.md, the chat says so with Undo, and Undo puts it back (2026-11-30)", async () => {
+    const memory = join(t.dirs.userDir, "memory");
+    const soul = join(memory, "SOUL.md");
+    const before = (await t.host.call("memory.get", { page: "soul" })).text;
+    t.fake.enqueue(
+      { tools: [{ name: "Edit", input: { file_path: soul, old_string: "Be brief.", new_string: "Be brief. Use metric units." } }] },
+      { text: "Done: I'll use metric units from now on, and I noted it in my soul." },
+    );
+    const { chat } = await t.host.call("chats.create", { title: "Units" });
+    await t.ask(chat.id, "Always use metric units, make it part of who you are");
+    const notes = (await t.host.call("messages.list", { chatId: chat.id })).messages.flatMap((m) =>
+      m.parts.filter((p) => p.type === "card" && p.card === "notice"),
+    ) as Array<{ notice: { text: string; action?: { kind: string } } }>;
+    expect(notes.at(-1)!.notice).toMatchObject({ text: "I updated my soul: Changed to “Be brief. Use metric units.”", action: { kind: "undoSoul" } });
+    expect((await t.host.call("memory.undo", { page: "soul" })).text).toBe(before);
+  }, 60_000);
 });
 
 describe("MCP endpoint", () => {

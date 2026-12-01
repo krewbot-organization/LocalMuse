@@ -190,8 +190,9 @@ public struct NoticeInfo: Codable, Hashable, Sendable {
     public enum Level: String, Codable, Sendable { case info, warning }
     /// The notice's button. `removeDevice`: Remove for a device just added (devices.remove, with the passcode).
     /// `keepAwake`: Keep it awake / Not now, on a Mac, while keep awake is off (settings.setPower).
+    /// `undoSoul`: Undo for the assistant's change to SOUL.md (memory.undo).
     public struct Action: Codable, Hashable, Sendable {
-        public enum Kind: String, Codable, Sendable { case removeDevice, keepAwake }
+        public enum Kind: String, Codable, Sendable { case removeDevice, keepAwake, undoSoul }
         public var kind: Kind
         public var deviceId: String?
         public init(kind: Kind, deviceId: String? = nil) {
@@ -1158,14 +1159,26 @@ public struct FeedPost: Codable, Identifiable, Hashable, Sendable {
     public var isUpdated: Bool { updatedAt > createdAt }
 }
 
-/// The Feed's instructions card: MEMORY.md, where the Feed's interests are.
-public struct FeedInstructions: Codable, Hashable, Sendable {
+/// SOUL.md and MEMORY.md, the two memory pages the user reads and edits (decided 2026-11-30).
+public enum MemoryPageName: String, Codable, Hashable, Sendable, CaseIterable {
+    /// Who the assistant is.
+    case soul
+    /// What the assistant knows about the user (the Feed's interests too).
+    case memory
+
+    public var fileName: String { self == .soul ? "SOUL.md" : "MEMORY.md" }
+}
+
+public struct MemoryPageInfo: Codable, Hashable, Sendable {
     public struct Change: Codable, Hashable, Sendable {
         public var at: Int64
         public var summary: String
     }
+    public var page: MemoryPageName
     public var text: String
-    /// The agent's latest edit, shown in one line with Undo.
+    /// When the page last changed, by anyone.
+    public var changedAt: Int64?
+    /// The assistant's latest edit, until the user edits or undoes it: shown with Undo.
     public var lastAgentChange: Change?
 }
 

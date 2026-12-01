@@ -1097,8 +1097,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       }),
       now: opts.clock,
     }),
-    soul: new MemoryPage(wiki, SOUL),
-    memory: new MemoryPage(wiki, MEMORY),
+    soul: new MemoryPage(wiki, SOUL, "soul"),
+    memory: new MemoryPage(wiki, MEMORY, "memory"),
     setupSteps: () => setupStepsHere({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform), writingFrom: lastPlatform() }),
     library: new Library(db, paths.workspace, attachments),
     spaces: new Spaces(paths.spaces, events),
@@ -1289,7 +1289,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
     vault,
     engineModel: (engine, model) => settings.noteEngineModel(engine, model),
     afterTurn: async (title, chatId) => {
-      await wiki.commitIfChanged(`Reply in "${title}"`);
+      const commit = await wiki.commitIfChanged(`Reply in "${title}"`);
+      // The assistant changed its soul: the user hears it, with Undo (decided 2026-11-30). SOUL.md asks it to say so
+      // too; this note doesn't depend on it.
+      const soulChange = commit ? await services.soul.changeIn(commit).catch(() => undefined) : undefined;
+      if (soulChange)
+        chats.addMessage(chatId, "system", [
+          { type: "card", card: "notice", notice: { text: `I updated my soul: ${soulChange}`, level: "info", action: { kind: "undoSoul" } } },
+        ]);
       events.publish({ type: "library.changed" });
       // A side chat still called "New chat" gets a title from its first exchange (F2), in the background.
       void services.chatTitles?.maybeTitle(chatId);

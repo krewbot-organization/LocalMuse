@@ -44,8 +44,6 @@ struct FeedView: View {
 
     private var compactFeed: some View {
         List {
-            FeedInstructionsCard(session: session, startExpanded: session.feedPosts.isEmpty, suggestInterests: suggestInterests)
-                .listRowSeparator(.hidden).listRowBackground(Color.clear)
             if session.feedPosts.isEmpty {
                 emptyState.listRowSeparator(.hidden).listRowBackground(Color.clear)
             }
@@ -82,7 +80,6 @@ struct FeedView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 MuseSectionHeader(title: "What's new", subtitle: "Worth knowing today, picked from your mail, calendar and the web.")
-                FeedInstructionsCard(session: session, startExpanded: false, suggestInterests: suggestInterests)
                 if session.feedPosts.isEmpty { emptyState }
                 ForEach(days, id: \.title) { day in
                     VStack(alignment: .leading, spacing: 12) {
@@ -227,6 +224,8 @@ struct FeedView: View {
                 Label("Connect your mail and calendar in Settings → Connections so I have something to look at.", systemImage: "envelope.badge")
                     .font(.callout).foregroundStyle(MuseTheme.coral).multilineTextAlignment(.center)
             }
+            // What the Feed looks for lives in MEMORY.md (Settings → KrewBot): asking is the way to set it (2026-11-30).
+            Button("Suggest interests", systemImage: "sparkles", action: suggestInterests).buttonStyle(MuseQuietButtonStyle())
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 24)
@@ -320,71 +319,6 @@ struct NewDivider: View {
             Capsule().fill(MuseTheme.coral.opacity(0.5)).frame(height: 1)
         }
         .accessibilityLabel("Newer posts above")
-    }
-}
-
-/// MEMORY.md (where the Feed's interests are) as a card: collapsed to 2 lines with Edit; the agent's latest change in one line with Undo.
-struct FeedInstructionsCard: View {
-    let session: Session
-    let startExpanded: Bool
-    let suggestInterests: () -> Void
-    @State private var instructions: FeedInstructions?
-    @State private var draft = ""
-    @State private var editing = false
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label { Text("Instructions") } icon: { Image(systemName: "slider.horizontal.3").foregroundStyle(MuseTheme.accent) }
-                    .font(MuseTheme.headline)
-                Spacer()
-                if editing {
-                    Button("Cancel") { editing = false }.buttonStyle(MuseQuietButtonStyle())
-                    Button("Save") { save() }.buttonStyle(MusePrimaryButtonStyle()).disabled(draft == instructions?.text)
-                } else {
-                    Button("Edit") { draft = instructions?.text ?? ""; editing = true }.buttonStyle(MuseSecondaryButtonStyle()).disabled(instructions == nil || !session.isConnected)
-                }
-            }
-            if editing {
-                TextEditor(text: $draft).font(.callout).frame(minHeight: 160).scrollContentBackground(.hidden)
-                    .padding(8).background(MuseTheme.canvas, in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
-                Button("Suggest interests", systemImage: "sparkles", action: suggestInterests).buttonStyle(MuseQuietButtonStyle())
-            } else if let text = instructions?.text {
-                Text("What I look for and how often I post.").font(.callout).foregroundStyle(.secondary)
-                MuseDetails(title: "Read instructions", text: text, initiallyOpen: startExpanded)
-            }
-            if let change = instructions?.lastAgentChange, !editing {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles").foregroundStyle(.secondary)
-                    Text("\(change.summary) · \(change.at.date, style: .relative) ago").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Button("Undo") { run { try await session.undoFeedInstructions() } }.buttonStyle(MuseQuietButtonStyle()).font(.caption)
-                }
-            }
-            if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
-        }
-        .museCard()
-        .buttonStyle(.borderless)
-        .task(id: session.isConnected) {
-            guard session.isConnected else { return }
-            if let i = try? await session.feedInstructions() {
-                instructions = i
-
-            }
-        }
-    }
-
-    private func save() {
-        let text = draft
-        run { try await session.setFeedInstructions(text) } then: { editing = false }
-    }
-
-    private func run(_ work: @escaping () async throws -> FeedInstructions, then: @escaping () -> Void = {}) {
-        error = nil
-        Task {
-            do { instructions = try await work(); then() } catch { self.error = error.localizedDescription }
-        }
     }
 }
 

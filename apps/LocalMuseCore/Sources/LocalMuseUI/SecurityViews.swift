@@ -409,6 +409,8 @@ struct NoticeCard: View {
     @State private var busy = false
     @State private var error: String?
     @State private var notNow = false
+    /// The assistant's change to SOUL.md was undone from here.
+    @State private var soulUndone = false
 
     /// The keep-awake offer after the Mac slept mid-reply (sleep Q5): a Mac only, the one place it applies; its
     /// buttons go once keep awake is on or the person said Not now.
@@ -445,6 +447,18 @@ struct NoticeCard: View {
                             .disabled(busy || !session.isConnected)
                             .accessibilityLabel("Remove \(session.deviceLabel(d))")
                     }
+                    // The assistant changed SOUL.md (2026-11-30): Undo puts the page back; it's also on the SOUL.md card.
+                    if n.action?.kind == .undoSoul {
+                        Spacer(minLength: 8)
+                        if soulUndone {
+                            Label("Undone", systemImage: "arrow.uturn.backward").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Button(busy ? "Undoing…" : "Undo", action: undoSoul)
+                                .buttonStyle(MuseSecondaryButtonStyle())
+                                .disabled(busy || !session.isConnected)
+                                .accessibilityIdentifier("notice.undoSoul")
+                        }
+                    }
                 }
                 if offersKeepAwake {
                     HStack(spacing: 8) {
@@ -472,6 +486,15 @@ struct NoticeCard: View {
                     remove(d)
                 }
             }
+        }
+    }
+
+    private func undoSoul() {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do { _ = try await session.undoMemoryPage(.soul); soulUndone = true } catch { self.error = error.localizedDescription }
         }
     }
 

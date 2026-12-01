@@ -351,10 +351,6 @@ public extension Connection {
     func hideFeedPost(_ id: String) async throws -> FeedPost { try await call("feed.hide", ["id": id], as: FeedPostResult.self).post }
     func lessLikeThis(_ id: String) async throws -> FeedPost { try await call("feed.lessLikeThis", ["id": id], as: FeedPostResult.self).post }
     func trackFeedPost(_ id: String) async throws -> FeedTrackResult { try await call("feed.track", ["id": id]) }
-    func feedInstructions() async throws -> FeedInstructions { try await call("feed.instructions.get") }
-    func setFeedInstructions(_ text: String) async throws -> FeedInstructions { try await call("feed.instructions.set", ["text": text]) }
-    /// Reverts the agent's latest edit of MEMORY.md.
-    func undoFeedInstructions() async throws -> FeedInstructions { try await call("feed.instructions.undo") }
 
     func accounts() async throws -> AccountsResult { try await call("accounts.list") }
     func removeAccount(_ id: String, passcode: String? = nil) async throws { _ = try await call("accounts.remove", IdPass(id: id, passcode: passcode), as: OkResult.self) }
@@ -603,10 +599,12 @@ public extension Connection {
     func cloudMoveAnswer(_ answer: AccountAnswer) async throws -> MigrationStatus {
         try await call("migration.cloud.answer", answer, as: MigrationStatus.self)
     }
-    func instructions() async throws -> String { try await call("instructions.get", as: TextResult.self).text }
-    func setInstructions(_ text: String) async throws -> String {
-        try await call("instructions.set", ["text": text], as: TextResult.self).text
+    func memoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await call("memory.get", ["page": page.rawValue]) }
+    func setMemoryPage(_ page: MemoryPageName, text: String) async throws -> MemoryPageInfo {
+        try await call("memory.set", ["page": page.rawValue, "text": text])
     }
+    /// Reverts the assistant's latest edit of the page.
+    func undoMemoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await call("memory.undo", ["page": page.rawValue]) }
 
     func tailscaleStatus() async throws -> TailscaleState { try await call("tailscale.status") }
     /// This assistant on the relay: where, whether it joined, and its link.

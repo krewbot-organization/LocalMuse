@@ -146,10 +146,6 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("feed.hide", ({ id }) => ({ post: s.feed.hide(id) }));
   r.on("feed.lessLikeThis", ({ id }) => ({ post: s.feed.lessLikeThis(id) }));
   r.on("feed.track", ({ id }) => s.feed.track(id));
-  // Until the app's SOUL and MEMORY cards (decided 2026-11-30): the Feed card shows MEMORY.md, where the Feed's interests are.
-  r.on("feed.instructions.get", () => s.memory.get());
-  r.on("feed.instructions.set", ({ text }) => s.memory.set(text));
-  r.on("feed.instructions.undo", () => s.memory.undo());
 
   r.on("accounts.list", () => ({ accounts: s.accountsApi.all() }));
   r.on("accounts.connectMail", async (p) => ({ account: await s.mailAccounts.connect(p) }));
@@ -838,9 +834,11 @@ export function buildRouter(s: Services): RpcRouter {
     }
     return { info: s.info() };
   });
-  // Until the app's SOUL and MEMORY cards: "Your instructions" shows SOUL.md.
-  r.on("instructions.get", () => ({ text: s.soul.text() }));
-  r.on("instructions.set", async ({ text }) => ({ text: (await s.soul.set(text)).text }));
+  // SOUL.md and MEMORY.md, the cards at the end of Settings → KrewBot (decided 2026-11-30).
+  const page = (name: "soul" | "memory") => (name === "soul" ? s.soul : s.memory);
+  r.on("memory.get", ({ page: p }) => page(p).get());
+  r.on("memory.set", ({ page: p, text }) => page(p).set(text));
+  r.on("memory.undo", ({ page: p }) => page(p).undo());
 
   r.on("tailscale.status", () => s.tailscale.state());
   // Signing in is asking for the built-in node: it's turned on first (settings.json tailscale.enabled).

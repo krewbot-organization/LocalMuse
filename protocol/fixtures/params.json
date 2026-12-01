@@ -107,11 +107,6 @@
   "feed.track": {
     "id": "0mh8x2k1d0abcdefghijkl"
   },
-  "feed.instructions.get": {},
-  "feed.instructions.set": {
-    "text": "Interests: robots"
-  },
-  "feed.instructions.undo": {},
   "accounts.list": {},
   "accounts.connectMail": {
     "email": "me@icloud.com",
@@ -474,9 +469,15 @@
     "endHour": 22,
     "everyHours": 2
   },
-  "instructions.get": {},
-  "instructions.set": {
-    "text": "Be brief."
+  "memory.get": {
+    "page": "soul"
+  },
+  "memory.set": {
+    "page": "memory",
+    "text": "# MEMORY.md\n\n- Vegetarian\n\n## Feed\n- humanoid robots\n"
+  },
+  "memory.undo": {
+    "page": "soul"
   },
   "tailscale.status": {},
   "tailscale.login": {

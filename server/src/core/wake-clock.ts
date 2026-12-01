@@ -79,9 +79,8 @@ export const BACKGROUND_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
   "browser.unwatch",
   "skills.list",
   "vault.list",
-  "feed.instructions.get",
   "usage.get",
-  "instructions.get", // Settings → KrewBot reloads it on reconnect (apps SettingsPages.swift)
+  "memory.get", // Settings → KrewBot's SOUL and MEMORY cards reload on reconnect (apps SettingsPages.swift)
   // an open chat marks itself read on every reconnect. Never a person's action on its own (Cost 3, decided
   // 2026-11-13): someone really reading also does something else (opens a chat, sends, decides).
   "chats.markRead",

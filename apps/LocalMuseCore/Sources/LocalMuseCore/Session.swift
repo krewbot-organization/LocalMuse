@@ -1935,8 +1935,9 @@ public final class Session {
         }
     }
     public func finishSetup() async throws { info = try await conn().finishSetup() }
-    public func instructions() async throws -> String { try await conn().instructions() }
-    public func setInstructions(_ text: String) async throws { _ = try await conn().setInstructions(text) }
+    public func memoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await conn().memoryPage(page) }
+    public func setMemoryPage(_ page: MemoryPageName, text: String) async throws -> MemoryPageInfo { try await conn().setMemoryPage(page, text: text) }
+    public func undoMemoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await conn().undoMemoryPage(page) }
     public func tailscaleLogin(authKey: String? = nil) async throws -> TailscaleState { try await conn().tailscaleLogin(authKey: authKey) }
     public func tailscaleSetEnabled(_ enabled: Bool) async throws -> TailscaleState { try await conn().tailscaleSetEnabled(enabled) }
 
@@ -2015,9 +2016,6 @@ public final class Session {
         upsertFeed(r.post)
         upsertTracking(r.item)
     }
-    public func feedInstructions() async throws -> FeedInstructions { try await conn().feedInstructions() }
-    public func setFeedInstructions(_ text: String) async throws -> FeedInstructions { try await conn().setFeedInstructions(text) }
-    public func undoFeedInstructions() async throws -> FeedInstructions { try await conn().undoFeedInstructions() }
 
     // Schedules (design §12).
     public func setSchedulePaused(_ id: String, paused: Bool) async throws {

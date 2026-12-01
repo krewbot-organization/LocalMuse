@@ -552,6 +552,10 @@ export const CardPart = Type.Object({
               { kind: Type.Literal("keepAwake") },
               { description: "keepAwake: Keep it awake / Not now, on a Mac, while power.keepAwake is off (settings.setPower)" },
             ),
+            Type.Object(
+              { kind: Type.Literal("undoSoul") },
+              { description: "undoSoul: an Undo button for the assistant's change to SOUL.md (memory.undo with page soul)" },
+            ),
           ]),
         ),
       },
@@ -896,17 +900,24 @@ export const FeedPost = Type.Object({
 });
 export type FeedPost = Static<typeof FeedPost>;
 
-/** MEMORY.md, where the Feed's interests are, shown as the card on top of the Feed. */
-export const FeedInstructions = Type.Object({
+/** The two memory pages the user sees and edits (decided 2026-11-30): who the assistant is, and what it knows. */
+export const MemoryPageName = Type.Union([Type.Literal("soul"), Type.Literal("memory")], {
+  description: "soul: SOUL.md, who the assistant is; memory: MEMORY.md, what it knows about the user",
+});
+export type MemoryPageName = Static<typeof MemoryPageName>;
+
+export const MemoryPageInfo = Type.Object({
+  page: MemoryPageName,
   text: Type.String(),
+  changedAt: Type.Optional(Type.Integer({ description: "When the page last changed, by anyone" })),
   lastAgentChange: Type.Optional(
     Type.Object({
       at: Type.Integer(),
-      summary: Type.String({ description: "One line describing the agent's latest edit" }),
-    }),
+      summary: Type.String({ description: "One line describing the assistant's latest edit" }),
+    }, { description: "The assistant's latest edit, until the user edits or undoes it: the card's Undo" }),
   ),
 });
-export type FeedInstructions = Static<typeof FeedInstructions>;
+export type MemoryPageInfo = Static<typeof MemoryPageInfo>;
 
 export const Account = Type.Object({
   id: Id,
