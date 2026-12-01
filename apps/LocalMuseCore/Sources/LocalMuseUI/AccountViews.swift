@@ -154,7 +154,14 @@ struct AccountSection: View {
             Button("Delete account…", role: .destructive) { confirmDelete = true }
                 .accessibilityIdentifier("account.delete")
                 .confirmationDialog("Delete your KrewBot account?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                    Button("Sign in with Apple to delete", role: .destructive) { run { try await account.delete() } }
+                    if account.isPurchase {
+                        // D190: no Apple ID to sign in with: the App Store's own signed record of the subscription confirms it.
+                        Button("Delete", role: .destructive) {
+                            run { try await account.delete(transaction: await CloudSubscription.shared.latestSigned()) }
+                        }
+                    } else {
+                        Button("Sign in with Apple to delete", role: .destructive) { run { try await account.delete() } }
+                    }
                 } message: {
                     Text(deleteMessage)
                 }
