@@ -106,14 +106,14 @@ struct MemoryPageSheet: View {
                 Label(name.fileName, systemImage: name.symbol).font(MuseTheme.title)
                 Spacer()
                 if editing {
-                    Button("Cancel") { editing = false }.buttonStyle(MuseQuietButtonStyle())
+                    Button("Cancel") { editing = false }.buttonStyle(MuseQuietButtonStyle()).keyboardShortcut(.cancelAction)
                     Button("Save") { save() }.buttonStyle(MusePrimaryButtonStyle()).disabled(draft == info?.text)
                         .accessibilityIdentifier("memory.save")
                 } else {
                     Button("Edit") { draft = info?.text ?? ""; editing = true }.buttonStyle(MuseSecondaryButtonStyle())
                         .disabled(info == nil || !session.isConnected)
                         .accessibilityIdentifier("memory.edit")
-                    Button("Done") { dismiss() }.buttonStyle(MuseQuietButtonStyle())
+                    Button("Done") { dismiss() }.buttonStyle(MuseQuietButtonStyle()).keyboardShortcut(.cancelAction)
                 }
             }
             Text(name.blurb).font(.callout).foregroundStyle(.secondary)
@@ -135,6 +135,7 @@ struct MemoryPageSheet: View {
                     .padding(8)
                     .background(MuseTheme.canvas, in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous).strokeBorder(MuseTheme.line))
+                    .accessibilityLabel(name.fileName)
                     .accessibilityIdentifier("memory.editor")
             } else {
                 ScrollView {
@@ -151,6 +152,8 @@ struct MemoryPageSheet: View {
         // The whole sheet, top down: the text scrolls in the space left under the buttons.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(MuseTheme.canvas)
+        // A swipe down mustn't drop unsaved edits.
+        .interactiveDismissDisabled(editing)
         #if os(iOS)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)

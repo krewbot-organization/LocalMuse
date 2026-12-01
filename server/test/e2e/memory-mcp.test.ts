@@ -62,7 +62,7 @@ describe("memory wiki", () => {
     const memory = join(t.dirs.userDir, "memory");
     const set = await t.host.call("memory.set", { page: "memory", text: "# MEMORY.md\n\n- Likes tea\n" });
     expect((await gitLog(memory))[0]).toBe("Edit MEMORY.md");
-    expect(set).toMatchObject({ page: "memory", text: "# MEMORY.md\n\n- Likes tea\n" });
+    expect(set).toMatchObject({ text: "# MEMORY.md\n\n- Likes tea\n" });
     expect(set.changedAt).toBeNumber();
     expect(set.lastAgentChange).toBeUndefined();
     // The assistant's own change (a reply's commit) shows on the card, and Undo puts back the user's text.
@@ -76,7 +76,7 @@ describe("memory wiki", () => {
     expect((await gitLog(memory))[0]).toBe("Edit SOUL.md");
   });
 
-  test("when the assistant changes SOUL.md, the chat says so with Undo, and Undo puts it back (2026-11-30)", async () => {
+  test("when the assistant changes SOUL.md, the chat says so with a button that opens it, and its Undo puts it back (2026-11-30)", async () => {
     const memory = join(t.dirs.userDir, "memory");
     const soul = join(memory, "SOUL.md");
     const before = (await t.host.call("memory.get", { page: "soul" })).text;
@@ -89,7 +89,7 @@ describe("memory wiki", () => {
     const notes = (await t.host.call("messages.list", { chatId: chat.id })).messages.flatMap((m) =>
       m.parts.filter((p) => p.type === "card" && p.card === "notice"),
     ) as Array<{ notice: { text: string; action?: { kind: string } } }>;
-    expect(notes.at(-1)!.notice).toMatchObject({ text: "I updated my soul: Changed to “Be brief. Use metric units.”", action: { kind: "undoSoul" } });
+    expect(notes.at(-1)!.notice).toMatchObject({ text: "I updated my soul: Changed to “Be brief. Use metric units.”", action: { kind: "showSoul" } });
     expect((await t.host.call("memory.undo", { page: "soul" })).text).toBe(before);
   }, 60_000);
 });

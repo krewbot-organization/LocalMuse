@@ -833,10 +833,10 @@ export function buildRouter(s: Services): RpcRouter {
     return { info: s.info() };
   });
   // SOUL.md and MEMORY.md, the cards at the end of Settings → KrewBot (decided 2026-11-30).
-  const page = (name: "soul" | "memory") => (name === "soul" ? s.soul : s.memory);
-  r.on("memory.get", ({ page: p }) => page(p).get());
-  r.on("memory.set", ({ page: p, text }) => page(p).set(text));
-  r.on("memory.undo", ({ page: p }) => page(p).undo());
+  const pages = { soul: s.soul, memory: s.memory };
+  r.on("memory.get", ({ page }) => pages[page].get());
+  r.on("memory.set", ({ page, text }) => pages[page].set(text));
+  r.on("memory.undo", ({ page }) => pages[page].undo());
 
   r.on("tailscale.status", () => s.tailscale.state());
   // Signing in is asking for the built-in node: it's turned on first (settings.json tailscale.enabled).

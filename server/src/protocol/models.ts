@@ -553,8 +553,8 @@ export const CardPart = Type.Object({
               { description: "keepAwake: Keep it awake / Not now, on a Mac, while power.keepAwake is off (settings.setPower)" },
             ),
             Type.Object(
-              { kind: Type.Literal("undoSoul") },
-              { description: "undoSoul: an Undo button for the assistant's change to SOUL.md (memory.undo with page soul)" },
+              { kind: Type.Literal("showSoul") },
+              { description: "showSoul: a button that opens SOUL.md, which the assistant changed (its sheet has Undo)" },
             ),
           ]),
         ),
@@ -901,7 +901,6 @@ export const MemoryPageName = Type.Union([Type.Literal("soul"), Type.Literal("me
 export type MemoryPageName = Static<typeof MemoryPageName>;
 
 export const MemoryPageInfo = Type.Object({
-  page: MemoryPageName,
   text: Type.String(),
   changedAt: Type.Optional(Type.Integer({ description: "When the page last changed, by anyone" })),
   lastAgentChange: Type.Optional(

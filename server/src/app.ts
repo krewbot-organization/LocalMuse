@@ -1097,8 +1097,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       }),
       now: opts.clock,
     }),
-    soul: new MemoryPage(wiki, SOUL, "soul"),
-    memory: new MemoryPage(wiki, MEMORY, "memory"),
+    soul: new MemoryPage(wiki, SOUL),
+    memory: new MemoryPage(wiki, MEMORY),
     setupSteps: () => setupStepsHere({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform), writingFrom: lastPlatform() }),
     library: new Library(db, paths.workspace, attachments),
     spaces: new Spaces(paths.spaces, events),
@@ -1295,7 +1295,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const soulChange = commit ? await services.soul.changeIn(commit).catch(() => undefined) : undefined;
       if (soulChange)
         chats.addMessage(chatId, "system", [
-          { type: "card", card: "notice", notice: { text: `I updated my soul: ${soulChange}`, level: "info", action: { kind: "undoSoul" } } },
+          { type: "card", card: "notice", notice: { text: `I updated my soul: ${soulChange}`, level: "info", action: { kind: "showSoul" } } },
         ]);
       events.publish({ type: "library.changed" });
       // A side chat still called "New chat" gets a title from its first exchange (F2), in the background.

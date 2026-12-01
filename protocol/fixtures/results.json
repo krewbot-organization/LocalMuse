@@ -1527,7 +1527,6 @@
     }
   },
   "memory.get": {
-    "page": "soul",
     "text": "# SOUL.md\n\nYou're not a chatbot. You're becoming someone.\n\n- Use metric units.\n",
     "changedAt": 1794207200000,
     "lastAgentChange": {
@@ -1536,12 +1535,10 @@
     }
   },
   "memory.set": {
-    "page": "memory",
     "text": "# MEMORY.md\n\n- Vegetarian\n\n## Feed\n- humanoid robots\n",
     "changedAt": 1794207260000
   },
   "memory.undo": {
-    "page": "soul",
     "text": "# SOUL.md\n\nYou're not a chatbot. You're becoming someone.\n",
     "changedAt": 1794207300000
   },

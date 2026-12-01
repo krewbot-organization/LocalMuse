@@ -563,7 +563,7 @@ This document records every decision from the two design interviews (2026-11-05 
   (re)connect, which the Mac's relay watch does on every wake (decided 2026-11-12): `BACKGROUND_METHODS` in
   `wake-clock.ts` (server.info, sync.since, the list reloads, messages.list, mac.register,
   devices.setPushToken, relay.status/enroll, mac.result, and an open screen's reload: library.list,
-  spaces.get, browser.watch/unwatch, skills.list, vault.list, feed.instructions.get, instructions.get).
+  spaces.get, browser.watch/unwatch, skills.list, vault.list, memory.get).
   `chats.markRead` never counts (2026-11-13: an open chat marks itself read on every reconnect), nor does
   `feed.markSeen` (S9: the Feed marks itself seen when shown). A user
   action always re-arms the usual window, and every finished scheduled run tells the clock (C5/C6). New methods count by default. Connecting alone doesn't. Same `lm-idle` and next due time; the
@@ -854,19 +854,15 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
 
 ## 7. Memory and identity
 
-- **Memory is a Karpathy-style LLM wiki only:**
-  - Markdown pages, `index.md` and `log.md`;
-  - an always-loaded **"about me"** page;
-  - no work-shaped categories.
-- **The agent maintains it** with its file tools, following auto-loaded instructions, and updates it inline
-  during conversations. Transcripts are not copied into `raw/`, because SQLite has them.
-- **The wiki is a git repo.**
-  - The server commits once per agent reply that changed it.
-  - You undo by asking the agent; there is no history screen.
+- **Memory is two pages** (decided 2026-11-30), both in every prompt: **SOUL.md**, who the assistant is (it
+  may edit it, and tells you), and **MEMORY.md**, what it knows about you (the Feed's interests under a Feed
+  heading). The agent maintains them with its file tools; the folder is a git repo, committed once per agent
+  reply that changed it.
 - **Identity:**
   - You name the assistant at first run (the default is the app name).
   - Built-in instructions are ours and update with the app.
-  - One **"Your instructions"** page holds tone, language and brevity. You can edit it, or ask the agent to.
+  - The **SOUL.md and MEMORY.md cards** at the end of Settings → KrewBot open each page to read and edit, with
+    Undo for the assistant's latest change.
 
 ## 8. Agent tools: our MCP endpoint
 

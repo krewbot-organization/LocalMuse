@@ -190,9 +190,9 @@ public struct NoticeInfo: Codable, Hashable, Sendable {
     public enum Level: String, Codable, Sendable { case info, warning }
     /// The notice's button. `removeDevice`: Remove for a device just added (devices.remove, with the passcode).
     /// `keepAwake`: Keep it awake / Not now, on a Mac, while keep awake is off (settings.setPower).
-    /// `undoSoul`: Undo for the assistant's change to SOUL.md (memory.undo).
+    /// `showSoul`: opens SOUL.md, which the assistant changed (its sheet has Undo).
     public struct Action: Codable, Hashable, Sendable {
-        public enum Kind: String, Codable, Sendable { case removeDevice, keepAwake, undoSoul }
+        public enum Kind: String, Codable, Sendable { case removeDevice, keepAwake, showSoul }
         public var kind: Kind
         public var deviceId: String?
         public init(kind: Kind, deviceId: String? = nil) {
@@ -1174,7 +1174,6 @@ public struct MemoryPageInfo: Codable, Hashable, Sendable {
         public var at: Int64
         public var summary: String
     }
-    public var page: MemoryPageName
     public var text: String
     /// When the page last changed, by anyone.
     public var changedAt: Int64?

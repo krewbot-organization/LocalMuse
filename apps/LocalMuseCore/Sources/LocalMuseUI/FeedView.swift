@@ -1,6 +1,6 @@
-// The Feed (feed-design.md §6): the MEMORY.md card (where the Feed's interests are) on top, then cards grouped
-// by day with a thin "New" divider. Tapping a card opens its source; the menu has Open in chat, Track this,
-// Less like this and Hide. On the iPhone, swipe right tracks and swipe left hides.
+// The Feed (feed-design.md §6): cards grouped by day with a thin "New" divider; its interests are in MEMORY.md.
+// Tapping a card opens its source; the menu has Open in chat, Track this, Less like this and Hide. On the
+// iPhone, swipe right tracks and swipe left hides.
 import LocalMuseCore
 import SwiftUI
 
