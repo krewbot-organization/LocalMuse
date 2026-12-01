@@ -8,9 +8,9 @@ export function trackingTools(tracking: Tracking, onTracked?: (item: TrackingIte
   return [
     defineTool({
       name: "track",
-      title: "Add to Tracking",
+      title: "Add to To-do",
       description:
-        "Add an open loop to the user's Tracking list: something that goes wrong if not acted on, something they asked to be reminded about, or an action you propose to do for them. Keep the list short and curated. If an open item already has this source_ref, it is updated instead. Mark urgent only when it needs attention today; urgent items alert the user.",
+        "Add an open loop to the user's To-do list: something that goes wrong if not acted on, something they asked to be reminded about, or an action you propose to do for them. Keep the list short and curated. If an open item already has this source_ref, it is updated instead. Mark urgent only when it needs attention today; urgent items alert the user.",
       input: {
         title: z.string().min(1).max(120),
         status: z.string().min(1).max(200).describe("One line: where it stands / what's needed"),
@@ -28,25 +28,25 @@ export function trackingTools(tracking: Tracking, onTracked?: (item: TrackingIte
       handler: (ctx, args) => {
         const { item, created } = tracking.track(ctx.chatId, args);
         onTracked?.(item);
-        return { text: `${created ? "Tracking" : "Updated"} ${describe(item)}` };
+        return { text: `${created ? "Added to To-do:" : "Updated"} ${describe(item)}` };
       },
     }),
     defineTool({
       name: "list_tracking",
-      title: "List Tracking",
-      description: "List the open Tracking items with their ids.",
+      title: "List To-do",
+      description: "List the open To-do items with their ids.",
       input: {},
       readOnly: true,
       handler: () => {
         const items = tracking.openItems();
-        return { text: items.length ? items.map((i) => `- ${describe(i)}`).join("\n") : "Tracking is empty." };
+        return { text: items.length ? items.map((i) => `- ${describe(i)}`).join("\n") : "The To-do list is empty." };
       },
     }),
     defineTool({
       name: "update_tracking",
-      title: "Update Tracking",
+      title: "Update To-do",
       description:
-        "Update a Tracking item's title, status line, due date or urgency, or close it: state 'done' when it's resolved, 'dismissed' when it no longer matters.",
+        "Update a To-do item's title, status line, due date or urgency, or close it: state 'done' when it's resolved, 'dismissed' when it no longer matters.",
       input: {
         id: z.string().min(1),
         title: z.string().min(1).max(120).optional(),

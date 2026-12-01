@@ -745,7 +745,7 @@ export class Connectors {
     if (!app) return `${connector.name} isn't on for check-ins (Settings → Connections → ${connector.name}).`;
     if (!opts.morning && !app.mailOrCalendar) return `${connector.name} is read in the morning pass only.`;
     if (classify(tool.name, { readOnly: tool.readOnly }) !== "read" || tool.permission !== "allow")
-      return `Background check-ins only read apps; ${connector.name}: ${tool.title ?? tool.name} isn't a read that runs without asking. Put it in Tracking for the user.`;
+      return `Background check-ins only read apps; ${connector.name}: ${tool.title ?? tool.name} isn't a read that runs without asking. Put it in the To-do list for the user.`;
     return undefined;
   }
 

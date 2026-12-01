@@ -59,7 +59,7 @@ export function describe(p: FeedPost): string {
     p.status === "active"
       ? ""
       : p.status === "tracked"
-        ? " (moved to Tracking)"
+        ? " (moved to To-do)"
         : p.feedback
           ? " (hidden: the user wants less like this)"
           : " (hidden)";

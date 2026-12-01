@@ -273,7 +273,7 @@ export const SettingsSchema = Type.Object(
           feed: Type.Optional(
             Type.Record(Type.String(), Type.Boolean(), {
               description:
-                "Per connector slug: whether background check-ins may read it for Tracking and the Feed (read tools only). Missing: on for mail, calendar and the tested apps, off for others",
+                "Per connector slug: whether background check-ins may read it for the To-do list and the Feed (read tools only). Missing: on for mail, calendar and the tested apps, off for others",
             }),
           ),
         },

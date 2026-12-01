@@ -114,7 +114,7 @@ struct FeedView: View {
                         .foregroundStyle(MuseTheme.accent)
                         .background(MuseTheme.wash, in: Capsule())
                 }
-                .help("Add to Tracking")
+                .help("Add to To-do")
                 Spacer()
                 iconButton("hand.thumbsdown", label: "Show less like this") { act { try await session.lessLikeThis(post.id) } }
                 iconButton("eye.slash", label: "Hide this post") { act { try await session.hideFeedPost(post.id) } }

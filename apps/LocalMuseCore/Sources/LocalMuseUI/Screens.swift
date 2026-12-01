@@ -151,7 +151,7 @@ struct ApprovalsView: View {
             }
         }
         .musePage()
-        .navigationTitle("Approvals waiting")
+        .navigationTitle("Approvals")
     }
 }
 
@@ -1209,9 +1209,9 @@ struct SearchView: View {
     /// The empty search's hint: ⌘K only where there's a keyboard shortcut for it (UX 17).
     static var emptyDetail: String {
         #if os(macOS)
-        "Search across your chats, files, the Feed and Tracking. Press ⌘K from anywhere."
+        "Search across your chats, files, the Feed and your To-do. Press ⌘K from anywhere."
         #else
-        "Search across your chats, files, the Feed and Tracking."
+        "Search across your chats, files, the Feed and your To-do."
         #endif
     }
     let session: Session
@@ -1257,7 +1257,7 @@ struct SearchView: View {
                 Section("Feed") { ForEach(posts) { FeedCard(post: $0) } }
             }
             if !items.isEmpty {
-                Section("Tracking") {
+                Section("To-do") {
                     ForEach(items) { item in
                         TrackingRow(item: item, snoozed: false) { done in
                             Task { try? await session.setTrackingDone(item.id, done: done) }
@@ -1277,7 +1277,7 @@ struct SearchView: View {
             }
         }
         #if os(iOS)
-        .searchable(text: $query, prompt: "Search chats, files, Feed and Tracking")
+        .searchable(text: $query, prompt: "Search chats, files, Feed and To-do")
         #endif
         .quickLookPreview($preview)
         .task(id: query) {

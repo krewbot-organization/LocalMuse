@@ -536,7 +536,7 @@ struct SettingsPageView: View {
         } header: {
             Text("Background check-in")
         } footer: {
-            Text("Looks at new mail and calendar changes, keeps Tracking current and posts to the Feed. It messages you only when something is urgent.")
+            Text("Looks at new mail and calendar changes, keeps your To-do current and posts to the Feed. It messages you only when something is urgent.")
         }
         if !session.isHosted { // a hosted assistant is reached through the relay only (UX 5)
             Section {

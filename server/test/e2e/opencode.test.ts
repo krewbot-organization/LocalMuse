@@ -164,7 +164,7 @@ describe("OpenCode engine", () => {
     );
     const reply = await t.ask(chat.id, "track flights and search");
     expect(tools(reply).map((p) => [p.name, p.status])).toEqual([
-      ["Add to Tracking", "done"],
+      ["Add to To-do", "done"],
       ["Search chats", "done"],
     ]);
     expect(JSON.parse(tools(reply)[0]!.input!)).toEqual({ title: "Book flights", status: "Prices rising" }); // no session tag shown

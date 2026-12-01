@@ -20,7 +20,7 @@
 - **The steps:**
   1. **transfer_check_target** checks a machine the user can reach over SSH.
   2. **transfer_start** sets it up and copies everything (one approval for the whole plan). That's
-     chats, memory with its history, the workspace, skills, Spaces, schedules, Tracking, the Feed, the
+     chats, memory with its history, the workspace, skills, Spaces, schedules, To-do, the Feed, the
      settings, the accounts and the vault.
   3. **The new server checks itself.** transfer_status shows the checks. The Devices check names the
      devices that don't have the relay route yet: ask the user to open KrewBot on each before switching

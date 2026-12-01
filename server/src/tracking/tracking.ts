@@ -174,7 +174,7 @@ export class Tracking {
     this.db.query("UPDATE tracking_items SET agent_told = 1 WHERE chat_id = ? AND agent_told = 0").run(chatId);
     return rows.map((r) => {
       const what = r.state === "done" ? "marked done" : r.state === "dismissed" ? "dismissed (don't re-add it)" : "reopened";
-      return `The user ${what} Tracking item "${r.title}" [${r.id}].`;
+      return `The user ${what} To-do item "${r.title}" [${r.id}].`;
     });
   }
 
@@ -218,7 +218,7 @@ export class Tracking {
 
   private row(id: string): Row {
     const r = this.db.query("SELECT * FROM tracking_items WHERE id = ?").get(id) as Row | null;
-    if (!r) throw new RpcError(ErrorCodes.NotFound, "No such Tracking item");
+    if (!r) throw new RpcError(ErrorCodes.NotFound, "No such To-do item");
     return r;
   }
 }

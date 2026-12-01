@@ -19,7 +19,7 @@ interface ChatRow {
   waiting: number;
 }
 
-/** How long an ended worker stays in the Workers tab (D8). */
+/** How long an ended worker stays listed (D8). */
 const WORKERS_SHOWN_MS = 24 * 3600_000;
 
 interface MessageRow {
@@ -544,7 +544,7 @@ function toMessage(row: MessageRow): Message {
 
 /**
  * A scheduled run's result (D27): its report's `Result:` line once done ("done" without one), "stopped", or "failed"
- * with the line if it gave one. Shown in its Schedules row and its Workers row.
+ * with the line if it gave one. Shown in its Schedules row.
  */
 export function runResult(state: Worker["state"], last: { error: string | null; parts: string } | null): string {
   const text = last ? (JSON.parse(last.parts) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n") || last.error || "" : "";

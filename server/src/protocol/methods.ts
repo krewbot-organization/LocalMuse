@@ -201,7 +201,7 @@ export const Methods = {
   "chats.archive": { params: Type.Object({ chatId: Id, archived: Type.Boolean() }), result: one("chat", Chat) },
   "chats.delete": { params: Type.Object({ chatId: Id }), result: Ok },
   "chats.markRead": { params: Type.Object({ chatId: Id }), result: one("chat", Chat) },
-  /** The Workers tab (D8): running workers, then those that ended in the last day; newest first. */
+  /** The workers list (D8; the apps show running ones in their chat, D45): running workers, then those that ended in the last day; newest first. */
   "workers.list": { params: Empty, result: list("workers", Worker) },
   /** Stop on a worker's row (D12): ends that worker only. */
   "workers.stop": { params: Type.Object({ id: Id }), result: Ok },
