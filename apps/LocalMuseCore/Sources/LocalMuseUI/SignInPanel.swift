@@ -10,6 +10,8 @@ struct SignInPanel: View {
     let provider: ModelProvider
     /// Signed in: the model is set.
     var onSignedIn: (() -> Void)?
+    /// Starts the sign-in as soon as it's shown (the first run's Claude and ChatGPT rows: one tap, no second button).
+    var startsAtOnce = false
     /// In a chat (the free-limit card): the message it's in, which the chat scrolls into view once when the code
     /// field takes the keyboard, and holds still meanwhile (ChatFieldFocusKey).
     var chatMessageId: String?
@@ -36,6 +38,7 @@ struct SignInPanel: View {
                          ? "Finish signing in to \(company) in your browser. This updates by itself."
                          : "Open the sign-in page and sign in to \(company).")
                         .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let userCode {
                     VStack(alignment: .leading, spacing: 4) {
@@ -84,6 +87,7 @@ struct SignInPanel: View {
             }
         }
         .task(id: id) { await follow() }
+        .task { if startsAtOnce, state == nil, !busy, session.isConnected { start() } }
         .preference(key: ChatFieldFocusKey.self, value: codeFocused ? chatMessageId : nil)
         .onDisappear {
             // Leaving the screen gives up a sign-in that's still waiting, so nothing is left running.

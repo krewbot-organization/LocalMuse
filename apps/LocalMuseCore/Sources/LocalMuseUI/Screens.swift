@@ -472,13 +472,83 @@ struct ModelFields: View {
     var onSignedIn: (() -> Void)? = nil
     /// The model menus are shown above, in Settings (the provider in use, F1): not again here.
     var menusAbove = false
+    /// The first run (2026-11-30): Claude and ChatGPT plans as two rows that sign in at once; the API keys under
+    /// "Other options"; no free models (the step before offers them). Settings keeps every provider as tiles.
+    var simple = false
+    /// The first run's choice: nothing yet (the two rows), a plan being signed in to, or the other options.
+    @State private var shown: Shown = .plans
+    enum Shown { case plans, plan, others }
 
     var body: some View {
+        if simple {
+            simpleBody
+        } else {
+            fields
+        }
+    }
+
+    @ViewBuilder private var simpleBody: some View {
+        switch shown {
+        case .plans:
+            VStack(spacing: 10) {
+                planRow(.claudeSubscription, "Claude", "Sign in with your Claude plan")
+                planRow(.chatgptSubscription, "ChatGPT", "Sign in with your ChatGPT Plus or Pro plan")
+            }
+            Button("Other options") {
+                choice.provider = .anthropic
+                shown = .others
+            }
+            .buttonStyle(.plain).font(.callout).foregroundStyle(MuseTheme.accent).frame(maxWidth: .infinity).frame(minHeight: 44)
+            .accessibilityIdentifier("model.otherOptions")
+        case .plan:
+            fields
+            Button("Choose another") { shown = .plans }
+                .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(minHeight: 44)
+        case .others:
+            fields
+            Button("Back to Claude or ChatGPT") { shown = .plans }
+                .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(minHeight: 44)
+        }
+    }
+
+    /// One plan as a full-width row: its logo, its name and what tapping does.
+    private func planRow(_ p: ModelProvider, _ title: String, _ detail: String) -> some View {
+        Button {
+            choice.provider = p
+            shown = .plan
+        } label: {
+            HStack(spacing: 12) {
+                ConnectionIcon(id: p.logo, size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                    Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MuseTheme.line, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("model.plan.\(p.rawValue)")
+    }
+
+    /// The providers this view offers: in the first run's other options, the API keys only.
+    private var providers: [ModelProvider] {
+        guard simple else { return ModelProvider.allCases }
+        return shown == .others ? ModelProvider.allCases.filter { ![.claudeSubscription, .chatgptSubscription, .opencodeFree].contains($0) } : []
+    }
+
+    @ViewBuilder private var fields: some View {
         // The providers as tiles with their logos (a plain menu didn't say whose plan or key goes where).
         // Two even columns on the iPhone; on the Mac as many as fit. Every tile the same height, whether its name
         // takes one line or two, so the grid lines up.
+        if !providers.isEmpty {
         LazyVGrid(columns: Self.columns, spacing: 8) {
-            ForEach(ModelProvider.allCases, id: \.self) { p in
+            ForEach(providers, id: \.self) { p in
                 Button { choice.provider = p } label: {
                     HStack(spacing: 8) {
                         ConnectionIcon(id: p.logo, size: 24)
@@ -497,9 +567,10 @@ struct ModelFields: View {
                 .accessibilityAddTraits(choice.provider == p ? .isSelected : [])
             }
         }
+        }
         if choice.provider.signsIn, let session {
             // A subscription connects by signing in; the Claude token can still be pasted (a Mac without a browser).
-            SignInPanel(session: session, provider: choice.provider, onSignedIn: onSignedIn).id(choice.provider)
+            SignInPanel(session: session, provider: choice.provider, onSignedIn: onSignedIn, startsAtOnce: simple).id(choice.provider)
             if choice.provider == .claudeSubscription {
                 DisclosureGroup("Or paste a token from `claude setup-token`") {
                     museSecureField("Paste a token", text: $choice.token)

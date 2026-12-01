@@ -116,11 +116,12 @@ public struct AccountWelcome: View {
                     // Two ways to have an assistant (2026-11-29): on your own Mac, free; or a private server we run
                     // for you (KrewBot Cloud, D189). Already on an account (a Mac, or a subscription bought on another
                     // iPhone): signing in finds it.
+                    // The private server first (2026-11-30): most people from the App Store have no Mac running KrewBot.
+                    PrivateServerCard()
                     WelcomeChoice(symbol: "laptopcomputer", title: "Use it with your Mac",
                                   detail: "Free. KrewBot runs on your Mac, and you reach it from here.", id: "welcome.mac") {
                         usingMac = true
                     }
-                    PrivateServerCard()
                     Button("Already have an account? Sign in") { usingMac = true; signingIn = true }
                         .buttonStyle(.plain).font(.footnote).foregroundStyle(MuseTheme.accent).frame(minHeight: 44)
                         .accessibilityIdentifier("welcome.signIn")

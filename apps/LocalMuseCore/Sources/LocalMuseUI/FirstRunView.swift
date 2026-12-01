@@ -62,6 +62,7 @@ public struct FirstRunView: View {
                 .padding(.top, step == .choose ? 8 : 0)
             VStack(spacing: 8) {
                 Text(heading).font(MuseTheme.display).multilineTextAlignment(.center)
+                    .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
                 Text(subtitle)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -88,7 +89,7 @@ public struct FirstRunView: View {
                 case .model:
                     // Plain, rounded fields (not a grouped Form, which on the Mac shows each field's label beside
                     // the text): the card hugs its content and a placeholder disappears as you type.
-                    VStack(alignment: .leading, spacing: 10) { ModelFields(choice: $choice, storage: nil, session: session, onSignedIn: { finish(signedIn: true) }) }
+                    VStack(alignment: .leading, spacing: 10) { ModelFields(choice: $choice, storage: nil, session: session, onSignedIn: { finish(signedIn: true) }, simple: true) }
                         .textFieldStyle(MuseFieldStyle())
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }

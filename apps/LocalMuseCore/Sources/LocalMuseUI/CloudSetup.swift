@@ -37,8 +37,9 @@ extension KrewBotAccount: CloudSetupBackend {
 
 /// The private-server setup (2026-11-30): one for the app, above every screen, so signing in (which changes the first
 /// screen, or leaves it for an assistant already on the account) doesn't end it, and closing it doesn't stop it. It
-/// starts on the offer (what it is, the price and renewal terms, the Terms and Privacy Policy, Restore purchases: what
-/// App Review asks of a subscription), then signs in, buys and creates. It owns the one creation in flight, what went
+/// starts at once (2026-11-30): what App Review asks to be seen before a subscription is bought (the price, the
+/// renewal terms, the Terms and Privacy Policy, Restore purchases) is on the card that opens it (PrivateServerCard),
+/// so a tap goes straight to Apple's sheets: signing in, then buying, then creating. It owns the one creation in flight, what went
 /// wrong, and a purchase waiting for approval (Ask to Buy, a bank's check), which it finishes when Apple approves it,
 /// also after a relaunch. Nothing else creates a server: a renewal, a restore elsewhere or opening Settings never
 /// brings back an assistant the person removed.
@@ -46,7 +47,7 @@ extension KrewBotAccount: CloudSetupBackend {
 @Observable
 public final class CloudSetupFlow {
     public enum Phase: Equatable {
-        case idle, offer, signingIn, buying, creating, waitingForApproval
+        case idle, signingIn, buying, creating, waitingForApproval
         case failed(String)
     }
 
@@ -83,33 +84,37 @@ public final class CloudSetupFlow {
     /// Something is under way (signing in, buying, creating).
     public var busy: Bool { work != nil }
 
-    /// "Get a private, secure server": the setup over the screen, on the offer; or, when it's under way, waiting
-    /// for approval or stopped on an error, on that.
+    /// "Get a private, secure server": the setup over the screen, started at once (signing in, Apple's purchase
+    /// sheet); or, when it's under way, waiting for approval or stopped on an error, showing that.
     public func open() {
         presented = true
-        guard phase == .idle else { return }
-        phase = .offer
-        Task { await store.start() }
+        if phase == .idle { subscribe() }
     }
 
-    /// Back: the screen goes; what's under way carries on (the first screen shows how it's going). From the offer or
-    /// an error, it's left.
+    /// Back: the screen goes; what's under way carries on (the first screen shows how it's going). From an error,
+    /// it's left.
     public func close() {
         presented = false
-        if !busy, phase == .offer || isFailed { phase = .idle }
+        if !busy, isFailed { phase = .idle }
     }
 
     /// The offer's button (and Try again, Check again): signed in, then this Apple Account's subscription if it has
     /// one, otherwise Apple's purchase sheet.
     public func subscribe() { run { await self.begin() } }
 
-    public func restore() { run { await self.restorePurchases() } }
+    /// Restore purchases (the card's link, or after an error): the setup over the screen, with this Apple Account's
+    /// subscription.
+    public func restore() {
+        presented = true
+        run { await self.restorePurchases() }
+    }
 
-    /// Waiting for an approval that won't come (declined, or given up): forgotten, back to the offer.
+    /// Waiting for an approval that won't come (declined, or given up): forgotten, back where it was opened.
     public func stopWaiting() {
         guard !busy else { return }
         awaitingApproval = false
-        phase = .offer
+        phase = .idle
+        presented = false
     }
 
     /// Signed out: nothing waits for an account that's gone.
@@ -159,7 +164,7 @@ public final class CloudSetupFlow {
         }
     }
 
-    /// Signed in (Apple's sheet when not); false when it didn't happen (cancelled: back to the offer).
+    /// Signed in (Apple's sheet when not); false when it didn't happen (cancelled: back where it was opened).
     private func signedIn() async -> Bool {
         if backend.signedIn { return true }
         phase = .signingIn
@@ -167,7 +172,8 @@ public final class CloudSetupFlow {
             try await backend.signIn()
             return true
         } catch let e as AccountError where e == .cancelled {
-            phase = .offer
+            phase = .idle
+            presented = false
         } catch {
             phase = .failed(error.localizedDescription)
         }
@@ -189,8 +195,13 @@ public final class CloudSetupFlow {
                 awaitingApproval = true
                 phase = .waitingForApproval
             case .cancelled:
-                // Closed Apple's sheet: back to the offer.
-                phase = awaitingApproval ? .waitingForApproval : .offer
+                // Closed Apple's sheet: back where it was opened.
+                if awaitingApproval {
+                    phase = .waitingForApproval
+                } else {
+                    phase = .idle
+                    presented = false
+                }
             }
         } catch {
             phase = .failed(error.localizedDescription)
@@ -242,13 +253,7 @@ public struct CloudSetupView: View {
 
     public var body: some View {
         NavigationStack {
-            Form {
-                if flow.phase == .offer {
-                    offer
-                } else {
-                    progress
-                }
-            }
+            Form { progress }
             .musePage(width: 560)
             .museAppearance()
             .navigationTitle("Private server")
@@ -258,38 +263,6 @@ public struct CloudSetupView: View {
             .toolbar {
                 // Also while creating: it carries on, and the first screen shows how it's going.
                 ToolbarItem(placement: .cancellationAction) { Button("Back") { flow.close() } }
-            }
-        }
-    }
-
-    /// What it is, what it costs and how it renews, before Apple's sheet (App Review Guideline 3.1.2).
-    @ViewBuilder private var offer: some View {
-        Section {
-            VStack(spacing: 12) {
-                MuseAvatar(size: 72, mood: .happy)
-                Text("KrewBot Cloud").font(.title2.weight(.bold)).accessibilityIdentifier("cloud.offer")
-                Text("Your own assistant on a private, secure server we run for you, 24/7. No Mac needed.")
-                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Text(flow.store.priceText).font(.headline).accessibilityIdentifier("cloud.price")
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .listRowBackground(Color.clear)
-        }
-        Section {
-            Button { flow.subscribe() } label: { Text(flow.store.buyTitle).frame(maxWidth: .infinity) }
-                .buttonStyle(MusePrimaryButtonStyle())
-                .accessibilityIdentifier("cloud.subscribe")
-            Button("Restore purchases") { flow.restore() }
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier("cloud.restore")
-        } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Payment is charged to your Apple Account. The subscription renews automatically each month at the price above (after any free trial) unless you cancel it at least 24 hours before the end of the current period. Manage or cancel it in your Apple Account settings.")
-                HStack(spacing: 16) {
-                    Link("Terms of Use", destination: CloudSetupFlow.termsURL)
-                    Link("Privacy Policy", destination: CloudSetupFlow.privacyURL)
-                }
             }
         }
     }
@@ -330,7 +303,7 @@ public struct CloudSetupView: View {
 
     private var stopped: Bool {
         switch flow.phase {
-        case .failed, .waitingForApproval, .idle, .offer: true
+        case .failed, .waitingForApproval, .idle: true
         default: false
         }
     }
@@ -341,21 +314,51 @@ public struct CloudSetupView: View {
         case .buying: "Opening the App Store…"
         case .creating: "Creating your private server…"
         case .waitingForApproval: "Waiting for approval"
-        case .idle, .offer, .failed: "Your private server"
+        case .idle, .failed: "Your private server"
         }
     }
 }
 
-/// "Get a private, secure server" (iPhone): the first run's second choice, after "Use it with your Mac", and "No
-/// assistant yet"'s. It opens CloudSetupFlow's screen; with the screen closed, it says how the setup is going.
+/// "Get a private, secure server" (iPhone): the first run's main choice (2026-11-30), and "No assistant yet"'s. It
+/// carries what App Review asks to be seen before a subscription is bought (Guideline 3.1.2): the price in the
+/// person's currency (with the free week, when there is one), the renewal terms, the Terms of Use (Apple's standard
+/// EULA) and Privacy Policy, and Restore purchases; a tap goes straight to Apple's sheets (CloudSetupFlow). With the
+/// setup closed, it says how it's going.
 public struct PrivateServerCard: View {
     var flow: CloudSetupFlow = .shared
 
     public init() {}
 
     public var body: some View {
-        WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server", detail: detail, id: "welcome.cloud") {
-            flow.open()
+        VStack(alignment: .leading, spacing: 10) {
+            WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server", detail: detail, id: "welcome.cloud") {
+                flow.open()
+            }
+            if showsTerms {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(flow.store.priceText). Cancel anytime.").font(.footnote.weight(.semibold))
+                        .accessibilityIdentifier("cloud.price")
+                    Text("Renews automatically each month unless cancelled at least 24 hours before the period ends. Charged to your Apple Account; manage it in its settings.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 14) {
+                        Link("Terms of Use", destination: CloudSetupFlow.termsURL)
+                        Link("Privacy Policy", destination: CloudSetupFlow.privacyURL)
+                        Button("Restore purchases") { flow.restore() }.buttonStyle(.plain).accessibilityIdentifier("cloud.restore")
+                    }
+                    .font(.caption).foregroundStyle(MuseTheme.accent)
+                }
+                .padding(.horizontal, 6)
+                .frame(maxWidth: 380, alignment: .leading)
+            }
+        }
+        .task { await flow.store.start() }
+    }
+
+    /// The terms while it's still to be bought (not once it's under way or waiting).
+    private var showsTerms: Bool {
+        switch flow.phase {
+        case .idle, .failed: true
+        default: false
         }
     }
 
@@ -364,7 +367,7 @@ public struct PrivateServerCard: View {
         case .signingIn, .buying, .creating: "Creating your private server…"
         case .waitingForApproval: "Waiting for your purchase to be approved."
         case .failed: "Setting it up didn't finish. Tap to see why."
-        case .idle, .offer: "No Mac needed. We run your assistant for you, 24/7."
+        case .idle: "No Mac needed. We run your assistant for you, 24/7."
         }
     }
 }
