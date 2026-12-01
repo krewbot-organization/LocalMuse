@@ -1,15 +1,17 @@
 // One lifecycle for every chat (workers D33, decided 2026-11-21): a chat's Claude engine process stays open
 // between replies and closes after model.keepOpenMinutes idle; Stop ends the reply, not the process; a turn
-// that needs something else (new instructions, about-me, model, sandbox) gets a new process on the same session.
+// that needs something else (new instructions, memory, model, sandbox) gets a new process on the same session.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
+// Open long enough that a slow machine (CI) never sees a process close between two steps of a test; the test of the
+// idle close runs its own server with a short time (KEEP_OPEN_MS).
 const KEEP_OPEN_MS = 1_500;
 let t: TestServer;
 beforeAll(async () => {
-  t = await startTestServer({ keepOpenMs: KEEP_OPEN_MS });
+  t = await startTestServer({ keepOpenMs: 30_000 });
 }, 30_000);
 afterAll(async () => {
   await t?.stop();
@@ -17,8 +19,8 @@ afterAll(async () => {
 beforeEach(() => t.fake.reset());
 
 type Lives = Map<string, { sessionId?: string }>;
-const lives = () => (t.app.services.turns as unknown as { env: { runtime(): { lives: Lives } } }).env.runtime().lives;
-const open = () => (t.app.services.turns as unknown as { open: Map<string, { token: string }> }).open;
+const lives = (s = t) => (s.app.services.turns as unknown as { env: { runtime(): { lives: Lives } } }).env.runtime().lives;
+const open = (s = t) => (s.app.services.turns as unknown as { open: Map<string, { token: string }> }).open;
 const until = async (what: string, ok: () => boolean, ms = 10_000) => {
   const end = Date.now() + ms;
   while (!ok()) {
@@ -47,23 +49,28 @@ describe("a chat's engine process", () => {
   }, 60_000);
 
   test("closes after keepOpen idle; its token goes with it; the next reply opens a new one", async () => {
-    const { chat } = await t.host.call("chats.create", { title: "Idle" });
-    t.fake.enqueue({ text: "one" }, { text: "two" });
-    await t.ask(chat.id, "first");
-    const first = lives().get(chat.id)!;
-    const token = open().get(`claude ${chat.id}`)!.token;
-    // Open, it counts as work (hosted: the machine stays up until it closes).
-    expect((t.app.services.clock as unknown as { busy(): string[] }).busy()).toContain(`chat ${chat.id} open`);
-    await until("the process to close", () => !lives().has(chat.id), KEEP_OPEN_MS + 8_000);
-    expect((t.app.services.clock as unknown as { busy(): string[] }).busy()).not.toContain(`chat ${chat.id} open`);
-    expect(open().has(`claude ${chat.id}`)).toBe(false);
-    expect(t.app.services.mcp.turnOf(token)).toBeUndefined();
+    const s = await startTestServer({ keepOpenMs: KEEP_OPEN_MS });
+    try {
+      const { chat } = await s.host.call("chats.create", { title: "Idle" });
+      s.fake.enqueue({ text: "one" }, { text: "two" });
+      await s.ask(chat.id, "first");
+      const first = lives(s).get(chat.id)!;
+      const token = open(s).get(`claude ${chat.id}`)!.token;
+      // Open, it counts as work (hosted: the machine stays up until it closes).
+      expect((s.app.services.clock as unknown as { busy(): string[] }).busy()).toContain(`chat ${chat.id} open`);
+      await until("the process to close", () => !lives(s).has(chat.id), KEEP_OPEN_MS + 8_000);
+      expect((s.app.services.clock as unknown as { busy(): string[] }).busy()).not.toContain(`chat ${chat.id} open`);
+      expect(open(s).has(`claude ${chat.id}`)).toBe(false);
+      expect(s.app.services.mcp.turnOf(token)).toBeUndefined();
 
-    const reply = await t.ask(chat.id, "second");
-    expect(reply.status).toBe("complete");
-    const again = lives().get(chat.id)!;
-    expect(again).not.toBe(first);
-    expect(again.sessionId).toBe(first.sessionId); // the same conversation, resumed
+      const reply = await s.ask(chat.id, "second");
+      expect(reply.status).toBe("complete");
+      const again = lives(s).get(chat.id)!;
+      expect(again).not.toBe(first);
+      expect(again.sessionId).toBe(first.sessionId); // the same conversation, resumed
+    } finally {
+      await s.stop();
+    }
   }, 60_000);
 
   test("Stop ends the reply, not the process; the next reply runs in it", async () => {
@@ -88,13 +95,13 @@ describe("a chat's engine process", () => {
     expect(lives().get(chat.id)).toBe(live);
   }, 60_000);
 
-  test("new about-me: the next reply gets a new process, on the same session, with it in its instructions", async () => {
+  test("a new MEMORY.md: the next reply gets a new process, on the same session, with it in its instructions", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Prompt" });
     t.fake.enqueue({ text: "one" });
     await t.ask(chat.id, "first");
     const first = lives().get(chat.id)!;
 
-    writeFileSync(join(t.app.services.paths.memory, "about-me.md"), "# About me\n\nMy dog is called Pepper.\n");
+    writeFileSync(join(t.app.services.paths.memory, "MEMORY.md"), "# MEMORY.md\n\n- My dog is called Pepper.\n");
     let saw = "";
     t.fake.enqueue((req) => {
       saw = systemOf(req.body);

@@ -1,8 +1,8 @@
 // Workers on the OpenCode engine (workers D13, D21–D23, D36): OpenCode 2's `subagent` (always in the background),
 // each worker a child session of the chat's, with its own chat; its result wakes the chat's session, whose reply
 // KrewBot takes.
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
 beforeAll(async () => {
@@ -11,6 +11,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await t?.stop();
 }, 30_000);
+// Nothing a test started may run into the next one (its scripted replies, its approvals).
+afterEach(() => settle(t), 30_000);
 beforeEach(() => {
   t.fake.reset();
   t.fake.fallback = () => ({ text: "Done." });

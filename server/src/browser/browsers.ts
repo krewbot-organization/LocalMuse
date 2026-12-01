@@ -280,7 +280,7 @@ export class Browsers {
           this.list(chatId)
             .map((x) => x.id)
             .join(", ") || "none"
-        }.`,
+        }. A browser closes ten minutes after it was last used once you've answered (one waiting on the user, after 30 minutes), even if the user still sees it on a screen: tell them it closed, and open the page again if the task still needs it.`,
       );
     if (b.takenOver) throw new Error(`The user is using browser ${id} right now. Wait until they hand it back; you'll be told.`);
     b.lastUsedAt = this.now();

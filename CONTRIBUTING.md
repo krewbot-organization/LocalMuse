@@ -30,8 +30,9 @@ the server's layout.
   both check them) and the Swift types.
 - **Every setting is in settings.json** and every setup step works from the terminal (CLI and
   [SETUP.md](SETUP.md)). Nothing is UI-only.
-- **The assistant knows itself.** A new tool or setting is described in the manual
-  (`server/src/manual`); a test checks that every tool and key is covered.
+- **The assistant knows itself, one home per fact.** A tool is described in its description, a setting in
+  the schema's `description` (settings_get prints it; a test checks every key has one), and what neither says
+  in the manual (`server/src/manual`).
 - **Unfinished features ship as alpha.** A feature the maintainers mark alpha is off until its owner turns it
   on (Settings → Alpha features) and does nothing while off. How to gate one, and how one becomes stable:
   [docs/localmuse/alpha-features.md](docs/localmuse/alpha-features.md).

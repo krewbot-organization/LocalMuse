@@ -11,12 +11,15 @@ import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { heldSink } from "../held-sink.ts";
 import type { GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
-import { correctionText, WORKER_NOTE } from "../claude/claude-engine.ts";
+import { correctionText } from "../claude/claude-engine.ts";
+import { WORKER_NOTE } from "../../memory/instructions.ts";
 
 const log = logger("opencode");
 
 /** KrewBot's subagent (workers D13): every background task runs as it. */
 const WORKER_AGENT = "worker";
+/** The agents' own system prompt: a stand-in the plugin replaces with the turn's prompt (guard-plugin.ts). */
+export const AGENT_SYSTEM = "KrewBot's instructions come with each request.";
 
 /** Where OpenCode puts the calling session in an MCP tool call's `_meta`. */
 const SESSION_META = "ai.opencode/sessionID";
@@ -624,8 +627,12 @@ export class OpenCodeEngine implements ModelRuntime {
       },
       permissions: PERMISSIONS,
       // Workers (D3, D11, D13): the same model; their instructions come with each request, as a chat's do.
+      // Our prompt only (decided 2026-11-30): an agent with a system prompt of its own skips OpenCode's coding
+      // prompt and the providers' additions to it; the plugin puts the turn's prompt in its place on each request.
       agents: {
+        build: { system: AGENT_SYSTEM },
         [WORKER_AGENT]: {
+          system: AGENT_SYSTEM,
           mode: "subagent",
           description:
             "A background worker for a task likely to take more than a couple of minutes, or one part of a task that splits into independent parts. Give it a self-contained brief: the goal, the constraints, and what the user already said.",

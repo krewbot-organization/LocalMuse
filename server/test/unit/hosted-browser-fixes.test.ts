@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { hasLoginForm } from "../../src/browser/actions.ts";
 import type { Tab } from "../../src/browser/tab.ts";
 import { browserTools } from "../../src/mcp/tools/browser.ts";
+import { queuedText } from "../../src/mcp/approval.ts";
 import { macTools } from "../../src/mcp/tools/mac.ts";
 import { buildSystemInstructions } from "../../src/memory/instructions.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
 import type { Platform } from "../../src/protocol/models.ts";
-import { hasMac } from "../../src/skills/setup-steps.ts";
+import { hasMac } from "../../src/memory/instructions.ts";
 
 // A hosted assistant with only an iPhone, ordering from Whole Foods on amazon.com (2026-11-23): it offered a
 // cookie import "done on your Mac" (Remind me on my Mac / Not now), browser_login failed on Amazon's sign-in
@@ -129,21 +130,23 @@ test("the prompt: hosted with only an iPhone signs in through the login card or 
   const p = build("hosted", ["cli", "iphone"]);
   expect(p).not.toContain("browser_import_cookies");
   expect(p).not.toContain("mac_* tools reach");
-  expect(p).toContain("call browser_login");
-  expect(p).toContain("call browser_show_user so\nthey sign in themselves");
-  expect(p).toContain("you have no mac_* tools");
+  expect(p).toContain("use browser_login, or browser_show_user so the user signs in themselves");
+  expect(p).toContain("there are no mac_* tools");
   for (const [runsOn, paired] of [
     ["mac", ["mac"]],
     ["hosted", ["cli", "iphone", "mac"]],
   ] as const) {
     const q = build(runsOn, [...paired]);
-    expect(q).toContain("browser_import_cookies asks to bring those");
+    // The cookie import is said by its own tool's description, offered only with a Mac.
+    expect(q).not.toContain("no cookie import");
     expect(q).toContain("mac_* tools reach the user's Mac");
   }
 });
 
-test("the prompt: an approval no longer needed is never one the user is told to ignore or decline", () => {
-  const p = build("hosted", ["cli", "iphone"]);
-  expect(p).toContain("never tell them to ignore or decline one");
-  expect(p).toContain("perform\nexactly that action if the task still needs it");
+test("an approval no longer needed is never one the user is told to ignore or decline: said where approvals happen (2026-11-30)", async () => {
+  // One text for our own tools and the engine's hook.
+  expect(queuedText(7)).toContain("Never tell the user to ignore or decline it");
+  const runner = await Bun.file(new URL("../../src/turns/turn-runner.ts", import.meta.url)).text();
+  expect(runner).toContain("reason: queuedText(approval.id)");
+  expect(runner).toContain("Do exactly that if the task still needs it");
 });

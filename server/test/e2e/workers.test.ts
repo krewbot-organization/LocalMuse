@@ -1,10 +1,10 @@
 // Workers (design: localmuse-development design/workers, D4, D5, D21–D23, D33): the chat's agent starts
 // background subagents; each is a worker with its own chat; its result wakes the main agent in the chat's process.
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { LocalMuseClient } from "../../src/client/client.ts";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
-import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
 beforeAll(async () => {
@@ -13,6 +13,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await t?.stop();
 }, 30_000);
+// Nothing a test started may run into the next one (its scripted replies, its approvals).
+afterEach(() => settle(t), 30_000);
 beforeEach(() => {
   t.fake.reset();
   t.fake.fallback = () => ({ text: "Done." });

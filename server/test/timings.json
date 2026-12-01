@@ -145,7 +145,6 @@
     "test/unit/cloud-vectors.test.ts": 42,
     "test/unit/web-search-endpoint.test.ts": 42,
     "test/unit/guard.test.ts": 39,
-    "test/unit/setup-steps.test.ts": 38,
     "test/unit/migration-mac-link.test.ts": 37,
     "test/unit/instructions.test.ts": 36,
     "test/unit/cli-prompt.test.ts": 35,

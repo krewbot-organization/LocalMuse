@@ -31,10 +31,9 @@ designed up to Q19 and then **shelved** on 2026-11-14; see "Shelved: groups" at 
 - **Mode:** `on-request` or `also-proactive`. Proactive means **suggest only**: a check-in may put "want
   me to ask Marco …?" in the Feed. One tap shows the full outgoing message, which you can edit before it's
   sent. Check-ins never send anything themselves.
-- **Sharing, the hard limit, in both directions:** calendar off / free-busy / details; chosen Spaces
-  (read-only); chosen Library items; a note; plain-language rules that narrow it. Wiki pages
-  (`wikiPages`) can be shared only through settings.json or the agent: the apps don't offer them, as the
-  wiki is the assistant's own memory (2026-11-26). The
+- **Sharing, the hard limit, in both directions:** exactly four things (2026-11-30): chosen Spaces
+  (read-only); calendar off / free-busy / details; a note; plain-language rules that narrow it. The memory
+  (SOUL.md, MEMORY.md) is never shared, nor are Library items. The
   answering session sees only these. The **asking side chat is limited to the same set** (see Asking).
 - Each `friends.sharing.<id>` entry carries the friend's `label`, so the file is readable by hand. The
   assistant changes it with settings_update, which merges a change to one friend into that friend's entry
@@ -99,12 +98,11 @@ designed up to Q19 and then **shelved** on 2026-11-14; see "Shelved: groups" at 
   own state folder.
 - **Outside the sharing:** the friend hears "checking with <owner>". The owner gets **one** card per
   friend at a time, in the main chat. A separate **drafting session** writes the draft answer; it can read
-  the owner's wiki and calendar but never talks to the friend and can't act. The card holds an
+  the owner's calendar (never the memory) but never talks to the friend and can't act. The card holds an
   **editable** draft, and Send sends exactly the text in the field.
 - **"Always share this"** is a separate critical card (Ask-only: one tap, never Always). It offers only what
   the Friends screen shows (2026-11-26): a calendar level, or a short line added to the friend's note, e.g.
-  "Always share with Marco: calendar (free/busy); add to your note: "Alice is vegetarian"". Never wiki pages
-  (those shared through settings.json still count when answering). Approving grants exactly what the card
+  "Always share with Marco: calendar (free/busy); add to your note: "Alice is vegetarian"". Approving grants exactly what the card
   showed, stored on the card itself: the calendar level, the line appended to the note (within its 4000).
 - **Decline or expiry** both tell the friend "couldn't get an answer".
 - **Proposals** ("add dinner Thursday 8pm") are free text, at most one per conversation (stored, so it
@@ -195,6 +193,12 @@ owner whose name isn't known say "<assistant>'s owner".
 **2026-11-26, wiki:** the apps' sharing screen offers the calendar level, Spaces, Library items, the note and
 rules; no wiki pages (the wiki isn't shown to the user anywhere else). `wikiPages` stays a settings.json and
 agent option.
+
+**2026-11-30, four things:** a friend is shared Spaces, a calendar level, a note and rules, and nothing else.
+`wikiPages` and `library` are gone from `friends.sharing.<id>` (the memory is now SOUL.md and MEMORY.md,
+never shared; Library sharing is dropped), with the `friends.wikiPages` method and the drafting session's
+wiki tools. An older settings.json that still has either key loads: the keys are taken out of the file on
+start, like other retired settings.
 
 **2026-11-27, UX pass** (copy, layout and logs; no new mechanism):
 

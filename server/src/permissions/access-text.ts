@@ -59,7 +59,7 @@ export const TOOL_ASKS = [
   "connector writes",
   "in the browser: paying (a card every time), sending, deleting, and submitting with the browser tools (not browser-harness)",
   "installing a skill",
-  "settings that change security (full access on, the network, the model)",
+  "settings that loosen a permission or touch security (settings_update lists them)",
   "removing a device or an account",
 ];
 
@@ -90,14 +90,6 @@ function groupLines(g: { what: string } & Partial<Policy>): string {
   ].filter(Boolean);
   return `- **${g.what}**: ${parts.join("; ")}.`;
 }
-
-/** Ask-only actions and the passcode (decision 12). */
-export const PASSCODE = `Some actions are Ask-only: buying or paying for something, pairing or removing a device, removing an
-account, changing the model, a longer app lock, loosening a permission (a connection set to allow, an Apple
-app back on, sharing conversations again), turning full access on, and the move. Their card is one tap from
-any device and never offers Always. The network, relay, gateway, Google or Microsoft client and where
-conversations go are the user's alone: settings_update refuses them. The passcode only locks the app: it's
-never asked to approve anything, and never ask for it in the chat.`;
 
 /** The `access` manual page: the full rules. */
 export function accessPage(): string {
@@ -219,9 +211,10 @@ A server in a container has no sandbox: it always works with full access, under 
   an \`Authorization\`/\`Cookie\` header (curl drops those on a redirect to another host). Anything else
   asks; its card's Always covers that secret to that host (or, naming no host, in any command).
 
-## Ask-only and the passcode
+## Ask-only
 
-${PASSCODE}
+Some actions are Ask-only: one tap from any device, never Always. The \`security\` page lists them, and what
+settings_update refuses.
 
 ## Examples
 
@@ -233,46 +226,25 @@ ${rows.join("\n")}
 `;
 }
 
-/** The prompt's Access section: the essentials, about 15 lines, ending with a pointer to the page. */
+/** The prompt's Access section: the essentials, ending with a pointer to the page. */
 export function accessSummary(o: { sandboxed: boolean; onMac: boolean }): string {
-  const asks = [...ASKS.map((g) => g.short), ...TOOL_ASKS.slice(0, 4), "a vault secret going to a host other than its site"];
-  const items = [
-    "Runs freely: reading, computing, running code (scripts, and inline code such as python3 -c, node -e), web reads and downloads, and installs into your workspace (a venv, a download). source and … | sh ask.",
-    `Asks the user first (you're told "queued as #N"): ${asks.join("; ")}. Never suggest the card's Always allow: it's the user's choice.`,
-    `Forbidden, always refused with no card: ${FORBIDDEN.map((g) => g.short).join("; ")}. Say why, tell the user, and don't work around it.`,
-    ...(o.onMac && o.sandboxed
+  // What each call may do is said where it happens (decided 2026-11-30): a queued or refused call's reply says
+  // what to do next, and a sandbox block's says the way through. Here only what shapes a plan up front.
+  const items =
+    o.onMac && o.sandboxed
       ? [
-          "You're sandboxed: in the home folder you can use only the workspace, the memory and the skills folders. The network is open, and so is the disk outside the home folder.",
-          `A sandbox block ("outside your sandbox", or "Operation not permitted" on a home-folder path) is never a dead end: ${USE_FILE_TOOL} copies one file into your workspace, and ${OUTSIDE_SANDBOX_TOOL} runs a command outside the sandbox (installs outside the workspace too). One tap on the Mac or the iPhone. Nothing else leaves the sandbox: an approved command still runs inside it.`,
-          "Installing a tool: check with plain commands, pick the best one for this Mac (sysctl, uname -m, a quick search), and ask in a line. Keep caches in the workspace (HF_HOME, PIP_CACHE_DIR, XDG_CACHE_HOME).",
+          `You're sandboxed: in the home folder you can use only your workspace, memory and skills folders; the network and the disk outside the home folder are open. When a file or command is blocked, ${USE_FILE_TOOL} or ${OUTSIDE_SANDBOX_TOOL} gets through with one tap from the user.`,
+          "Installing a tool: check with plain commands, pick the right build for this Mac, and ask in a line. Keep caches in the workspace (HF_HOME, PIP_CACHE_DIR, XDG_CACHE_HOME).",
         ]
       : [
           o.onMac
             ? "You have full access: commands and installs run freely anywhere the user's account can."
             : "There's no sandbox here: you work with full access, so commands and installs run freely.",
           "Installing a tool: check with plain commands, pick the best one for this machine, install what the task needs without asking, and say so in your reply.",
-        ]),
-    "Ask-only (one tap, no Always): buying, devices, accounts, security settings, full access on. Network, relay and telemetry are the user's alone. Never ask for the passcode.",
-  ];
+        ];
   return [
     "## Access",
-    "What you may do here is set by KrewBot's rules. In short:",
-    ...items.map((i) => wrap(`- ${i}`, "  ")),
-    "Before telling the user you can't do something, read the full rules: manual_read access.",
+    ...items,
+    "Some actions ask the user first and some are always refused: the tool's reply says what to do next. Never work around a refusal, and never suggest the card's Always allow. Before telling the user you can't do something, read manual_read access.",
   ].join("\n");
-}
-
-/** Wraps a line at 110 characters, continuing with `indent`. */
-function wrap(text: string, indent: string, width = 110): string {
-  const lines: string[] = [];
-  let line = "";
-  for (const word of text.split(" ")) {
-    // A short flag stays with its command ("node -e").
-    if (line && line.length + 1 + word.length > width && !/^-\w$/.test(word)) {
-      lines.push(line);
-      line = indent + word;
-    } else line = line ? `${line} ${word}` : word;
-  }
-  lines.push(line);
-  return lines.join("\n");
 }

@@ -184,7 +184,7 @@ describe("background check-in", () => {
   }, 60_000);
 
   test("every tool on the check-in's allow-list exists", () => {
-    const names = new Set(t.app.services.mcp.describeTools().map((d) => d.name));
+    const names = new Set(t.app.services.mcp.toolNames());
     // find_tools and run_tool are offered only while some app keeps tools behind search (endpoint.ts revealTools).
     const offeredLater = new Set(["find_tools", "run_tool"]);
     for (const tool of CHECK_IN_TOOLS) expect(names.has(tool) || offeredLater.has(tool)).toBe(true);

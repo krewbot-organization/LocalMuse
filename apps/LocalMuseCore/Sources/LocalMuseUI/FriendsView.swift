@@ -314,7 +314,6 @@ struct FriendDetailView: View {
     @State private var draft = SharingDraft()
     /// The sharing the draft started from: a change from elsewhere replaces the draft unless it was edited.
     @State private var base: FriendSharing?
-    @State private var library: [LocalMuseCore.LibraryItem] = []
     @State private var saving = false
     @State private var error: String?
     @State private var confirmRemove = false
@@ -340,7 +339,6 @@ struct FriendDetailView: View {
                 try? await session.loadFriendMessages(friendId)
                 try? await session.loadFriendConversations(friendId)
             }
-            library = (try? await session.library()) ?? library
         }
         .onChange(of: friend?.sharing, initial: true) { _, sharing in
             guard let sharing, !edited else { return }
@@ -448,8 +446,7 @@ struct FriendDetailView: View {
         } footer: {
             Text("\(FriendCopy.calendarFooter(draft.calendar)) Their assistant sees only what you choose on this screen. Sharing more is announced on your other devices.")
         }
-        // No wiki pages here: the wiki is the assistant's own memory, shown nowhere else (2026-11-26). The draft
-        // keeps any `wikiPages` set in settings.json, so editing the rest never drops them.
+        // Only Spaces, the calendar, a note and rules are shared (2026-11-30): never the memory, nor Library items.
         Section("Spaces") {
             ForEach(draft.spaces, id: \.self) { name in
                 removable(session.spaces.first { $0.name == name }?.title ?? name) { draft.spaces.removeAll { $0 == name } }
@@ -461,19 +458,6 @@ struct FriendDetailView: View {
                 }
             } else if draft.spaces.isEmpty {
                 Text("No Spaces yet.").foregroundStyle(.secondary)
-            }
-        }
-        Section("Library") {
-            ForEach(draft.library, id: \.self) { id in
-                removable(library.first { $0.id == id }?.name ?? id) { draft.library.removeAll { $0 == id } }
-            }
-            let more = library.filter { !draft.library.contains($0.id) }
-            if !more.isEmpty {
-                Menu("Add from Library") {
-                    ForEach(more) { item in Button(item.name) { draft.library.append(item.id) } }
-                }
-            } else if draft.library.isEmpty {
-                Text("Nothing in your Library yet.").foregroundStyle(.secondary)
             }
         }
         Section {
@@ -731,9 +715,7 @@ enum FriendCard {
 struct SharingDraft: Equatable {
     var mode: FriendSharing.Mode = .onRequest
     var calendar: FriendSharing.Calendar = .off
-    var wikiPages: [String] = []
     var spaces: [String] = []
-    var library: [String] = []
     var note = ""
     var rules = ""
 
@@ -742,16 +724,14 @@ struct SharingDraft: Equatable {
     init(_ s: FriendSharing) {
         mode = s.mode ?? .onRequest
         calendar = s.calendar ?? .off
-        wikiPages = s.wikiPages ?? []
         spaces = s.spaces ?? []
-        library = s.library ?? []
         note = s.note ?? ""
         rules = s.rules ?? ""
     }
 
     /// As sent: defaults and empties left out.
     var sharing: FriendSharing {
-        FriendSharing(mode: mode, calendar: calendar, wikiPages: wikiPages, spaces: spaces, library: library, note: note, rules: rules).normalized
+        FriendSharing(mode: mode, calendar: calendar, spaces: spaces, note: note, rules: rules).normalized
     }
 }
 

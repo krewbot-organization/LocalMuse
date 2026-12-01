@@ -98,7 +98,9 @@ describe("file channel (server side)", () => {
     dc.device(JSON.stringify({ op: "library", id: "ws:big.bin" }));
     await tick();
     expect(JSON.parse(dc.texts[0]!)).toEqual({ ok: true, size: big.length, mime: "application/octet-stream", name: "big.bin" });
-    // Stopped just past the high-water mark: nothing more until the buffer drains.
+    // Stopped just past the high-water mark: nothing more until the buffer drains. (Reading the file takes as long
+    // as it takes: on a slow machine (CI) more than a few ticks, so this waits for the mark rather than counting ticks.)
+    for (let i = 0; i < 400 && dc.buffered <= FILE_HIGH_WATER; i++) await tick();
     for (let i = 0; i < 5; i++) await tick();
     const sentBefore = dc.bytes.length;
     expect(dc.buffered).toBeGreaterThan(FILE_HIGH_WATER);
