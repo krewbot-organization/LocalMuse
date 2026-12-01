@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.1...v0.2.2) (2026-12-01)
+
+
+### Features
+
+* simpler onboarding: the private server from the first screen, two-plan AI choice ([#11](https://github.com/krewbot-organization/LocalMuse/issues/11)) ([4766361](https://github.com/krewbot-organization/LocalMuse/commit/4766361763183fabca7432efa656d16bed2149b9))
+
+
+### Miscellaneous Chores
+
+* release 0.2.2 ([#14](https://github.com/krewbot-organization/LocalMuse/issues/14)) ([5ff62a1](https://github.com/krewbot-organization/LocalMuse/commit/5ff62a123a0e896dd4b3c9d15c38760e139db050))
+
 ## [0.2.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.0...v0.2.1) (2026-12-01)
 
 
