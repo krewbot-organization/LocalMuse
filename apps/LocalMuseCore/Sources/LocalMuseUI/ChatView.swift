@@ -71,6 +71,11 @@ struct ChatView: View {
     /// (seen 2026-11-25: an empty bubble above a scheduled task's notice while the bottom dots showed too). Its
     /// dots are the bottom ones; it shows once it has something.
     private var shown: [Message] { Self.shown(messages, typing: typing) }
+    /// The "I need you" tray points to a card off screen: not to the one just above it at the chat's end (seen
+    /// 2026-12-01: the add-account card with "I need you · Connect Gmail" right under it).
+    static func trayShows(_ need: NeedsYou, lastShownId: String?, atBottom: Bool) -> Bool {
+        !(atBottom && need.messageId == lastShownId)
+    }
     static func shown(_ messages: [Message], typing: Typing) -> [Message] {
         messages.filter { m in
             !(m.author == .agent && m.status == .streaming && m.parts.isEmpty && typing != .inMessage(m.id))
@@ -232,7 +237,8 @@ struct ChatView: View {
                 // Before any text, a reply grows by its parts (tool rows, then the thinking bubble): follow
                 // those too, or they grow under the composer and the end marker leaves the view unfollowed.
                 .onChange(of: messages.last?.parts.count) { _, _ in follow(proxy, animated: true) }
-                .onChange(of: waiting) { _, _ in follow(proxy, animated: true) }
+                // The typing dots aren't news: they never raise "New" (it sat on top of them, seen 2026-12-01).
+                .onChange(of: waiting) { _, _ in follow(proxy, animated: true, flagsNew: false) }
                 .onChange(of: outgoing.last?.id) { _, id in
                     if id != nil { newBelow = false; settleAtBottom(proxy, animated: true) }
                 }
@@ -263,7 +269,7 @@ struct ChatView: View {
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
                         }
-                        if let first = needs.first {
+                        if let first = needs.first, Self.trayShows(first, lastShownId: shown.last?.id, atBottom: atBottom) {
                             NeedsYouTray(session: session, first: first, count: needs.count) {
                                 if first.messageId.isEmpty { navigate?(.approvals) } else { withAnimation { proxy.scrollTo(first.messageId, anchor: .center) } }
                             }
@@ -280,6 +286,12 @@ struct ChatView: View {
         }
         .background(MuseTheme.canvas.ignoresSafeArea())
         .navigationTitle(navigationTitle)
+        #if os(iOS)
+        // As on the Mac (B3): messages scrolled up under the see-through title bar showed through it, a blurred
+        // bubble beside the title (seen 2026-12-01). The bar takes the chat's own color.
+        .toolbarBackground(MuseTheme.canvas, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        #endif
         #if os(macOS)
         // The window's toolbar is see-through (RootView), so in a chat the messages scrolled up under the title
         // and showed through it (B3, a beta tester, 2026-11-25). A strip in the chat's own color fills the
@@ -366,8 +378,11 @@ struct ChatView: View {
     /// How long the keyboard takes to come up, before the focused card is scrolled into view.
     static let keyboardSettleSeconds = 0.35
 
-    private func follow(_ proxy: ScrollViewProxy, animated: Bool) {
-        guard Self.followsEnd(atBottom: atBottom, focusedField: focusedField) else { newBelow = true; return }
+    private func follow(_ proxy: ScrollViewProxy, animated: Bool, flagsNew: Bool = true) {
+        guard Self.followsEnd(atBottom: atBottom, focusedField: focusedField) else {
+            if flagsNew { newBelow = true }
+            return
+        }
         if animated { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) } } else { proxy.scrollTo("bottom", anchor: .bottom) }
         correctAtBottom(proxy)
     }
@@ -439,7 +454,7 @@ struct NeedsYou: Identifiable {
         case .vaultRequest: c.vault.map { ("Add \($0.name) to the vault", "key.fill") }
         case .secretRequest: c.secret?.error == nil ? ("I need a key from you", "key.fill") : nil
         case .browserLogin: c.login.map { ($0.newPassword == true ? "New password for \($0.site)" : "Log in to \($0.site)", "person.badge.key.fill") }
-        case .connectorRequest: c.connector.map { ("Connect \($0.name)", "puzzlepiece.extension.fill") }
+        case .connectorRequest: c.connector.map { ($0.action == .addAccount ? "Add another \($0.name) account" : "Connect \($0.name)", "puzzlepiece.extension.fill") }
         case .macAccess: c.access?.kind == "messages" || c.access == nil ? ("Turn on Messages?", "message.fill")
             : (MacPermissionCard.titles[c.access!.kind] ?? "Allow this on your Mac?", "lock.shield")
         case .cookieImport: ("Import cookies?", "key.horizontal.fill")

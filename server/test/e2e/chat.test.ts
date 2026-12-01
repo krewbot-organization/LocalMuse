@@ -144,6 +144,9 @@ describe("chatting", () => {
     expect(again.message.id).toBe(first.message.id);
     await t.app.services.turns.idle(chat.id);
     const { messages } = await t.host.call("messages.list", { chatId: chat.id });
+    // The app's own id comes back, so its outbox knows the message is in (it showed twice, 2026-12-01).
+    expect(first.message.clientMsgId).toBe("app-1");
+    expect(messages[0]!.clientMsgId).toBe("app-1");
     expect(messages.map((m) => m.author)).toEqual(["user", "agent"]);
     expect(t.fake.mainRequests.length).toBe(1);
     // The same ID in another chat is a different message.

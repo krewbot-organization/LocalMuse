@@ -1,5 +1,5 @@
 {
  "request": {"jsonrpc":"2.0","id":7,"method":"messages.send","params":{"chatId":"0mh8x2k1a0abcdefghijkl","text":"Hi","attachmentIds":[],"timeZone":"Europe/Rome"}},
- "result": {"jsonrpc":"2.0","id":7,"result":{"message":{"id":"0mh8x2k1b0abcdefghijkl","chatId":"0mh8x2k1a0abcdefghijkl","author":"user","createdAt":1762534800000,"status":"complete","parts":[{"type":"text","text":"Hi"}]}}},
+ "result": {"jsonrpc":"2.0","id":7,"result":{"message":{"id":"0mh8x2k1b0abcdefghijkl","chatId":"0mh8x2k1a0abcdefghijkl","author":"user","createdAt":1762534800000,"status":"complete","parts":[{"type":"text","text":"Hi"}],"clientMsgId":"c-7f3a"}}},
  "error": {"jsonrpc":"2.0","id":8,"error":{"code":1001,"message":"Chat not found"}}
 }

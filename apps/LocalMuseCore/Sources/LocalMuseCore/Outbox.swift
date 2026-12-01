@@ -229,10 +229,14 @@ extension Session {
         outbox[chatId]![i].overdue = true
     }
 
-    /// The server sent a user message in a chat whose send is under way: when it's that message (same text),
-    /// it's delivered, so it leaves the outbox now rather than showing twice until the call returns.
+    /// The server has a user message of ours: it's delivered, so it leaves the outbox now rather than showing
+    /// twice. By its `clientMsgId`, whatever the item's state (a send cut off by a dropped connection whose
+    /// message the reload then brought showed twice, 2026-12-01); an older server's, by a send under way with
+    /// the same text.
     func outboxSaw(_ m: Message) {
-        guard m.author == .user, let i = outbox[m.chatId]?.firstIndex(where: { $0.inFlight && $0.text == m.text }) else { return }
+        guard m.author == .user, let items = outbox[m.chatId] else { return }
+        let mine = m.clientMsgId.flatMap { id in items.firstIndex { $0.id == id } }
+        guard let i = mine ?? items.firstIndex(where: { $0.inFlight && $0.text == m.text }) else { return }
         let id = outbox[m.chatId]![i].id
         discard(id, in: m.chatId)
     }

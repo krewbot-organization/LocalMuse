@@ -741,7 +741,9 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   it shows at once as the person's message marked "Sending…", Muse shows she's typing as after any send,
   and sending triggers the wake or reconnect. Once connected the outbox goes out in order through
   `messages.send`, each with its own `clientMsgId`, so a send cut off by a dropped connection is sent again
-  and the server keeps one (no second turn). Each message waits at most 60 s from when it was sent; then it
+  and the server keeps one (no second turn). The server's messages carry that `clientMsgId` back, and any
+  outbox item whose id the app sees (a live event or a reload) is delivered and leaves the outbox (it showed
+  twice after a reconnect, 2026-12-01). Each message waits at most 60 s from when it was sent; then it
   shows "Not delivered · Retry" (Retry: back in the outbox with a fresh 60 s; it can also be deleted). An
   error that means pairing again fails the whole queue at once (the banner offers "Pair again"); an error
   the server returns for a message fails just that one. Self-hosted, nothing is ever sent after a
