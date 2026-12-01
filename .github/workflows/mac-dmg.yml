@@ -48,7 +48,7 @@ jobs:
       DMG: KrewBot.dmg
       # The public half of the update key (docs/releasing.md, "Updates in the app"); its private half is the
       # SPARKLE_ED_PRIVATE_KEY secret. Only official builds carry it: other builds never check for updates.
-      UPDATE_KEY: ${{ inputs.updates && 'LqVqpFFXabF/BRFbVOriHdoPpQbThmvQVp3UgMg2zDw=' || '' }}
+      UPDATE_KEY: ${{ inputs.updates && 'AYeuRVvW5hd9DpbdBdxMtCOxhGpGqjtSPQ5tHmGv+Pk=' || '' }}
     steps:
       - name: A release must be signed and notarized
         if: inputs.require-signing && env.SIGN != 'true'

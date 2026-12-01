@@ -121,7 +121,8 @@ force-quit), it stops it and starts its own, so an update never goes on talking 
   builds with `updates: true`, and `mac-dmg.yml` sets `KREWBOT_UPDATE_KEY` from its `UPDATE_KEY`. Every other
   build (local, anyone's build of the open-source code) has it empty and never checks, so it's never offered the
   official KrewBot in place of itself. Losing the private key means a manual reinstall for everyone, so it is
-  kept in the publisher's Keychain as well as the secret.
+  kept in the login Keychain of the release Mac (account `krewbot`) and in `~/krewbot-llc-secrets.env`
+  as well as the secret. (Made 2026-11-30; the earlier key was lost with the old repository's secret.)
 - **The shown version** is the tag's (`0.2.0`), in the feed and in the app; Sparkle compares the build numbers
   (the build's UTC time).
 
@@ -135,9 +136,9 @@ action to a commit and keep the signing identity out of the logs.
 
 ### Setting it up (once)
 
-1. **The update key.** From Sparkle's tools (`Sparkle-2.10.1.tar.xz` on its releases page): `bin/generate_keys`
+1. **The update key.** From Sparkle's tools (`Sparkle-2.10.1.tar.xz` on its releases page): `bin/generate_keys --account krewbot`
    makes the key in your login Keychain and prints the public half. Put that in `UPDATE_KEY`
-   (`.github/workflows/mac-dmg.yml`). `bin/generate_keys -x sparkle-key.txt` exports the private half: paste the file's
+   (`.github/workflows/mac-dmg.yml`). `bin/generate_keys --account krewbot -x sparkle-key.txt` exports the private half: paste the file's
    contents into the `release` environment secret **`SPARKLE_ED_PRIVATE_KEY`**, then delete the file.
 2. **The bucket.** In Cloudflare (the account with the relay): R2 → create the bucket **`krewbot-updates`**.
    Then R2 → Manage API tokens → a token with **Object Read & Write** on that bucket only. Secrets:
