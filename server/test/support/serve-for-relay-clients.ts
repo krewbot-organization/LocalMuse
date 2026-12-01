@@ -330,7 +330,7 @@ async function hostedAssistant() {
       if (Date.now() > end) throw new Error("the hosted assistant didn't link to the relay");
     // On the account, from its policy, with no device yet: the first to join becomes its root.
     const owner = machine.app.services.account.owner();
-    if (owner?.oh !== oh || !owner.hosted || owner.root)
+    if (owner?.oh !== oh || !machine.app.services.account.hosted || owner.root)
       throw new Error(`the hosted assistant isn't on the account: ${JSON.stringify(owner)}`);
     return {
       aid: a.aid as string,

@@ -3,12 +3,12 @@
     "privateJwk": {
       "kty": "EC",
       "crv": "P-256",
-      "x": "FEy9yJCuwTj1_8ocMGe4dSUJJdcHKhw-1e-clyZDuC4",
-      "y": "vTJwPTFbcHR7qFUqwQuypuD0GErfhl9CaWIJaM6HEQw",
-      "d": "1wrg9gSlPH7Rw43W4qC54sEREI0s5Q3aIf4xR8IGbFg"
+      "x": "2bbipnjbjn5oeFBFq1Bf5blKI03bzMi3eZ7qs6JtKvQ",
+      "y": "CH5OkBcOl_dkB7EwOEpMZkq-keBPHcsqYbBizh2a14M",
+      "d": "V26RqGd6yBaeSOLh0BJlFBNlJC31v7nsOlw4aPwVBJk"
     },
     "requestId": "6f1c2b0e-9d4a-4c8e-b1f2-3a5d7e9c0b14",
-    "box": "BCkEWjjgfWEac-aFVcnULDMZUQgJLiaV7DnSDL4lotjmJE3skPjOZV41_DOCw5ceDcR7ZzisPtMM8yV_kPS66DM.gTf_Yv6p5CNJ5geY.mxQ_8Q0HuPGY9EjhmayhqIHHOJL0HD5ft8V3OvO5KthJPs-2PBGA2pQ1AkGW0YeRTU7Dk3HPQ8aR",
+    "box": "BHHtFfB2VKbwEIfj710EhtFInFPVDZbx70xckTWY7HQ32esjUbBT_xpuahCnHa0qcNTmTSBbLFu4OsI-LycgrVA.9yLROBdfnOeHx0Er.y1_KOAOdyse7Ij1cHX_eCSiGY-Cnyv4nJbSSYSxdMv0jbqDPGWF5SvggkNbipioEdFMLHmqIib5w",
     "plain": "{\"token\":\"eyJhbGciOiJFUzI1NiJ9.e30.c2ln\"}",
     "otherRequestId": "6f1c2b0e-9d4a-4c8e-b1f2-3a5d7e9c0b15"
   },
@@ -16,7 +16,7 @@
     "plain": "{\"token\":\"eyJhbGciOiJFUzI1NiJ9.e30.c2ln\",\"code\":\"7Q4M-2XRT\",\"email\":\"x7k2@privaterelay.appleid.com\",\"emailPrivate\":true,\"device\":{\"first\":true,\"approved\":true},\"autoJoin\":false,\"root\":\"U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ\"}"
   },
   "status": {
-    "plain": "{\"code\":\"7Q4M-2XRT\",\"email\":\"x7k2@privaterelay.appleid.com\",\"emailPrivate\":true,\"autoJoin\":false,\"plan\":\"free\",\"status\":\"active\",\"features\":{\"moveToCloud\":false,\"cloudVouchers\":false},\"maxDevices\":{\"mac\":2,\"mobile\":2},\"hosted\":[{\"aid\":\"kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc\",\"devices\":2,\"uptimeHours\":12.5,\"uptimeBudgetHours\":100}],\"devices\":[{\"did\":\"U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ\",\"name\":\"iPhone\",\"platform\":\"iphone\",\"approvedAt\":1794470400,\"lastUsedAt\":1794470400}],\"assistants\":[{\"aid\":\"kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc\",\"name\":\"Ada\",\"publicJwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"x\",\"y\":\"y\"},\"relayUrl\":\"wss://relay.krewbot.com\",\"place\":\"hosted\",\"lastUsedAt\":1794470400}],\"approvals\":[{\"id\":\"6f1c2b0e-9d4a-4c8e-b1f2-3a5d7e9c0b17\",\"did\":\"U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ\",\"name\":\"iPad Pro\",\"platform\":\"ipad\",\"createdAt\":1794470400}],\"token\":\"eyJhbGciOiJFUzI1NiJ9.e30.cmVuZXdlZA\"}",
+    "plain": "{\"code\":\"7Q4M-2XRT\",\"email\":\"x7k2@privaterelay.appleid.com\",\"emailPrivate\":true,\"autoJoin\":false,\"plan\":\"free\",\"status\":\"active\",\"features\":{\"moveToCloud\":false,\"cloudVouchers\":false},\"maxDevices\":{\"mac\":2,\"mobile\":2},\"hosted\":[{\"aid\":\"kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc\",\"devices\":2,\"uptimeHours\":12.5,\"uptimeBudgetHours\":100}],\"devices\":[{\"did\":\"U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ\",\"name\":\"iPhone\",\"platform\":\"iphone\",\"approvedAt\":1794470400,\"lastUsedAt\":1794470400}],\"assistants\":[{\"aid\":\"kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc\",\"name\":\"Ada\",\"publicJwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"x\",\"y\":\"y\"},\"relayUrl\":\"wss://relay.krewbot.com\",\"place\":\"hosted\",\"lastUsedAt\":1794470400,\"subscription\":{\"state\":\"active\",\"autoRenew\":true,\"endsAt\":1797062400}}],\"approvals\":[{\"id\":\"6f1c2b0e-9d4a-4c8e-b1f2-3a5d7e9c0b17\",\"did\":\"U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ\",\"name\":\"iPad Pro\",\"platform\":\"ipad\",\"createdAt\":1794470400}],\"token\":\"eyJhbGciOiJFUzI1NiJ9.e30.cmVuZXdlZA\"}",
     "renewedToken": "eyJhbGciOiJFUzI1NiJ9.e30.cmVuZXdlZA"
   },
   "voucher": {

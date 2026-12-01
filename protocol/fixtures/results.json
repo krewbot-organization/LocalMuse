@@ -788,68 +788,6 @@
   "push.setKey": {
     "ok": true
   },
-  "account.setOwner": {
-    "publicJwk": {
-      "kty": "EC",
-      "crv": "P-256",
-      "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
-      "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
-    },
-    "owner": {
-      "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
-      "root": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
-      "setAt": 1762531200,
-      "autoJoin": false
-    },
-    "guests": [
-      {
-        "oh": "Zq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2B",
-        "root": "Ab3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
-        "grantedAt": 1762534800,
-        "grantedBy": "0mh8x2k1e0abcdefghijkl",
-        "autoJoin": false
-      }
-    ],
-    "devices": [
-      {
-        "deviceId": "0mh8x2k1e0abcdefghijkm",
-        "name": "This Mac",
-        "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
-        "joinedVia": "host",
-        "joinIat": 1762531200
-      },
-      {
-        "deviceId": "0mh8x2k1e0abcdefghijkl",
-        "name": "Sam's iPhone",
-        "oh": "Zq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2B",
-        "joinedVia": "code-grant",
-        "joinIat": 1762534800
-      }
-    ],
-    "log": [
-      {
-        "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
-        "cursor": "42",
-        "syncedAt": 1762534860
-      }
-    ],
-    "removed": 1
-  },
-  "account.clearOwner": {
-    "publicJwk": {
-      "kty": "EC",
-      "crv": "P-256",
-      "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
-      "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
-    },
-    "guests": [],
-    "devices": [],
-    "log": [],
-    "removed": 0
-  },
-  "account.registration": {
-    "registration": "eyJ0eXAiOiJsbS1hY2N0YWRkIn0.eyJhaWQiOiJrUzMifQ.c2ln"
-  },
   "account.status": {
     "publicJwk": {
       "kty": "EC",
@@ -861,30 +799,28 @@
       "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
       "root": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
       "setAt": 1762531200,
+      "hosted": true,
       "autoJoin": false
     },
     "guests": [
       {
         "oh": "Zq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2B",
-        "root": "Ab3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
-        "grantedAt": 1762534800,
-        "grantedBy": "0mh8x2k1e0abcdefghijkl",
-        "autoJoin": false
+        "grantedAt": 1762534800
       }
     ],
     "devices": [
       {
         "deviceId": "0mh8x2k1e0abcdefghijkm",
-        "name": "This Mac",
+        "name": "Alex's iPhone",
         "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
-        "joinedVia": "host",
+        "joinedVia": "account",
         "joinIat": 1762531200
       },
       {
         "deviceId": "0mh8x2k1e0abcdefghijkl",
         "name": "Sam's iPhone",
         "oh": "Zq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2B",
-        "joinedVia": "code-grant",
+        "joinedVia": "invite",
         "joinIat": 1762534800
       }
     ],
@@ -896,24 +832,6 @@
       }
     ],
     "removed": 1
-  },
-  "account.removeGuest": {
-    "publicJwk": {
-      "kty": "EC",
-      "crv": "P-256",
-      "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
-      "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
-    },
-    "owner": {
-      "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
-      "root": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
-      "setAt": 1762531200,
-      "autoJoin": false
-    },
-    "guests": [],
-    "devices": [],
-    "log": [],
-    "removed": 0
   },
   "relay.status": {
     "url": "wss://relay.example.com",

@@ -340,23 +340,7 @@
     "teamId": "TEAM123456",
     "key": "-----BEGIN PRIVATE KEY-----\nexample-not-a-real-key-example-not-a-real-key-example-not-a-real-key-example-not-a-real-key\n-----END PRIVATE KEY-----"
   },
-  "account.setOwner": {
-    "apple": "eyJraWQiOiJrMSIsImFsZyI6IlJTMjU2In0.eyJub25jZSI6Im4ifQ.c2ln",
-    "chain": [],
-    "key": {
-      "kty": "EC",
-      "crv": "P-256",
-      "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
-      "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
-    }
-  },
-  "account.clearOwner": {},
-  "account.registration": {},
   "account.status": {},
-  "account.removeGuest": {
-    "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
-    "passcode": "1234"
-  },
   "relay.status": {},
   "relay.registerDevice": {
     "deviceCheck": "AgAAAJbS7uFjTk5Y"

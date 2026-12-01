@@ -6,8 +6,10 @@
   While pairing, the phone shows its steps (reaching the assistant, checking it's the right one, pairing)
   with a Cancel button. A spent or expired code says so and what to do: show a new code (Devices → Add
   device on another of your devices, or `krewbot pair`) and scan again. Pairing is
-  one tap on a Mac (it doesn't ask for the passcode). The owner's iPhone adds devices the same way; a device
-  on an assistant only shared with it (a guest's) can't. The QR
+  one tap on a Mac (it doesn't ask for the passcode). On an assistant running on the user's own Mac or server,
+  every paired device is equal: any of them (a Mac or an iPhone) shows Add device and removes devices, and
+  `krewbot pair` / `krewbot` on the server always can. On a hosted assistant only its owner's devices make codes
+  (invites); a guest's can't. The QR
   carries the relay route when this assistant is on the relay: a device at home pairs directly and can then reach
   it from anywhere through the relay too; a device that can't reach it directly pairs through the relay instead.
   A code is only made once there's a way to reach the assistant away from home: the relay, or a
@@ -15,24 +17,24 @@
   no code that works on the home network only. You can't change that rule.
   Offer it with offer_setup `iphone` or `mac`. Attachments and Library files work through the
   relay as at home, with the same 25 MB limit per file.
-- **Sign in with Apple (the KrewBot account).** The Mac app puts its assistant on the user's KrewBot account
-  (their Apple ID) when the user signs in there. Then any of the user's devices that signs in to KrewBot with the
-  same Apple ID can join it through the relay, without a code: the first time, the user's other devices show
-  "{device} signed in with your Apple ID and wants to join {assistant}. Allow?" and the new one waits ("Waiting for
-  approval on your other devices", up to an hour). With the account's automatic join on, a signed-in device joins
-  at once and the others are told it did. A hosted assistant has no Mac: its devices join this way, or a paired
-  Mac adds one with a code. A device that signs out, or is removed from the account, can't join with its old
-  sign-in; signing in again lets it back. If the user stops using Sign in with Apple for KrewBot (in their Apple
-  ID settings) or deletes their Apple ID, every device that joined through the account is removed. Forgetting
-  the assistant from the account (on a device) takes it off the account; devices paired with a code stay.
-  `krewbot account status` shows the owner's account, shared accounts and which devices came through them.
-  Before a device joins, the assistant reads the account's log (removals, Forget, automatic join) from the
-  KrewBot accounts service; if that can't be read, the join waits ("Try again in a moment") rather than going
-  ahead unchecked.
-- **Sharing with someone else's account.** When a device signed in to a different Apple ID pairs with a code (the
-  Mac's Add device), the assistant is shared with that account: that person's other devices can then join it the
-  same way (with their own approval). Devices shows them under that account, with "Remove {account}" for the
-  owner, which removes all of that account's devices at once. A shared account can't change the owner's.
+- **Sign in with Apple (the KrewBot account).** Only hosted assistants (KrewBot Cloud) are on the user's KrewBot
+  account; an assistant on the user's own Mac or server never is, and signing in or out with Apple never touches its
+  pairings. A device signed in with the hosted assistant's owner's Apple ID joins it through the relay without a
+  code: the first time, the user's other devices show "{device} signed in with your Apple ID and wants to join
+  {assistant}. Allow?" and the new one waits ("Waiting for approval on your other devices", up to an hour). With the
+  account's automatic join on, it joins at once and the others are told. When none of the owner's devices is left
+  on the assistant, a fresh Apple sign-in alone lets the next one in. A device that signs out, or is removed from
+  the account, can't join with its old sign-in; signing in again lets it back. If the user stops using Sign in with
+  Apple for KrewBot (in their Apple ID settings) or deletes their Apple ID, every device that joined through the
+  account is removed. `krewbot account status` shows the owner's account and which devices came through it. Before
+  a device joins, the assistant reads the account's log (removals, automatic join) from the KrewBot accounts
+  service; if that can't be read, the join waits ("Try again in a moment") rather than going ahead unchecked.
+- **Owners and guests (hosted).** Each device of a hosted assistant is the owner's or a guest's. Owner devices make
+  invite codes (Devices → Add device). Redeeming one needs Sign in with Apple on the new device: the owner's Apple ID
+  makes another owner device, anyone else's a guest device (one invite per device). A guest uses everything (chats,
+  memory, connected apps) but can't add or remove devices, rename the assistant or erase it; it can leave
+  ("Leave this assistant"). The owner's devices list guests with their Apple email and can remove them. A guest
+  signing out of KrewBot, or stopping Sign in with Apple, leaves the assistant.
 - **Device names.** An iPhone or iPad pairs under its model's name ("iPhone 15 Pro"); a Mac under its computer
   name. Two devices that share a name are numbered in pairing order everywhere they're listed: "iPhone 15 Pro",
   "iPhone 15 Pro (2)".

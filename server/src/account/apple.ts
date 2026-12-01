@@ -18,7 +18,16 @@ const SKEW_SECONDS = 60;
 
 /** Why a token (or a join) was refused, as the device is told (spec §2, §5.2). */
 export type RefusalCode =
-  "bad_token" | "not_fresh" | "wrong_account" | "approval_needed" | "removed_key" | "account_off" | "log_unavailable" | "too_many_devices";
+  | "bad_token"
+  | "not_fresh"
+  | "wrong_account"
+  | "approval_needed"
+  | "removed_key"
+  | "account_off"
+  | "log_unavailable"
+  | "too_many_devices"
+  /** D196: a hosted assistant's invite is redeemed signed in with Apple. */
+  | "sign_in_needed";
 
 export class AccountRefusal extends Error {
   constructor(
@@ -75,6 +84,9 @@ export interface CheckedToken {
   iat: number;
   /** SHA-256 of the token: how a pending join recognizes it again. */
   hash: string;
+  /** The Apple email in the token, when the person shared one (D167), and whether it's a private relay address. */
+  email?: string;
+  emailPrivate?: true;
 }
 
 export class AppleTokens {
@@ -151,7 +163,9 @@ export class AppleTokens {
     const key = `${want.purpose}:${hash}`;
     const spent = this.o.db.query("SELECT 1 FROM account_spent WHERE key = ? AND until >= ?").get(`apple:${key}`, now);
     if (spent) throw new AccountRefusal("bad_token", "used already");
-    return { sub, oh, iat, hash };
+    const email = typeof claims.email === "string" && claims.email.length <= 320 ? claims.email : undefined;
+    const priv = claims.is_private_email === true || claims.is_private_email === "true";
+    return { sub, oh, iat, hash, ...(email ? { email } : {}), ...(email && priv ? { emailPrivate: true as const } : {}) };
   }
 
   /**

@@ -50,6 +50,7 @@ describe("moving a Mac's assistant to the cloud", () => {
   /** The Mac app's own key: its KrewBot account's first device (the root). */
   let macKey: Identity;
   const SUB = "001234.lee";
+  let leeOh: string;
 
   beforeAll(async () => {
     t = await startTestServer();
@@ -57,15 +58,16 @@ describe("moving a Mac's assistant to the cloud", () => {
     apple = await fakeAppleId();
     appleKeys = Bun.serve({ port: 0, fetch: (req) => apple.fetch(req) });
     macKey = await generateIdentity();
+    leeOh = await accountHash(SUB);
     targetHome = mkdtempSync(join(tmpdir(), "krewbot-move-target-"));
     cloud = await fakeMoveCloud({
       place: (move: MoveFile, gateway: string) => {
         // As `place` writes them: the policy (with the gateway, and the moving account's owner hash and root, D165), the
         // generation, a fresh data key, the move's file.
-        const owner = t.app.services.account.owner()!;
+        // The cloud knows the account from the move request's token (D193: the Mac isn't bound to it).
         writeFileSync(
           join(targetHome, "policy.json"),
-          JSON.stringify({ enforced: { gateway: { url: gateway }, account: { ownerHash: owner.oh, root: owner.root } } }),
+          JSON.stringify({ enforced: { gateway: { url: gateway }, account: { ownerHash: leeOh, root: macKey.id } } }),
         );
         writeFileSync(join(targetHome, "generation"), "1");
         writeFileSync(join(targetHome, "data-key"), "a-fresh-data-key-from-the-cloud");
@@ -146,16 +148,14 @@ describe("moving a Mac's assistant to the cloud", () => {
       ok: false,
       detail: expect.stringContaining("Sign in with Apple"),
     });
-    // The Mac app signs in with Apple: the Mac's key is the account's first device (the root).
-    const apple_ = await apple.token({ sub: SUB, nonce: await joinNonce(macKey.publicJwk) });
-    await t.host.call("account.setOwner", { apple: apple_, chain: [], key: macKey.publicJwk as PublicJwk });
-    const on = await t.host.call("migration.cloud.start", { maxDevices: { mac: 0, mobile: 2 } });
+    // The Mac app signs in with Apple and says which account the move is for (D193: no owner binding any more).
+    const on = await t.host.call("migration.cloud.start", { maxDevices: { mac: 0, mobile: 2 }, oh: await accountHash(SUB) });
     expect(on.status.checks.find((c) => c.name === "Account")).toMatchObject({ ok: true });
     expect(cloud.requests).toHaveLength(0);
   });
 
   test("pre-checks: a device past the cap stops it (the moving Mac counts as the one Mac)", async () => {
-    const step = await t.host.call("migration.cloud.start", { maxDevices: { mac: 0, mobile: 2 } });
+    const step = await t.host.call("migration.cloud.start", { maxDevices: { mac: 0, mobile: 2 }, oh: leeOh });
     expect(step.send).toBeUndefined(); // nothing to send: no request is signed
     const st = step.status;
     expect(st.phase).toBe("failed");
@@ -199,7 +199,7 @@ describe("moving a Mac's assistant to the cloud", () => {
       relayCap: () => ({ mac: 1, mobile: 1 }),
       checked: () => {},
     });
-    const step = await fresh.cloudStart(maxDevices);
+    const step = await fresh.cloudStart(maxDevices, leeOh);
     const send = step.send!;
     const claims = JSON.parse(Buffer.from(send.move.split(".")[1]!, "base64url").toString()) as Record<string, unknown>;
     const { aid } = await t.host.call("relay.status", {});
@@ -210,7 +210,7 @@ describe("moving a Mac's assistant to the cloud", () => {
   });
 
   test("request, approval, start: the copy goes over the splice, the target hands off as this Mac's assistant", async () => {
-    const asked = await viaApp(cloud.url, await t.host.call("migration.cloud.start", { maxDevices }), (a) =>
+    const asked = await viaApp(cloud.url, await t.host.call("migration.cloud.start", { maxDevices, oh: leeOh }), (a) =>
       t.host.call("migration.cloud.answer", a),
     );
     expect(asked).toMatchObject({ phase: "requested", target: CLOUD_TARGET });
@@ -226,7 +226,9 @@ describe("moving a Mac's assistant to the cloud", () => {
     const reply = await t.ask(t.mainChatId, "remember the milk");
     writeFileSync(join(t.dirs.userDir, "workspace", "plan.md"), "v1");
 
-    await viaApp(cloud.url, await t.host.call("migration.cloud.start", { maxDevices }), (a) => t.host.call("migration.cloud.answer", a));
+    await viaApp(cloud.url, await t.host.call("migration.cloud.start", { maxDevices, oh: leeOh }), (a) =>
+      t.host.call("migration.cloud.answer", a),
+    );
     const done = await until("moved", () => (migration.status().phase === "moved" ? migration.status() : undefined), 240_000).catch(
       (err) => {
         throw new Error(`${err.message}: ${JSON.stringify(migration.status())}; seen ${seen.map((s) => s.phase).join(",")}`);
@@ -255,7 +257,7 @@ describe("moving a Mac's assistant to the cloud", () => {
     expect(creds.link).toBeUndefined();
     expect(creds.join).toMatchObject({ aid: moved.app.services.relayGate.aid, relayUrl: relay.url, oh });
     // The moved assistant has the same owner, from its policy, and lets the Mac (the account's root) in.
-    expect(moved.app.services.account.owner()).toMatchObject({ oh, root: macKey.id, hosted: true });
+    expect(moved.app.services.account.owner()).toMatchObject({ oh, root: macKey.id });
     const token = await apple.token({ sub: SUB, nonce: await joinNonce(macKey.publicJwk) });
     const macJoin = {
       did: macKey.id,

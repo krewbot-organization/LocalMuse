@@ -57,8 +57,8 @@ const MailServer = Type.Object({
   secure: Type.Boolean({ description: "TLS from the start (993/465); false: STARTTLS when offered" }),
 });
 const Empty = Type.Object({});
-const JoinedVia = Type.Union([Type.Literal("account"), Type.Literal("code-grant"), Type.Literal("host")]);
-/** The KrewBot account at this assistant (the cloud's apple-sign-in-spec.md §3, §6). */
+const JoinedVia = Type.Union([Type.Literal("account"), Type.Literal("invite"), Type.Literal("code-grant"), Type.Literal("host")]);
+/** The KrewBot account at this assistant (the cloud's apple-sign-in-spec.md §3, §6): hosted only (D193). */
 const AccountStatus = Type.Object({
   /** This assistant's public key (D185). */
   publicJwk: PublicJwk,
@@ -71,17 +71,8 @@ const AccountStatus = Type.Object({
       autoJoin: Type.Boolean(),
     }),
   ),
-  /** Its account forgot it (D177): no owner until its host Mac binds it again. */
-  forgotten: Type.Optional(Type.Literal(true)),
-  guests: Type.Array(
-    Type.Object({
-      oh: Type.String(),
-      root: Type.Optional(Type.String()),
-      grantedAt: Type.Integer(),
-      grantedBy: Type.Optional(Type.String({ description: "The paired device whose code pairing granted it" })),
-      autoJoin: Type.Boolean(),
-    }),
-  ),
+  /** The Apple accounts of its guest devices (D196), whose logs are read for their sign-outs. */
+  guests: Type.Array(Type.Object({ oh: Type.String(), grantedAt: Type.Integer() })),
   devices: Type.Array(
     Type.Object({
       deviceId: Type.String(),
@@ -850,7 +841,18 @@ export const Methods = {
    * already waits). The first waits for an admin (`requested`, then `approved`); once approved, calling it again
    * starts the move (also "Try again").
    */
-  "migration.cloud.start": { params: Type.Object({ maxDevices: MaxDevices }), result: CloudMoveStep },
+  "migration.cloud.start": {
+    params: Type.Object({
+      maxDevices: MaxDevices,
+      oh: Type.Optional(
+        Type.String({
+          pattern: "^[A-Za-z0-9_-]{43}$",
+          description: "The Mac app's KrewBot account hash: the account the moved assistant goes on (D193); none when signed out",
+        }),
+      ),
+    }),
+    result: CloudMoveStep,
+  },
   /**
    * Stops a move to the cloud before the switch: the cloud's target goes; an approval stays. A running attempt comes
    * back with its signed abort to `send` the same way (its answer only logged).
@@ -932,38 +934,10 @@ export const Methods = {
     result: Ok,
   },
   /**
-   * The host Mac binds its assistant to its KrewBot account (the cloud's apple-sign-in-spec.md §6, D160, D175, D185):
-   * the Mac's own fresh Apple sign-in token, whose nonce is JOIN_NONCE(`key`, the Mac's device key), and the Mac's
-   * approval chain (empty when it's the account's first device: then its key is the account's root). A new account
-   * removes the devices that joined through the old one. Host only; refused hosted. Refused with
-   * ErrorCodes.AccountRefused.
+   * A hosted assistant's account: its owner, its guest devices' accounts, devices that came in through an account, the
+   * logs' cursors (krewbot account status). Self-hosted: none of it (D193). Host only.
    */
-  "account.setOwner": {
-    params: Type.Object({
-      apple: Type.String({ minLength: 1, maxLength: 8192, description: "Apple's identity token (RS256 JWT)" }),
-      chain: Type.Array(Type.String({ maxLength: 8192 }), { maxItems: 16, description: "lm-approve links from the root down to this Mac" }),
-      key: { ...PublicJwk, description: "The Mac's own device key" },
-    }),
-    result: AccountStatus,
-  },
-  /** "Remove {name} from account" (D160): no owner any more; devices already paired keep working. Host only. */
-  "account.clearOwner": { params: Empty, result: AccountStatus },
-  /**
-   * An aid-signed lm-acctadd {aid, oh, name, relayUrl?, place, iat, nonce} the app forwards to the accounts service
-   * with its own account token (D136: the token never reaches this server). The host's: the owner's account. A device
-   * that came in by a code grant (D182, D185): its own account, `place: "shared"`. Refused for any other device.
-   */
-  "account.registration": { params: Empty, result: Type.Object({ registration: Type.String() }) },
-  /** The owner, guests, devices that came in through an account, the log's cursors. Host only (and krewbot account status). */
   "account.status": { params: Empty, result: AccountStatus },
-  /**
-   * The owner removes an account shared here (a guest, D182): all its devices go, and the guest entry. Not from a
-   * guest's own device.
-   */
-  "account.removeGuest": {
-    params: Type.Object({ oh: Type.String({ pattern: "^[A-Za-z0-9_-]{43}$" }), passcode: Pass }),
-    result: AccountStatus,
-  },
   /** Sends a test notification to every device with a push address. */
   "relay.status": {
     params: Empty,

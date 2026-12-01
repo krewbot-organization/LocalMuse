@@ -16,10 +16,16 @@ interface DeviceRow {
   account: string | null;
   joined_via: JoinedVia | null;
   join_iat: number | null;
+  apple_email: string | null;
+  apple_email_private: number | null;
 }
 
-/** How a device came in through a KrewBot account (the cloud's apple-sign-in-spec.md §3). */
-export type JoinedVia = "account" | "code-grant" | "host";
+/**
+ * How a device came in through a KrewBot account (the cloud's apple-sign-in-spec.md §3): `account`, an Apple sign-in
+ * join; `invite`, a hosted assistant's invite redeemed signed in with Apple (D196). `code-grant` and `host` were D182's
+ * and D160's, before D193 and D196: kept on old records only.
+ */
+export type JoinedVia = "account" | "invite" | "code-grant" | "host";
 
 /** A device's KrewBot account: its hash, how it came in, and the Apple token's iat it came in with. */
 export interface DeviceAccount {
@@ -42,8 +48,14 @@ export const ORGANIZATION_SIGN_IN = "Devices sign in through your organization h
  */
 export const HOSTED_PAIR_HERE =
   "On a hosted assistant, sign in with Apple on the new device, or use Devices → Add device on your iPhone or Mac.";
-/** A guest's device asking for a code (D187): only the owner's devices add devices. */
+/** A guest's device asking for an invite (D196): only the owner's devices add devices. */
 export const SHARED_ADD_DEVICE = "This assistant is shared with you, so only its owner can add devices. Ask them for a code.";
+/** A guest's device removing another device (D196): it can only leave. */
+export const GUEST_REMOVE_DEVICE = "This assistant is shared with you, so only its owner can remove devices. You can leave it.";
+/** A guest's device renaming or erasing the assistant (D196). */
+export const GUEST_OWNER_ONLY = "This assistant is shared with you, so only its owner can do that.";
+/** A hosted assistant's invite redeemed without Sign in with Apple (D196), e.g. by a direct pairing. */
+export const HOSTED_INVITE_APPLE = "Sign in with Apple on this device first, then use the code again.";
 /** Pairing on a hosted assistant goes through the relay only: said when its relay route isn't up yet. */
 export const HOSTED_NO_RELAY = "Your assistant can't be reached through KrewBot right now. Try again in a minute.";
 
@@ -243,6 +255,17 @@ export class DeviceRegistry {
     this.db
       .query("UPDATE devices SET account = ?, joined_via = ?, join_iat = ? WHERE id = ?")
       .run(a?.oh ?? null, a?.joinedVia ?? null, a?.joinIat ?? null, id);
+    const device = this.get(id);
+    this.events.publish({ type: "device.upserted", device });
+    return device;
+  }
+
+  /**
+   * A guest device's Apple email (D196), as its Apple sign-in gave it (none when it shared none), and whether it's
+   * Apple's private relay address: shown to the owner's devices.
+   */
+  setAppleEmail(id: string, email: string | undefined, isPrivate: boolean | undefined): Device {
+    this.db.query("UPDATE devices SET apple_email = ?, apple_email_private = ? WHERE id = ?").run(email ?? null, isPrivate ? 1 : null, id);
     const device = this.get(id);
     this.events.publish({ type: "device.upserted", device });
     return device;
@@ -507,6 +530,8 @@ export class DeviceRegistry {
     if (row.did) d.relay = true;
     if (row.account) d.account = row.account;
     if (row.joined_via) d.joinedVia = row.joined_via;
+    if (row.apple_email) d.email = row.apple_email;
+    if (row.apple_email_private) d.emailPrivate = true;
     return d;
   }
 }

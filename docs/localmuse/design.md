@@ -686,46 +686,53 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     down) or was answered `failed` goes again, freshly signed, on the next link. Answered, the key is dropped
     from the record. A device retired because it paired again with the same key isn't forgotten.
 - **Container check:** the server warns at startup if the data folder isn't persistent.
-- **Sign in with Apple (built 2026-11-28; the cloud's apple-sign-in-spec.md, D152–D185).** KrewBot accounts are
-  Sign in with Apple accounts: no email registration, mailed codes or invites. The design record is the cloud's
-  `design-choices/cloud/README.md` (D152–D185) and its wire spec `design-choices/cloud/apple-sign-in-spec.md`, in
-  localmuse-development. A device signs in once (Apple's sheet, nonce JOIN_NONCE of its device key); a new
-  device on the account needs an approval from one already on it (or the account's auto-join), and then joins
-  every assistant on the account. `server/src/account/`
-  holds the KrewBot account at an assistant. Apple's identity tokens (RS256) are checked with Apple's keys,
-  which the server fetches itself (`account.appleKeysUrl`). A token must be for the native apps' bundle IDs
-  (`account.audiences`), fresh (`exp` + 60 s, `iat` within `account.tokenMaxAgeSeconds`), carry the nonce bound
-  to the presenting key (JOIN_NONCE), and is accepted once per purpose. Kept in the database:
-  - `account_trust`: the owner, guests and a forgotten marker, each with its log cursor and the autoJoin
-    setting;
+- **Sign in with Apple (built 2026-11-28; the cloud's apple-sign-in-spec.md, D152–D185; account redesign
+  2026-12-01, D192–D199).** KrewBot accounts are Sign in with Apple accounts: no email registration, mailed codes or
+  invitations. The design record is the cloud's `design-choices/cloud/README.md` and its wire spec
+  `design-choices/cloud/apple-sign-in-spec.md` (later decisions win), in localmuse-development. Only a **hosted**
+  assistant is on an account (D193): a self-hosted one (the Mac server, a container, the CLI) has no owner Apple ID
+  and takes no account joins; its devices pair by code or link, every one is equal (any paired device makes codes
+  and removes devices; the host always can), and Apple sign-in or sign-out never touches them. Account state such a
+  server kept from before is never read. `server/src/account/` holds the account at a hosted assistant. Apple's
+  identity tokens (RS256) are checked with Apple's keys, which the server fetches itself (`account.appleKeysUrl`). A
+  token must be for the native apps' bundle IDs (`account.audiences`), fresh (`exp` + 60 s, `iat` within
+  `account.tokenMaxAgeSeconds`), carry the nonce bound to the presenting key (JOIN_NONCE), and is accepted once per
+  purpose. Kept in the database:
+  - `account_trust`: the owner (its log cursor, the autoJoin setting, and the root its first device or the Apple
+    fallback set) and the Apple accounts of guest devices (read for their own sign-outs and Stop Using);
   - `account_removals`: dated removals, D181;
-  - the devices' `account`, `joined_via` and `join_iat`.
+  - the devices' `account`, `joined_via` (`account`, `invite`; `code-grant`/`host` on older records), `join_iat`
+    and a guest's `apple_email`/`apple_email_private`.
 
-  Who binds the owner and how a device gets in:
-  - **Owner:** the host Mac binds it with its own sign-in token (`account.setOwner`, host only, nonce JOIN_NONCE
-    of the host Mac's device key, D185; `account.clearOwner`, `account.registration`; `account.status`, which
-    also gives the assistant's public key; `krewbot account status`). A new owner account removes the
-    devices that joined through the old one. Hosted, the owner, root and admin key come from the policy's
-    `enforced.account` only; admin approvals count only there (D183).
-  - **Joining:** a device joins with `join: lm-join` on its relay connect. The gate admits only an account this
-    assistant trusts, else `account_off`. The hello's `join {apple, chain}` is checked in this order:
+  Owner, roles and how a device gets in:
+  - **Owner:** the policy's `enforced.account` (owner hash, root, admin key) only; admin approvals count only there
+    (D183). `account.status` (host only, and `krewbot account status`) shows it. Each device is the owner's or a
+    guest's (`devices.list` gives `role`, and a guest's Apple `email`/`emailPrivate`); a device with no account
+    (paired before accounts, or moved in with its assistant) is the owner's.
+  - **Joining (owner devices, D195):** a device joins with `join: lm-join` on its relay connect; the gate admits
+    only the owner's account, else `account_off`. The hello's `join {apple, chain}` is checked in this order:
     1. the device cap;
     2. the account log, synced within `account.logMaxAgeSeconds`, else `log_unavailable` (fail closed);
-    3. the token;
+    3. the token (always: D192 removed D191's tokenless joins);
     4. the removals (`removed_key`);
-    5. the approval chain, or autoJoin, or the first hosted device.
+    5. the root, the approval chain, autoJoin, or the Apple fallback: no owner device left here and the root
+       (if any) removed, so the fresh sign-in alone admits it and it becomes the root here until the policy
+       names one.
 
     A device that isn't approved gets `approval_needed` and one account-join push per device to the account's
     other devices. It may come back with the same token within `account.pendingJoinMinutes`.
-  - **Code grants:** a code pairing's hello may carry `grant {apple, chain}`, which records the device's
-    account as a guest (D182) or merges it into the owner's (D178). The pass answer then says `grant: "ok"` or
-    a refusal code. A device admitted that way gets the assistant's `lm-acctadd` for its own account (`place:
-    "shared"`, `account.registration`) and sends it to the accounts service, so the share shows on its account
-    (D185). `account.removeGuest` removes a guest and its devices.
+  - **Invites (D196):** pairing codes on a hosted assistant are invites, made only on owner devices. Redeeming one
+    through the relay needs the hello's `grant {apple}`, a fresh Apple token for the device's key, checked before
+    the code is spent (`sign_in_needed` without one, so the device signs in and uses the same code). The owner's
+    Apple ID makes an owner device (the invite is the approval, D195); any other a guest device, whose Apple email
+    is kept. The pass answer says `grant: "ok"`. A direct (`/pair`) pairing is refused hosted.
+  - **Guests** use everything but are refused `pairing.create`, `devices.remove` of another device (removing
+    itself is Leave), `settings.setAssistantName` and `server.erase`.
 
   The log (`POST <cloud.url>/v1/account/log`, an aid-signed `lm-logread`) syncs before joins, on resume and on
-  relay reconnect. It applies `remove`, `forget` (not hosted, D184), `setting` and Apple's own `apple`
-  notifications, each only from a signer whose chain is valid.
+  relay reconnect. It applies `remove`, `setting` and Apple's own `apple` notifications; for the owner's account
+  each only from a signer whose chain is valid, for a guest's account only a device's removal of itself and
+  Apple's.
 - **Relay sessions before the pass (S7, 2026-11-13):** until a device has its pass, a message over 64 KiB
   (joined pieces included) ends the session, and at most 4 messages may come before the hello is handled.
 
@@ -1819,10 +1826,8 @@ Messages and container behaviour:
   readable only by the server user, and warns at startup.
 - **Connect mode (approved 2026-11-08):**
   - The Mac app's first launch asks: "Run KrewBot on this Mac" (Host) or connect to an assistant (Connect).
-    Both then offer Sign in with Apple, skippable (cloud D156, D185): in Connect mode signing in joins the
-    account's assistants; in Host mode it puts this Mac's assistant on the account with the same sign-in (one
-    Apple sheet: `account.setOwner` takes the Mac's token, whose nonce is JOIN_NONCE of the host Mac's own
-    device key). Connect also takes a pairing link (pasted, or a clicked `krewbot://pair` link, after the app
+    Connect mode then offers Sign in with Apple, skippable (cloud D156), which joins the account's hosted
+    assistants; Host mode doesn't (D193: a self-hosted assistant is never on an account). Connect also takes a pairing link (pasted, or a clicked `krewbot://pair` link, after the app
     asks) and pairs like the iPhone.
   - Switching a Host Mac to Connect in Settings stops its server and leaves the data untouched; switching
     back resumes it. Moving the data is live migration (§17).

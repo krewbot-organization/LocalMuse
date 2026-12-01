@@ -24,11 +24,25 @@ export async function fakeAppleId() {
       if (drop) keys.splice(0);
       await addKey(kid);
     },
-    /** An identity token for Apple user `sub`, with this nonce (none: `nonce: undefined`). */
-    token: (o: { sub: string; nonce?: string; aud?: string; iat?: number; exp?: number; kid?: string; signWith?: string }) => {
+    /** An identity token for Apple user `sub`, with this nonce (none: `nonce: undefined`); `email`, `is_private_email` as Apple gives them. */
+    token: (o: {
+      sub: string;
+      nonce?: string;
+      aud?: string;
+      iat?: number;
+      exp?: number;
+      kid?: string;
+      signWith?: string;
+      email?: string;
+      is_private_email?: string | boolean;
+    }) => {
       const key = keys.find((k) => k.kid === (o.signWith ?? o.kid ?? keys.at(-1)!.kid)) ?? keys.at(-1)!;
       const iat = o.iat ?? now();
-      return new SignJWT({ ...(o.nonce !== undefined ? { nonce: o.nonce } : {}), email: "lee@privaterelay.appleid.com" })
+      return new SignJWT({
+        ...(o.nonce !== undefined ? { nonce: o.nonce } : {}),
+        email: o.email ?? "lee@privaterelay.appleid.com",
+        ...(o.is_private_email !== undefined ? { is_private_email: o.is_private_email } : {}),
+      })
         .setProtectedHeader({ alg: "RS256", kid: o.kid ?? key.kid })
         .setIssuer(APPLE_ISSUER)
         .setAudience(o.aud ?? APPLE_AUDIENCES[0]!)

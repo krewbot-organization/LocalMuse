@@ -9,6 +9,8 @@ export interface ChainCheck {
   oh: string;
   /** The account's root (its first device's key ID); none yet (hosted, before its first device). */
   root?: string;
+  /** D195: a second root, the device the Apple fallback admitted while the policy still names the old one. */
+  otherRoot?: string;
   /** The device the chain is for. */
   did: string;
   /** When `did` was removed from this account (seconds), if it was. */
@@ -25,7 +27,8 @@ export interface ChainCheck {
  * needs no link (an empty chain).
  */
 export async function chainApproves(chain: unknown, want: ChainCheck): Promise<boolean> {
-  if (want.did === want.root && Array.isArray(chain) && chain.length === 0) return true;
+  const isRoot = (k: string) => k === want.root || (!!want.otherRoot && k === want.otherRoot);
+  if (isRoot(want.did) && Array.isArray(chain) && chain.length === 0) return true;
   if (!Array.isArray(chain) || chain.length === 0 || chain.length > MAX_CHAIN_LINKS) return false;
   let approved: string | undefined;
   for (const [i, link] of chain.entries()) {
@@ -39,7 +42,7 @@ export async function chainApproves(chain: unknown, want: ChainCheck): Promise<b
     }
     const { oh, did, by, iat } = claims;
     if (by !== signer || oh !== want.oh || typeof did !== "string" || typeof iat !== "number") return false;
-    const first = signer === want.root || (!!want.adminKey && signer === want.adminKey);
+    const first = isRoot(signer) || (!!want.adminKey && signer === want.adminKey);
     if (i === 0 ? !first : signer !== approved) return false;
     const removed = want.removedAt(signer);
     if (removed !== undefined && removed <= iat) return false;

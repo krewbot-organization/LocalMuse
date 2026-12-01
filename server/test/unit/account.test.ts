@@ -1,5 +1,6 @@
 // The KrewBot account at an assistant (the cloud's apple-sign-in-spec.md §2–§8): Apple's identity tokens checked
-// against a stand-in Apple key, the approval chain, joins, dated removals, the account log and code grants; and the
+// against a stand-in Apple key, the approval chain, joins, dated removals, the account log, invites and roles (D192–D196,
+// hosted only); and the
 // cloud's vectors (protocol/fixtures/cloud/apple-join.json, its vectors/apple-join.json byte for byte).
 import { beforeEach, describe, expect, test } from "bun:test";
 import { Account } from "../../src/account/account.ts";
@@ -8,7 +9,6 @@ import { chainApproves } from "../../src/account/chain.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
 import { DeviceRegistry } from "../../src/devices/device-registry.ts";
-import type { PublicJwk } from "../../src/protocol/http.ts";
 import type { Notice } from "../../src/push/notifier.ts";
 import { generateIdentity, sign, type Identity } from "../../src/relay/signed.ts";
 import { fakeAppleId } from "../support/fake-apple-id.ts";
@@ -153,7 +153,7 @@ describe("the account at an assistant", () => {
   let logUp: boolean;
   let reads: number;
   let pushed: Array<{ to: string[]; n: Notice }>;
-  let hosted: { ownerHash?: string; root?: string; adminKey?: string; purchase?: true } | undefined;
+  let hosted: { ownerHash?: string; root?: string; adminKey?: string } | undefined;
   let mac: Identity;
 
   const joinToken = async (key: Identity, sub = SUB, iat = nowS) => apple.token({ sub, nonce: await joinNonce(key.publicJwk), iat });
@@ -193,7 +193,6 @@ describe("the account at an assistant", () => {
       settings: () => ({}),
       hosted: () => hosted,
       cloudUrl: () => "https://accounts.test",
-      relayUrl: () => "wss://relay.test",
       assistantName: () => "Ada",
       push: (to, n) => void pushed.push({ to, n }),
       now,
@@ -207,21 +206,38 @@ describe("the account at an assistant", () => {
     });
   });
 
-  const bind = async (chain: string[] = [], sub = SUB) =>
-    account.setOwner(await apple.token({ sub, nonce: await joinNonce(mac.publicJwk) }), chain, mac.publicJwk);
+  /** Hosted, as the policy says (D193): the owner's account, its root (a device key) and the admin key. */
+  const host = (root?: Identity, admin?: Identity) => {
+    hosted = { ownerHash: oh, ...(root ? { root: root.id } : {}), ...(admin ? { adminKey: admin.id } : {}) };
+  };
+  const inviteToken = async (key: Identity, sub = SUB, extra: { email?: string; is_private_email?: string } = {}) =>
+    apple.token({ sub, nonce: await joinNonce(key.publicJwk), ...extra });
+  /** A device redeems an invite (D196): checked, paired, admitted. */
+  const redeem = async (key: Identity, sub = SUB, extra: { email?: string; is_private_email?: string } = {}) => {
+    const who = await account.checkInvite(key.publicJwk, { apple: await inviteToken(key, sub, extra) });
+    const device = await devices.addRelayDevice(key.id, sub === SUB ? "Lee's iPad" : "Sam's iPhone", "iphone");
+    account.admitInvite(device.id, who);
+    return devices.get(device.id);
+  };
 
-  test("owner binding: the Mac's own sign-in token (JOIN_NONCE of its key, D185); the host Mac is the root", async () => {
-    // Another key's nonce (here the assistant's) won't do.
-    expect(await refusal(account.setOwner(await apple.token({ sub: SUB, nonce: await joinNonce(aid.publicJwk) }), [], mac.publicJwk))).toBe(
-      "bad_token",
-    );
-    const s = await bind();
-    expect(s.owner).toMatchObject({ oh, root: mac.id });
-    expect(s.devices).toEqual([expect.objectContaining({ oh, joinedVia: "host" })]);
+  test("D193: a self-hosted assistant is on no account: no owner, no joins, no roles, nothing mirrored or synced", async () => {
+    // Even with a binding a Mac made before D193 still in its database.
+    db.query("INSERT INTO account_trust (oh, role, root, set_at) VALUES (?, 'owner', ?, ?)").run(oh, mac.id, nowS);
+    expect(account.owner()).toBeUndefined();
+    expect(account.hosted).toBe(false);
+    expect(await refusal(join(mac))).toBe("account_off");
+    expect(account.roleOf({ account: await accountHash(OTHER) })).toBeUndefined();
+    expect(account.roleOf({})).toBeUndefined();
+    expect(account.mirror()).toEqual({ removed: [], guests: [] });
+    await account.syncAll();
+    expect(reads).toBe(0);
+    expect(account.status()).toMatchObject({ guests: [], devices: [], log: [] });
+    expect(account.status().owner).toBeUndefined();
   });
 
   test("join: the root and chained devices get in; others wait for approval (one card each); autoJoin lets them in", async () => {
-    await bind();
+    host(mac);
+    await devices.addRelayDevice(mac.id, "Lee's Mac", "mac", { oh, joinedVia: "account" });
     const phone = await generateIdentity();
     expect(await refusal(join(phone))).toBe("approval_needed");
     expect(await refusal(join(phone))).toBe("approval_needed");
@@ -243,10 +259,22 @@ describe("the account at an assistant", () => {
     expect(pushed[0]!.n.join).toMatchObject({ did: ipad.id, joined: true });
   });
 
+  test("D192: no join without Apple's token, even for the policy's root (D191's tokenless joins are gone)", async () => {
+    const admin = await generateIdentity();
+    host(mac, admin);
+    const tokenless = (key: Identity, chain: string[] = []) =>
+      account.admitJoin({ did: key.id, key: key.publicJwk, oh, join: { chain }, name: "iPhone", platform: "iphone" });
+    expect(await refusal(tokenless(mac))).toBe("bad_token");
+    const phone = await generateIdentity();
+    expect(await refusal(tokenless(phone, [await approve(admin, phone.id, oh)]))).toBe("bad_token");
+    expect(await refusal(tokenless(phone, [await approve(mac, phone.id, oh)]))).toBe("bad_token");
+  });
+
   test("not the owner's account, or no owner: account_off; a log that can't be read: log_unavailable (fail closed)", async () => {
     const phone = await generateIdentity();
+    hosted = {};
     expect(await refusal(join(phone))).toBe("account_off");
-    await bind();
+    host(mac);
     expect(await refusal(join(phone, [], { sub: OTHER }))).toBe("account_off");
     logUp = false;
     nowS += 120;
@@ -256,7 +284,8 @@ describe("the account at an assistant", () => {
   });
 
   test("a removed key comes back only with a token issued after the removal (D181)", async () => {
-    await bind();
+    host(mac);
+    await devices.addRelayDevice(mac.id, "Lee's Mac", "mac", { oh, joinedVia: "account" });
     const phone = await generateIdentity();
     const chain = [await approve(mac, phone.id, oh)];
     await admitted(phone, chain);
@@ -277,7 +306,8 @@ describe("the account at an assistant", () => {
   });
 
   test("Apple's Stop Using (an apple entry): every device of the account admitted before it goes", async () => {
-    await bind();
+    host(mac);
+    await devices.addRelayDevice(mac.id, "Lee's Mac", "mac", { oh, joinedVia: "account" });
     const phone = await generateIdentity();
     await admitted(phone, [await approve(mac, phone.id, oh)]);
     // After the phone's join, whose Apple token has the real clock's iat: on a slow runner that's past nowS (CI, 2026-11-28).
@@ -286,67 +316,14 @@ describe("the account at an assistant", () => {
     log.push(await apple.notification({ sub: OTHER, type: "consent-revoked", at })); // not this account
     nowS = at + 119;
     await account.syncAll();
-    expect(devices.accountDevices().map((d) => d.joinedVia)).toEqual(["host"]);
+    expect(devices.accountDevices()).toEqual([]);
     expect(account.removedAt(oh, phone.id)).toBe(at);
     expect(await refusal(join(phone, [await approve(mac, phone.id, oh)], { iat: nowS - 200 }))).toBe("removed_key");
     expect(await refusal(join(phone, [await approve(mac, phone.id, oh)]))).toBe("admitted"); // signed in again since
   });
 
-  test("Forget (D177): the owner is cleared and account joins stop; code-paired devices stay", async () => {
-    await bind();
-    const phone = await generateIdentity();
-    await admitted(phone, [await approve(mac, phone.id, oh)]);
-    log.push(await entry(mac, { op: "forget", aid: aid.id }));
-    nowS += 120;
-    await account.syncAll();
-    expect(account.status()).toMatchObject({ forgotten: true, guests: [] });
-    expect(account.status().owner).toBeUndefined();
-    expect(devices.list().map((d) => d.name)).toEqual(["This Mac"]);
-    expect(await refusal(join(mac))).toBe("account_off");
-  });
-
-  test("a new owner account removes the devices that joined through the old one (D175)", async () => {
-    await bind();
-    const phone = await generateIdentity();
-    await admitted(phone, [await approve(mac, phone.id, oh)]);
-    await bind([], OTHER);
-    expect(account.status().owner?.oh).toBe(await accountHash(OTHER));
-    expect(devices.list().map((d) => d.name)).toEqual(["This Mac"]);
-  });
-
-  test("a code pairing on a signed-in device grants its account: a guest (D182), or merged into the owner's (D178)", async () => {
-    await bind();
-    const sam = await generateIdentity();
-    const paired = await devices.addRelayDevice(sam.id, "Sam's iPhone", "iphone");
-    expect(await account.grant(paired.id, sam.id, sam.publicJwk, { apple: await joinToken(sam, OTHER) })).toBeUndefined();
-    const samOh = await accountHash(OTHER);
-    expect(account.status().guests).toEqual([expect.objectContaining({ oh: samOh, root: sam.id })]);
-    expect(devices.get(paired.id)).toMatchObject({ account: samOh, joinedVia: "code-grant" });
-    expect(account.mirror().guests).toEqual([samOh]);
-    // Sam's phone puts the share on Sam's account (D185): place "shared", Sam's hash; never an account not here.
-    const { verify } = await import("../../src/relay/signed.ts");
-    const { claims } = await verify("lm-acctadd", await account.registration(samOh), { now: nowS, id: aid.id });
-    expect(claims).toMatchObject({ aid: aid.id, oh: samOh, place: "shared" });
-    expect(await refusal(account.registration(await accountHash("009.nobody")))).toBe("account_off");
-    // Sam's iPad, approved by Sam's iPhone, joins through Sam's account.
-    const samIpad = await generateIdentity();
-    expect(await refusal(join(samIpad, [await approve(sam, samIpad.id, samOh)], { sub: OTHER }))).toBe("admitted");
-    // A grant whose token isn't for its key: refused, the pairing stands.
-    const lee = await generateIdentity();
-    const leePaired = await devices.addRelayDevice(lee.id, "Lee's iPad", "iphone");
-    expect(await account.grant(leePaired.id, lee.id, lee.publicJwk, { apple: await joinToken(sam) })).toBe("bad_token");
-    // The owner's own account: merged.
-    expect(await account.grant(leePaired.id, lee.id, lee.publicJwk, { apple: await joinToken(lee) })).toBeUndefined();
-    expect(devices.get(leePaired.id)).toMatchObject({ account: oh, joinedVia: "code-grant" });
-    // The owner removes Sam's account: all its devices go.
-    account.removeGuest(samOh);
-    expect(account.status().guests).toEqual([]);
-    expect(devices.list().map((d) => d.name)).toEqual(["This Mac", "Lee's iPad"]);
-  });
-
-  test("hosted: the policy's owner; its first device becomes the root; the admin key approves; no forget", async () => {
-    hosted = { ownerHash: oh };
-    expect(await refusal(bind())).toBe("account_off");
+  test("hosted: the policy's owner; its first device becomes the root; the admin key approves; a forget does nothing", async () => {
+    host();
     const first = await generateIdentity();
     await admitted(first);
     expect(account.status().owner).toMatchObject({ oh, root: first.id, hosted: true });
@@ -361,63 +338,98 @@ describe("the account at an assistant", () => {
     expect(account.status().owner?.oh).toBe(oh);
   });
 
-  test("D190: a purchase-made account (no Apple ID): the root and chained devices get in by their key; nothing else", async () => {
-    const poh = await accountHash("purchase:2000000000000001");
-    const [first, second, stranger, admin] = await Promise.all([
-      generateIdentity(),
-      generateIdentity(),
-      generateIdentity(),
-      generateIdentity(),
-    ]);
-    hosted = { ownerHash: poh, root: first.id, adminKey: admin.id, purchase: true };
-    const tokenless = (key: Identity, chain: string[] = []) =>
-      account.admitJoin({ did: key.id, key: key.publicJwk, oh: poh, join: { chain }, name: "iPhone", platform: "iphone" });
-    // The root (the cloud wrote it into the policy), with no token at all.
-    expect(await refusal(tokenless(first))).toBe("admitted");
-    await devices.addRelayDevice(first.id, "iPhone", "iphone", { oh: poh, joinedVia: "account" });
-    // Another key: waits for approval (a card on the root), even with autoJoin on.
-    log.push(
-      await sign(
-        "lm-acctlog",
-        { oh: poh, iat: nowS, jti: crypto.randomUUID(), chain: [], op: "setting", value: { autoJoin: true } },
-        first,
-      ),
-    );
-    nowS += 120;
-    expect(await refusal(tokenless(stranger))).toBe("approval_needed");
-    expect(pushed.at(-1)!.n.join).toMatchObject({ did: stranger.id, oh: poh });
-    // Approved by the root, or by the cloud's admin key (a restore on a new iPhone, D190): in, and the account's
-    // devices here hear of it.
-    expect(await refusal(tokenless(second, [await approve(first, second.id, poh)]))).toBe("admitted");
-    pushed = [];
-    expect(await refusal(tokenless(stranger, [await approve(admin, stranger.id, poh)]))).toBe("admitted");
-    expect(pushed.at(-1)!.n.join).toMatchObject({ did: stranger.id, joined: true });
-    // A chain for another account, or a removed key, doesn't do.
-    const other = await generateIdentity();
-    expect(await refusal(tokenless(other, [await approve(first, other.id, oh)]))).toBe("approval_needed");
-    log.push(await sign("lm-acctlog", { oh: poh, iat: nowS, jti: crypto.randomUUID(), chain: [], op: "remove", did: second.id }, first));
+  test("D195: the Apple fallback: no owner device left here and the root removed, a fresh sign-in alone admits", async () => {
+    host(mac);
+    await devices.addRelayDevice(mac.id, "Lee's Mac", "mac", { oh, joinedVia: "account" });
+    const phone = await generateIdentity();
+    // An owner device is still here: approval needed.
+    expect(await refusal(join(phone))).toBe("approval_needed");
+    // The Mac is removed (signed out, from itself): none left, and the root is gone.
+    nowS += 5;
+    log.push(await entry(mac, { op: "remove", did: mac.id }));
     nowS += 120;
     await account.syncAll();
-    expect(await refusal(tokenless(second, [await approve(first, second.id, poh)]))).toBe("removed_key");
+    expect(devices.accountDevices()).toEqual([]);
+    // A guest device doesn't count as an owner device.
+    const sam = await generateIdentity();
+    await redeem(sam, OTHER);
+    nowS += 1;
+    expect(await refusal(join(phone))).toBe("admitted");
+    const added = await devices.addRelayDevice(phone.id, "Lee's iPhone", "iphone", { oh, joinedVia: "account", joinIat: nowS });
+    // It's the root here while the policy still names the Mac: its approvals count.
+    expect(account.owner()).toMatchObject({ root: mac.id, fallbackRoot: phone.id });
+    const ipad = await generateIdentity();
+    expect(await refusal(join(ipad))).toBe("approval_needed");
+    expect(await refusal(join(ipad, [await approve(phone, ipad.id, oh)]))).toBe("admitted");
+    // The policy catches up (the cloud's new root): one root again.
+    host(phone);
+    expect(account.owner()).toMatchObject({ root: phone.id });
+    expect(account.owner()?.fallbackRoot).toBeUndefined();
+    expect(devices.get(added.id).account).toBe(oh);
   });
 
-  test("D190: without the purchase mark, a hosted account still needs Apple's token", async () => {
-    const first = await generateIdentity();
-    hosted = { ownerHash: oh, root: first.id };
-    expect(
-      await refusal(
-        account.admitJoin({ did: first.id, key: first.publicJwk, oh, join: { chain: [] }, name: "iPhone", platform: "iphone" }),
-      ),
-    ).toBe("bad_token");
+  test("D195: no fallback while the root isn't removed (a lost device): the cloud names the new root or approves", async () => {
+    const lost = await generateIdentity();
+    host(lost);
+    const phone = await generateIdentity();
+    expect(await refusal(join(phone))).toBe("approval_needed");
+    const admin = await generateIdentity();
+    host(lost, admin);
+    expect(await refusal(join(phone, [await approve(admin, phone.id, oh)]))).toBe("admitted");
   });
 
-  test("registration: an lm-acctadd for the accounts service, signed by this assistant", async () => {
-    await bind();
-    const { verify } = await import("../../src/relay/signed.ts");
-    const { claims } = await verify("lm-acctadd", await account.registration(), { now: nowS, id: aid.id });
-    expect(claims).toMatchObject({ aid: aid.id, oh, name: "Ada", relayUrl: "wss://relay.test", place: "mac" });
-    expect(reads).toBeGreaterThan(0);
-    expect(account.status().publicJwk).toEqual(aid.publicJwk as PublicJwk);
+  test("D196: an invite needs Apple's sign-in; the owner's Apple ID makes an owner device, anyone else's a guest", async () => {
+    host(mac);
+    const ipad = await generateIdentity();
+    expect(await refusal(account.checkInvite(ipad.publicJwk, undefined))).toBe("sign_in_needed");
+    expect(await refusal(account.checkInvite(ipad.publicJwk, { chain: [] }))).toBe("sign_in_needed");
+    // A token for another key doesn't do.
+    expect(await refusal(account.checkInvite(ipad.publicJwk, { apple: await inviteToken(mac) }))).toBe("bad_token");
+    const owned = await redeem(ipad);
+    expect(owned).toMatchObject({ account: oh, joinedVia: "invite" });
+    expect(owned.email).toBeUndefined();
+    expect(account.roleOf(owned)).toBe("owner");
+    const sam = await generateIdentity();
+    const guest = await redeem(sam, OTHER, { email: "abc123@privaterelay.appleid.com", is_private_email: "true" });
+    const samOh = await accountHash(OTHER);
+    expect(guest).toMatchObject({ account: samOh, joinedVia: "invite", email: "abc123@privaterelay.appleid.com", emailPrivate: true });
+    expect(account.roleOf(guest)).toBe("guest");
+    expect(account.status().guests).toEqual([expect.objectContaining({ oh: samOh })]);
+    expect(account.mirror().guests).toEqual([samOh]);
+    // A device paired before accounts (no account) is the owner's, as it was.
+    expect(account.roleOf({})).toBe("owner");
+    // A guest's Apple ID can't join through the account: per device only (D196).
+    expect(await refusal(join(await generateIdentity(), [], { sub: OTHER }))).toBe("account_off");
+    // The same token, once.
+    const again = await generateIdentity();
+    const t = await inviteToken(again, OTHER);
+    const who = await account.checkInvite(again.publicJwk, { apple: t });
+    account.admitInvite((await devices.addRelayDevice(again.id, "Sam's iPad", "iphone")).id, who);
+    expect(await refusal(account.checkInvite(again.publicJwk, { apple: t }))).toBe("bad_token");
+  });
+
+  test("D196: a guest's sign-out or Apple's Stop Using unpairs that guest's device; its last one drops the account", async () => {
+    host(mac);
+    const [sam, samIpad] = await Promise.all([generateIdentity(), generateIdentity()]);
+    const samOh = await accountHash(OTHER);
+    const phone = await redeem(sam, OTHER);
+    const ipad = await redeem(samIpad, OTHER);
+    nowS += 2;
+    // Sam's iPhone signs out (its own removal, in Sam's account's log).
+    log.push(await sign("lm-acctlog", { oh: samOh, iat: nowS, jti: crypto.randomUUID(), chain: [], op: "remove", did: sam.id }, sam));
+    // Sam's iPhone removing Sam's iPad isn't followed: nothing follows the guest's account but its own exits.
+    log.push(await sign("lm-acctlog", { oh: samOh, iat: nowS, jti: crypto.randomUUID(), chain: [], op: "remove", did: samIpad.id }, sam));
+    nowS += 120;
+    await account.syncAll();
+    expect(devices.list().map((d) => d.id)).not.toContain(phone.id);
+    expect(devices.list().map((d) => d.id)).toContain(ipad.id);
+    // Apple's Stop Using for Sam: the iPad goes too.
+    log.push(await apple.notification({ sub: OTHER, type: "consent-revoked", at: nowS }));
+    nowS += 120;
+    await account.syncAll();
+    expect(devices.list().map((d) => d.id)).not.toContain(ipad.id);
+    account.dropUnusedGuests();
+    expect(account.status().guests).toEqual([]);
   });
 });
 
@@ -472,7 +484,8 @@ describe("the cloud's vectors (apple-sign-in-spec §11)", () => {
       expect(ok).toBe(c.valid);
     });
 
-  for (const c of V.log)
+  // D193: `forget` was a self-hosted assistant's (a hosted one is removed by an admin, D184): no longer applied.
+  for (const c of V.log.filter((c) => !c.name.includes("forgets")))
     test(`the log: ${c.name}`, async () => {
       const db = openDatabase(":memory:");
       const devices = new DeviceRegistry(db, new EventHub(db));
@@ -482,9 +495,8 @@ describe("the cloud's vectors (apple-sign-in-spec §11)", () => {
         identity: { id: V.assistant.aid } as Identity,
         tokens: vTokens(),
         settings: () => ({}),
-        hosted: () => undefined,
+        hosted: () => ({ ownerHash: V.oh }),
         cloudUrl: () => "https://accounts.test",
-        relayUrl: () => undefined,
         assistantName: () => "Ada",
         now: vNow,
       });
