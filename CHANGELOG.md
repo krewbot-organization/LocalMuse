@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.3...v0.3.0) (2026-12-01)
+
+
+### Features
+
+* open browsers in a Web section above Chats ([#27](https://github.com/krewbot-organization/LocalMuse/issues/27)) ([7b57dc2](https://github.com/krewbot-organization/LocalMuse/commit/7b57dc271c0209897d5bd2717063d2e7f13495e8))
+
+
+### Bug Fixes
+
+* **ios:** Manage subscription on the private server's error screen ([#26](https://github.com/krewbot-organization/LocalMuse/issues/26)) ([fa714c9](https://github.com/krewbot-organization/LocalMuse/commit/fa714c941857297198393d4d4bde0a108854037f))
+
 ## [0.2.3](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.2...v0.2.3) (2026-12-01)
 
 
