@@ -7,6 +7,7 @@
 // would carry too): the team that signed it and its bundle ID, against the published apps'.
 import Foundation
 import Security
+import StoreKit
 
 public enum PublishedBuild {
     /// The publisher's Apple developer team (App Store Connect for the iPhone app, Developer ID for the Mac app).
@@ -84,6 +85,28 @@ public enum PublishedBuild {
     private static let cache = Cache()
     private static func remember(_ v: Bool) -> Bool {
         cache.value = v
+        return v
+    }
+
+    /// A testers' build (2026-12-01): TestFlight (StoreKit's sandbox) or Xcode's, not the App Store's. Testers may
+    /// reset the iPhone app to a fresh install. Not known (no app transaction): the App Store's, off. Read once.
+    @MainActor public static func isTestFlight() async -> Bool {
+        if let testFlight { return testFlight }
+        #if DEBUG
+        // A UI test says which (KREWBOT_TESTFLIGHT=1 or 0).
+        if let forced = ProcessInfo.processInfo.environment["KREWBOT_TESTFLIGHT"] { return remember(testFlight: forced == "1") }
+        #endif
+        switch try? await AppTransaction.shared {
+        case .verified(let t), .unverified(let t, _): return remember(testFlight: isTestFlight(t.environment))
+        case nil: return remember(testFlight: false)
+        }
+    }
+
+    static func isTestFlight(_ environment: AppStore.Environment) -> Bool { environment == .sandbox || environment == .xcode }
+
+    @MainActor private static var testFlight: Bool?
+    @MainActor private static func remember(testFlight v: Bool) -> Bool {
+        testFlight = v
         return v
     }
 

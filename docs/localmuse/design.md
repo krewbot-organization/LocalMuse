@@ -2255,6 +2255,18 @@ zone with **Erase everything…**, so the user can start clean.
   Host mode, its cache) and shows the first run again. Any other device that erased just unpairs; the
   rest find their pairing gone.
 
+**Reset KrewBot** (2026-12-01, self-serve 2026-12-02; dev and beta (TestFlight) builds only, for testers): Settings →
+Advanced → Developer options, "No assistant yet" and the first screen make the tester a brand-new customer. Typed
+RESET confirms. It deletes the KrewBot account (D161) with one Apple sheet, signing in first when the iPhone isn't (an
+unapproved device is on the account; an Apple ID without one gets one and loses it at once). Refused
+`subscription_active` (D198): nothing happens. Not reachable: "Wipe this iPhone only" is offered. Then the iPhone is
+wiped as a new install (deleting the app isn't enough: iOS keeps its Keychain items): every assistant, every Keychain
+item except the device key and its lm-attests, the preferences, files (not the voice models) and notifications. A
+TestFlight subscription stays with the Apple ID. Never on the Mac or the App Store build.
+
+A reinstall's first launch (FreshInstall, iPhone only) keeps the device key and its lm-attests too (2026-12-02): a new
+key is a new relay identity, which Apple allows once a month.
+
 **Settings** (decisions of 2026-11-08):
 
 - Every preference the user chooses is in **`settings.json`** in the data folder: the assistant's name,

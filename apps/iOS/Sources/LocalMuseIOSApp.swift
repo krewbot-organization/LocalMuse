@@ -1,6 +1,7 @@
 // The iPhone app (design §13): pair once by scanning the Mac's QR code, then the same screens as the Mac.
 import LocalMuseCore
 import LocalMuseUI
+import LocalMuseVoice
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -37,6 +38,8 @@ final class PhoneModel {
     var linkToPair: String?
     /// The published app's first run chose "Pair with a code instead" (D156).
     var pairingByCode = false
+    /// A TestFlight (or Xcode) build: Reset KrewBot on this iPhone shows (2026-12-01).
+    var testFlight = false
 
     var session: Session? { assistants.active }
 
@@ -63,6 +66,7 @@ final class PhoneModel {
         PhoneAppDelegate.onToken = { [weak self] token in
             Task { @MainActor in for s in self?.assistants.sessions ?? [] { s.pushAddress = Self.pushAddress(token) } }
         }
+        Task { [weak self] in self?.testFlight = await PublishedBuild.isTestFlight() }
         if let test {
             assistants.add(test)
             return
@@ -127,6 +131,29 @@ final class PhoneModel {
     func unpair() {
         guard let session else { return }
         assistants.forget(session.credentials.serverId)
+    }
+
+    /// Reset KrewBot's wipe (TestFlight, 2026-12-01), after its account deletion (ResetThisDeviceButton): back to the
+    /// first run as a new install. Signed out (the cloud told when it can be reached), every assistant forgotten, every Keychain item (iOS keeps them when the app
+    /// is deleted: the sign-in, passes, push keys, the passcode copy), the settings, caches and files, and pending
+    /// notifications. The device key stays (2026-12-02: a new one is a new relay identity, once a month), so the next
+    /// sign-in is the same device signing in afresh; and the voice models, a large download.
+    func resetThisDevice() async {
+        await KrewBotAccount.shared.signOutHere()
+        for s in assistants.sessions { assistants.forget(s.credentials.serverId) }
+        FreshInstall.clearKeychain()
+        let fm = FileManager.default
+        let folders = [FileManager.SearchPathDirectory.cachesDirectory, .applicationSupportDirectory, .documentDirectory]
+            .map { fm.urls(for: $0, in: .userDomainMask)[0] } + [fm.temporaryDirectory]
+        FreshInstall.wipeData(defaults: .standard, domain: Bundle.main.bundleIdentifier ?? "", folders: folders,
+                              keeping: [VoiceModelDownloader.defaultFolder])
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+        AccountJoin.shared.reset()
+        pairingByCode = false
+        linkToPair = nil
+        adding = false
     }
 
     /// After AssistantList forgot it: what the iPhone keeps for it in the Keychain, and its reminders.
@@ -260,6 +287,7 @@ struct LocalMuseIOSApp: App {
             // Switching assistants starts each screen afresh (its selection, its sheets).
             .id(model.session?.credentials.serverId)
             .environment(\.museAssistants, model.assistants)
+            .environment(\.museResetThisDevice, model.testFlight ? { await model.resetThisDevice() } : nil)
             // Adding another assistant: the pairing screen over the one in front, which stays paired.
             .sheet(isPresented: $model.adding, onDismiss: { model.linkToPair = nil }) {
                 PairingView(startWith: model.linkToPair, onCancel: { model.adding = false }) { creds in model.paired(creds) }

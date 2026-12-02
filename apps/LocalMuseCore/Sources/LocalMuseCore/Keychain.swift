@@ -77,8 +77,8 @@ public enum SharedKeychainCleanup {
 }
 
 /// A fresh install starts unpaired (decision of 2026-11-13). iOS keeps an app's Keychain items when the app is
-/// deleted, so without this a reinstalled app found its old pairing (server, device key, passes, push key, the
-/// passcode copy) and kept reaching an assistant that might be gone. An update keeps the app's own data, a
+/// deleted, so without this a reinstalled app found its old pairing (server, passes, push key, the passcode copy)
+/// and kept reaching an assistant that might be gone. The device key stays (2026-12-02, `deviceIdentity`). An update keeps the app's own data, a
 /// reinstall doesn't: `seenKey` in the app's defaults says this install has run before. Versions from before it
 /// set nothing there, so an update from one is told apart by its chat cache, which they made once paired.
 public enum FreshInstall {
@@ -91,10 +91,51 @@ public enum FreshInstall {
         return !FileManager.default.fileExists(atPath: cacheDirectory.path)
     }
 
-    /// Every Keychain item this app can reach, in its own group and the one shared with its extension.
-    public static func clearKeychain() {
-        for itemClass in [kSecClassGenericPassword, kSecClassKey] {
-            SecItemDelete([kSecClass as String: itemClass] as CFDictionary)
+    /// Every Keychain item this app can reach, in its own group and the one shared with its extension, except this
+    /// device's relay identity (`deviceIdentity`). `services`: only those (tests, which mustn't touch a Mac's own items).
+    public static func clearKeychain(services: [String]? = nil) {
+        if services == nil { SecItemDelete([kSecClass as String: kSecClassKey] as CFDictionary) }
+        var items: [[String: Any]] = []
+        for service in services?.map(Optional.some) ?? [nil] {
+            var out: AnyObject?
+            var all: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecReturnAttributes as String: true,
+                                      kSecMatchLimit as String: kSecMatchLimitAll]
+            all[kSecAttrService as String] = service
+            if SecItemCopyMatching(all as CFDictionary, &out) == errSecSuccess { items += out as? [[String: Any]] ?? [] }
+        }
+        for item in items {
+            let service = item[kSecAttrService as String] as? String, account = item[kSecAttrAccount as String] as? String
+            if deviceIdentity.contains(where: { $0.service == service && $0.account == account }) { continue }
+            var one: [String: Any] = [kSecClass as String: kSecClassGenericPassword]
+            for key in [kSecAttrService as String, kSecAttrAccount as String, kSecAttrAccessGroup as String] { one[key] = item[key] }
+            SecItemDelete(one as CFDictionary)
+        }
+    }
+
+    /// This device's relay identity, kept through a reinstall and Reset KrewBot (2026-12-02): its key (`did`) and its
+    /// lm-attests with the App Attest key they vouch for. A new key is a new relay identity, which Apple's DeviceCheck
+    /// bit allows once a month (`device_limit`): a second reinstall or reset in a month would have left it home-only.
+    static let deviceIdentity = [(service: RelayKeychain.service, account: DeviceIdentity.keyAccount),
+                                        (service: RelayKeychain.service, account: KeychainAttestStore.account)]
+
+    /// Reset KrewBot on this iPhone (TestFlight, 2026-12-01): the app's settings (`domain`) and everything in
+    /// `folders` go, as a reinstall leaves it, except what's in `keeping` (a large download). This install has still
+    /// run (`seenKey`), so the next launch doesn't clear a sign-in made after the reset.
+    public static func wipeData(defaults: UserDefaults, domain: String, folders: [URL], keeping: [URL]) {
+        defaults.removePersistentDomain(forName: domain)
+        defaults.set(true, forKey: seenKey)
+        for folder in folders { remove(contentsOf: folder, keeping: keeping.map(\.standardizedFileURL.path)) }
+    }
+
+    private static func remove(contentsOf folder: URL, keeping: [String]) {
+        for item in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+            let path = item.standardizedFileURL.path
+            if keeping.contains(path) { continue }
+            if keeping.contains(where: { $0.hasPrefix(path + "/") }) {
+                remove(contentsOf: item, keeping: keeping)
+            } else {
+                try? FileManager.default.removeItem(at: item)
+            }
         }
     }
 }

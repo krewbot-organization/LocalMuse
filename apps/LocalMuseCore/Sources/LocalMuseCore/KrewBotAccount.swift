@@ -593,15 +593,40 @@ public final class KrewBotAccount {
         leave(stoppedUsing: stoppedUsing)
     }
 
+    /// Reset on this iPhone (TestFlight, 2026-12-01): the cloud forgets this device's session when it can be
+    /// reached; signed out here either way (no network, or no approved device left to say so).
+    public func signOutHere() async {
+        try? await signOut()
+        if signedIn { leave(stoppedUsing: false) }
+    }
+
     /// Delete account (D161): confirmed with a fresh Apple sign-in; the accounts service revokes its Apple token.
     /// Hosted assistants go with it after their goodbye (D113), so this waits until it's answered (UX-08).
     public func delete() async throws {
         guard let s = saved else { return }
         // Always a new sheet: it confirms the deletion.
         let identityToken = try await apple(AccountKeys.joinNonce(identity().signer.publicJWK)).identityToken
-        _ = try await service.call("v1/account/delete", ["token": .string(s.token), "identityToken": .string(identityToken),
-                                                        "key": OneTimeKey().publicJWK], patience: .infinity)
+        try await delete(token: s.token, identityToken: identityToken)
         forget(deleted: true)
+    }
+
+    /// Reset KrewBot (dev and beta builds, 2026-12-02): deletes the account of the Apple ID in the sheet. Signed out,
+    /// this device signs in first; an unapproved device is on the account, all a deletion needs. An Apple ID without
+    /// an account gets one and loses it at once: nothing changes (Q14). One sheet: the cloud takes a token once per
+    /// purpose, and both bind this device's key, so the sign-in's token also confirms the deletion. Throws
+    /// `.cancelled` (the sheet closed), `.unreachable`, or the cloud's refusal (`subscription_active`, D198).
+    public func deleteForReset() async throws {
+        let me = try identity()
+        let c = try await apple(AccountKeys.joinNonce(me.signer.publicJWK))
+        if !signedIn { try await complete(c, identity: me) }
+        guard let s = saved else { return }
+        do { try await delete(token: s.token, identityToken: c.identityToken) } catch AccountError.refused("deleted") {}
+        forget(deleted: false)
+    }
+
+    private func delete(token: String, identityToken: String) async throws {
+        _ = try await service.call("v1/account/delete", ["token": .string(token), "identityToken": .string(identityToken),
+                                                        "key": OneTimeKey().publicJWK], patience: .infinity)
     }
 
     /// Apple's credential state at launch (D168): revoked or gone is "Stop Using", the same as a sign-out everywhere.

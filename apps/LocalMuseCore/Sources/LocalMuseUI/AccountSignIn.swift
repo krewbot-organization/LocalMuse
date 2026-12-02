@@ -126,6 +126,8 @@ public struct AccountWelcome: View {
                         .buttonStyle(.plain).font(.footnote).foregroundStyle(MuseTheme.accent).frame(minHeight: 44)
                         .accessibilityIdentifier("welcome.signIn")
                     PrivateServerTerms().padding(.top, 8)
+                    // Signed out, a tester's account may still be there (Reset KrewBot, 2026-12-02).
+                    ResetThisDeviceButton()
                 }
                 #else
                 macSignIn
@@ -200,6 +202,8 @@ struct NoAssistantYet: View {
             Button(action: onPair) { Text("Pair with a code").frame(maxWidth: .infinity) }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .accessibilityIdentifier("account.pairInstead")
+            // No Settings here: a tester whose only approved device is gone can still start over (2026-12-01).
+            ResetThisDeviceButton()
         }
         .task {
             while !Task.isCancelled, account.signedIn {
@@ -207,6 +211,79 @@ struct NoAssistantYet: View {
                 try? await account.refresh()
                 await join.joinAll()
             }
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Wipes this iPhone back to a fresh install: set by the iPhone app in a TestFlight build only (nil on the Mac,
+    /// whose reset would cost its monthly relay identity, and in the App Store's build).
+    @Entry public var museResetThisDevice: (() async -> Void)?
+}
+
+/// "Reset KrewBot" (2026-12-01, self-serve 2026-12-02): testers start each run as a brand-new customer. It deletes
+/// the KrewBot account (KrewBotAccount.deleteForReset: one Apple sheet, signing in first if needed), then wipes this
+/// iPhone (`museResetThisDevice`). The cloud refused (`subscription_active`): nothing is wiped. Not reached: this
+/// iPhone alone may be wiped. The sheet closed: nothing happens. In Settings → Advanced → Developer options, under "No assistant yet" and on the
+/// first screen, which have no Settings.
+struct ResetThisDeviceButton: View {
+    var account: KrewBotAccount = .shared
+    @Environment(\.museResetThisDevice) private var wipe
+    @State private var confirm = false
+    @State private var word = ""
+    @State private var offline = false
+    @State private var resetting = false
+    @State private var error: String?
+
+    var body: some View {
+        if let wipe {
+            VStack(spacing: 6) {
+                Button("Reset KrewBot…", systemImage: "arrow.counterclockwise") { confirm = true }
+                    .buttonStyle(MuseSecondaryButtonStyle(tint: MuseTheme.danger))
+                    .disabled(resetting)
+                    .accessibilityIdentifier("reset.thisDevice")
+                if resetting { ProgressView().controlSize(.small) }
+                if let error { ErrorLine(error) }
+            }
+            // A typed confirmation, as Erase everything (beta testers see it, 2026-12-02).
+            .alert("Reset KrewBot?", isPresented: $confirm) {
+                TextField("Type RESET", text: $word)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("reset.thisDevice.word")
+                Button("Reset KrewBot", role: .destructive) { reset(wipe) }
+                    .disabled(word.trimmingCharacters(in: .whitespaces).uppercased() != "RESET")
+                Button("Cancel", role: .cancel) { word = "" }
+            } message: {
+                Text("Deletes your KrewBot account and your private server, with its chats and memory, and resets this iPhone as a new install. Your TestFlight subscription is kept: it comes back after you sign in again.")
+            }
+            .alert("Couldn't reach KrewBot", isPresented: $offline) {
+                Button("Wipe this iPhone only", role: .destructive) { run(wipe) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your KrewBot account wasn't deleted. You can still reset this iPhone alone.")
+            }
+        }
+    }
+
+    private func reset(_ wipe: @escaping () async -> Void) {
+        word = ""
+        error = nil
+        resetting = true
+        Task {
+            defer { resetting = false }
+            do {
+                // UI tests have no Apple sheet: the wipe alone (the account stands in, UITestServer).
+                if !UITestServer.isOnboarding { try await account.deleteForReset() }
+                await wipe()
+            } catch AccountError.cancelled {} catch AccountError.unreachable { offline = true } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func run(_ wipe: @escaping () async -> Void) {
+        resetting = true
+        Task {
+            await wipe()
+            resetting = false
         }
     }
 }

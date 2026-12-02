@@ -215,6 +215,7 @@ struct SettingsPageView: View {
     @State private var confirmErase = false
     @State private var confirmLeave = false
     @Environment(\.musePairAgain) private var pairAgain
+    @Environment(\.museResetThisDevice) private var resetThisDevice
     @State private var eraseWord = ""
     @State private var erasing = false
     @State private var modelChoice = ModelChoice()
@@ -576,6 +577,15 @@ struct SettingsPageView: View {
             #endif
             // The assistant's own version (its server's), wherever it runs.
             LabeledContent(appUpdate == nil ? "Version" : "Assistant", value: session.info?.version ?? "–")
+        }
+        if resetThisDevice != nil {
+            Section {
+                ResetThisDeviceButton()
+            } header: {
+                Text("Developer options")
+            } footer: {
+                Text("Dev and beta (TestFlight) builds only. Deletes your KrewBot account and starts this iPhone again as a new install.")
+            }
         }
         if session.isGuestHere {
             // D196: a guest leaves; erasing is its owner's.
