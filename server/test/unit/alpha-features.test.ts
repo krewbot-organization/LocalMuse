@@ -16,7 +16,10 @@ describe("alpha features", () => {
     expect(alphaOn({}, "workers")).toBe(true);
     expect(alphaFeatures({ alpha: { friends: true, gone: true } })).toEqual([
       expect.objectContaining({ id: "friends", title: "Friends", enabled: true }),
+      expect.objectContaining({ id: "voiceCalls", title: "Voice calls", enabled: false }),
     ]);
+    expect(alphaOn({}, "voiceCalls")).toBe(false);
+    expect(alphaOn({ alpha: { voiceCalls: true } }, "voiceCalls")).toBe(true);
   });
 
   test("turning one on is a loosening (Ask-only for the assistant); turning it off isn't", () => {

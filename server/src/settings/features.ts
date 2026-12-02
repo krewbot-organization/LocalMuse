@@ -18,6 +18,12 @@ export const ALPHA_FEATURES = [
     title: "Friends",
     description: "Your assistant talks with friends' assistants to plan things, sharing only what you choose.",
   },
+  {
+    // Voice calls (design §16, V1–V10): all on the devices; the server only keeps the switch.
+    id: "voiceCalls",
+    title: "Voice calls",
+    description: "Talk with your assistant hands-free. Speech is recognised and spoken on your device.",
+  },
 ] as const satisfies readonly AlphaFeature[];
 
 export type AlphaId = (typeof ALPHA_FEATURES)[number]["id"];
