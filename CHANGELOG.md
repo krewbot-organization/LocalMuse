@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.5](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.4...v0.7.5) (2026-12-02)
+
+
+### Bug Fixes
+
+* **account:** a join retried with the token its own session spent is let in ([#53](https://github.com/krewbot-organization/LocalMuse/issues/53)) ([e563733](https://github.com/krewbot-organization/LocalMuse/commit/e5637338edea5a1be970b14c065f840635e1b8c0))
+
 ## [0.7.4](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.3...v0.7.4) (2026-12-02)
 
 
