@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.3](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.2...v0.9.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* a call on the voice model never waits for other chats ([#69](https://github.com/krewbot-organization/LocalMuse/issues/69)) ([9e13df1](https://github.com/krewbot-organization/LocalMuse/commit/9e13df1b471a62ffa9f859cc318071ab7d43dbee))
+
 ## [0.9.2](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.1...v0.9.2) (2026-12-02)
 
 
