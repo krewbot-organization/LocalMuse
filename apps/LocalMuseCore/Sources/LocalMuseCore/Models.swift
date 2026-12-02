@@ -968,19 +968,19 @@ public struct AppsInfo: Codable, Hashable, Sendable {
 
 /// Voice calls' settings (design §16 V6, V10): the voice and whether the speech models may use mobile data.
 public struct VoiceSettingsInfo: Codable, Hashable, Sendable {
-    /// A Kokoro voice id ("af_heart"); a string so newer voices decode.
+    /// A PocketTTS voice id ("michael"); a string so newer voices decode.
     public var voice: String
     public var cellularDownload: Bool
-    public init(voice: String = "af_heart", cellularDownload: Bool = false) {
+    public init(voice: String = VoiceSettingsInfo.defaultVoice, cellularDownload: Bool = false) {
         self.voice = voice
         self.cellularDownload = cellularDownload
     }
 
-    /// The voices offered, in Settings → Voice's order, with their names there.
+    public static let defaultVoice = "michael"
+
+    /// The voices offered (V16), in Settings → Voice's order, with their names there.
     public static let voices: [(id: String, name: String)] = [
-        ("af_heart", "Heart (American)"), ("af_bella", "Bella (American)"), ("af_nicole", "Nicole (American)"),
-        ("am_michael", "Michael (American)"), ("am_fenrir", "Fenrir (American)"), ("bf_emma", "Emma (British)"),
-        ("bm_george", "George (British)"), ("bm_fable", "Fable (British)"),
+        ("michael", "Michael"), ("alba", "Alba"), ("george", "George"), ("mary", "Mary"), ("vera", "Vera"),
     ]
 }
 

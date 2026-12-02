@@ -2139,7 +2139,7 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     normal agent, which works with the Claude subscription at no extra cost. This reverses the 2026-11-08
     "realtime instead of parts" decision for now. Realtime with a user's own key: not decided.
   - **V2 — On-device Swift stack, built for smoothness:** FluidAudio (Apache 2.0): Silero voice detection,
-    Parakeet streaming recognition, Kokoro voices; Pipecat's Smart Turn model (BSD) for end of turn; Apple's
+    Parakeet streaming recognition, Kokoro voices (PocketTTS since V13); Pipecat's Smart Turn model (BSD) for end of turn; Apple's
     voice-processing audio (echo cancellation) so you can interrupt it. The reply is spoken sentence by
     sentence as it streams. Audio never leaves the device; the agent gets text over the existing connection,
     so the server needs no audio stack. Macs without Apple Silicon fall back to Apple's speech recognition
@@ -2181,6 +2181,26 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     read aloud (one to three short spoken sentences, no Markdown, long things in the chat). The built-in
     `voice-call` skill (server/src/skills/builtin/voice-call) has the rest: how to sound, reading a transcript,
     approvals by voice, one question at a time. It's exposed to the engines only while calls are on.
+- **Decisions after the first real calls (owner, 2026-12-02):** the owner found the voice robotic, the working
+  beep thin ("a person on their deathbed"), the status lines mechanical ("Searching the web", "Clicking") and the
+  first seconds of a call cutting itself off.
+  - **V13 — PocketTTS replaces Kokoro.** Kyutai's PocketTTS (through FluidAudio, `PocketTtsManager`) speaks on
+    calls; the owner compared samples ("Pocket is much better"). Kokoro also loaded "Ready" and rendered silence
+    where its Neural Engine graph can't run, and FluidAudio documents a robotic onset on the newest chips. The set
+    is `fluidaudio-0.18.5-2` (Parakeet and PocketTTS with the five voices, about 620 MB), same copy and script as
+    V10. A set that fails to load is logged, and the call uses Apple's voice.
+  - **V14 — The assistant says what it's doing.** Tool names are never spoken (this replaces V9). The
+    `voice-call` skill tells the assistant to say one natural first-person sentence before it starts using tools
+    ("Let me take a look.", "I'm checking your email."), once per request, never step by step (no "Clicking"),
+    with roughly how long when it'll take a while. What it writes before a tool is spoken right away. When it
+    works quietly, the call checks in on its own: after 8 seconds without speech, then every 15, with a different
+    line each time ("Still on it.", "Almost there."); not while an approval waits on the user.
+  - **V15 — The working sound** is a soft low bubble, picked by ear: two rounded notes (A2, then C♯3) rising a
+    touch and fading out over about two seconds, every four seconds.
+  - **V16 — Voices:** Michael by default; Settings → Voice offers Michael, Alba, George, Mary and Vera. A
+    settings.json still naming a Kokoro voice keeps loading and calls use Michael.
+  - **Cutting in, refined (by precedent):** words heard while it speaks stop it only when they're mostly not what
+    it's saying: before echo cancellation adapts, the microphone hears its own voice.
 
 **Push notifications:**
 

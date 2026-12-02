@@ -14,8 +14,14 @@ let root = URL(fileURLWithPath: args[1], isDirectory: true)
 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 _ = try await VoiceModelSet.load(root: root, download: true)
 
-var files: [VoiceModelManifest.File] = []
+// PocketTTS downloads all its voices; the set keeps only the ones offered (V16).
 let fm = FileManager.default
+for case let url as URL in fm.enumerator(at: root, includingPropertiesForKeys: nil)!.allObjects
+where url.pathExtension == "safetensors" && !VoiceModelSet.voices.contains(url.deletingPathExtension().lastPathComponent) {
+    try fm.removeItem(at: url)
+}
+
+var files: [VoiceModelManifest.File] = []
 let skip: Set<String> = ["manifest.json", ".DS_Store"]
 let all = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])!.allObjects
 for case let url as URL in all {

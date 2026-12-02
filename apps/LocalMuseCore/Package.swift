@@ -12,7 +12,7 @@ let package = Package(
         .library(name: "LocalMuseVoice", targets: ["LocalMuseVoice"]),
     ],
     dependencies: [
-        // Voice calls' on-device speech (design §16 V2): Parakeet recognition and the Kokoro voice. Pinned.
+        // Voice calls' on-device speech (design §16 V2): Parakeet recognition and the PocketTTS voice (V13). Pinned.
         .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.5"),
     ],
     targets: [

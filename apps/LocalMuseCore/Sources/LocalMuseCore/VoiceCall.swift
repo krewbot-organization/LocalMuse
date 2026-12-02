@@ -1,6 +1,7 @@
 // Voice calls (design §16, decisions V1–V10 of 2026-12-01): a turn-based call with your assistant. What you say is
 // recognised on the device and sent to the chat like a typed message; the assistant's reply is spoken sentence by
-// sentence as it streams; tool work is filled with a short spoken status; approvals are read aloud and answered by
+// sentence as it streams; the assistant says what it's doing in its own words, and the call checks in when a task runs
+// long (V14); approvals are read aloud and answered by
 // voice, except Ask-only ones, which wait on screen. This file is the part with no audio in it, so it can be tested:
 // the audio engine (LocalMuseUI/VoiceEngine.swift) only listens and speaks what these types decide.
 import Foundation
@@ -99,42 +100,40 @@ public struct SentenceStream: Equatable, Sendable {
     }
 }
 
-// MARK: - Spoken status while it works (V9)
+// MARK: - Checking in while it works (V14)
 
-public enum ToolStatusLine {
-    /// The line for a running tool, from its name as the chat shows it: "Search the web" → "Searching the web…".
-    /// A connector's "(linear)" is dropped. A name that doesn't start with a verb: "One moment…".
-    public static func line(for toolName: String) -> String {
-        var name = toolName.replacingOccurrences(of: #"\s*\([^)]*\)\s*$"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
-        name = name.replacingOccurrences(of: "?", with: "")
-        let words = name.split(separator: " ", maxSplits: 1).map(String.init)
-        guard let first = words.first, let verb = gerund(first) else { return "One moment…" }
-        let rest = words.count > 1 ? " " + person(words[1]) : ""
-        return verb + rest + "…"
-    }
+/// What the call says when the assistant has been quiet a while during a long task. The assistant says what it's
+/// doing in its own words (the voice-call skill); tool names and browser steps are never read out (V14).
+public enum CheckIn {
+    /// The first check-in, this long after anything was said; then one every `every`.
+    public static let first: TimeInterval = 8
+    public static let every: TimeInterval = 15
 
-    /// "the user's" → "your", "the user" → "you": the assistant is talking to the user.
-    private static func person(_ s: String) -> String {
-        s.replacingOccurrences(of: "the user's", with: "your").replacingOccurrences(of: "the user", with: "you")
-    }
-
-    private static let irregular: [String: String] = [
-        "run": "Running", "get": "Getting", "set": "Setting", "stop": "Stopping", "put": "Putting", "log": "Logging",
-        "plan": "Planning", "ask": "Asking", "list": "Listing", "open": "Opening", "be": "Being", "see": "Seeing",
-        "copy": "Copying", "go": "Going", "do": "Doing",
+    static let lines = [
+        "Still on it.", "Bear with me, I'm still working on it.", "Almost there.", "Just a little longer.",
+        "This one's taking a bit, hang on.", "Still going, one moment.",
     ]
-    /// Words a tool name may start with that aren't verbs.
-    private static let notVerbs: Set<String> = ["krewbot", "krewbot's", "calendar", "calendar,", "friends", "bug", "move", "check-ins", "let", "import"]
 
-    static func gerund(_ word: String) -> String? {
-        let w = word.lowercased()
-        if let g = irregular[w] { return g }
-        guard !notVerbs.contains(w), w.count > 1, w.allSatisfy({ $0.isLetter }) else { return nil }
-        var stem = w
-        if stem.hasSuffix("ie") { stem = String(stem.dropLast(2)) + "y" } else if stem.hasSuffix("e"), !stem.hasSuffix("ee") { stem.removeLast() }
-        let g = stem + "ing"
-        return g.prefix(1).uppercased() + g.dropFirst()
+    /// The `n`th check-in of a turn (0 first): never the same line twice in a row.
+    public static func line(_ n: Int) -> String { lines[n % lines.count] }
+}
+
+// MARK: - Cutting in (V8)
+
+public enum BargeIn {
+    /// Whether words heard while the assistant speaks are the user cutting in: two words or more (a cough isn't), and
+    /// not mostly the words it's saying. At a call's start, before echo cancellation has adapted, the microphone
+    /// hears the assistant's own voice and it cut itself off (TestFlight 2026-12-02).
+    public static func isUser(_ heard: String, saying: [String]) -> Bool {
+        let words = Self.words(heard)
+        guard words.count >= 2 else { return false }
+        let said = Set(saying.flatMap(Self.words))
+        let echoed = words.filter(said.contains).count
+        return Double(echoed) / Double(words.count) < 0.5
+    }
+
+    private static func words(_ s: String) -> [String] {
+        s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
     }
 }
 
@@ -167,7 +166,7 @@ public enum VoiceAnswer: Equatable, Sendable {
 public enum CallCue: Equatable, Sendable {
     /// Say these words (a sentence of the reply).
     case say(String)
-    /// Say a short status over the working tone (V9).
+    /// Check in while the assistant works quietly (V14), over the working sound.
     case status(String)
     /// Read an approval aloud. `byVoice`: a spoken yes or no answers it; otherwise it waits on screen (Ask-only).
     case approval(id: Int, prompt: String, byVoice: Bool)
@@ -184,12 +183,10 @@ public struct CallFollower: Sendable {
     private var streams: [String: SentenceStream] = [:]
     private var finished: Set<String> = []
     private var announcedApprovals: Set<Int> = []
-    private var announcedTools: Set<String> = []
-    private var lastStatus: Date?
+    /// When something was last said or heard; check-ins count from here.
     private var lastSpoke: Date?
+    private var checkIns = 0
     private var waitingForReply = false
-    /// No status line closer than this to the last one, or to the last sentence said.
-    public var statusGap: TimeInterval = 4
 
     public init(chatId: String, after messageId: String?) {
         self.chatId = chatId
@@ -197,9 +194,11 @@ public struct CallFollower: Sendable {
     }
 
     /// The user said something that was sent as message `id`: what comes after it is the reply.
-    public mutating func userSent(_ id: String) {
+    public mutating func userSent(_ id: String, now: Date = Date()) {
         after = id
         waitingForReply = true
+        lastSpoke = now
+        checkIns = 0
     }
 
     /// The user cut in: what's left of the current reply isn't said.
@@ -212,23 +211,19 @@ public struct CallFollower: Sendable {
         }
     }
 
-    public mutating func update(messages: [Message], approvals: [Approval], now: Date) -> [CallCue] {
+    /// `speaking`: the call is still saying something, so it isn't quiet.
+    public mutating func update(messages: [Message], approvals: [Approval], now: Date, speaking: Bool = false) -> [CallCue] {
         var cues: [CallCue] = []
+        if speaking { lastSpoke = now }
         let mine = replies(messages)
         for m in mine where !finished.contains(m.id) {
             var stream = streams[m.id] ?? SentenceStream()
-            let said = m.status == .streaming ? stream.feed(m.text) : stream.flush(m.text)
+            // What it wrote before a tool is finished ("Let me check your email."): said now, not when the turn ends.
+            var said = stream.flush(Self.textBeforeLastTool(m))
+            said += m.status == .streaming ? stream.feed(m.text) : stream.flush(m.text)
             streams[m.id] = stream
             for s in said { cues.append(.say(s)); lastSpoke = now }
             if m.status != .streaming { finished.insert(m.id) }
-            for case .tool(let t) in m.parts where t.status == .running && !announcedTools.contains(t.toolCallId) {
-                announcedTools.insert(t.toolCallId)
-                let quiet = [lastStatus, lastSpoke].compactMap { $0 }.allSatisfy { now.timeIntervalSince($0) >= statusGap }
-                if quiet && said.isEmpty {
-                    cues.append(.status(ToolStatusLine.line(for: t.name)))
-                    lastStatus = now
-                }
-            }
         }
         for a in approvals where a.status == .pending && (a.chatId == chatId || a.parentChatId == chatId) && !announcedApprovals.contains(a.id) {
             announcedApprovals.insert(a.id)
@@ -238,8 +233,19 @@ public struct CallFollower: Sendable {
         if waitingForReply, !mine.isEmpty, mine.allSatisfy({ $0.status != .streaming }), !pending {
             waitingForReply = false
             cues.append(.turnDone)
+        } else if waitingForReply, !pending, cues.isEmpty, let lastSpoke,
+                  now.timeIntervalSince(lastSpoke) >= (checkIns == 0 ? CheckIn.first : CheckIn.every) {
+            cues.append(.status(CheckIn.line(checkIns)))
+            checkIns += 1
+            self.lastSpoke = now
         }
         return cues
+    }
+
+    /// The text parts before the message's last tool: complete, since the assistant moved on to the tool.
+    static func textBeforeLastTool(_ m: Message) -> String {
+        guard let last = m.parts.lastIndex(where: { if case .tool = $0 { return true } else { return false } }) else { return "" }
+        return m.parts[..<last].compactMap { if case .text(let t) = $0 { return t.text } else { return nil } }.joined()
     }
 
     /// The assistant's messages after the last thing the user said.
