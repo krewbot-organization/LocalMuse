@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.5.1...v0.6.0) (2026-12-02)
+
+
+### Features
+
+* Workers beside Devices and Settings (D46) ([#36](https://github.com/krewbot-organization/LocalMuse/issues/36)) ([d55b097](https://github.com/krewbot-organization/LocalMuse/commit/d55b09785b7246e1a4c67291b1968d9245b7c52e))
+
+
+### Bug Fixes
+
+* signed in with a server, open it; no new server (D200) ([#39](https://github.com/krewbot-organization/LocalMuse/issues/39)) ([b5cf2e8](https://github.com/krewbot-organization/LocalMuse/commit/b5cf2e8bc1c530fcf4a6708c8c0c923c1b617baf))
+
 ## [0.5.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.5.0...v0.5.1) (2026-12-02)
 
 
