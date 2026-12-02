@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.2](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.1...v0.9.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* a bare price on a button is a choice, not buying ([#67](https://github.com/krewbot-organization/LocalMuse/issues/67)) ([bcf319b](https://github.com/krewbot-organization/LocalMuse/commit/bcf319b57a6ad8eb24f8c7c02e48c6cc1f8a29b8))
+
 ## [0.9.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.0...v0.9.1) (2026-12-02)
 
 
