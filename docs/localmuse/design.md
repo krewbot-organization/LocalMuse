@@ -355,7 +355,7 @@ This document records every decision from the two design interviews (2026-11-05 
     DeviceCheck tokens, App Attest attestations and assertions only to the relays
     pinned next to the publisher's team (`PublishedBuild.relayOrigins`: production
     `wss://localmuse-relay.threenineosevenllc.workers.dev` and staging
-    `wss://localmuse-relay-staging.threenineosevenllc.workers.dev`). Another relay gets none: connects carry an
+    `wss://krewbot-relay-staging.threenineosevenllc.workers.dev`). Another relay gets none: connects carry an
     empty `attest` (an `ATTEST=off` relay lets them in), and one that asks for attestation is home only for the
     device (`relay_not_allowed`). The Mac app makes its server's DeviceCheck token (`mac_devicecheck_token`,
     given the server's relay) under the same rule. A test runner or command-line tool isn't judged.

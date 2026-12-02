@@ -408,7 +408,9 @@ final class DeviceAttestationTests: XCTestCase {
         XCTAssertEqual(fields, ["attest": .string("")])
         // The publisher's, production and staging (by origin, wss or https).
         XCTAssertTrue(PublishedBuild.isPinned(URL(string: "wss://localmuse-relay.threenineosevenllc.workers.dev")!))
-        XCTAssertTrue(PublishedBuild.isPinned(URL(string: "wss://localmuse-relay-staging.threenineosevenllc.workers.dev/")!))
+        // Staging's relay is krewbot-relay-staging (the cloud's scripts/staging.env RELAY_URL); the old name is gone.
+        XCTAssertTrue(PublishedBuild.isPinned(URL(string: "wss://krewbot-relay-staging.threenineosevenllc.workers.dev/")!))
+        XCTAssertFalse(PublishedBuild.isPinned(URL(string: "wss://localmuse-relay-staging.threenineosevenllc.workers.dev/")!))
         XCTAssertTrue(PublishedBuild.isPinned(URL(string: "https://LOCALMUSE-relay.threenineosevenllc.workers.dev/v1/attest")!))
         XCTAssertFalse(PublishedBuild.isPinned(URL(string: "wss://localmuse-relay.threenineosevenllc.workers.dev.evil.com")!))
         XCTAssertFalse(PublishedBuild.isPinned(URL(string: "ws://localmuse-relay.threenineosevenllc.workers.dev")!))
