@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.0...v0.9.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* act on the user's own risk, and say the card has Always allow when they won't approve ([#64](https://github.com/krewbot-organization/LocalMuse/issues/64)) ([762680a](https://github.com/krewbot-organization/LocalMuse/commit/762680a29969b2e0a5cafbf51e42142681221593))
+* each ChatGPT model version once in the model menu ([#65](https://github.com/krewbot-organization/LocalMuse/issues/65)) ([da8ba6e](https://github.com/krewbot-organization/LocalMuse/commit/da8ba6e71b83e6b50f102dbd39ab46e38fda684f))
+
 ## [0.9.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.8.0...v0.9.0) (2026-12-02)
 
 
