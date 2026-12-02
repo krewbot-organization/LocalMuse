@@ -789,7 +789,7 @@ export class OpenCodeEngine implements ModelRuntime {
         }
         const models = (await client.model.list({ location })).data
           .filter((m) => m.providerID === providerId && m.enabled)
-          .map((m) => m.modelID);
+          .map((m) => m.id);
         return { models };
       })().finally(stop);
       return { url: attempt.url, instructions: attempt.instructions, finished, stop };
@@ -826,9 +826,11 @@ export class OpenCodeEngine implements ModelRuntime {
    */
   async signedInModels(providerId: string): Promise<Array<{ id: string; name: string }>> {
     const pick = (data: Awaited<ReturnType<OpenCodeClient["model"]["list"]>>["data"]) =>
-      data
-        .filter((m) => m.providerID === providerId && m.enabled && m.capabilities.tools && m.status !== "deprecated")
-        .map((m) => ({ id: m.modelID, name: m.name || m.modelID }));
+      distinctNames(
+        data
+          .filter((m) => m.providerID === providerId && m.enabled && m.capabilities.tools && m.status !== "deprecated")
+          .map((m) => ({ id: m.id, name: m.name || m.id })),
+      );
     const location = { directory: this.opts.runDir };
     const oc = this.running;
     const current = this.opts.provider();
@@ -1035,7 +1037,7 @@ export class OpenCodeEngine implements ModelRuntime {
     if (!models) {
       models = running.client.model
         .list()
-        .then(({ data }) => new Map(data.map((m) => [`${m.providerID}/${m.modelID}`, m.limit] as const)))
+        .then(({ data }) => new Map(data.map((m) => [`${m.providerID}/${m.id}`, m.limit] as const)))
         .catch(() => new Map());
       this.models.set(running, models);
     }
@@ -1307,6 +1309,18 @@ async function drain(stream: ReadableStream<Uint8Array> | number | undefined | n
       buf = buf.slice(i + 1);
     }
   }
+}
+
+/**
+ * One entry per model, each with a name of its own (seen 2026-12-02: "GPT-6.2 Sol" three times in the menu). OpenCode
+ * lists a model's versions (Sol, Sol Fast, Sol Pro) as models of their own: a session takes the version's `id`; its
+ * `modelID` is the model under it, the same for all of them. A name two versions share gets the id after it.
+ */
+export function distinctNames(models: Array<{ id: string; name: string }>): Array<{ id: string; name: string }> {
+  const unique = [...new Map(models.map((m) => [m.id, m])).values()];
+  const count = new Map<string, number>();
+  for (const m of unique) count.set(m.name, (count.get(m.name) ?? 0) + 1);
+  return unique.map((m) => ((count.get(m.name) ?? 0) > 1 && m.name !== m.id ? { id: m.id, name: `${m.name} (${m.id})` } : m));
 }
 
 /** Find the platform opencode binary installed by the @opencode/cli package. */
