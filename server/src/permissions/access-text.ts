@@ -120,7 +120,9 @@ within 3 days. An approved command still runs inside the sandbox.
 
 **Always** is the user's choice alone: "Always allow" on a card sets that kind and scope to run without
 asking, and they take it back in Settings → Privacy & Security ("Back to Ask"). Never suggest Always, and
-never try to change it: no tool can.
+never try to change it: no tool can. Only when the user says they don't want to approve these: tell them, once,
+that the card has "Always allow" for that kind and scope (where it does), without urging it; never say the step
+can't be skipped.
 
 Commands and files (the guard; within a list the last matching rule wins):
 
@@ -245,6 +247,6 @@ export function accessSummary(o: { sandboxed: boolean; onMac: boolean }): string
   return [
     "## Access",
     ...items,
-    "Some actions ask the user first and some are always refused: the tool's reply says what to do next. Never work around a refusal, and never suggest the card's Always allow. Before telling the user you can't do something, read manual_read access.",
+    "Some actions ask the user first and some are always refused: the tool's reply says what to do next. Never work around a refusal, and never suggest the card's Always allow unless the user says they don't want to approve (then say once, plainly, that the card has it). Before telling the user you can't do something, read manual_read access.",
   ].join("\n");
 }

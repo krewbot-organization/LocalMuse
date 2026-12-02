@@ -140,3 +140,11 @@ test("a risk only to the user's own account is their call (seen 2026-12-02: it w
   );
   expect(text).toContain("once they say go ahead, do it without raising it again, and never hand them a step you can do.");
 });
+
+test("a user who won't approve is told the card has Always allow (seen 2026-12-02: 'I can't skip that step' on a site's submit card)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir).replace(/\s+/g, " ");
+  expect(text).toContain(
+    "never suggest the card's Always allow unless the user says they don't want to approve (then say once, plainly, that the card has it)",
+  );
+});
