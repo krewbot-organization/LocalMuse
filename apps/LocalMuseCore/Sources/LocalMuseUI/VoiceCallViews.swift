@@ -100,7 +100,7 @@ public final class VoiceCallController {
         muted = false
         follower = CallFollower(chatId: chatId, after: session.messages[chatId]?.last?.id)
         phase = .starting
-        #if os(iOS)
+        #if os(iOS) && !targetEnvironment(simulator)
         callKit.start(name: assistantName,
                       onActivate: { [weak self] in Task { await self?.beginAudio() } },
                       onEnd: { [weak self] in self?.finish(nil) },
@@ -109,18 +109,28 @@ public final class VoiceCallController {
                           // CallKit refused (B: "The call couldn't start.", 2026-12-01): the call goes on in the app,
                           // without the lock screen, rather than not at all (recovery is invisible).
                           Logger(subsystem: "com.krewbot", category: "voice").error("CallKit refused the call: \(String(describing: error), privacy: .public)")
-                          do {
-                              try CallKitBridge.configureSession()
-                              try AVAudioSession.sharedInstance().setActive(true)
-                              Task { await self?.beginAudio() }
-                          } catch {
-                              self?.finish("The call couldn't start: \(error.localizedDescription)")
-                          }
+                          self?.startInApp()
                       })
+        #elseif os(iOS)
+        // The Simulator has no CallKit (it ends every call at once): the in-app call, as when CallKit refuses.
+        startInApp()
         #else
         Task { await beginAudio() }
         #endif
     }
+
+    #if os(iOS)
+    /// A call without CallKit: the app sets up the audio session itself.
+    private func startInApp() {
+        do {
+            try CallKitBridge.configureSession()
+            try AVAudioSession.sharedInstance().setActive(true)
+            Task { await beginAudio() }
+        } catch {
+            finish("The call couldn't start: \(error.localizedDescription)")
+        }
+    }
+    #endif
 
     public func end() {
         #if os(iOS)
