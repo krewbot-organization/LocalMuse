@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.3.0...v0.4.0) (2026-12-02)
+
+
+### Features
+
+* voice calls (alpha) ([#31](https://github.com/krewbot-organization/LocalMuse/issues/31)) ([9a78f43](https://github.com/krewbot-organization/LocalMuse/commit/9a78f43a279d24b8ea4fa07e4ac35b2d1f28b5cf))
+
+
+### Bug Fixes
+
+* iPhone QA issues of 2026-12-01 (web search, add-account card, duplicate message, chat screen) ([#29](https://github.com/krewbot-organization/LocalMuse/issues/29)) ([d224b1e](https://github.com/krewbot-organization/LocalMuse/commit/d224b1e683985920e83cf45225809ac343749e4c))
+
 ## [0.3.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.3...v0.3.0) (2026-12-01)
 
 
