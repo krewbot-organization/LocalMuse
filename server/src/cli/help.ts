@@ -13,6 +13,15 @@ export const COMMANDS: Record<string, CommandHelp> = {
     usage: ["krewbot serve", "On a Mac the KrewBot app runs it for you; the container runs it too. A bare krewbot prints this list."],
   },
   status: { summary: "what's set up and what's missing", usage: ["krewbot status"] },
+  name: {
+    summary: "the assistant's name: show it, rename it, or draw another",
+    usage: [
+      "krewbot name                 its name",
+      "krewbot name <name>          rename it (everywhere: the apps, the account page, friends)",
+      "krewbot name --another       a new generated name, saved",
+      "A new assistant gets a generated name; it's settings.json's assistantName.",
+    ],
+  },
   pair: {
     summary: "show a pairing QR and link for a new device",
     usage: [

@@ -996,6 +996,9 @@
       ]
     }
   },
+  "settings.suggestAssistantName": {
+    "name": "Remy"
+  },
   "settings.setAssistantName": {
     "info": {
       "serverId": "0mh8x2k1f0abcdefghijkl",

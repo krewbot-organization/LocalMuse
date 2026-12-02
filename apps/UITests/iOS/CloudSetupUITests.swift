@@ -59,8 +59,39 @@ final class CloudSetupUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Creating your private server'")).firstMatch
             .waitForExistence(timeout: 10))
         attachSettled(app, "cloud-creating", timeout: 0.5)
-        XCTAssertTrue(app.composer.waitForExistence(timeout: 30), "never reached the chat")
+        // The usual seeded server is set up: its chat. One whose setup isn't done (--first-run): its first run, which
+        // testHostedSetupStartsWithTheAssistantsName walks.
+        let ready = NSPredicate { _, _ in self.app.composer.exists || self.app.textFields["firstrun.name"].exists }
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: ready, evaluatedWith: nil)], timeout: 30), .completed, "never reached the chat")
         attachSettled(app, "cloud-ready")
+    }
+
+    /// Name D18: after the purchase and "Creating…", the hosted assistant's first run starts with its generated name
+    /// (never KrewBot), Another name, Skip; then the AI choice. Needs a server whose setup isn't done:
+    ///   SERVER_ARGS="--seed --first-run" apps/scripts/ui-tests.sh ios
+    func testHostedSetupStartsWithTheAssistantsName() throws {
+        let cloud = app.buttons["welcome.cloud"]
+        XCTAssertTrue(cloud.waitForExistence(timeout: 15))
+        cloud.tap()
+        let field = app.textFields["firstrun.name"]
+        let reached = NSPredicate { _, _ in self.app.composer.exists || field.exists }
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: reached, evaluatedWith: nil)], timeout: 30), .completed, "never created")
+        guard field.exists else { throw XCTSkip("The server is set up: run with SERVER_ARGS=\"--seed --first-run\"") }
+        let generated = field.value as? String ?? ""
+        XCTAssertFalse(generated.isEmpty)
+        XCTAssertNotEqual(generated, "KrewBot")
+        attachSettled(app, "cloud-name")
+        app.buttons["firstrun.anotherName"].tap()
+        let drawn = NSPredicate { _, _ in (field.value as? String ?? generated) != generated }
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: drawn, evaluatedWith: nil)], timeout: 10), .completed, "no new name")
+        let kept = field.value as? String ?? ""
+        // Skip keeps the suggestion shown: the AI choice comes next, and the assistant has that name.
+        app.buttons["firstrun.skipName"].tap()
+        XCTAssertTrue(app.staticTexts["Use free models"].waitForExistence(timeout: 10))
+        app.buttons["Back"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, kept)
+        attachSettled(app, "cloud-name-kept")
     }
 
     func testYourMacPairsWithACode() {

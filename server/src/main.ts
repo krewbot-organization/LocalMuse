@@ -532,6 +532,25 @@ switch (command) {
     c.close();
     break;
   }
+  case "name": {
+    // Name D18: the container's first setup offers this in its log; Settings → Assistant does the same in the apps.
+    const c = await localClient();
+    if (args[0] === "--another") {
+      const { assistantName: now } = await c.call("server.info", {});
+      const { name } = await c.call("settings.suggestAssistantName", { avoid: [now] });
+      await c.call("settings.setAssistantName", { name });
+      console.log(`Your assistant is now called ${name}. Another: krewbot name --another`);
+    } else if (args.length) {
+      const name = args.join(" ").trim();
+      if (!name || name.length > 60) fail("A name is 1 to 60 characters.", 2);
+      await c.call("settings.setAssistantName", { name });
+      console.log(`Your assistant is now called ${name}.`);
+    } else {
+      console.log((await c.call("server.info", {})).assistantName);
+    }
+    c.close();
+    break;
+  }
   case "finish-setup": {
     const c = await localClient();
     await c.call("setup.finish", {});

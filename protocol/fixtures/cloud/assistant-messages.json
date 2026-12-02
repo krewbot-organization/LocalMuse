@@ -279,6 +279,30 @@
       }
     },
     {
+      "name": "device list with the assistant's name (name D19)",
+      "kind": "lm-devices",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWRldmljZXMiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwiZGlkcyI6WyJVNXZ6VnNJM25IU285NWNNRjBpT2pudmltOU1XV19tSmRjTWx0WlZOWVlRIl0sImFzc2lzdGFudE5hbWUiOiJKdW5vIn0.imchE4fhfMu4Mky7h1VC7934w6ov6Tl_Mh-A00vxw5oCOz8ByQjFjVjJspjeeFvmV48aucNq4Uqo6wrRJwUO7w",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395,
+          "nonce": "n-0b6f2c",
+          "dids": [
+            "U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ"
+          ],
+          "assistantName": "Juno"
+        }
+      }
+    },
+    {
       "name": "device list, none paired",
       "kind": "lm-devices",
       "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWRldmljZXMiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwiZGlkcyI6W119.v7qXh_k3ktA3qqiwq0XGtq-P5eEV7jYrMTIleTwsqxoYAZjYkm-JP59Q7etrz4Hr9yf9KpRDjzgcFZ_7StjVGA",

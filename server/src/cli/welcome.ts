@@ -96,6 +96,11 @@ export async function serverWelcome(
 
   const paired = s.devices.list().filter((d) => !d.isHost).length;
   if (paired === 0) {
+    // Name D18: the container's first setup shows the generated name, and how to keep, change or redraw it.
+    const cli = `${inContainer ? "docker exec <container> " : ""}krewbot name`;
+    say(`Your assistant is called ${s.settings.assistantName}. To rename it: ${cli} <name>; for another suggestion: ${cli} --another.`);
+    say("(Or rename it later in the app: Settings.)");
+    say();
     // A fresh code on every start until a device pairs; the ones printed before stop working (S4).
     s.devices.dropOpenCodes();
     // No code that works on the home network only (2026-11-21): it waits for the relay or a tailnet.

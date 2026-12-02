@@ -660,7 +660,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // D113: in the main chat, and an alert: a notification on the apps that are open, pushed to the others.
     onGoodbye: async () => {
       notify(DELETED_WITH_ACCOUNT, "warning");
-      events.publish({ type: "alert", chatId: chats.mainChatId(), title: "KrewBot", body: DELETED_WITH_ACCOUNT });
+      events.publish({ type: "alert", chatId: chats.mainChatId(), title: settings.assistantName, body: DELETED_WITH_ACCOUNT });
       // The apps that are open remember it (D91: each app shows the deletion, and stops trying to reach it).
       events.publish({ type: "server.deleted" });
       await push.settled();
@@ -685,6 +685,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     spentFriendTickets: () => spentFriendTicketsFrom(db),
     friendsPaused: () => !friendsOn(),
     account: () => account.mirror(),
+    assistantName: () => settings.assistantName,
+  });
+  // Name D19: a rename (from any device, the assistant, or the file) reaches the cloud's copy at once.
+  settingsFile.onChange((next, prev) => {
+    if (next.assistantName !== prev.assistantName) gatewayMirror.nameChanged();
   });
   const relaySessions: RelaySessions = new RelaySessions({
     identity,
@@ -1033,7 +1038,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
     configured: () => !!relayUrl(),
     identity,
   };
-  const push = new Push({ devices, events, notifier: use.notifier({ settings, apnsHosts: opts.apnsHosts, relay: relayPush }) });
+  const push = new Push({
+    devices,
+    events,
+    assistantName: () => settings.assistantName,
+    notifier: use.notifier({ settings, apnsHosts: opts.apnsHosts, relay: relayPush }),
+  });
   const stopPush = opts.standby ? () => {} : push.start();
   const services: Services = {
     transcripts,

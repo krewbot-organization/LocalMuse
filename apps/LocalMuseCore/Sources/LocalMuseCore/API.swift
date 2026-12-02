@@ -28,6 +28,9 @@ public struct CatalogModel: Decodable, Sendable, Hashable, Identifiable {
     }
 }
 struct ModelsResult: Decodable { let models: [CatalogModel] }
+/// `settings.suggestAssistantName` (name D18): a generated name to offer, not saved.
+public struct SuggestedNameResult: Decodable, Sendable { public let name: String }
+struct SuggestNameParams: Encodable { let avoid: [String] }
 /// Settings → Usage (usage.get): tokens used today and this month by model, and each chat's context now.
 public struct UsageInfo: Decodable, Sendable, Equatable {
     public let today: [ModelUsage]
@@ -531,6 +534,10 @@ public extension Connection {
     }
     func setAssistantName(_ name: String) async throws -> ServerInfo {
         try await call("settings.setAssistantName", ["name": name], as: InfoResult.self).info
+    }
+    /// Name D18: another generated name for setup's "Another name", never one of `avoid`.
+    func suggestAssistantName(avoid: [String]) async throws -> String {
+        try await call("settings.suggestAssistantName", SuggestNameParams(avoid: avoid), as: SuggestedNameResult.self).name
     }
     func setUserName(_ name: String) async throws -> ServerInfo {
         try await call("settings.setUserName", ["name": name], as: InfoResult.self).info

@@ -95,7 +95,7 @@ final class PhoneUITests: XCTestCase {
         XCTAssertFalse(app.tabBars.buttons["Workers"].exists, "workers have no tab")
         openWorkersFromTheGear()
         app.waitFor("No workers yet")
-        app.waitFor("KrewBot starts one when a job needs to run on its own.")
+        app.waitFor(" starts one when a job needs to run on its own.")
         attachSettled(app, "workers-empty")
     }
 

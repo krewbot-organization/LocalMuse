@@ -582,7 +582,7 @@ public struct RootView: View {
             }
         }
         #endif
-        .navigationTitle(session.info?.assistantName ?? "KrewBot")
+        .navigationTitle(session.info?.assistantName ?? session.credentials.name)
         .alert("Rename chat", isPresented: .init(get: { renamingChat != nil }, set: { if !$0 { renamingChat = nil } })) {
             TextField("Title", text: $newTitle)
             Button("Rename") {

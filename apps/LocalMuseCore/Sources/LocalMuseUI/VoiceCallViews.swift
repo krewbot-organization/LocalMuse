@@ -92,7 +92,7 @@ public final class VoiceCallController {
         guard VoiceCalls.isOn(in: session.info), phase == .idle || { if case .ended = phase { return true } else { return false } }() else { return }
         self.session = session
         self.chatId = chatId
-        assistantName = session.info?.assistantName ?? "KrewBot"
+        assistantName = session.info?.assistantName ?? session.credentials.name
         heard = ""
         approvalOnScreen = nil
         voiceApproval = nil
@@ -516,7 +516,7 @@ struct CallButton: View {
             .foregroundStyle(.secondary)
             .disabled(!session.isConnected || VoiceCallController.shared.inCall)
             .help("Call")
-            .accessibilityLabel("Call \(session.info?.assistantName ?? "KrewBot")")
+            .accessibilityLabel("Call \(session.info?.assistantName ?? session.credentials.name)")
             .accessibilityIdentifier("chat.call")
         }
     }

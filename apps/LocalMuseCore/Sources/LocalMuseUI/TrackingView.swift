@@ -97,7 +97,7 @@ struct TrackingView: View {
 
     private func chatTitle(_ item: TrackingItem) -> String {
         guard let chat = session.chats.first(where: { $0.id == item.chatId }), chat.kind != .main else {
-            return session.info?.assistantName ?? "KrewBot"
+            return session.info?.assistantName ?? session.credentials.name
         }
         return chat.title
     }

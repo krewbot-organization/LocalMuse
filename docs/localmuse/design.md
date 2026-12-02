@@ -521,13 +521,15 @@ This document records every decision from the two design interviews (2026-11-05 
   10 min), a heartbeat at the next beat, an idle hand-over after another window. `lm-heartbeat` goes every 60 s
   while up (not once handed over), each timed from the last, so a resumed machine sends one rather than the
   ones it missed while frozen (D12); the first one after OpenCode's free models refused a turn carries
-  `freeLimit: true` (D148, optional; the gateway warns the owner). `lm-devices {dids, names?, removed?, guests?}` is the relay device list, sent on
+  `freeLimit: true` (D148, optional; the gateway warns the owner). `lm-devices {dids, names?, removed?, guests?, assistantName?}` is the relay device list, sent on
   start and on resume (the **up report**, even when nothing changed) and on every add or remove, so the
   gateway wakes the machine only for current devices (R23). It lists, as `removed`, the keys removed from its
   KrewBot accounts (a join's wake is refused for them) and, as `guests`, the accounts it's shared with (whose
   joins may wake it besides the owner's; 2026-11-28, apple-sign-in-spec §10). It also carries, as `names` (the cloud's D144), each
   listed device's name as the apps list it (numbered, at most 64 characters; absent when none), which the admin
-  console shows next to the device's key. `server.info.hosted` (required, C5) tells the apps; a hosted
+  console shows next to the device's key, and as `assistantName` (name D19) the assistant's own name (settings.json
+  `assistantName`, at most 64 characters), sent again at once on every rename, which the cloud keeps as its copy
+  for the account page while the assistant sleeps. `server.info.hosted` (required, C5) tells the apps; a hosted
   assistant's devices sign in with Apple and join through the account (D165); others pair with Add device on a
   paired Mac, like on any assistant, through the relay only (the link has no addresses; the cloud's D135, which
   replaced B11's "devices only from the account"). `krewbot pair` on its machine says to use Add device. `test/e2e/hosted-gateway.test.ts` boots a real
@@ -868,7 +870,17 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   heading). The agent maintains them with its file tools; the folder is a git repo, committed once per agent
   reply that changed it.
 - **Identity:**
-  - You name the assistant at first run (the default is the app name).
+  - **The assistant's name (name D18–D20):** one name per assistant, its own: settings.json `assistantName`,
+    what it calls itself and what the switcher, the account page, notifications and friends show. Renaming it
+    anywhere (Settings, the account page through a joined device, `krewbot name`, the assistant's
+    settings_update, the file) renames it everywhere; a hosted assistant sends it to the cloud's copy with its
+    device list. A new assistant gets a generated name at its first start, from the curated list in
+    `server/src/settings/assistant-names.ts` (about 200 short first names that read well in any language and
+    aren't tied to a gender; never "KrewBot"). The first run starts with it in an editable field, with Another
+    name (`settings.suggestAssistantName {avoid}`, never one of the device's other assistants) and Skip (keeps
+    it); a container's log says how to keep or change it (`krewbot name`). An existing assistant still on the
+    old default ("KrewBot", or none) gets a generated name once, at its first start on this version; a name a
+    person set (kv `assistant.nameChosen`, set by any rename) is never replaced.
   - Built-in instructions are ours and update with the app.
   - The **SOUL.md and MEMORY.md cards** at the end of Settings → KrewBot open each page to read and edit, with
     Undo for the assistant's latest change.
@@ -1799,7 +1811,8 @@ Messages and container behaviour:
   final version. The log's numbering then has holes, so a catch-up applies what's there and doesn't treat
   the holes as missing events.
 - **First run (approved 2026-11-07):** on the Mac, two screens before the first chat: connect a model (all
-  five providers side by side) and name the assistant. Finishing (`setup.finish`) posts "KrewBot is set
+  five providers side by side) and name the assistant (since name D18, the first screen: its generated name,
+  editable, with Another name and Skip, on every device that runs the first run, hosted ones included). Finishing (`setup.finish`) posts "KrewBot is set
   up." to the main chat and the assistant writes a greeting; that reply is the model check, so a key that
   doesn't work returns to the model screen with the reason. Servers that already had a model count as
   set up.
