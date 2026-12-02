@@ -77,6 +77,7 @@ import { friendSessionProfile, fullAccessProfile, sandboxedProfile, type Sandbox
 import { HarnessGate } from "./browser/harness-gate.ts";
 import { outsideSandboxTools } from "./mcp/tools/outside-sandbox.ts";
 import type { Platform, ServerInfo } from "./protocol/models.ts";
+import { callVoice } from "./protocol/models.ts";
 import { buildRouter } from "./rpc/handlers.ts";
 import type { Engine } from "./browser/chrome.ts";
 import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-engine.ts";
@@ -1779,7 +1780,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ...(alphaOn(settingsFile.value, "voiceCalls")
         ? {
             voice: {
-              voice: settingsFile.value.voice?.voice ?? "af_heart",
+              voice: callVoice(settingsFile.value.voice?.voice),
               cellularDownload: settingsFile.value.voice?.cellularDownload ?? false,
             },
           }

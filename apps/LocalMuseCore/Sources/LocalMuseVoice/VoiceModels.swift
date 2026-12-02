@@ -1,6 +1,6 @@
-// The speech models a call runs on (design §16, V2 and V10): Parakeet's streaming recognition, which also hears when
-// you've finished (its end-of-utterance token), and the Kokoro voice. They're downloaded once, when voice calls are
-// turned on, from KrewBot's own copy (never from Hugging Face): `scripts/voice-models.sh` has FluidAudio fetch exactly
+// The speech models a call runs on (design §16, V2, V10, V13): Parakeet's streaming recognition, which also hears
+// when you've finished (its end-of-utterance token), and Kyutai's PocketTTS voice. They're downloaded once, when
+// voice calls are turned on, from KrewBot's own copy (never from Hugging Face): `scripts/voice-models.sh` has FluidAudio fetch exactly
 // what it loads into a folder laid out as below, and uploads that folder with a manifest of every file's SHA-256.
 // The apps download the manifest's files into the same layout and load them with FluidAudio kept offline.
 import CoreML
@@ -9,7 +9,7 @@ import FluidAudio
 
 public enum VoiceModelSet {
     /// The set's name in the copy's paths; a new FluidAudio version or model change is a new set.
-    public static let version = "fluidaudio-0.18.5-1"
+    public static let version = "fluidaudio-0.18.5-2"
 
     /// Where the copy is served (the update server's `models/` folder, docs/releasing.md).
     public static let base = URL(string: "https://krewbot-updates.threenineosevenllc.workers.dev/models/")!
@@ -17,9 +17,9 @@ public enum VoiceModelSet {
     /// The manifest of this set: every file's path, size and SHA-256.
     public static var manifestURL: URL { base.appendingPathComponent(version).appendingPathComponent("manifest.json") }
 
-    /// Voices offered (V6); the Settings → Voice list in LocalMuseCore (VoiceSettingsInfo.voices) is the same.
-    public static let voices = ["af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george", "bm_fable"]
-    public static let defaultVoice = "af_heart"
+    /// Voices offered (V6, V16); the Settings → Voice list in LocalMuseCore (VoiceSettingsInfo.voices) is the same.
+    public static let voices = ["michael", "alba", "george", "mary", "vera"]
+    public static let defaultVoice = "michael"
 
     /// Recognition chunk: 320 ms is the middle of Parakeet EOU's three, quick enough and steady on older iPhones.
     static let chunk: StreamingChunkSize = .ms320
@@ -34,8 +34,8 @@ public enum VoiceModelSet {
         if !download { ModelRegistry.baseURL = base.appendingPathComponent(version).absoluteString }
         let asr = StreamingEouAsrManager(chunkSize: chunk, eouDebounceMs: 800)
         try await asr.loadModels(to: asrRoot(root))
-        let tts = KokoroAneManager(variant: .english, defaultVoice: voices.contains(voice) ? voice : defaultVoice, directory: ttsRoot(root))
-        try await tts.initialize(preloadVoices: download ? Set(voices) : nil)
+        let tts = PocketTtsManager(defaultVoice: voices.contains(voice) ? voice : defaultVoice, directory: ttsRoot(root))
+        try await tts.initialize()
         if download {
             // Every offered voice is in the set, so switching voices never downloads.
             for v in voices { _ = try await tts.synthesize(text: "Hi.", voice: v) }
@@ -46,7 +46,7 @@ public enum VoiceModelSet {
 
 public struct LoadedVoiceModels: Sendable {
     public let asr: StreamingEouAsrManager
-    public let tts: KokoroAneManager
+    public let tts: PocketTtsManager
 }
 
 /// The copy's manifest: what to download, and what each file must hash to.

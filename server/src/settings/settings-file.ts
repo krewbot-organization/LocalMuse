@@ -15,6 +15,7 @@ import {
   FriendSharing,
   AVATAR_COLORS,
   CALL_VOICES,
+  OLD_CALL_VOICES,
   PermissionValue,
   PROVIDER_IDS,
 } from "../protocol/models.ts";
@@ -553,13 +554,16 @@ export const SettingsSchema = Type.Object(
         {
           voice: Type.Optional(
             Type.Union(
-              CALL_VOICES.map((v) => Type.Literal(v)),
-              { description: "The voice the assistant speaks with on calls (default af_heart)" },
+              [...CALL_VOICES, ...OLD_CALL_VOICES].map((v) => Type.Literal(v)),
+              {
+                description:
+                  "The voice the assistant speaks with on calls: michael, alba, george, mary or vera (default michael; older Kokoro names read as michael)",
+              },
             ),
           ),
           cellularDownload: Type.Optional(
             Type.Boolean({
-              description: "The call speech models (about 320 MB) may download over mobile data (default false: Wi-Fi only)",
+              description: "The call speech models (about 620 MB) may download over mobile data (default false: Wi-Fi only)",
             }),
           ),
         },

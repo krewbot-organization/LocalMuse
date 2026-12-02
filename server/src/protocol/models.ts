@@ -1065,13 +1065,30 @@ export const Appearance = Type.Object({
 });
 export type Appearance = Static<typeof Appearance>;
 
-/** Kokoro voices offered for calls (design §16 V6); af_heart is the default. */
-export const CALL_VOICES = ["af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george", "bm_fable"] as const;
+/** PocketTTS voices offered for calls (design §16 V13, V16); michael is the default. */
+export const CALL_VOICES = ["michael", "alba", "george", "mary", "vera"] as const;
+export const DEFAULT_CALL_VOICE = "michael" as const;
+/** The Kokoro voices calls used before V13: still accepted in settings.json, so a file naming one keeps loading,
+ * and read as the default. */
+export const OLD_CALL_VOICES = [
+  "af_heart",
+  "af_bella",
+  "af_nicole",
+  "am_michael",
+  "am_fenrir",
+  "bf_emma",
+  "bm_george",
+  "bm_fable",
+] as const;
+/** The voice calls use for what settings.json says: an old or missing voice is the default. */
+export function callVoice(v: string | undefined): (typeof CALL_VOICES)[number] {
+  return (CALL_VOICES as readonly string[]).includes(v ?? "") ? (v as (typeof CALL_VOICES)[number]) : DEFAULT_CALL_VOICE;
+}
 /** Voice calls (settings.json `voice`, alpha `voiceCalls`): the voice and how the speech models download. */
 export const VoiceSettings = Type.Object({
   voice: Type.Union(CALL_VOICES.map((v) => Type.Literal(v))),
   cellularDownload: Type.Boolean({
-    description: "The speech models (about 320 MB) may download over mobile data (default false: Wi-Fi only)",
+    description: "The speech models (about 620 MB) may download over mobile data (default false: Wi-Fi only)",
   }),
 });
 export type VoiceSettings = Static<typeof VoiceSettings>;

@@ -1,5 +1,6 @@
 // Voice calls (design §16, V1–V10; alpha `voiceCalls`): a turn-based call with the assistant in one chat. You speak,
-// what you said goes in as a message, the reply is spoken sentence by sentence; tool work gets a short spoken status,
+// what you said goes in as a message, the reply is spoken sentence by sentence; the assistant says what it's doing and the
+// call checks in on long tasks (V14);
 // approvals are read out and a spoken yes or no answers them (Ask-only ones need a tap). On the iPhone the call is a
 // CallKit call (lock screen, Dynamic Island, AirPods, CarPlay); on the Mac it's a window over the app.
 // What's decided here without audio is in LocalMuseCore/VoiceCall.swift; the audio in LocalMuseVoice.
@@ -41,9 +42,15 @@ public final class VoiceModelStore {
     func models() async -> LoadedVoiceModels? {
         guard CallEngines.fluidAudioSupported, case .ready(let root) = state else { return nil }
         if let loaded, loaded.root == root { return loaded.models }
-        guard let m = try? await VoiceModelSet.load(root: root) else { return nil }
-        loaded = (root, m)
-        return m
+        do {
+            let m = try await VoiceModelSet.load(root: root)
+            loaded = (root, m)
+            return m
+        } catch {
+            // The call still works, with the system's voice; the log says why (TestFlight 2026-12-02: "Ready" but robotic).
+            Logger(subsystem: "com.krewbot", category: "voice").error("speech models didn't load, using the system voice: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
     }
 }
 
@@ -82,6 +89,8 @@ public final class VoiceCallController {
     /// The approval a spoken yes or no answers now.
     private var voiceApproval: Int?
     private var waitingForReply = false
+    /// The last few sentences given to say: words heard that are mostly these are its own voice (BargeIn).
+    private var saying: [String] = []
     private var tasks: [Task<Void, Never>] = []
     #if os(iOS)
     private let callKit = CallKitBridge()
@@ -158,6 +167,7 @@ public final class VoiceCallController {
         audio = nil
         follower = nil
         heard = ""
+        saying = []
         levels = Array(repeating: 0, count: levels.count)
         phase = message.map { .ended($0) } ?? .idle
     }
@@ -170,7 +180,7 @@ public final class VoiceCallController {
         let speaker: CallSpeaker
         if let models = await VoiceModelStore.shared.models() {
             listener = await ParakeetListener(asr: models.asr)
-            speaker = KokoroSpeaker(tts: models.tts, voice: voice)
+            speaker = PocketSpeaker(tts: models.tts, voice: voice)
         } else {
             guard await Self.speechAllowed(), let l = AppleListener() else {
                 return finishCall("Allow Speech Recognition for KrewBot in Settings to call.")
@@ -233,8 +243,8 @@ public final class VoiceCallController {
             levels.append(l)
         case .partial(let text):
             heard = text
-            // Talking over the assistant stops it (V8); two words, so a cough doesn't.
-            if phase == .speaking, text.split(separator: " ").count >= 2 { bargeIn() }
+            // Talking over the assistant stops it (V8); its own voice coming back doesn't.
+            if phase == .speaking, BargeIn.isUser(text, saying: saying) { bargeIn() }
         case .turn(let text):
             heard = ""
             // While it speaks, what's heard is its own voice unless the user cut in (which moves to listening).
@@ -250,6 +260,11 @@ public final class VoiceCallController {
         }
     }
 
+    private func say(_ sentence: String) {
+        saying = Array((saying + [sentence]).suffix(3))
+        audio?.say(sentence)
+    }
+
     private func bargeIn() {
         audio?.stopSpeaking()
         if let session, let chatId { follower?.interrupted(session.messages[chatId] ?? []) }
@@ -262,7 +277,7 @@ public final class VoiceCallController {
             voiceApproval = nil
             approvalOnScreen = nil
             Task { try? await session.decide(id, approve: answer == .yes) }
-            audio.say(answer == .yes ? "Okay." : "Okay, I won't.")
+            say(answer == .yes ? "Okay." : "Okay, I won't.")
             phase = .speaking
             return
         }
@@ -275,7 +290,7 @@ public final class VoiceCallController {
                 follower?.userSent(sent.id)
             } catch {
                 waitingForReply = false
-                audio.say("I couldn't send that. \(error.localizedDescription)")
+                say("I couldn't send that. \(error.localizedDescription)")
                 phase = .speaking
             }
         }
@@ -283,7 +298,7 @@ public final class VoiceCallController {
 
     private func tick() {
         guard let session, let chatId, var follower, let audio else { return }
-        let cues = follower.update(messages: session.messages[chatId] ?? [], approvals: session.approvals, now: Date())
+        let cues = follower.update(messages: session.messages[chatId] ?? [], approvals: session.approvals, now: Date(), speaking: audio.speaking)
         self.follower = follower
         if let a = approvalOnScreen, session.approvals.first(where: { $0.id == a.id })?.status != .pending {
             approvalOnScreen = nil
@@ -292,14 +307,14 @@ public final class VoiceCallController {
         for cue in cues {
             switch cue {
             case .say(let s):
-                audio.say(s)
+                say(s)
                 phase = .speaking
             case .status(let s):
-                audio.say(s)
+                say(s)
                 audio.setWorking(true)
                 phase = .speaking
             case .approval(let id, let prompt, let byVoice):
-                audio.say(prompt)
+                say(prompt)
                 phase = .speaking
                 approvalOnScreen = session.approvals.first { $0.id == id }
                 if byVoice { voiceApproval = id }
@@ -586,7 +601,7 @@ struct VoiceSettingsSection: View {
             }
             if let error { Text(error).foregroundStyle(MuseTheme.danger) }
         } footer: {
-            Text("Calls hear and speak on this device; nothing you say is sent anywhere as audio. The speech models (about 320 MB) download once, over Wi-Fi unless you allow mobile data. Until they're here, calls use the system's voice.")
+            Text("Calls hear and speak on this device; nothing you say is sent anywhere as audio. The speech models (about 620 MB) download once, over Wi-Fi unless you allow mobile data. Until they're here, calls use the system's voice.")
         }
     }
 

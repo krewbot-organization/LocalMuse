@@ -31,17 +31,15 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(s.flush(text), ["Your day", "9:00 standup", "Lunch with Ana", "See a link for more"])
     }
 
-    // MARK: Status lines
+    // MARK: Cutting in
 
-    func testStatusLineFromTheToolName() {
-        XCTAssertEqual(ToolStatusLine.line(for: "Search the web"), "Searching the web…")
-        XCTAssertEqual(ToolStatusLine.line(for: "Read a web page"), "Reading a web page…")
-        XCTAssertEqual(ToolStatusLine.line(for: "Run a command"), "Running a command…")
-        XCTAssertEqual(ToolStatusLine.line(for: "Create a calendar event"), "Creating a calendar event…")
-        XCTAssertEqual(ToolStatusLine.line(for: "Ask the user for a secret"), "Asking you for a secret…")
-        XCTAssertEqual(ToolStatusLine.line(for: "list issues (linear)"), "Listing issues…")
-        XCTAssertEqual(ToolStatusLine.line(for: "KrewBot's status"), "One moment…")
-        XCTAssertEqual(ToolStatusLine.line(for: "Let KrewBot use Calendar?"), "One moment…")
+    func testItsOwnVoiceComingBackIsNotTheUserCuttingIn() {
+        let saying = ["Let me take a look at your calendar.", "You have lunch with Ana at one."]
+        XCTAssertFalse(BargeIn.isUser("look at your calendar", saying: saying))
+        XCTAssertFalse(BargeIn.isUser("lunch with Anna at one", saying: saying))
+        XCTAssertFalse(BargeIn.isUser("wait", saying: saying))
+        XCTAssertTrue(BargeIn.isUser("wait stop", saying: saying))
+        XCTAssertTrue(BargeIn.isUser("no actually move it to Friday", saying: saying))
     }
 
     // MARK: Yes or no
@@ -89,17 +87,44 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(f.update(messages: all, approvals: [], now: t0), [])
     }
 
-    func testOneStatusPerToolAndNotRightAfterSpeech() {
+    func testToolNamesAreNeverSpokenAndWhatItSaidBeforeAToolIsSaidRightAway() {
         let t0 = Date(timeIntervalSince1970: 100)
         var f = CallFollower(chatId: "c1", after: nil)
-        f.userSent("u1")
-        var m = [msg("u1", .user, "check"), msg("a1", .agent, "", .streaming, tools: [tool("t1", "Search the web")])]
-        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0), [.status("Searching the web…")])
-        m[1] = msg("a1", .agent, "", .streaming, tools: [tool("t1", "Search the web"), tool("t2", "Read a web page")])
-        // Too soon after the last status: nothing, and t2 isn't said later either.
-        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 1), [])
-        m[1] = msg("a1", .agent, "", .streaming, tools: [tool("t1", "Search the web"), tool("t2", "Read a web page"), tool("t3", "Read a web page")])
-        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 10), [.status("Reading a web page…")])
+        f.userSent("u1", now: t0)
+        var m = [msg("u1", .user, "check"), msg("a1", .agent, "Let me check your email.", .streaming, tools: [tool("t1", "Search mail")])]
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 1), [.say("Let me check your email.")])
+        m[1] = msg("a1", .agent, "Let me check your email.", .streaming, tools: [tool("t1", "Search mail"), tool("t2", "Click a link")])
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 2), [])
+    }
+
+    func testItChecksInWhenALongTaskIsQuietWithADifferentLineEachTime() {
+        let t0 = Date(timeIntervalSince1970: 100)
+        var f = CallFollower(chatId: "c1", after: nil)
+        f.userSent("u1", now: t0)
+        let m = [msg("u1", .user, "book it"), msg("a1", .agent, "", .streaming, tools: [tool("t1", "Open a page")])]
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 7), [])
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 8), [.status(CheckIn.line(0))])
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 20), [])
+        // Still speaking: not quiet, so the clock restarts when it stops.
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 22, speaking: true), [])
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 36), [])
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 37), [.status(CheckIn.line(1))])
+        XCTAssertNotEqual(CheckIn.line(0), CheckIn.line(1))
+        // Waiting on the user's OK isn't working: no check-ins.
+        XCTAssertEqual(f.update(messages: m, approvals: [approval(7, "Pay")], now: t0 + 90).filter { if case .status = $0 { true } else { false } }, [])
+    }
+
+    func testTheWorkingSoundIsALowSoftBubble() {
+        let rate = 24_000.0
+        let s = WorkingTone.samples(rate: rate)
+        XCTAssertEqual(Double(s.count) / rate, 2.42, accuracy: 0.01)
+        XCTAssertLessThan(s.map(abs).max()!, 0.6)
+        XCTAssertLessThan(s.suffix(100).map(abs).max()!, 0.001, "it fades out")
+        // Low: about 110 Hz, counted from zero crossings in its first half second.
+        let start = s.prefix(Int(rate / 2))
+        let crossings = zip(start, start.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count
+        XCTAssertLessThan(Double(crossings) * 2, 300)
+        XCTAssertGreaterThanOrEqual(WorkingTone.every, 4)
     }
 
     func testApprovalsReadOnceAskOnlyNeedsATapAndTheTurnWaitsForThem() {
@@ -233,6 +258,21 @@ final class VoiceCallTests: XCTestCase {
         health.peak = 0.002
         XCTAssertEqual(MicCheck.decide(health, retried: false), .fine, "a quiet room is fine")
         XCTAssertEqual(MicCheck.decide(health, retried: true), .fine)
+    }
+
+    // MARK: The published model set
+
+    /// Downloads nothing: point KREWBOT_VOICE_MODELS at a folder holding the set (apps/scripts/voice-models.sh builds
+    /// one). The voice must make sound: Kokoro loaded "Ready" and rendered silence (2026-12-02).
+    func testThePublishedModelSetLoadsAndSpeaks() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["KREWBOT_VOICE_MODELS"] else { throw XCTSkip("set KREWBOT_VOICE_MODELS") }
+        let models = try await VoiceModelSet.load(root: URL(fileURLWithPath: dir, isDirectory: true))
+        for voice in VoiceModelSet.voices {
+            let buffers = try await PocketSpeaker(tts: models.tts, voice: voice).audio(for: "Let me take a look at your calendar.")
+            let seconds = buffers.reduce(0.0) { $0 + Double($1.frameLength) / $1.format.sampleRate }
+            XCTAssertGreaterThan(seconds, 1, voice)
+            XCTAssertGreaterThan(buffers.map { CallAudio.peak($0) }.max() ?? 0, 0.05, "\(voice) is silent")
+        }
     }
 
     // MARK: CallKit

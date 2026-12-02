@@ -1,6 +1,6 @@
 // A call's audio (design §16, V2): the microphone through Apple's voice processing (echo cancellation, so you can
 // talk over the assistant), into a listener that hears what you say and when you've finished, and sentences spoken
-// through one player on the same engine. Two of each: FluidAudio's (Parakeet, Kokoro) on Apple Silicon in English,
+// through one player on the same engine. Two of each: FluidAudio's (Parakeet, PocketTTS) on Apple Silicon in English,
 // Apple's own speech elsewhere (Intel Macs, other languages). Nothing here leaves the device.
 import AVFoundation
 import Foundation
@@ -233,14 +233,14 @@ public final class CallAudio: @unchecked Sendable {
     /// Forget what's been heard so far.
     public func resetListening() { listener.reset() }
 
-    /// A soft tone every two seconds while the assistant works and says nothing (V9).
+    /// A soft low bubble every few seconds while the assistant works and says nothing (V15).
     public func setWorking(_ on: Bool) {
         toneTask?.cancel()
         toneTask = nil
         guard on else { return }
         toneTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(WorkingTone.every * 1_000_000_000))
                 guard let self, !Task.isCancelled, !self.speaking else { continue }
                 self.player.scheduleBuffer(self.tone(), completionHandler: nil)
             }
@@ -280,16 +280,11 @@ public final class CallAudio: @unchecked Sendable {
     }
 
     private func tone() -> AVAudioPCMBuffer {
-        let rate = playFormat.sampleRate
-        let n = AVAudioFrameCount(rate * 0.12)
+        let samples = WorkingTone.samples(rate: playFormat.sampleRate)
+        let n = AVAudioFrameCount(samples.count)
         let b = AVAudioPCMBuffer(pcmFormat: playFormat, frameCapacity: n)!
         b.frameLength = n
-        let data = b.floatChannelData![0]
-        for i in 0..<Int(n) {
-            let t = Double(i) / rate
-            let fade = min(1, min(t, 0.12 - t) / 0.03)
-            data[i] = Float(sin(2 * .pi * 660 * t) * 0.06 * fade)
-        }
+        samples.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
         return b
     }
 
@@ -325,7 +320,31 @@ public final class CallAudio: @unchecked Sendable {
     }
 }
 
-// MARK: - FluidAudio: Parakeet listens, Kokoro speaks
+/// The sound while the assistant works (V15, picked by ear 2026-12-02): a soft low bubble, two rounded notes (A2,
+/// then C♯3) that rise a touch and fade out over about two seconds, every four seconds.
+public enum WorkingTone {
+    public static let every: TimeInterval = 4
+
+    public static func samples(rate: Double) -> [Float] {
+        let notes: [(freq: Double, start: Double, length: Double, decay: Double, amp: Double, overtone: Double)] = [
+            (110, 0, 2.0, 0.45, 0.24, 0.18), (138.6, 0.22, 2.2, 0.55, 0.20, 0.15),
+        ]
+        var out = [Float](repeating: 0, count: Int(rate * 2.42))
+        for n in notes {
+            var phase = 0.0
+            let first = Int(n.start * rate)
+            for i in 0..<Int(n.length * rate) where first + i < out.count {
+                let t = Double(i) / rate
+                phase += 2 * .pi * n.freq * (1 + 0.05 * min(1, t / 0.12)) / rate
+                let envelope = min(1, t / 0.03) * exp(-max(0, t - 0.03) / n.decay) * min(1, (n.length - t) / 0.3)
+                out[first + i] += Float(n.amp * envelope * (sin(phase) + n.overtone * sin(2 * phase)))
+            }
+        }
+        return out
+    }
+}
+
+// MARK: - FluidAudio: Parakeet listens, PocketTTS speaks
 
 public final class ParakeetListener: CallListener, @unchecked Sendable {
     public var onPartial: (@Sendable (String) -> Void)?
@@ -370,18 +389,18 @@ public final class ParakeetListener: CallListener, @unchecked Sendable {
     }
 }
 
-public final class KokoroSpeaker: CallSpeaker, @unchecked Sendable {
-    private let tts: KokoroAneManager
+public final class PocketSpeaker: CallSpeaker, @unchecked Sendable {
+    private let tts: PocketTtsManager
     private let voice: String
 
-    public init(tts: KokoroAneManager, voice: String) {
+    public init(tts: PocketTtsManager, voice: String) {
         self.tts = tts
         self.voice = voice
     }
 
     public func audio(for sentence: String) async throws -> [AVAudioPCMBuffer] {
         let r = try await tts.synthesizeDetailed(text: sentence, voice: voice)
-        let format = AVAudioFormat(standardFormatWithSampleRate: Double(r.sampleRate), channels: 1)!
+        let format = AVAudioFormat(standardFormatWithSampleRate: Double(PocketTtsConstants.audioSampleRate), channels: 1)!
         guard let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(r.samples.count)) else { return [] }
         b.frameLength = AVAudioFrameCount(r.samples.count)
         r.samples.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: r.samples.count) }
@@ -483,7 +502,7 @@ public final class AppleSpeaker: CallSpeaker, @unchecked Sendable {
 }
 
 public enum CallEngines {
-    /// Parakeet and Kokoro need Apple Silicon (their models run on the Neural Engine) and speak English.
+    /// Parakeet needs Apple Silicon (it runs on the Neural Engine); it and PocketTTS speak English.
     public static var fluidAudioSupported: Bool {
         #if arch(arm64)
         let english = Locale.current.language.languageCode?.identifier == "en"

@@ -92,19 +92,25 @@ describe("settings.json", () => {
   test("voice calls' settings: refused and untold while the alpha feature is off, shared once it's on", async () => {
     let { info } = await t.host.call("settings.setAppearance", {});
     expect(info.voice).toBeUndefined();
-    await expect(t.host.call("settings.setVoice", { voice: "bm_george" })).rejects.toThrow("Voice calls is an alpha feature");
+    await expect(t.host.call("settings.setVoice", { voice: "george" })).rejects.toThrow("Voice calls is an alpha feature");
     expect(read().voice).toBeUndefined();
 
     const on = t.host.waitFor((e) => e.type === "server.updated" && e.info.voice !== undefined, 15_000);
     edit((d) => void (d.alpha = { ...d.alpha, voiceCalls: true }));
     const updated = await on;
-    expect(updated.type === "server.updated" ? updated.info.voice : undefined).toEqual({ voice: "af_heart", cellularDownload: false });
-    ({ info } = await t.host.call("settings.setVoice", { voice: "bm_george" }));
-    expect(info.voice).toEqual({ voice: "bm_george", cellularDownload: false });
+    expect(updated.type === "server.updated" ? updated.info.voice : undefined).toEqual({ voice: "michael", cellularDownload: false });
+    ({ info } = await t.host.call("settings.setVoice", { voice: "george" }));
+    expect(info.voice).toEqual({ voice: "george", cellularDownload: false });
     ({ info } = await t.host.call("settings.setVoice", { cellularDownload: true }));
-    expect(info.voice).toEqual({ voice: "bm_george", cellularDownload: true });
-    expect(read().voice).toEqual({ voice: "bm_george", cellularDownload: true });
+    expect(info.voice).toEqual({ voice: "george", cellularDownload: true });
+    expect(read().voice).toEqual({ voice: "george", cellularDownload: true });
     expect(checkSettings(JSON.stringify({ voice: { voice: "robot" } })).length).toBeGreaterThan(0);
+    await expect(t.host.call("settings.setVoice", { voice: "af_heart" as "george" })).rejects.toThrow();
+    // A file still naming a Kokoro voice (before V13) keeps loading, and calls use the default.
+    const old = t.host.waitFor((e) => e.type === "server.updated" && e.info.voice?.voice === "michael", 15_000);
+    edit((d) => void (d.voice = { voice: "af_heart", cellularDownload: true }));
+    await old;
+    expect(checkSettings(JSON.stringify({ voice: { voice: "af_heart" } }))).toEqual([]);
     edit((d) => void delete d.alpha?.voiceCalls);
   });
 
