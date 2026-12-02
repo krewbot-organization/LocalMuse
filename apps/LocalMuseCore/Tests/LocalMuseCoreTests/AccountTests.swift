@@ -438,7 +438,7 @@ extension AccountTests {
     // D194, D198: the cloud's new refusals, in words (`update_app` never reaches this app: it's for older builds).
     func testTheRedesignsRefusalsAreSaidInWords() {
         XCTAssertTrue(AccountError.refused("subscription_active").localizedDescription.contains("Manage subscription"))
-        XCTAssertTrue(AccountError.refused("one_per_account").localizedDescription.contains("already has a private server"))
+        XCTAssertEqual(AccountError.refused("one_per_account").localizedDescription, "At the moment you can only have one hosted server.")
     }
 
     @MainActor
@@ -450,8 +450,10 @@ extension AccountTests {
         // Past the relay's limit with the account's vouchers used (D125): the row says until when.
         let used = AccountError.deviceLimit(limit: 3, resetsAt: Date(timeIntervalSince1970: 1_800_000_000))
         XCTAssertEqual(AccountJoin.state(after: used), .full(used.localizedDescription))
-        XCTAssertEqual(AccountJoin.state(after: URLError(.timedOut)), .waitingForMac, "asleep or offline: it joins when it's next up")
-        XCTAssertEqual(AccountJoin.text(.waitingForMac, name: "Ada"), "Waiting for your Mac. Wake it to finish")
+        XCTAssertEqual(AccountJoin.state(after: URLError(.timedOut)), .waking, "asleep or offline: it joins when it's next up")
+        // D200: the account's assistants are hosted (D193): never "Waiting for your Mac".
+        XCTAssertEqual(AccountJoin.text(.waking, name: "Ada"), "Waking your assistant…")
+        XCTAssertEqual(AccountJoin.text(.needsApple, name: "Ada"), "Sign in again to add Ada")
         XCTAssertEqual(AccountJoin.text(.approval, name: "Ada"), "Waiting for approval on your other devices")
         XCTAssertNil(AccountJoin.text(.gone, name: "Ada"))
     }
@@ -498,14 +500,14 @@ extension AccountTests {
         XCTAssertEqual(seen.calls.last { $0.0 == "B" }?.2, ["link"], "joined again with the chain once approved")
         XCTAssertEqual(Set(here.compactMap(\.relay?.aid)), ["A", "B", "D"])
         XCTAssertEqual(join.rows.map(\.assistant.aid), ["C"])
-        XCTAssertEqual(join.rows.first?.state, .waitingForMac)
+        XCTAssertEqual(join.rows.first?.state, .waking)
         XCTAssertEqual(opened, "B", "the one used most recently on the account (D157)")
         XCTAssertFalse(join.connecting)
         join.reset()
         XCTAssertTrue(join.rows.isEmpty)
     }
 
-    /// Added after the sign-in went stale (D171): "Add it to this iPhone", then one sheet joins it.
+    /// Added after the sign-in went stale (D171): "Sign in again to add it" (D200), then one sheet joins it.
     @MainActor
     func testAStaleSignInLeavesAnAddRowThatOneSheetJoins() async throws {
         let cloud = Cloud()

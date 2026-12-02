@@ -18,6 +18,12 @@ final class CloudSetupFlowTests: XCTestCase {
         var holds = false
         /// Apple's sign-in sheet closed instead.
         var cancelsSignIn = false
+        /// D200: the account has a hosted assistant (its status, read when asked); the times it was opened.
+        var hosted = false
+        var opened = 0
+
+        func hasHostedAssistant() async throws -> Bool { hosted }
+        func openHosted() async { opened += 1 }
 
         func signIn() async throws {
             if cancelsSignIn { throw AccountError.cancelled }
@@ -299,7 +305,70 @@ final class CloudSetupFlowTests: XCTestCase {
         flow.open()
         await settle(flow)
         guard case .failed(let words) = flow.phase else { return XCTFail("not failed: \(flow.phase)") }
-        XCTAssertTrue(words.contains("already has a private server"), words)
+        XCTAssertEqual(words, CloudSetupFlow.onlyOne)
+    }
+
+    // D200: signed in to an account that has a server (an admin's, or bought), with a subscription on this Apple ID:
+    // the server is opened; nothing is bought and cloud/create is never called.
+    func testSigningInWithAServerOpensItAndCreatesNothing() async {
+        let backend = Backend(), store = Store()
+        backend.signedIn = false
+        backend.hosted = true
+        store.backend = backend
+        store.signedEntitlement = "on-this-apple-id"
+        store.entitlementAccount = KrewBotAccount.purchaseToken(accountHash: "me")
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        XCTAssertTrue(backend.signedIn)
+        XCTAssertEqual(backend.creates, [], "the subscription is left unused")
+        XCTAssertEqual(store.purchases, [])
+        XCTAssertEqual(backend.opened, 1)
+        XCTAssertEqual(flow.phase, .idle, "no error screen")
+        XCTAssertFalse(flow.presented)
+        // Restore purchases: the same.
+        flow.restore()
+        await settle(flow)
+        XCTAssertEqual(backend.creates, [])
+        XCTAssertEqual(backend.opened, 2)
+        XCTAssertFalse(flow.presented)
+        // A purchase approved later (Ask to Buy) and a relaunch's resume: nothing created either.
+        store.outcome = .pending
+        store.signedEntitlement = nil
+        backend.hosted = false
+        flow.subscribe()
+        await settle(flow)
+        XCTAssertEqual(flow.phase, .waitingForApproval)
+        backend.hosted = true
+        flow.approved(signedTransaction: "approved", account: backend.purchaseToken)
+        await settle(flow)
+        XCTAssertEqual(backend.creates, [])
+        XCTAssertEqual(flow.phase, .idle)
+    }
+
+    // D200: an account whose only server's subscription ended gets it back by subscribing again (Resubscribe).
+    func testOnlyAnEndedServerStillSubscribes() async {
+        let backend = Backend(), store = Store()
+        backend.hosted = false // hasHostedAssistant leaves out one whose subscription ended
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(backend.creates, ["bought"])
+    }
+
+    // D200: Settings → Account's "Get another private server": with a server, the message and no purchase.
+    func testGetAnotherWithAServerSaysOnlyOneAndBuysNothing() async {
+        let backend = Backend(), store = Store()
+        backend.hosted = true
+        store.backend = backend
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.getAnother()
+        await settle(flow)
+        XCTAssertEqual(flow.notice, "At the moment you can only have one hosted server.")
+        XCTAssertEqual(store.purchases, [])
+        XCTAssertEqual(backend.creates, [])
+        XCTAssertFalse(flow.presented)
+        XCTAssertEqual(flow.phase, .idle)
     }
 
     // D197: the owner's devices are told the subscription ended for this assistant only, and only once it has.

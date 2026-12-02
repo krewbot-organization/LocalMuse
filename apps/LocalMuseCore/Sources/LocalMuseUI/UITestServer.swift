@@ -89,6 +89,10 @@ final class OnboardingCloudStandIn: CloudSetupBackend {
         guard let creds = UITestServer.testCredentialsForOnboarding() else { throw AccountError.unreachable }
         return .paired(creds)
     }
+
+    /// A fresh account: no hosted assistant yet (D200).
+    func hasHostedAssistant() async throws -> Bool { false }
+    func openHosted() async {}
 }
 
 /// The App Store in an onboarding UI test: KrewBot Cloud at $9.99 with its free week; buying returns a transaction

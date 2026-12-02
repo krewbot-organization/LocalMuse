@@ -29,6 +29,8 @@ struct AccountSection: View {
     /// The relay enforces the device cap (its link says one, D59): while it's paused (the cloud's D132), no cap is shown.
     @State private var capEnforced = false
     @State private var managingSubscription = false
+    @Environment(\.scenePhase) private var scenePhase
+    private let cloud = CloudSetupFlow.shared
 
     private var name: String { session.info?.assistantName ?? session.credentials.name }
     private var host: Bool { session.thisDeviceIsHost }
@@ -124,6 +126,22 @@ struct AccountSection: View {
                 Section("Assistants") {
                     ForEach(s.hostedAssistants, id: \.aid) { a in assistantRow(a) }
                     AccountJoinRows(join: join)
+                    // D200: one hosted server per account for now: it says so, and buys nothing.
+                    if s.hasHostedAssistant {
+                        Button("Get another private server", systemImage: "plus.circle") {
+                            #if os(iOS)
+                            cloud.getAnother()
+                            #else
+                            cloud.notice = CloudSetupFlow.onlyOne // the Mac can't buy (D194)
+                            #endif
+                        }
+                        .accessibilityIdentifier("account.anotherServer")
+                    }
+                }
+                .alert("Private server", isPresented: Binding(get: { cloud.notice != nil }, set: { if !$0 { cloud.notice = nil } })) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(cloud.notice ?? "")
                 }
             }
             if account.approved {
@@ -170,6 +188,9 @@ struct AccountSection: View {
         #if os(iOS)
         .manageSubscriptionsSheet(isPresented: $managingSubscription)
         #endif
+        // D200: the subscription shown live: read again once Manage subscription closes, and back in front.
+        .onChange(of: managingSubscription) { _, open in if !open { SubscriptionLive.shared.sheetClosed() } }
+        .onChange(of: scenePhase) { _, p in if p == .active { SubscriptionLive.shared.foreground() } }
     }
 
     private func deviceRow(_ d: AccountStatus.Device) -> some View {
@@ -450,9 +471,14 @@ struct CloudSubscriptionSection: View {
         }
         // The cloud learns of renewals from Apple's notifications (D189); nothing is sent from here, so opening
         // Settings never creates or re-attaches an assistant.
-        .task { await subscription.start() }
+        .task {
+            subscription.onChange = { SubscriptionLive.shared.storeChanged() }
+            await subscription.start()
+        }
         #if os(iOS)
         .manageSubscriptionsSheet(isPresented: $managing)
         #endif
+        // D200: whatever was changed in Apple's sheet shows here at once (and the cloud's view shortly after).
+        .onChange(of: managing) { _, open in if !open { SubscriptionLive.shared.sheetClosed() } }
     }
 }

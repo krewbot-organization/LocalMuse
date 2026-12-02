@@ -55,7 +55,12 @@ public final class CloudSubscription: CloudStore {
     /// What loading said (Debug builds show it to UI tests).
     public private(set) var loadNote = "not loaded"
 
+    /// A change StoreKit told of (a purchase, renewal, refund, the renewal setting), after it's read (D200: the app
+    /// re-reads the account's status, SubscriptionLive).
+    public var onChange: (() -> Void)?
+
     private var updates: Task<Void, Never>?
+    private var renewals: Task<Void, Never>?
 
     public init() {}
 
@@ -69,12 +74,22 @@ public final class CloudSubscription: CloudStore {
                     guard case .verified(let t) = result else { continue }
                     await t.finish()
                     await self?.readEntitlement()
+                    self?.onChange?()
                     if t.productID == Self.productID, t.revocationDate == nil, (t.expirationDate ?? .distantFuture) > Date(),
                        let onApproved = self?.onApproved {
                         // Not awaited here: a creation takes minutes, and refunds or renewals keep being read meanwhile.
                         let signed = result.jwsRepresentation, account = t.appAccountToken
                         Task { await onApproved(signed, account) }
                     }
+                }
+            }
+        }
+        if renewals == nil {
+            // D200: auto-renew turned off or on in Manage subscription (no transaction for that), shown live.
+            renewals = Task { [weak self] in
+                for await _ in Product.SubscriptionInfo.Status.updates {
+                    await self?.readEntitlement()
+                    self?.onChange?()
                 }
             }
         }
@@ -122,6 +137,9 @@ public final class CloudSubscription: CloudStore {
         await readEntitlement()
         return signedEntitlement
     }
+
+    /// The subscription read again (D200: Manage subscription closed, the app back in front).
+    public func reload() async { await readEntitlement() }
 
     /// "1 week free, then $9.99/month" (or "$9.99/month" once the week is used), in the person's currency.
     public var priceText: String {
