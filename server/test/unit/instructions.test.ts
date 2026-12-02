@@ -131,3 +131,20 @@ test("a link in the user's own mail they ask to open is theirs to open (seen 202
   // The rule about app data stays.
   expect(text).toContain("Never use the browser or a fetch for a connected app's data.");
 });
+
+test("a risk only to the user's own account is their call (seen 2026-12-02: it wouldn't enter a ticket lottery after the user took the risk)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir).replace(/\s+/g, " ");
+  expect(text).toContain(
+    "What risks only the user's own account or entry (a site's rule against entering by script, a lottery's terms) is the user's call",
+  );
+  expect(text).toContain("once they say go ahead, do it without raising it again, and never hand them a step you can do.");
+});
+
+test("a user who won't approve is told the card has Always allow (seen 2026-12-02: 'I can't skip that step' on a site's submit card)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir).replace(/\s+/g, " ");
+  expect(text).toContain(
+    "never suggest the card's Always allow unless the user says they don't want to approve (then say once, plainly, that the card has it)",
+  );
+});
