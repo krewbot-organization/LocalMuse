@@ -68,6 +68,27 @@ final class CloudSetupTests: XCTestCase {
         XCTAssertEqual(account.status?.assistants.map(\.aid), ["hostedAid"], "the status is read again: the join finds it")
     }
 
+    /// D201: this device's StoreKit verification ID goes with the transaction (lowercased), on create and on record, so
+    /// the cloud can pass it a subscription a deleted or purchase-made account held; none available, none sent.
+    @MainActor
+    func testCreatingAndRecordingSendTheDeviceVerificationID() async throws {
+        let cloud = AccountTests.Cloud(), create = Create()
+        let account = try await signedIn(cloud, create)
+        let id = UUID(uuidString: "0F1E2D3C-4B5A-4968-8776-655443322110")!
+        account.deviceVerificationID = { id }
+        _ = try await account.createHostedAssistant(signedTransaction: "header.payload.signature")
+        XCTAssertEqual(create.body?["deviceVerificationId"]?.stringValue, "0f1e2d3c-4b5a-4968-8776-655443322110")
+        create.body = nil
+        await account.recordSubscription(signedTransaction: "header.payload.signature")
+        XCTAssertEqual(create.body?["deviceVerificationId"]?.stringValue, "0f1e2d3c-4b5a-4968-8776-655443322110")
+        XCTAssertEqual(create.body?["record"], .bool(true))
+        account.deviceVerificationID = { nil }
+        create.body = nil
+        await account.recordSubscription(signedTransaction: "header.payload.signature")
+        XCTAssertNotNil(create.body)
+        XCTAssertNil(create.body?["deviceVerificationId"])
+    }
+
     @MainActor
     func testSignedOutCantCreate() async throws {
         let account = KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!),

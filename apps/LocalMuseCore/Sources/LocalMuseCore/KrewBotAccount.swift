@@ -7,6 +7,7 @@ import AuthenticationServices
 #endif
 import CryptoKit
 import Foundation
+import StoreKit
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -365,6 +366,10 @@ public final class KrewBotAccount {
     var identity: () throws -> DeviceIdentity
     var deviceName: () -> String
     var platform: String
+    /// D201: StoreKit's ID for this device (AppStore.deviceVerificationID), sent with Apple's transaction so the cloud
+    /// can check the transaction was given to this device (its `deviceVerification`) before passing it a subscription
+    /// another account held (a deleted or purchase-made one).
+    var deviceVerificationID: () -> UUID? = { AppStore.deviceVerificationID }
     /// Set by the app: this device left the account (signed out here, Stop Using, removed elsewhere): it forgets the
     /// assistants it reached through the account (D159). `assistants`: their aids, as the account last listed them.
     public var onLeft: ((_ assistants: Set<String>) -> Void)?
@@ -719,8 +724,8 @@ public final class KrewBotAccount {
     public func createHostedAssistant(signedTransaction: String) async throws -> String {
         guard let token = saved?.token else { throw AccountError.refused("signed_out") }
         do {
-            let r = try await service.call("v1/account/cloud/create", ["token": .string(token), "transaction": .string(signedTransaction)],
-                                           patience: 300)
+            let r = try await service.call("v1/account/cloud/create",
+                                           cloudCreateBody(token: token, signedTransaction: signedTransaction), patience: 300)
             guard let aid = r.result["aid"]?.stringValue else { throw AccountError.refused("bad_answer") }
             try? await refresh()
             return aid
@@ -734,9 +739,17 @@ public final class KrewBotAccount {
     /// the notices it kept for it (a cancel), and places nothing. Quiet: the next launch or StoreKit change reports again.
     public func recordSubscription(signedTransaction: String) async {
         guard let token = saved?.token, approved else { return }
-        _ = try? await service.call("v1/account/cloud/create", ["token": .string(token), "transaction": .string(signedTransaction),
-                                                               "record": .bool(true)], patience: 60)
+        var body = cloudCreateBody(token: token, signedTransaction: signedTransaction)
+        body["record"] = .bool(true)
+        _ = try? await service.call("v1/account/cloud/create", body, patience: 60)
         try? await refresh()
+    }
+
+    /// cloud/create's body: the account token, Apple's transaction and (D201) this device's verification ID.
+    private func cloudCreateBody(token: String, signedTransaction: String) -> [String: JSONValue] {
+        var body: [String: JSONValue] = ["token": .string(token), "transaction": .string(signedTransaction)]
+        if let id = deviceVerificationID() { body["deviceVerificationId"] = .string(id.uuidString.lowercased()) }
+        return body
     }
 
     // MARK: - private
