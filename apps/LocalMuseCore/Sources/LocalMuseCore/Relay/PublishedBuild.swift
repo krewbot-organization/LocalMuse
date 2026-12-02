@@ -18,7 +18,7 @@ public enum PublishedBuild {
     /// 2026-11-16). Production and staging.
     public static let relayOrigins: Set<String> = [
         "https://localmuse-relay.threenineosevenllc.workers.dev",
-        "https://localmuse-relay-staging.threenineosevenllc.workers.dev",
+        "https://krewbot-relay-staging.threenineosevenllc.workers.dev",
     ]
 
     /// The publisher's accounts services (their HTTP origins): the only ones a published app signs in at or follows
