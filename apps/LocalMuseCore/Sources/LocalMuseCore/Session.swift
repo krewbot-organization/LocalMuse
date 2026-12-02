@@ -1283,7 +1283,7 @@ public final class Session {
                     if let j = c.join, let url = URL(string: j.relayUrl) {
                         // Moved to the cloud: joined through the owner's KrewBot account, this Mac's Apple sign-in and chain.
                         let account = KrewBotAccount.shared
-                        let proof = AccountProof(apple: try await account.joinToken(), chain: account.chain)
+                        let proof = try await account.joinProof()
                         creds = try await AccountJoin.relayJoin(relayURL: url, aid: j.aid, key: j.key, oh: j.oh, proof: proof, hello: hello,
                                                                 voucher: { did in try await account.voucher(did: did) })
                     } else {

@@ -718,7 +718,10 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     only the owner's account, else `account_off`. The hello's `join {apple, chain}` is checked in this order:
     1. the device cap;
     2. the account log, synced within `account.logMaxAgeSeconds`, else `log_unavailable` (fail closed);
-    3. the token (always: D192 removed D191's tokenless joins);
+    3. D202: an approved owner device (the root, the Apple fallback's root here, or its approval chain approves it)
+       may come without a token: it's admitted on its key (the relay's lm-join) unless its key has any removal
+       (its own or an account-wide one, `removed_key`: a fresh sign-in then). Otherwise the token (D192 removed
+       D191's tokenless joins for everyone else: first device, Apple fallback, approval requests, autoJoin);
     4. the removals (`removed_key`);
     5. the root, the approval chain, autoJoin, or the Apple fallback: no owner device left here and the root
        (if any) removed, so the fresh sign-in alone admits it and it becomes the root here until the policy

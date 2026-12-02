@@ -480,7 +480,7 @@ extension AccountTests {
         }
         let seen = Seen()
         join.join = { a, oh, proof in
-            seen.add((a.aid, proof.apple, proof.chain))
+            seen.add((a.aid, proof.apple ?? "", proof.chain))
             switch a.aid {
             case "B" where proof.chain.isEmpty: throw RelayError.refused("approval_needed")
             case "C": throw URLError(.timedOut)
@@ -524,9 +524,95 @@ extension AccountTests {
         await join.joinAll(apple: nil) // the sign-in's token is still fresh
         XCTAssertEqual(here.compactMap(\.relay?.aid).sorted(), ["A", "B"])
     }
+
+    /// D202 (simulator run against staging, 2026-12-02): signed in during one launch, the server bought in a later one
+    /// (or more than 10 minutes on): the approved device joins it on its key and chain alone, no row, no sheet. Not
+    /// approved, it waits as "Sign in again to add it"; a removed key (refused removed_key) is back to one sheet.
+    @MainActor
+    func testALaterLaunchJoinsANewServerWithNoSheetWhenApproved() async throws {
+        let cloud = Cloud()
+        let sheets = Sheets()
+        let me = try DeviceIdentity.ephemeral()
+        let keychain = "krewbot-account-test-\(UUID().uuidString)"
+        func account() -> KrewBotAccount {
+            KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in try cloud.post(url, body) }),
+                           keychainAccount: keychain, allowsCloud: { _ in true },
+                           apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)-\(sheets.next())", authorizationCode: "code", user: "001234.apple") },
+                           identity: { me })
+        }
+        try await account().signIn() // the first launch: the root
+        XCTAssertEqual(sheets.shown, 1)
+        let later = account() // the next launch: no token kept
+        XCTAssertTrue(later.approved)
+        XCTAssertNil(later.freshJoinToken())
+        cloud.assistants = [("H", "Ada", 1)] // bought now
+        try await later.refresh()
+        let join = AccountJoin(account: later)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        let seen = Proofs()
+        join.join = { a, _, proof in
+            seen.add(proof)
+            if seen.removed, proof.apple == nil { throw RelayError.refused("removed_key") }
+            return Self.creds(aid: a.aid)
+        }
+        await join.joinAll()
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["H"])
+        XCTAssertEqual(seen.all, [AccountProof(apple: nil, chain: [])], "on its key and chain alone")
+        XCTAssertTrue(join.rows.isEmpty)
+        XCTAssertEqual(sheets.shown, 1, "no sheet")
+        // Its key removed meanwhile: refused, the row asks for one sheet, which joins it.
+        here = []
+        seen.removed = true
+        await join.joinAll()
+        XCTAssertEqual(join.rows.first?.state, .needsApple)
+        try await join.add("H")
+        XCTAssertEqual(sheets.shown, 2)
+        XCTAssertNotNil(seen.all.last?.apple)
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["H"])
+    }
+
+    /// D202: a device that isn't approved still needs a fresh sign-in: with none, its rows wait and nothing is sent.
+    @MainActor
+    func testALaterLaunchWithoutApprovalWaitsForASignIn() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        let keychain = "krewbot-account-test-\(UUID().uuidString)"
+        let me = try DeviceIdentity.ephemeral()
+        try await Self.account(cloud, identity: me, keychain: keychain).signIn()
+        let later = Self.account(cloud, identity: me, keychain: keychain)
+        XCTAssertFalse(later.approved)
+        cloud.assistants = [("H", "Ada", 1)]
+        try await later.refresh()
+        let join = AccountJoin(account: later)
+        join.have = { [] }
+        let seen = Proofs()
+        join.join = { a, _, proof in
+            seen.add(proof)
+            return Self.creds(aid: a.aid)
+        }
+        await join.joinAll()
+        XCTAssertTrue(seen.all.isEmpty)
+        XCTAssertEqual(join.rows.first?.state, .needsApple)
+    }
 }
 
 extension AccountTests {
+    /// The proofs the joins were sent with (they run in a task group), and whether the stand-in refuses a removed key.
+    final class Proofs: @unchecked Sendable {
+        private let lock = NSLock()
+        private var proofs: [AccountProof] = []
+        private var isRemoved = false
+        var all: [AccountProof] { lock.withLock { proofs } }
+        var removed: Bool {
+            get { lock.withLock { isRemoved } }
+            set { lock.withLock { isRemoved = newValue } }
+        }
+        func add(_ p: AccountProof) { lock.withLock { proofs.append(p) } }
+    }
+
     /// Apple's sheet giving a new token each time it's shown (the stand-in's is always the same).
     final class Sheets: @unchecked Sendable {
         private let lock = NSLock()
@@ -549,6 +635,9 @@ extension AccountTests {
     func testARefusedTokenIsntOfferedAgainAndATapGetsANewOne() async throws {
         let cloud = Cloud()
         cloud.assistants = [("A", "Ada", 1)]
+        // Not approved (an approved device would retry on its key alone, D202).
+        cloud.root = "rootDid"
+        cloud.approved = false
         let sheets = Sheets()
         let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral(), sheets: sheets)
         try await account.signIn()
@@ -565,7 +654,7 @@ extension AccountTests {
         }
         let seen = Offered()
         join.join = { a, _, proof in
-            seen.add(proof.apple)
+            seen.add(proof.apple ?? "")
             if proof.apple == first { throw RelayError.refused("bad_token") }
             return Self.creds(aid: a.aid)
         }

@@ -18,8 +18,8 @@ public final class AccountJoin {
         case waking
         /// Its device cap is reached (D59, D167): the words say so.
         case full(String)
-        /// This device's Apple sign-in is stale (added after it, D171, or the assistant refused it: bad_token,
-        /// not_fresh, removed_key): "Sign in again to add Bo" (D200), one Face ID.
+        /// This device's Apple sign-in is stale and it isn't approved (D202: an approved one joins without it), or the
+        /// assistant refused it (bad_token, not_fresh, removed_key): "Sign in again to add Bo" (D200), one Face ID.
         case needsApple
         /// It isn't on the account any more (forgotten, the owner removed it).
         case gone
@@ -103,13 +103,15 @@ public final class AccountJoin {
     }
 
     /// Joins every assistant on the account not here yet, with `apple` (a fresh token for this device's key), or the
-    /// last one while it's fresh; without one, they wait as "Sign in again to add it" rows (D200). Asks for approval when one
+    /// last one while it's fresh; without one, an approved device joins on its key alone (D202: a server bought or added
+    /// long after the sign-in joins with no sheet), and any other's wait as "Sign in again to add it" rows (D200). Asks for approval when one
     /// says it's needed (D172), then tries those again with the same token (the assistant keeps it an hour, D184).
     /// Then the most recently used comes to the front (D157).
     public func joinAll(apple: String? = nil) async {
         guard let status = account.status, let oh = account.accountHash, !connecting else { return }
         let todo = Self.missing(status.assistants, have: have()).filter { states[$0.aid] != .gone && $0.aid != ownAid }
-        guard let token = apple ?? account.freshJoinToken() else {
+        let token = apple ?? account.freshJoinToken()
+        guard token != nil || account.approved else {
             for a in todo where states[a.aid] == nil { states[a.aid] = .needsApple }
             return
         }
@@ -140,7 +142,7 @@ public final class AccountJoin {
     /// Signed out: nothing waits any more.
     public func reset() { states = [:] }
 
-    private func run(_ todo: [AccountStatus.Assistant], oh: String, token: String) async {
+    private func run(_ todo: [AccountStatus.Assistant], oh: String, token: String?) async {
         let proof = AccountProof(apple: token, chain: account.chain)
         for a in todo { states[a.aid] = .joining }
         let join = self.join
@@ -158,7 +160,7 @@ public final class AccountJoin {
                 case .failure(let error):
                     states[aid] = Self.state(after: error)
                     // Refused (2026-12-02: bad_token seven times in a row): a new token next, not this one again.
-                    if error is RelayError, states[aid] == .needsApple { account.dropJoinToken(token) }
+                    if let token, error is RelayError, states[aid] == .needsApple { account.dropJoinToken(token) }
                 }
             }
         }

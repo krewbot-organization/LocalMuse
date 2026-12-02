@@ -285,15 +285,47 @@ describe("the account at an assistant", () => {
     expect(await refusal(join(phone, chain, { apple: token }))).toBe("admitted");
   });
 
-  test("D192: no join without Apple's token, even for the policy's root (D191's tokenless joins are gone)", async () => {
+  test("D202: an approved owner device joins on its key alone, hours after its sign-in; anyone else still needs the token", async () => {
     const admin = await generateIdentity();
     host(mac, admin);
     const tokenless = (key: Identity, chain: string[] = []) =>
       account.admitJoin({ did: key.id, key: key.publicJwk, oh, join: { chain }, name: "iPhone", platform: "iphone" });
-    expect(await refusal(tokenless(mac))).toBe("bad_token");
+    // A server bought long after the sign-in (its token long stale): the root and chain-approved devices join, no sheet.
+    nowS += 3 * 3600;
+    expect(await refusal(tokenless(mac))).toBe("admitted");
     const phone = await generateIdentity();
-    expect(await refusal(tokenless(phone, [await approve(admin, phone.id, oh)]))).toBe("bad_token");
-    expect(await refusal(tokenless(phone, [await approve(mac, phone.id, oh)]))).toBe("bad_token");
+    const chain = [await approve(mac, phone.id, oh)];
+    expect(await tokenless(phone, chain)).toEqual({ joinIat: nowS });
+    const recovered = await generateIdentity();
+    expect(await refusal(tokenless(recovered, [await approve(admin, recovered.id, oh)]))).toBe("admitted");
+    // Not approved: Apple's token, as before (approval, autoJoin and the Apple fallback all start from one).
+    const stranger = await generateIdentity();
+    expect(await refusal(tokenless(stranger))).toBe("bad_token");
+    expect(await refusal(tokenless(stranger, [await approve(stranger, stranger.id, oh)]))).toBe("bad_token");
+    log.push(await entry(mac, { op: "setting", value: { autoJoin: true } }));
+    nowS += 120;
+    expect(await refusal(tokenless(stranger))).toBe("bad_token");
+    expect(pushed).toHaveLength(0);
+  });
+
+  test("D202: a removed or signed-out key gets no tokenless join: back to a fresh Apple sign-in", async () => {
+    host(mac);
+    await devices.addRelayDevice(mac.id, "Lee's Mac", "mac", { oh, joinedVia: "account" });
+    const tokenless = (key: Identity, chain: string[] = []) =>
+      account.admitJoin({ did: key.id, key: key.publicJwk, oh, join: { chain }, name: "iPhone", platform: "iphone" });
+    const phone = await generateIdentity();
+    const chain = [await approve(mac, phone.id, oh)];
+    await admitted(phone, chain);
+    nowS += 5;
+    log.push(await entry(mac, { op: "remove", did: phone.id })); // removed by the root
+    nowS += 120;
+    expect(await refusal(tokenless(phone, chain))).toBe("removed_key");
+    nowS += 1;
+    expect(await refusal(join(phone, chain))).toBe("admitted"); // a fresh sign-in after the removal (D181)
+    // Apple's Stop Using (account-wide): even the root needs a fresh sign-in.
+    log.push(await apple.notification({ sub: SUB, type: "consent-revoked", at: nowS }));
+    nowS += 120;
+    expect(await refusal(tokenless(mac))).toBe("removed_key");
   });
 
   test("not the owner's account, or no owner: account_off; a log that can't be read: log_unavailable (fail closed)", async () => {

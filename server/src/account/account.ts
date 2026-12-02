@@ -230,7 +230,7 @@ export class Account {
   /**
    * A device joining through its owner's account (its relay connect carried an lm-join for `oh`; its hello `join`).
    * Hosted only, the owner's account only (D193, D195). Throws an AccountRefusal with the code the device is told;
-   * resolves with the token's iat once it may be admitted. The device cap (D59) is checked before, by the session.
+   * resolves with the token's iat (D202's tokenless join: now) once it may be admitted. The device cap (D59) is checked before, by the session.
    */
   async admitJoin(j: {
     did: string;
@@ -251,7 +251,19 @@ export class Account {
     const now = this.nowSeconds();
     const p = this.pending.get(j.did);
     const waiting = p && p.oh === j.oh && p.until >= now ? p : undefined;
-    // D192: Apple's token, always (the purchase-made accounts of D191, which joined without one, are gone).
+    // D202: an approved owner device (the root, or its chain approves it) joins on its key alone, no fresh Apple token
+    // (a server bought, or added, long after it signed in joins with no sheet). Any removal of its key (its own, or an
+    // account-wide one: D181, D168) sends it back to a fresh Apple sign-in. Every other join still needs the token.
+    if (j.join.apple === undefined) {
+      const approvedKey =
+        j.did === trust.root || j.did === trust.fallbackRoot || (await chainApproves(j.join.chain, this.chainCheck(j.oh, trust, j.did)));
+      if (approvedKey) {
+        if (this.removedAt(j.oh, j.did) !== undefined) throw new AccountRefusal("removed_key");
+        this.pending.delete(j.did);
+        return { joinIat: now };
+      }
+    }
+    // D192: Apple's token otherwise (the purchase-made accounts of D191, which joined without one, are gone).
     const nonce = await joinNonce(j.key);
     // The token is this key's (its nonce): spent by this device on a join whose session closed before it was added
     // (a wake, the app's retry), it's this device's again, never another's (spec §2.6's replay is someone else's).
