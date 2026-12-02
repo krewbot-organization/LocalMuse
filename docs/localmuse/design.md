@@ -1941,15 +1941,17 @@ use it. To-do is the user-facing name of Tracking (§11; tools, protocol and sto
   (2026-12-01). A row opens the live view; a browser card's "Open browser" opens the same screen;
 - **Chats:** New chat as the first row (⌘N), then side chats and Archived.
 
-When the last approval, browser, Space or schedule goes while its page is open, the main chat opens. Workers
-(§12) have no screen: while one runs, its chat shows it above the message box with its status and Stop, and a
-schedule's runs open from its Schedules row. Devices and Settings sit in the sidebar's footer. Search is the
-sidebar's field (⌘K).
+When the last approval, browser, Space or schedule goes while its page is open, the main chat opens. While a
+worker (§12) runs, its chat shows it above the message box with its status and Stop, and a schedule's runs open
+from its Schedules row. Devices, Settings and **Workers** sit in the sidebar's footer, always (workers D46,
+2026-12-02): Workers lists running workers first, then the last day's finished ones (a schedule's runs as one
+row), each with its chat, status, how long and Stop, a row opening its read-only transcript; with none, "No
+workers yet". Search is the sidebar's field (⌘K).
 
 **iPhone:** four tabs, Chat (the pinned main chat), Feed, To-do and Library. The Chat tab's list (one step
 back from the main chat) has the same rows for the rest: approvals on top, then Spaces and Schedules when
-there are any, then the Web section while a browser is open, then the chats. Search is the field at the top of that list. Settings and
-Devices are behind its gear.
+there are any, then the Web section while a browser is open, then the chats. Search is the field at the top of that list. Settings,
+Devices and Workers are behind its gear (Workers is never a tab).
 
 **Several assistants (2026-11-24; the relay and the server already allowed several per device):** a device
 can be paired with several assistants at once: the Mac's own (Host mode), ones on another machine, ones

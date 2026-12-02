@@ -2003,7 +2003,20 @@ public final class Session {
         let s = try await conn().setSchedulePaused(id, paused: paused)
         if let i = schedules.firstIndex(where: { $0.id == s.id }) { schedules[i] = s }
     }
-    // Workers (D8, D12, D17).
+    // Workers (D8, D12, D17, D46).
+    public var runningWorkers: Int { workers.filter { $0.state == .running }.count }
+    /// The Workers list's rows: a scheduled task's runs as one (the first of them in the list's order: an unended one,
+    /// else the newest), placed where that run is; a chat's workers, and a schedule's only run, one each (D42).
+    public var workerGroups: [WorkerGroup] {
+        var seen = Set<String>()
+        return workers.compactMap { w in
+            guard let id = w.scheduleId else { return WorkerGroup(first: w, runs: [w]) }
+            guard seen.insert(id).inserted else { return nil }
+            return WorkerGroup(first: w, runs: runs(of: id))
+        }
+    }
+    /// A scheduled task's runs Workers lists, in the list's order.
+    public func runs(of scheduleId: String) -> [Worker] { workers.filter { $0.scheduleId == scheduleId } }
     /// A scheduled task's newest run while the server lists it (D20).
     public func lastRun(of scheduleId: String) -> Worker? {
         workers.filter { $0.scheduleId == scheduleId }.max { $0.startedAt < $1.startedAt }
@@ -2029,6 +2042,12 @@ public final class Session {
         Task { try? await conn().watchWorker(watchedWorker) }
     }
 
+    public struct WorkerGroup: Identifiable, Equatable, Sendable {
+        /// The run the row shows (its status, Stop): the first of `runs`.
+        public let first: Worker
+        public let runs: [Worker]
+        public var id: String { first.scheduleId.map { "schedule:\($0)" } ?? first.id }
+    }
 
     private func sortWorkers(_ list: [Worker]) -> [Worker] {
         list.sorted { a, b in

@@ -27,7 +27,7 @@ final class PhoneAsDeviceUITests: XCTestCase {
     private func openDevices() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.buttons["BackButton"].firstMatch.tap()
-        let gear = app.buttons["Settings and devices"]
+        let gear = app.buttons["Settings, devices and workers"]
         XCTAssertTrue(gear.waitForExistence(timeout: 10))
         gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["Devices"].tap()
@@ -77,7 +77,7 @@ final class PhoneAsDeviceUITests: XCTestCase {
         shot("Chat, message waiting")
         // Devices says it too, and the way back to the chat.
         app.buttons["BackButton"].firstMatch.tap()
-        let gear = app.buttons["Settings and devices"]
+        let gear = app.buttons["Settings, devices and workers"]
         XCTAssertTrue(gear.waitForExistence(timeout: 10))
         gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["Devices"].tap()

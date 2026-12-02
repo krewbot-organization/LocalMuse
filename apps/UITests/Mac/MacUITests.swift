@@ -126,6 +126,35 @@ final class MacUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "Mac, a running worker in its chat")
         app.buttons["worker.stop"].click()
         app.waitUntilGone("Running", timeout: 30)
+
+        // Workers (the footer, D46) still lists it, stopped; its transcript takes no messages.
+        openWorkers()
+        app.waitFor("Compare lamp prices", timeout: 15)
+        app.waitFor("Stopped")
+        attachSettled(app.windows.firstMatch, "Mac, Workers")
+        app.element(containing: "Compare lamp prices").click()
+        app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
+        XCTAssertFalse(app.composer.exists, "a worker's transcript takes no messages")
+    }
+
+    /// Workers is in the sidebar's footer beside Devices and Settings, not a sidebar row (workers D46, navigation
+    /// N9); with no worker yet it says so. Named to run before the tests that start workers (the server is shared).
+    func testAFooterHasWorkersWithItsEmptyState() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Devices"].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.exists)
+        XCTAssertFalse(app.outlines.firstMatch.element(containing: "Workers").exists, "workers have no sidebar row")
+        openWorkers()
+        app.waitFor("No workers yet")
+        app.waitFor("KrewBot starts one when a job needs to run on its own.")
+        attachSettled(app.windows.firstMatch, "Mac, Workers empty")
+    }
+
+    /// The footer's Workers button (not a sidebar row, so not `open`, which looks in the sidebar first).
+    private func openWorkers() {
+        let button = app.buttons["Workers"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 20), "no Workers in the sidebar's footer")
+        button.click()
     }
 
     /// A worker's approval card shows in the chat that started it, with the worker's name; answering it there

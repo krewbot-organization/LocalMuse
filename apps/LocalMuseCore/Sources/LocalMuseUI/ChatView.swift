@@ -259,7 +259,7 @@ struct ChatView: View {
                 .modifier(StaysAtEnd { settleAtBottom(proxy) })
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 0) {
-                        // Its running workers (no Workers screen): each its status and Stop, gone when it ends.
+                        // Its running workers (D45; the Workers screen lists them too, D46): each its status and Stop, gone when it ends.
                         if !readOnly {
                             ForEach(session.workers.filter { $0.chatId == chat.id && $0.unended }) { w in
                                 WorkerRow(session: session, worker: w, title: w.title) {
