@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.6.0...v0.7.0) (2026-12-02)
+
+
+### Features
+
+* generated assistant names (name D18–D20) ([#41](https://github.com/krewbot-organization/LocalMuse/issues/41)) ([2bc6e00](https://github.com/krewbot-organization/LocalMuse/commit/2bc6e00843d9df9c5a906be558af7ae31bf7c2b8))
+
 ## [0.6.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.5.1...v0.6.0) (2026-12-02)
 
 
