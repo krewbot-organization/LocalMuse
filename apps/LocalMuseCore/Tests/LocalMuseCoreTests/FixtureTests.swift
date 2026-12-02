@@ -111,6 +111,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(info.appearance, AppearanceInfo(theme: .system, avatarColor: "ocean"))
         XCTAssertEqual(info.model.status, .ok)
         XCTAssertEqual(info.model.model, "claude-opus-5-5")
+        XCTAssertEqual(info.model.voiceModel, "claude-sonnet-5-5")
         XCTAssertEqual(info.checkIn.everyHours, 2)
         XCTAssertEqual(info.webSearch.service, "Anthropic web search")
         XCTAssertEqual(info.hosted, false)
@@ -218,7 +219,7 @@ final class FixtureTests: XCTestCase {
             ("mac.result", MacResultParams(callId: "k3j2h1g0f9e8", text: "Lee Park <lee@example.com>", isError: nil, image: nil)),
             ("mac.access", ["messageId": M, "action": "remind"]),
             ("mac.setLocked", ["locked": true]),
-            ("settings.setModel", ModelParams(provider: "claude-subscription", token: "sk-ant-oat01-example-token", model: "claude-opus-5-5", fastModel: nil, passcode: nil)),
+            ("settings.setModel", ModelParams(provider: "claude-subscription", token: "sk-ant-oat01-example-token", model: "claude-opus-5-5", fastModel: nil, voiceModel: "claude-sonnet-5-5", passcode: nil)),
             ("settings.signIn.start", SignInStartParams(provider: "chatgpt-subscription", here: false, passcode: nil)),
             ("settings.signIn.status", ["id": "k3J9xQ2mPz7a"]),
             ("settings.signIn.code", ["id": "k3J9xQ2mPz7a", "code": "Xy12AbCd#state34"]),

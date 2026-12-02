@@ -735,6 +735,8 @@ export const Methods = {
       token: Type.Optional(Type.String({ minLength: 10, maxLength: 2000 })),
       model: Type.Optional(Type.String({ maxLength: 200 })),
       fastModel: Type.Optional(Type.String({ maxLength: 100 })),
+      /** What answers on a voice call (alpha voiceCalls); none: the chats' model. */
+      voiceModel: Type.Optional(Type.String({ maxLength: 200 })),
       passcode: Pass,
     }),
     result: Info,

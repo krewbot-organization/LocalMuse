@@ -514,8 +514,9 @@ public extension Connection {
     /// `confirm`: the word the user typed; the server accepts only "erase" (decision 12).
     func eraseServer(confirm: String) async throws { _ = try await call("server.erase", EraseParams(confirm: confirm), as: OkResult.self) }
 
-    func setModel(_ provider: ModelProvider = .claudeSubscription, token: String?, model: String? = nil, fastModel: String? = nil, passcode: String? = nil) async throws -> ServerInfo {
-        let params = ModelParams(provider: provider.rawValue, token: token, model: model, fastModel: fastModel, passcode: passcode)
+    func setModel(_ provider: ModelProvider = .claudeSubscription, token: String?, model: String? = nil, fastModel: String? = nil,
+                  voiceModel: String? = nil, passcode: String? = nil) async throws -> ServerInfo {
+        let params = ModelParams(provider: provider.rawValue, token: token, model: model, fastModel: fastModel, voiceModel: voiceModel, passcode: passcode)
         return try await call("settings.setModel", params, as: InfoResult.self).info
     }
     func signInStart(_ provider: ModelProvider, here: Bool, passcode: String? = nil) async throws -> SignInStarted {
@@ -722,7 +723,7 @@ public enum SignInCode {
     }
 }
 
-struct ModelParams: Encodable { let provider: String; let token: String?; let model: String?; let fastModel: String?; let passcode: String? }
+struct ModelParams: Encodable { let provider: String; let token: String?; let model: String?; let fastModel: String?; let voiceModel: String?; let passcode: String? }
 struct PasscodeSetParams: Encodable { let code: String; let current: String? }
 struct SecretParams: Encodable { let messageId: String; let value: String; let passcode: String? }
 struct IdPass: Encodable { let id: String; let passcode: String? }

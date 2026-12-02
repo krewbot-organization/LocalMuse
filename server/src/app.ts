@@ -1274,6 +1274,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
               .map((f) => f.name),
       }),
     model: () => settings.model.model,
+    voiceModel: () => (alphaOn(settingsFile.value, "voiceCalls") ? settings.model.voiceModel : undefined),
     cwd: paths.workspace,
     guardContext: () => ({
       policy,
@@ -1812,6 +1813,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         ...(model.provider ? { provider: model.provider } : {}),
         ...(model.model ? { model: model.model } : {}),
         ...(model.fastModel ? { fastModel: model.fastModel } : {}),
+        ...(model.voiceModel ? { voiceModel: model.voiceModel } : {}),
         status: model.status,
         ...(model.engineDefault ? { engineDefault: model.engineDefault } : {}),
       },

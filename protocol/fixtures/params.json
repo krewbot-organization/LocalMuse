@@ -362,7 +362,8 @@
   "settings.setModel": {
     "provider": "claude-subscription",
     "token": "sk-ant-oat01-example-token",
-    "model": "claude-opus-5-5"
+    "model": "claude-opus-5-5",
+    "voiceModel": "claude-sonnet-5-5"
   },
   "settings.signIn.start": {
     "provider": "chatgpt-subscription",

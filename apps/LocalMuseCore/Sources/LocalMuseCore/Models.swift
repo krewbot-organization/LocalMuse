@@ -892,6 +892,8 @@ public struct ServerInfo: Codable, Hashable, Sendable {
         public var provider: String?
         public var model: String?
         public var fastModel: String?
+        /// What answers on a voice call (alpha voiceCalls); nil: the chats' model.
+        public var voiceModel: String?
         public var status: ModelStatus
         /// Claude subscription: the model Claude Code runs on when none is chosen, as it last said (F1).
         public var engineDefault: String?

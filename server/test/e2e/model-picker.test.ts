@@ -1,6 +1,8 @@
 // F1 (beta feedback, 2026-11-25): Anthropic's models from a list, for the Claude subscription and the Anthropic API;
 // choosing another model with the same provider keeps the saved token, and the next turn uses that model.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { ModelCatalog } from "../../src/runtime/model-catalog.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -102,3 +104,35 @@ test("a ChatGPT plan lists its models, and picking another keeps the sign-in: no
   // Back to the subscription the other tests use.
   await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
 });
+
+test("voice calls (alpha) answer on their own model; typed messages stay on the chats' model", async () => {
+  const { info } = await t.host.call("settings.setModel", {
+    provider: "claude-subscription",
+    model: "claude-opus-5-5",
+    voiceModel: "claude-haiku-5-5",
+  });
+  // Saved in settings.json under model, as agents can set it too.
+  expect(info.model).toMatchObject({ model: "claude-opus-5-5", voiceModel: "claude-haiku-5-5" });
+  expect(JSON.parse(readFileSync(join(t.dirs.dataDir, "settings.json"), "utf8")).model.voiceModel).toBe("claude-haiku-5-5");
+
+  // Off (the alpha): a call's message is a plain one, on the chats' model.
+  t.fake.enqueue({ text: "Hi." });
+  await t.ask(t.mainChatId, "hello", { via: "call" });
+  expect(t.fake.mainRequests.at(-1)?.body.model).toBe("claude-opus-5-5");
+
+  await t.host.call("settings.setAlpha", { id: "voiceCalls", enabled: true });
+  t.fake.enqueue({ text: "Sure." });
+  await t.ask(t.mainChatId, "what's on today", { via: "call" });
+  expect(t.fake.mainRequests.at(-1)?.body.model).toBe("claude-haiku-5-5");
+  t.fake.enqueue({ text: "Typed." });
+  await t.ask(t.mainChatId, "and in writing");
+  expect(t.fake.mainRequests.at(-1)?.body.model).toBe("claude-opus-5-5");
+
+  // Same as chats: none chosen, a call answers on the chats' model.
+  const back = await t.host.call("settings.setModel", { provider: "claude-subscription", model: "claude-opus-5-5" });
+  expect(back.info.model.voiceModel).toBeUndefined();
+  t.fake.enqueue({ text: "Still here." });
+  await t.ask(t.mainChatId, "you there?", { via: "call" });
+  expect(t.fake.mainRequests.at(-1)?.body.model).toBe("claude-opus-5-5");
+  await t.host.call("settings.setAlpha", { id: "voiceCalls", enabled: false });
+}, 90_000);

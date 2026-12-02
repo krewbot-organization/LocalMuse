@@ -136,6 +136,7 @@ export async function submitSecret(s: Services, device: Device, messageId: strin
           await s.settings.setModel(secret.provider, v, {
             model: secret.model ?? s.settings.model.model,
             fastModel: s.settings.model.fastModel,
+            voiceModel: s.settings.model.voiceModel,
           });
           break;
         case "tavily-key":

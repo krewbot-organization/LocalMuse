@@ -62,6 +62,18 @@ final class UILogicTests: XCTestCase {
         XCTAssertNil(ModelProvider.openai.fastModelDefault(chats: " "))
     }
 
+    /// Owner, 2026-12-02: voice calls get their own model. Saved with the provider in use; another provider starts
+    /// on its chats' model (a model of one provider doesn't run on another).
+    func testVoiceCallModelStaysWithItsProvider() {
+        var choice = ModelChoice(provider: .anthropic, model: "claude-opus-5-5", voiceModel: " claude-haiku-5-5 ", saved: .anthropic)
+        XCTAssertEqual(choice.voiceModelToSend, "claude-haiku-5-5")
+        choice.voiceModel = ""
+        XCTAssertNil(choice.voiceModelToSend, "empty: the same as chats")
+        choice.voiceModel = "claude-haiku-5-5"
+        choice.provider = .openai
+        XCTAssertNil(choice.voiceModelToSend)
+    }
+
     /// Seen live: a reply that said "I'll re-save it now:" and then wrote a long tool call kept its last words
     /// faded for minutes. The fade is for words arriving, not for a message that's merely still going.
     /// Seen on the iPhone: every photo was "Photo.jpeg", and Ask about this sent only that name, so the agent couldn't

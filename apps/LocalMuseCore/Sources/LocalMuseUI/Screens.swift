@@ -433,6 +433,8 @@ struct ModelChoice {
     var token = ""
     var model = ""
     var fastModel = ""
+    /// What answers on a voice call (alpha voiceCalls); empty: the chats' model. Kept only with the same provider.
+    var voiceModel = ""
     /// The provider the assistant uses now, already signed in or with its key saved (Settings): choosing another of
     /// its models keeps that token or key (F1), nothing to paste.
     var saved: ModelProvider?
@@ -446,12 +448,18 @@ struct ModelChoice {
             && !(provider.needsModel && model.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
+    /// The voice calls' model to save: it belongs to the provider in use, so another provider starts on its chats' model.
+    var voiceModelToSend: String? {
+        let v = voiceModel.trimmingCharacters(in: .whitespaces)
+        return keepsToken && !v.isEmpty ? v : nil
+    }
+
     func save(to session: Session) async throws {
         let m = model.trimmingCharacters(in: .whitespaces), f = fastModel.trimmingCharacters(in: .whitespaces)
         // Copied from Terminal, a token often comes with a line break in the middle: none belong in a key.
         let key = token.filter { !$0.isWhitespace }
         let send = provider.needsToken && !key.isEmpty ? key : nil
-        try await session.setModel(provider, token: send, model: m.isEmpty ? nil : m, fastModel: f.isEmpty ? nil : f)
+        try await session.setModel(provider, token: send, model: m.isEmpty ? nil : m, fastModel: f.isEmpty ? nil : f, voiceModel: voiceModelToSend)
     }
 }
 
@@ -657,12 +665,15 @@ struct ModelMenu: View {
     let defaultNote: String?
     /// Whether Default is a choice (not on a ChatGPT plan's chats: it always names a model).
     var offersDefault = true
+    /// What Default is called when it isn't a model of its own ("Same as chats", for voice calls).
+    var defaultText: String? = nil
     @State private var catalog: [CatalogModel] = []
 
     private func name(_ id: String) -> String { catalog.first { $0.id == id }?.name ?? ModelProvider.displayName(id) }
 
     /// "Claude Sonnet 5.5 (default)"; "Default (Claude Code picks)" while it isn't known (before the first reply).
     private var defaultLabel: String {
+        if let defaultText { return defaultText }
         if let id = defaultModel { return "\(name(id)) (default)" }
         if let note = defaultNote { return "Default (\(note))" }
         return "Default"

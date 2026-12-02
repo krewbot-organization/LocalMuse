@@ -415,6 +415,23 @@ struct SettingsPageView: View {
             } footer: {
                 Text("Runs on its own a few times a day, and names new chats: a fast model keeps it light on your plan.")
             }
+            // What answers on a call (owner, 2026-12-02): only while voice calls (alpha) are on, like the Voice page.
+            if VoiceCalls.isOn(in: session.info) {
+                Section {
+                    if modelMenusAbove && p.picksFromList {
+                        ModelMenu(session: session, provider: p, title: "Voice calls", model: applyingAtOnce(\.voiceModel),
+                                  defaultModel: nil, defaultNote: nil, defaultText: "Same as chats")
+                    } else if modelMenusAbove {
+                        ModelSearchField(session: session, provider: p, model: $modelChoice.voiceModel,
+                                         placeholder: "Model for voice calls (default: same as chats)",
+                                         onPick: { pickedAtOnce(\.voiceModel, $0) })
+                    } else {
+                        LabeledContent("Voice calls", value: session.info?.model.voiceModel.map(ModelProvider.displayName) ?? "Same as chats")
+                    }
+                } footer: {
+                    Text("Answers what you say on a call. A faster model replies sooner.")
+                }
+            }
         }
         Section {
             LabeledContent("Searches go to", value: session.info?.webSearch.service ?? "Nothing set up")
@@ -692,6 +709,7 @@ struct SettingsPageView: View {
         modelChoice.saved = session.info?.model.status == .notConfigured ? nil : p
         modelChoice.model = session.info?.model.model ?? ""
         modelChoice.fastModel = session.info?.model.fastModel ?? ""
+        modelChoice.voiceModel = session.info?.model.voiceModel ?? ""
     }
 
     /// The provider the assistant uses now.

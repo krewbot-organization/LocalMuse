@@ -2201,6 +2201,13 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     settings.json still naming a Kokoro voice keeps loading and calls use Michael.
   - **Cutting in, refined (by precedent):** words heard while it speaks stop it only when they're mostly not what
     it's saying: before echo cancellation adapts, the microphone hears its own voice.
+  - **V17 — A model for calls (owner, 2026-12-02):** Settings → Model has a third choice, "Voice calls", under
+    Chats and Check-ins, while the alpha is on. It lists the same provider's models; the default is "Same as
+    chats". It's saved as settings.json `model.voiceModel` (through `settings.setModel`, so another provider
+    starts on its chats' model). A turn with a message said on a call runs on it, on either engine. OpenCode
+    switches a session's model each turn. The Claude engine starts a new process on the same session when the
+    model changes (the model is fixed for a process's life), so the first turn after switching between calling
+    and typing starts cold. A process with workers running keeps its model until they end.
 
 **Push notifications:**
 

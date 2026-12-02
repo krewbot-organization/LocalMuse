@@ -1803,8 +1803,9 @@ public final class Session {
         try await conn().eraseServer(confirm: typed.trimmingCharacters(in: .whitespaces).lowercased())
         onErased?()
     }
-    public func setModel(_ provider: ModelProvider = .claudeSubscription, token: String?, model: String? = nil, fastModel: String? = nil) async throws {
-        info = try await conn().setModel(provider, token: token, model: model, fastModel: fastModel, passcode: nil)
+    public func setModel(_ provider: ModelProvider = .claudeSubscription, token: String?, model: String? = nil, fastModel: String? = nil,
+                         voiceModel: String? = nil) async throws {
+        info = try await conn().setModel(provider, token: token, model: model, fastModel: fastModel, voiceModel: voiceModel, passcode: nil)
     }
 
     // MARK: - The passcode (design §17)

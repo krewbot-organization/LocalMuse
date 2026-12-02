@@ -322,6 +322,7 @@ missing key means the default. Print the full JSON Schema with `krewbot settings
 | `assistantName` | a generated name | What the assistant is called, everywhere; set at its first start |
 | `model.provider` | none | `claude-subscription`, `anthropic`, `openai`, `openrouter`, `google`, `opencode-free` |
 | `model.model` / `model.fastModel` | provider default | Model ids; the token is a secret (`krewbot secret set model-token`) |
+| `model.voiceModel` | the chats' model | Voice calls (alpha `voiceCalls`): the model that answers on a call, same provider |
 | `model.keepOpenMinutes` | `5` | Minutes a chat's engine stays open after its last reply (0: closes at once) |
 | `workers.max` | `4` | Workers (background agents) running at once, across chats, 1–10; one slot is kept for scheduled tasks; one more waits its turn |
 | `fullAccess` | `false` | The agent works outside its sandbox (Mac). In a container it's always on |
