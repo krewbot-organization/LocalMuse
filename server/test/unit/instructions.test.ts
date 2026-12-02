@@ -118,3 +118,8 @@ test("the guided setup's steps that apply where the assistant runs and where the
   expect(setupStepsHere({ runsOn: "hosted", paired: ["mac"], writingFrom: "mac" })).toEqual(["mail and calendar", "iPhone", "web search"]);
   expect(setupStepsHere({ runsOn: "server", paired: [] })).toEqual(["mail and calendar", "iPhone", "web search", "Tailscale"]);
 });
+
+test("the agent points down to a card, which shows under its reply (seen 2026-12-01: 'look just above this reply')", async () => {
+  const { dir, wiki } = await memory();
+  expect(build(wiki, dir)).toContain("A card a tool shows appears under your reply in the chat: point the user down to it, never up.");
+});

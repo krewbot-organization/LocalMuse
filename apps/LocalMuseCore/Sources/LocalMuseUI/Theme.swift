@@ -760,11 +760,18 @@ struct MuseFormattedText: View {
         }
         if let dict = object as? [String: Any], !dict.isEmpty,
            dict.values.allSatisfy({ $0 is String || $0 is NSNumber }) {
-            return .fields(dict.keys.sorted().map { ($0, "\(dict[$0]!)") })
+            return .fields(dict.keys.sorted().map { ($0, display(dict[$0]!)) })
         }
         guard let pretty = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
               let s = String(data: pretty, encoding: .utf8) else { return .prose(text) }
         return .json(s)
+    }
+
+    /// A field's value as read: a JSON true or false is "Yes" or "No", not NSNumber's "1" ("Another account: 1",
+    /// seen 2026-12-01).
+    static func display(_ value: Any) -> String {
+        if let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "Yes" : "No" }
+        return "\(value)"
     }
 
     static func humanize(_ key: String) -> String {

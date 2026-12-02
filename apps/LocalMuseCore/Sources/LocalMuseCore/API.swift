@@ -964,7 +964,7 @@ public struct ImportCookiesResult: Decodable, Sendable { public let imported: In
 public extension ModelProvider {
     /// What the free option is, in one line (opencode.ai/docs/zen): no account, the default model's
     /// provider keeps nothing, and OpenCode offers each free model only for a while.
-    static let freeModelsNote = "Free for a limited time. The default model keeps nothing and isn't trained on your chats; some other free models keep data, and Settings → Model says which. Web search needs a Tavily key in Settings."
+    static let freeModelsNote = "Free for a limited time. The default model keeps nothing and isn't trained on your chats; some other free models keep data, and Settings → Model says which. Web search uses Exa, which needs no key."
 }
 
 struct CloudMoveStartParams: Encodable {

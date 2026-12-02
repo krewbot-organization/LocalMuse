@@ -54,6 +54,8 @@ export async function startTestServer(
     provider?: "claude-subscription" | "anthropic";
     /** Tavily's API origin (a fake). */
     tavilyUrl?: string;
+    /** Exa's MCP server; unreachable unless a test gives a fake (never the real one). */
+    exaUrl?: string;
     /** The MCP Registry (a fake); absent: a closed port, so searches find nothing. */
     mcpRegistryUrl?: string;
     /** Composio's API (a fake); absent: a closed port. */
@@ -166,6 +168,7 @@ export async function startTestServer(
     autoSchedules: !opts.clock,
     autoCheckIn: false,
     tavilyUrl: opts.tavilyUrl,
+    exaUrl: opts.exaUrl ?? "http://127.0.0.1:9/mcp",
     mcpRegistryUrl: opts.mcpRegistryUrl ?? "http://127.0.0.1:9",
     composioUrl: opts.composioUrl ?? "http://127.0.0.1:9",
     composioConnectUrl: opts.composioConnectUrl ?? "http://127.0.0.1:9/mcp",

@@ -619,6 +619,9 @@ export const Message = Type.Object({
   status: MessageStatus,
   parts: Type.Array(Part),
   error: Type.Optional(Type.String()),
+  clientMsgId: Type.Optional(
+    Type.String({ description: "A user message: the id its app sent it with (messages.send), so the app's outbox knows it's delivered" }),
+  ),
 });
 export type Message = Static<typeof Message>;
 

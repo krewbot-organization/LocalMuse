@@ -275,7 +275,9 @@ public final class Session {
         self.draftStore = draftStore
         self.cache = cacheDirectory.map { SessionCache(directory: $0, serverId: credentials.serverId) }
         if let snapshot = cache?.load() {
-            chats = snapshot.chats
+            // Whether a reply is under way is the server's to say once connected: a chat saved mid-reply would
+            // otherwise show the stop button and typing dots until then (or for as long as a hosted one dozes).
+            chats = snapshot.chats.map { var c = $0; c.busy = false; return c }
             messages = snapshot.messages
             allApprovals = snapshot.approvals
             info = snapshot.info
@@ -1705,6 +1707,7 @@ public final class Session {
     public func loadMessages(_ chatId: String) async throws {
         loadedChats.insert(chatId)
         let r = try await conn().messages(chatId)
+        for m in r.messages where m.clientMsgId != nil { outboxSaw(m) }
         // Events keep arriving while the list is on its way, and may be applied before or after it: keep
         // what they brought (replies streamed further, messages newer than the list).
         let had = messages[chatId] ?? []

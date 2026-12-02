@@ -26,6 +26,31 @@ export class RpcError extends Error {
   }
 }
 
+/** What the person reads when a call failed because a connection dropped (consumer words, not the socket's). */
+export const NETWORK_FAILURE_MESSAGE = "Couldn't connect just now. Try again in a moment.";
+
+/** A failure of the network itself (a dropped or refused connection, a timeout), as Bun's fetch and sockets report it. */
+export function isNetworkFailure(err: unknown): boolean {
+  const code = (err as { code?: unknown } | undefined)?.code;
+  if (typeof code === "string" && NETWORK_CODES.has(code)) return true;
+  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  return /\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ConnectionRefused|ConnectionClosed|FailedToOpenSocket)\b|socket connection was closed|fetch failed|Unable to connect/i.test(
+    message,
+  );
+}
+
+const NETWORK_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ConnectionRefused",
+  "ConnectionClosed",
+  "FailedToOpenSocket",
+]);
+
 /** The HTTP status a client route answers an RpcError with (the file routes over HTTP and the relay alike). */
 export function httpStatusOf(err: RpcError): number {
   return err.code === ErrorCodes.NotFound

@@ -311,4 +311,22 @@ final class UILogicTests: XCTestCase {
 
         XCTAssertEqual(UsageSections.friendsLabel, "Friends")
     }
+
+    /// Seen on the iPhone, 2026-12-01: "I need you · Connect Gmail" right under the add-account card it pointed
+    /// to, and a tool's `another_account: true` shown as "Another account: 1".
+    func testTheAddAccountCardHasItsOwnTitleAndNoTrayUnderIt() {
+        let card = CardPart(card: .connectorRequest, connector: ConnectorRequest(name: "Gmail", url: "composio:gmail", action: .addAccount, connectorId: "c1"))
+        XCTAssertEqual(NeedsYou.cardTitle(card)?.0, "Add another Gmail account")
+        let need = NeedsYou(id: "m9-connector_request", messageId: "m9", title: "Add another Gmail account", symbol: "x")
+        XCTAssertFalse(ChatView.trayShows(need, lastShownId: "m9", atBottom: true))
+        XCTAssertTrue(ChatView.trayShows(need, lastShownId: "m9", atBottom: false))
+        XCTAssertTrue(ChatView.trayShows(need, lastShownId: "m10", atBottom: true))
+    }
+
+    func testAToolsTrueOrFalseReadsAsYesOrNo() {
+        guard case .fields(let f) = MuseFormattedText.parse(#"{"another_account":true,"name":"Gmail","limit":1}"#) else {
+            return XCTFail("fields")
+        }
+        XCTAssertEqual(f.map(\.1), ["Yes", "1", "Gmail"])
+    }
 }
