@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.0...v0.7.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* voice call microphone heard on iPhone ([#38](https://github.com/krewbot-organization/LocalMuse/issues/38)) ([87e8f6f](https://github.com/krewbot-organization/LocalMuse/commit/87e8f6fdc33cd26087b5ef48cd1591ce09a0ed7e))
+
 ## [0.7.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.6.0...v0.7.0) (2026-12-02)
 
 
