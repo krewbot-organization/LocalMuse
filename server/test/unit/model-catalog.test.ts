@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ModelCatalog,
+  parseModelsDevProvider,
   parseOpenCodeFree,
   parseOpenRouter,
   parseOpenRouterHosting,
@@ -35,7 +36,7 @@ describe("model catalog", () => {
     expect(parseOpenRouter({ nope: 1 })).toEqual([]);
   });
 
-  test("fetches once per 6 hours, keeps the last list when the fetch fails, and lists nothing for other providers", async () => {
+  test("fetches once per 6 hours, and keeps the last list when the fetch fails", async () => {
     let calls = 0;
     let fail = false;
     let now = 0;
@@ -52,8 +53,77 @@ describe("model catalog", () => {
     fail = true;
     expect((await c.list("openrouter")).length).toBe(2);
     expect(calls).toBe(2);
-    expect(await c.list("openai")).toEqual([]);
+  });
+
+  test("a ChatGPT plan lists what OpenCode offers once signed in, asked once for menus shown together", async () => {
+    let calls = 0;
+    let answer: () => Promise<Array<{ id: string; name: string }>> = async () => [
+      { id: "gpt-6.1-terra", name: "GPT-6.1 Terra" },
+      { id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
+    ];
+    let now = 0;
+    const neverFetch = (async () => {
+      throw new Error("the network isn't asked for a ChatGPT plan");
+    }) as unknown as typeof fetch;
+    const c = new ModelCatalog(
+      neverFetch,
+      () => now,
+      undefined,
+      () => {
+        calls++;
+        return answer();
+      },
+    );
+    const [chats, fast] = await Promise.all([c.list("chatgpt-subscription"), c.list("chatgpt-subscription")]);
+    expect(chats).toEqual([
+      { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", free: false },
+      { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", free: false },
+    ]);
+    expect(fast).toEqual(chats);
+    expect(calls).toBe(1);
+    expect(c.cachedName("gpt-6.1-sol")).toBe("GPT-6.1 Sol");
+    // OpenCode can't answer later: the last list stays.
+    now += 7 * 60 * 60_000;
+    answer = async () => {
+      throw new Error("OpenCode didn't start");
+    };
+    expect((await c.list("chatgpt-subscription")).length).toBe(2);
     expect(calls).toBe(2);
+    // Without a way to ask OpenCode (or before the first answer), nothing.
+    expect(await new ModelCatalog(neverFetch).list("chatgpt-subscription")).toEqual([]);
+  });
+
+  test("every provider has a list: an OpenAI or Google key's from models.dev, one fetch for all of them", async () => {
+    // models.dev's shape, as on 2026-12-02.
+    const md = {
+      openai: {
+        models: {
+          "gpt-6.1-sol": { name: "GPT-6.1 Sol", tool_call: true, release_date: "2026-09-29" },
+          "gpt-6.1-terra": { name: "GPT-6.1 Terra", tool_call: true, release_date: "2026-10-26" },
+          "gpt-4-old": { name: "GPT-4", tool_call: true, status: "deprecated", release_date: "2023-03-14" },
+          "text-embedding": { name: "Embedding", tool_call: false, release_date: "2026-11-01" },
+        },
+      },
+      google: { models: { "gemini-4-neon": { name: "Gemini 4 Neon", tool_call: true, release_date: "2026-11-18" } } },
+      opencode: { models: {} },
+      anthropic: { models: { "claude-opus-5-5": { name: "Claude Opus 5.5", tool_call: true, release_date: "2026-09-22" } } },
+    };
+    expect(parseModelsDevProvider(md, "openai")).toEqual([
+      { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", free: false },
+      { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", free: false },
+    ]);
+    expect(parseModelsDevProvider({}, "openai")).toEqual([]);
+    let calls = 0;
+    const fake = (async (url: string) => {
+      calls++;
+      return url === "https://models.dev/api.json" ? new Response(JSON.stringify(md)) : new Response("no", { status: 404 });
+    }) as unknown as typeof fetch;
+    const c = new ModelCatalog(fake);
+    expect((await c.list("openai")).map((m) => m.id)).toEqual(["gpt-6.1-terra", "gpt-6.1-sol"]);
+    expect((await c.list("google")).map((m) => m.id)).toEqual(["gemini-4-neon"]);
+    expect((await c.list("claude-subscription")).map((m) => m.id)).toEqual(["claude-opus-5-5"]);
+    await c.list("opencode-free");
+    expect(calls).toBe(1);
   });
 
   test("nothing at all when the first fetch fails", async () => {

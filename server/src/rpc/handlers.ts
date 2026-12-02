@@ -356,7 +356,7 @@ export function buildRouter(s: Services): RpcRouter {
     return { code, expiresAt, link: await s.pairingLink(code) };
   });
 
-  r.on("settings.setModel", async ({ provider, token, model, fastModel }, { device }) => {
+  r.on("settings.setModel", async ({ provider, token, model, fastModel, voiceModel }, { device }) => {
     s.critical.announce(device, "Changing the model");
     if (!model && PROVIDERS[provider].engine === "opencode" && !PROVIDERS[provider].defaultModel)
       throw new RpcError(-32602, `Choose a model for ${PROVIDERS[provider].label}`);
@@ -367,7 +367,7 @@ export function buildRouter(s: Services): RpcRouter {
       throw new RpcError(-32602, `Paste the token or key for ${PROVIDERS[provider].label}`);
     // The OpenAI API key and the ChatGPT plan are both OpenCode's `openai`: a saved ChatGPT sign-in would win.
     if (provider === "openai") s.forgetChatGPTSignIn();
-    await s.settings.setModel(provider, token, { model, fastModel });
+    await s.settings.setModel(provider, token, { model, fastModel, voiceModel });
     return { info: s.info() };
   });
   r.on("settings.signIn.start", async ({ provider, here }, { device }) => {

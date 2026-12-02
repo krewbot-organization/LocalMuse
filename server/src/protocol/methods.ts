@@ -735,6 +735,8 @@ export const Methods = {
       token: Type.Optional(Type.String({ minLength: 10, maxLength: 2000 })),
       model: Type.Optional(Type.String({ maxLength: 200 })),
       fastModel: Type.Optional(Type.String({ maxLength: 100 })),
+      /** What answers on a voice call (alpha voiceCalls); none: the chats' model. */
+      voiceModel: Type.Optional(Type.String({ maxLength: 200 })),
       passcode: Pass,
     }),
     result: Info,
@@ -759,7 +761,10 @@ export const Methods = {
     result: Type.Object({ state: SignInState }),
   },
   "settings.signIn.cancel": { params: Type.Object({ id: Type.String({ maxLength: 64 }) }), result: Ok },
-  /** The models a provider lists, for the model picker (OpenRouter only; none: type the model's ID). */
+  /**
+   * The models a provider lists, for the model picker: OpenRouter's, OpenCode's free ones, Anthropic's, and a ChatGPT
+   * plan's once signed in. None: type the model's ID.
+   */
   "settings.listModels": {
     params: Type.Object({ provider: ProviderId }),
     result: Type.Object({

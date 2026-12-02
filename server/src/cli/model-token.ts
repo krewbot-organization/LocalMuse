@@ -22,7 +22,7 @@ export function modelTokenTarget(o: {
   provider?: string;
   model?: string;
   token: string;
-}): { provider: ProviderId; model?: string; fastModel?: string } | { error: string } {
+}): { provider: ProviderId; model?: string; fastModel?: string; voiceModel?: string } | { error: string } {
   const keyed = PROVIDER_IDS.filter((p) => !PROVIDERS[p].keyless);
   if (o.provider !== undefined && !keyed.includes(o.provider as ProviderId)) return { error: `--provider is one of: ${keyed.join(", ")}` };
   const provider =
@@ -34,7 +34,8 @@ export function modelTokenTarget(o: {
   const same = provider === o.saved?.provider;
   const model = o.model ?? (same ? o.saved?.model || undefined : undefined);
   const fastModel = same ? o.saved?.fastModel || undefined : undefined;
+  const voiceModel = same ? o.saved?.voiceModel || undefined : undefined;
   if (!model && PROVIDERS[provider].engine === "opencode" && !PROVIDERS[provider].defaultModel)
     return { error: `${PROVIDERS[provider].label} needs a model too: add --model <model>` };
-  return { provider, ...(model ? { model } : {}), ...(fastModel ? { fastModel } : {}) };
+  return { provider, ...(model ? { model } : {}), ...(fastModel ? { fastModel } : {}), ...(voiceModel ? { voiceModel } : {}) };
 }

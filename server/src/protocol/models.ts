@@ -1195,6 +1195,7 @@ export const ServerInfo = Type.Object({
     provider: Type.Optional(ProviderId),
     model: Type.Optional(Type.String()),
     fastModel: Type.Optional(Type.String()),
+    voiceModel: Type.Optional(Type.String({ description: "What answers on a voice call (alpha voiceCalls); none: the chats' model" })),
     status: ModelStatus,
     engineDefault: Type.Optional(
       Type.String({ description: "Claude subscription: the model Claude Code runs on when none is chosen, as it last said (F1)" }),

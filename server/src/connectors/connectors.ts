@@ -1,3 +1,5 @@
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { serial } from "../core/serial.ts";
 import { auth, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -97,6 +99,8 @@ function anyItems(text: string): boolean | "unknown" {
 }
 const COMPOSIO_MISSING = "Composio isn't set up: add it again in Settings → Connections";
 const MAX_OUTPUT = 50_000;
+/** The full results that were too long, newest kept: in the workspace's hidden folder (the Library skips it). */
+const KEPT_RESULTS = 20;
 /** At most this much of one app result in a background check-in. */
 const BACKGROUND_OUTPUT = 8_000;
 /** How long one call to an app may take. */
@@ -169,6 +173,12 @@ export class Connectors {
   private clients = new Map<string, Pooled>();
   /** Apps that failed in a row: not called again until `until`. */
   private broken = new Map<string, { failures: number; until: number }>();
+  /**
+   * Where a result too long for one reply is kept in full (the workspace's .tool-results), so the agent can search
+   * it with its file tools instead of losing what comes after the cut (a Gmail message's links, 2026-12-02).
+   */
+  resultsDir?: string;
+
   constructor(
     private readonly db: Db,
     private readonly secrets: SecretStore,
@@ -920,6 +930,28 @@ export class Connectors {
     setTimeout(() => void tick(), 4000);
   }
 
+  /** A result as the agent gets it: whole, or its start and where the whole of it is kept. */
+  private fit(out: string, tool: string): string {
+    if (out.length <= MAX_OUTPUT) return out;
+    const head = out.slice(0, MAX_OUTPUT);
+    if (!this.resultsDir) return `${head}\n… (cut)`;
+    try {
+      mkdirSync(this.resultsDir, { recursive: true });
+      const path = join(
+        this.resultsDir,
+        `${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}-${tool.replace(/[^\w-]/g, "_").slice(0, 60)}.txt`,
+      );
+      writeFileSync(path, out);
+      const old = readdirSync(this.resultsDir).sort().slice(0, -KEPT_RESULTS);
+      for (const f of old) rmSync(join(this.resultsDir, f), { force: true });
+      // The note first: an engine may show only the start of a long result (Claude Code's preview).
+      return `(Cut at ${MAX_OUTPUT.toLocaleString("en-US")} of ${out.length.toLocaleString("en-US")} characters. The whole result is in ${path}: search it with your file tools, e.g. for links.)\n${head}\n… (cut)`;
+    } catch (err) {
+      log.warn("couldn't keep a long result", { tool, error: message(err) });
+      return `${head}\n… (cut)`;
+    }
+  }
+
   /** `row` holds the app's tools; `account` is the account to use (the app's own unless one of several was named). */
   private async callConnect(row: Row, tool: string, args: Record<string, unknown>, account: Row = row): Promise<ToolResult> {
     const t = this.db.query("SELECT * FROM connector_tools WHERE connector_id = ? AND name = ?").get(row.id, tool) as ToolRow | null;
@@ -932,7 +964,7 @@ export class Connectors {
         return { text: `${row.name} needs the user to sign in again (Settings → Connections).`, isError: true };
       }
       const out = r.ok ? r.text : `${row.name} failed: ${r.text}`;
-      return { text: out.length > MAX_OUTPUT ? `${out.slice(0, MAX_OUTPUT)}\n… (cut)` : out, isError: !r.ok };
+      return { text: this.fit(out, tool), isError: !r.ok };
     } catch (err) {
       return { text: `${row.name} failed: ${message(err)}`, isError: true };
     }
@@ -1057,7 +1089,7 @@ export class Connectors {
         )
         .join("\n");
       const out = text || (r.structuredContent ? JSON.stringify(r.structuredContent) : "(no output)");
-      return { text: out.length > MAX_OUTPUT ? `${out.slice(0, MAX_OUTPUT)}\n… (cut)` : out, isError: r.isError === true };
+      return { text: this.fit(out, tool), isError: r.isError === true };
     } catch (err) {
       this.dropClient(id);
       if (err instanceof UnauthorizedError || provider?.authorizationUrl) {
@@ -1218,7 +1250,7 @@ export class Connectors {
       log.info("composio call", { app: row.toolkit, tool: t.remote_name, version: t.version ?? "latest", ok: r.ok });
       if (!r.ok && needsSignIn(new ComposioError(r.error ?? "", 400))) return this.composioSignedOut(account);
       const out = r.ok ? JSON.stringify(r.data ?? null) : `${row.name} failed: ${r.error ?? "unknown error"}`;
-      return { text: out.length > MAX_OUTPUT ? `${out.slice(0, MAX_OUTPUT)}\n… (cut)` : out, isError: !r.ok };
+      return { text: this.fit(out, tool), isError: !r.ok };
     } catch (err) {
       if (needsSignIn(err)) return this.composioSignedOut(account);
       return { text: `${row.name} failed: ${message(err)}`, isError: true };

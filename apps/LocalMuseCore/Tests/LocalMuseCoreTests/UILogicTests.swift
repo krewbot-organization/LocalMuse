@@ -43,6 +43,37 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(ModelProvider.displayName("anthropic/claude-opus-5-5"), "anthropic/claude-opus-5-5")
     }
 
+    /// Owner, 2026-12-02: changing the model on a ChatGPT plan asked to sign in again. Signed in, its models are a menu
+    /// like Claude's, and another one saves with the sign-in kept; before signing in, only the sign-in completes it.
+    func testChatGPTPlanPicksAnotherModelWithoutSigningInAgain() {
+        XCTAssertTrue(ModelProvider.chatgptSubscription.picksFromList)
+        XCTAssertFalse(ModelProvider.chatgptSubscription.offersDefaultModel) // the plan always names a model
+        XCTAssertTrue(ModelProvider.claudeSubscription.offersDefaultModel)
+        var signedIn = ModelChoice(provider: .chatgptSubscription, model: "gpt-6.1-sol", saved: .chatgptSubscription)
+        XCTAssertTrue(signedIn.isComplete)
+        signedIn.model = ""
+        XCTAssertFalse(signedIn.isComplete)
+        XCTAssertFalse(ModelChoice(provider: .chatgptSubscription, model: "gpt-6.1-sol", saved: .claudeSubscription).isComplete)
+        XCTAssertFalse(ModelChoice(provider: .chatgptSubscription, model: "gpt-6.1-sol").isComplete)
+        // Background work left at Default runs on the chats' model (as the server does), else the provider's own.
+        XCTAssertEqual(ModelProvider.chatgptSubscription.fastModelDefault(chats: "gpt-6.1-sol"), "gpt-6.1-sol")
+        XCTAssertEqual(ModelProvider.claudeSubscription.fastModelDefault(chats: "claude-opus-5-5"), "claude-haiku-5-5")
+        XCTAssertEqual(ModelProvider.opencodeFree.fastModelDefault(chats: ""), "deepseek-v4.1-flash-free")
+        XCTAssertNil(ModelProvider.openai.fastModelDefault(chats: " "))
+    }
+
+    /// Owner, 2026-12-02: voice calls get their own model. Saved with the provider in use; another provider starts
+    /// on its chats' model (a model of one provider doesn't run on another).
+    func testVoiceCallModelStaysWithItsProvider() {
+        var choice = ModelChoice(provider: .anthropic, model: "claude-opus-5-5", voiceModel: " claude-haiku-5-5 ", saved: .anthropic)
+        XCTAssertEqual(choice.voiceModelToSend, "claude-haiku-5-5")
+        choice.voiceModel = ""
+        XCTAssertNil(choice.voiceModelToSend, "empty: the same as chats")
+        choice.voiceModel = "claude-haiku-5-5"
+        choice.provider = .openai
+        XCTAssertNil(choice.voiceModelToSend)
+    }
+
     /// Seen live: a reply that said "I'll re-save it now:" and then wrote a long tool call kept its last words
     /// faded for minutes. The fade is for words arriving, not for a message that's merely still going.
     /// Seen on the iPhone: every photo was "Photo.jpeg", and Ask about this sent only that name, so the agent couldn't

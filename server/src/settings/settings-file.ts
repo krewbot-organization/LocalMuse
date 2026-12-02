@@ -86,6 +86,12 @@ export const SettingsSchema = Type.Object(
               description: "The quick model for small jobs (check-ins, titles, the news pass); empty = the provider's default",
             }),
           ),
+          voiceModel: Type.Optional(
+            Type.String({
+              description:
+                "Voice calls (alpha voiceCalls): the model that answers what's said on a call, same provider; empty = the chats' model",
+            }),
+          ),
           keepOpenMinutes: Type.Optional(
             Type.Integer({
               minimum: 0,

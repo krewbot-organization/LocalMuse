@@ -123,3 +123,11 @@ test("the agent points down to a card, which shows under its reply (seen 2026-12
   const { dir, wiki } = await memory();
   expect(build(wiki, dir)).toContain("A card a tool shows appears under your reply in the chat: point the user down to it, never up.");
 });
+
+test("a link in the user's own mail they ask to open is theirs to open (seen 2026-12-02: it doubted a confirm link it was told to click)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir).replace(/\s+/g, " ");
+  expect(text).toContain("A link in the user's own mail that they ask you to open (confirm, verify, unsubscribe) is theirs to open");
+  // The rule about app data stays.
+  expect(text).toContain("Never use the browser or a fetch for a connected app's data.");
+});

@@ -52,6 +52,8 @@ export interface TurnEnvironment {
   runtime(): ModelRuntime | undefined;
   systemPrompt(): string;
   model(): string | undefined;
+  /** What answers a message said on a voice call (alpha voiceCalls); undefined: the chats' model. */
+  voiceModel?(): string | undefined;
   cwd: string;
   guardContext(): GuardContext;
   sandboxProfile(): string | undefined;
@@ -1078,7 +1080,8 @@ export class TurnRunner {
         images,
         // A scheduled task's own session is a worker (D31): told so, and it can't start workers.
         systemPrompt: worker ? `${this.env.systemPrompt()}\n\n${WORKER_NOTE}` : this.env.systemPrompt(),
-        model: this.env.model(),
+        // Said on a voice call: the voice calls' model when one is chosen (owner, 2026-12-02).
+        model: (items.some((i) => i.kind === "user" && i.via === "call") && this.env.voiceModel?.()) || this.env.model(),
         cwd: this.env.cwd,
         hiddenTools: this.mcp.hiddenFor(chatId),
         modelEndpoint: this.env.modelEndpoint(),

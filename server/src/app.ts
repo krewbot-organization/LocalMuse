@@ -746,6 +746,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     logos,
     ...(opts.composioConnectUrl ? { connectUrl: opts.composioConnectUrl } : {}),
   });
+  connectors.resultsDir = join(paths.workspace, ".tool-results");
   // The browser's profile (cookies) is server state, out of the agent's reach.
   // The Mac tools run in the Mac app, over its socket (design §13).
   const mac = new MacBridge();
@@ -1125,10 +1126,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     modelCatalog:
       opts.modelCatalog ??
       // Anthropic's own list needs the key: only while the Anthropic API is the provider in use (F1).
-      new ModelCatalog(fetch, Date.now, {
-        keyed: () => settings.model.provider === "anthropic" && settings.model.status !== "not_configured",
-        endpoint: () => modelAccess.endpoint(),
-      }),
+      new ModelCatalog(
+        fetch,
+        Date.now,
+        {
+          keyed: () => settings.model.provider === "anthropic" && settings.model.status !== "not_configured",
+          endpoint: () => modelAccess.endpoint(),
+        },
+        // A ChatGPT plan's models, as OpenCode offers them once signed in.
+        () => opencode.signedInModels("openai"),
+      ),
     signIn: new SubscriptionSignIn({
       claudeExecutable: engineBinaries.claude,
       chatgpt: { start: (method) => opencode.startSignIn("openai", method), reload: () => opencode.reloadWhenIdle() },
@@ -1268,6 +1275,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
               .map((f) => f.name),
       }),
     model: () => settings.model.model,
+    voiceModel: () => (alphaOn(settingsFile.value, "voiceCalls") ? settings.model.voiceModel : undefined),
     cwd: paths.workspace,
     guardContext: () => ({
       policy,
@@ -1806,6 +1814,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         ...(model.provider ? { provider: model.provider } : {}),
         ...(model.model ? { model: model.model } : {}),
         ...(model.fastModel ? { fastModel: model.fastModel } : {}),
+        ...(model.voiceModel ? { voiceModel: model.voiceModel } : {}),
         status: model.status,
         ...(model.engineDefault ? { engineDefault: model.engineDefault } : {}),
       },

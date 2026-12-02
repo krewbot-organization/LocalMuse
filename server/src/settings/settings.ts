@@ -27,6 +27,8 @@ export interface ModelSettings {
   /** The main model; unset means the provider's default. */
   model?: string;
   fastModel?: string;
+  /** What answers on a voice call (alpha voiceCalls); unset means the chats' model. */
+  voiceModel?: string;
   status: ModelStatus;
   /**
    * What Claude Code runs on when no model is chosen, as it said in its last chat turn without one (F1: the menu's
@@ -140,13 +142,14 @@ export class Settings {
   }
 
   get model(): ModelSettings {
-    const { provider, model, fastModel } = this.file.value.model ?? {};
+    const { provider, model, fastModel, voiceModel } = this.file.value.model ?? {};
     const m: ModelSettings = {
       status: provider ? ((kvGet(this.db, "model.status") as ModelStatus) ?? "unknown") : "not_configured",
     };
     if (provider) m.provider = provider;
     if (model) m.model = model;
     if (fastModel) m.fastModel = fastModel;
+    if (voiceModel) m.voiceModel = voiceModel;
     const engineDefault = provider === "claude-subscription" ? kvGet(this.db, "model.engineDefault") : undefined;
     if (engineDefault) m.engineDefault = engineDefault;
     return m;
@@ -162,10 +165,16 @@ export class Settings {
   }
 
   /** A keyless provider (OpenCode's free models) takes no token; any stored one is kept for switching back. */
-  async setModel(provider: ProviderId, token: string | undefined, opts: { model?: string; fastModel?: string } = {}) {
+  async setModel(provider: ProviderId, token: string | undefined, opts: { model?: string; fastModel?: string; voiceModel?: string } = {}) {
     if (token?.trim()) await this.secrets.set(MODEL_TOKEN, token.trim());
     kvSet(this.db, "model.status", "unknown");
-    const model = { provider, model: opts.model?.trim() ?? "", fastModel: opts.fastModel?.trim() ?? "" };
+    const model = {
+      provider,
+      model: opts.model?.trim() ?? "",
+      fastModel: opts.fastModel?.trim() ?? "",
+      // Kept only when given, like the other two: a model of another provider wouldn't run on this one.
+      ...(opts.voiceModel?.trim() ? { voiceModel: opts.voiceModel.trim() } : {}),
+    };
     const same = JSON.stringify(this.file.value.model ?? {}) === JSON.stringify(model);
     this.file.update((d) => void (d.model = model));
     if (same) this.changed(); // a new token for the same model: still worth telling
