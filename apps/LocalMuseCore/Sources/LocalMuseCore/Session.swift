@@ -1873,6 +1873,8 @@ public final class Session {
     }
     public func setAssistantName(_ name: String) async throws { info = try await conn().setAssistantName(name) }
     public func setUserName(_ name: String) async throws { info = try await conn().setUserName(name) }
+    /// Name D18: a generated name to offer (not saved), none of `avoid` (the device's other assistants, the one shown).
+    public func suggestAssistantName(avoid: [String]) async throws -> String { try await conn().suggestAssistantName(avoid: avoid) }
     /// The face's colour on this device, when it differs from the assistant's own (set by the app's list of
     /// assistants: two assistants left on the default colour get different ones, so they can be told apart).
     public var faceColorHere: String?

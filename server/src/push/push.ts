@@ -24,6 +24,8 @@ export class Push {
       events: EventHub;
       /** How alerts are delivered (S11). */
       notifier: Notifier;
+      /** The assistant's name (name D19), the test notification's title. */
+      assistantName?: () => string;
     },
   ) {}
 
@@ -60,7 +62,7 @@ export class Push {
     if (!ready.ok) return { sent: 0, errors: [ready.reason] };
     const targets = this.d.devices.pushTargets();
     if (!targets.length) return { sent: 0, errors: ["No device has registered for push yet: open the iPhone app once."] };
-    const results = await this.send(targets, { title: "KrewBot", body: "Push notifications work." });
+    const results = await this.send(targets, { title: this.d.assistantName?.() ?? "KrewBot", body: "Push notifications work." });
     const errors = results.flatMap((r, i) => (r.ok ? [] : [`${targets[i]!.deviceId}: ${r.reason}`]));
     return { sent: results.length - errors.length, errors };
   }

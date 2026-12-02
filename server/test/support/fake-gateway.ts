@@ -72,6 +72,8 @@ export interface FakeGateway {
   devices: string[];
   /** D144: the names sent with the stored list, by did. */
   deviceNames: Record<string, string>;
+  /** Name D19: the assistant's own name sent with the stored list (the cloud's copy for the account page). */
+  assistantName?: string;
   devicesIat: number;
   /** The assistant is being deleted with its account (D113): up reports and heartbeats answer `goodbye`. */
   goodbye: boolean;
@@ -134,10 +136,12 @@ export function startFakeGateway(assistant: HostedAssistant): FakeGateway {
         const want = [...new Set(claims.dids as string[])].sort();
         const sent = claims.names && typeof claims.names === "object" ? (claims.names as Record<string, unknown>) : {};
         const names = Object.fromEntries(want.filter((d) => typeof sent[d] === "string").map((d) => [d, sent[d] as string]));
-        if (JSON.stringify([want, names]) !== JSON.stringify([g.devices, g.deviceNames])) {
+        const name = typeof claims.assistantName === "string" ? claims.assistantName : undefined;
+        if (JSON.stringify([want, names, name ?? null]) !== JSON.stringify([g.devices, g.deviceNames, g.assistantName ?? null])) {
           if (claims.iat! <= g.devicesIat) return refuse(kind, "stale", { iat: g.devicesIat });
           g.devices = want;
           g.deviceNames = names;
+          g.assistantName = name;
           g.devicesIat = claims.iat!;
         }
         g.messages.push({ kind, claims });

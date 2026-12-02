@@ -6,6 +6,10 @@ import type { SecretStore } from "../secrets/secret-store.ts";
 import type { CheckInSettings, ModelStatus } from "../protocol/models.ts";
 import type { ProviderId } from "../runtime/providers.ts";
 import { CHECK_IN_DEFAULTS, type SettingsData, type SettingsFile } from "./settings-file.ts";
+import { drawAssistantName, isUnnamed, OLD_DEFAULT_NAME } from "./assistant-names.ts";
+import { logger } from "../core/log.ts";
+
+const log = logger("settings");
 
 const MODEL_TOKEN = "model-token";
 const TAVILY_KEY = "search-tavily-key";
@@ -13,6 +17,10 @@ const METRICS_TOKEN = "metrics-token";
 /** The user's Composio project key (design §15, I1). */
 const COMPOSIO_KEY = "composio";
 const APNS_KEY = "apns-key";
+/** Name D20: the one-time generated name has been looked at (drawn, or the name was already someone's). */
+const NAME_DRAWN = "assistant.nameDrawn";
+/** Name D20: a person (or the assistant at their request) set the name since D18; never replaced. */
+const NAME_CHOSEN = "assistant.nameChosen";
 
 export interface ModelSettings {
   provider?: ProviderId;
@@ -40,13 +48,17 @@ export class Settings {
     private readonly db: Db,
     private readonly secrets: SecretStore,
     readonly file: SettingsFile,
-    private readonly defaultName = "KrewBot",
+    private readonly defaultName = OLD_DEFAULT_NAME,
   ) {
     if (!kvGet(db, "server.id")) kvSet(db, "server.id", newId());
     moveIntoFile(db, file);
+    this.nameOnce();
     // Servers set up before the first run existed are already set up.
     if (kvGet(db, "setup.done") === undefined && file.value.model?.provider) kvSet(db, "setup.done", "1");
     file.onChange((next, prev) => {
+      // Name D20: any change after the one-time draw is someone's choice (Settings, the account page, the assistant's
+      // settings_update, a CLI rename or an edit of the file), so it's never replaced.
+      if (next.assistantName !== prev.assistantName) kvSet(this.db, NAME_CHOSEN, "1");
       // A different model or provider hasn't been tried yet.
       if (JSON.stringify(next.model ?? {}) !== JSON.stringify(prev.model ?? {})) kvSet(this.db, "model.status", "unknown");
       this.changed();
@@ -73,6 +85,32 @@ export class Settings {
 
   setAssistantName(name: string) {
     this.file.update((d) => void (d.assistantName = name.trim()));
+  }
+
+  /** Name D20: a person chose the name (it's never replaced by a generated one). */
+  get assistantNameChosen(): boolean {
+    return kvGet(this.db, NAME_CHOSEN) === "1";
+  }
+
+  /**
+   * Name D18 and D20, once per server: a new assistant, or one still called the old default ("KrewBot", or nothing),
+   * gets a generated name at its first start on this version. A name someone gave is never touched. Skipped (and tried
+   * again at the next start) while settings.json is invalid, so the person's file isn't overwritten with defaults; a
+   * name the policy enforces is left alone.
+   */
+  private nameOnce() {
+    if (kvGet(this.db, NAME_DRAWN)) return;
+    if (!this.file.usable) return;
+    if (!this.assistantNameChosen && isUnnamed(this.file.value.assistantName)) {
+      try {
+        const name = drawAssistantName();
+        this.file.update((d) => void (d.assistantName = name));
+        log.info("the assistant got a generated name (name D18/D20)", { name });
+      } catch (e) {
+        log.warn("couldn't give the assistant a generated name", { error: String(e) });
+      }
+    }
+    kvSet(this.db, NAME_DRAWN, "1");
   }
 
   get fullAccess(): boolean {

@@ -16,6 +16,8 @@
 // "paused" and the list says `friendsPaused: true`: the gateway wakes the machine neither for a friend's key nor for
 // a friend invite's ticket and answers a plain "refused" (the friend's side tries again later). Turned back on,
 // the next list has them as "friend" again and no `friendsPaused`.
+// And the assistant's own name (`assistantName`, name D19): the cloud keeps a copy for the account page while the
+// assistant sleeps, never set apart from it. Sent with every list, and again whenever the name changes.
 import { logger } from "../core/log.ts";
 import type { Db } from "../db/database.ts";
 import type { DeviceRegistry } from "../devices/device-registry.ts";
@@ -40,6 +42,8 @@ export interface GatewayMirrorOptions {
    * wake) and the guest accounts' hashes (whose joins may wake it, besides the owner's).
    */
   account?: () => { removed: string[]; guests: string[] };
+  /** The assistant's name (settings.json `assistantName`), copied by the cloud for the account page (name D19). */
+  assistantName?: () => string;
   /** The first retry's wait (default 30 s); each failure after doubles it, up to 20 times the first (10 minutes). */
   retryMs?: number;
   /** The gateway's answer to a list it took (D121: `parkedSince` while the cloud has the assistant parked). */
@@ -52,6 +56,8 @@ export interface FriendKey {
   state: "friend" | "paused" | "removed";
 }
 
+/** The longest assistant name the cloud keeps (localmuse-cloud gateway.ts MAX_ASSISTANT_NAME); settings allow 60. */
+export const MAX_ASSISTANT_NAME = 64;
 /** The gateway's limit on friend keys in one list (localmuse-cloud gateway.ts MAX_FRIEND_KEYS). */
 export const MAX_FRIEND_KEYS = 1000;
 /** The gateway's limit on spent friend tickets in one list (localmuse-cloud gateway.ts MAX_SPENT_FRIEND_TICKETS). */
@@ -140,6 +146,11 @@ export class GatewayMirror {
     this.push();
   }
 
+  /** The assistant was renamed: the cloud's copy follows now (name D19). */
+  nameChanged(): void {
+    if (this.off) this.push(); // only once started (not while a migration's standby holds it back)
+  }
+
   /** Resolves once nothing is being sent (tests). */
   async settled(): Promise<void> {
     while (this.sending) await this.sending;
@@ -155,6 +166,7 @@ export class GatewayMirror {
     );
     const spentFriendTickets = this.o.spentFriendTickets?.().slice(0, MAX_SPENT_FRIEND_TICKETS) ?? [];
     const { removed = [], guests = [] } = this.o.account?.() ?? {};
+    const assistantName = this.o.assistantName?.().trim().slice(0, MAX_ASSISTANT_NAME);
     const r = await this.o.gateway.send("lm-devices", {
       dids,
       ...(Object.keys(names).length ? { names } : {}),
@@ -163,6 +175,7 @@ export class GatewayMirror {
       ...(spentFriendTickets.length ? { spentFriendTickets } : {}),
       ...(removed.length ? { removed } : {}),
       ...(guests.length ? { guests } : {}),
+      ...(assistantName ? { assistantName } : {}),
     });
     if (r.ok) {
       this.o.answered?.(r.body);

@@ -251,15 +251,11 @@ final class AccountTests: XCTestCase {
         XCTAssertEqual(entry.claims["did"]?.stringValue, "other")
         XCTAssertEqual(entry.claims["oh"]?.stringValue, account.accountHash)
 
-        // D188: naming an assistant sends the trimmed name (blank: null) and shows it at once.
+        // Name D19: the account shows the cloud's copy of the assistant's own name ("Your assistant" until it has sent one);
+        // the app never names it on the account (D188's call is gone: renaming goes to the assistant itself).
         let aid = "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"
-        try await account.nameAssistant(aid: aid, name: "  Dough ")
-        XCTAssertEqual(cloud.bodies["assistants/name"]?["name"]?.stringValue, "Dough")
-        XCTAssertEqual(cloud.bodies["assistants/name"]?["aid"]?.stringValue, aid)
-        XCTAssertEqual(account.assistantName(aid), "Dough")
-        try await account.nameAssistant(aid: aid, name: " ")
-        XCTAssertEqual(cloud.bodies["assistants/name"]?["name"], .null)
-        XCTAssertEqual(account.assistantName(aid), "Your assistant")
+        XCTAssertEqual(account.assistantName(aid), account.status?.assistants.first?.name ?? "Your assistant")
+        XCTAssertNil(cloud.bodies["assistants/name"])
 
         // Allow on the card (D172): an lm-approve by this device, with its chain.
         let waiting = AccountStatus.Approval(id: "ask-9", did: "iPadDid", name: "iPad Pro", platform: "ipad", createdAt: nil)

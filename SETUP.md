@@ -233,7 +233,10 @@ time it connects at home. Over Tailscale (optional) it pairs over the tailnet.
 
 Offer these, one at a time. Skip any the person doesn't want.
 
-- **Name the assistant.** Set `"assistantName"` in `settings.json`.
+- **Name the assistant.** It already has a generated name (`krewbot name` prints it; the container's log says
+  it too). To keep it, do nothing. To rename it: `krewbot name <name>`; for another suggestion:
+  `krewbot name --another`. It's `"assistantName"` in `settings.json`; a rename shows everywhere (the apps,
+  the KrewBot account page, friends).
 - **Gmail, Google Calendar, Google Drive, Outlook and other apps** come through Composio. In the Mac or
   iPhone app: Settings → Connections → See all → More apps. The first time, the person signs in to their
   own Composio account (connect.composio.dev); then to each app on Composio's page. No key is needed.
@@ -316,7 +319,7 @@ missing key means the default. Print the full JSON Schema with `krewbot settings
 
 | Key | Default | What |
 | --- | --- | --- |
-| `assistantName` | `"KrewBot"` | What the assistant is called |
+| `assistantName` | a generated name | What the assistant is called, everywhere; set at its first start |
 | `model.provider` | none | `claude-subscription`, `anthropic`, `openai`, `openrouter`, `google`, `opencode-free` |
 | `model.model` / `model.fastModel` | provider default | Model ids; the token is a secret (`krewbot secret set model-token`) |
 | `model.keepOpenMinutes` | `5` | Minutes a chat's engine stays open after its last reply (0: closes at once) |

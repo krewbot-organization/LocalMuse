@@ -388,6 +388,9 @@
   "settings.setAssistantName": {
     "name": "Muse"
   },
+  "settings.suggestAssistantName": {
+    "avoid": ["Juno", "Ada"]
+  },
   "settings.setUserName": {
     "name": "Alex"
   },

@@ -27,7 +27,12 @@ export const SettingsSchema = Type.Object(
   {
     $schema: Type.Optional(Type.String()),
     assistantName: Type.Optional(
-      Type.String({ minLength: 1, maxLength: 60, description: "What the assistant is called; the user can rename it (default KrewBot)" }),
+      Type.String({
+        minLength: 1,
+        maxLength: 60,
+        description:
+          "What the assistant is called, everywhere (the apps, the account page, notifications, friends); the user can rename it. A new assistant gets a generated name",
+      }),
     ),
     user: Type.Optional(
       Type.Object(
@@ -871,6 +876,11 @@ export class SettingsFile {
       if (errors.length) log.error("settings.json is invalid; using defaults until it's fixed", { path, errors });
       else this.accept(text);
     }
+  }
+
+  /** No settings.json yet, or the one there was accepted (false: it was invalid at start, defaults are in effect). */
+  get usable(): boolean {
+    return !existsSync(this.path) || this.text !== "";
   }
 
   /** The settings in effect: policy defaults, then settings.json, then what the policy enforces. */

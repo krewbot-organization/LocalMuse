@@ -34,8 +34,10 @@ describe("the assistant configures KrewBot", () => {
   }, 60_000);
 
   test("an ordinary change applies at once with an Undo card; Undo puts it back", async () => {
-    expect(await agentCalls("settings_update", { change: { checkIn: { startHour: 9 }, assistantName: "Ada" } })).toContain(
-      'assistantName: null → "Ada"',
+    // Name D18: the assistant already has its generated name (Grace isn't on the list).
+    const generated = (await t.host.call("server.info", {})).assistantName;
+    expect(await agentCalls("settings_update", { change: { checkIn: { startHour: 9 }, assistantName: "Grace" } })).toContain(
+      `assistantName: "${generated}" → "Grace"`,
     );
     expect((await t.host.call("server.info", {})).checkIn.startHour).toBe(9);
     const card = await lastCard("settings_changed");
@@ -46,7 +48,7 @@ describe("the assistant configures KrewBot", () => {
     await phone.call("settings.undo", { messageId: card.id });
     const info = await t.host.call("server.info", {});
     expect(info.checkIn.startHour).toBe(7);
-    expect(info.assistantName).toBe("KrewBot");
+    expect(info.assistantName).toBe(generated);
     await expect(phone.call("settings.undo", { messageId: card.id })).rejects.toThrow("already undone");
     // A change that doesn't fit the schema is refused with the reason.
     expect(await agentCalls("settings_update", { change: { checkIn: { everyHours: 99 } } })).toContain("Not changed: /checkIn/everyHours");

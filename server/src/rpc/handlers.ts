@@ -14,6 +14,7 @@ import { ErrorCodes } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
 import { finishSetup } from "../settings/first-run.ts";
+import { drawAssistantName } from "../settings/assistant-names.ts";
 import { applyChange, submitSecret, undoChange } from "../settings/agent-settings.ts";
 import { removeAccount } from "../mcp/tools/configure.ts";
 import { RpcRouter } from "./router.ts";
@@ -401,6 +402,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.settings.setAssistantName(name);
     return { info: s.info() };
   });
+  r.on("settings.suggestAssistantName", ({ avoid }) => ({ name: drawAssistantName(avoid ?? []) }));
   r.on("settings.setUserName", ({ name }) => {
     const trimmed = name.trim();
     s.settings.file.update((d) => {

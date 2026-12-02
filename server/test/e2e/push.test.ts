@@ -64,7 +64,10 @@ describe("push notifications", () => {
     expect(r.path).toBe(`/3/device/${token}`);
     expect(r.topic).toBe("com.example.krewbot");
     expect(r.pushType).toBe("alert");
-    expect(r.body.aps.alert).toEqual({ title: "KrewBot", body: "Push notifications work." });
+    // Name D19: titled with the assistant's own (generated) name, never "KrewBot".
+    const { assistantName } = await t.host.call("server.info", {});
+    expect(assistantName).not.toBe("KrewBot");
+    expect(r.body.aps.alert).toEqual({ title: assistantName, body: "Push notifications work." });
     expect(jwtValid(r.jwt, publicKey, "KEY1234567", "TEAM123456")).toBe(true);
   });
 

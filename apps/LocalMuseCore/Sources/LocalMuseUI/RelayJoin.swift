@@ -20,7 +20,7 @@ struct RelayJoinStep: View {
     @State private var refreshed: RelayStatus?
     private var current: RelayStatus? { refreshed ?? status }
 
-    private var name: String { session.info?.assistantName ?? "KrewBot" }
+    private var name: String { session.info?.assistantName ?? session.credentials.name }
 
     /// Why it isn't reachable through KrewBot, in words.
     private var reason: String {

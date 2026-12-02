@@ -791,6 +791,14 @@ export const Methods = {
     }),
   },
   "settings.setAssistantName": { params: Type.Object({ name: Type.String({ minLength: 1, maxLength: 60 }) }), result: Info },
+  /**
+   * Name D18: a generated name to offer ("Another name" in setup), not saved. `avoid`: the names of the device's other
+   * assistants (its switcher, the account's), and the one shown now, never suggested.
+   */
+  "settings.suggestAssistantName": {
+    params: Type.Object({ avoid: Type.Optional(Type.Array(Type.String({ maxLength: 64 }), { maxItems: 200 })) }),
+    result: Type.Object({ name: Type.String() }),
+  },
   /** What the assistant calls the user; empty: no name. */
   "settings.setUserName": { params: Type.Object({ name: Type.String({ maxLength: 60 }) }), result: Info },
   /** The apps' look (settings.json `appearance`): only the given keys change. */

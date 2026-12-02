@@ -547,17 +547,8 @@ public final class KrewBotAccount {
         status?.devices.removeAll { $0.did == did }
     }
 
-    /// D188: names one of the account's hosted assistants (nil or blank: unnamed again), kept in the cloud.
-    public func nameAssistant(aid: String, name: String?) async throws {
-        guard let s = saved else { throw AccountError.refused("signed_out") }
-        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64).description
-        let given = trimmed?.isEmpty == false ? trimmed : nil
-        _ = try await service.call("v1/account/assistants/name",
-                                   ["token": .string(s.token), "aid": .string(aid), "name": given.map { .string($0) } ?? .null])
-        if let i = status?.assistants.firstIndex(where: { $0.aid == aid }) { status?.assistants[i].name = given }
-    }
-
-    /// The name of the assistant `aid` on the account, as shown (D188).
+    /// The name of the assistant `aid` on the account, as the cloud keeps it (name D19: the assistant's own, as it last
+    /// sent it; the cloud never names it apart, so D188's "Name this assistant" is gone), or "Your assistant".
     public func assistantName(_ aid: String) -> String {
         status?.assistants.first { $0.aid == aid }?.displayName ?? "Your assistant"
     }

@@ -308,7 +308,7 @@ export class Account {
     if (!to.length || !this.d.push) return;
     const name = this.d.assistantName();
     this.d.push(to, {
-      title: "KrewBot",
+      title: name, // name D19: notifications carry the assistant's own name
       body: joined
         ? `${j.name} signed in to your KrewBot account and joined ${name}.`
         : `${j.name} signed in with your Apple ID and wants to join ${name}. Allow?`,

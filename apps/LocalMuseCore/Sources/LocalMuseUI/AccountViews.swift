@@ -23,7 +23,7 @@ struct AccountSection: View {
     @State private var confirmSignOut = false
     @State private var confirmDelete = false
     @State private var removing: AccountStatus.Device?
-    /// D188: the hosted assistant being named, and the name typed.
+    /// Name D19: the hosted assistant being renamed (through this device's own connection to it), and the name typed.
     @State private var naming: AccountStatus.Assistant?
     @State private var newName = ""
     /// The relay enforces the device cap (its link says one, D59): while it's paused (the cloud's D132), no cap is shown.
@@ -111,7 +111,7 @@ struct AccountSection: View {
                 if s.status == "suspended" { Text("Your account is suspended: cloud features are off.").foregroundStyle(MuseTheme.danger) }
                 if !s.enabledFeatures.isEmpty { LabeledContent("Cloud features", value: s.enabledFeatures.joined(separator: ", ")) }
                 if let devices = s.devicesText(capEnforced: capEnforced) { LabeledContent("Device limit", value: devices) }
-                ForEach(s.hosted, id: \.aid) { h in LabeledContent("\(account.assistantName(h.aid)), hosted this month", value: h.hoursText()) }
+                ForEach(s.hosted, id: \.aid) { h in LabeledContent("\(nameOf(h.aid)), hosted this month", value: h.hoursText()) }
             } else if busy {
                 ProgressView().controlSize(.small).accessibilityLabel("Checking your account")
             }
@@ -222,24 +222,36 @@ struct AccountSection: View {
     private func assistantRow(_ a: AccountStatus.Assistant) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(a.displayName)
+                Text(nameOf(a.aid))
                 Text(Self.place(a)).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            // D188: the account names its hosted assistants (an approved device of the account).
-            if a.place == "hosted", account.approved {
-                Button(a.name == nil ? "Name this assistant" : "Rename") { newName = a.name ?? ""; naming = a }
+            // Name D19: Rename renames the assistant itself, through this device's connection to it (its own name, shown
+            // everywhere; the cloud's copy follows from the assistant). Hidden where this device hasn't joined it, and for
+            // a guest (D196).
+            if let joined = assistants?.session(for: a.aid), !joined.isGuestHere {
+                Button("Rename") { newName = nameOf(a.aid); naming = a }
                     .font(.caption).buttonStyle(.plain).foregroundStyle(MuseTheme.accent)
-                    .accessibilityIdentifier("account.nameAssistant")
+                    .accessibilityIdentifier("account.renameAssistant")
+                    .alert("Rename assistant", isPresented: .init(get: { naming?.aid == a.aid }, set: { if !$0 { naming = nil } })) {
+                        TextField("Name", text: $newName)
+                        Button("Save") {
+                            let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !name.isEmpty else { return }
+                            run { try await joined.setAssistantName(String(name.prefix(60))) }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Its new name shows everywhere: in the app, on your account and to your friends.")
+                    }
             }
         }
-        .alert("Name this assistant", isPresented: .init(get: { naming?.aid == a.aid }, set: { if !$0 { naming = nil } })) {
-            TextField("Name", text: $newName)
-            Button("Save") { run { try await account.nameAssistant(aid: a.aid, name: newName) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Shown on your devices' account page, and on its hours.")
-        }
+    }
+
+    /// Name D19: a hosted assistant's own name, live from this device's connection when it has joined it, else the
+    /// cloud's copy (what the assistant last sent), else "Your assistant".
+    private func nameOf(_ aid: String) -> String {
+        assistants?.session(for: aid)?.info?.assistantName ?? account.assistantName(aid)
     }
 
     /// Where an assistant on the account runs (D163; D193: hosted only), and whether its subscription ended (D197).

@@ -48,7 +48,7 @@ public struct QuickAskView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
                 MuseAvatar(size: 34, mood: busy || streaming ? .thinking : error != nil ? .oops : .idle)
-                TextField("Ask \(session.info?.assistantName ?? "KrewBot")…", text: $text, axis: .vertical)
+                TextField("Ask \(session.info?.assistantName ?? session.credentials.name)…", text: $text, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(.title2, design: .rounded))
                     .lineLimit(1...6)
