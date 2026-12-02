@@ -2134,9 +2134,16 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     taken from the running tool ("Checking your calendar…"), at most every few seconds, over a soft working
     tone. The line comes from the tool's name; no extra model call.
   - **V10 — Speech models from our own copy.** Turning on `alpha.voiceCalls` downloads pinned versions of the
-    FluidAudio models (Parakeet, Kokoro, Smart Turn; about 0.5–1 GB) from our Cloudflare R2 copy, with progress
-    and Wi-Fi only by default; no third party sees the download. Turning it off keeps them (off is dormant).
-    The R2 copy is filled by a checked-in idempotent script.
+    FluidAudio models (Parakeet, Kokoro and its eight voices; 322 MB) from our Cloudflare R2 copy, with progress
+    and Wi-Fi only by default (settings.json `voice.cellularDownload`); no third party sees the download. Turning
+    it off keeps them (off is dormant). The R2 copy is filled by a checked-in idempotent script
+    (`apps/scripts/voice-models.sh`), served by the update server under `models/<set>/`.
+  - **V11 — Simpler than V2, decided while building (2026-12-01, by precedent):** Parakeet's streaming model has
+    its own end-of-utterance token, so it tells when you've finished: Smart Turn isn't used. Cutting in is
+    recognised words (two or more) while it speaks, so Silero isn't used either; a cough doesn't stop it. The
+    voice is in settings.json (`voice.voice`, eight Kokoro voices, af_heart by default) and Settings → Voice,
+    listed only while calls are on. Until the models are downloaded, and on Intel Macs or in other languages,
+    calls use Apple's speech, without saying so (recovery is invisible).
 
 **Push notifications:**
 

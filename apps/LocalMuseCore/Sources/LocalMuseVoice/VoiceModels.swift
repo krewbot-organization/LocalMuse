@@ -1,0 +1,73 @@
+// The speech models a call runs on (design §16, V2 and V10): Parakeet's streaming recognition, which also hears when
+// you've finished (its end-of-utterance token), and the Kokoro voice. They're downloaded once, when voice calls are
+// turned on, from KrewBot's own copy (never from Hugging Face): `scripts/voice-models.sh` has FluidAudio fetch exactly
+// what it loads into a folder laid out as below, and uploads that folder with a manifest of every file's SHA-256.
+// The apps download the manifest's files into the same layout and load them with FluidAudio kept offline.
+import CoreML
+import Foundation
+import FluidAudio
+
+public enum VoiceModelSet {
+    /// The set's name in the copy's paths; a new FluidAudio version or model change is a new set.
+    public static let version = "fluidaudio-0.18.5-1"
+
+    /// Where the copy is served (the update server's `models/` folder, docs/releasing.md).
+    public static let base = URL(string: "https://krewbot-updates.threenineosevenllc.workers.dev/models/")!
+
+    /// The manifest of this set: every file's path, size and SHA-256.
+    public static var manifestURL: URL { base.appendingPathComponent(version).appendingPathComponent("manifest.json") }
+
+    /// Voices offered (V6); the Settings → Voice list in LocalMuseCore (VoiceSettingsInfo.voices) is the same.
+    public static let voices = ["af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george", "bm_fable"]
+    public static let defaultVoice = "af_heart"
+
+    /// Recognition chunk: 320 ms is the middle of Parakeet EOU's three, quick enough and steady on older iPhones.
+    static let chunk: StreamingChunkSize = .ms320
+
+    static func asrRoot(_ root: URL) -> URL { root.appendingPathComponent("asr", isDirectory: true) }
+    static func ttsRoot(_ root: URL) -> URL { root.appendingPathComponent("tts", isDirectory: true) }
+
+    /// Loads the models under `root`. `download`: let FluidAudio fetch what's missing (only the script that fills
+    /// the copy does); the apps load offline, so a missing file is an error, never a download from elsewhere.
+    public static func load(root: URL, voice: String = defaultVoice, download: Bool = false) async throws -> LoadedVoiceModels {
+        ModelHub.offlineMode = !download
+        if !download { ModelRegistry.baseURL = base.appendingPathComponent(version).absoluteString }
+        let asr = StreamingEouAsrManager(chunkSize: chunk, eouDebounceMs: 800)
+        try await asr.loadModels(to: asrRoot(root))
+        let tts = KokoroAneManager(variant: .english, defaultVoice: voices.contains(voice) ? voice : defaultVoice, directory: ttsRoot(root))
+        try await tts.initialize(preloadVoices: download ? Set(voices) : nil)
+        if download {
+            // Every offered voice is in the set, so switching voices never downloads.
+            for v in voices { _ = try await tts.synthesize(text: "Hi.", voice: v) }
+        }
+        return LoadedVoiceModels(asr: asr, tts: tts)
+    }
+}
+
+public struct LoadedVoiceModels: Sendable {
+    public let asr: StreamingEouAsrManager
+    public let tts: KokoroAneManager
+}
+
+/// The copy's manifest: what to download, and what each file must hash to.
+public struct VoiceModelManifest: Codable, Equatable, Sendable {
+    public struct File: Codable, Equatable, Sendable {
+        public var path: String
+        public var size: Int64
+        public var sha256: String
+        public init(path: String, size: Int64, sha256: String) {
+            self.path = path
+            self.size = size
+            self.sha256 = sha256
+        }
+    }
+
+    public var version: String
+    public var files: [File]
+    public init(version: String, files: [File]) {
+        self.version = version
+        self.files = files
+    }
+
+    public var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
+}

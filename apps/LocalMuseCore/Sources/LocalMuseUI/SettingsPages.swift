@@ -8,13 +8,14 @@ import UserNotifications
 #endif
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case muse, model, usage, connections, privacy, thisMac, account, advanced, alpha
+    case muse, model, voice, usage, connections, privacy, thisMac, account, advanced, alpha
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .muse: "KrewBot"
         case .model: "Model"
+        case .voice: "Voice"
         case .usage: "Usage"
         case .connections: "Connections"
         case .privacy: "Privacy & Security"
@@ -29,6 +30,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .muse: "sparkles"
         case .model: "cpu"
+        case .voice: "phone"
         case .usage: "chart.bar"
         case .connections: "puzzlepiece.extension"
         case .privacy: "lock.shield"
@@ -43,6 +45,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .muse: "The assistant's name and look, what it calls you, and its soul and memory."
         case .model: "The model the assistant runs on, and where web searches go."
+        case .voice: "Calls with the assistant: its voice, and the speech models' download."
         case .usage: "The tokens the assistant used, and how full each chat's context is."
         case .connections: "Accounts, apps and services the assistant can use, with what it may do in each; the vault, skills, and reaching it away from home."
         case .privacy: "What the assistant can reach, the passcode and the app lock, what macOS lets KrewBot do, and keeping the Mac awake."
@@ -68,6 +71,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .muse: ["name", "color", "colour", "theme", "dark", "light", "appearance", "instructions", "tone", "avatar", "you", "soul", "memory", "feed", "interests"]
         case .model: ["provider", "token", "key", "claude", "openai", "anthropic", "web search", "tavily", "search"]
+        case .voice: ["call", "calls", "voice", "speak", "talk", "phone", "speech"]
         case .usage: ["tokens", "context", "cost", "compaction", "metrics", "prometheus"]
         case .connections: [
             "accounts", "google", "gmail", "drive", "outlook", "microsoft", "composio", "mail", "calendar", "reminders", "contacts", "icloud", "imap",
@@ -104,7 +108,8 @@ struct SettingsView: View {
 
     private var pages: [SettingsPage] {
         SettingsPage.allCases.filter {
-            ($0 != .thisMac || session.macHost != nil) && ($0 != .alpha || !(session.info?.alpha ?? []).isEmpty) && $0.matches(query)
+            ($0 != .thisMac || session.macHost != nil) && ($0 != .alpha || !(session.info?.alpha ?? []).isEmpty)
+                && ($0 != .voice || VoiceCalls.isOn(in: session.info)) && $0.matches(query)
         }
     }
 
@@ -247,6 +252,7 @@ struct SettingsPageView: View {
             case .account: AccountSection(session: session, openLocalCopy: modeSwitch?.openLocalCopy)
             case .advanced: advanced
             case .alpha: AlphaFeaturesSection(session: session)
+            case .voice: VoiceSettingsSection(session: session)
             }
             if let message { Text(message).foregroundStyle(.secondary) }
             if let error { Text(error).foregroundStyle(MuseTheme.danger) }

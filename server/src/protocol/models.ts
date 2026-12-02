@@ -1058,7 +1058,7 @@ export const CALL_VOICES = ["af_heart", "af_bella", "af_nicole", "am_michael", "
 /** Voice calls (settings.json `voice`, alpha `voiceCalls`): the voice and how the speech models download. */
 export const VoiceSettings = Type.Object({
   voice: Type.Union(CALL_VOICES.map((v) => Type.Literal(v))),
-  cellularDownload: Type.Boolean({ description: "The speech models (about 1 GB) may download over mobile data (default false: Wi-Fi only)" }),
+  cellularDownload: Type.Boolean({ description: "The speech models (about 320 MB) may download over mobile data (default false: Wi-Fi only)" }),
 });
 export type VoiceSettings = Static<typeof VoiceSettings>;
 

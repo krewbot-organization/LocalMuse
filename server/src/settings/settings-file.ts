@@ -546,7 +546,7 @@ export const SettingsSchema = Type.Object(
           ),
           cellularDownload: Type.Optional(
             Type.Boolean({
-              description: "The call speech models (about 1 GB) may download over mobile data (default false: Wi-Fi only)",
+              description: "The call speech models (about 320 MB) may download over mobile data (default false: Wi-Fi only)",
             }),
           ),
         },

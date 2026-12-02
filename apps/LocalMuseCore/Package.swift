@@ -9,14 +9,23 @@ let package = Package(
     products: [
         .library(name: "LocalMuseCore", targets: ["LocalMuseCore"]),
         .library(name: "LocalMuseUI", targets: ["LocalMuseUI"]),
+        .library(name: "LocalMuseVoice", targets: ["LocalMuseVoice"]),
+    ],
+    dependencies: [
+        // Voice calls' on-device speech (design §16 V2): Parakeet recognition and the Kokoro voice. Pinned.
+        .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.5"),
     ],
     targets: [
         // libdatachannel (WebRTC data channels, as the server uses): built by apps/scripts/build-libdatachannel.sh,
         // never committed.
         .binaryTarget(name: "LibDataChannel", path: "Frameworks/LibDataChannel.xcframework"),
         .target(name: "LocalMuseCore", dependencies: ["LibDataChannel"], linkerSettings: [.linkedLibrary("c++")]),
-        .target(name: "LocalMuseUI", dependencies: ["LocalMuseCore"]),
-        .testTarget(name: "LocalMuseCoreTests", dependencies: ["LocalMuseCore", "LocalMuseUI"]),
+        .target(name: "LocalMuseUI", dependencies: ["LocalMuseCore", "LocalMuseVoice"]),
+        // Voice calls' audio: no LocalMuseCore, so the tool that fills the models' copy builds without the rest.
+        .target(name: "LocalMuseVoice", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),
+        // apps/scripts/voice-models.sh: fetches the models the apps load and writes their manifest.
+        .executableTarget(name: "VoiceModelsTool", dependencies: ["LocalMuseVoice"]),
+        .testTarget(name: "LocalMuseCoreTests", dependencies: ["LocalMuseCore", "LocalMuseUI", "LocalMuseVoice"]),
         // The KrewBot integration suite's device flows (localmuse-development integration/): skipped unless its runner starts them.
         .testTarget(name: "IntegrationSuiteTests", dependencies: ["LocalMuseCore", "LocalMuseUI"]),
     ]

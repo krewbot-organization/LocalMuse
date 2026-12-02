@@ -3,6 +3,8 @@
 // once and Ask-only ones say they need a tap; a short yes or no answers, anything longer is a new message.
 import XCTest
 @testable import LocalMuseCore
+@testable import LocalMuseUI
+@testable import LocalMuseVoice
 
 final class VoiceCallTests: XCTestCase {
     // MARK: Sentences
@@ -125,6 +127,45 @@ final class VoiceCallTests: XCTestCase {
         m[1] = msg("a1", .agent, "One. Two. Three.")
         f.userSent("u2")
         XCTAssertEqual(f.update(messages: m + [msg("u2", .user, "stop")], approvals: [], now: t0), [])
+    }
+
+    // MARK: Siri's "Call KrewBot"
+
+    func testCallActionWaitsForTheConnectionAndSaysHowToTurnCallsOn() {
+        XCTAssertEqual(PendingStep.next(.call, mainChat: "m", state: .connecting, browsers: [], voiceCallsOn: true), .wait)
+        XCTAssertEqual(PendingStep.next(.call, mainChat: "m", state: .connected, browsers: [], voiceCallsOn: true), .call(mainChat: "m"))
+        XCTAssertEqual(PendingStep.next(.call, mainChat: "m", state: .connected, browsers: [], voiceCallsOn: false), .callOff)
+        XCTAssertEqual(PendingStep.next(.call, mainChat: nil, state: .connected, browsers: [], voiceCallsOn: true), .wait)
+    }
+
+    // MARK: Voices and the models' copy
+
+    func testSettingsOffersExactlyTheVoicesInTheModelSet() {
+        XCTAssertEqual(VoiceSettingsInfo.voices.map(\.id), VoiceModelSet.voices)
+        XCTAssertEqual(VoiceSettingsInfo().voice, VoiceModelSet.defaultVoice)
+    }
+
+    func testAManifestPathStaysInsideTheSetsFolder() {
+        let root = URL(fileURLWithPath: "/tmp/set")
+        XCTAssertEqual(VoiceModelDownloader.safePath("asr/a/b.bin", in: root)?.path, "/tmp/set/asr/a/b.bin")
+        XCTAssertEqual(VoiceModelDownloader.safePath("tts/.fluidaudio-revision", in: root)?.path, "/tmp/set/tts/.fluidaudio-revision")
+        XCTAssertNil(VoiceModelDownloader.safePath("../x", in: root))
+        XCTAssertNil(VoiceModelDownloader.safePath("a/../../x", in: root))
+        XCTAssertNil(VoiceModelDownloader.safePath("/etc/passwd", in: root))
+        XCTAssertNil(VoiceModelDownloader.safePath("", in: root))
+    }
+
+    func testAFileIsKeptOnlyWithTheRightSizeAndHash() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let f = dir.appendingPathComponent("w.bin")
+        try Data("hello".utf8).write(to: f)
+        let sha = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        XCTAssertTrue(VoiceModelDownloader.matches(f, .init(path: "w.bin", size: 5, sha256: sha)))
+        XCTAssertFalse(VoiceModelDownloader.matches(f, .init(path: "w.bin", size: 6, sha256: sha)))
+        XCTAssertFalse(VoiceModelDownloader.matches(f, .init(path: "w.bin", size: 5, sha256: String(repeating: "0", count: 64))))
+        XCTAssertFalse(VoiceModelDownloader.matches(dir.appendingPathComponent("none"), .init(path: "none", size: 5, sha256: sha)))
     }
 
     // MARK: Alpha
