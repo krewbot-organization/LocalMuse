@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.2](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.1...v0.7.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* hosted rejoin after sign-out, refused join tokens, busy join rows, subscription shown as Apple has it ([#47](https://github.com/krewbot-organization/LocalMuse/issues/47)) ([7ed0431](https://github.com/krewbot-organization/LocalMuse/commit/7ed0431ecf5339c19bdbfdbfa675b131afce574d))
+* **ios:** a purchase that went through gets its server (cancel then buy) ([#49](https://github.com/krewbot-organization/LocalMuse/issues/49)) ([fb381e4](https://github.com/krewbot-organization/LocalMuse/commit/fb381e4843373378f8ec671157f43bece0ddaabb))
+* **ios:** the assistant face in the toolbar keeps its dark eyes ([#44](https://github.com/krewbot-organization/LocalMuse/issues/44)) ([a074c04](https://github.com/krewbot-organization/LocalMuse/commit/a074c044d6c3deda64ed921f96945d5b5994fd2f))
+
 ## [0.7.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.0...v0.7.1) (2026-12-02)
 
 
