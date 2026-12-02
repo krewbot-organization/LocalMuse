@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.3](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.2...v0.7.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* echo cancellation on voice calls ([#48](https://github.com/krewbot-organization/LocalMuse/issues/48)) ([3be7a8a](https://github.com/krewbot-organization/LocalMuse/commit/3be7a8aeb3c41485a179a5794bae9ebb0af44659))
+
 ## [0.7.2](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.1...v0.7.2) (2026-12-02)
 
 
