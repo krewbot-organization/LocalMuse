@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.4.0...v0.5.0) (2026-12-02)
+
+
+### Features
+
+* accounts only for hosted assistants; owner and guest devices; sign in before buying (D192–D198) ([#32](https://github.com/krewbot-organization/LocalMuse/issues/32)) ([c79b295](https://github.com/krewbot-organization/LocalMuse/commit/c79b2956d353241bfd177fead59142f660536814))
+
 ## [0.4.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.3.0...v0.4.0) (2026-12-02)
 
 
