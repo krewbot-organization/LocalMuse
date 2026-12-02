@@ -5,7 +5,10 @@
 import AVFoundation
 import Foundation
 import FluidAudio
+import os
 import Speech
+
+let voiceLog = Logger(subsystem: "com.krewbot", category: "voice")
 
 /// Hears what's said. `onPartial`: the words so far; `onTurn`: the speaker finished, with what they said.
 public protocol CallListener: AnyObject, Sendable {
@@ -32,11 +35,75 @@ public enum CallAudioEvent: Sendable, Equatable {
     case failed(String)
 }
 
+/// What the microphone has sent since it started: a call that hears nothing at all is broken, not quiet (TestFlight
+/// 2026-12-01: "Listening", a flat bar, no reply).
+public struct MicHealth: Sendable, Equatable {
+    public var buffers = 0
+    public var peak: Float = 0
+    /// Real rooms are never exactly silent; nothing or digital zeros mean the input isn't working.
+    public var heardSound: Bool { buffers > 0 && peak > 1e-6 }
+}
+
+/// What a call does about a microphone that's been on for a few seconds.
+public enum MicCheck: Equatable, Sendable {
+    case fine
+    /// Nothing heard with echo cancellation: start the microphone again without it.
+    case retryWithoutVoiceProcessing
+    /// Nothing heard either way: end the call and say so.
+    case giveUp
+
+    public static func decide(_ health: MicHealth, retried: Bool) -> MicCheck {
+        if health.heardSound { return .fine }
+        return retried ? .giveUp : .retryWithoutVoiceProcessing
+    }
+
+    public static let noSound = "The microphone isn't sending any sound. Check that no other app is using it, then call again."
+}
+
+/// Every microphone buffer becomes this before anything reads it (16 kHz mono floats, what Parakeet hears), whatever
+/// the device sends: echo cancellation can hand out other sample formats and several channels.
+public enum MicFormat {
+    public static let listen = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+
+    /// Converts one buffer; keeps the converter for the next one in the same format.
+    public final class Converter: @unchecked Sendable {
+        private var converter: AVAudioConverter?
+        private var from: AVAudioFormat?
+        public init() {}
+
+        public func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+            if buffer.format == MicFormat.listen { return buffer }
+            if from != buffer.format {
+                from = buffer.format
+                converter = AVAudioConverter(from: buffer.format, to: MicFormat.listen)
+                // Several channels: keep the first (the voice-processed one), don't sum them.
+                if buffer.format.channelCount > 1 { converter?.channelMap = [0] }
+            }
+            guard let converter else { return nil }
+            let ratio = MicFormat.listen.sampleRate / buffer.format.sampleRate
+            let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 32
+            guard let out = AVAudioPCMBuffer(pcmFormat: MicFormat.listen, frameCapacity: capacity) else { return nil }
+            var given = false
+            var error: NSError?
+            let status = converter.convert(to: out, error: &error) { _, s in
+                if given { s.pointee = .noDataNow; return nil }
+                given = true
+                s.pointee = .haveData
+                return buffer
+            }
+            guard status != .error, error == nil else { return nil }
+            return out
+        }
+    }
+}
+
 public final class CallAudio: @unchecked Sendable {
     public let events: AsyncStream<CallAudioEvent>
     private let continuation: AsyncStream<CallAudioEvent>.Continuation
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
+    private var engine = AVAudioEngine()
+    private var player = AVAudioPlayerNode()
+    private let mic = MicFormat.Converter()
+    private var _health = MicHealth()
     private let listener: CallListener
     private let speaker: CallSpeaker
     private let lock = NSLock()
@@ -65,31 +132,75 @@ public final class CallAudio: @unchecked Sendable {
     /// Whether a sentence is being said or waits to be.
     public var speaking: Bool { lock.withLock { _speaking } }
 
+    /// What the microphone has sent since it (re)started.
+    public var health: MicHealth { lock.withLock { _health } }
+
     /// Starts the microphone and the player. On the iPhone the audio session is CallKit's, already active.
-    public func start() throws {
+    /// `voiceProcessing` off is the fallback when the echo-cancelled input sends nothing.
+    public func start(voiceProcessing: Bool = true) throws {
         let input = engine.inputNode
-        try input.setVoiceProcessingEnabled(true)
+        // Voice processing first, before the mixer and the player exist (it reconfigures the engine's I/O).
+        if voiceProcessing { try input.setVoiceProcessingEnabled(true) }
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: playFormat)
         let format = input.outputFormat(forBus: 0)
+        voiceLog.notice("mic start: vp=\(voiceProcessing, privacy: .public) format=\(format.description, privacy: .public) \(Self.sessionDescription(), privacy: .public)")
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw MicError.noInput }
+        lock.withLock { _health = MicHealth() }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let self else { return }
+            guard let self, let heard = self.mic.convert(buffer) else { return }
+            let level = Self.level(heard)
+            self.lock.withLock {
+                self._health.buffers += 1
+                self._health.peak = max(self._health.peak, Self.peak(heard))
+            }
             guard !self.muted else { return }
-            self.listener.feed(buffer)
-            self.continuation.yield(.level(Self.level(buffer)))
+            self.listener.feed(heard)
+            self.continuation.yield(.level(level))
         }
         engine.prepare()
         try engine.start()
         player.play()
     }
 
+    /// Starts the microphone again on a new engine, without echo cancellation (the input sent nothing with it).
+    public func restartWithoutVoiceProcessing() throws {
+        stopSpeaking()
+        teardown()
+        engine = AVAudioEngine()
+        player = AVAudioPlayerNode()
+        try start(voiceProcessing: false)
+    }
+
     public func stop() {
         stopSpeaking()
         setWorking(false)
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        teardown()
         listener.stop()
         continuation.finish()
+    }
+
+    private func teardown() {
+        engine.inputNode.removeTap(onBus: 0)
+        // Voice processing off before the engine stops (the other order can crash on iOS 18).
+        if engine.inputNode.isVoiceProcessingEnabled { try? engine.inputNode.setVoiceProcessingEnabled(false) }
+        engine.stop()
+    }
+
+    public enum MicError: LocalizedError {
+        case noInput
+        public var errorDescription: String? { "no microphone input is available" }
+    }
+
+    static func sessionDescription() -> String {
+        #if os(iOS)
+        let s = AVAudioSession.sharedInstance()
+        let inputs = s.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ",")
+        let outputs = s.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+        return "session=\(s.category.rawValue)/\(s.mode.rawValue) inputAvailable=\(s.isInputAvailable) in=[\(inputs)] out=[\(outputs)] rate=\(s.sampleRate)"
+        #else
+        return ""
+        #endif
     }
 
     /// Say a sentence after the ones already queued.
@@ -176,6 +287,13 @@ public final class CallAudio: @unchecked Sendable {
             data[i] = Float(sin(2 * .pi * 660 * t) * 0.06 * fade)
         }
         return b
+    }
+
+    static func peak(_ buffer: AVAudioPCMBuffer) -> Float {
+        guard let data = buffer.floatChannelData?[0] else { return 0 }
+        var p: Float = 0
+        for i in 0..<Int(buffer.frameLength) { p = max(p, abs(data[i])) }
+        return p
     }
 
     static func level(_ buffer: AVAudioPCMBuffer) -> Float {

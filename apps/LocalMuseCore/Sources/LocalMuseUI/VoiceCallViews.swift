@@ -7,11 +7,11 @@ import AVFoundation
 import LocalMuseCore
 import LocalMuseVoice
 import Observation
+import os
 import Speech
 import SwiftUI
 #if os(iOS)
 import CallKit
-import os
 #endif
 
 /// The models' download (V10), shared by the app: it starts when calls are on (RootView), Settings → Voice shows it.
@@ -100,7 +100,7 @@ public final class VoiceCallController {
         muted = false
         follower = CallFollower(chatId: chatId, after: session.messages[chatId]?.last?.id)
         phase = .starting
-        #if os(iOS)
+        #if os(iOS) && !targetEnvironment(simulator)
         callKit.start(name: assistantName,
                       onActivate: { [weak self] in Task { await self?.beginAudio() } },
                       onEnd: { [weak self] in self?.finish(nil) },
@@ -109,18 +109,28 @@ public final class VoiceCallController {
                           // CallKit refused (B: "The call couldn't start.", 2026-12-01): the call goes on in the app,
                           // without the lock screen, rather than not at all (recovery is invisible).
                           Logger(subsystem: "com.krewbot", category: "voice").error("CallKit refused the call: \(String(describing: error), privacy: .public)")
-                          do {
-                              try CallKitBridge.configureSession()
-                              try AVAudioSession.sharedInstance().setActive(true)
-                              Task { await self?.beginAudio() }
-                          } catch {
-                              self?.finish("The call couldn't start: \(error.localizedDescription)")
-                          }
+                          self?.startInApp()
                       })
+        #elseif os(iOS)
+        // The Simulator has no CallKit (it ends every call at once): the in-app call, as when CallKit refuses.
+        startInApp()
         #else
         Task { await beginAudio() }
         #endif
     }
+
+    #if os(iOS)
+    /// A call without CallKit: the app sets up the audio session itself.
+    private func startInApp() {
+        do {
+            try CallKitBridge.configureSession()
+            try AVAudioSession.sharedInstance().setActive(true)
+            Task { await beginAudio() }
+        } catch {
+            finish("The call couldn't start: \(error.localizedDescription)")
+        }
+    }
+    #endif
 
     public func end() {
         #if os(iOS)
@@ -183,6 +193,30 @@ public final class VoiceCallController {
                 try? await Task.sleep(nanoseconds: 150_000_000)
             }
         })
+        tasks.append(Task { [weak self] in await self?.checkMicrophone(audio) })
+    }
+
+    /// A microphone that sends nothing (not even room noise) gets one restart without echo cancellation, then the
+    /// call ends saying so, instead of sitting on "Listening" (TestFlight 2026-12-01).
+    private func checkMicrophone(_ audio: CallAudio) async {
+        var retried = false
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled, self.audio === audio else { return }
+            switch MicCheck.decide(audio.health, retried: retried) {
+            case .fine:
+                return
+            case .retryWithoutVoiceProcessing:
+                Logger(subsystem: "com.krewbot", category: "voice").error("mic silent with voice processing (\(audio.health.buffers, privacy: .public) buffers); restarting without")
+                retried = true
+                do { try audio.restartWithoutVoiceProcessing() } catch {
+                    return finishCall("The microphone couldn't start: \(error.localizedDescription)")
+                }
+            case .giveUp:
+                Logger(subsystem: "com.krewbot", category: "voice").error("mic silent without voice processing (\(audio.health.buffers, privacy: .public) buffers)")
+                return finishCall(MicCheck.noSound)
+            }
+        }
     }
 
     private func finishCall(_ message: String) {
