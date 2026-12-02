@@ -29,9 +29,15 @@ const rows: Row[] = [
   ["Subscribe", { context: "Mark Rober 25M subscribers" }, false],
   ["Share", {}, false],
   ["Message", {}, false],
+  // A bare price is a choice: a seat map's price filter (seen 2026-12-02 on us.atgtickets.com, asked as buying).
+  ["$50.40", { context: "Select seats Price $50.40 $89.00 incl. fees" }, false],
+  ["£25 - £40", {}, false],
   // Paying: Ask-only, never Always.
   ["Place your order", {}, "purchase"],
   ["Pay $12.34", {}, "purchase"],
+  ["Get tickets $50.40", {}, "purchase"],
+  ["$50.40", { checkout: true }, "purchase"],
+  ["$50.40", { context: "Order total: $50.40 Payment method: Visa" }, "purchase"],
   ["Pay", {}, "purchase"],
   ["Buy now", {}, "purchase"],
   ["Book now", {}, "purchase"],
@@ -70,6 +76,8 @@ test("the old rule fails these expectations: it asked for most of the reversible
     "Subscribe",
     "Share",
     "Message",
+    "$50.40",
+    "£25 - £40",
   ]);
 });
 
@@ -91,7 +99,8 @@ const submits: Array<[label: string, extra: Partial<ElementInfo>, asks: boolean]
   ["Submit", { context: "Contact us Name Email Message" }, true],
   ["Send message", {}, true],
   ["Save", {}, true],
-  ["Add to cart $5.29", {}, true],
+  // Adding to a cart is a step the user takes back (D149), price or not.
+  ["Add to cart $5.29", {}, false],
 ];
 
 test.each(submits)("a form submit %p %o asks: %p", (label, extra, asks) => {
