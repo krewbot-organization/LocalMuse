@@ -7,11 +7,11 @@ import AVFoundation
 import LocalMuseCore
 import LocalMuseVoice
 import Observation
+import os
 import Speech
 import SwiftUI
 #if os(iOS)
 import CallKit
-import os
 #endif
 
 /// The models' download (V10), shared by the app: it starts when calls are on (RootView), Settings → Voice shows it.
@@ -183,6 +183,30 @@ public final class VoiceCallController {
                 try? await Task.sleep(nanoseconds: 150_000_000)
             }
         })
+        tasks.append(Task { [weak self] in await self?.checkMicrophone(audio) })
+    }
+
+    /// A microphone that sends nothing (not even room noise) gets one restart without echo cancellation, then the
+    /// call ends saying so, instead of sitting on "Listening" (TestFlight 2026-12-01).
+    private func checkMicrophone(_ audio: CallAudio) async {
+        var retried = false
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled, self.audio === audio else { return }
+            switch MicCheck.decide(audio.health, retried: retried) {
+            case .fine:
+                return
+            case .retryWithoutVoiceProcessing:
+                Logger(subsystem: "com.krewbot", category: "voice").error("mic silent with voice processing (\(audio.health.buffers, privacy: .public) buffers); restarting without")
+                retried = true
+                do { try audio.restartWithoutVoiceProcessing() } catch {
+                    return finishCall("The microphone couldn't start: \(error.localizedDescription)")
+                }
+            case .giveUp:
+                Logger(subsystem: "com.krewbot", category: "voice").error("mic silent without voice processing (\(audio.health.buffers, privacy: .public) buffers)")
+                return finishCall(MicCheck.noSound)
+            }
+        }
     }
 
     private func finishCall(_ message: String) {

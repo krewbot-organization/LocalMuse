@@ -1,6 +1,7 @@
 // Voice calls (design §16, V1–V10): the parts of a call with no audio. The reply is cut into sentences as it
 // streams, each said once; tool work gets one short status line, never on top of speech; approvals are read aloud
 // once and Ask-only ones say they need a tap; a short yes or no answers, anything longer is a new message.
+import AVFoundation
 import XCTest
 @testable import LocalMuseCore
 @testable import LocalMuseUI
@@ -174,6 +175,64 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertFalse(VoiceModelDownloader.matches(f, .init(path: "w.bin", size: 6, sha256: sha)))
         XCTAssertFalse(VoiceModelDownloader.matches(f, .init(path: "w.bin", size: 5, sha256: String(repeating: "0", count: 64))))
         XCTAssertFalse(VoiceModelDownloader.matches(dir.appendingPathComponent("none"), .init(path: "none", size: 5, sha256: sha)))
+    }
+
+    // MARK: Microphone (TestFlight 2026-12-01: "Listening", a flat bar, no reply)
+
+    private func sine(_ format: AVAudioFormat, seconds: Double = 0.1) -> AVAudioPCMBuffer {
+        let n = AVAudioFrameCount(format.sampleRate * seconds)
+        let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: n)!
+        b.frameLength = n
+        for c in 0..<Int(format.channelCount) {
+            for i in 0..<Int(n) {
+                let v = sin(2 * Double.pi * 440 * Double(i) / format.sampleRate) * 0.5
+                if let f = b.floatChannelData { f[c][i] = Float(v) }
+                if let s = b.int16ChannelData { s[c][i] = Int16(v * 32767) }
+            }
+        }
+        return b
+    }
+
+    func testAnInt16MicrophoneBufferIsHeardAfterConversion() throws {
+        let int16 = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: false)!
+        let raw = sine(int16)
+        XCTAssertEqual(CallAudio.level(raw), 0, "read as floats, an Int16 buffer is silence: the flat bar")
+        let heard = try XCTUnwrap(MicFormat.Converter().convert(raw))
+        XCTAssertEqual(heard.format, MicFormat.listen)
+        XCTAssertGreaterThan(CallAudio.level(heard), 0.5)
+        XCTAssertGreaterThan(CallAudio.peak(heard), 0.3)
+        XCTAssertGreaterThan(heard.frameLength, 1200, "a stream: the resampler holds a few ms for the next buffer")
+    }
+
+    func testASeveralChannelMicrophoneBufferBecomesMono16k() throws {
+        let stereo = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        let heard = try XCTUnwrap(MicFormat.Converter().convert(sine(stereo)))
+        XCTAssertEqual(heard.format.channelCount, 1)
+        XCTAssertEqual(heard.format.sampleRate, 16_000)
+        XCTAssertGreaterThan(CallAudio.peak(heard), 0.3)
+    }
+
+    func testTheConverterKeepsWorkingAcrossBuffers() throws {
+        let f = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let c = MicFormat.Converter()
+        var frames = 0
+        for _ in 0..<10 {
+            let out = try XCTUnwrap(c.convert(sine(f)))
+            XCTAssertGreaterThan(CallAudio.peak(out), 0.3)
+            frames += Int(out.frameLength)
+        }
+        XCTAssertEqual(Double(frames), 16_000, accuracy: 400, "one second in, about one second out")
+    }
+
+    func testASilentMicrophoneIsRetriedThenTheCallEnds() {
+        var health = MicHealth()
+        XCTAssertEqual(MicCheck.decide(health, retried: false), .retryWithoutVoiceProcessing, "nothing at all")
+        health.buffers = 90
+        XCTAssertEqual(MicCheck.decide(health, retried: false), .retryWithoutVoiceProcessing, "digital zeros")
+        XCTAssertEqual(MicCheck.decide(health, retried: true), .giveUp)
+        health.peak = 0.002
+        XCTAssertEqual(MicCheck.decide(health, retried: false), .fine, "a quiet room is fine")
+        XCTAssertEqual(MicCheck.decide(health, retried: true), .fine)
     }
 
     // MARK: CallKit
