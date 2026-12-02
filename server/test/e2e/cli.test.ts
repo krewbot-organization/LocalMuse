@@ -126,5 +126,5 @@ test("`krewbot pair` piped prints one code, its expiry with the time zone, and r
   const r = await cli(t, ["pair"]);
   expect(r.code).toBe(0);
   expect(r.out).toContain("krewbot://pair?");
-  expect(r.out).toMatch(/It works once, until \d{1,2}:\d{2} [AP]M [A-Z][A-Za-z0-9+:-]+\./);
+  expect(r.out).toMatch(/It works once, until (?:[A-Z][a-z]{2} \d{1,2} at )?\d{1,2}:\d{2} [AP]M [A-Z][A-Za-z0-9+:-]+\./);
 });
