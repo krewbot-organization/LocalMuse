@@ -13,12 +13,13 @@ public final class AccountJoin {
         case joining
         /// Waiting for an approved device to allow this one (D172).
         case approval
-        /// Its Mac is asleep or offline: "Waiting for your Mac. Wake it to finish" (D179).
-        case waitingForMac
+        /// Not reachable yet (asleep, waking, offline): "Waking your assistant…" (D200: the account holds only hosted
+        /// assistants, D193, so never "Waiting for your Mac", D179's words for a Mac's).
+        case waking
         /// Its device cap is reached (D59, D167): the words say so.
         case full(String)
-        /// Added after this device's Apple sign-in went stale: "Bo was added to your account. Add it to this iPhone"
-        /// (D171), one Face ID.
+        /// This device's Apple sign-in is stale (added after it, D171, or the assistant refused it: bad_token,
+        /// not_fresh, removed_key): "Sign in again to add Bo" (D200), one Face ID.
         case needsApple
         /// It isn't on the account any more (forgotten, the owner removed it).
         case gone
@@ -72,7 +73,7 @@ public final class AccountJoin {
         case RelayError.refused(let c) where ["account_off", "wrong_account", "unknown_assistant", "bad_pass", "unknown_device"].contains(c):
             return .gone
         case let e as AccountError where e == .cancelled: return .needsApple
-        default: return .waitingForMac // asleep, offline, the relay or the network: it joins when it's next up
+        default: return .waking // asleep, offline, the relay or the network: it joins when it's next up
         }
     }
 
@@ -90,15 +91,15 @@ public final class AccountJoin {
         switch state {
         case .joining: "Connecting…"
         case .approval: "Waiting for approval on your other devices"
-        case .waitingForMac: "Waiting for your Mac. Wake it to finish"
+        case .waking: "Waking your assistant…"
         case .full(let words): words
-        case .needsApple: "\(name) was added to your account. Add it to this \(AttestError.deviceWord)"
+        case .needsApple: "Sign in again to add \(name)"
         case .gone: nil
         }
     }
 
     /// Joins every assistant on the account not here yet, with `apple` (a fresh token for this device's key), or the
-    /// last one while it's fresh; without one, they wait as "Add it to this iPhone" rows. Asks for approval when one
+    /// last one while it's fresh; without one, they wait as "Sign in again to add it" rows (D200). Asks for approval when one
     /// says it's needed (D172), then tries those again with the same token (the assistant keeps it an hour, D184).
     /// Then the most recently used comes to the front (D157).
     public func joinAll(apple: String? = nil) async {

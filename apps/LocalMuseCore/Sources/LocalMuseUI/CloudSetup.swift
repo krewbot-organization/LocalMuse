@@ -6,6 +6,9 @@
 // (AccountJoin), and so does a Mac that signs in with the same Apple ID later. The cloud knows the subscription by
 // its original transaction, so a restore on a new iPhone finds the same assistant.
 // Already subscribed on this Apple Account (a new iPhone, a reinstall): no second purchase, that one is used.
+// D200: an account that already has a hosted assistant (bought, or made by an admin) never gets one from signing in,
+// Restore purchases or the welcome card: the app opens the one it has, and a subscription on the Apple ID is left
+// unused. Settings → Account's "Get another private server" says there can be only one for now.
 import LocalMuseCore
 import SwiftUI
 
@@ -25,9 +28,22 @@ public protocol CloudSetupBackend: AnyObject {
     var purchaseToken: UUID? { get }
     /// Creates the hosted assistant on the account (or finds the one this subscription has) and joins it here.
     func create(signedTransaction: String) async throws -> CloudReady
+    /// D200: whether the account has a hosted assistant already (its status read now), one whose subscription hasn't
+    /// ended (an ended one is brought back by subscribing again). Throws when the status can't be read.
+    func hasHostedAssistant() async throws -> Bool
+    /// D200: opens the account's hosted assistant here (joins it, then it comes to the front).
+    func openHosted() async
 }
 
 extension KrewBotAccount: CloudSetupBackend {
+    public func hasHostedAssistant() async throws -> Bool {
+        try await refresh()
+        guard let s = status else { throw AccountError.unreachable }
+        return s.hostedAssistants.contains { $0.subscription?.ended != true }
+    }
+
+    public func openHosted() async { await AccountJoin.shared.joinAll() }
+
     public func create(signedTransaction: String) async throws -> CloudReady {
         let aid = try await createHostedAssistant(signedTransaction: signedTransaction)
         await AccountJoin.shared.joinAll()
@@ -61,6 +77,9 @@ public final class CloudSetupFlow {
     public static let privacyURL = URL(string: "https://krewbot.com/privacy")!
 
     public private(set) var phase: Phase = .idle
+    /// D200: what "Get another private server" answered (Settings → Account shows it), nil when nothing to say.
+    public var notice: String?
+    public static let onlyOne = "At the moment you can only have one hosted server."
     /// The setup screen is showing (the app presents CloudSetupView over everything while it is).
     public var presented = false
     /// A UI test's assistant, paired straight away (the app's PhoneModel.paired).
@@ -109,6 +128,24 @@ public final class CloudSetupFlow {
         run { await self.restorePurchases() }
     }
 
+    /// Settings → Account's "Get another private server" (D200): one hosted server per account for now, so with one
+    /// it says so and starts no purchase; with none (or only one whose subscription ended), the usual setup.
+    public func getAnother() {
+        run {
+            do {
+                if try await self.backend.hasHostedAssistant() {
+                    self.notice = Self.onlyOne
+                    return
+                }
+            } catch {
+                self.notice = error.localizedDescription
+                return
+            }
+            self.presented = true
+            await self.begin(checked: true)
+        }
+    }
+
     /// Waiting for an approval that won't come (declined, or given up): forgotten, back where it was opened.
     public func stopWaiting() {
         guard !busy else { return }
@@ -130,14 +167,14 @@ public final class CloudSetupFlow {
     public func approved(signedTransaction: String, account: UUID?) {
         guard awaitingApproval, backend.signedIn, mine(account) else { return }
         if busy { approvalWhileBusy = true; return }
-        run { await self.create(signedTransaction) }
+        run { await self.create(signedTransaction, checked: false) }
     }
 
     /// At launch and after signing in: an approval that came while the app couldn't create (offline, signed out, a
     /// failure) is finished now.
     public func resume() {
         guard !busy, awaitingApproval, backend.signedIn, let signed = store.signedEntitlement, mine(store.entitlementAccount) else { return }
-        run { await self.create(signed) }
+        run { await self.create(signed, checked: false) }
     }
 
     private var isFailed: Bool { if case .failed = phase { true } else { false } }
@@ -183,8 +220,9 @@ public final class CloudSetupFlow {
     /// Sign in with Apple first (D192: the purchase is never the sign-in), then Apple's purchase sheet with the
     /// account's `appAccountToken`, unless this Apple Account already has the subscription (a new iPhone, a
     /// reinstall), which is used.
-    private func begin() async {
+    private func begin(checked: Bool = false) async {
         guard await signedIn() else { return }
+        if !checked { guard await noServerYet() else { return } }
         phase = .buying
         await store.start()
         if let signed = store.signedEntitlement {
@@ -213,7 +251,7 @@ public final class CloudSetupFlow {
 
     /// Restore purchases (D192): signed in with Apple first, then the transaction goes to cloud/create again.
     private func restorePurchases() async {
-        guard await signedIn() else { return }
+        guard await signedIn(), await noServerYet() else { return }
         phase = .buying
         do {
             guard let signed = try await store.restore() else {
@@ -227,6 +265,22 @@ public final class CloudSetupFlow {
         }
     }
 
+    /// D200: signed in to an account that has a hosted assistant: that one is opened, nothing bought or created (a
+    /// subscription on this Apple ID is left unused). False then, or when the account can't be read (said).
+    private func noServerYet() async -> Bool {
+        do {
+            guard try await backend.hasHostedAssistant() else { return true }
+        } catch {
+            phase = .failed(error.localizedDescription)
+            return false
+        }
+        awaitingApproval = false
+        phase = .idle
+        presented = false
+        await backend.openHosted()
+        return false
+    }
+
     /// Apple allows one subscription per group on an Apple Account: one bought for another KrewBot account can't be
     /// used here, and a second can't be bought.
     private func owned() -> Bool {
@@ -235,7 +289,10 @@ public final class CloudSetupFlow {
         return false
     }
 
-    private func create(_ signedTransaction: String) async {
+    /// `checked`: the account was just found to have no hosted assistant (else it's looked at first, D200: an approval
+    /// that came later, a relaunch).
+    private func create(_ signedTransaction: String, checked: Bool = true) async {
+        if !checked { guard await noServerYet() else { return } }
         phase = .creating
         do {
             let ready = try await backend.create(signedTransaction: signedTransaction)
@@ -311,6 +368,7 @@ public struct CloudSetupView: View {
             #if os(iOS)
             .manageSubscriptionsSheet(isPresented: $managing)
             #endif
+            .onChange(of: managing) { _, open in if !open { SubscriptionLive.shared.sheetClosed() } }
         }
     }
 

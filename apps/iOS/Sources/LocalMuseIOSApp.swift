@@ -78,6 +78,8 @@ final class PhoneModel {
     private func watchCloudSubscription() {
         let subscription = CloudSubscription.shared, flow = CloudSetupFlow.shared
         subscription.onApproved = { signed, owner in flow.approved(signedTransaction: signed, account: owner) }
+        // D200: a renewal, cancel or refund StoreKit tells of shows live (the cloud's view a few seconds later).
+        subscription.onChange = { SubscriptionLive.shared.storeChanged() }
         Task {
             await subscription.start()
             flow.resume()
@@ -308,8 +310,9 @@ struct LocalMuseIOSApp: App {
                 // Back: the one in front connects again (or, if it stayed connected, checks the connection answers).
                 case .active:
                     model.assistants.resume()
-                    // An approval may be waiting (its push, D172), or an assistant added (D171).
-                    Task { await KrewBotAccount.shared.refreshIfStale(maxAge: 60) }
+                    // An approval may be waiting (its push, D172), or an assistant added (D171); D200: a subscription
+                    // changed in Settings or on another device shows (StoreKit and the cloud read again).
+                    SubscriptionLive.shared.foreground()
                 // Away: let the connection go, so the server pushes to this iPhone instead of writing to a
                 // connection iOS has frozen (UX 2). A message still on its way keeps it while iOS allows (D70).
                 case .background:

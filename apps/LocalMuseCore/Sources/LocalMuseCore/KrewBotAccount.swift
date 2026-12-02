@@ -212,8 +212,8 @@ public enum AccountError: Error, Equatable, LocalizedError {
             case "subscription_expired": "Your KrewBot Cloud subscription has ended. Subscribe again to keep your assistant."
             // D198: the cloud refuses Delete account while a KrewBot Cloud subscription will renew.
             case "subscription_active": "Your KrewBot Cloud subscription still renews. Cancel it in Manage subscription first, then delete your account."
-            // D194: one hosted assistant per account for now.
-            case "one_per_account": "Your account already has a private server. You can have one for now."
+            // D194, D200: one hosted assistant per account for now.
+            case "one_per_account": "At the moment you can only have one hosted server."
             case "other_account": "The KrewBot Cloud subscription on this Apple Account belongs to a different KrewBot account. Sign out of KrewBot and sign in to the KrewBot account you used when you subscribed, or cancel that subscription in Manage subscription."
             // Any request that expired unanswered (PROTOCOL.md "Answers").
             case "try_later": "KrewBot didn't answer in time. Try again in a minute."
