@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.8.0...v0.9.0) (2026-12-02)
+
+
+### Features
+
+* model lists for every provider, a voice-call model, and long app results kept whole ([#61](https://github.com/krewbot-organization/LocalMuse/issues/61)) ([ca14d84](https://github.com/krewbot-organization/LocalMuse/commit/ca14d845dc1aae442fea37454a02d5f72b0bc7ac))
+
 ## [0.8.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.5...v0.8.0) (2026-12-02)
 
 
