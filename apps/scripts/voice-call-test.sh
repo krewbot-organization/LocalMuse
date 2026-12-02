@@ -19,6 +19,7 @@ speaker=$!
 trap 'kill $speaker 2>/dev/null || true; pkill -f "say What time" 2>/dev/null || true' EXIT
 
 started="$(date '+%Y-%m-%d %H:%M:%S')"
+out="$(mktemp)"
 status=0
 TEST_RUNNER_KREWBOT_VOICE_TEST=1 XCODEBUILD_FLAGS="-only-testing:LocalMuseiOSUITests/VoiceCallUITests" \
   run LocalMuseiOS "$IOS_DEST" || status=$?
@@ -28,6 +29,12 @@ name="${IOS_DEST##*name=}"
 udid="$(xcrun simctl list devices available | grep -m1 "    $name (" | grep -oE '[0-9A-F-]{36}')"
 xcrun simctl boot "$udid" 2>/dev/null || true
 xcrun simctl spawn "$udid" log show --start "$started" --style compact \
-  --predicate 'subsystem == "com.krewbot" AND category == "voice"' 2>/dev/null | grep -v '^Timestamp' | tail -20 || true
+  --predicate 'subsystem == "com.krewbot" AND category == "voice"' 2>/dev/null | grep -v '^Timestamp' > "$out.log" || true
+tail -20 "$out.log"
 xcrun simctl shutdown "$udid" 2>/dev/null || true
+# Echo cancellation must work: a call that had to restart without it hears its own voice on the speaker.
+if grep -q "mic silent with voice processing" "$out.log"; then
+  echo "FAIL: the microphone sent nothing with echo cancellation on (the call fell back to no echo cancellation)"
+  status=1
+fi
 exit $status
