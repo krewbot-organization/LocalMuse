@@ -146,7 +146,7 @@ final class MacUITests: XCTestCase {
         XCTAssertFalse(app.outlines.firstMatch.element(containing: "Workers").exists, "workers have no sidebar row")
         openWorkers()
         app.waitFor("No workers yet")
-        app.waitFor("KrewBot starts one when a job needs to run on its own.")
+        app.waitFor(" starts one when a job needs to run on its own.")
         attachSettled(app.windows.firstMatch, "Mac, Workers empty")
     }
 

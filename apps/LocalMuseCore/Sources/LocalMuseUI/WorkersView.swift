@@ -12,12 +12,13 @@ struct WorkersView: View {
     @State private var error: String?
 
     static let emptyTitle = "No workers yet"
-    static let emptyDetail = "KrewBot starts one when a job needs to run on its own."
+    /// Names the assistant (name D19); "Your assistant" only before its info arrives.
+    static func emptyDetail(_ name: String?) -> String { "\(name ?? "Your assistant") starts one when a job needs to run on its own." }
 
     var body: some View {
         Group {
             if session.workers.isEmpty {
-                MuseEmptyState(title: Self.emptyTitle, symbol: "person.2.wave.2", detail: Self.emptyDetail)
+                MuseEmptyState(title: Self.emptyTitle, symbol: "person.2.wave.2", detail: Self.emptyDetail(session.info?.assistantName))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
