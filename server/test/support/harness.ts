@@ -25,7 +25,7 @@ export interface TestServer {
   lanUrl: string;
   mainChatId: string;
   /** Send a message and wait until the agent's reply is complete. */
-  ask(chatId: string, text: string, opts?: { attachmentIds?: string[]; timeZone?: string }): Promise<Message>;
+  ask(chatId: string, text: string, opts?: { attachmentIds?: string[]; timeZone?: string; via?: "call" }): Promise<Message>;
   /** Another client (a second device); it checks the protocol contract like `host`. */
   connect(url: string, token: string, opts?: ConnectOptions): Promise<LocalMuseClient>;
   /** Stops everything; fails if the server sent anything that breaks the protocol. */
@@ -249,8 +249,8 @@ export async function startTestServer(
     throw err;
   }
 
-  const ask = async (chatId: string, text: string, o: { attachmentIds?: string[]; timeZone?: string } = {}) => {
-    const { message } = await host.call("messages.send", { chatId, text, attachmentIds: o.attachmentIds, timeZone: o.timeZone });
+  const ask = async (chatId: string, text: string, o: { attachmentIds?: string[]; timeZone?: string; via?: "call" } = {}) => {
+    const { message } = await host.call("messages.send", { chatId, text, attachmentIds: o.attachmentIds, timeZone: o.timeZone, via: o.via });
     const done = await host.waitFor(
       (e) => isReplyAfter(e, chatId, message.id) && e.type === "message.upserted" && e.message.status !== "streaming",
       90_000,

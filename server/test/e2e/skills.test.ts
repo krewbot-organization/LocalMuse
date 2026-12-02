@@ -53,6 +53,33 @@ describe("skills", () => {
     expect((await t.host.call("skills.list", {})).skills.some((s) => s.name === "shopping")).toBe(false);
   }, 30_000);
 
+  test("voice calls (alpha): the call note and voice-call skill reach the engine only for a call's message while on", async () => {
+    const note = "The user is on a voice call with you";
+    const skill = "How to talk with the user on a KrewBot voice call";
+    const { chat } = await t.host.call("chats.create", {});
+    await t.ask(chat.id, "what's on today", { via: "call" });
+    expect(seen(note)).toBe(false);
+    expect(seen(skill)).toBe(false);
+
+    await t.host.call("settings.setAlpha", { id: "voiceCalls", enabled: true });
+    t.fake.reset();
+    await t.ask(chat.id, "what's on today");
+    expect(seen(note)).toBe(false);
+    expect(seen(skill)).toBe(true);
+    t.fake.reset();
+    await t.ask(chat.id, "and tomorrow", { via: "call" });
+    expect(seen(note)).toBe(true);
+    expect((await t.host.call("skills.list", {})).skills.some((s) => s.name === "voice-call")).toBe(false);
+
+    await t.host.call("settings.setAlpha", { id: "voiceCalls", enabled: false });
+    t.fake.reset();
+    // A new chat: the earlier call turns are in that chat's history.
+    const { chat: later } = await t.host.call("chats.create", {});
+    await t.ask(later.id, "thanks", { via: "call" });
+    expect(seen(note)).toBe(false);
+    expect(seen(skill)).toBe(false);
+  }, 60_000);
+
   test("a skill folder is listed and offered to the engine; turned off it isn't; Remove deletes it", async () => {
     mkdirSync(join(skillsDir(), "weekly-report"), { recursive: true });
     writeFileSync(

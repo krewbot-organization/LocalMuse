@@ -244,6 +244,8 @@ export const Methods = {
       timeZone: Type.Optional(Type.String({ maxLength: 64 })),
       /** The app's own ID for this message: sending again with the same one returns the first, adds nothing. */
       clientMsgId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+      /** "call": said on a voice call (alpha voiceCalls; ignored while it's off), so the reply is spoken. */
+      via: Type.Optional(Type.Literal("call")),
     }),
     result: one("message", Message),
   },

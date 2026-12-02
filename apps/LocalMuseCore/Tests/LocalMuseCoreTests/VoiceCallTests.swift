@@ -129,6 +129,14 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(f.update(messages: m + [msg("u2", .user, "stop")], approvals: [], now: t0), [])
     }
 
+    // MARK: A call's message says so
+
+    func testACallsMessageIsSentViaCallAndATypedOneIsNot() throws {
+        func json(_ p: SendParams) throws -> [String: Any] { try JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as! [String: Any] }
+        XCTAssertEqual(try json(SendParams(chatId: "c", text: "hi", attachmentIds: [], timeZone: "UTC", via: "call"))["via"] as? String, "call")
+        XCTAssertNil(try json(SendParams(chatId: "c", text: "hi", attachmentIds: [], timeZone: "UTC"))["via"])
+    }
+
     // MARK: Siri's "Call KrewBot"
 
     func testCallActionWaitsForTheConnectionAndSaysHowToTurnCallsOn() {

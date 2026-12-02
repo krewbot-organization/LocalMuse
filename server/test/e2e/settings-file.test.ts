@@ -97,7 +97,8 @@ describe("settings.json", () => {
 
     const on = t.host.waitFor((e) => e.type === "server.updated" && e.info.voice !== undefined, 15_000);
     edit((d) => void (d.alpha = { ...d.alpha, voiceCalls: true }));
-    expect((await on).info.voice).toEqual({ voice: "af_heart", cellularDownload: false });
+    const updated = await on;
+    expect(updated.type === "server.updated" ? updated.info.voice : undefined).toEqual({ voice: "af_heart", cellularDownload: false });
     ({ info } = await t.host.call("settings.setVoice", { voice: "bm_george" }));
     expect(info.voice).toEqual({ voice: "bm_george", cellularDownload: false });
     ({ info } = await t.host.call("settings.setVoice", { cellularDownload: true }));

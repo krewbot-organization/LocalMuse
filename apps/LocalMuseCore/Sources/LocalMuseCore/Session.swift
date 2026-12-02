@@ -1726,8 +1726,8 @@ public final class Session {
     }
 
     @discardableResult
-    public func send(_ text: String, in chatId: String, attachments: [Attachment] = [], clientMsgId: String? = nil) async throws -> Message {
-        try await conn().send(chatId, text: text, attachmentIds: attachments.map(\.id), clientMsgId: clientMsgId)
+    public func send(_ text: String, in chatId: String, attachments: [Attachment] = [], clientMsgId: String? = nil, onCall: Bool = false) async throws -> Message {
+        try await conn().send(chatId, text: text, attachmentIds: attachments.map(\.id), clientMsgId: clientMsgId, via: onCall ? "call" : nil)
     }
 
     /// `progress`: how far it's got, 0 to 1 (from any thread). A busy assistant (429) is asked again; a dropped

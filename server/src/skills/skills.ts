@@ -7,12 +7,19 @@ import type { Message, Skill } from "../protocol/models.ts";
 import type { FetchedSkill } from "./skill-source.ts";
 import setupSkill from "./builtin/krewbot-setup/SKILL.md" with { type: "text" };
 import shoppingSkill from "./builtin/shopping/SKILL.md" with { type: "text" };
+import voiceCallSkill from "./builtin/voice-call/SKILL.md" with { type: "text" };
+import { alphaOn } from "../settings/features.ts";
 
 /**
  * Built-in skills (decision of 2026-11-08): shipped inside the server like the manual, always on and
  * read-only. They're written into the exposed folder next to the user's own and aren't listed in Settings.
  */
 export const BUILTIN_SKILLS: Record<string, string> = { "krewbot-setup": setupSkill, shopping: shoppingSkill };
+
+/** Built-in skills of alpha features: exposed only while their feature is on (off is dormant: no prompt text). */
+export const ALPHA_BUILTIN_SKILLS: Record<string, { alpha: string; text: string }> = {
+  "voice-call": { alpha: "voiceCalls", text: voiceCallSkill },
+};
 
 type CardPart = Extract<Message["parts"][number], { type: "card" }>;
 
@@ -131,9 +138,12 @@ export class Skills {
       JSON.stringify({ name: "krewbot", description: "The user's KrewBot skills", version: "1.0.0" }),
     );
     for (const s of this.list()) {
-      if (s.enabled && !(s.name in BUILTIN_SKILLS)) symlinkSync(join(this.dir, s.name), join(skills, s.name), "dir");
+      if (s.enabled && !(s.name in BUILTIN_SKILLS) && !(s.name in ALPHA_BUILTIN_SKILLS))
+        symlinkSync(join(this.dir, s.name), join(skills, s.name), "dir");
     }
-    for (const [name, text] of Object.entries(BUILTIN_SKILLS)) {
+    const builtins = { ...BUILTIN_SKILLS };
+    for (const [name, s] of Object.entries(ALPHA_BUILTIN_SKILLS)) if (alphaOn(this.settings.value, s.alpha)) builtins[name] = s.text;
+    for (const [name, text] of Object.entries(builtins)) {
       mkdirSync(join(skills, name));
       writeFileSync(join(skills, name, "SKILL.md"), text);
     }

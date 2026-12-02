@@ -225,7 +225,7 @@ public final class VoiceCallController {
         audio.setWorking(true)
         Task {
             do {
-                let sent = try await session.send(text, in: chatId)
+                let sent = try await session.send(text, in: chatId, onCall: true)
                 follower?.userSent(sent.id)
             } catch {
                 waitingForReply = false

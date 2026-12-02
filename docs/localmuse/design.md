@@ -2144,6 +2144,11 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     voice is in settings.json (`voice.voice`, eight Kokoro voices, af_heart by default) and Settings → Voice,
     listed only while calls are on. Until the models are downloaded, and on Intel Macs or in other languages,
     calls use Apple's speech, without saying so (recovery is invisible).
+  - **V12 — How the assistant talks on a call (owner, 2026-12-01):** a message said on a call is sent with
+    `via: "call"` (ignored while calls are off); that turn's context says the user is on a call and the reply is
+    read aloud (one to three short spoken sentences, no Markdown, long things in the chat). The built-in
+    `voice-call` skill (server/src/skills/builtin/voice-call) has the rest: how to sound, reading a transcript,
+    approvals by voice, one question at a time. It's exposed to the engines only while calls are on.
 
 **Push notifications:**
 
