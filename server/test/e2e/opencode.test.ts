@@ -228,6 +228,28 @@ describe("OpenCode engine", () => {
     expect(main.error).toBeUndefined();
   }, 120_000);
 
+  test("another model mid-turn (a call on the voice model, a new chat model) doesn't wait for the other chat (seen 2026-12-02)", async () => {
+    t.fake.enqueue({ text: "Still going ".repeat(60), chunkDelayMs: 40 }, { text: "On the other model." });
+    await t.host.call("messages.send", { chatId: t.mainChatId, text: "talk a lot" });
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === t.mainChatId, 30_000);
+    await t.host.call("settings.setModel", { provider: "anthropic", model: "claude-haiku-5-5" });
+    try {
+      const { chat } = await t.host.call("chats.create", { title: "Other model" });
+      const reply = await t.ask(chat.id, "hello");
+      expect(textOf(reply)).toBe("On the other model.");
+      expect(
+        t.host.events.some((e) => e.type === "part.delta" && e.chatId === chat.id && e.text.startsWith("Waiting for another chat")),
+      ).toBe(false);
+      expect(t.fake.mainRequests.at(-1)?.body.model).toBe("claude-haiku-5-5");
+      // The main chat's turn is still going, uncut.
+      const main = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.at(-1)!;
+      expect(main.status).toBe("streaming");
+    } finally {
+      await t.app.services.turns.idle(t.mainChatId);
+      await t.host.call("settings.setModel", { provider: "anthropic", model: "claude-opus-5-5" });
+    }
+  }, 120_000);
+
   test("a chat's shell commands get its own environment: the harness reaches the gate (D33)", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Harness" });
     t.fake.enqueue(

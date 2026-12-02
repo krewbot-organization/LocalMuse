@@ -573,8 +573,12 @@ export class OpenCodeEngine implements ModelRuntime {
     this.mcpUpstream = req.mcp.url;
     const config = this.config(req);
     // The provider too, and the enabled skills, which OpenCode reads once: a skill turned off must not stay
-    // loaded (decisions of 2026-11-15, Q2).
-    const key = await sha256Hex(JSON.stringify(config) + (req.sandboxProfile ?? "") + (this.opts.provider() ?? "") + this.skillNames());
+    // loaded (decisions of 2026-11-15, Q2). Not the model: each turn sets its session's own (switchModel), so a
+    // call on the voice model or a new chat model needs no restart (seen 2026-12-02: a call waited on a worker's
+    // chat, "Waiting for another chat to finish").
+    const key = await sha256Hex(
+      JSON.stringify({ ...config, model: undefined }) + (req.sandboxProfile ?? "") + (this.opts.provider() ?? "") + this.skillNames(),
+    );
     for (;;) {
       if (this.starting) await this.starting.catch(() => {});
       // shortcut: with workers running it keeps its start-up state (a restart would cut them off), as the Claude
@@ -605,7 +609,8 @@ export class OpenCodeEngine implements ModelRuntime {
     const provider = PROVIDERS[this.opts.provider()!];
     const id = provider.opencodeProvider!;
     const model = req.model ?? provider.defaultModel!;
-    const fast = this.opts.fastModel() ?? provider.defaultFastModel ?? model;
+    // The turn's model isn't the fallback: the small model is the process's, the same for every turn.
+    const fast = this.opts.fastModel() ?? provider.defaultFastModel ?? provider.defaultModel!;
     return {
       $schema: "https://opencode.ai/config.json",
       autoupdate: false,
