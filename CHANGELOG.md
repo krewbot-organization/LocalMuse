@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.5.0...v0.5.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* voice calls start on iPhone (CallKit voip mode) ([#35](https://github.com/krewbot-organization/LocalMuse/issues/35)) ([23f6413](https://github.com/krewbot-organization/LocalMuse/commit/23f64133fc0f94809c1d02b0045916b6289da45c))
+
 ## [0.5.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.4.0...v0.5.0) (2026-12-02)
 
 
