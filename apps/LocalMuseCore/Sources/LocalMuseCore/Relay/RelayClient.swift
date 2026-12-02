@@ -68,6 +68,9 @@ public enum RelayError: Error, Equatable, Sendable, LocalizedError {
         case .refused("approval_needed"): "Waiting for approval on your other devices."
         case .refused("not_fresh"), .refused("bad_token"), .refused("removed_key"): "Sign in with Apple again to add this assistant."
         case .refused("account_off"), .refused("wrong_account"): "This assistant isn't on your KrewBot account any more."
+        // A hosted assistant's invite (D196): redeemed signed in with Apple, then the same code again.
+        case .refused("subscription_ended"): "This assistant is paused: its owner's KrewBot Cloud subscription ended. Its data is kept."
+        case .refused("sign_in_needed"): "Sign in with Apple on this device first, then use the code again."
         case .refused("log_unavailable"): "Your assistant couldn't check your KrewBot account just now. Try again in a minute."
         case .refused("apple_unavailable"): AttestError.appleUnavailable.errorDescription
         case .refused("identity_pool_full"), .refused("too_much_work"): AttestError.poolFull.errorDescription
@@ -97,6 +100,8 @@ extension RelayError {
         if code == "asleep", m["reason"]?.stringValue == "monthly_limit", let at = m["resetsAt"]?.numberValue, at > 0 {
             return .monthlyLimit(resetsAt: Date(timeIntervalSince1970: at))
         }
+        // D197: a hosted assistant whose subscription ended is paused (its wakes refused), should the relay say why.
+        if code == "asleep", m["reason"]?.stringValue == "subscription_ended" { return .refused("subscription_ended") }
         return .refused(code)
     }
 
@@ -170,20 +175,14 @@ public enum RelayAdmission: Sendable {
 /// This device's Apple sign-in for an assistant (spec §5.2, §5.3): a fresh identity token for its key and its approval
 /// chain. Only ever inside the end-to-end channel, never to the relay.
 public struct AccountProof: Sendable, Equatable {
-    /// Apple's token for this device's key; nil for an account a purchase made (D190: its hosted assistants take
-    /// the chain alone).
-    public var apple: String?
+    public var apple: String
     public var chain: [String]
-    public init(apple: String?, chain: [String]) {
+    public init(apple: String, chain: [String]) {
         self.apple = apple
         self.chain = chain
     }
 
-    var json: JSONValue {
-        var o: [String: JSONValue] = ["chain": .array(chain.map(JSONValue.string))]
-        if let apple { o["apple"] = .string(apple) }
-        return .object(o)
-    }
+    var json: JSONValue { .object(["apple": .string(apple), "chain": .array(chain.map(JSONValue.string))]) }
 }
 
 public struct RelayHello: Sendable {
@@ -191,7 +190,8 @@ public struct RelayHello: Sendable {
     public var platform: Platform
     /// A join's proof (`join` in the hello, §5.2).
     public var join: AccountProof?
-    /// A code pairing on a signed-in device grants its account (`grant`, §5.3, D182).
+    /// A hosted assistant's invite redeemed signed in with Apple (`grant`, D196): the owner's Apple ID makes an owner
+    /// device, any other a guest.
     public var grant: AccountProof?
     public init(name: String, platform: Platform, join: AccountProof? = nil, grant: AccountProof? = nil) {
         self.name = name

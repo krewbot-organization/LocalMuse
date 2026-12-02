@@ -607,7 +607,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
     settings: accountSettings,
     hosted: () => hostedAccountOf(settingsFile.enforced),
     cloudUrl: () => cloudUrlOf(settingsFile.value),
-    relayUrl: () => relayUrl(),
     assistantName: () => settings.assistantName,
     push: (to, n) => void push.toDevices(to, n).catch((err) => log.warn("account push failed", { error: String(err) })),
     changed: () => gatewayMirror.push(),
@@ -619,7 +618,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     db,
     devices,
     isFriend: (did) => late.friends?.isFriend(did) ?? false,
-    onAccount: (oh) => !!account.trust(oh),
+    // Account joins are the hosted owner's devices' only (D193, D195): a guest joins by invite, per device (D196).
+    onAccount: (oh) => account.owner()?.oh === oh,
     now: opts.clock,
   });
   // D155, D176: only the Mac app's server (or one its Mac registered by DeviceCheck) and hosted ones link to the relay;
@@ -649,6 +649,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     forgets: { pending: () => devices.pendingForgets(), forgotten: (did) => devices.forgotten(did) },
   });
   devices.relayCap = () => relayLink.maxDevices;
+  devices.onRemoved(() => account.dropUnusedGuests());
   devices.onRemoved(() => void relayLink.forgetRemoved().catch((err) => log.warn("forget note failed", { error: String(err) })));
   // Each device let in gets a WebRTC data channel serving the same RPC as a WebSocket.
   // Hosted (a gateway's policy sets gateway.url): everything sent to the gateway goes in its envelope.

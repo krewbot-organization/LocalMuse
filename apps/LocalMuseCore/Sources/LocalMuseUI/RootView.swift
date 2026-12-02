@@ -348,6 +348,7 @@ public struct RootView: View {
                             ConnectionBanner(session: session, onUnpair: features.onUnpair)
                             HandoffBanner(session: session)
                             BudgetBanner(session: session)
+                            PausedBanner(session: session)
                             SignInStepPrompt(session: session)
                             AccountCardsBanner()
                         }
@@ -798,6 +799,48 @@ struct BudgetBanner: View {
                 Text(budget.text()).font(.callout).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("OK") { session.dismissBudgetNotice() }.buttonStyle(MuseSecondaryButtonStyle())
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.line))
+            .frame(maxWidth: MuseTheme.column)
+            .padding(.horizontal)
+            .padding(.top, 4)
+        }
+    }
+}
+
+/// D197: the owner's devices of a hosted assistant whose subscription ended: it's paused, its data kept; resubscribing
+/// brings it back. (A guest is told by the connection's own refusal: "This assistant is paused".)
+struct PausedBanner: View {
+    let session: Session
+    var account: KrewBotAccount = .shared
+
+    static func ended(aid: String?, status: AccountStatus?) -> Bool {
+        guard let aid, let s = status else { return false }
+        return s.hostedAssistants.contains { $0.aid == aid && $0.subscription?.ended == true }
+    }
+
+    var body: some View {
+        if session.onHostedAssistant, !session.isGuestHere, Self.ended(aid: session.credentials.relay?.aid, status: account.status) {
+            HStack(spacing: 10) {
+                Image(systemName: "pause.circle").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Your subscription ended").font(MuseTheme.headline).accessibilityIdentifier("paused.ended")
+                    #if os(iOS)
+                    Text("Your assistant is paused. Its data is kept: resubscribe to pick up where you left off.")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    #else
+                    Text("Your assistant is paused. Its data is kept: resubscribe in KrewBot on your iPhone to pick up where you left off.")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    #endif
+                }
+                Spacer()
+                #if os(iOS)
+                Button("Resubscribe") { CloudSetupFlow.shared.open() }
+                    .buttonStyle(MusePrimaryButtonStyle())
+                    .accessibilityIdentifier("paused.resubscribe")
+                #endif
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))

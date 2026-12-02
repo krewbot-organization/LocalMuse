@@ -979,12 +979,21 @@ export const Device = Type.Object({
   relay: Type.Optional(Type.Literal(true)),
   /**
    * The KrewBot account it came in through (the cloud's apple-sign-in-spec.md §3): its account hash, and how
-   * (`account`: signed in with Apple; `code-grant`: a code pairing on a signed-in device; `host`: the host Mac on
-   * its owner's account). A device whose account isn't the viewer's own is a guest's (D182).
+   * (`account`: signed in with Apple; `invite`: a hosted assistant's invite redeemed signed in with Apple, D196;
+   * `code-grant` and `host`: older records, before D193/D196).
    */
   account: Type.Optional(Type.String({ minLength: 43, maxLength: 43 })),
-  joinedVia: Type.Optional(Type.Union([Type.Literal("account"), Type.Literal("code-grant"), Type.Literal("host")])),
-  /** A guest's device (D182): its account is shared here, not the owner's. It can't add devices (D187). */
+  joinedVia: Type.Optional(Type.Union([Type.Literal("account"), Type.Literal("invite"), Type.Literal("code-grant"), Type.Literal("host")])),
+  /**
+   * A hosted assistant's device: the owner's or a guest's (D195, D196). None on a self-hosted assistant, where every
+   * paired device is equal (D193). A guest uses everything, but can't add or remove devices (it can leave), rename or
+   * erase the assistant.
+   */
+  role: Type.Optional(Type.Union([Type.Literal("owner"), Type.Literal("guest")])),
+  /** A guest device's Apple email (D196), as its Apple sign-in shared it; `emailPrivate`: Apple's private relay. */
+  email: Type.Optional(Type.String({ maxLength: 320 })),
+  emailPrivate: Type.Optional(Type.Literal(true)),
+  /** A guest's device (role `guest`), for apps from before D196, which hide Add device on it (D187). */
   shared: Type.Optional(Type.Literal(true)),
 });
 export type Device = Static<typeof Device>;

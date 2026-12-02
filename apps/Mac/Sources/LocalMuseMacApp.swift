@@ -24,7 +24,6 @@ final class AppModel {
     /// Connect mode's first run chose "Pair with a code instead" (D156).
     var pairingByCode = false
     /// Host mode's first run offered Sign in with Apple and it was done or skipped (D185).
-    var hostSignInOffered = false
     /// The Add sheet over the app (the rail's +, or a link said yes to).
     var adding = false
     /// A clicked pairing link while no assistant is here, waiting for the person to say yes (anything can open a link).
@@ -101,7 +100,8 @@ final class AppModel {
         account.onLeft = { [weak self] aids in
             guard let self else { return }
             join.reset()
-            for s in assistants.sessions where !s.thisDeviceIsHost && s.credentials.relay.map({ aids.contains($0.aid) }) == true {
+            // D196: a guest's hosted assistants go too (the assistant unpairs this device when it reads the sign-out).
+            for s in assistants.sessions where !s.thisDeviceIsHost && (s.credentials.relay.map({ aids.contains($0.aid) }) == true || s.isGuestHere) {
                 assistants.forget(s.credentials.serverId)
             }
         }
@@ -385,13 +385,8 @@ struct LocalMuseMacApp: App {
                     if let session = model.session, session.info == nil {
                         SessionLoadingView(session: session, onUnpair: session.thisDeviceIsHost ? nil : { model.unpair() })
                     } else if let session = model.session, session.info?.setupDone == false {
-                        if model.mode == .host, session.thisDeviceIsHost, PublishedBuild.isPublished, !model.hostSignInOffered,
-                           !KrewBotAccount.shared.signedIn {
-                            // Host mode's first run (D156, D185): Sign in with Apple, skippable; it puts this Mac's assistant on the account.
-                            HostAccountWelcome(session: session) { model.hostSignInOffered = true }
-                        } else {
-                            FirstRunView(session: session)
-                        }
+                        // D193: Host mode's first run has no Sign in with Apple step; this Mac's assistant isn't on an account.
+                        FirstRunView(session: session)
                     } else if let session = model.session {
                         RootView(session: session, features: features(session))
                             .environment(\.appUpdate, Updates.shared.state)

@@ -7,7 +7,6 @@ import { MESSAGES_ON } from "../mcp/tools/mac.ts";
 import { macPermissions } from "../mac/mac-permissions.ts";
 import type { VaultInput } from "../vault/vault.ts";
 import type { Connector } from "../protocol/models.ts";
-import { AccountRefusal } from "../account/apple.ts";
 import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
 import { toConversation } from "../friends/friends.ts";
 import type { PublicJwk } from "../protocol/http.ts";
@@ -19,7 +18,7 @@ import { applyChange, submitSecret, undoChange } from "../settings/agent-setting
 import { removeAccount } from "../mcp/tools/configure.ts";
 import { RpcRouter } from "./router.ts";
 import { checkKeyProof } from "../relay/gate.ts";
-import { MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
+import { GUEST_OWNER_ONLY, GUEST_REMOVE_DEVICE, MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
 import { keyId } from "../relay/signed.ts";
 import { sharingWidened } from "../security/critical.ts";
 import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF, VOICE_CALLS_OFF } from "../settings/features.ts";
@@ -34,6 +33,7 @@ export function buildRouter(s: Services): RpcRouter {
 
   r.on("server.info", () => s.info());
   r.on("server.erase", async ({ passcode, confirm }, { device }) => {
+    if (s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY); // D196: only its owner deletes it
     // Erase keeps a typed confirmation from every device, the host too (decision D10): the word "erase", or,
     // from an older app, the passcode.
     if (confirm !== undefined) {
@@ -213,8 +213,15 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
 
+  // A hosted assistant's devices carry their role (D195, D196), and a guest's its Apple email; self-hosted, none (D193).
   r.on("devices.list", () => ({
-    devices: s.devices.list().map((d) => (s.account.isGuest(d.account) ? { ...d, shared: true as const } : d)),
+    devices: s.devices.list().map((d) => {
+      const role = s.account.roleOf(d);
+      const { email, emailPrivate, ...rest } = d;
+      if (role === "guest")
+        return { ...rest, role, shared: true as const, ...(email ? { email } : {}), ...(emailPrivate ? { emailPrivate } : {}) };
+      return role ? { ...rest, role } : rest;
+    }),
   }));
   // Counted as use by the observer in app.ts (parking, cloud D126).
   r.on("devices.opened", () => ({ ok: true as const }));
@@ -248,46 +255,10 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("push.test", () => s.push.test());
   r.on("relay.status", () => s.relay.status());
-  // The KrewBot account (the cloud's apple-sign-in-spec.md §6): its owner is bound only from the host Mac.
-  const accountHost = (device: { isHost: boolean }) => {
-    if (!device.isHost) throw RpcError.forbidden("Only the Mac running KrewBot sets its account");
-  };
-  const accountError = (err: unknown) =>
-    err instanceof AccountRefusal ? new RpcError(ErrorCodes.AccountRefused, err.message, { error: err.code }) : err;
-  r.on("account.setOwner", async ({ apple, chain, key }, { device }) => {
-    accountHost(device);
-    return s.account.setOwner(apple, chain, key).catch((err) => {
-      throw accountError(err);
-    });
-  });
-  r.on("account.clearOwner", (_p, { device }) => {
-    accountHost(device);
-    try {
-      return s.account.clearOwner();
-    } catch (err) {
-      throw accountError(err);
-    }
-  });
-  r.on("account.registration", async (_p, { device }) => {
-    // A device that shares this assistant by a code grant puts it on its own account (D185), only that.
-    if (!device.isHost && (device.joinedVia !== "code-grant" || !device.account)) accountHost(device);
-    const shared = device.isHost ? undefined : device.account;
-    return { registration: await s.account.registration(shared).catch((err) => Promise.reject(accountError(err))) };
-  });
+  // The KrewBot account (the cloud's apple-sign-in-spec.md §6): a hosted assistant's, read on the host (and by krewbot
+  // account status). Self-hosted assistants aren't on an account (D193).
   r.on("account.status", (_p, { device }) => {
-    accountHost(device);
-    return s.account.status();
-  });
-  r.on("account.removeGuest", ({ oh }, { device }) => {
-    // A guest's device can't remove its own account's sharing from here (the owner decides; D182).
-    if (device.account && device.account !== s.account.owner()?.oh)
-      throw RpcError.forbidden("Only the owner's devices remove a shared account");
-    s.critical.announce(device, "Removing a shared account");
-    try {
-      s.account.removeGuest(oh);
-    } catch (err) {
-      throw accountError(err);
-    }
+    if (!device.isHost) throw RpcError.forbidden("Only the machine running KrewBot reads its account");
     return s.account.status();
   });
   // Only the Mac running the server holds the DeviceCheck token that speaks for it (design §4).
@@ -319,7 +290,9 @@ export function buildRouter(s: Services): RpcRouter {
     return { ...route, pass: await s.relayGate.issuePass(did) };
   });
   r.on("devices.remove", async ({ deviceId }, { device }) => {
-    s.critical.announce(device, "Removing a device");
+    // Any paired device removes devices (self-hosted, D193; hosted, an owner device); a guest only leaves (D196).
+    if (s.account.roleOf(device) === "guest" && deviceId !== device.id) throw RpcError.forbidden(GUEST_REMOVE_DEVICE);
+    s.critical.announce(device, deviceId === device.id ? "Leaving this assistant" : "Removing a device");
     s.devices.remove(deviceId);
     return { ok: true as const };
   });
@@ -329,9 +302,9 @@ export function buildRouter(s: Services): RpcRouter {
     if (!device.isHost) throw RpcError.forbidden("A move to the cloud is started on the Mac that runs this assistant");
   };
   const moveError = (err: unknown) => RpcError.conflict(err instanceof Error ? err.message : String(err));
-  r.on("migration.cloud.start", async ({ maxDevices }, { device }) => {
+  r.on("migration.cloud.start", async ({ maxDevices, oh }, { device }) => {
     hostOnly(device);
-    return s.migration.cloudStart(maxDevices).catch((err) => {
+    return s.migration.cloudStart(maxDevices, oh).catch((err) => {
       throw moveError(err);
     });
   });
@@ -365,8 +338,8 @@ export function buildRouter(s: Services): RpcRouter {
     // Off (a gateway's sign-in, or hosted: B11): said first, whoever asks.
     const off = s.devices.pairingOffReason;
     if (off) throw RpcError.forbidden(off);
-    // D187: any of the owner's devices adds devices, a Mac or an iPhone; a guest's (D182) can't pass it on.
-    if (s.account.isGuest(device.account)) throw RpcError.forbidden(SHARED_ADD_DEVICE);
+    // Self-hosted, any paired device adds devices (D193); hosted, the owner's devices make invites, not a guest's (D196).
+    if (s.account.roleOf(device) === "guest") throw RpcError.forbidden(SHARED_ADD_DEVICE);
     const noRoute = s.pairingNeedsRoute();
     if (noRoute) throw RpcError.conflict(noRoute);
     // Not announced from the host (2026-11-13): a code is minted on every QR refresh, `krewbot pair` and the
@@ -423,7 +396,8 @@ export function buildRouter(s: Services): RpcRouter {
     await finishSetup(s);
     return { info: s.info() };
   });
-  r.on("settings.setAssistantName", ({ name }) => {
+  r.on("settings.setAssistantName", ({ name }, { device }) => {
+    if (s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY);
     s.settings.setAssistantName(name);
     return { info: s.info() };
   });

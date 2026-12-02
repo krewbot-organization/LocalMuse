@@ -6,7 +6,7 @@ import LocalMuseCore
 import SwiftUI
 
 struct SignInWithAppleCard: View {
-    /// The assistant in front: on its host Mac, signing in puts it on the account.
+    /// The assistant in front.
     var session: Session?
     var account: KrewBotAccount = .shared
     @State private var busy = false
@@ -57,16 +57,9 @@ struct SignInWithAppleCard: View {
     /// Only a build signed with the publisher's team can sign in with Apple (or the UI tests' stand-in).
     static var canSignIn: Bool { PublishedBuild.isPublished || UITestServer.credentials() != nil }
 
-    /// After Apple's sign-in: on the host Mac its own assistant goes on the account, then every assistant on the
-    /// account joins. The error to show, if putting this Mac's assistant on the account failed.
+    /// After Apple's sign-in: the account's hosted assistants join (D193: a Mac's own assistant never goes on it).
     static func afterSignIn(session: Session?, account: KrewBotAccount) async -> String? {
-        var failure: String?
-        if let session, session.thisDeviceIsHost {
-            do { _ = try await session.addToAccount(account) } catch let e as AccountError where e == .cancelled {} catch {
-                failure = error.localizedDescription
-            }
-        }
         await AccountJoin.shared.joinAll()
-        return failure
+        return nil
     }
 }

@@ -497,6 +497,12 @@ const MIGRATIONS: string[] = [
   ALTER TABLE connectors ADD COLUMN parent_id TEXT;
   ALTER TABLE connectors ADD COLUMN account_label TEXT;
   `,
+  // A hosted assistant's guest devices (the cloud's D196): the Apple email each redeemed its invite with, shown to the
+  // owner's devices, and whether it's Apple's private relay address.
+  `
+  ALTER TABLE devices ADD COLUMN apple_email TEXT;
+  ALTER TABLE devices ADD COLUMN apple_email_private INTEGER;
+  `,
 ];
 
 export type Db = Database;

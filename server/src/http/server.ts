@@ -1,3 +1,4 @@
+import { HOSTED_INVITE_APPLE } from "../devices/device-registry.ts";
 import { randomToken, sha256Hex } from "../core/ids.ts";
 import type { Server } from "bun";
 import type { Services } from "../app.ts";
@@ -327,6 +328,8 @@ export class HttpServers {
         return Response.json({ error: "bad_proof" }, { status: 400 });
       }
     }
+    // A hosted assistant's invite is redeemed through the relay, signed in with Apple (D196): never directly.
+    if (this.s.account.hosted) return Response.json({ error: HOSTED_INVITE_APPLE }, { status: 403 });
     const { device, token } = await this.s.devices.pair(body.code, body.name, body.platform, did);
     const route = did ? this.s.relayRoute() : undefined;
     return Response.json({

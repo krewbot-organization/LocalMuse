@@ -101,7 +101,8 @@ final class PhoneModel {
             guard let self else { return }
             join.reset()
             pairingByCode = false
-            for s in assistants.sessions where s.credentials.relay.map({ aids.contains($0.aid) }) == true {
+            // D196: a guest's hosted assistants go too (the assistant unpairs this device when it reads the sign-out).
+            for s in assistants.sessions where s.credentials.relay.map({ aids.contains($0.aid) }) == true || s.isGuestHere {
                 assistants.forget(s.credentials.serverId)
             }
         }

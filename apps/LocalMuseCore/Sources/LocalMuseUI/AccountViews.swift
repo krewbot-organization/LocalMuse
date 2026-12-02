@@ -1,8 +1,9 @@
 // Settings → Account (the cloud's D163, D179), the same on the iPhone and the Mac. Signed out: Sign in with Apple
 // (a self-built app can't: its pairing stays). Signed in: the approval card (D172), the Apple email or "Private email
-// (via Apple)", the account code with Copy, Devices (this one marked, last used, Remove), Assistants (where each runs,
-// "Shared by …", Forget, D177; on its host Mac, Add or Remove it from the account, D160), automatic join (D172), plan,
-// device cap and use, hosted hours, Sign out (D159) and Delete account (D161), each saying what happens (D174).
+// (via Apple)", the account code with Copy, Devices (this one marked, last used, Remove), Assistants (hosted only, D193:
+// an assistant on a Mac or server is never on the account), automatic join (D172), plan, device cap and use, hosted
+// hours, Sign out (D159) and Delete account (D161, waiting for the subscription to be cancelled, D198), each saying what
+// happens (D174).
 import LocalMuseCore
 import StoreKit
 import SwiftUI
@@ -22,15 +23,12 @@ struct AccountSection: View {
     @State private var confirmSignOut = false
     @State private var confirmDelete = false
     @State private var removing: AccountStatus.Device?
-    @State private var forgetting: AccountStatus.Assistant?
     /// D188: the hosted assistant being named, and the name typed.
     @State private var naming: AccountStatus.Assistant?
     @State private var newName = ""
     /// The relay enforces the device cap (its link says one, D59): while it's paused (the cloud's D132), no cap is shown.
     @State private var capEnforced = false
-    /// This Mac's own assistant: its aid (relay.status) and whether it's on this account (account.status).
-    @State private var hostAid: String?
-    @State private var hostOnAccount: Bool?
+    @State private var managingSubscription = false
 
     private var name: String { session.info?.assistantName ?? session.credentials.name }
     private var host: Bool { session.thisDeviceIsHost }
@@ -52,9 +50,6 @@ struct AccountSection: View {
             guard session.state == .connected else { return }
             let s = try? await session.relayStatus()
             capEnforced = s?.maxDevices != nil
-            guard host else { return }
-            hostAid = s?.aid
-            await loadHost()
         }
     }
 
@@ -81,17 +76,16 @@ struct AccountSection: View {
         } footer: {
             Text(account.signedOutElsewhere
                  ? "This device was signed out of KrewBot. Sign in again to get your assistants back."
-                 : host ? "Signing in puts \(name) on your account: your iPhone gets it when it signs in with the same Apple ID."
-                 : "Sign in with Apple to get every assistant on your account on this \(AttestError.deviceWord).")
+                 // D193: a Mac's own assistant is never on the account; the account holds KrewBot Cloud assistants.
+                 : host ? "\(name) runs on this Mac and isn't on an account: your devices pair with it by code. Sign in to use a private server (KrewBot Cloud) here too."
+                 : "Sign in with Apple to get your private server (KrewBot Cloud) on this \(AttestError.deviceWord).")
         }
         // A move in progress is followed here signed out too (the iPhone, D51).
         MoveToCloudSection(session: session, account: account, openLocalCopy: openLocalCopy)
     }
 
-    /// Signed in here: on a host Mac its own assistant goes on the account too (D156, D160); then every assistant on
-    /// the account joins (D153).
+    /// Signed in here: the account's hosted assistants join (D193, D195).
     private func afterSignIn() async {
-        if host { await addHost() }
         await join.joinAll()
     }
 
@@ -126,10 +120,11 @@ struct AccountSection: View {
             Section("Devices") {
                 ForEach(s.devices, id: \.did) { d in deviceRow(d) }
             }
-            Section("Assistants") {
-                if host { hostRow }
-                ForEach(s.assistants.filter { $0.aid != hostAid }, id: \.aid) { a in assistantRow(a) }
-                AccountJoinRows(join: join)
+            if !s.hostedAssistants.isEmpty || !join.states.isEmpty {
+                Section("Assistants") {
+                    ForEach(s.hostedAssistants, id: \.aid) { a in assistantRow(a) }
+                    AccountJoinRows(join: join)
+                }
             }
             if account.approved {
                 Section {
@@ -151,24 +146,30 @@ struct AccountSection: View {
                 } message: {
                     Text(signOutMessage)
                 }
-            Button("Delete account…", role: .destructive) { confirmDelete = true }
-                .accessibilityIdentifier("account.delete")
-                .confirmationDialog("Delete your KrewBot account?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                    if account.isPurchase {
-                        // D190: no Apple ID to sign in with: the App Store's own signed record of the subscription confirms it.
-                        Button("Delete", role: .destructive) {
-                            run { try await account.delete(transaction: await CloudSubscription.shared.latestSigned()) }
-                        }
-                    } else {
-                        Button("Sign in with Apple to delete", role: .destructive) { run { try await account.delete() } }
-                    }
-                } message: {
-                    Text(deleteMessage)
+            if account.status?.deleteWaitsForCancel == true {
+                // D198: we can't cancel an App Store subscription: the person does, then deletes.
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("To delete your account, first cancel your KrewBot Cloud subscription. It must not renew.")
+                        .font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("account.deleteBlocked")
+                    Button("Manage subscription") { managingSubscription = true }
+                        .accessibilityIdentifier("account.manageSubscription")
                 }
+            } else {
+                Button("Delete account…", role: .destructive) { confirmDelete = true }
+                    .accessibilityIdentifier("account.delete")
+                    .confirmationDialog("Delete your KrewBot account?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button("Sign in with Apple to delete", role: .destructive) { run { try await account.delete() } }
+                    } message: {
+                        Text(deleteMessage)
+                    }
+            }
             if busy { ProgressView().controlSize(.small) }
             if let error { ErrorLine(error) }
         }
         .task { run { try await account.refresh() } }
+        #if os(iOS)
+        .manageSubscriptionsSheet(isPresented: $managingSubscription)
+        #endif
     }
 
     private func deviceRow(_ d: AccountStatus.Device) -> some View {
@@ -210,10 +211,6 @@ struct AccountSection: View {
                     .font(.caption).buttonStyle(.plain).foregroundStyle(MuseTheme.accent)
                     .accessibilityIdentifier("account.nameAssistant")
             }
-            // A hosted assistant leaves the account only through an admin (D184).
-            if a.place != "hosted" {
-                Button("Forget", role: .destructive) { forgetting = a }.font(.caption).buttonStyle(.plain).foregroundStyle(MuseTheme.danger)
-            }
         }
         .alert("Name this assistant", isPresented: .init(get: { naming?.aid == a.aid }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $newName)
@@ -222,74 +219,27 @@ struct AccountSection: View {
         } message: {
             Text("Shown on your devices' account page, and on its hours.")
         }
-        .confirmationDialog("Forget \(forgetting?.displayName ?? "")?", isPresented: .init(get: { forgetting?.aid == a.aid }, set: { if !$0 { forgetting = nil } }),
-                            titleVisibility: .visible) {
-            Button("Forget", role: .destructive) { run { try await account.forgetAssistant(aid: a.aid) } }
-        } message: {
-            Text("\(a.displayName) leaves your account and every device on it. Devices paired with it by code keep it.")
-        }
     }
 
-    /// Where an assistant on the account runs (D163, D182).
+    /// Where an assistant on the account runs (D163; D193: hosted only), and whether its subscription ended (D197).
     static func place(_ a: AccountStatus.Assistant) -> String {
-        switch a.place {
-        case "hosted": "Hosted by KrewBot"
-        case "shared": "Shared by \(a.ownerName ?? "someone else")"
-        default: "On a Mac"
-        }
-    }
-
-    /// This Mac's own assistant (D160): on the account, or "Add {name} to account".
-    @ViewBuilder private var hostRow: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                Text(hostOnAccount == true ? "On this Mac" : "On this Mac, not on your account").font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            if hostOnAccount == true {
-                Button("Remove \(name) from account", role: .destructive) {
-                    run {
-                        _ = try await session.removeFromAccount()
-                        await loadHost()
-                    }
-                }
-                .font(.caption).accessibilityIdentifier("account.removeHost")
-            } else if hostOnAccount == false {
-                Button("Add \(name) to account") { run { await addHost() } }.font(.caption).accessibilityIdentifier("account.addHost")
-            }
-        }
-    }
-
-    private func addHost() async {
-        do {
-            hostOnAccount = try await session.addToAccount(account).owner?.oh == account.accountHash
-        } catch let e as AccountError where e == .cancelled {} catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func loadHost() async {
-        guard host, let a = try? await session.assistantAccount() else { return }
-        hostOnAccount = a.owner.map { $0.oh == account.accountHash } ?? false
+        a.subscription?.ended == true ? "Hosted by KrewBot · subscription ended" : "Hosted by KrewBot"
     }
 
     /// D174: what Sign out does, said before it's done.
     private var signOutMessage: String {
-        let leaving = (account.status?.assistants ?? []).filter { $0.aid != hostAid }.map(\.displayName)
-        var words: [String] = []
-        if !leaving.isEmpty { words.append("This \(AttestError.deviceWord) leaves \(joinedNames(leaving)). Sign in again to get them back.") }
-        if host, hostOnAccount == true { words.append("\(name) stays on your account; your other devices keep it.") }
-        return words.isEmpty ? "Sign in again to get your assistants back." : words.joined(separator: " ")
+        let leaving = (account.status?.hostedAssistants ?? []).map(\.displayName)
+        // D193: an assistant paired by code (a Mac's, a server's) isn't touched by signing out.
+        return leaving.isEmpty ? "Sign in again to get your assistants back. Assistants paired with a code stay."
+            : "This \(AttestError.deviceWord) leaves \(joinedNames(leaving)). Sign in again to get them back. Assistants paired with a code stay."
     }
 
     /// D174: what Delete account does.
     private var deleteMessage: String {
-        let words = "Your KrewBot account and hosted assistants are deleted. Your Mac's assistant keeps running, and this \(AttestError.deviceWord) stays connected to it."
-        // D189: Apple bills the subscription, not KrewBot: deleting the account doesn't end it.
-        let sub = CloudSubscription.shared
-        guard sub.entitlement != nil, sub.willRenew != false else { return words }
-        return words + " Your KrewBot Cloud subscription isn't cancelled: cancel it in Manage subscription first."
+        let words = "Your KrewBot account and your private server are deleted, with its guests. An assistant on your Mac keeps running, and this \(AttestError.deviceWord) stays connected to it."
+        // D198: cancelled but still paid for: those days are lost.
+        guard account.status?.paidDaysLeft == true else { return words }
+        return words + " Your subscription is cancelled but paid until the end of its period: the days left are lost."
     }
 
     private func run(_ work: @escaping () async throws -> Void) {

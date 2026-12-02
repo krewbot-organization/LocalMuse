@@ -755,21 +755,6 @@ public final class Session {
         let account = KrewBotAccount.shared
         if let cloud = (try? await c.relayStatus())?.cloudUrl.flatMap(URL.init(string:)) { account.use(cloud: cloud) }
         await account.refreshIfStale()
-        await shareOnAccount(c, account)
-    }
-
-    /// Tried once this session: the share on this device's account.
-    private var shareTried = false
-
-    /// A code pairing that granted this device's account (D182, D185): the assistant's lm-acctadd for that account
-    /// (`place: "shared"`), forwarded so the assistant shows on it. The server answers only a code-grant device;
-    /// anything else is quiet.
-    func shareOnAccount(_ c: Connection, _ account: KrewBotAccount) async {
-        guard !shareTried, !thisDeviceIsHost, account.signedIn, let aid = credentials.relay?.aid,
-              let listed = account.status?.assistants, !listed.contains(where: { $0.aid == aid }) else { return }
-        shareTried = true
-        guard let r = try? await c.accountRegistration() else { return }
-        try? await account.addAssistant(registration: r)
     }
 
     /// Whether the relay banned this assistant, as its server says (relay.status): a phone learns it at home.
@@ -1228,7 +1213,7 @@ public final class Session {
     /// leaves the app, the cloud's D136) and hands the answer back.
     public func startCloudMove(account: KrewBotAccount, maxDevices: MaxDevices) async throws {
         let cloud = try await serverCloud(for: account)
-        let step = try await conn().cloudMoveStart(maxDevices: maxDevices)
+        let step = try await conn().cloudMoveStart(maxDevices: maxDevices, oh: account.accountHash)
         migration = step.status
         if let send = step.send {
             migration = try await conn().cloudMoveAnswer(try await account.sendMove(send.move, key: send.key, serverCloud: cloud))
@@ -1646,6 +1631,9 @@ public final class Session {
         return thisDeviceIsHost && d.isHost
     }
     public var phoneConnected: Bool { devices.contains { $0.platform == .iphone && $0.connected } }
+    /// This device is a guest on a hosted assistant (D196): it uses everything, but adds no devices, removes no one,
+    /// doesn't rename or erase the assistant; it can leave.
+    public var isGuestHere: Bool { devices.first(where: isThisDevice)?.isGuest == true }
 
     // MARK: - actions (need a connection)
 
@@ -1797,6 +1785,14 @@ public final class Session {
     }
     public func removeDevice(_ id: String) async throws {
         try await conn().removeDevice(id, passcode: nil)
+    }
+    /// "Leave this assistant" (D196): a guest removes its own device; its channel may close before the answer.
+    public func leave() async throws {
+        guard let id = credentials.deviceId else { throw AccountError.refused("signed_out") }
+        do { try await conn().removeDevice(id, passcode: nil) } catch {
+            // Removed, the server closes this device's connection, sometimes before it answers: still listed, it wasn't.
+            if let listed = try? await conn().devices(), listed.contains(where: { $0.id == id }) { throw error }
+        }
     }
     public func createPairingCode() async throws -> PairingCode {
         try await conn().createPairingCode(passcode: nil)
@@ -1953,28 +1949,6 @@ public final class Session {
     /// The Mac running the server joins the relay by DeviceCheck (design §4).
     public func relayRegisterDevice(deviceCheck: String) async throws -> RelayStatus {
         try await conn().relayRegisterDevice(deviceCheck: deviceCheck)
-    }
-
-    // The KrewBot account at this assistant (the cloud's apple-sign-in-spec.md §6): only the host Mac binds it.
-
-    /// The assistant's account (host only): whose it is, who it's shared with.
-    public func assistantAccount() async throws -> AssistantAccount { try await conn().accountStatus() }
-
-    /// "Add {name} to account" (D160, D185): account.setOwner with this Mac's own sign-in token (no second sheet while it's
-    /// fresh) and chain, then the assistant's lm-acctadd to the accounts service. Signed in already (the caller signs in).
-    public func addToAccount(_ account: KrewBotAccount) async throws -> AssistantAccount {
-        guard thisDeviceIsHost, let key = account.publicKey else { throw AccountError.refused("signed_out") }
-        let owned = try await conn().accountSetOwner(apple: try await account.joinToken(), chain: account.chain, key: key)
-        try await account.addAssistant(registration: try await conn().accountRegistration())
-        return owned
-    }
-
-    /// "Remove {name} from account" (D160): it falls back to the anonymous relay; paired devices keep working.
-    public func removeFromAccount() async throws -> AssistantAccount { try await conn().accountClearOwner() }
-
-    /// "Remove {account}" in Devices (D182): an account shared here, with all its devices.
-    public func removeSharedAccount(oh: String) async throws {
-        _ = try await conn().accountRemoveGuest(oh: oh, passcode: nil)
     }
 
     /// A handoff stops trying on a code spent or refused; anything unreachable (the new server, or its tailnet

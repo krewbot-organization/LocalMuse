@@ -164,6 +164,8 @@ export class Migration {
   private transport?: Transport;
   /** The running cloud attempt: its ticket and the one-time key its invite comes back to. */
   private cloudRun?: { ticket: Ticket; key: JWK };
+  /** The Mac app's KrewBot account (its hash) the move to the cloud is for: given with each start (D193). */
+  private moveOh?: string;
   /**
    * The move request given to the app to send (it holds the account token, D136): the one-time key its answer is
    * opened with, and whether it's an abort. The newest only; in memory (a restart asks again from the Mac).
@@ -261,12 +263,12 @@ export class Migration {
   }
 
   /**
-   * The cloud needs this assistant on its owner's KrewBot account: the moved assistant is placed with that account's
-   * owner hash and root in its policy (the cloud's D165), and this Mac joins it as one of the account's devices.
+   * The cloud places the moved assistant on the KrewBot account that asks (the cloud's D165), and this Mac joins it
+   * as one of that account's devices: the Mac app must be signed in with Apple, and says which account (`oh`). A
+   * self-hosted assistant isn't bound to an account any more (D193), so the account comes with the request.
    */
   private accountCheck(): Check {
-    const owner = this.o.services.account.owner();
-    if (!owner?.root || owner.hosted)
+    if (!this.moveOh)
       return {
         name: "Account",
         ok: false,
@@ -326,8 +328,9 @@ export class Migration {
    * token (D136: the token never comes here) and answer with cloudAnswered. The first waits for an admin; with the
    * approval kept, it starts an attempt at once.
    */
-  async cloudStart(maxDevices: MaxDevices): Promise<CloudMoveStep> {
+  async cloudStart(maxDevices: MaxDevices, oh?: string): Promise<CloudMoveStep> {
     if (this.moved()) throw new Error("Your assistant has moved already.");
+    this.moveOh = oh;
     // Without the move key's ID no ticket can be checked: said before an admin is asked, not after the approval.
     if (!this.o.moveKeyIds?.().length) {
       log.warn(NO_MOVE_KEY);
@@ -823,7 +826,7 @@ export class Migration {
               at: Date.now(),
               key: route.key,
               relayUrl: route.url,
-              ...(s.account.owner() ? { oh: s.account.owner()!.oh } : {}),
+              ...(this.moveOh ? { oh: this.moveOh } : {}),
             },
           }
         : { addresses: [], fingerprint: "", target: this.ssh?.target, aid: route.aid };

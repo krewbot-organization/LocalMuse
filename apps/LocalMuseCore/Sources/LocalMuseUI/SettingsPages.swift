@@ -213,6 +213,8 @@ struct SettingsPageView: View {
     /// The server this (self-built) Mac runs has joined the relay (by email): its footer then needn't say Tailscale is the only way.
     @State private var serverJoinedRelay: Bool?
     @State private var confirmErase = false
+    @State private var confirmLeave = false
+    @Environment(\.musePairAgain) private var pairAgain
     @State private var eraseWord = ""
     @State private var erasing = false
     @State private var modelChoice = ModelChoice()
@@ -287,11 +289,14 @@ struct SettingsPageView: View {
 
     @ViewBuilder private var muse: some View {
         Section("Assistant") {
-            museTextField("Name", text: $name)
-                .onSubmit { run { try await session.setAssistantName(name) } }
-            Button("Save name") { run { try await session.setAssistantName(name) } }
-                .buttonStyle(MusePrimaryButtonStyle())
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || name == session.info?.assistantName)
+            // A guest doesn't rename the assistant (D196).
+            if !session.isGuestHere {
+                museTextField("Name", text: $name)
+                    .onSubmit { run { try await session.setAssistantName(name) } }
+                Button("Save name") { run { try await session.setAssistantName(name) } }
+                    .buttonStyle(MusePrimaryButtonStyle())
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || name == session.info?.assistantName)
+            }
             museTextField("What should I call you?", text: $userName)
                 .onSubmit { run { try await session.setUserName(userName) } }
             Button("Save your name") { run { try await session.setUserName(userName); message = "Saved." } }
@@ -572,6 +577,32 @@ struct SettingsPageView: View {
             // The assistant's own version (its server's), wherever it runs.
             LabeledContent(appUpdate == nil ? "Version" : "Assistant", value: session.info?.version ?? "–")
         }
+        if session.isGuestHere {
+            // D196: a guest leaves; erasing is its owner's.
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("\(session.info?.assistantName ?? "This assistant") is shared with you. Leaving removes this device from it; its owner can invite you again.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Button("Leave this assistant…", systemImage: "rectangle.portrait.and.arrow.right") { confirmLeave = true }
+                        .buttonStyle(MuseSecondaryButtonStyle(tint: MuseTheme.danger))
+                        .disabled(!session.isConnected)
+                        .accessibilityIdentifier("settings.leave")
+                }
+                .padding(.vertical, 4)
+                .confirmationDialog("Leave \(session.info?.assistantName ?? "this assistant")?", isPresented: $confirmLeave, titleVisibility: .visible) {
+                    Button("Leave", role: .destructive) {
+                        Task {
+                            do {
+                                try await session.leave()
+                                pairAgain?()
+                            } catch { self.error = error.localizedDescription }
+                        }
+                    }
+                } message: {
+                    Text("This device stops reaching it. Its chats and memory stay with its owner.")
+                }
+            }
+        } else {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Deletes all of KrewBot's data on the server and starts again from the first run. It can't be undone.")
@@ -601,6 +632,7 @@ struct SettingsPageView: View {
             }
         } header: {
             Label("Danger zone", systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
+        }
         }
     }
 

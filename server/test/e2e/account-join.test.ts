@@ -1,21 +1,22 @@
-// The KrewBot account at a running server (the cloud's apple-sign-in-spec.md §5, §6): the host Mac binds its
-// assistant to its Apple account (refused from any other device), and, through a relay that knows lm-join
-// (localmuse-relay PROTOCOL.md "Join", RELAY_DIR), a device signed in with Apple joins once approved, and a
-// code pairing on a signed-in device shares the assistant with that device's account. Apple's keys and the
-// account log are local stand-ins.
+// The KrewBot account at a running server (the cloud's apple-sign-in-spec.md §5, D192–D196): a self-hosted assistant
+// is on no account (D193): no owner, every paired device equal; a code pairing from a signed-in device just pairs.
+// Hosted (its account given as a policy would), through the relay (RELAY_DIR): an invite is redeemed signed in
+// with Apple (D196): the owner's Apple ID makes an owner device, another a guest, refused what only the owner does;
+// and, through a relay that knows lm-join (localmuse-relay PROTOCOL.md "Join"), the owner's device joins once
+// approved. Apple's keys and the account log are local stand-ins.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { accountHash, joinNonce } from "../../src/account/apple.ts";
 import type { LocalMuseClient } from "../../src/client/client.ts";
 import type { PublicJwk } from "../../src/protocol/http.ts";
-import { ErrorCodes } from "../../src/protocol/methods.ts";
 import { generateIdentity, sign, type Identity } from "../../src/relay/signed.ts";
 import { fakeAppleId } from "../support/fake-apple-id.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 import { RelayDevice } from "../support/relay-device.ts";
 
 const RELAY_DIR = process.env.RELAY_DIR ?? resolve(import.meta.dir, "../../../../localmuse-relay");
+const haveRelay = existsSync(join(RELAY_DIR, "src/bun.ts"));
 // Only a relay that forwards joins (its lm-join kind).
 const relayJoins = (() => {
   try {
@@ -44,7 +45,13 @@ async function until<T>(what: string, f: () => Promise<T | undefined> | T | unde
 }
 
 const now = () => Math.floor(Date.now() / 1000);
-const aidKey = () => (t.app.services.account as unknown as { d: { identity: Identity } }).d.identity.publicJwk;
+type AccountInternals = { d: { identity: Identity; hosted: () => { ownerHash?: string; root?: string } | undefined } };
+const internals = () => t.app.services.account as unknown as AccountInternals;
+const aidKey = () => internals().d.identity.publicJwk;
+/** The account a hosted assistant's policy would give it (D193): this server stays on the relay the Mac's way. */
+const hostOn = (policy: { ownerHash?: string; root?: string } | undefined) => {
+  internals().d.hosted = () => policy;
+};
 
 beforeAll(async () => {
   apple = await fakeAppleId();
@@ -80,34 +87,108 @@ afterAll(async () => {
   cloud?.stop(true);
 }, 30_000);
 
-describe("owner binding (§6)", () => {
-  test("the host Mac binds with its own sign-in token (JOIN_NONCE of its key); only the host", async () => {
-    const token = await apple.token({ sub: LEE, nonce: await joinNonce(mac.publicJwk) });
-    await expect(phone.call("account.setOwner", { apple: token, chain: [], key: mac.publicJwk as PublicJwk })).rejects.toThrow(
-      "Only the Mac running KrewBot",
-    );
-    await expect(phone.call("account.status", {})).rejects.toThrow("Only the Mac running KrewBot");
-    await expect(phone.call("account.registration", {})).rejects.toThrow("Only the Mac running KrewBot");
-    // A token for another key (here the assistant's own) is refused with its code.
-    const wrong = await apple.token({ sub: LEE, nonce: await joinNonce(aidKey()) });
-    const refused = await t.host
-      .call("account.setOwner", { apple: wrong, chain: [], key: mac.publicJwk as PublicJwk })
-      .catch((e: unknown) => e);
-    expect(refused).toMatchObject({ code: ErrorCodes.AccountRefused, data: { error: "bad_token" } });
-
-    const s = await t.host.call("account.setOwner", { apple: token, chain: [], key: mac.publicJwk as PublicJwk });
-    expect(s.owner).toMatchObject({ oh, root: mac.id, autoJoin: false });
-    expect(s.devices).toEqual([expect.objectContaining({ oh, joinedVia: "host" })]);
-    const { devices } = await t.host.call("devices.list", {});
-    expect(devices.find((d) => d.isHost)).toMatchObject({ account: oh, joinedVia: "host" });
-    const { registration } = await t.host.call("account.registration", {});
-    expect(JSON.parse(Buffer.from(registration.split(".")[1]!, "base64url").toString())).toMatchObject({ oh, place: "mac" });
+describe("self-hosted: on no account (D193)", () => {
+  test("no owner and no account methods; any paired device makes codes and removes devices; no roles", async () => {
+    const s = await t.host.call("account.status", {});
+    expect(s.owner).toBeUndefined();
+    expect(s).toMatchObject({ guests: [], devices: [], log: [] });
+    expect(s.publicJwk).toEqual(aidKey() as PublicJwk);
+    await expect(phone.call("account.status", {})).rejects.toThrow("Only the machine running KrewBot");
+    // account.setOwner and the rest are gone (old Mac apps get "method not found").
+    await expect((phone.call as (m: string, p: object) => Promise<unknown>)("account.setOwner", {})).rejects.toThrow();
+    // The iPhone makes a code (D193: not only the host, not only an "owner"), and removes another device.
+    expect((await phone.call("pairing.create", {})).code).toBeTruthy();
+    const devices = t.app.services.devices;
+    const other = await devices.pair((await devices.createPairingCode()).code, "Old iPad", "iphone");
+    // Even one with an account from before D193 counts as nothing special.
+    devices.setAccount(other.device.id, { oh: await accountHash(SAM), joinedVia: "code-grant" });
+    const listed = (await phone.call("devices.list", {})).devices;
+    expect(listed.every((d) => d.role === undefined && d.shared === undefined)).toBe(true);
+    await phone.call("devices.remove", { deviceId: other.device.id });
+    expect((await t.host.call("devices.list", {})).devices.some((d) => d.id === other.device.id)).toBe(false);
     expect(phone.contractViolations).toEqual([]);
   });
+});
 
-  test("account.status gives the assistant's public key", async () => {
-    expect((await t.host.call("account.status", {})).publicJwk).toEqual(aidKey() as PublicJwk);
+describe.skipIf(!haveRelay)("invites through the relay (D193, D196)", () => {
+  let relay: { url: string; stop(): void };
+  let aid: string;
+  beforeAll(async () => {
+    const { startRelay } = await import(join(RELAY_DIR, "src/bun.ts"));
+    const { FakeTurn } = await import(join(RELAY_DIR, "src/turn.ts"));
+    relay = startRelay({ port: 0, turn: new FakeTurn() });
+    const file = join(t.dirs.dataDir, "settings.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), relay: { url: relay.url } }, null, 2));
+    await until("the link", async () => (await t.host.call("relay.status", {})).link === "ready");
+    aid = (await t.host.call("relay.status", {})).aid;
+  }, 30_000);
+  afterAll(() => {
+    hostOn(undefined);
+    relay?.stop();
   });
+
+  const keyOf = (d: RelayDevice) => (d as unknown as { identity: Identity }).identity;
+  const redeem = async (device: RelayDevice, name: string, grant?: { apple: string }) =>
+    device
+      .connect(relay.url, aid, await t.app.services.relayGate.issueTicket(), { name, platform: "iphone", ...(grant ? { grant } : {}) })
+      .then(
+        (c) => c,
+        (e: { code?: string }) => e.code ?? String(e),
+      );
+
+  test("self-hosted: a code pairing from a device signed in with Apple just pairs; no account is recorded", async () => {
+    const ipad = await RelayDevice.create();
+    const c = await redeem(ipad, "Lee's iPad", { apple: await apple.token({ sub: LEE, nonce: await joinNonce(keyOf(ipad).publicJwk) }) });
+    if (typeof c === "string") throw new Error(c);
+    expect(c.grant).toBeUndefined();
+    const { devices } = await t.host.call("devices.list", {});
+    expect(devices.find((d) => d.id === c.deviceId)?.account).toBeUndefined();
+    c.close();
+  });
+
+  test("hosted: an invite needs Sign in with Apple; the owner's Apple ID makes an owner device, another a guest", async () => {
+    hostOn({ ownerHash: oh });
+    // Signed out: refused before the code is spent, so the same code works once signed in.
+    const ipad = await RelayDevice.create();
+    const ticket = await t.app.services.relayGate.issueTicket();
+    const tryWith = (grant?: { apple: string }) =>
+      ipad.connect(relay.url, aid, ticket, { name: "Lee's iPad", platform: "iphone", ...(grant ? { grant } : {}) }).then(
+        (c) => c,
+        (e: { code?: string }) => e.code ?? String(e),
+      );
+    expect(await tryWith()).toBe("sign_in_needed");
+    const owned = await tryWith({ apple: await apple.token({ sub: LEE, nonce: await joinNonce(keyOf(ipad).publicJwk) }) });
+    if (typeof owned === "string") throw new Error(owned);
+    expect(owned.grant).toBe("ok");
+    // Sam, signed in with another Apple ID: a guest, its Apple email kept for the owner's devices.
+    const sam = await RelayDevice.create();
+    const guest = await redeem(sam, "Sam's iPhone", {
+      apple: await apple.token({ sub: SAM, nonce: await joinNonce(keyOf(sam).publicJwk), email: "sam@example.com" }),
+    });
+    if (typeof guest === "string") throw new Error(guest);
+    expect(guest.grant).toBe("ok");
+    const listed = (await owned.client.call("devices.list", {})).devices;
+    expect(listed.find((d) => d.id === owned.deviceId)).toMatchObject({ role: "owner", account: oh, joinedVia: "invite" });
+    expect(listed.find((d) => d.id === owned.deviceId)?.email).toBeUndefined();
+    expect(listed.find((d) => d.id === guest.deviceId)).toMatchObject({ role: "guest", email: "sam@example.com", shared: true });
+
+    // A guest uses the assistant, but makes no invites, removes no one else, doesn't rename or erase it.
+    expect((await guest.client.call("chats.list", {})).chats.length).toBeGreaterThan(0);
+    await expect(guest.client.call("pairing.create", {})).rejects.toThrow("only its owner can add devices");
+    await expect(guest.client.call("devices.remove", { deviceId: owned.deviceId })).rejects.toThrow("only its owner can remove devices");
+    await expect(guest.client.call("settings.setAssistantName", { name: "Sam's now" })).rejects.toThrow("only its owner can do that");
+    await expect(guest.client.call("server.erase", { confirm: "erase" })).rejects.toThrow("only its owner can do that");
+    // The owner's device makes invites; the guest leaves (removes itself).
+    expect((await owned.client.call("pairing.create", {})).code).toBeTruthy();
+    // Its channel closes as it goes, maybe before the answer.
+    await guest.client.call("devices.remove", { deviceId: guest.deviceId }).catch(() => undefined);
+    await until("the guest gone", async () => !(await t.host.call("devices.list", {})).devices.some((d) => d.id === guest.deviceId));
+    expect((await t.host.call("devices.list", {})).devices.some((d) => d.id === guest.deviceId)).toBe(false);
+    expect((await t.host.call("account.status", {})).guests).toEqual([]); // its last device gone: not read any more
+    owned.close();
+    guest.close();
+    hostOn(undefined);
+  }, 30_000);
 });
 
 describe.skipIf(!relayJoins)("joining through the relay (§5)", () => {
@@ -145,8 +226,9 @@ describe.skipIf(!relayJoins)("joining through the relay (§5)", () => {
       );
   };
 
-  test("a device signed in with the owner's Apple ID waits for approval, then joins with its chain", async () => {
-    if (!(await t.host.call("account.status", {})).owner) throw new Error("bind first");
+  test("hosted: a device signed in with the owner's Apple ID waits for approval, then joins with its chain", async () => {
+    hostOn({ ownerHash: oh, root: mac.id });
+    await t.app.services.devices.addRelayDevice(mac.id, "Lee's Mac", "mac", { oh, joinedVia: "account" });
     const ipad = await RelayDevice.create();
     expect(await tryJoin(ipad, LEE)).toBe("approval_needed");
     const ipadId = (ipad as unknown as { identity: Identity }).identity.id;
@@ -164,25 +246,8 @@ describe.skipIf(!relayJoins)("joining through the relay (§5)", () => {
     expect(await tryJoin(await RelayDevice.create(), SAM)).toBe("account_off");
   });
 
-  test("a code pairing on a device signed in to another account shares the assistant with it (a guest)", async () => {
-    const samPhone = await RelayDevice.create();
-    const key = (samPhone as unknown as { identity: Identity }).identity.publicJwk;
-    const grant = { apple: await apple.token({ sub: SAM, nonce: await joinNonce(key) }), chain: [] };
-    const c = await samPhone.connect(relay.url, aid, await t.app.services.relayGate.issueTicket(), {
-      name: "Sam's iPhone",
-      platform: "iphone",
-      grant,
-    });
-    expect(c.grant).toBe("ok");
-    const samOh = await accountHash(SAM);
-    expect((await t.host.call("account.status", {})).guests).toEqual([expect.objectContaining({ oh: samOh })]);
-    // A code-grant device gets an lm-acctadd with place shared, for its own account (D185).
-    const { registration } = await c.client.call("account.registration", {});
-    expect(JSON.parse(Buffer.from(registration.split(".")[1]!, "base64url").toString())).toMatchObject({ aid, oh: samOh, place: "shared" });
-    c.close();
-    // The owner removes Sam's account: Sam's devices go with it.
-    await t.host.call("account.removeGuest", { oh: samOh });
-    const { devices } = await t.host.call("devices.list", {});
-    expect(devices.some((d) => d.id === c.deviceId)).toBe(false);
+  test("self-hosted: no account joins (D193)", async () => {
+    hostOn(undefined);
+    expect(await tryJoin(await RelayDevice.create(), LEE)).toBe("account_off");
   });
 });

@@ -83,15 +83,34 @@ public struct AccountStatus: Codable, Hashable, Sendable {
         public var relayUrl: String
         /// Hosted: its gateway, for vouchers past the relay's monthly limit (D185).
         public var gatewayUrl: String?
-        /// "mac", "hosted" or "shared" (another account's, D182).
+        /// "hosted" (D193: the account holds only hosted assistants; "mac" and "shared" were before it).
         public var place: String
         public var ownerName: String?
         public var lastUsedAt: Double?
 
+        /// Its KrewBot Cloud subscription (D190, D197, D198); nil for one an admin made.
+        public var subscription: Subscription?
         public var displayName: String { name ?? "Your assistant" }
     }
 
     /// A device waiting for approval (§8).
+    /// A hosted assistant's subscription as the cloud follows it: `active`, `grace` (billing retrying) or `ended`
+    /// (D197: paused, no wakes); whether it renews; when the paid period ends (seconds).
+    public struct Subscription: Codable, Hashable, Sendable {
+        public var state: String
+        public var autoRenew: Bool
+        public var endsAt: Double?
+        public init(state: String, autoRenew: Bool, endsAt: Double? = nil) {
+            self.state = state
+            self.autoRenew = autoRenew
+            self.endsAt = endsAt
+        }
+
+        public var ended: Bool { state == "ended" }
+        /// Delete account waits while it will renew (D198).
+        public var blocksDelete: Bool { !ended && autoRenew }
+    }
+
     public struct Approval: Codable, Hashable, Sendable, Identifiable {
         public var id: String
         public var did: String
@@ -121,6 +140,15 @@ public struct AccountStatus: Codable, Hashable, Sendable {
 
     /// The Apple email, or "Private email (via Apple)" for a private relay address (D163, D179).
     public var emailText: String { emailPrivate || email == nil ? "Private email (via Apple)" : email! }
+
+    /// The account's assistants, hosted only (D193: an older cloud may still list a Mac's).
+    public var hostedAssistants: [Assistant] { assistants.filter { $0.place == "hosted" } }
+    /// D194: one hosted assistant per account for now: "Get a private server" hides once there is one.
+    public var hasHostedAssistant: Bool { !hostedAssistants.isEmpty }
+    /// D198: a KrewBot Cloud subscription that will renew: Delete account waits until it's cancelled.
+    public var deleteWaitsForCancel: Bool { hostedAssistants.contains { $0.subscription?.blocksDelete == true } }
+    /// D198: a subscription cancelled but still paid for: deleting loses the days left.
+    public var paidDaysLeft: Bool { hostedAssistants.contains { $0.subscription.map { !$0.ended && !$0.autoRenew } ?? false } }
 
     /// The Devices line (UX-11, UX-14): the account's own hosted assistant's devices, and the cap only while the relay
     /// enforces it (the cloud's D132 pauses it); nil when there's nothing to say.
@@ -182,8 +210,10 @@ public enum AccountError: Error, Equatable, LocalizedError {
             // A private server (createHostedAssistant): Apple's transaction didn't check out, or ran out.
             case "not_subscribed": "The App Store didn't confirm your subscription. Try Restore purchases."
             case "subscription_expired": "Your KrewBot Cloud subscription has ended. Subscribe again to keep your assistant."
-            case "sign_in_with_apple": "This subscription is on a KrewBot account you signed in to with Apple. Sign in with Apple to use it."
-            case "needs_apple_id": "Sign in with Apple to add this Mac's own assistant to your account."
+            // D198: the cloud refuses Delete account while a KrewBot Cloud subscription will renew.
+            case "subscription_active": "Your KrewBot Cloud subscription still renews. Cancel it in Manage subscription first, then delete your account."
+            // D194: one hosted assistant per account for now.
+            case "one_per_account": "Your account already has a private server. You can have one for now."
             case "other_account": "The KrewBot Cloud subscription on this Apple Account belongs to a different KrewBot account. Sign out of KrewBot and sign in to the KrewBot account you used when you subscribed, or cancel that subscription in Manage subscription."
             // Any request that expired unanswered (PROTOCOL.md "Answers").
             case "try_later": "KrewBot didn't answer in time. Try again in a minute."
@@ -310,8 +340,6 @@ public final class KrewBotAccount {
         /// This device's approval chain (§4), from the root down to it: [] for the root itself. nil: not approved.
         var chain: [String]?
         var autoJoin: Bool
-        /// D190: signed in by a KrewBot Cloud purchase, with no Apple ID (`user` is empty).
-        var purchase: Bool?
     }
 
     private(set) var saved: Saved?
@@ -426,48 +454,6 @@ public final class KrewBotAccount {
         try? await refresh()
     }
 
-    /// D190: signed in by a KrewBot Cloud purchase (Apple's signed transaction), no Apple ID: the account the
-    /// subscription made, or a new one the first time. A device that isn't the account's first comes back approved by
-    /// the cloud (its chain). Refused `sign_in_with_apple` for a subscription bought while signed in with Apple.
-    public func signIn(purchase signedTransaction: String) async throws {
-        guard let otx = Self.originalTransactionID(signedTransaction) else { throw AccountError.refused("not_subscribed") }
-        let me = try identity()
-        let jwk = me.signer.publicJWK
-        let device: JSONValue = .object(["jwk": .object(["kty": .string(jwk.kty), "crv": .string(jwk.crv), "x": .string(jwk.x), "y": .string(jwk.y)]),
-                                         "name": .string(String(deviceName().prefix(64))), "platform": .string(platform)])
-        let plain = try await service.secret("v1/account/purchase", ["transaction": .string(signedTransaction), "device": device], key: OneTimeKey())
-        struct Result: Decodable {
-            var token: String
-            var code: String
-            var email: String?
-            var emailPrivate: Bool
-            var autoJoin: Bool
-            var root: String
-            var chain: [String]
-        }
-        let r = try JSONDecoder().decode(Result.self, from: plain)
-        try save(Saved(token: r.token, cloud: service.base.absoluteString, user: "", oh: AccountKeys.accountHash(sub: "purchase:\(otx)"),
-                       code: r.code, email: r.email, emailPrivate: r.emailPrivate, root: r.root, chain: r.root == me.did ? [] : r.chain,
-                       autoJoin: r.autoJoin, purchase: true))
-        deleted = false
-        stoppedUsing = false
-        signedOutElsewhere = false
-        try? await refresh()
-    }
-
-    /// Signed in by a purchase (D190): no Apple ID, so no Apple sheet for joining or deleting.
-    public var isPurchase: Bool { saved?.purchase == true }
-
-    /// The original transaction ID inside StoreKit's signed transaction (its JWS payload).
-    nonisolated static func originalTransactionID(_ jws: String) -> String? {
-        let parts = jws.split(separator: ".")
-        guard parts.count == 3 else { return nil }
-        var b64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        b64 += String(repeating: "=", count: (4 - b64.count % 4) % 4)
-        guard let data = Data(base64Encoded: b64), let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return o["originalTransactionId"] as? String
-    }
-
     private struct SignInResult: Decodable {
         struct Device: Decodable { var first: Bool; var approved: Bool }
         var token: String
@@ -561,12 +547,6 @@ public final class KrewBotAccount {
         status?.devices.removeAll { $0.did == did }
     }
 
-    /// Forget (D177): the assistant leaves the account and every switcher on it.
-    public func forgetAssistant(aid: String) async throws {
-        try await file("v1/account/assistants/forget", entry("forget", ["aid": .string(aid)]))
-        status?.assistants.removeAll { $0.aid == aid }
-    }
-
     /// D188: names one of the account's hosted assistants (nil or blank: unnamed again), kept in the cloud.
     public func nameAssistant(aid: String, name: String?) async throws {
         guard let s = saved else { throw AccountError.refused("signed_out") }
@@ -592,13 +572,6 @@ public final class KrewBotAccount {
         }
     }
 
-    /// The host Mac's assistant on the account (D160): its own signed lm-acctadd (account.registration), forwarded.
-    public func addAssistant(registration: String) async throws {
-        guard let s = saved else { throw AccountError.refused("signed_out") }
-        _ = try await service.call("v1/account/assistants/add", ["token": .string(s.token), "add": .string(registration)])
-        try? await refresh()
-    }
-
     /// Sign out (D159): this device's session ends and it leaves every assistant it joined through the account.
     /// `stoppedUsing`: Apple's credential state said revoked (D168): the first run says why.
     public func signOut(stoppedUsing: Bool = false) async throws {
@@ -611,21 +584,13 @@ public final class KrewBotAccount {
     }
 
     /// Delete account (D161): confirmed with a fresh Apple sign-in; the accounts service revokes its Apple token.
-    /// An account a purchase made (D190) confirms with Apple's signed transaction of its subscription instead
-    /// (`transaction`, from this device's App Store). Hosted assistants go with it after their goodbye (D113), so this
-    /// waits until it's answered (UX-08).
-    public func delete(transaction: String? = nil) async throws {
+    /// Hosted assistants go with it after their goodbye (D113), so this waits until it's answered (UX-08).
+    public func delete() async throws {
         guard let s = saved else { return }
-        let proof: (String, JSONValue)
-        if s.purchase == true {
-            guard let transaction else { throw AccountError.refused("not_subscribed") }
-            proof = ("transaction", .string(transaction))
-        } else {
-            // Always a new sheet: it confirms the deletion.
-            proof = ("identityToken", .string(try await apple(AccountKeys.joinNonce(identity().signer.publicJWK)).identityToken))
-        }
-        _ = try await service.call("v1/account/delete", ["token": .string(s.token), proof.0: proof.1, "key": OneTimeKey().publicJWK],
-                                   patience: .infinity)
+        // Always a new sheet: it confirms the deletion.
+        let identityToken = try await apple(AccountKeys.joinNonce(identity().signer.publicJWK)).identityToken
+        _ = try await service.call("v1/account/delete", ["token": .string(s.token), "identityToken": .string(identityToken),
+                                                        "key": OneTimeKey().publicJWK], patience: .infinity)
         forget(deleted: true)
     }
 
@@ -633,7 +598,7 @@ public final class KrewBotAccount {
     /// The iPhone only: the Mac signs in on the web (D186) and learns of Stop Using from the account log.
     public func checkCredentialState() async {
         #if os(iOS)
-        guard let user = saved?.user, !user.isEmpty, PublishedBuild.isPublished, let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID: user)
+        guard let user = saved?.user, PublishedBuild.isPublished, let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID: user)
         else { return }
         if state == .revoked || state == .notFound { try? await signOut(stoppedUsing: true) }
         #endif

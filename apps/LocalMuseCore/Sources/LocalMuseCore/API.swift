@@ -598,8 +598,9 @@ public extension Connection {
     func migrationConnectCredentials() async throws -> MovedCredentials { try await call("migration.connectCredentials", as: MovedCredentials.self) }
     /// Move to the cloud (the cloud's §7), on the Mac running the assistant: request it, or start it once approved.
     /// The server signs the request (`send`); the app sends it with its token (D136) and hands the answer back.
-    func cloudMoveStart(maxDevices: MaxDevices) async throws -> CloudMoveStep {
-        try await call("migration.cloud.start", CloudMoveStartParams(maxDevices: maxDevices), as: CloudMoveStep.self)
+    /// `oh`: the Mac app's account the moved assistant goes on (D193: the Mac's assistant isn't bound to it).
+    func cloudMoveStart(maxDevices: MaxDevices, oh: String?) async throws -> CloudMoveStep {
+        try await call("migration.cloud.start", CloudMoveStartParams(maxDevices: maxDevices, oh: oh), as: CloudMoveStep.self)
     }
     func cloudMoveCancel() async throws -> CloudMoveStep { try await call("migration.cloud.cancel", as: CloudMoveStep.self) }
     func cloudMoveAnswer(_ answer: AccountAnswer) async throws -> MigrationStatus {
@@ -626,22 +627,8 @@ public extension Connection {
     func relayRegisterDevice(deviceCheck: String) async throws -> RelayStatus {
         try await call("relay.registerDevice", ["deviceCheck": deviceCheck])
     }
-    /// The host Mac puts its assistant on its KrewBot account (the cloud's apple-sign-in-spec.md §6, D160, D185): its own
-    /// fresh sign-in token (JOIN_NONCE of `key`, the Mac's device key), the Mac's chain. Refused ErrorCodes.AccountRefused.
-    func accountSetOwner(apple: String, chain: [String], key: PublicJWK) async throws -> AssistantAccount {
-        try await call("account.setOwner", SetOwnerParams(apple: apple, chain: chain, key: key))
-    }
-    /// "Remove {name} from account" (D160).
-    func accountClearOwner() async throws -> AssistantAccount { try await call("account.clearOwner") }
-    /// The assistant's own lm-acctadd, which the app forwards to the accounts service with its token (D136). From a
-    /// device that shares it by a code grant: for that device's account, `place: "shared"` (D185).
-    func accountRegistration() async throws -> String { try await call("account.registration", as: AccountRegistration.self).registration }
     /// The assistant's account: its owner, guests, the devices that came in through an account (host only).
     func accountStatus() async throws -> AssistantAccount { try await call("account.status") }
-    /// The owner removes an account shared here (D182): all its devices go.
-    func accountRemoveGuest(oh: String, passcode: String?) async throws -> AssistantAccount {
-        try await call("account.removeGuest", RemoveGuestParams(oh: oh, passcode: passcode))
-    }
     func tailscaleLogin(authKey: String? = nil) async throws -> TailscaleState {
         try await call("tailscale.login", AuthKeyParams(authKey: authKey))
     }
@@ -969,6 +956,7 @@ public extension ModelProvider {
 
 struct CloudMoveStartParams: Encodable {
     var maxDevices: MaxDevices
+    var oh: String?
 }
 
 /// What migration.cloud.start and .cancel answer: the status, and the server-signed request to send (D136).
@@ -981,6 +969,3 @@ public struct CloudMoveStep: Decodable, Sendable {
     public let send: Send?
 }
 
-struct AccountRegistration: Decodable, Sendable { let registration: String }
-struct SetOwnerParams: Encodable { let apple: String; let chain: [String]; let key: PublicJWK }
-struct RemoveGuestParams: Encodable { let oh: String; let passcode: String? }

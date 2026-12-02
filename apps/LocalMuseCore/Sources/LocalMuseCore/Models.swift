@@ -693,15 +693,30 @@ public struct Device: Codable, Identifiable, Hashable, Sendable {
     public var connected: Bool
     /// Its relay key is known, so it reaches the assistant through the relay away from home.
     public var relay: Bool?
-    /// The KrewBot account it came in through (its account hash), and how: "account" (signed in with Apple),
-    /// "code-grant" (a code pairing on a signed-in device), "host" (the host Mac on its owner's account).
+    /// The KrewBot account it came in through (its account hash), and how: "account" (signed in with Apple), "invite"
+    /// (a hosted assistant's invite redeemed signed in with Apple, D196); "code-grant"/"host" on older records.
     public var account: String?
     public var joinedVia: String?
-    /// A guest's device (D182): its account is shared here. It can't add devices (D187).
+    /// A hosted assistant's device: "owner" or "guest" (D195, D196). None on a self-hosted assistant, where every paired
+    /// device is equal (D193).
+    public var role: String?
+    /// A guest device's Apple email, and whether it's Apple's private relay address (D196).
+    public var email: String?
+    public var emailPrivate: Bool?
+    /// A guest's device, for servers from before D196 (D182, D187).
     public var shared: Bool?
+
+    /// A guest's device on a hosted assistant (D196): it can't add or remove devices, rename or erase the assistant.
+    public var isGuest: Bool { role == "guest" || (role == nil && shared == true) }
+    /// "Private email (via Apple)" for Apple's relay address, as the account page says it (D179).
+    public var emailText: String? {
+        guard let email else { return emailPrivate == true ? "Private email (via Apple)" : nil }
+        return emailPrivate == true ? "Private email (via Apple)" : email
+    }
 }
 
-/// The KrewBot account at an assistant (account.status; the cloud's apple-sign-in-spec.md §3, §6).
+/// The KrewBot account at a hosted assistant (account.status; the cloud's apple-sign-in-spec.md §3, §6; D193: none
+/// self-hosted).
 public struct AssistantAccount: Codable, Hashable, Sendable {
     public struct Owner: Codable, Hashable, Sendable {
         public var oh: String
@@ -711,12 +726,10 @@ public struct AssistantAccount: Codable, Hashable, Sendable {
         public var autoJoin: Bool
     }
 
+    /// The Apple account of a guest device (D196).
     public struct Guest: Codable, Hashable, Sendable {
         public var oh: String
-        public var root: String?
         public var grantedAt: Int64
-        public var grantedBy: String?
-        public var autoJoin: Bool
     }
 
     public struct Member: Codable, Hashable, Sendable {
@@ -736,7 +749,6 @@ public struct AssistantAccount: Codable, Hashable, Sendable {
     /// The assistant's public key (D185).
     public var publicJwk: PublicJWK
     public var owner: Owner?
-    public var forgotten: Bool?
     public var guests: [Guest]
     public var devices: [Member]
     public var log: [Log]

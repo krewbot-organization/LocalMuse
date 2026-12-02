@@ -1,13 +1,20 @@
-// The KrewBot account as an assistant sees it (the cloud's apple-sign-in-spec.md §3–§8, D152–D184): which Apple
-// accounts it trusts (its owner, and guests a code pairing granted), the devices each admitted, the account log's
-// removals, and the checks a device joining through its account passes. All of it is state in the database, never
-// settings.json (D184), so an agent editing settings can't change who owns the assistant.
+// The KrewBot account as a hosted assistant sees it (the cloud's apple-sign-in-spec.md §3–§8, D152–D184, D192–D196):
+// its owner's account, the Apple accounts of its guest devices, the devices each admitted, the account log's
+// removals, and the checks a device joining through its account, or redeeming an invite, passes. All of it is state
+// in the database, never settings.json (D184), so an agent editing settings can't change who owns the assistant.
 //
-// - Owner: set by the host Mac (account.setOwner, §6) or, hosted, by the policy (enforced.account.ownerHash/root).
-// - Guests (D182): an account recorded by a code pairing made on a device signed in to it (§5.3).
-// - The log (§7, D171): signed removals, forgets, settings and Apple's own notifications, synced from the accounts
-//   service before any join (within account.logMaxAgeSeconds), on wake and on relay reconnect. Joins are refused
-//   while it can't be synced (fail closed). The accounts service can only withhold entries, never forge them.
+// Only a hosted assistant is on an account (D193): a self-hosted one (the Mac server, a container, the CLI) has no
+// owner Apple ID and takes no account joins; its devices pair by code or link and are all equal. Account state a
+// self-hosted assistant kept from before D193 is left as it is and never read.
+//
+// - Owner: the policy's (enforced.account.ownerHash/root/adminKey). Its devices are owner devices (D195): they join
+//   with the owner's Apple token and an approval chain (or the Apple fallback), or redeem an invite signed in with the
+//   owner's Apple ID (the invite, made on an owner device, is the approval).
+// - Guests (D196): a device that redeemed an invite signed in with another Apple ID. Per device: nothing follows the
+//   guest's Apple account but its own sign-out and Apple's Stop Using, read from that account's log.
+// - The log (§7, D171): signed removals, settings and Apple's own notifications, synced from the accounts service
+//   before any join (within account.logMaxAgeSeconds), on wake and on relay reconnect. Joins are refused while it
+//   can't be synced (fail closed). The accounts service can only withhold entries, never forge them.
 import { decodeProtectedHeader, type JWK } from "jose";
 import { logger } from "../core/log.ts";
 import type { Db } from "../db/database.ts";
@@ -15,7 +22,7 @@ import type { DeviceRegistry, JoinedVia } from "../devices/device-registry.ts";
 import type { PublicJwk } from "../protocol/http.ts";
 import type { Platform } from "../protocol/models.ts";
 import type { Notice } from "../push/notifier.ts";
-import { keyId, sign, SignedError, verify, type Identity } from "../relay/signed.ts";
+import { sign, SignedError, verify, type Identity } from "../relay/signed.ts";
 import { AccountRefusal, joinNonce, type AppleTokens, type CheckedToken } from "./apple.ts";
 import { chainApproves } from "./chain.ts";
 
@@ -35,8 +42,15 @@ export interface HostedAccount {
   ownerHash?: string;
   root?: string;
   adminKey?: string;
-  /** D190: the owner's account was made by a KrewBot Cloud purchase: it has no Apple ID to sign in with. */
-  purchase?: true;
+}
+
+/** A hosted assistant's device: the owner's or a guest's (D195, D196). Self-hosted devices have none (D193). */
+export type DeviceRole = "owner" | "guest";
+
+/** Who is redeeming an invite on a hosted assistant (D196): checked before its code is spent, admitted after. */
+export interface Invitee {
+  token: CheckedToken;
+  role: DeviceRole;
 }
 
 export interface AccountDeps {
@@ -46,10 +60,9 @@ export interface AccountDeps {
   tokens: AppleTokens;
   /** settings.json's account.* (timings). */
   settings: () => { pendingJoinMinutes?: number; logMaxAgeSeconds?: number; tokenMaxAgeSeconds?: number };
-  /** Hosted: the policy's enforced account; undefined when not hosted. */
+  /** Hosted: the policy's enforced account; undefined when not hosted (then none of this applies, D193). */
   hosted: () => HostedAccount | undefined;
   cloudUrl: () => string;
-  relayUrl: () => string | undefined;
   assistantName: () => string;
   /** Pushes to these devices (§8: relay push, kind account-join). */
   push?: (deviceIds: string[], notice: Notice) => void;
@@ -62,6 +75,7 @@ export interface AccountDeps {
 
 interface TrustRow {
   oh: string;
+  /** `forgotten`: a self-hosted assistant's, from before D193; never read. */
   role: "owner" | "guest" | "forgotten";
   root: string | null;
   set_at: number;
@@ -74,26 +88,26 @@ interface TrustRow {
 
 export interface Trust {
   oh: string;
-  role: "owner" | "guest";
+  role: DeviceRole;
+  /** The policy's root, else the account's first device here (§6). */
   root?: string;
+  /** D195: a device the Apple fallback admitted here while the policy still names an older root. */
+  fallbackRoot?: string;
   autoJoin: boolean;
-  hosted?: true;
-  /** D190: hosted, and its account has no Apple ID (a purchase made it). */
-  purchase?: true;
 }
 
-/** What a device hello asks to join with (§5.2) or grant with (§5.3). */
+/** What a device hello asks to join with (§5.2), or redeems an invite with (D196: `grant`, its `apple` only). */
 export interface JoinProof {
   apple?: unknown;
   chain?: unknown;
 }
 
 export interface AccountStatus {
-  /** This assistant's public key (D185): the host puts it on the account by it. */
+  /** This assistant's public key (D185). */
   publicJwk: PublicJwk;
   owner?: { oh: string; root?: string; setAt?: number; hosted?: true; autoJoin: boolean };
-  forgotten?: true;
-  guests: Array<{ oh: string; root?: string; grantedAt: number; grantedBy?: string; autoJoin: boolean }>;
+  /** The Apple accounts of guest devices (D196), whose logs are read for their sign-outs. */
+  guests: Array<{ oh: string; grantedAt: number }>;
   devices: Array<{ deviceId: string; name: string; oh: string; joinedVia: JoinedVia; joinIat?: number }>;
   log: Array<{ oh: string; cursor?: string; syncedAt?: number }>;
   removed: number;
@@ -120,42 +134,49 @@ export class Account {
       .run(oh, role, root ?? null, this.nowSeconds());
   }
 
-  /** Whether account `oh` is a guest here (D182): shared with, not the owner. */
-  isGuest(oh: string | undefined): boolean {
-    return !!oh && this.row(oh)?.role === "guest";
+  /** Whether this assistant is hosted, so on an account at all (D193). */
+  get hosted(): boolean {
+    return !!this.d.hosted();
   }
 
-  /** The owner: the policy's when hosted, else the host Mac's binding. */
+  /** The owner: the policy's, hosted only (D193). */
   owner(): Trust | undefined {
     const hosted = this.d.hosted();
-    if (hosted) {
-      if (!hosted.ownerHash) return undefined;
-      const row = this.row(hosted.ownerHash);
-      const root = hosted.root ?? row?.root ?? undefined;
-      return {
-        oh: hosted.ownerHash,
-        role: "owner",
-        ...(root ? { root } : {}),
-        autoJoin: row?.auto_join === 1,
-        hosted: true,
-        ...(hosted.purchase ? { purchase: true as const } : {}),
-      };
-    }
-    const row = this.d.db.query("SELECT * FROM account_trust WHERE role = 'owner'").get() as TrustRow | null;
-    return row ? { oh: row.oh, role: "owner", ...(row.root ? { root: row.root } : {}), autoJoin: row.auto_join === 1 } : undefined;
+    if (!hosted?.ownerHash) return undefined;
+    const row = this.row(hosted.ownerHash);
+    const local = row?.role === "owner" ? (row.root ?? undefined) : undefined;
+    const root = hosted.root ?? local;
+    return {
+      oh: hosted.ownerHash,
+      role: "owner",
+      ...(root ? { root } : {}),
+      ...(local && local !== root ? { fallbackRoot: local } : {}),
+      autoJoin: row?.auto_join === 1,
+    };
   }
 
-  /** The account `oh` as this assistant trusts it: its owner or a guest; undefined otherwise (forgotten too). */
+  /** The account `oh` as this hosted assistant trusts it: its owner, or a guest device's (D196); undefined otherwise. */
   trust(oh: string): Trust | undefined {
     const owner = this.owner();
     if (owner?.oh === oh) return owner;
-    const row = this.row(oh);
-    if (row?.role !== "guest") return undefined;
-    return { oh, role: "guest", ...(row.root ? { root: row.root } : {}), autoJoin: row.auto_join === 1 };
+    if (!this.hosted) return undefined;
+    return this.row(oh)?.role === "guest" ? { oh, role: "guest", autoJoin: false } : undefined;
+  }
+
+  /**
+   * A device's role here (D195, D196); undefined on a self-hosted assistant, where every device is equal (D193). A
+   * guest's device came in through another Apple account than the owner's. One with no account (paired before
+   * accounts, or moved here with its assistant) is the owner's, as it was.
+   */
+  roleOf(device: { account?: string }): DeviceRole | undefined {
+    if (!this.hosted) return undefined;
+    const owner = this.owner();
+    return device.account && owner && device.account !== owner.oh ? "guest" : "owner";
   }
 
   private trusted(): Trust[] {
     const owner = this.owner();
+    if (!this.hosted) return [];
     const guests = (this.d.db.query("SELECT oh FROM account_trust WHERE role = 'guest'").all() as { oh: string }[]).map((r) =>
       this.trust(r.oh)!,
     );
@@ -173,72 +194,12 @@ export class Account {
     return r.at ?? undefined;
   }
 
-  // ---- owner binding (§6, host Mac only) ----
-
-  /**
-   * The host Mac binds its assistant to its account with its own sign-in token (D185: one Apple sheet): nonce
-   * JOIN_NONCE(the Mac's device key `key`), since only the host reaches this (the internal listener), and the Mac's
-   * own chain (empty when it's the account's first device; then its key is the root). A new account removes every
-   * device that joined through the old one (D175).
-   */
-  async setOwner(apple: unknown, chain: string[], key: JWK): Promise<AccountStatus> {
-    if (this.d.hosted()) throw new AccountRefusal("account_off", "A hosted assistant's owner is set by its policy");
-    const t = await this.d.tokens.check(apple, { nonce: await joinNonce(key), purpose: "owner" });
-    const did = await keyId(key);
-    const root = chain.length ? await this.firstSigner(chain) : did;
-    if (!root || !(await chainApproves(chain, this.chainCheck(t.oh, root, did))))
-      throw new AccountRefusal("approval_needed", "This Mac's approval chain doesn't check out");
-    this.d.tokens.use(t, "owner");
-    const before = this.owner();
-    if (before && before.oh !== t.oh) this.dropDevices(before.oh, "account");
-    this.d.db.transaction(() => {
-      this.d.db.query("DELETE FROM account_trust WHERE role IN ('owner', 'forgotten') OR oh = ?").run(t.oh);
-      this.d.db.query("INSERT INTO account_trust (oh, role, root, set_at) VALUES (?, 'owner', ?, ?)").run(t.oh, root, this.nowSeconds());
-    })();
-    const host = this.d.devices.list().find((x) => x.isHost);
-    if (host) this.d.devices.setAccount(host.id, { oh: t.oh, joinedVia: "host", joinIat: t.iat });
-    log.info("this assistant is on its owner's account now");
-    void this.sync(t.oh);
-    return this.status();
-  }
-
-  /** "Remove {name} from account" (D160): no owner; devices already paired keep working. */
-  clearOwner(): AccountStatus {
-    if (this.d.hosted()) throw new AccountRefusal("account_off", "A hosted assistant's owner is set by its policy");
-    this.d.db.query("DELETE FROM account_trust WHERE role IN ('owner', 'forgotten')").run();
-    return this.status();
-  }
-
-  /**
-   * The aid-signed lm-acctadd {aid, oh, name, relayUrl, place, iat, nonce} the app forwards to the accounts service
-   * with its own token (D136: the token never reaches this server). `shared`: for a device that shares this
-   * assistant through a code grant, its own account (D185), `place: "shared"` unless it's the owner's.
-   */
-  async registration(shared?: string): Promise<string> {
-    const owner = this.owner();
-    const oh = shared ?? owner?.oh;
-    if (!oh || (shared !== undefined && !this.trust(shared))) throw new AccountRefusal("account_off", "This assistant isn't on an account");
-    const relayUrl = this.d.relayUrl();
-    return sign(
-      "lm-acctadd",
-      {
-        aid: this.d.identity.id,
-        oh,
-        name: this.d.assistantName(),
-        ...(relayUrl ? { relayUrl } : {}),
-        place: oh !== owner?.oh ? "shared" : owner.hosted ? "hosted" : "mac",
-        iat: this.nowSeconds(),
-        nonce: crypto.randomUUID(),
-      },
-      this.d.identity,
-    );
-  }
-
   status(): AccountStatus {
     const owner = this.owner();
     const ownerRow = owner ? this.row(owner.oh) : undefined;
-    const guests = this.d.db.query("SELECT * FROM account_trust WHERE role = 'guest' ORDER BY set_at").all() as TrustRow[];
-    const forgotten = this.d.db.query("SELECT 1 FROM account_trust WHERE role = 'forgotten'").get() !== null;
+    const guests = this.hosted
+      ? (this.d.db.query("SELECT * FROM account_trust WHERE role = 'guest' ORDER BY set_at").all() as TrustRow[])
+      : [];
     const rows = [...(ownerRow ? [ownerRow] : []), ...guests];
     return {
       publicJwk: this.d.identity.publicJwk as PublicJwk,
@@ -248,35 +209,28 @@ export class Account {
               oh: owner.oh,
               ...(owner.root ? { root: owner.root } : {}),
               ...(ownerRow ? { setAt: ownerRow.set_at } : {}),
-              ...(owner.hosted ? { hosted: true as const } : {}),
+              hosted: true as const,
               autoJoin: owner.autoJoin,
             },
           }
         : {}),
-      ...(forgotten && !owner ? { forgotten: true as const } : {}),
-      guests: guests.map((g) => ({
-        oh: g.oh,
-        ...(g.root ? { root: g.root } : {}),
-        grantedAt: g.set_at,
-        ...(g.granted_by ? { grantedBy: g.granted_by } : {}),
-        autoJoin: g.auto_join === 1,
-      })),
-      devices: this.d.devices.accountDevices(),
+      guests: guests.map((g) => ({ oh: g.oh, grantedAt: g.set_at })),
+      devices: this.hosted ? this.d.devices.accountDevices() : [],
       log: rows.map((r) => ({
         oh: r.oh,
         ...(r.log_cursor ? { cursor: r.log_cursor } : {}),
         ...(r.log_synced_at ? { syncedAt: r.log_synced_at } : {}),
       })),
-      removed: (this.d.db.query("SELECT COUNT(*) AS n FROM account_removals").get() as { n: number }).n,
+      removed: this.hosted ? (this.d.db.query("SELECT COUNT(*) AS n FROM account_removals").get() as { n: number }).n : 0,
     };
   }
 
   // ---- joins (§5.2) ----
 
   /**
-   * A device joining through its account (its relay connect carried an lm-join for `oh`; its hello `join`). Throws
-   * an AccountRefusal with the code the device is told; resolves with the token's iat once it may be admitted.
-   * The device cap (D59) is checked before, by the session.
+   * A device joining through its owner's account (its relay connect carried an lm-join for `oh`; its hello `join`).
+   * Hosted only, the owner's account only (D193, D195). Throws an AccountRefusal with the code the device is told;
+   * resolves with the token's iat once it may be admitted. The device cap (D59) is checked before, by the session.
    */
   async admitJoin(j: {
     did: string;
@@ -286,33 +240,18 @@ export class Account {
     name: string;
     platform: Platform;
   }): Promise<{ joinIat: number }> {
-    if (!this.trust(j.oh)) throw new AccountRefusal("account_off");
+    if (this.owner()?.oh !== j.oh) throw new AccountRefusal("account_off");
     if (!(await this.fresh(j.oh))) throw new AccountRefusal("log_unavailable");
-    // As the log left it (a forget, a setting).
-    const trust = this.trust(j.oh);
-    if (!trust) throw new AccountRefusal("account_off");
+    // As the log left it (a setting).
+    const trust = this.owner();
+    if (trust?.oh !== j.oh) throw new AccountRefusal("account_off");
     const s = this.d.settings();
     const maxAge = s.tokenMaxAgeSeconds ?? 600;
     const pendingFor = (s.pendingJoinMinutes ?? PENDING_JOIN_MINUTES) * 60;
     const now = this.nowSeconds();
     const p = this.pending.get(j.did);
     const waiting = p && p.oh === j.oh && p.until >= now ? p : undefined;
-    // D190: an account a purchase made has no Apple ID: its devices bring no token, and only their key and approval
-    // count. The lm-join is the device's own signature, so nothing else may let one in: not the first-device rule,
-    // not autoJoin (both lean on Apple's token saying whose device it is).
-    if (trust.purchase && j.join.apple === undefined) {
-      if (this.removedAt(j.oh, j.did) !== undefined) throw new AccountRefusal("removed_key");
-      const ok = j.did === trust.root || (await chainApproves(j.join.chain, this.chainCheck(j.oh, trust.root, j.did)));
-      if (!ok) {
-        if (!waiting) this.tell(j.oh, j, false);
-        this.pending.set(j.did, { oh: j.oh, hash: "", until: waiting?.until ?? now + pendingFor });
-        throw new AccountRefusal("approval_needed");
-      }
-      this.pending.delete(j.did);
-      // Approved by another device or the cloud (a restore): the account's devices here hear of it (D162).
-      if (j.did !== trust.root) this.tell(j.oh, j, true);
-      return { joinIat: now };
-    }
+    // D192: Apple's token, always (the purchase-made accounts of D191, which joined without one, are gone).
     const nonce = await joinNonce(j.key);
     let t: CheckedToken;
     try {
@@ -325,23 +264,39 @@ export class Account {
     }
     const removed = this.removedAt(j.oh, j.did);
     if (removed !== undefined && removed >= t.iat) throw new AccountRefusal("removed_key");
-    const firstHosted = !trust.root && !!trust.hosted && !this.d.devices.accountDevices().some((x) => x.oh === j.oh);
-    const approved = j.did === trust.root || firstHosted || (await chainApproves(j.join.chain, this.chainCheck(j.oh, trust.root, j.did)));
+    const fallback = this.appleFallback(trust);
+    const approved =
+      j.did === trust.root ||
+      j.did === trust.fallbackRoot ||
+      fallback ||
+      (await chainApproves(j.join.chain, this.chainCheck(j.oh, trust, j.did)));
     if (!approved && !trust.autoJoin) {
       // It comes back with its chain and the token it last asked with; one card per waiting device.
       this.pending.set(j.did, { oh: j.oh, hash: t.hash, until: waiting?.until ?? now + pendingFor });
       if (!waiting) this.tell(j.oh, j, false);
       throw new AccountRefusal("approval_needed");
     }
-    // Hosted, the first device is the account's root until the admin pod writes it into the policy (§6).
-    if (firstHosted) {
+    // The first device, or the Apple fallback's (D195): the account's root here until the policy names one (§6).
+    if (fallback && j.did !== trust.root) {
       this.ensureRow(j.oh, "owner");
       this.d.db.query("UPDATE account_trust SET root = ? WHERE oh = ?").run(j.did, j.oh);
+      log.info(trust.root ? "the Apple fallback admitted an owner device (D195)" : "the account's first device joined");
     }
     this.d.tokens.use(t, "join", pendingFor + maxAge);
     this.pending.delete(j.did);
     if (!approved) this.tell(j.oh, j, true); // automatic join (D162): the account's other devices hear of it
     return { joinIat: t.iat };
+  }
+
+  /**
+   * D172's first device and D195's Apple fallback: the owner's fresh Apple sign-in alone admits a device when no
+   * owner device is left here (guests don't count) and the account's root, if any, was removed. A root still unremoved
+   * (lost, say) is the cloud's to replace: it names the new root in the policy, or approves with the admin key (D183).
+   */
+  private appleFallback(owner: Trust): boolean {
+    if (this.d.devices.accountDevices().some((x) => x.oh === owner.oh)) return false;
+    const roots = [owner.root, owner.fallbackRoot].filter((r): r is string => !!r);
+    return roots.every((r) => this.removedAt(owner.oh, r, false) !== undefined);
   }
 
   /** §8, D162: one card per joining device on the account's devices here (deduplicated by the joining key). */
@@ -363,56 +318,53 @@ export class Account {
     });
   }
 
-  // ---- code pairing grants the account (§5.3, D178, D182) ----
+  // ---- invites (D195, D196) ----
 
   /**
-   * A device signed in to its account paired with a code and sent `grant`: its account is recorded (merged into the
-   * owner when it's the owner's, D178; a guest otherwise, D182) and the device counts as joined through it. A
-   * refusal code when it doesn't check out (the pairing itself stands).
+   * A device redeeming an invite code on this hosted assistant: its fresh Apple sign-in for its own key (the hello's
+   * `grant.apple`), checked before the code is spent. The owner's Apple ID makes an owner device (the invite, made on
+   * an owner device, is the approval, D195); any other a guest device (D196). `sign_in_needed` without one.
    */
-  async grant(deviceId: string, did: string, key: JWK, proof: JoinProof): Promise<string | undefined> {
-    let t: CheckedToken;
-    try {
-      t = await this.d.tokens.check(proof.apple, { nonce: await joinNonce(key), purpose: "grant" });
-    } catch (err) {
-      return err instanceof AccountRefusal ? err.code : "bad_token";
-    }
-    const chain = Array.isArray(proof.chain) ? proof.chain : [];
+  async checkInvite(key: JWK, proof: unknown): Promise<Invitee> {
+    const apple = proof && typeof proof === "object" ? (proof as JoinProof).apple : undefined;
+    if (apple === undefined) throw new AccountRefusal("sign_in_needed");
+    const token = await this.d.tokens.check(apple, { nonce: await joinNonce(key), purpose: "invite" });
     const owner = this.owner();
-    if (owner?.oh !== t.oh) {
-      const root = chain.length ? await this.firstSigner(chain) : did;
-      if (!root || !(await chainApproves(chain, this.chainCheck(t.oh, root, did)))) return "bad_token";
-      const existing = this.row(t.oh);
-      if (existing?.role !== "guest")
-        this.d.db.transaction(() => {
-          this.d.db.query("DELETE FROM account_trust WHERE oh = ?").run(t.oh);
-          this.d.db
-            .query("INSERT INTO account_trust (oh, role, root, set_at, granted_by) VALUES (?, 'guest', ?, ?, ?)")
-            .run(t.oh, root, this.nowSeconds(), deviceId);
-        })();
-      log.info(existing?.role === "guest" ? "a shared account paired another device" : "shared with another account (a guest)");
-    }
-    try {
-      this.d.tokens.use(t, "grant");
-    } catch (err) {
-      return err instanceof AccountRefusal ? err.code : "bad_token";
-    }
-    this.d.devices.setAccount(deviceId, { oh: t.oh, joinedVia: "code-grant", joinIat: t.iat });
-    this.d.changed?.();
-    return undefined;
+    return { token, role: owner && token.oh !== owner.oh ? "guest" : "owner" };
   }
 
-  /** The owner removes a guest account (Devices → "Remove {account}"): all its devices go, and the guest entry. */
-  removeGuest(oh: string): void {
-    if (this.row(oh)?.role !== "guest") throw new AccountRefusal("account_off", "That account isn't shared here");
-    this.dropDevices(oh);
-    this.d.db.query("DELETE FROM account_trust WHERE oh = ?").run(oh);
-    this.d.db.query("DELETE FROM account_removals WHERE oh = ?").run(oh);
+  /**
+   * The invite's device is paired: it counts as come in through its Apple account (the owner's, or a guest's, whose
+   * Apple email the owner's devices are shown). A refusal when the token was taken meanwhile (the pairing stands).
+   */
+  admitInvite(deviceId: string, who: Invitee): void {
+    this.d.tokens.use(who.token, "invite");
+    const { oh, iat } = who.token;
+    if (who.role === "guest") {
+      this.ensureRow(oh, "guest");
+      this.d.db.query("UPDATE account_trust SET role = 'guest' WHERE oh = ? AND role = 'forgotten'").run(oh);
+      this.d.devices.setAppleEmail(deviceId, who.token.email, who.token.emailPrivate);
+    }
+    this.d.devices.setAccount(deviceId, { oh, joinedVia: "invite", joinIat: iat });
+    log.info(who.role === "guest" ? "a guest device redeemed an invite" : "an owner device redeemed an invite");
     this.d.changed?.();
+    if (who.role === "guest") void this.sync(oh);
+  }
+
+  /** A guest's Apple account with no device left here is no longer read (D196: per device). */
+  dropUnusedGuests(): void {
+    if (!this.hosted) return;
+    const left = this.d.db
+      .query(
+        "DELETE FROM account_trust WHERE role = 'guest' AND oh NOT IN (SELECT account FROM devices WHERE removed_at IS NULL AND account IS NOT NULL) RETURNING oh",
+      )
+      .all() as { oh: string }[];
+    if (left.length) this.d.changed?.();
   }
 
   /** The keys removed from trusted accounts and the guests' hashes, for the gateway's mirror (cloud §10). */
   mirror(): { removed: string[]; guests: string[] } {
+    if (!this.hosted) return { removed: [], guests: [] };
     const removed = (
       this.d.db
         .query("SELECT DISTINCT did FROM account_removals WHERE did != ? ORDER BY removed_at DESC LIMIT ?")
@@ -434,7 +386,7 @@ export class Account {
     return this.sync(oh);
   }
 
-  /** Syncs every trusted account's log (on wake/resume, relay reconnect). */
+  /** Syncs every trusted account's log (on wake/resume, relay reconnect). Hosted only. */
   async syncAll(): Promise<void> {
     await Promise.all(this.trusted().map((t) => this.sync(t.oh)));
   }
@@ -449,8 +401,9 @@ export class Account {
   }
 
   private async read(oh: string): Promise<boolean> {
-    if (!this.trust(oh)) return false;
-    this.ensureRow(oh, "owner");
+    const trust = this.trust(oh);
+    if (!trust) return false;
+    this.ensureRow(oh, trust.role);
     let cursor = this.row(oh)?.log_cursor ?? undefined;
     try {
       for (let page = 0; page < MAX_LOG_PAGES; page++) {
@@ -483,7 +436,10 @@ export class Account {
     return true;
   }
 
-  /** One log entry: an lm-acctlog signed by a device of the account, or Apple's own notification (op `apple`). */
+  /**
+   * One log entry: an lm-acctlog signed by a device of the account, or Apple's own notification (op `apple`). A
+   * guest's account (D196) is read only for its devices' own sign-outs and Apple's Stop Using: it has no chain here.
+   */
   async apply(oh: string, entry: unknown): Promise<void> {
     if (typeof entry !== "string") return;
     const trust = this.trust(oh);
@@ -504,7 +460,7 @@ export class Account {
         .map((x) => this.d.devices.didOf(x.deviceId)))
         if (did) this.addRemoval(oh, did, n.at);
       this.addRemoval(oh, EVERY_KEY, n.at);
-      this.dropDevices(oh, undefined, n.at);
+      this.dropDevices(oh, n.at);
       return;
     }
     let claims: Record<string, unknown>;
@@ -515,29 +471,29 @@ export class Account {
       if (err instanceof SignedError) return log.info("an account log entry didn't verify", { code: err.code });
       throw err;
     }
-    const { op, did, aid, value, iat } = claims;
+    const { op, did, value, iat } = claims;
     if (claims.oh !== oh || typeof iat !== "number") return;
     const self = op === "remove" && did === signer;
     if (!self) {
+      if (trust.role !== "owner") return;
       const removed = this.removedAt(oh, signer, false);
       if (removed !== undefined && removed <= iat) return;
-      if (signer !== trust.root && !(await chainApproves(claims.chain, this.chainCheck(oh, trust.root, signer)))) return;
+      if (
+        signer !== trust.root &&
+        signer !== trust.fallbackRoot &&
+        !(await chainApproves(claims.chain, this.chainCheck(oh, trust, signer)))
+      )
+        return;
     }
     if (op === "remove" && typeof did === "string") {
       this.addRemoval(oh, did, iat);
-      this.dropDevices(oh, undefined, iat, did);
-    } else if (op === "forget" && aid === this.d.identity.id) {
-      if (trust.hosted) return; // D184: a hosted assistant is removed by an admin, not forgotten from a device
-      this.dropDevices(oh, "account");
-      this.d.devices.clearAccount(oh);
-      if (trust.role === "owner") this.d.db.query("UPDATE account_trust SET role = 'forgotten' WHERE oh = ?").run(oh);
-      else this.d.db.query("DELETE FROM account_trust WHERE oh = ?").run(oh);
-      log.info(trust.role === "owner" ? "this assistant was forgotten from its account" : "a shared account forgot this assistant");
+      this.dropDevices(oh, iat, did);
     } else if (op === "setting" && value && typeof value === "object" && typeof (value as { autoJoin?: unknown }).autoJoin === "boolean") {
       this.d.db
         .query("UPDATE account_trust SET auto_join = ?, auto_join_iat = ? WHERE oh = ? AND auto_join_iat < ?")
         .run((value as { autoJoin: boolean }).autoJoin ? 1 : 0, iat, oh, iat);
     }
+    // `forget` (D177) was for self-hosted assistants only (D193): a hosted one is removed by an admin (D184).
   }
 
   private addRemoval(oh: string, did: string, at: number) {
@@ -549,29 +505,22 @@ export class Account {
     this.d.changed?.();
   }
 
-  /** Removes devices admitted through `oh` (only those `joinedVia`, admitted by `before`, with key `did`). */
-  private dropDevices(oh: string, joinedVia?: JoinedVia, before?: number, did?: string) {
-    const n = this.d.devices.removeAccountDevices(oh, { joinedVia, before, did });
+  /** Removes devices admitted through `oh` (admitted by `before`, with key `did`). */
+  private dropDevices(oh: string, before?: number, did?: string) {
+    const n = this.d.devices.removeAccountDevices(oh, { before, did });
     if (n) log.info("devices left with their account", { n });
   }
 
-  private chainCheck(oh: string, root: string | undefined, did: string) {
+  private chainCheck(oh: string, trust: Trust, did: string) {
     const hosted = this.d.hosted();
     return {
       oh,
-      root,
+      root: trust.root,
+      ...(trust.fallbackRoot ? { otherRoot: trust.fallbackRoot } : {}),
       did,
       removedAt: (signer: string) => this.removedAt(oh, signer, false),
       ...(hosted?.adminKey ? { adminKey: hosted.adminKey } : {}),
       nowSeconds: this.nowSeconds(),
     };
-  }
-
-  private async firstSigner(chain: string[]): Promise<string | undefined> {
-    try {
-      return (await verify("lm-approve", String(chain[0]), { now: this.nowSeconds() })).keyId;
-    } catch {
-      return undefined;
-    }
   }
 }

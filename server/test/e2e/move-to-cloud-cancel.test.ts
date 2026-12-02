@@ -55,10 +55,6 @@ describe("stopping a move to the cloud while its target boots", () => {
     });
     relay.registered.push({ aid });
     kvSet(t.app.services.db, "relay.registeredBy", "device");
-    // On its owner's KrewBot account (the move's "Account" check), as after Sign in with Apple on the Mac.
-    t.app.services.db
-      .query("INSERT INTO account_trust (oh, role, root, set_at) VALUES (?, 'owner', ?, ?)")
-      .run("O".repeat(43), "R".repeat(43), Math.floor(Date.now() / 1000));
     migration = new Migration({
       services: t.app.services,
       secrets: t.app.services.secrets,
@@ -81,12 +77,15 @@ describe("stopping a move to the cloud while its target boots", () => {
     relay?.stop();
   }, 30_000);
 
+  // The Mac app's KrewBot account (the move's "Account" check, D193: the Mac passes it, it isn't on the server).
+  const OH = "O".repeat(43);
+
   test("stopped, it stays approved: the stopped attempt's dialing doesn't fail it, nor end the next attempt", async () => {
-    await viaApp(cloud.url, await migration.cloudStart(maxDevices), (a) => migration.cloudAnswered(a));
+    await viaApp(cloud.url, await migration.cloudStart(maxDevices, OH), (a) => migration.cloudAnswered(a));
     cloud.approve();
     await until("approved", () => migration.status().phase === "approved");
 
-    await viaApp(cloud.url, await migration.cloudStart(maxDevices), (a) => migration.cloudAnswered(a));
+    await viaApp(cloud.url, await migration.cloudStart(maxDevices, OH), (a) => migration.cloudAnswered(a));
     expect(migration.status().phase).toBe("setting_up");
     await Bun.sleep(500);
     expect((await viaApp(cloud.url, await migration.cloudCancel(), (a) => migration.cloudAnswered(a))).phase).toBe("approved");
@@ -97,11 +96,11 @@ describe("stopping a move to the cloud while its target boots", () => {
 
     // Started again, stopped, and at once "Try again" (within the stopped attempt's 2 s between dials): the new
     // attempt; the one stopped never touches it.
-    await viaApp(cloud.url, await migration.cloudStart(maxDevices), (a) => migration.cloudAnswered(a));
+    await viaApp(cloud.url, await migration.cloudStart(maxDevices, OH), (a) => migration.cloudAnswered(a));
     await Bun.sleep(500);
     await viaApp(cloud.url, await migration.cloudCancel(), (a) => migration.cloudAnswered(a));
     placed.shift();
-    await viaApp(cloud.url, await migration.cloudStart(maxDevices), (a) => migration.cloudAnswered(a));
+    await viaApp(cloud.url, await migration.cloudStart(maxDevices, OH), (a) => migration.cloudAnswered(a));
     expect(placed).toHaveLength(2);
     await Bun.sleep(3000);
     expect(migration.status().phase).toBe("setting_up");

@@ -12,7 +12,7 @@
 //
 // Nothing the relay sends can take the process down: every path ends the session on an error instead.
 import nodeDataChannel from "node-datachannel";
-import type { Account } from "../account/account.ts";
+import type { Account, Invitee } from "../account/account.ts";
 import { AccountRefusal } from "../account/apple.ts";
 import { logger } from "../core/log.ts";
 import type { DeviceRegistry } from "../devices/device-registry.ts";
@@ -171,8 +171,8 @@ export class RelaySessions {
       link: Pick<RelayLink, "send">;
       gate: Pick<RelayGate, "issuePass" | "redeemTicket">;
       devices: Pick<DeviceRegistry, "byDid" | "get" | "addRelayDevice" | "full"> & Partial<Pick<DeviceRegistry, "setAccount">>;
-      /** The KrewBot account: joins (§5.2) and code grants (§5.3). */
-      account?: Pick<Account, "admitJoin" | "grant">;
+      /** The KrewBot account (hosted only, D193): joins (§5.2) and invites redeemed signed in with Apple (D196). */
+      account?: Pick<Account, "admitJoin" | "checkInvite" | "admitInvite" | "hosted">;
       /**
        * Serves the app's RPC on a connection (HttpServers.attachPeer); `renewFirst`: only relay.enroll until it
        * has renewed the pass.
@@ -460,6 +460,20 @@ export class RelaySessions {
     const isNew = !known || known.removed;
     const cap = (ticket !== undefined || join) && isNew ? this.d.devices.full(platform, s.did) : undefined;
     if (cap) return this.refuse(s, "too_many_devices", { maxDevices: cap });
+    // A hosted assistant's invite is redeemed signed in with Apple (D195, D196): checked before the code is spent, so
+    // a device told `sign_in_needed` signs in and uses the same code again.
+    const key = typeof s.via === "object" && "ticket" in s.via ? s.via.key : undefined;
+    let invitee: Invitee | undefined;
+    if (ticket !== undefined && isNew && this.d.account?.hosted) {
+      if (!key) return this.refuse(s, "sign_in_needed");
+      try {
+        invitee = await this.d.account.checkInvite(key, hello.grant);
+      } catch (err) {
+        if (err instanceof AccountRefusal) return this.refuse(s, err.code);
+        throw err;
+      }
+      if (s.ended) return;
+    }
     if (ticket !== undefined && !(await this.d.gate.redeemTicket(ticket, hello.secret))) return this.refuse(s, "bad_secret");
     if (s.ended) return;
     const name = typeof hello.name === "string" && hello.name.trim() ? hello.name.trim() : "Device";
@@ -491,12 +505,17 @@ export class RelaySessions {
     // connection, before anything else is served (D1).
     const renew = typeof s.via === "object" && "renew" in s.via ? s.via.renew : undefined;
     const pass = renew ?? (await this.d.gate.issuePass(s.did));
-    // A code pairing on a device signed in with Apple grants its account (§5.3, D182): the pairing stands either
-    // way, and the answer says whether the grant did ("ok", or its refusal code).
-    const key = typeof s.via === "object" && "ticket" in s.via ? s.via.key : undefined;
+    // The invite's device came in through its Apple account: the owner's, or a guest's (D196). The pairing stands
+    // either way; `grant` says whether that did ("ok", or its refusal code), as it did for D182's grants.
     let grant: string | undefined;
-    if (ticket !== undefined && hello.grant !== undefined && key) {
-      grant = this.d.account ? ((await this.d.account.grant(device.id, s.did, key, hello.grant as object)) ?? "ok") : "account_off";
+    if (invitee && this.d.account) {
+      try {
+        this.d.account.admitInvite(device.id, invitee);
+        grant = "ok";
+      } catch (err) {
+        if (!(err instanceof AccountRefusal)) throw err;
+        grant = err.code;
+      }
     }
     if (s.ended) return;
     s.dc!.sendMessage(JSON.stringify({ t: "pass", pass, deviceId: device.id, ...(grant ? { grant } : {}) }));

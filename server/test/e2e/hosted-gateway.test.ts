@@ -20,14 +20,17 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const dirs: string[] = [];
 
 /** A gateway and the files `place` would give its machine. */
-async function machineFiles(generation: number) {
+async function machineFiles(generation: number, account?: { ownerHash: string }) {
   const key = await generateIdentity();
   const gw = startFakeGateway({ aid: key.id, publicJwk: key.publicJwk, generation, pendingGeneration: null });
   const dir = mkdtempSync(join(tmpdir(), "krewbot-machine-"));
   dirs.push(dir);
   const files = { identityFile: join(dir, "identity"), policyFile: join(dir, "policy.json"), generationFile: join(dir, "generation") };
   writeFileSync(files.identityFile, JSON.stringify(await crypto.subtle.exportKey("jwk", key.privateKey)));
-  writeFileSync(files.policyFile, JSON.stringify({ enforced: { gateway: { url: gw.url, idleMinutes: 15 } } }));
+  writeFileSync(
+    files.policyFile,
+    JSON.stringify({ enforced: { gateway: { url: gw.url, idleMinutes: 15 }, ...(account ? { account } : {}) } }),
+  );
   writeFileSync(files.generationFile, `${generation}\n`);
   return { gw, files };
 }
@@ -227,22 +230,26 @@ describe("deleted with its account (D113)", () => {
 });
 
 describe("Add device on a hosted assistant (the cloud's D135)", () => {
-  test("D187: the owner's iPhone makes a code like a Mac; a guest's device (D182) can't, and is marked shared", async () => {
-    const t = await startTestServer({ onMac: false });
+  test("D196: owner devices make codes; a guest's device (another Apple ID) can't, and is listed as a guest", async () => {
+    const owner = "O".repeat(43);
+    const { gw, files } = await machineFiles(1, { ownerHash: owner });
+    const t = await startTestServer({ onMac: false, ...files, heartbeatMs: 1100, pairingLocalOnly: false });
     try {
-      const { devices, db } = t.app.services;
+      const { devices, relay } = t.app.services;
+      const real = relay.status.bind(relay);
+      relay.status = () => ({ ...real(), url: "wss://relay.example", hosted: true });
       const phone = await t.connect(
         t.baseUrl,
         (await devices.pair((await devices.createPairingCode()).code, "Lee's iPhone", "iphone")).token,
       );
       expect((await phone.call("pairing.create", {})).code).toBeTruthy();
-      // A friend's Mac and iPhone, in through a code grant on their own Apple ID.
+      // A friend's Mac and iPhone, in by invites signed in with their own Apple ID.
       const guest = "G".repeat(43);
-      db.query("INSERT INTO account_trust (oh, role, root, set_at) VALUES (?, 'guest', ?, ?)").run(guest, "R".repeat(43), 1);
       const friends = await Promise.all(
         (["mac", "iphone"] as const).map(async (platform) => {
           const { token, device } = await devices.pair((await devices.createPairingCode()).code, `Sam's ${platform}`, platform);
-          devices.setAccount(device.id, { oh: guest, joinedVia: "code-grant", joinIat: 1 });
+          devices.setAccount(device.id, { oh: guest, joinedVia: "invite", joinIat: 1 });
+          devices.setAppleEmail(device.id, "sam@privaterelay.appleid.com", true);
           return t.connect(t.baseUrl, token);
         }),
       );
@@ -250,13 +257,18 @@ describe("Add device on a hosted assistant (the cloud's D135)", () => {
       const listed = (await phone.call("devices.list", {})).devices;
       expect(
         listed
-          .filter((d) => d.shared)
-          .map((d) => d.name)
+          .filter((d) => d.role === "guest")
+          .map((d) => [d.name, d.email, d.emailPrivate])
           .sort(),
-      ).toEqual(["Sam's iphone", "Sam's mac"]);
+      ).toEqual([
+        ["Sam's iphone", "sam@privaterelay.appleid.com", true],
+        ["Sam's mac", "sam@privaterelay.appleid.com", true],
+      ]);
+      expect(listed.find((d) => d.name === "Lee's iPhone")).toMatchObject({ role: "owner" });
       expect(listed.find((d) => d.name === "Lee's iPhone")?.shared).toBeUndefined();
     } finally {
       await t.stop();
+      gw.stop();
     }
   }, 30_000);
 

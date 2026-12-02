@@ -16,20 +16,11 @@ final class CloudSetupFlowTests: XCTestCase {
         var failures = 0
         var gate: CheckedContinuation<Void, Never>?
         var holds = false
-
-        var appleSignIns = 0
-        var purchaseSignIns: [String] = []
-        /// What the cloud answers a purchase sign-in (nil: signed in).
-        var purchaseRefusal: AccountError?
+        /// Apple's sign-in sheet closed instead.
+        var cancelsSignIn = false
 
         func signIn() async throws {
-            appleSignIns += 1
-            signedIn = true
-        }
-
-        func signIn(purchase signedTransaction: String) async throws {
-            purchaseSignIns.append(signedTransaction)
-            if let purchaseRefusal { throw purchaseRefusal }
+            if cancelsSignIn { throw AccountError.cancelled }
             signedIn = true
         }
 
@@ -53,9 +44,13 @@ final class CloudSetupFlowTests: XCTestCase {
         var entitlementAccount: UUID?
         var loadNote = ""
         var outcome: PurchaseOutcome = .purchased(signedTransaction: "bought")
+        /// Each purchase sheet shown, with whether the person was signed in by then (D192).
+        var purchases: [Bool] = []
+        weak var backend: Backend?
 
         func start() async {}
         func purchase(account: UUID?) async throws -> PurchaseOutcome {
+            purchases.append(backend?.signedIn == true)
             if case .purchased(let s) = outcome {
                 signedEntitlement = s
                 entitlementAccount = account
@@ -245,38 +240,76 @@ final class CloudSetupFlowTests: XCTestCase {
         XCTAssertEqual(backend.creates.count, 2)
     }
 
-    func testSignedOut_thePurchaseIsTheSignIn_noAppleSheet() async {
+    // D192: Sign in with Apple first, then the purchase sheet; the purchase is never the sign-in.
+    func testSignedOutSignsInBeforeThePurchase() async {
         let backend = Backend(), store = Store()
         backend.signedIn = false
+        store.backend = backend
         let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         flow.open()
         await settle(flow)
-        XCTAssertEqual(backend.appleSignIns, 0)
-        XCTAssertEqual(backend.purchaseSignIns, ["bought"])
+        XCTAssertEqual(store.purchases, [true], "the purchase sheet only once signed in")
+        XCTAssertEqual(store.entitlementAccount, KrewBotAccount.purchaseToken(accountHash: "me"), "bought for the signed-in account")
         XCTAssertEqual(backend.creates, ["bought"])
-        XCTAssertEqual(flow.phase, .idle)
     }
 
-    func testSignedOut_aNewIPhoneUsesTheSubscriptionItHas() async {
+    func testClosingTheSignInSheetBuysNothing() async {
         let backend = Backend(), store = Store()
         backend.signedIn = false
-        store.signedEntitlement = "restored"
+        backend.cancelsSignIn = true
+        store.backend = backend
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(store.purchases, [])
+        XCTAssertEqual(backend.creates, [])
+        XCTAssertEqual(flow.phase, .idle)
+        XCTAssertFalse(flow.presented)
+    }
+
+    // D192: Restore purchases signs in first, then sends this Apple Account's subscription to cloud/create again.
+    func testRestoreSignsInFirstThenCreatesAgain() async {
+        let backend = Backend(), store = Store()
+        backend.signedIn = false
+        store.signedEntitlement = "had"
+        store.entitlementAccount = KrewBotAccount.purchaseToken(accountHash: "me")
         let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         flow.restore()
         await settle(flow)
-        XCTAssertEqual(backend.purchaseSignIns, ["restored"])
-        XCTAssertEqual(backend.creates, ["restored"])
+        XCTAssertTrue(backend.signedIn)
+        XCTAssertEqual(backend.creates, ["had"])
     }
 
-    func testASubscriptionOfAnAppleAccount_asksForThatSignIn() async {
+    func testRestoreWithTheSignInClosedSendsNothing() async {
         let backend = Backend(), store = Store()
         backend.signedIn = false
-        backend.purchaseRefusal = .refused("sign_in_with_apple")
-        store.signedEntitlement = "apple-account's"
+        backend.cancelsSignIn = true
+        store.signedEntitlement = "had"
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.restore()
+        await settle(flow)
+        XCTAssertEqual(backend.creates, [])
+    }
+
+    // D194: one private server per account: the cloud's refusal is said in words.
+    func testASecondServerIsRefusedInWords() async {
+        let backend = Backend(), store = Store()
+        backend.fail = AccountError.refused("one_per_account")
         let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         flow.open()
         await settle(flow)
-        XCTAssertEqual(backend.appleSignIns, 1)
-        XCTAssertEqual(backend.creates, ["apple-account's"])
+        guard case .failed(let words) = flow.phase else { return XCTFail("not failed: \(flow.phase)") }
+        XCTAssertTrue(words.contains("already has a private server"), words)
+    }
+
+    // D197: the owner's devices are told the subscription ended for this assistant only, and only once it has.
+    func testPausedOnlyOnceItsOwnSubscriptionEnded() throws {
+        var s = try JSONDecoder().decode(AccountStatus.self, from: Data(try AccountTests().vectors().status.plain.utf8))
+        let aid = try XCTUnwrap(s.assistants.first?.aid)
+        XCTAssertFalse(PausedBanner.ended(aid: aid, status: s), "active")
+        s.assistants[0].subscription = AccountStatus.Subscription(state: "ended", autoRenew: false)
+        XCTAssertTrue(PausedBanner.ended(aid: aid, status: s))
+        XCTAssertFalse(PausedBanner.ended(aid: "another", status: s))
+        XCTAssertFalse(PausedBanner.ended(aid: aid, status: nil), "a guest has no status for it: the connection says so")
     }
 }

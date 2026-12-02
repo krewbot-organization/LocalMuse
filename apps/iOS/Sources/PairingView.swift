@@ -1,6 +1,6 @@
 // Pairing (design §1, §13): scan the QR code shown on the Mac (Devices → Add device), or paste the link. On a
-// published app it's "Pair with a code instead" under Sign in with Apple (the cloud's D156); signed in, a pairing
-// through the relay grants the account too (D182).
+// published app it's "Pair with a code instead" under Sign in with Apple (the cloud's D156). A hosted assistant's invite
+// is redeemed signed in with Apple (D196): asked for when the assistant says so, then the same code again.
 import LocalMuseCore
 import LocalMuseUI
 import AVFoundation
@@ -27,6 +27,8 @@ struct PairingView: View {
     @State private var confirming: (relay: URL, link: String)?
     /// Pairing again after signing in: a spent QR code then means "scan it again".
     @State private var afterSignIn = false
+    /// A hosted assistant's invite that needs Sign in with Apple (D196): its link, paired again once signed in.
+    @State private var inviteLink: String?
     /// An opened pairing link, waiting for a yes (anything can open a link).
     @State private var opened: (text: String, link: PairingLink)?
 
@@ -75,6 +77,16 @@ struct PairingView: View {
                 }
                 if let progress {
                     Section("Pairing") { PairingProgressView(progress: progress, name: current?.assistantName, onCancel: cancel) }
+                }
+                if let link = inviteLink {
+                    Section {
+                        InviteSignIn(onGrant: { proof in
+                            inviteLink = nil
+                            pair(link, grant: proof)
+                        }, onCancel: { inviteLink = nil })
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                    }
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(MuseTheme.danger) }
@@ -135,8 +147,9 @@ struct PairingView: View {
     /// The link the away-from-home note is about: the one pairing (or last paired), else the pasted one.
     private var awayLink: PairingLink? { current ?? (try? PairingLink(link: pasted)) }
 
-    private func pair(_ link: String) {
+    private func pair(_ link: String, grant given: AccountProof? = nil) {
         error = nil
+        inviteLink = nil
         let parsed: PairingLink
         do {
             parsed = try PairingLink(link: link)
@@ -149,11 +162,8 @@ struct PairingView: View {
         pairingTask = Task {
             defer { if !Task.isCancelled { progress = nil } }
             do {
-                // Signed in with Apple: the pairing grants the account too (D182); without a fresh sign-in, it's this
-                // iPhone only.
-                let account = KrewBotAccount.shared
-                let grant = account.signedIn && parsed.carriesRelayRoute
-                    ? (try? await account.joinToken()).map { AccountProof(apple: $0, chain: account.chain) } : nil
+                // A hosted assistant's invite needs this device's Apple sign-in (D196): a fresh one goes with it.
+                let grant = given ?? (parsed.carriesRelayRoute ? Pairing.inviteGrant() : nil)
                 let creds = try await Pairing.pair(parsed, deviceName: DeviceNames.thisDevice, platform: .iphone, grant: grant) { p in
                     // Steps only go forward (they're reported from other threads); a cancelled run says nothing more.
                     Task { @MainActor in if let now = progress, p.step >= now.step { progress = p } }
@@ -162,6 +172,11 @@ struct PairingView: View {
                 _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
                 onPaired(creds)
             } catch is CancellationError {
+            } catch RelayError.refused("sign_in_needed") {
+                // D196: the code isn't spent: signed in, the same one works.
+                guard !Task.isCancelled else { return }
+                current = nil
+                inviteLink = link
             } catch RelayError.refused("device_limit") {
                 guard !Task.isCancelled else { return }
                 current = nil
