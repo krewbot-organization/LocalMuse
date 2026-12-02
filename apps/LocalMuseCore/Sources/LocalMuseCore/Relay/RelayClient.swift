@@ -175,14 +175,19 @@ public enum RelayAdmission: Sendable {
 /// This device's Apple sign-in for an assistant (spec §5.2, §5.3): a fresh identity token for its key and its approval
 /// chain. Only ever inside the end-to-end channel, never to the relay.
 public struct AccountProof: Sendable, Equatable {
-    public var apple: String
+    /// Apple's identity token for this device's key; nil for an approved owner device joining on its key alone (D202).
+    public var apple: String?
     public var chain: [String]
-    public init(apple: String, chain: [String]) {
+    public init(apple: String?, chain: [String]) {
         self.apple = apple
         self.chain = chain
     }
 
-    var json: JSONValue { .object(["apple": .string(apple), "chain": .array(chain.map(JSONValue.string))]) }
+    var json: JSONValue {
+        var o: [String: JSONValue] = ["chain": .array(chain.map(JSONValue.string))]
+        if let apple { o["apple"] = .string(apple) }
+        return .object(o)
+    }
 }
 
 public struct RelayHello: Sendable {

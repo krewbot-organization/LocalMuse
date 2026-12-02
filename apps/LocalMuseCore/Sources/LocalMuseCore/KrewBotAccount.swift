@@ -480,6 +480,14 @@ public final class KrewBotAccount {
         return c.identityToken
     }
 
+    /// What a join through the account carries: the last token while it's fresh; else nothing for an approved device,
+    /// which joins on its key and chain alone (D202); else a new token from Apple's sheet (one Face ID).
+    public func joinProof() async throws -> AccountProof {
+        if let t = freshJoinToken() { return AccountProof(apple: t, chain: chain) }
+        if approved { return AccountProof(apple: nil, chain: chain) }
+        return AccountProof(apple: try await joinToken(), chain: chain)
+    }
+
     /// The last token, while it's fresh (no sheet).
     public func freshJoinToken(now: Date = Date()) -> String? {
         guard let t = lastJoinToken, now.timeIntervalSince(t.at) < 540 else { return nil }
