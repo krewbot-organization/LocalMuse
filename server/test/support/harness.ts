@@ -253,7 +253,13 @@ export async function startTestServer(
   }
 
   const ask = async (chatId: string, text: string, o: { attachmentIds?: string[]; timeZone?: string; via?: "call" } = {}) => {
-    const { message } = await host.call("messages.send", { chatId, text, attachmentIds: o.attachmentIds, timeZone: o.timeZone, via: o.via });
+    const { message } = await host.call("messages.send", {
+      chatId,
+      text,
+      attachmentIds: o.attachmentIds,
+      timeZone: o.timeZone,
+      via: o.via,
+    });
     const done = await host.waitFor(
       (e) => isReplyAfter(e, chatId, message.id) && e.type === "message.upserted" && e.message.status !== "streaming",
       90_000,
