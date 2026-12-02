@@ -25,6 +25,8 @@ public enum AppAction: Equatable, Sendable {
     case openFriend(String)
     /// A `krewbot://friend-ask` link (a check-in's Feed suggestion): show the message to edit, then ask.
     case askFriend(String)
+    /// Call the assistant in the main chat (Siri's "Call KrewBot", design §16 V4/V6).
+    case call
 }
 
 extension AppAction {
@@ -68,10 +70,14 @@ public enum PendingStep: Equatable, Sendable {
     /// A Friends link while Friends (alpha) is off: say how to turn it on, with a button to Settings → Alpha
     /// features. Nothing is added or asked.
     case friendsOff
+    /// Start a call in the main chat (voice calls, alpha).
+    case call(mainChat: String)
+    /// A call asked for while voice calls (alpha) are off: say how to turn them on. No call starts.
+    case callOff
 
     /// `friendsOn`: Friends (an alpha feature) is on for this assistant (Session.friendsGate).
     public static func next(_ action: AppAction, mainChat: String?, state: Session.State, browsers: [BrowserInfo],
-                            friendsOn: Bool = true) -> PendingStep {
+                            friendsOn: Bool = true, voiceCallsOn: Bool = true) -> PendingStep {
         guard let main = mainChat else { return .wait }
         let connected = state == .connected || state == .dozing
         switch action {
@@ -101,6 +107,9 @@ public enum PendingStep: Equatable, Sendable {
             return !connected ? .wait : friendsOn ? .openFriend(id) : .openChat(main)
         case .askFriend(let link):
             return !connected ? .wait : friendsOn ? .askFriend(link) : .friendsOff
+        case .call:
+            // A call needs the assistant: wait for the connection, then know whether calls are on.
+            return !connected ? .wait : voiceCallsOn ? .call(mainChat: main) : .callOff
         }
     }
 }

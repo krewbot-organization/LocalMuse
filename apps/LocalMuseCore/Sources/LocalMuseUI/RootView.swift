@@ -141,6 +141,7 @@ public struct RootView: View {
             .alert("Couldn't do that", isPresented: .init(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
                 Button("OK") { actionError = nil }
             } message: { Text(actionError ?? "") }
+            .voiceCalls(session: session)
             .passcodePrompt(session)
             .appLock(session)
             .museAppearance()
@@ -182,6 +183,7 @@ public struct RootView: View {
             .alert("Couldn't do that", isPresented: .init(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
                 Button("OK") { actionError = nil }
             } message: { Text(actionError ?? "") }
+            .voiceCalls(session: session)
             .passcodePrompt(session)
             .appLock(session)
             .museAppearance()
@@ -217,7 +219,7 @@ public struct RootView: View {
         // For another of the paired assistants: the app switches to it, and its RootView runs it.
         if let other = actions.pendingAssistant, !session.credentials.isAssistant(other) { return }
         switch PendingStep.next(action, mainChat: session.mainChat?.id, state: session.state, browsers: session.browsers,
-                                friendsOn: session.friendsGate.on) {
+                                friendsOn: session.friendsGate.on, voiceCallsOn: VoiceCalls.isOn(in: session.info)) {
         case .wait:
             return
         case .ask(let text, let main, let offline):
@@ -280,6 +282,13 @@ public struct RootView: View {
         case .friendsOff:
             actions.finish()
             friendsOff = true
+        case .call(let main):
+            actions.finish()
+            openChat(main)
+            VoiceCallController.shared.start(session: session, chatId: main)
+        case .callOff:
+            actions.finish()
+            actionError = VoiceCalls.offMessage
         }
     }
 

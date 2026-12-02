@@ -57,8 +57,8 @@ targets:
         # The repo this app was built from; ServerController runs the dev server from it when no
         # server is bundled.
         LocalMuseRepo: $(KREWBOT_REPO)
-        NSMicrophoneUsageDescription: Dictate messages. Speech is recognised on this Mac.
-        NSSpeechRecognitionUsageDescription: Dictate messages. Speech is recognised on this Mac and never sent anywhere.
+        NSMicrophoneUsageDescription: Dictate messages and talk on calls. Speech is recognised on this Mac.
+        NSSpeechRecognitionUsageDescription: Dictate messages and talk on calls. Speech is recognised on this Mac and never sent anywhere.
         # The Mac tools (design §13).
         NSCalendarsFullAccessUsageDescription: Your assistant reads and adds events in Calendar when you ask it to.
         NSRemindersFullAccessUsageDescription: Your assistant reads and adds reminders when you ask it to.
@@ -136,8 +136,10 @@ targets:
         NSPhotoLibraryUsageDescription: Attach photos to your messages.
         NSFaceIDUsageDescription: Unlock KrewBot with Face ID.
         NSLocalNetworkUsageDescription: Connect to KrewBot on your Mac over your home network.
-        NSMicrophoneUsageDescription: Dictate messages. Speech is recognised on this iPhone.
-        NSSpeechRecognitionUsageDescription: Dictate messages. Speech is recognised on this iPhone and never sent anywhere.
+        NSMicrophoneUsageDescription: Dictate messages and talk on calls. Speech is recognised on this iPhone.
+        NSSpeechRecognitionUsageDescription: Dictate messages and talk on calls. Speech is recognised on this iPhone and never sent anywhere.
+        # Voice calls (design §16 V4): a CallKit call keeps talking with the screen locked.
+        UIBackgroundModes: [audio]
         CFBundleURLTypes:
           - CFBundleURLName: app.localmuse.pair
             CFBundleURLSchemes: [krewbot]

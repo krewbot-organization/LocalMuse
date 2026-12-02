@@ -1301,6 +1301,7 @@ struct Composer: View {
                         .help("Stop")
                         .accessibilityLabel("Stop")
                 }
+                CallButton(session: session, chatId: chat.id)
                 Button {
                     if !dictation.listening { beforeDictation = text }
                     dictation.toggle()

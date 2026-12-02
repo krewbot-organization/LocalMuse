@@ -22,7 +22,7 @@ import { checkKeyProof } from "../relay/gate.ts";
 import { MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
 import { keyId } from "../relay/signed.ts";
 import { sharingWidened } from "../security/critical.ts";
-import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF } from "../settings/features.ts";
+import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF, VOICE_CALLS_OFF } from "../settings/features.ts";
 import { checkGrant } from "../push/relay-push.ts";
 import { COMPACT_AT, modelName, type ModelUsage } from "../telemetry/usage.ts";
 
@@ -71,7 +71,7 @@ export function buildRouter(s: Services): RpcRouter {
   });
 
   r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
-  r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId }, { device }) => {
+  r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId, via }, { device }) => {
     s.chats.get(chatId); // 404 before anything else
     const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
     if (sent) return { message: sent }; // a retry: its turn already ran or is queued
@@ -83,7 +83,9 @@ export function buildRouter(s: Services): RpcRouter {
     for (const f of skipOpenCards(s.chats, chatId)) if (f.card.login) s.browsers.release(f.card.login.browserId);
     // A message sent while the user has one of the chat's browsers hands it back (decisions of 2026-11-15, take-over).
     s.browsers.handBackForMessage(chatId);
-    const message = s.turns.send(chatId, text, attachmentIds ?? [], timeZone, clientMsgId, device.platform);
+    // A call's message only while calls are on (off is dormant: no prompt text about them).
+    const call = via === "call" && alphaOn(s.settings.file.value, "voiceCalls") ? ("call" as const) : undefined;
+    const message = s.turns.send(chatId, text, attachmentIds ?? [], timeZone, clientMsgId, device.platform, call);
     // After the user's 15th message, Start at login is offered once.
     s.macAccess.userMessageSent(chatId);
     return { message };
@@ -435,6 +437,11 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("settings.setAppearance", (change) => {
     s.settings.file.update((d) => void (d.appearance = { ...d.appearance, ...change }));
+    return { info: s.info() };
+  });
+  r.on("settings.setVoice", (change) => {
+    if (!alphaOn(s.settings.file.value, "voiceCalls")) throw RpcError.forbidden(VOICE_CALLS_OFF);
+    s.settings.file.update((d) => void (d.voice = { ...d.voice, ...change }));
     return { info: s.info() };
   });
   r.on("settings.setBrowser", ({ engine }) => {

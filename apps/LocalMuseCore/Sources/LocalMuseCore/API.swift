@@ -285,8 +285,9 @@ public extension Connection {
         try await call("messages.list", MessagesParams(chatId: chatId, before: before, limit: limit))
     }
     /// `clientMsgId`: the app's own ID for the message; sending again with it returns the first (no second turn).
-    func send(_ chatId: String, text: String, attachmentIds: [String] = [], clientMsgId: String? = nil) async throws -> Message {
-        let params = SendParams(chatId: chatId, text: text, attachmentIds: attachmentIds, timeZone: TimeZone.current.identifier, clientMsgId: clientMsgId)
+    /// `via`: "call" for what was said on a voice call (the reply is spoken).
+    func send(_ chatId: String, text: String, attachmentIds: [String] = [], clientMsgId: String? = nil, via: String? = nil) async throws -> Message {
+        let params = SendParams(chatId: chatId, text: text, attachmentIds: attachmentIds, timeZone: TimeZone.current.identifier, clientMsgId: clientMsgId, via: via)
         return try await call("messages.send", params, as: MessageResult.self).message
     }
     func cancelTurn(_ chatId: String) async throws -> Bool {
@@ -534,6 +535,13 @@ public extension Connection {
     func setUserName(_ name: String) async throws -> ServerInfo {
         try await call("settings.setUserName", ["name": name], as: InfoResult.self).info
     }
+    func setVoice(voice: String? = nil, cellularDownload: Bool? = nil) async throws -> ServerInfo {
+        var params: [String: JSONValue] = [:]
+        if let voice { params["voice"] = .string(voice) }
+        if let cellularDownload { params["cellularDownload"] = .bool(cellularDownload) }
+        return try await call("settings.setVoice", params, as: InfoResult.self).info
+    }
+
     func setAppearance(theme: AppearanceInfo.Theme? = nil, avatarColor: String? = nil) async throws -> ServerInfo {
         var params: [String: String] = [:]
         if let theme { params["theme"] = theme.rawValue }
@@ -646,7 +654,7 @@ public extension Connection {
 struct TitleParams: Encodable { let title: String? }
 struct ArchiveParams: Encodable { let chatId: String; let archived: Bool }
 struct MessagesParams: Encodable { let chatId: String; let before: String?; let limit: Int }
-struct SendParams: Encodable { let chatId: String; let text: String; let attachmentIds: [String]; let timeZone: String; var clientMsgId: String? = nil }
+struct SendParams: Encodable { let chatId: String; let text: String; let attachmentIds: [String]; let timeZone: String; var clientMsgId: String? = nil; var via: String? = nil }
 struct DecideParams: Encodable {
     let id: Int; let decision: String; let passcode: String?; let fullAccess: Bool?; let always: Bool?
     /// An editable card's text (a friend's drafted answer, as the user left it).

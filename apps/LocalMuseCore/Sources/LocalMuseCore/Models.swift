@@ -890,6 +890,8 @@ public struct ServerInfo: Codable, Hashable, Sendable {
     public var userName: String?
     /// The apps' look (settings.json `appearance`); absent from older servers.
     public var appearance: AppearanceInfo?
+    /// Voice calls' settings (settings.json `voice`); only while the alpha feature `voiceCalls` is on.
+    public var voice: VoiceSettingsInfo?
     /// What runs the browser pages (settings.json `browser.engine`); absent from older servers.
     public var browser: BrowserSettingsInfo?
     public var version: String
@@ -950,6 +952,24 @@ public struct AppsInfo: Codable, Hashable, Sendable {
     public var composioKey: Bool
     /// Signed in to the person's own Composio account (no key needed).
     public var composioSignedIn: Bool?
+}
+
+/// Voice calls' settings (design §16 V6, V10): the voice and whether the speech models may use mobile data.
+public struct VoiceSettingsInfo: Codable, Hashable, Sendable {
+    /// A Kokoro voice id ("af_heart"); a string so newer voices decode.
+    public var voice: String
+    public var cellularDownload: Bool
+    public init(voice: String = "af_heart", cellularDownload: Bool = false) {
+        self.voice = voice
+        self.cellularDownload = cellularDownload
+    }
+
+    /// The voices offered, in Settings → Voice's order, with their names there.
+    public static let voices: [(id: String, name: String)] = [
+        ("af_heart", "Heart (American)"), ("af_bella", "Bella (American)"), ("af_nicole", "Nicole (American)"),
+        ("am_michael", "Michael (American)"), ("am_fenrir", "Fenrir (American)"), ("bf_emma", "Emma (British)"),
+        ("bm_george", "George (British)"), ("bm_fable", "Fable (British)"),
+    ]
 }
 
 public struct AppearanceInfo: Codable, Hashable, Sendable {

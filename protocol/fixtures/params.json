@@ -411,6 +411,10 @@
     "theme": "dark",
     "avatarColor": "ocean"
   },
+  "settings.setVoice": {
+    "voice": "bm_george",
+    "cellularDownload": false
+  },
   "settings.setBrowser": {
     "engine": "chrome"
   },

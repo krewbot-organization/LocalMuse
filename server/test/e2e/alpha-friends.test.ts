@@ -50,7 +50,10 @@ describe.skipIf(!haveRelay)("Friends as an alpha feature", () => {
 
   test("off by default: listed as alpha and off, nothing served, no tools offered", async () => {
     const info = await alice.host.call("server.info", {});
-    expect(info.alpha).toEqual([expect.objectContaining({ id: "friends", title: "Friends", enabled: false })]);
+    expect(info.alpha).toEqual([
+      expect.objectContaining({ id: "friends", title: "Friends", enabled: false }),
+      expect.objectContaining({ id: "voiceCalls", title: "Voice calls", enabled: false }),
+    ]);
     expect((await alice.host.call("friends.list", {})).friends).toEqual([]);
     expect((await alice.host.call("friends.invites", {})).invites).toEqual([]);
     await expect(alice.host.call("friends.createInvite", { label: "Bob" })).rejects.toThrow(/Friends is an alpha feature/);

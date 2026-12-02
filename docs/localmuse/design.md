@@ -2106,6 +2106,55 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     speech recognition and text-to-speech. This replaces the "parts version" above.
   - Open when work resumes: which model talks when the main assistant is Claude (a separate voice
     setting, calls only with OpenAI/Gemini as the main model, or one provider to start).
+- **Decisions (owner, 2026-12-01), resumed:**
+  - **V1 — Turn-based on your own engine first.** No subscription (ChatGPT, Claude, Google) officially
+    includes a realtime voice API (checked 2026-12-01: the Realtime API and Gemini Live need an API key;
+    reusing the Codex login token is undocumented). So the first call version is the parts chain on the
+    normal agent, which works with the Claude subscription at no extra cost. This reverses the 2026-11-08
+    "realtime instead of parts" decision for now. Realtime with a user's own key: not decided.
+  - **V2 — On-device Swift stack, built for smoothness:** FluidAudio (Apache 2.0): Silero voice detection,
+    Parakeet streaming recognition, Kokoro voices; Pipecat's Smart Turn model (BSD) for end of turn; Apple's
+    voice-processing audio (echo cancellation) so you can interrupt it. The reply is spoken sentence by
+    sentence as it streams. Audio never leaves the device; the agent gets text over the existing connection,
+    so the server needs no audio stack. Macs without Apple Silicon fall back to Apple's speech recognition
+    and voices. Not chosen: Pipecat on the server (adds Python and audio streaming), LiveKit Agents (needs
+    its media server; its turn model is licensed only for LiveKit).
+  - **V3 — Starts alpha** (`alpha.voiceCalls`, [alpha-features.md](alpha-features.md)): off for every
+    assistant until its owner turns it on.
+  - **V4 — iPhone and Mac; on the iPhone a real call.** A call button in chat on both. The iPhone uses CallKit:
+    it keeps going with the screen locked, shows in the Dynamic Island, works with AirPods and CarPlay, and Siri
+    can start it ("Call KrewBot"). The Mac has an in-app call screen.
+  - **V5 — Approvals by voice, except Ask-only.** The assistant reads a card aloud and you say yes or no; the
+    card also shows on screen and a tap works too. Ask-only cards (`looseningChanges`, alpha features) can't be
+    approved by voice: they wait on screen and the call says so.
+  - **V6 — Details (decided by precedent, 2026-12-01):** a call joins the chat it's started from; from Siri or
+    CarPlay it goes to the main chat (like Quick Ask). Settings → Voice picks the Kokoro voice (one default).
+    FluidAudio's streaming recognition is English only, so other languages use Apple's speech recognition.
+  - **V7 — Realtime: not now, revisit after alpha.** No subscription includes it; the only free route is the
+    Gemini API free tier (an AI Studio key; Google may use and human-review the content; limits unpublished),
+    and local models (Moshi) are weak and Apple Silicon only. If alpha shows the turn-based call isn't smooth
+    enough, realtime with the user's own key comes back for a decision.
+  - **V8 — Interrupting (by precedent):** talking over the assistant stops its speech at once; what you say is
+    sent like a message typed while it works.
+  - **V9 — Spoken status while it works:** during tool work the assistant says one short first-person line
+    taken from the running tool ("Checking your calendar…"), at most every few seconds, over a soft working
+    tone. The line comes from the tool's name; no extra model call.
+  - **V10 — Speech models from our own copy.** Turning on `alpha.voiceCalls` downloads pinned versions of the
+    FluidAudio models (Parakeet, Kokoro and its eight voices; 322 MB) from our Cloudflare R2 copy, with progress
+    and Wi-Fi only by default (settings.json `voice.cellularDownload`); no third party sees the download. Turning
+    it off keeps them (off is dormant). The R2 copy is filled by a checked-in idempotent script
+    (`apps/scripts/voice-models.sh`), served by the update server under `models/<set>/`.
+  - **V11 — Simpler than V2, decided while building (2026-12-01, by precedent):** Parakeet's streaming model has
+    its own end-of-utterance token, so it tells when you've finished: Smart Turn isn't used. Cutting in is
+    recognised words (two or more) while it speaks, so Silero isn't used either; a cough doesn't stop it. The
+    voice is in settings.json (`voice.voice`, eight Kokoro voices, af_heart by default) and Settings → Voice,
+    listed only while calls are on. Until the models are downloaded, and on Intel Macs or in other languages,
+    calls use Apple's speech, without saying so (recovery is invisible).
+  - **V12 — How the assistant talks on a call (owner, 2026-12-01):** a message said on a call is sent with
+    `via: "call"` (ignored while calls are off); that turn's context says the user is on a call and the reply is
+    read aloud (one to three short spoken sentences, no Markdown, long things in the chat). The built-in
+    `voice-call` skill (server/src/skills/builtin/voice-call) has the rest: how to sound, reading a transcript,
+    approvals by voice, one question at a time. It's exposed to the engines only while calls are on.
 
 **Push notifications:**
 

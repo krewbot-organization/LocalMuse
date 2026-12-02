@@ -179,7 +179,12 @@ export interface HiddenTurnResult {
   code?: TurnFailureCode;
 }
 
-type MessageItem = { kind: "user"; message: Message; timeZone?: string } | { kind: "system"; message: Message };
+/** `via: "call"`: said on a voice call (design §16), so the reply is spoken. */
+type MessageItem = { kind: "user"; message: Message; timeZone?: string; via?: "call" } | { kind: "system"; message: Message };
+
+/** Told in a turn whose message was said on a voice call (alpha voiceCalls); the voice-call skill has the rest. */
+export const VOICE_CALL_NOTE =
+  "The user is on a voice call with you: they said this message out loud, and your reply will be read aloud to them as you write it. Reply in one to three short spoken sentences, with no Markdown, lists, links or emoji; put anything long in the chat and say so. Follow the voice-call skill.";
 /** `wake`: take the reply the main agent started on its own (a worker's result woke it, D5). */
 type QueueItem = MessageItem | { kind: "wake" };
 
@@ -244,7 +249,15 @@ export class TurnRunner {
   }
 
   /** A user message: store it and run (or queue) a turn. */
-  send(chatId: string, text: string, attachmentIds: string[] = [], timeZone?: string, clientMsgId?: string, platform?: Platform): Message {
+  send(
+    chatId: string,
+    text: string,
+    attachmentIds: string[] = [],
+    timeZone?: string,
+    clientMsgId?: string,
+    platform?: Platform,
+    via?: "call",
+  ): Message {
     if (this.frozen) throw RpcError.conflict(this.frozen);
     const parts: Part[] = [];
     for (const id of attachmentIds) {
@@ -256,7 +269,7 @@ export class TurnRunner {
     const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId);
     if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
     if (platform) this.env.sawPlatform?.(platform);
-    this.enqueue(chatId, { kind: "user", message, timeZone });
+    this.enqueue(chatId, { kind: "user", message, timeZone, ...(via ? { via } : {}) });
     return message;
   }
 
@@ -1300,6 +1313,7 @@ export class TurnRunner {
     const images: ImageInput[] = [];
     const context: string[] = [];
     context.push(`Current time: ${formatNow(tz)}`);
+    if (items.some((i) => i.kind === "user" && i.via === "call")) context.push(VOICE_CALL_NOTE);
     if (chat.kind === "main") {
       const side = this.chats.list().filter((c) => c.kind === "side");
       if (side.length) {

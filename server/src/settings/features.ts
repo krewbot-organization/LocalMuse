@@ -18,6 +18,12 @@ export const ALPHA_FEATURES = [
     title: "Friends",
     description: "Your assistant talks with friends' assistants to plan things, sharing only what you choose.",
   },
+  {
+    // Voice calls (design §16, V1–V10): all on the devices; the server only keeps the switch.
+    id: "voiceCalls",
+    title: "Voice calls",
+    description: "Talk with your assistant hands-free. Speech is recognised and spoken on your device.",
+  },
 ] as const satisfies readonly AlphaFeature[];
 
 export type AlphaId = (typeof ALPHA_FEATURES)[number]["id"];
@@ -43,6 +49,9 @@ export function alphaFeatures(data: Pick<SettingsData, "alpha">): Array<AlphaFea
 export function alphaTurnedOn(prev: Pick<SettingsData, "alpha">, next: Pick<SettingsData, "alpha">): string[] {
   return ALPHA_FEATURES.filter((f) => alphaOn(next, f.id) && !alphaOn(prev, f.id)).map((f) => `${f.title} (alpha) turned on`);
 }
+
+/** What's said where voice calls' settings are changed while the feature is off. */
+export const VOICE_CALLS_OFF = "Voice calls is an alpha feature: turn it on in Settings → Alpha features.";
 
 /** What's said where Friends is asked for while it's off (the apps say the same, with a button to Settings). */
 export const FRIENDS_OFF = "Friends is an alpha feature: turn it on in Settings → Alpha features.";

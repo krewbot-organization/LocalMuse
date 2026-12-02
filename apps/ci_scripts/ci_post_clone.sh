@@ -13,7 +13,7 @@ scripts/build-libdatachannel.sh
 sed -i '' -e "s/^\( *MARKETING_VERSION:\).*/\1 \"1.0\"/" -e "s/^\( *CURRENT_PROJECT_VERSION:\).*/\1 \"${CI_BUILD_NUMBER:-1}\"/" project.yml
 xcodegen
 # Xcode Cloud doesn't resolve packages by itself: it needs the project's Package.resolved, which a generated
-# project doesn't have. Ours is committed at apps/Package.resolved (Sparkle, the only package from the internet).
+# project doesn't have. Ours is committed at apps/Package.resolved (Sparkle and FluidAudio, the packages from the internet).
 # Without it the archive stopped at "a resolved file is required … dependencies were added: 'sparkle'".
 mkdir -p LocalMuse.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
 cp Package.resolved LocalMuse.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
