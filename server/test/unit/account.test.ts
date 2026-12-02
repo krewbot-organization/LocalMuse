@@ -56,6 +56,19 @@ describe("Apple's identity token (§2)", () => {
     expect((await tokens.check(jwt, { nonce, purpose: "grant" })).sub).toBe(SUB); // another purpose
   });
 
+  test("a token taken by one device is used already for any other; the same device may present it again", async () => {
+    const key = await generateIdentity();
+    const nonce = await joinNonce(key.publicJwk);
+    const jwt = await apple.token({ sub: SUB, nonce, iat: nowS });
+    tokens.use(await tokens.check(jwt, { nonce, purpose: "join", spender: key.id }), "join", undefined, key.id);
+    const again = await tokens.check(jwt, { nonce, purpose: "join", spender: key.id });
+    tokens.use(again, "join", undefined, key.id); // idempotent for its spender
+    expect(await refusal(tokens.check(jwt, { nonce, purpose: "join", spender: "another-did" }))).toBe("bad_token");
+    expect(await refusal(tokens.check(jwt, { nonce, purpose: "join" }))).toBe("bad_token");
+    expect(() => tokens.use(again, "join", undefined, "another-did")).toThrow("used already");
+    expect(() => tokens.use(again, "join")).toThrow("used already");
+  });
+
   test("a token taken stays taken across a restart (the same database), until it'd be too old anyway", async () => {
     const key = await generateIdentity();
     const nonce = await joinNonce(key.publicJwk);
@@ -257,6 +270,19 @@ describe("the account at an assistant", () => {
     await devices.addRelayDevice(phone.id, "iPhone", "iphone", { oh, joinedVia: "account" });
     expect(await refusal(join(ipad))).toBe("admitted");
     expect(pushed[0]!.n.join).toMatchObject({ did: ipad.id, joined: true });
+  });
+
+  test("a join whose session closed before the device was added: the same token joins on the retry (2026-12-02)", async () => {
+    host(mac);
+    await devices.addRelayDevice(mac.id, "Lee's Mac", "mac", { oh, joinedVia: "account" });
+    const phone = await generateIdentity();
+    const chain = [await approve(mac, phone.id, oh)];
+    const token = await joinToken(phone);
+    // Admitted (the token spent), then the session ended before the device was added (sessions.ts `if (s.ended)`).
+    expect(await refusal(join(phone, chain, { apple: token }))).toBe("admitted");
+    expect(devices.list().some((d) => d.name === "iPad Pro")).toBe(false);
+    // The app's retry, with the token it still holds: no tap, no new sign-in.
+    expect(await refusal(join(phone, chain, { apple: token }))).toBe("admitted");
   });
 
   test("D192: no join without Apple's token, even for the policy's root (D191's tokenless joins are gone)", async () => {

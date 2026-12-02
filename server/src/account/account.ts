@@ -253,13 +253,16 @@ export class Account {
     const waiting = p && p.oh === j.oh && p.until >= now ? p : undefined;
     // D192: Apple's token, always (the purchase-made accounts of D191, which joined without one, are gone).
     const nonce = await joinNonce(j.key);
+    // The token is this key's (its nonce): spent by this device on a join whose session closed before it was added
+    // (a wake, the app's retry), it's this device's again, never another's (spec §2.6's replay is someone else's).
+    const spender = j.did;
     let t: CheckedToken;
     try {
-      t = await this.d.tokens.check(j.join.apple, { nonce, oh: j.oh, purpose: "join" });
+      t = await this.d.tokens.check(j.join.apple, { nonce, oh: j.oh, purpose: "join", spender });
     } catch (err) {
       // The token it asked for approval with stays good while its join waits (D184: up to an hour).
       if (!(err instanceof AccountRefusal) || err.code !== "not_fresh" || !waiting) throw err;
-      t = await this.d.tokens.check(j.join.apple, { nonce, oh: j.oh, purpose: "join", maxAgeSeconds: pendingFor + maxAge });
+      t = await this.d.tokens.check(j.join.apple, { nonce, oh: j.oh, purpose: "join", maxAgeSeconds: pendingFor + maxAge, spender });
       if (t.hash !== waiting.hash) throw err;
     }
     const removed = this.removedAt(j.oh, j.did);
@@ -282,7 +285,7 @@ export class Account {
       this.d.db.query("UPDATE account_trust SET root = ? WHERE oh = ?").run(j.did, j.oh);
       log.info(trust.root ? "the Apple fallback admitted an owner device (D195)" : "the account's first device joined");
     }
-    this.d.tokens.use(t, "join", pendingFor + maxAge);
+    this.d.tokens.use(t, "join", pendingFor + maxAge, spender);
     this.pending.delete(j.did);
     if (!approved) this.tell(j.oh, j, true); // automatic join (D162): the account's other devices hear of it
     return { joinIat: t.iat };

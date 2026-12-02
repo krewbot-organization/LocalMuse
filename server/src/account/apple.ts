@@ -59,13 +59,22 @@ export async function accountHash(sub: string): Promise<string> {
 
 /**
  * Takes `key` once (spec §2.6, §5.1: once per verifier), remembered in the database until `until` (seconds), when it
- * would be refused as too old anyway. False when it was taken already.
+ * would be refused as too old anyway. False when it was taken already, unless by the same `spender` (a device key's
+ * did): taking it again is then a no-op, true (a join retried by the device whose session closed mid-join).
  */
-export function spendOnce(db: Db, key: string, until: number, now: number): boolean {
+export function spendOnce(db: Db, key: string, until: number, now: number, spender?: string): boolean {
   db.query("DELETE FROM account_spent WHERE until < ?").run(now);
-  return (
-    db.query("INSERT INTO account_spent (key, until) VALUES (?, ?) ON CONFLICT(key) DO NOTHING RETURNING key").get(key, until) !== null
-  );
+  const taken =
+    db
+      .query("INSERT INTO account_spent (key, until, spender) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING RETURNING key")
+      .get(key, until, spender ?? null) !== null;
+  return taken || (spender !== undefined && spentBy(db, key, now) === spender);
+}
+
+/** Who took `key` (null: no one, or taken without a spender); undefined when it isn't taken. */
+function spentBy(db: Db, key: string, now: number): string | null | undefined {
+  const r = db.query("SELECT spender FROM account_spent WHERE key = ? AND until >= ?").get(key, now) as { spender: string | null } | null;
+  return r ? r.spender : undefined;
 }
 
 export interface AppleTokenOptions {
@@ -149,9 +158,13 @@ export class AppleTokens {
   /**
    * Checks an identity token for a key: Apple's signature, issuer and audience; fresh (exp + 60 s and iat within
    * maxAgeSeconds; a pending join's token, checked when it asked, within `maxAgeSeconds` instead); its nonce; its
-   * account (`oh`, when one is expected); and not used before for this purpose.
+   * account (`oh`, when one is expected); and not used before for this purpose, except by `spender` itself (a device
+   * key's did: its join that spent the token didn't finish, so it presents the token again).
    */
-  async check(token: unknown, want: { nonce: string; oh?: string; purpose: string; maxAgeSeconds?: number }): Promise<CheckedToken> {
+  async check(
+    token: unknown,
+    want: { nonce: string; oh?: string; purpose: string; maxAgeSeconds?: number; spender?: string },
+  ): Promise<CheckedToken> {
     if (typeof token !== "string" || token.length > 8192) throw new AccountRefusal("bad_token", "no token");
     const claims = await this.verified(token, want.maxAgeSeconds ?? SKEW_SECONDS);
     const now = this.nowSeconds();
@@ -163,8 +176,8 @@ export class AppleTokens {
     if (want.oh !== undefined && oh !== want.oh) throw new AccountRefusal("wrong_account");
     const hash = b64url(await sha256(Buffer.from(token)));
     const key = `${want.purpose}:${hash}`;
-    const spent = this.o.db.query("SELECT 1 FROM account_spent WHERE key = ? AND until >= ?").get(`apple:${key}`, now);
-    if (spent) throw new AccountRefusal("bad_token", "used already");
+    const by = spentBy(this.o.db, `apple:${key}`, now);
+    if (by !== undefined && (want.spender === undefined || by !== want.spender)) throw new AccountRefusal("bad_token", "used already");
     const email = typeof claims.email === "string" && claims.email.length <= 320 ? claims.email : undefined;
     const priv = claims.is_private_email === true || claims.is_private_email === "true";
     return { sub, oh, iat, hash, ...(email ? { email } : {}), ...(email && priv ? { emailPrivate: true as const } : {}) };
@@ -172,10 +185,10 @@ export class AppleTokens {
 
   /**
    * Takes a token for this purpose (spec §2.6: once per verifier and purpose), until it'd be stale. Throws
-   * bad_token when it was taken meanwhile (two joins racing with one token).
+   * bad_token when it was taken meanwhile (two joins racing with one token), unless by the same `spender`.
    */
-  use(t: CheckedToken, purpose: string, maxAgeSeconds = this.o.maxAgeSeconds()): void {
-    if (!spendOnce(this.o.db, `apple:${purpose}:${t.hash}`, t.iat + maxAgeSeconds + SKEW_SECONDS, this.nowSeconds()))
+  use(t: CheckedToken, purpose: string, maxAgeSeconds = this.o.maxAgeSeconds(), spender?: string): void {
+    if (!spendOnce(this.o.db, `apple:${purpose}:${t.hash}`, t.iat + maxAgeSeconds + SKEW_SECONDS, this.nowSeconds(), spender))
       throw new AccountRefusal("bad_token", "used already");
   }
 

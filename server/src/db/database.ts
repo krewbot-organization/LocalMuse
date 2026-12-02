@@ -503,6 +503,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE devices ADD COLUMN apple_email TEXT;
   ALTER TABLE devices ADD COLUMN apple_email_private INTEGER;
   `,
+  // Who spent an Apple token (a device key's did): the same device re-presenting a token it spent on a join that
+  // didn't finish (its session closed meanwhile) is let in, never another device.
+  `
+  ALTER TABLE account_spent ADD COLUMN spender TEXT;
+  `,
 ];
 
 export type Db = Database;

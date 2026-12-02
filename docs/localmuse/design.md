@@ -699,7 +699,10 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   identity tokens (RS256) are checked with Apple's keys, which the server fetches itself (`account.appleKeysUrl`). A
   token must be for the native apps' bundle IDs (`account.audiences`), fresh (`exp` + 60 s, `iat` within
   `account.tokenMaxAgeSeconds`), carry the nonce bound to the presenting key (JOIN_NONCE), and is accepted once per
-  purpose. Kept in the database:
+  purpose. A join's token is recorded with its spender (the device's key): that device presenting it again (its
+  session closed mid-join, after the token was spent but before it was added, and the app retried) is let in; any
+  other is refused `bad_token` "used already" (2026-12-02: a re-sign-in got stuck at "Sign in again to add").
+  Kept in the database:
   - `account_trust`: the owner (its log cursor, the autoJoin setting, and the root its first device or the Apple
     fallback set) and the Apple accounts of guest devices (read for their own sign-outs and Stop Using);
   - `account_removals`: dated removals, D181;
