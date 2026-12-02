@@ -63,8 +63,10 @@ extension KrewBotAccount: CloudSetupBackend {
 /// renewal terms, the Terms and Privacy Policy, Restore purchases) is on the card that opens it (PrivateServerCard),
 /// so a tap goes straight to Apple's sheets: signing in, then buying, then creating. It owns the one creation in flight, what went
 /// wrong, and a purchase waiting for approval (Ask to Buy, a bank's check), which it finishes when Apple approves it,
-/// also after a relaunch. Nothing else creates a server: a renewal, a restore elsewhere or opening Settings never
-/// brings back an assistant the person removed.
+/// also after a relaunch. A purchase made here that has no server yet (its creation failed, the app closed meanwhile,
+/// or StoreKit handed it over after its sheet said cancelled) is made too, also at the next launch: paid is never left
+/// without a server (2026-12-01, a tester who cancelled once and then bought). Nothing else creates a server: a
+/// renewal, a restore elsewhere or opening Settings never brings back an assistant the person removed.
 @MainActor
 @Observable
 public final class CloudSetupFlow {
@@ -97,7 +99,14 @@ public final class CloudSetupFlow {
     private var work: Task<Void, Never>?
     /// An approval came while something else was under way: looked at once that's done.
     private var approvalWhileBusy = false
+    /// Apple's purchase sheet was opened in this run and no server came of it yet: a transaction StoreKit hands over
+    /// on its own (Transaction.updates: the sheet said cancelled or was interrupted, yet the purchase went through) is
+    /// this purchase, and gets its server.
+    private var sheetOpened = false
     private static let awaitingKey = "krewbot.cloud.awaitingApproval"
+    /// Bought here, and no server made from it yet (cloud/create failed, or the app was closed meanwhile): it's made
+    /// at the next launch or sign-in (resume), so a paid purchase is never left without its server.
+    private static let boughtKey = "krewbot.cloud.boughtNoServer"
 
     init(backend: CloudSetupBackend, store: CloudStore, defaults: UserDefaults?) {
         self.backend = backend
@@ -156,33 +165,38 @@ public final class CloudSetupFlow {
     public func stopWaiting() {
         guard !busy else { return }
         awaitingApproval = false
+        sheetOpened = false
         phase = .idle
         presented = false
     }
 
-    /// Signed out: nothing waits for an account that's gone.
+    /// Signed out: nothing waits for an account that's gone. (A purchase bought here keeps its mark: it's that
+    /// account's, `mine`, and is made when it signs in again.)
     public func signedOut() {
         guard !busy else { return }
         awaitingApproval = false
+        sheetOpened = false
         phase = .idle
         presented = false
     }
 
-    /// A purchase approved later (CloudSubscription.onApproved): its server, if this device was waiting for it and
-    /// it's this account's (or no account's). Any other (a renewal, a resubscription, one made elsewhere) is only
-    /// reported (D200).
+    /// A purchase approved later (CloudSubscription.onApproved): its server, if this device was waiting for it (Ask
+    /// to Buy, or a purchase sheet opened here that hasn't given a server yet) and it's this account's (or no
+    /// account's). Any other (a renewal, a resubscription, one made elsewhere) is only reported (D200).
     public func approved(signedTransaction: String, account: UUID?) {
         guard backend.signedIn, mine(account) else { return }
-        guard awaitingApproval else { return report(signedTransaction) }
+        guard awaitingApproval || sheetOpened || boughtNoServer else { return report(signedTransaction) }
+        boughtNoServer = true
         if busy { approvalWhileBusy = true; return }
         run { await self.create(signedTransaction, checked: false) }
     }
 
     /// At launch and after signing in: an approval that came while the app couldn't create (offline, signed out, a
-    /// failure) is finished now; otherwise the Apple ID's subscription is reported (D200).
+    /// failure), or a purchase made here whose server wasn't made, is finished now; otherwise the Apple ID's
+    /// subscription is reported (D200).
     public func resume() {
         guard backend.signedIn, let signed = store.signedEntitlement, mine(store.entitlementAccount) else { return }
-        guard !busy, awaitingApproval else { return report(signed) }
+        guard !busy, awaitingApproval || boughtNoServer else { return report(signed) }
         run { await self.create(signed, checked: false) }
     }
 
@@ -197,6 +211,16 @@ public final class CloudSetupFlow {
         get { defaults?.bool(forKey: Self.awaitingKey) == true || phase == .waitingForApproval }
         set { if newValue { defaults?.set(true, forKey: Self.awaitingKey) } else { defaults?.removeObject(forKey: Self.awaitingKey) } }
     }
+
+    /// Kept across launches (`boughtKey`); in memory alone in UI tests (no defaults).
+    private var boughtNoServer: Bool {
+        get { defaults?.bool(forKey: Self.boughtKey) == true || boughtInMemory }
+        set {
+            boughtInMemory = newValue
+            if newValue { defaults?.set(true, forKey: Self.boughtKey) } else { defaults?.removeObject(forKey: Self.boughtKey) }
+        }
+    }
+    private var boughtInMemory = false
 
     /// Bought for this account, or for none (an offer code or a promoted purchase carries no account: the cloud gives
     /// it to the first account that sends it).
@@ -243,9 +267,12 @@ public final class CloudSetupFlow {
             guard owned() else { return }
             return await create(signed)
         }
+        sheetOpened = true
         do {
             switch try await store.purchase(account: backend.purchaseToken) {
-            case .purchased(let signed): await create(signed)
+            case .purchased(let signed):
+                boughtNoServer = true
+                await create(signed)
             case .pending:
                 awaitingApproval = true
                 phase = .waitingForApproval
@@ -289,6 +316,8 @@ public final class CloudSetupFlow {
             return false
         }
         awaitingApproval = false
+        boughtNoServer = false
+        sheetOpened = false
         phase = .idle
         presented = false
         if let signed = store.signedEntitlement, mine(store.entitlementAccount) { report(signed) }
@@ -312,10 +341,17 @@ public final class CloudSetupFlow {
         do {
             let ready = try await backend.create(signedTransaction: signedTransaction)
             awaitingApproval = false
+            boughtNoServer = false
+            sheetOpened = false
             phase = .idle
             presented = false
             if case .paired(let creds) = ready { onPaired(creds) }
         } catch {
+            // Refused for good (another account's, ended, one per account): not tried again at each launch. Offline,
+            // or the cloud's "try later": made at the next launch (or Try again).
+            if let e = error as? AccountError, case .refused(let code) = e, !["try_later", "rate_limited"].contains(code) {
+                boughtNoServer = false
+            }
             phase = .failed(error.localizedDescription)
         }
     }

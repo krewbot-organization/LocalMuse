@@ -56,10 +56,13 @@ final class CloudSetupFlowTests: XCTestCase {
         /// Each purchase sheet shown, with whether the person was signed in by then (D192).
         var purchases: [Bool] = []
         weak var backend: Backend?
+        /// While Apple's sheet is up (Transaction.updates handing over a purchase meanwhile).
+        var whileSheet: (() -> Void)?
 
         func start() async {}
         func purchase(account: UUID?) async throws -> PurchaseOutcome {
             purchases.append(backend?.signedIn == true)
+            whileSheet?()
             if case .purchased(let s) = outcome {
                 signedEntitlement = s
                 entitlementAccount = account
@@ -247,6 +250,90 @@ final class CloudSetupFlowTests: XCTestCase {
         for _ in 0..<200 where flow.phase != .idle { try? await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(flow.phase, .idle)
         XCTAssertEqual(backend.creates.count, 2)
+    }
+
+    // 2026-12-01 (a tester: signed in, closed the purchase sheet, bought on the second try, no server): a purchase
+    // StoreKit hands over on its own (Transaction.updates) after its sheet said cancelled is this device's purchase.
+    func testAPurchaseThatArrivesAfterTheSheetSaidCancelledGetsItsServer() async {
+        let backend = Backend(), store = Store()
+        store.outcome = .cancelled
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(flow.phase, .idle)
+        XCTAssertFalse(flow.presented)
+        flow.approved(signedTransaction: "late", account: backend.purchaseToken)
+        await settle(flow)
+        XCTAssertEqual(backend.creates, ["late"])
+        XCTAssertEqual(flow.phase, .idle)
+        // Done: a renewal later creates nothing again.
+        flow.approved(signedTransaction: "renewal", account: backend.purchaseToken)
+        await settle(flow)
+        XCTAssertEqual(backend.creates, ["late"])
+    }
+
+    // The same, handed over while the second sheet is still up (it then says cancelled): made once that's done.
+    func testAPurchaseHandedOverWhileTheSheetIsUpGetsItsServer() async {
+        let backend = Backend(), store = Store()
+        store.outcome = .cancelled
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        store.whileSheet = {
+            store.signedEntitlement = "bought"
+            store.entitlementAccount = backend.purchaseToken
+            flow.approved(signedTransaction: "bought", account: backend.purchaseToken)
+        }
+        flow.open()
+        await settle(flow)
+        for _ in 0..<200 where backend.creates.isEmpty || flow.busy { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(backend.creates, ["bought"])
+        XCTAssertEqual(flow.phase, .idle)
+    }
+
+    // Bought, and the server's creation failed (or the app closed meanwhile): made at the next launch, once.
+    func testABoughtPurchaseWithNoServerIsFinishedAtTheNextLaunch() async {
+        let backend = Backend(), store = Store()
+        backend.failures = 1
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        guard case .failed = flow.phase else { return XCTFail("\(flow.phase)") }
+        let relaunched = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        XCTAssertEqual(relaunched.phase, .idle, "not shown as waiting for approval")
+        relaunched.resume()
+        await settle(relaunched)
+        XCTAssertEqual(backend.creates, ["bought", "bought"])
+        XCTAssertEqual(relaunched.phase, .idle)
+        let again = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        again.resume()
+        await settle(again)
+        XCTAssertEqual(backend.creates.count, 2)
+    }
+
+    // Refused for good (here: ended): not sent again at every launch; nothing waits after a plain cancel either.
+    func testARefusalOrAPlainCancelLeavesNothingForTheNextLaunch() async {
+        let backend = Backend(), store = Store()
+        backend.fail = AccountError.refused("subscription_expired")
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        let relaunched = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        relaunched.resume()
+        await settle(relaunched)
+        XCTAssertEqual(backend.creates.count, 1)
+        // A cancelled sheet, relaunched: an update (a subscription bought elsewhere) creates nothing.
+        let cancelled = Store()
+        cancelled.outcome = .cancelled
+        let other = UserDefaults(suiteName: "cloud-flow-\(UUID().uuidString)")
+        let first = CloudSetupFlow(backend: backend, store: cancelled, defaults: other)
+        first.open()
+        await settle(first)
+        let next = CloudSetupFlow(backend: backend, store: cancelled, defaults: other)
+        next.approved(signedTransaction: "elsewhere", account: backend.purchaseToken)
+        next.resume()
+        await settle(next)
+        XCTAssertEqual(backend.creates.count, 1)
     }
 
     // D192: Sign in with Apple first, then the purchase sheet; the purchase is never the sign-in.
