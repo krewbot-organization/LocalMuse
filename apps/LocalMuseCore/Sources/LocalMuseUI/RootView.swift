@@ -566,6 +566,7 @@ public struct RootView: View {
             // Which assistant: its face; tapping it lists them all, to switch or add one.
             if let assistants, assistants.showsSwitcher {
                 ToolbarItem(placement: .topBarLeading) { AssistantSwitcherButton(list: assistants) }
+                    .withoutGlass()
             }
             if !showsAll {
                 ToolbarItem(placement: .topBarTrailing) {
