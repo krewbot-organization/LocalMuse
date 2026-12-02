@@ -1053,6 +1053,15 @@ export const Appearance = Type.Object({
 });
 export type Appearance = Static<typeof Appearance>;
 
+/** Kokoro voices offered for calls (design §16 V6); af_heart is the default. */
+export const CALL_VOICES = ["af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george", "bm_fable"] as const;
+/** Voice calls (settings.json `voice`, alpha `voiceCalls`): the voice and how the speech models download. */
+export const VoiceSettings = Type.Object({
+  voice: Type.Union(CALL_VOICES.map((v) => Type.Literal(v))),
+  cellularDownload: Type.Boolean({ description: "The speech models (about 1 GB) may download over mobile data (default false: Wi-Fi only)" }),
+});
+export type VoiceSettings = Static<typeof VoiceSettings>;
+
 /** What runs the browser pages (settings.json `browser.engine`). */
 export const BROWSER_ENGINES = ["chrome", "chromium", "your-chrome"] as const;
 export const BrowserSettings = Type.Object({
@@ -1113,6 +1122,7 @@ export const ServerInfo = Type.Object({
   assistantName: Type.String(),
   userName: Type.Optional(Type.String({ description: "What the assistant calls the user (settings.json user.name)" })),
   appearance: Appearance,
+  voice: Type.Optional(VoiceSettings),
   browser: Type.Optional(BrowserSettings),
   version: Type.String(),
   certFingerprint: Type.String({ description: "SHA-256 of the LAN certificate (DER), hex" }),

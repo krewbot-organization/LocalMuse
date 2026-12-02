@@ -534,6 +534,13 @@ public extension Connection {
     func setUserName(_ name: String) async throws -> ServerInfo {
         try await call("settings.setUserName", ["name": name], as: InfoResult.self).info
     }
+    func setVoice(voice: String? = nil, cellularDownload: Bool? = nil) async throws -> ServerInfo {
+        var params: [String: JSONValue] = [:]
+        if let voice { params["voice"] = .string(voice) }
+        if let cellularDownload { params["cellularDownload"] = .bool(cellularDownload) }
+        return try await call("settings.setVoice", params, as: InfoResult.self).info
+    }
+
     func setAppearance(theme: AppearanceInfo.Theme? = nil, avatarColor: String? = nil) async throws -> ServerInfo {
         var params: [String: String] = [:]
         if let theme { params["theme"] = theme.rawValue }

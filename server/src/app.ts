@@ -1761,6 +1761,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
         theme: settingsFile.value.appearance?.theme ?? "system",
         avatarColor: settingsFile.value.appearance?.avatarColor ?? "coral",
       },
+      // Voice calls are alpha (V3): while off, nothing of them is told to the apps.
+      ...(alphaOn(settingsFile.value, "voiceCalls")
+        ? {
+            voice: {
+              voice: settingsFile.value.voice?.voice ?? "af_heart",
+              cellularDownload: settingsFile.value.voice?.cellularDownload ?? false,
+            },
+          }
+        : {}),
       browser: {
         engine: browserEngine(),
         ...(settingsFile.value.browser?.profile ? { profile: settingsFile.value.browser.profile } : {}),

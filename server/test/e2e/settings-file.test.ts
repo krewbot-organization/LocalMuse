@@ -89,6 +89,24 @@ describe("settings.json", () => {
     expect(info.userName).toBeUndefined();
   });
 
+  test("voice calls' settings: refused and untold while the alpha feature is off, shared once it's on", async () => {
+    let { info } = await t.host.call("settings.setAppearance", {});
+    expect(info.voice).toBeUndefined();
+    await expect(t.host.call("settings.setVoice", { voice: "bm_george" })).rejects.toThrow("Voice calls is an alpha feature");
+    expect(read().voice).toBeUndefined();
+
+    const on = t.host.waitFor((e) => e.type === "server.updated" && e.info.voice !== undefined, 15_000);
+    edit((d) => void (d.alpha = { ...d.alpha, voiceCalls: true }));
+    expect((await on).info.voice).toEqual({ voice: "af_heart", cellularDownload: false });
+    ({ info } = await t.host.call("settings.setVoice", { voice: "bm_george" }));
+    expect(info.voice).toEqual({ voice: "bm_george", cellularDownload: false });
+    ({ info } = await t.host.call("settings.setVoice", { cellularDownload: true }));
+    expect(info.voice).toEqual({ voice: "bm_george", cellularDownload: true });
+    expect(read().voice).toEqual({ voice: "bm_george", cellularDownload: true });
+    expect(checkSettings(JSON.stringify({ voice: { voice: "robot" } })).length).toBeGreaterThan(0);
+    edit((d) => void delete d.alpha?.voiceCalls);
+  });
+
   test("an edit by hand applies live, and devices hear about it", async () => {
     const seen = t.host.waitFor((e) => e.type === "server.updated" && e.info.assistantName === "Grace", 15_000);
     edit((d) => {

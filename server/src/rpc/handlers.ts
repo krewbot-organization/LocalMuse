@@ -22,7 +22,7 @@ import { checkKeyProof } from "../relay/gate.ts";
 import { MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
 import { keyId } from "../relay/signed.ts";
 import { sharingWidened } from "../security/critical.ts";
-import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF } from "../settings/features.ts";
+import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF, VOICE_CALLS_OFF } from "../settings/features.ts";
 import { checkGrant } from "../push/relay-push.ts";
 import { COMPACT_AT, modelName, type ModelUsage } from "../telemetry/usage.ts";
 
@@ -435,6 +435,11 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("settings.setAppearance", (change) => {
     s.settings.file.update((d) => void (d.appearance = { ...d.appearance, ...change }));
+    return { info: s.info() };
+  });
+  r.on("settings.setVoice", (change) => {
+    if (!alphaOn(s.settings.file.value, "voiceCalls")) throw RpcError.forbidden(VOICE_CALLS_OFF);
+    s.settings.file.update((d) => void (d.voice = { ...d.voice, ...change }));
     return { info: s.info() };
   });
   r.on("settings.setBrowser", ({ engine }) => {

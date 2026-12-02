@@ -1885,6 +1885,10 @@ public final class Session {
         info = try await conn().setAppearance(theme: theme, avatarColor: avatarColor)
     }
     public func setBrowserEngine(_ engine: String) async throws { info = try await conn().setBrowserEngine(engine) }
+    /// Voice calls' settings (alpha): the voice, and whether the speech models may download over mobile data.
+    public func setVoice(voice: String? = nil, cellularDownload: Bool? = nil) async throws {
+        info = try await conn().setVoice(voice: voice, cellularDownload: cellularDownload)
+    }
     public func setTavilyKey(_ key: String?) async throws { info = try await conn().setTavilyKey(key) }
     /// The provider's models for the picker; none when it doesn't list them or the server can't be reached.
     public func listModels(_ provider: ModelProvider) async -> [CatalogModel] { (try? await conn().listModels(provider)) ?? [] }

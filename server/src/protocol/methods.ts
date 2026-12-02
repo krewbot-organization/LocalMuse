@@ -14,6 +14,7 @@ import {
   DirectoryApp,
   AppField,
   Appearance,
+  VoiceSettings,
   BrowserSettings,
   AlwaysChoice,
   Approval,
@@ -801,6 +802,8 @@ export const Methods = {
   "settings.setUserName": { params: Type.Object({ name: Type.String({ maxLength: 60 }) }), result: Info },
   /** The apps' look (settings.json `appearance`): only the given keys change. */
   "settings.setAppearance": { params: Type.Partial(Appearance), result: Info },
+  /** Voice calls' settings (settings.json `voice`; alpha `voiceCalls`, refused while it's off): only the given keys change. */
+  "settings.setVoice": { params: Type.Partial(VoiceSettings), result: Info },
   /** What runs the browser pages (settings.json `browser.engine`). */
   "settings.setBrowser": { params: BrowserSettings, result: Info },
   "settings.setFullAccess": { params: Type.Object({ enabled: Type.Boolean(), passcode: Pass }), result: Info },

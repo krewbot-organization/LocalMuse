@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync, 
 import { basename, dirname, join } from "node:path";
 import { logger } from "../core/log.ts";
 import { isValidTimeZone } from "../schedules/recurrence.ts";
-import { CheckInSettings, ConnectionId, FriendSharing, AVATAR_COLORS, PermissionValue, PROVIDER_IDS } from "../protocol/models.ts";
+import { CheckInSettings, ConnectionId, FriendSharing, AVATAR_COLORS, CALL_VOICES, PermissionValue, PROVIDER_IDS } from "../protocol/models.ts";
 
 const Hour = (description: string, minimum = 0, maximum = 23) => Type.Integer({ minimum, maximum, description });
 
@@ -533,6 +533,27 @@ export const SettingsSchema = Type.Object(
           ),
         },
         { additionalProperties: false },
+      ),
+    ),
+    voice: Type.Optional(
+      Type.Object(
+        {
+          voice: Type.Optional(
+            Type.Union(
+              CALL_VOICES.map((v) => Type.Literal(v)),
+              { description: "The voice the assistant speaks with on calls (default af_heart)" },
+            ),
+          ),
+          cellularDownload: Type.Optional(
+            Type.Boolean({
+              description: "The call speech models (about 1 GB) may download over mobile data (default false: Wi-Fi only)",
+            }),
+          ),
+        },
+        {
+          additionalProperties: false,
+          description: "Voice calls (alpha voiceCalls): speech is recognised and spoken on the devices; only these choices are kept here",
+        },
       ),
     ),
     alpha: Type.Optional(

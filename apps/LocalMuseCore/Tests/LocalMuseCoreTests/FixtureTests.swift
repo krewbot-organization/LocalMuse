@@ -321,6 +321,7 @@ final class FixtureTests: XCTestCase {
             "settings.setAssistantName": decode(InfoResult.self),
             "settings.setUserName": decode(InfoResult.self),
             "settings.setAppearance": decode(InfoResult.self),
+            "settings.setVoice": decode(InfoResult.self),
             "settings.setBrowser": decode(InfoResult.self),
             "settings.setFullAccess": decode(InfoResult.self),
             "settings.setShareConversations": decode(InfoResult.self),
