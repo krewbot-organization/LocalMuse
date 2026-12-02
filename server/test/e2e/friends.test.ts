@@ -200,8 +200,8 @@ describe.skipIf(!haveRelay)("friends, through the relay", () => {
     const said = await until("the result in Bob's chat", async () =>
       (await notes(bob, chat.id)).find((t) => t.includes("You asked Alice's assistant")),
     );
-    // What was asked, then their answer quoted (2026-11-27: no "side chat" in what the owner reads).
-    expect(said).toBe("You asked Alice's assistant: “What food does Alice like?”\n> She's vegetarian; Sichuan.");
+    // What was asked, then their answer quoted and labelled (2026-12-01); no "side chat" in what the owner reads.
+    expect(said).toBe("You asked Alice's assistant: “What food does Alice like?”\nTheir answer:\n> She's vegetarian; Sichuan.");
     // …and in pieces, for the apps' message from Alice's assistant; still a friend's note underneath.
     const noteMsg = (await bob.host.call("messages.list", { chatId: chat.id })).messages.find((m) => m.author === "system")!;
     expect(noteMsg.parts[0]).toEqual({

@@ -2865,7 +2865,7 @@
         "avatarColor": "ocean"
       },
       "voice": {
-        "voice": "bm_george",
+        "voice": "george",
         "cellularDownload": false
       },
       "version": "0.1.0",
