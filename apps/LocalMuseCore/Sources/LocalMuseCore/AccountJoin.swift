@@ -29,6 +29,10 @@ public final class AccountJoin {
     public private(set) var states: [String: State] = [:]
     /// The first run's "Connecting your assistants…" (D157).
     public private(set) var connecting = false
+    /// A row's tap is under way (Apple's sheet, then the joins).
+    public private(set) var adding = false
+    /// A join is under way: the rows don't take taps (one join per assistant at a time).
+    public var busy: Bool { connecting || adding }
     public let account: KrewBotAccount
     /// The assistants this device has (set by the app).
     public var have: () -> [ServerCredentials] = { [] }
@@ -122,8 +126,12 @@ public final class AccountJoin {
         openMostRecent(status.assistants)
     }
 
-    /// A row's tap: one Face ID if the sign-in is stale, then that assistant (and any other waiting).
+    /// A row's tap: one Face ID if the sign-in is stale, then that assistant (and any other waiting). Nothing while a join
+    /// is under way: it carries on (2026-12-02, taps on a connecting row started more).
     public func add(_ aid: String) async throws {
+        guard !busy else { return }
+        adding = true
+        defer { adding = false }
         let token = try await account.joinToken()
         if states[aid] == .gone { states[aid] = nil }
         await joinAll(apple: token)
@@ -149,6 +157,8 @@ public final class AccountJoin {
                     onJoined?(creds)
                 case .failure(let error):
                     states[aid] = Self.state(after: error)
+                    // Refused (2026-12-02: bad_token seven times in a row): a new token next, not this one again.
+                    if error is RelayError, states[aid] == .needsApple { account.dropJoinToken(token) }
                 }
             }
         }

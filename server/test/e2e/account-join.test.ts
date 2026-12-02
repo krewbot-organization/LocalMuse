@@ -9,6 +9,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { accountHash, joinNonce } from "../../src/account/apple.ts";
 import type { LocalMuseClient } from "../../src/client/client.ts";
+import { recentProblems } from "../../src/core/log.ts";
 import type { PublicJwk } from "../../src/protocol/http.ts";
 import { generateIdentity, sign, type Identity } from "../../src/relay/signed.ts";
 import { fakeAppleId } from "../support/fake-apple-id.ts";
@@ -157,6 +158,10 @@ describe.skipIf(!haveRelay)("invites through the relay (D193, D196)", () => {
         (e: { code?: string }) => e.code ?? String(e),
       );
     expect(await tryWith()).toBe("sign_in_needed");
+    // A token for another key: refused bad_token, and the log says which check (never the token).
+    const other = await joinNonce((await generateIdentity()).publicJwk);
+    expect(await tryWith({ apple: await apple.token({ sub: LEE, nonce: other }) })).toBe("bad_token");
+    expect(recentProblems().some((l) => l.includes("relay session refused") && l.includes('"detail":"nonce"'))).toBe(true);
     const owned = await tryWith({ apple: await apple.token({ sub: LEE, nonce: await joinNonce(keyOf(ipad).publicJwk) }) });
     if (typeof owned === "string") throw new Error(owned);
     expect(owned.grant).toBe("ok");

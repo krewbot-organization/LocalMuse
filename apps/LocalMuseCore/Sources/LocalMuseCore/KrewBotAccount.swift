@@ -481,6 +481,12 @@ public final class KrewBotAccount {
         return t.token
     }
 
+    /// An assistant refused `token` (bad_token, not_fresh, removed_key): it isn't offered again, so the next join asks
+    /// Apple for a new one (one Face ID) instead of retrying with it until it ages out.
+    public func dropJoinToken(_ token: String) {
+        if lastJoinToken?.token == token { lastJoinToken = nil }
+    }
+
 
     // MARK: - approvals (§8, D172)
 
@@ -722,6 +728,15 @@ public final class KrewBotAccount {
             if e.code == "deleted" { forget(deleted: true) } else { leave(stoppedUsing: false, elsewhere: true) }
             throw e
         }
+    }
+
+    /// D200: the Apple ID's subscription reported for this account (cloud/create `record`): the cloud records it, with
+    /// the notices it kept for it (a cancel), and places nothing. Quiet: the next launch or StoreKit change reports again.
+    public func recordSubscription(signedTransaction: String) async {
+        guard let token = saved?.token, approved else { return }
+        _ = try? await service.call("v1/account/cloud/create", ["token": .string(token), "transaction": .string(signedTransaction),
+                                                               "record": .bool(true)], patience: 60)
+        try? await refresh()
     }
 
     // MARK: - private

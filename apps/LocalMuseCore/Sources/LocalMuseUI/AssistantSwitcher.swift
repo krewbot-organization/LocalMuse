@@ -151,6 +151,7 @@ public struct AssistantRail: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .disabled(AccountJoin.shared.busy || row.state == .approval)
                         .help(text)
                         .accessibilityLabel(text)
                     }
