@@ -88,8 +88,19 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("You said: hello from the UI test", timeout: 60)
     }
 
-    /// A worker (the test server's "worker:", workers D45): no Workers tab; while it runs, its chat shows it with
-    /// Stop, and it goes once stopped.
+    /// Workers is in the gear menu beside Settings and Devices (workers D46, navigation N9), not a tab; with no
+    /// worker yet it says so. Named to run before the tests that start workers (the server is shared).
+    func testAGearMenuHasWorkersWithItsEmptyState() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.tabBars.buttons["Workers"].exists, "workers have no tab")
+        openWorkersFromTheGear()
+        app.waitFor("No workers yet")
+        app.waitFor("KrewBot starts one when a job needs to run on its own.")
+        attachSettled(app, "workers-empty")
+    }
+
+    /// A worker (the test server's "worker:", workers D45, D46): no Workers tab; while it runs, its chat shows it
+    /// with Stop, and it goes once stopped; Workers (the gear) still lists it, and its transcript takes no messages.
     func testARunningWorkerShowsInItsChatWithStop() {
         let field = app.composer
         XCTAssertTrue(field.waitForExistence(timeout: 15))
@@ -101,6 +112,27 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("Running", timeout: 30)
         app.buttons["worker.stop"].tap()
         app.waitUntilGone("Running", timeout: 30)
+
+        openWorkersFromTheGear()
+        app.waitFor("Compare lamp prices", timeout: 15)
+        app.waitFor("Stopped")
+        attachSettled(app, "workers-list")
+        app.element(containing: "Compare lamp prices").tap()
+        app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
+        XCTAssertFalse(app.composer.exists, "a worker's transcript takes no messages")
+    }
+
+    /// From the main chat: Back to the side menu, then the gear's Workers.
+    private func openWorkersFromTheGear() {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let gear = app.buttons["Settings, devices and workers"]
+        XCTAssertTrue(gear.waitForExistence(timeout: 10))
+        // A toolbar menu: XCUITest can't "scroll to visible" it, so tap where it is.
+        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Devices"].exists)
+        app.buttons["Workers"].tap()
+        XCTAssertTrue(app.navigationBars["Workers"].waitForExistence(timeout: 10), "Workers didn't open")
     }
 
     /// A worker's approval card shows in the chat that started it, with the worker's name; answering it there
@@ -272,7 +304,7 @@ final class PhoneUITests: XCTestCase {
 
         // Settings and Devices are behind the gear menu; Settings is a list of categories.
         // A toolbar menu: XCUITest can't "scroll to visible" it, so tap where it is.
-        let gear = app.buttons["Settings and devices"]
+        let gear = app.buttons["Settings, devices and workers"]
         XCTAssertTrue(gear.waitForExistence(timeout: 10))
         gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["Settings"].tap()
@@ -298,7 +330,7 @@ final class PhoneUITests: XCTestCase {
         tab("Chat")
         // Settings is behind the gear, in the side menu (Back from the chat).
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings and devices"]
+        let gear = app.buttons["Settings, devices and workers"]
         XCTAssertTrue(gear.waitForExistence(timeout: 10))
         gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["Settings"].tap()
@@ -338,7 +370,7 @@ final class PhoneUITests: XCTestCase {
     func testConnectorPageAndBack() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings and devices"]
+        let gear = app.buttons["Settings, devices and workers"]
         XCTAssertTrue(gear.waitForExistence(timeout: 10))
         gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["Settings"].tap()
@@ -366,7 +398,7 @@ final class PhoneUITests: XCTestCase {
     func testPickAnthropicModelOnTheSubscription() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings and devices"]
+        let gear = app.buttons["Settings, devices and workers"]
         XCTAssertTrue(gear.waitForExistence(timeout: 10))
         gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["Settings"].tap()
@@ -395,7 +427,7 @@ final class PhoneUITests: XCTestCase {
     func testConnectionsListAndDetail() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings and devices"]
+        let gear = app.buttons["Settings, devices and workers"]
         XCTAssertTrue(gear.waitForExistence(timeout: 10))
         gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["Settings"].tap()
@@ -440,7 +472,7 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertFalse(app.buttons["account.signInWithApple"].exists, "Sign in with Apple belongs in Settings, not the chats")
-        app.buttons["Settings and devices"].tap()
+        app.buttons["Settings, devices and workers"].tap()
         app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.buttons["account.signInWithApple"].waitForExistence(timeout: 10), "no Sign in with Apple in Settings")
         attachSettled(app, "iphone-signin-settings")

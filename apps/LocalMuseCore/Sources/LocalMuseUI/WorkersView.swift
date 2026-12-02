@@ -1,11 +1,69 @@
-// Workers (workers D12, D16, D34, D45): the background agents chats started. No screen of their own: a running one
-// is a row in its chat (status, duration, Stop); a schedule's runs open their read-only transcript from Schedules.
+// Workers (workers D8, D12, D16, D34, D42, D45, D46): the background agents chats started. The Workers screen opens
+// from beside Devices and Settings (the Mac's sidebar footer, the iPhone's gear): running ones first, then the last
+// day's finished ones: title, chat, status, duration, Stop. A row opens the worker's live transcript, read-only (the
+// user talks to the chat's agent, not to the worker). A scheduled task's runs are one row (D42), which opens the list
+// of its runs. A running worker also shows in the chat that started it (D45).
 import LocalMuseCore
 import SwiftUI
+
+struct WorkersView: View {
+    let session: Session
+    let openChat: (String) -> Void
+    @State private var error: String?
+
+    static let emptyTitle = "No workers yet"
+    static let emptyDetail = "KrewBot starts one when a job needs to run on its own."
+
+    var body: some View {
+        Group {
+            if session.workers.isEmpty {
+                MuseEmptyState(title: Self.emptyTitle, symbol: "person.2.wave.2", detail: Self.emptyDetail)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(session.workerGroups) { g in
+                            let w = g.first
+                            NavigationLink {
+                                if let id = w.scheduleId, g.runs.count > 1 {
+                                    ScheduleRunsView(session: session, scheduleId: id, title: w.title, openChat: openChat)
+                                } else {
+                                    WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat)
+                                }
+                            } label: {
+                                WorkerRow(session: session, worker: w, runs: g.runs.count) { stop(w) }
+                            }
+                            .buttonStyle(.plain)
+                            // VoiceOver can't reach a button inside a link: Stop is also one of the row's actions.
+                            .accessibilityActions { if w.unended { Button("Stop") { stop(w) } } }
+                            .contextMenu {
+                                if w.unended { Button("Stop", systemImage: "stop.circle") { stop(w) } }
+                                Button("Open chat", systemImage: "bubble.left") { openChat(w.chatId) }
+                            }
+                        }
+                        if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+                    }
+                    .padding(24)
+                    .frame(maxWidth: MuseTheme.column)
+                    .frame(maxWidth: .infinity)
+                    .animation(.snappy, value: session.workerGroups.map(\.id))
+                }
+            }
+        }
+        .background(MuseTheme.canvas)
+        .navigationTitle("Workers")
+    }
+
+    private func stop(_ w: Worker) {
+        error = nil
+        Task { do { try await session.stopWorker(w.id) } catch { self.error = error.localizedDescription } }
+    }
+}
 
 struct WorkerRow: View {
     let session: Session
     let worker: Worker
+    /// A scheduled task's runs this row stands for (D42).
+    var runs = 1
     /// Its own words in place of the task's title and its chat's name (a schedule's run: its start time).
     var title: String?
     let stop: () -> Void
@@ -44,6 +102,7 @@ struct WorkerRow: View {
     private var detail: String {
         let chat = session.chats.first { $0.id == worker.chatId }
         let name = title != nil ? "" : chat?.kind == .main ? (session.info?.assistantName ?? "Main") : (chat?.title ?? "")
+        if runs > 1 { return [name, "\(runs) runs"].filter { !$0.isEmpty }.joined(separator: " · ") }
         let end = worker.endedAt ?? Int64(Date().timeIntervalSince1970 * 1000)
         return [name, Self.ran(max(0, end - worker.startedAt)), worker.result ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -52,6 +111,50 @@ struct WorkerRow: View {
     static func ran(_ ms: Int64) -> String {
         let units: Set<Duration.UnitsFormatStyle.Unit> = ms < 60_000 ? [.seconds] : [.hours, .minutes]
         return Duration.milliseconds(ms).formatted(.units(allowed: units, width: .abbreviated))
+    }
+}
+
+/// A scheduled task's runs (D42), as the Workers list has them: each its start time, status, duration and result; a
+/// run opens its transcript. Back to Workers once none is left.
+struct ScheduleRunsView: View {
+    let session: Session
+    let scheduleId: String
+    let title: String
+    let openChat: (String) -> Void
+    @State private var error: String?
+
+    var body: some View {
+        let runs = session.runs(of: scheduleId)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if runs.isEmpty { ContentUnavailableView("No runs", systemImage: "person.2.slash") }
+                ForEach(runs) { w in
+                    NavigationLink { WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat) } label: {
+                        WorkerRow(session: session, worker: w, title: Self.started(w.startedAt)) { stop(w) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityActions { if w.unended { Button("Stop") { stop(w) } } }
+                }
+                if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+            }
+            .padding(24)
+            .frame(maxWidth: MuseTheme.column)
+            .frame(maxWidth: .infinity)
+            .animation(.snappy, value: runs.map(\.id))
+        }
+        .background(MuseTheme.canvas)
+        .navigationTitle(title)
+    }
+
+    /// "23:45" today, else with its day.
+    static func started(_ ms: Int64) -> String {
+        let d = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+        return Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private func stop(_ w: Worker) {
+        error = nil
+        Task { do { try await session.stopWorker(w.id) } catch { self.error = error.localizedDescription } }
     }
 }
 

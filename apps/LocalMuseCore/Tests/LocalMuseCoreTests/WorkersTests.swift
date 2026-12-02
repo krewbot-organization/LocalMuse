@@ -20,13 +20,13 @@ final class WorkersTests: XCTestCase {
         s.apply(try upserted("new-done", chat: "c2", state: "done", startedAt: 3))
         s.apply(try upserted("running", chat: "c1", state: "running", startedAt: 2))
         XCTAssertEqual(s.workers.map(\.id), ["running", "new-done", "old-done"])
-        XCTAssertEqual(s.workers.filter { $0.state == .running }.count, 1)
+        XCTAssertEqual(s.runningWorkers, 1)
         XCTAssertEqual(s.workerIds(of: "c1"), ["running", "old-done"])
 
         // It ends: the same row, now done, in its place by start.
         s.apply(try upserted("running", chat: "c1", state: "done", startedAt: 2))
         XCTAssertEqual(s.workers.map(\.id), ["new-done", "running", "old-done"])
-        XCTAssertEqual(s.workers.filter { $0.state == .running }.count, 0)
+        XCTAssertEqual(s.runningWorkers, 0)
 
         s.apply(try event(["type": "worker.deleted", "workerId": "old-done"]))
         XCTAssertEqual(s.workers.map(\.id), ["new-done", "running"])
@@ -56,7 +56,7 @@ final class WorkersTests: XCTestCase {
         s.apply(try upserted("waiting", chat: "c1", state: "waiting", startedAt: 2))
         XCTAssertEqual(s.workers.map(\.id), ["waiting", "done"])
         XCTAssertTrue(s.workers[0].unended)
-        XCTAssertEqual(s.workers.filter { $0.state == .running }.count, 0)
+        XCTAssertEqual(s.runningWorkers, 0)
     }
 
     /// D37: a cut-off worker's rerun is the newest of its chat with its title; another chat's or title's isn't.
@@ -83,5 +83,31 @@ final class WorkersTests: XCTestCase {
         }
         XCTAssertEqual(s.lastRun(of: "s1")?.id, "r2")
         XCTAssertNil(s.lastRun(of: "s2"))
+    }
+
+    /// D42: a schedule's runs are one row, where its first run is (an unended one first) and showing it; a chat's
+    /// workers and a schedule's only run are a row each. Each run keeps its result.
+    func testAScheduleRunsAreOneRowWhereItsFirstRunIs() throws {
+        let s = session()
+        func run(_ id: String, _ schedule: String?, _ state: String, _ at: Int, result: String? = nil) throws {
+            var w: [String: Any] = ["id": id, "title": id, "chatId": "c1", "state": state, "startedAt": at]
+            if let schedule { w["scheduleId"] = schedule }
+            if let result { w["result"] = result }
+            s.apply(try event(["type": "worker.upserted", "worker": w]))
+        }
+        try run("resy1", "resy", "done", 1, result: "no change")
+        try run("chat", nil, "done", 2)
+        try run("resy2", "resy", "done", 3, result: "no change")
+        try run("once", "other", "done", 4)
+        XCTAssertEqual(s.workerGroups.map(\.first.id), ["once", "resy2", "chat"])
+        XCTAssertEqual(s.workerGroups[1].runs.map(\.id), ["resy2", "resy1"])
+        XCTAssertEqual(s.workerGroups[1].runs.last?.result, "no change")
+        XCTAssertEqual(s.workerGroups[0].runs.count, 1)
+
+        // A new run starts: the row moves up with it and shows it running.
+        try run("resy3", "resy", "running", 5)
+        XCTAssertEqual(s.workerGroups.map(\.first.id), ["resy3", "once", "chat"])
+        XCTAssertEqual(s.workerGroups[0].first.state, .running)
+        XCTAssertEqual(s.runs(of: "resy").map(\.id), ["resy3", "resy2", "resy1"])
     }
 }

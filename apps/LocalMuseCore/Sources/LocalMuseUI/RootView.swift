@@ -2,7 +2,8 @@
 // shows only what the person has: Muse's chat; Approvals and live browsers while there are any; Feed, To-do,
 // Library; Spaces and Schedules once one exists; Friends (alpha); Chats; Devices and Settings at the bottom. The
 // iPhone has tabs (Chat, Feed, To-do, Library); the Chat tab opens on Muse, with the list one step back and Settings
-// and Devices behind its gear. Workers have no screen of their own: a running one shows in its chat.
+// and Devices behind its gear. Workers sit with Devices and Settings (the Mac's footer, the iPhone's gear; workers D46),
+// and a running one also shows in its chat.
 import LocalMuseCore
 import SwiftUI
 
@@ -15,6 +16,7 @@ public enum Destination: Hashable {
     case spaces
     case search
     case schedules
+    case workers
     case approvals
     case devices
     /// Other people's assistants (friends.md); with Devices, since both are invited by QR or link.
@@ -449,6 +451,8 @@ public struct RootView: View {
                 if let appUpdate { UpdateReadyRow(update: appUpdate) }
                 footerRow("Devices", symbol: "iphone.and.arrow.forward", destination: .devices)
                 footerRow("Settings", symbol: "gearshape", destination: .settings)
+                // Beside Devices and Settings, always (workers D46, navigation N9); the count is what's running.
+                footerRow("Workers", symbol: "person.2.wave.2", destination: .workers, badge: session.runningWorkers)
                 // The KrewBot account, as the App Store shows the Apple Account (2026-11-27).
                 Divider().padding(.vertical, 4)
                 ProfileRow(session: session, account: .shared) {
@@ -549,6 +553,7 @@ public struct RootView: View {
                 Section {
                     Label("Devices", systemImage: "iphone.and.arrow.forward").tag(Destination.devices)
                     Label("Settings", systemImage: "gearshape").tag(Destination.settings)
+                    Label("Workers", systemImage: "person.2.wave.2").badge(session.runningWorkers).tag(Destination.workers)
                 }
             }
             #endif
@@ -567,10 +572,12 @@ public struct RootView: View {
                     Menu {
                         Button("Settings", systemImage: "gearshape") { selection = .settings; preferredColumn = .detail }
                         Button("Devices", systemImage: "iphone.and.arrow.forward") { selection = .devices; preferredColumn = .detail }
+                        // Workers beside Devices and Settings, never a tab (workers D46, navigation N9).
+                        Button("Workers", systemImage: "person.2.wave.2") { selection = .workers; preferredColumn = .detail }
                     } label: {
                         Image(systemName: "gearshape")
                     }
-                    .accessibilityLabel("Settings and devices")
+                    .accessibilityLabel("Settings, devices and workers")
                 }
             }
         }
@@ -647,6 +654,8 @@ public struct RootView: View {
             SearchView(session: session, openChat: openChat, query: $searchQuery)
         case .schedules:
             SchedulesView(session: session, openChat: openChat)
+        case .workers:
+            WorkersView(session: session, openChat: openChat)
         case .approvals:
             ApprovalsView(session: session, openChat: openChat)
         case .devices:
