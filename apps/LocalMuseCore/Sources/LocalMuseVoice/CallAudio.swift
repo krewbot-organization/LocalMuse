@@ -139,10 +139,14 @@ public final class CallAudio: @unchecked Sendable {
     /// `voiceProcessing` off is the fallback when the echo-cancelled input sends nothing.
     public func start(voiceProcessing: Bool = true) throws {
         let input = engine.inputNode
-        // Voice processing first, before the mixer and the player exist (it reconfigures the engine's I/O).
-        if voiceProcessing { try input.setVoiceProcessingEnabled(true) }
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+        // Voice processing after the playback path exists, on both ends: enabled first, the microphone sent nothing
+        // (0 buffers on the iPhone and the Simulator, 2026-12-01) and calls fell back to no echo cancellation.
+        if voiceProcessing {
+            try input.setVoiceProcessingEnabled(true)
+            if !engine.outputNode.isVoiceProcessingEnabled { try engine.outputNode.setVoiceProcessingEnabled(true) }
+        }
         let format = input.outputFormat(forBus: 0)
         voiceLog.notice("mic start: vp=\(voiceProcessing, privacy: .public) format=\(format.description, privacy: .public) \(Self.sessionDescription(), privacy: .public)")
         guard format.sampleRate > 0, format.channelCount > 0 else { throw MicError.noInput }

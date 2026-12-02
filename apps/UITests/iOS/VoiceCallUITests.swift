@@ -14,7 +14,7 @@ final class VoiceCallUITests: XCTestCase {
 
         // Settings → Alpha features → Voice calls, as a person turns it on.
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings and devices"]
+        let gear = app.buttons["Settings, devices and workers"]
         XCTAssertTrue(gear.waitForExistence(timeout: 10))
         gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["Settings"].tap()
