@@ -138,8 +138,9 @@ targets:
         NSLocalNetworkUsageDescription: Connect to KrewBot on your Mac over your home network.
         NSMicrophoneUsageDescription: Dictate messages and talk on calls. Speech is recognised on this iPhone.
         NSSpeechRecognitionUsageDescription: Dictate messages and talk on calls. Speech is recognised on this iPhone and never sent anywhere.
-        # Voice calls (design §16 V4): a CallKit call keeps talking with the screen locked.
-        UIBackgroundModes: [audio]
+        # Voice calls (design §16 V4): a CallKit call keeps talking with the screen locked. CallKit refuses an
+        # app's outgoing call without voip ("The call couldn't start.", TestFlight 2026-12-01).
+        UIBackgroundModes: [audio, voip]
         CFBundleURLTypes:
           - CFBundleURLName: app.localmuse.pair
             CFBundleURLSchemes: [krewbot]

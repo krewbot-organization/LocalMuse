@@ -11,6 +11,7 @@ import Speech
 import SwiftUI
 #if os(iOS)
 import CallKit
+import os
 #endif
 
 /// The models' download (V10), shared by the app: it starts when calls are on (RootView), Settings → Voice shows it.
@@ -104,7 +105,18 @@ public final class VoiceCallController {
                       onActivate: { [weak self] in Task { await self?.beginAudio() } },
                       onEnd: { [weak self] in self?.finish(nil) },
                       onMute: { [weak self] m in self?.muted = m },
-                      onFail: { [weak self] in self?.finish("The call couldn't start.") })
+                      onFail: { [weak self] error in
+                          // CallKit refused (B: "The call couldn't start.", 2026-12-01): the call goes on in the app,
+                          // without the lock screen, rather than not at all (recovery is invisible).
+                          Logger(subsystem: "com.krewbot", category: "voice").error("CallKit refused the call: \(String(describing: error), privacy: .public)")
+                          do {
+                              try CallKitBridge.configureSession()
+                              try AVAudioSession.sharedInstance().setActive(true)
+                              Task { await self?.beginAudio() }
+                          } catch {
+                              self?.finish("The call couldn't start: \(error.localizedDescription)")
+                          }
+                      })
         #else
         Task { await beginAudio() }
         #endif
@@ -288,7 +300,7 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
     private var onActivate: (() -> Void)?
     private var onEnd: (() -> Void)?
     private var onMute: ((Bool) -> Void)?
-    private var onFail: (() -> Void)?
+    private var onFail: ((Error) -> Void)?
 
     override init() {
         let config = CXProviderConfiguration()
@@ -302,7 +314,7 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
         provider.setDelegate(self, queue: .main)
     }
 
-    func start(name: String, onActivate: @escaping () -> Void, onEnd: @escaping () -> Void, onMute: @escaping (Bool) -> Void, onFail: @escaping () -> Void) {
+    func start(name: String, onActivate: @escaping () -> Void, onEnd: @escaping () -> Void, onMute: @escaping (Bool) -> Void, onFail: @escaping (Error) -> Void) {
         self.onActivate = onActivate
         self.onEnd = onEnd
         self.onMute = onMute
@@ -311,8 +323,8 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
         uuid = id
         let action = CXStartCallAction(call: id, handle: CXHandle(type: .generic, value: name))
         controller.request(CXTransaction(action: action)) { [weak self] error in
-            guard error != nil else { return }
-            DispatchQueue.main.async { self?.uuid = nil; self?.onFail?() }
+            guard let error else { return }
+            DispatchQueue.main.async { self?.uuid = nil; self?.onFail?(error) }
         }
     }
 
@@ -322,6 +334,11 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
         controller.request(CXTransaction(action: CXEndCallAction(call: id))) { _ in }
     }
 
+    /// voiceChat: Apple's echo cancellation; the speaker unless AirPods or the car are there.
+    static func configureSession() throws {
+        try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth, .defaultToSpeaker])
+    }
+
     func providerDidReset(_ provider: CXProvider) {
         uuid = nil
         onEnd?()
@@ -329,9 +346,7 @@ final class CallKitBridge: NSObject, CXProviderDelegate {
 
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
         do {
-            let s = AVAudioSession.sharedInstance()
-            // voiceChat: Apple's echo cancellation; the speaker unless AirPods or the car are there.
-            try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth, .defaultToSpeaker])
+            try Self.configureSession()
         } catch {
             action.fail()
             return
