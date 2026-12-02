@@ -819,6 +819,32 @@ export class OpenCodeEngine implements ModelRuntime {
     });
   }
 
+  /**
+   * The models OpenCode offers a signed-in provider (`openai`: the ChatGPT plan's), for the model menus in Settings:
+   * the same list the sign-in picks its model from, less the ones that don't take tools or are deprecated. From the
+   * running process when it runs on that provider, else a short-lived one (it reads the same saved sign-in).
+   */
+  async signedInModels(providerId: string): Promise<Array<{ id: string; name: string }>> {
+    const pick = (data: Awaited<ReturnType<OpenCodeClient["model"]["list"]>>["data"]) =>
+      data
+        .filter((m) => m.providerID === providerId && m.enabled && m.capabilities.tools && m.status !== "deprecated")
+        .map((m) => ({ id: m.modelID, name: m.name || m.modelID }));
+    const location = { directory: this.opts.runDir };
+    const oc = this.running;
+    const current = this.opts.provider();
+    if (oc && oc.proc.exitCode === null && current && PROVIDERS[current]?.opencodeProvider === providerId)
+      return pick((await oc.client.model.list()).data);
+    return this.helper(async (client, stop) => {
+      try {
+        // Integrations come with a workspace's plugins (as in startSignIn).
+        await client.plugin.list({ location });
+        return pick((await client.model.list({ location })).data);
+      } finally {
+        stop();
+      }
+    });
+  }
+
   /** Forgets OpenCode's saved sign-in for a provider (switching from a ChatGPT plan to an OpenAI API key). */
   async forgetSignIn(providerId: string): Promise<void> {
     try {

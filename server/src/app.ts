@@ -1125,10 +1125,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     modelCatalog:
       opts.modelCatalog ??
       // Anthropic's own list needs the key: only while the Anthropic API is the provider in use (F1).
-      new ModelCatalog(fetch, Date.now, {
-        keyed: () => settings.model.provider === "anthropic" && settings.model.status !== "not_configured",
-        endpoint: () => modelAccess.endpoint(),
-      }),
+      new ModelCatalog(
+        fetch,
+        Date.now,
+        {
+          keyed: () => settings.model.provider === "anthropic" && settings.model.status !== "not_configured",
+          endpoint: () => modelAccess.endpoint(),
+        },
+        // A ChatGPT plan's models, as OpenCode offers them once signed in.
+        () => opencode.signedInModels("openai"),
+      ),
     signIn: new SubscriptionSignIn({
       claudeExecutable: engineBinaries.claude,
       chatgpt: { start: (method) => opencode.startSignIn("openai", method), reload: () => opencode.reloadWhenIdle() },

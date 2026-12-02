@@ -25,7 +25,12 @@ beforeAll(async () => {
     url === "https://models.dev/api.json"
       ? new Response(JSON.stringify(modelsDev))
       : new Response("no", { status: 404 })) as unknown as typeof fetch;
-  t = await startTestServer({ modelCatalog: new ModelCatalog(fake) });
+  // A ChatGPT plan's models: what OpenCode would offer once signed in.
+  const chatgpt = async () => [
+    { id: "gpt-6.1-terra", name: "GPT-6.1 Terra" },
+    { id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
+  ];
+  t = await startTestServer({ modelCatalog: new ModelCatalog(fake, Date.now, undefined, chatgpt) });
 }, 30_000);
 afterAll(async () => {
   await t?.stop();
@@ -76,4 +81,24 @@ test("another provider still needs its own key", async () => {
   );
   const info = await t.host.call("server.info", {});
   expect(info.model.provider).toBe("claude-subscription");
+});
+
+test("a ChatGPT plan lists its models, and picking another keeps the sign-in: nothing to sign in to again", async () => {
+  const { models } = await t.host.call("settings.listModels", { provider: "chatgpt-subscription" });
+  expect(models.map((m) => [m.id, m.name])).toEqual([
+    ["gpt-6.1-terra", "GPT-6.1 Terra"],
+    ["gpt-6.1-sol", "GPT-6.1 Sol"],
+  ]);
+  // Signed in: the sign-in saved the plan with the model OpenCode offered (OpenCode keeps the sign-in itself).
+  await t.host.call("settings.setModel", { provider: "chatgpt-subscription", model: "gpt-6.1-terra" });
+  const { info } = await t.host.call("settings.setModel", {
+    provider: "chatgpt-subscription",
+    model: "gpt-6.1-sol",
+    fastModel: "gpt-6.1-terra",
+  });
+  expect(info.model).toMatchObject({ provider: "chatgpt-subscription", model: "gpt-6.1-sol", fastModel: "gpt-6.1-terra" });
+  // The plan has no model of its own to fall back on: one is always named.
+  await expect(t.host.call("settings.setModel", { provider: "chatgpt-subscription" })).rejects.toThrow("Choose a model for ChatGPT plan");
+  // Back to the subscription the other tests use.
+  await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
 });

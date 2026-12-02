@@ -380,21 +380,35 @@ struct SettingsPageView: View {
         }
         if let p = currentProvider {
             Section {
-                if modelMenusAbove {
+                if modelMenusAbove && p.picksFromList {
                     ModelMenu(session: session, provider: p, title: "Chats", model: applyingAtOnce(\.model),
                               defaultModel: p == .claudeSubscription ? session.info?.model.engineDefault : p.defaultModel,
-                              defaultNote: p == .claudeSubscription ? "Claude Code picks" : nil)
+                              defaultNote: p == .claudeSubscription ? "Claude Code picks" : nil,
+                              offersDefault: p.offersDefaultModel)
+                } else if modelMenusAbove {
+                    // A long list (OpenRouter's, OpenAI's…): searched, and saved when one is picked (owner, 2026-12-02).
+                    ModelSearchField(session: session, provider: p, model: $modelChoice.model,
+                                     placeholder: p.defaultModel.map { "Model for chats (default \($0))" } ?? "Model for chats",
+                                     onPick: { pickedAtOnce(\.model, $0) })
                 } else {
                     LabeledContent("Chats", value: chosenName(session.info?.model.model, default: p.defaultModel))
                 }
             } footer: {
-                Text(p.picksFromList ? "Used in your chats. Opus is the most capable and uses your plan faster; Haiku is the quickest."
-                                     : "Used in your chats. Change it with Change… above.")
+                Text(p == .chatgptSubscription ? "Used in your chats."
+                     : p.picksFromList ? "Used in your chats. Opus is the most capable and uses your plan faster; Haiku is the quickest."
+                     : modelMenusAbove ? "Used in your chats. Search by name and pick one, or type a model's ID and press Return."
+                     : "Used in your chats. Change it with Change… above.")
             }
             Section {
-                if modelMenusAbove {
+                if modelMenusAbove && p.picksFromList {
                     ModelMenu(session: session, provider: p, title: "Check-ins, Feed and titles", model: applyingAtOnce(\.fastModel),
-                              defaultModel: p.defaultFastModel, defaultNote: nil)
+                              defaultModel: p.fastModelDefault(chats: modelChoice.model), defaultNote: nil)
+                } else if modelMenusAbove {
+                    ModelSearchField(session: session, provider: p, model: $modelChoice.fastModel,
+                                     placeholder: p.fastModelDefault(chats: modelChoice.model)
+                                        .map { "Model for check-ins, Feed and titles (default \(ModelProvider.displayName($0)))" }
+                                        ?? "Model for check-ins, Feed and titles",
+                                     onPick: { pickedAtOnce(\.fastModel, $0) })
                 } else {
                     LabeledContent("Check-ins, Feed and titles", value: chosenName(session.info?.model.fastModel, default: p.defaultFastModel))
                 }
@@ -666,8 +680,9 @@ struct SettingsPageView: View {
         return session.info?.model.model.flatMap { $0.isEmpty ? nil : $0 }.map { "\(label) · \(ModelProvider.displayName($0))" } ?? label
     }
 
-    /// The provider in use is one whose models are a short list (Anthropic's), signed in or with its key saved.
-    private var modelMenusAbove: Bool { currentProvider?.picksFromList == true && session.info?.model.status != .notConfigured }
+    /// The provider in use is signed in or has its key saved: its models are picked here, from a menu (a short list:
+    /// Anthropic's, a ChatGPT plan's) or a searched list (owner, 2026-12-02: every provider has one).
+    private var modelMenusAbove: Bool { currentProvider != nil && session.info?.model.status != .notConfigured }
 
     /// The model menus start from what the assistant uses, and follow it when it changes (Change…, another device).
     private func syncModelChoice() {
@@ -701,13 +716,18 @@ struct SettingsPageView: View {
     private func applyingAtOnce(_ field: WritableKeyPath<ModelChoice, String>) -> Binding<String> {
         Binding(get: { modelChoice[keyPath: field] }, set: { value in
             guard value != modelChoice[keyPath: field] else { return }
-            modelChoice[keyPath: field] = value
-            let choice = modelChoice
-            run {
-                try await choice.save(to: session)
-                message = "Model saved."
-            }
+            pickedAtOnce(field, value)
         })
+    }
+
+    /// A model picked from a menu or a searched list (or typed, then Return): saved at once, keeping the sign-in or key.
+    private func pickedAtOnce(_ field: WritableKeyPath<ModelChoice, String>, _ value: String) {
+        modelChoice[keyPath: field] = value
+        let choice = modelChoice
+        run {
+            try await choice.save(to: session)
+            message = "Model saved."
+        }
     }
 
     @ViewBuilder private var modelStatus: some View {

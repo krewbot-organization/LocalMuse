@@ -1,7 +1,8 @@
 // The models a provider offers, for the model picker in Settings (decision of 2026-11-13): OpenRouter's public
 // list, and OpenCode's free models from models.dev (what OpenCode itself offers without a key: the free ones
-// that aren't deprecated). Other providers list models only with the user's key, so the apps keep the plain
-// model field for them. Only models that take tools are listed: the assistant works through tools.
+// that aren't deprecated), Anthropic's (F1), OpenAI's and Google's from models.dev (what OpenCode offers for an API
+// key), and a ChatGPT plan's from OpenCode once signed in: every provider has a list (owner, 2026-12-02). Only models
+// that take tools are listed: the assistant works through tools.
 // Where a model runs (decision of 2026-11-13: a flag per country it may run in): OpenCode's free models carry
 // it in the list; an OpenRouter model's comes from `hosting`, asked only for the models on screen, since
 // OpenRouter names a model's hosts one model at a time.
@@ -60,6 +61,9 @@ const TTL_MS = 6 * 60 * 60_000;
 const SOURCES: Partial<Record<ProviderId, { url: string; parse: (body: unknown) => CatalogModel[] }>> = {
   openrouter: { url: "https://openrouter.ai/api/v1/models", parse: (b) => parseOpenRouter(b) },
   "opencode-free": { url: "https://models.dev/api.json", parse: (b) => parseOpenCodeFree(b) },
+  // An API key's own provider: models.dev's list, the one OpenCode itself offers for it (no key needed to read it).
+  openai: { url: "https://models.dev/api.json", parse: (b) => parseModelsDevProvider(b, "openai") },
+  google: { url: "https://models.dev/api.json", parse: (b) => parseModelsDevProvider(b, "google") },
 };
 
 /**
@@ -124,6 +128,12 @@ export function parseAnthropicModels(body: unknown): CatalogModel[] {
   );
 }
 
+/**
+ * A ChatGPT plan's models: what OpenCode offers once signed in (OpenCodeEngine.signedInModels), the same list the
+ * sign-in picks its model from. Its plan decides which OpenAI models it takes, so there's no list to keep here.
+ */
+export type ChatGPTModels = () => Promise<Array<{ id: string; name: string }>>;
+
 /** How the catalog reaches Anthropic with the user's key: only while the Anthropic API is the provider in use. */
 export interface AnthropicAccess {
   keyed(): boolean;
@@ -135,24 +145,25 @@ export class ModelCatalog {
   private anthropicCache = new Map<string, { at: number; models: CatalogModel[] }>();
   private hosts?: { at: number; countries: Map<string, string[]> };
   private hostings = new Map<string, { at: number; hosting: ModelHosting }>();
+  private chatgptAsking?: Promise<CatalogModel[]>;
 
   constructor(
     private readonly fetchFn: typeof fetch = fetch,
     private readonly now: () => number = Date.now,
     private readonly anthropic?: AnthropicAccess,
+    private readonly chatgpt?: ChatGPTModels,
   ) {}
 
   /** The provider's models, or none when it doesn't list them or the list can't be fetched right now. */
   async list(provider: ProviderId): Promise<CatalogModel[]> {
     if (ANTHROPIC_PROVIDERS.has(provider)) return this.anthropicModels(provider);
+    if (provider === "chatgpt-subscription") return this.chatgptModels();
     const source = SOURCES[provider];
     if (!source) return [];
     const hit = this.cached.get(provider);
     if (hit && this.now() - hit.at < TTL_MS) return hit.models;
     try {
-      const res = await this.fetchFn(source.url, { signal: AbortSignal.timeout(15_000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const models = source.parse(await res.json());
+      const models = source.parse(await this.getJson(source.url));
       this.cached.set(provider, { at: this.now(), models });
       return models;
     } catch (err) {
@@ -168,6 +179,28 @@ export class ModelCatalog {
       if (m) return m.name;
     }
     return undefined;
+  }
+
+  /**
+   * A ChatGPT plan's models, from OpenCode (kept for TTL_MS once it has some; asked once for menus shown together).
+   * None while it can't tell (not signed in, or OpenCode didn't start): the menu then keeps the model in use.
+   */
+  private chatgptModels(): Promise<CatalogModel[]> {
+    const hit = this.cached.get("chatgpt-subscription");
+    if (hit && this.now() - hit.at < TTL_MS) return Promise.resolve(hit.models);
+    if (!this.chatgpt) return Promise.resolve([]);
+    this.chatgptAsking ??= this.chatgpt()
+      .then((list) => {
+        const models = list.map((m) => ({ id: m.id, name: m.name, free: false }));
+        if (models.length) this.cached.set("chatgpt-subscription", { at: this.now(), models });
+        return models.length ? models : (hit?.models ?? []);
+      })
+      .catch((err: unknown) => {
+        log.warn("couldn't list the ChatGPT plan's models", { error: String(err) });
+        return hit?.models ?? [];
+      })
+      .finally(() => (this.chatgptAsking = undefined));
+    return this.chatgptAsking;
   }
 
   /**
@@ -234,7 +267,26 @@ export class ModelCatalog {
     }
   }
 
+  /** One fetch of models.dev's list (several megabytes) serves every provider listed from it, for TTL_MS. */
+  private modelsDev?: { at: number; body: Promise<unknown> };
+
   private async getJson(url: string): Promise<unknown> {
+    if (url === MODELS_DEV) {
+      if (!this.modelsDev || this.now() - this.modelsDev.at >= TTL_MS) {
+        const body = this.fetchJson(url);
+        const entry = { at: this.now(), body };
+        this.modelsDev = entry;
+        // A failed fetch isn't kept: the next list asks again.
+        body.catch(() => {
+          if (this.modelsDev === entry) this.modelsDev = undefined;
+        });
+      }
+      return this.modelsDev.body;
+    }
+    return this.fetchJson(url);
+  }
+
+  private async fetchJson(url: string): Promise<unknown> {
     const res = await this.fetchFn(url, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
@@ -287,6 +339,17 @@ export function parseOpenRouter(body: unknown): CatalogModel[] {
     });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** models.dev's models of one provider (OpenAI, Google) that take tools and aren't deprecated, newest first. */
+export function parseModelsDevProvider(body: unknown, provider: string): CatalogModel[] {
+  const models = (body as Record<string, { models?: Record<string, Record<string, unknown>> } | undefined>)?.[provider]?.models;
+  if (!models || typeof models !== "object") return [];
+  return Object.entries(models)
+    .filter(([, m]) => m.tool_call === true && m.status !== "deprecated")
+    .map(([id, m]) => ({ id, name: typeof m.name === "string" && m.name ? m.name : id, released: String(m.release_date ?? "") }))
+    .sort((a, b) => b.released.localeCompare(a.released) || a.name.localeCompare(b.name))
+    .map(({ id, name }) => ({ id, name, free: false }));
 }
 
 /** models.dev's OpenCode models that OpenCode offers without a key: free, not deprecated, taking tools. */

@@ -759,7 +759,10 @@ export const Methods = {
     result: Type.Object({ state: SignInState }),
   },
   "settings.signIn.cancel": { params: Type.Object({ id: Type.String({ maxLength: 64 }) }), result: Ok },
-  /** The models a provider lists, for the model picker (OpenRouter only; none: type the model's ID). */
+  /**
+   * The models a provider lists, for the model picker: OpenRouter's, OpenCode's free ones, Anthropic's, and a ChatGPT
+   * plan's once signed in. None: type the model's ID.
+   */
   "settings.listModels": {
     params: Type.Object({ provider: ProviderId }),
     result: Type.Object({

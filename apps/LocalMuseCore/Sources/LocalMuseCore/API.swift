@@ -247,8 +247,18 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
         let version = parts.count == 4 ? "\(parts[2]).\(parts[3])" : String(parts[2])
         return "Claude \(parts[1].prefix(1).uppercased())\(parts[1].dropFirst()) \(version)"
     }
-    /// Its models are a short list (Anthropic's: F1), chosen from a menu rather than typed.
-    public var picksFromList: Bool { self == .claudeSubscription || self == .anthropic }
+    /// What background work runs on when its menu is left at Default (server/src/app.ts fastModel): the provider's
+    /// fast model, else the chats' model, else the provider's default.
+    public func fastModelDefault(chats: String) -> String? {
+        let chats = chats.trimmingCharacters(in: .whitespaces)
+        return defaultFastModel ?? (chats.isEmpty ? defaultModel : chats)
+    }
+    /// Its models are a short list (Anthropic's: F1; a ChatGPT plan's, as OpenCode offers them once signed in),
+    /// chosen from a menu rather than typed.
+    public var picksFromList: Bool { self == .claudeSubscription || self == .anthropic || self == .chatgptSubscription }
+    /// Leaving the chats' model at Default is a choice: the engine or the provider picks. Not on a ChatGPT plan,
+    /// which always names one (the sign-in picks it).
+    public var offersDefaultModel: Bool { self != .chatgptSubscription }
     /// OpenCode's free models take no token or key; a ChatGPT plan is connected by signing in.
     public var needsToken: Bool { self != .opencodeFree && self != .chatgptSubscription }
     /// Connected with "Sign in with …" (settings.signIn.*): a Claude or ChatGPT subscription.

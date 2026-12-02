@@ -440,7 +440,8 @@ struct ModelChoice {
     var keepsToken: Bool { saved == provider }
 
     var isComplete: Bool {
-        provider != .chatgptSubscription
+        // A ChatGPT plan is connected by signing in (that saves it); once it is, another of its models is a choice.
+        (provider != .chatgptSubscription || (keepsToken && !model.trimmingCharacters(in: .whitespaces).isEmpty))
             && (!provider.needsToken || token.trimmingCharacters(in: .whitespaces).count >= 10 || keepsToken)
             && !(provider.needsModel && model.trimmingCharacters(in: .whitespaces).isEmpty)
     }
@@ -578,12 +579,13 @@ struct ModelFields: View {
             // Shown above, next to "Now using".
         } else if choice.provider.picksFromList, !choice.provider.signsIn || choice.keepsToken {
             // Anthropic's models from a menu (F1): with a Claude subscription once it's signed in, so Opus is a pick
-            // rather than a settings.json edit.
+            // rather than a settings.json edit. A ChatGPT plan's the same, once signed in.
             ModelMenu(session: session, provider: choice.provider, title: "Chats", model: $choice.model,
                       defaultModel: choice.provider == .claudeSubscription ? session?.info?.model.engineDefault : choice.provider.defaultModel,
-                      defaultNote: choice.provider == .claudeSubscription ? "Claude Code picks" : nil)
+                      defaultNote: choice.provider == .claudeSubscription ? "Claude Code picks" : nil,
+                      offersDefault: choice.provider.offersDefaultModel)
             ModelMenu(session: session, provider: choice.provider, title: "Check-ins, Feed and titles", model: $choice.fastModel,
-                      defaultModel: choice.provider.defaultFastModel, defaultNote: nil)
+                      defaultModel: choice.provider.fastModelDefault(chats: choice.model), defaultNote: nil)
         } else if !choice.provider.signsIn {
             ModelSearchField(session: session, provider: choice.provider, model: $choice.model,
                              placeholder: choice.provider.defaultModel.map { "Model for chats (default \($0))" } ?? "Model for chats, e.g. gpt-5 or vendor/model")
@@ -643,7 +645,7 @@ extension Session {
     }
 }
 
-/// A model from a provider's short list (Anthropic's, F1), or the default. A model saved before that isn't on the list
+/// A model from a provider's short list (Anthropic's, F1; a ChatGPT plan's), or the default. A model saved before that isn't on the list
 /// (typed into settings.json) stays a choice, so opening Settings never changes it.
 struct ModelMenu: View {
     let session: Session?
@@ -653,6 +655,8 @@ struct ModelMenu: View {
     /// The model used when none is chosen, by ID; or `defaultNote` when the engine picks.
     let defaultModel: String?
     let defaultNote: String?
+    /// Whether Default is a choice (not on a ChatGPT plan's chats: it always names a model).
+    var offersDefault = true
     @State private var catalog: [CatalogModel] = []
 
     private func name(_ id: String) -> String { catalog.first { $0.id == id }?.name ?? ModelProvider.displayName(id) }
@@ -666,7 +670,7 @@ struct ModelMenu: View {
 
     var body: some View {
         Picker(title, selection: $model) {
-            Text(defaultLabel).tag("")
+            if offersDefault { Text(defaultLabel).tag("") }
             ForEach(catalog) { m in Text(m.name).tag(m.id) }
             let current = model.trimmingCharacters(in: .whitespaces)
             if !current.isEmpty, !catalog.contains(where: { $0.id == current }) { Text(current).tag(model) }
@@ -685,6 +689,8 @@ struct ModelSearchField: View {
     let provider: ModelProvider
     @Binding var model: String
     let placeholder: String
+    /// Settings saves a pick at once (a listed model tapped, or an ID typed and Return); the provider sheet doesn't.
+    var onPick: ((String) -> Void)? = nil
     @State private var catalog: [CatalogModel] = []
     /// OpenRouter models' hosting, by ID, asked as they come on screen.
     @State private var hosting: [String: ModelHosting] = [:]
@@ -712,6 +718,7 @@ struct ModelSearchField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             museTextField(catalog.isEmpty ? placeholder : "\(placeholder): search \(catalog.count) models", text: $model)
+                .onSubmit { onPick?(trimmed) }
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
@@ -734,7 +741,10 @@ struct ModelSearchField: View {
                 }
             }
             ForEach(matches) { m in
-                Button { model = m.id } label: {
+                Button {
+                    model = m.id
+                    onPick?(m.id)
+                } label: {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(m.name).font(.callout)
