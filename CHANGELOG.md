@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.5...v0.8.0) (2026-12-02)
+
+
+### Features
+
+* **voice:** PocketTTS voice, natural work talk, soft working sound ([#56](https://github.com/krewbot-organization/LocalMuse/issues/56)) ([013f68b](https://github.com/krewbot-organization/LocalMuse/commit/013f68bb040ef6d396a95af64f0632511184cbe6))
+
+
+### Bug Fixes
+
+* approved owner devices join a hosted assistant without a fresh Apple token (D202) ([#57](https://github.com/krewbot-organization/LocalMuse/issues/57)) ([18a098c](https://github.com/krewbot-organization/LocalMuse/commit/18a098cb9652d319c6f17771d09fcab7c88d76fc))
+* **apps:** pin staging's current relay (krewbot-relay-staging) ([#55](https://github.com/krewbot-organization/LocalMuse/issues/55)) ([97679e8](https://github.com/krewbot-organization/LocalMuse/commit/97679e80485e55a061e4a3fe9f69d2f3b90fb0fc))
+
 ## [0.7.5](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.4...v0.7.5) (2026-12-02)
 
 
