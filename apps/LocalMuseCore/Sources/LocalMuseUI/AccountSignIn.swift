@@ -244,7 +244,7 @@ public struct AccountJoinRows: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(row.state == .joining || row.state == .approval || { if case .full = row.state { true } else { false } }())
+            .disabled(join.busy || row.state == .approval || { if case .full = row.state { true } else { false } }())
             .accessibilityIdentifier("account.join.\(row.assistant.aid)")
         }
         if let error { ErrorLine(error) }

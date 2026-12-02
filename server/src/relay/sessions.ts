@@ -469,7 +469,7 @@ export class RelaySessions {
       try {
         invitee = await this.d.account.checkInvite(key, hello.grant);
       } catch (err) {
-        if (err instanceof AccountRefusal) return this.refuse(s, err.code);
+        if (err instanceof AccountRefusal) return this.refuse(s, err.code, undefined, err);
         throw err;
       }
       if (s.ended) return;
@@ -485,7 +485,7 @@ export class RelaySessions {
         const proof = (hello.join ?? {}) as { apple?: unknown; chain?: unknown };
         ({ joinIat } = await this.d.account.admitJoin({ did: s.did, key: join.key, oh: join.join, join: proof, name, platform }));
       } catch (err) {
-        if (err instanceof AccountRefusal) return this.refuse(s, err.code);
+        if (err instanceof AccountRefusal) return this.refuse(s, err.code, undefined, err);
         throw err;
       }
       if (s.ended) return;
@@ -566,7 +566,9 @@ export class RelaySessions {
    * stops trying); `too_many_devices` (with `maxDevices`, D59) means remove one first, as the relay's own refusal
    * does; `no_hello` is retried, like a bare close.
    */
-  private refuse(s: Session, code: string, more?: object) {
+  /** `why`: an account check's refusal, whose detail (which check: "nonce", "used already", …; never the token) is
+   *  logged, not sent (2026-12-02: seven bad_token refusals in a row said nothing more). */
+  private refuse(s: Session, code: string, more?: object, why?: AccountRefusal) {
     if (s.ended || s.refused) return;
     s.refused = true;
     try {
@@ -574,7 +576,8 @@ export class RelaySessions {
     } catch {
       // closed already: the device sees a drop and tries again, which is refused again
     }
-    log.info("relay session refused", { code });
+    if (why && why.message !== code) log.warn("relay session refused", { code, detail: why.message });
+    else log.info("relay session refused", { code });
     // A moment for the message to go out before the channel closes.
     setTimeout(() => this.end(s, `refused: ${code}`), REFUSE_GRACE_MS);
   }

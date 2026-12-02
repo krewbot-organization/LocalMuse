@@ -93,6 +93,7 @@ final class OnboardingCloudStandIn: CloudSetupBackend {
     /// A fresh account: no hosted assistant yet (D200).
     func hasHostedAssistant() async throws -> Bool { false }
     func openHosted() async {}
+    func record(signedTransaction: String) async {}
 }
 
 /// The App Store in an onboarding UI test: KrewBot Cloud at $9.99 with its free week; buying returns a transaction

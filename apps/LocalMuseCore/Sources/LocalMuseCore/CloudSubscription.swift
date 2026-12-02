@@ -156,24 +156,39 @@ public final class CloudSubscription: CloudStore {
     }
 
     private func readEntitlement() async {
-        var found: (Transaction, String)?
+        var all: [(Transaction, String)] = []
         for await result in Transaction.currentEntitlements {
             guard case .verified(let t) = result, t.productID == Self.productID, t.revocationDate == nil else { continue }
-            found = (t, result.jwsRepresentation)
+            all.append((t, result.jwsRepresentation))
         }
-        entitlement = found?.0
-        signedEntitlement = found?.1
-        willRenew = await renews(found?.0)
-        summary = describe(found?.0)
+        let found = Self.current(all, originalID: { $0.0.originalID }, expires: { $0.0.expirationDate },
+                                 renewals: await renewals(group: all.first?.0.subscriptionGroupID))
+        entitlement = found?.entitlement.0
+        signedEntitlement = found?.entitlement.1
+        willRenew = found?.renews
+        summary = describe(entitlement)
     }
 
-    /// The renewal status from the App Store by the subscription's group (no need for the product to have loaded).
-    private func renews(_ t: Transaction?) async -> Bool? {
-        guard let t, let group = t.subscriptionGroupID,
-              let statuses = try? await Product.SubscriptionInfo.status(for: group),
-              let mine = statuses.first(where: { if case .verified(let x) = $0.transaction { x.originalID == t.originalID } else { false } }),
-              case .verified(let info) = mine.renewalInfo else { return nil }
-        return info.willAutoRenew
+    /// The App Store's renewal setting by original transaction, for the subscription group (no need for the product to
+    /// have loaded).
+    private func renewals(group: String?) async -> [UInt64: Bool] {
+        guard let group, let statuses = try? await Product.SubscriptionInfo.status(for: group) else { return [:] }
+        var out: [UInt64: Bool] = [:]
+        for s in statuses {
+            if case .verified(let x) = s.transaction, case .verified(let info) = s.renewalInfo { out[x.originalID] = info.willAutoRenew }
+        }
+        return out
+    }
+
+    /// The subscription in force among the Apple ID's entitlements, and whether it renews (nil: the App Store didn't say).
+    /// 2026-12-02: TestFlight listed two at once (an older original transaction beside the current), and the last one
+    /// listed wasn't the one Apple's renewal status follows, so a cancelled subscription read "Active until": the one
+    /// with a renewal status wins (the latest ending of those), else the latest ending.
+    nonisolated static func current<T>(_ entitlements: [T], originalID: (T) -> UInt64, expires: (T) -> Date?,
+                                       renewals: [UInt64: Bool]) -> (entitlement: T, renews: Bool?)? {
+        func latest(_ list: [T]) -> T? { list.max { (expires($0) ?? .distantPast) < (expires($1) ?? .distantPast) } }
+        if let t = latest(entitlements.filter { renewals[originalID($0)] != nil }) { return (t, renewals[originalID(t)]) }
+        return latest(entitlements).map { ($0, nil) }
     }
 
     private func describe(_ t: Transaction?) -> String? {

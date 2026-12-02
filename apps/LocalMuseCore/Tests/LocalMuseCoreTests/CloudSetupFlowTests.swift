@@ -24,6 +24,9 @@ final class CloudSetupFlowTests: XCTestCase {
 
         func hasHostedAssistant() async throws -> Bool { hosted }
         func openHosted() async { opened += 1 }
+        /// D200: the subscriptions reported (recorded by the cloud, nothing placed).
+        var records: [String] = []
+        func record(signedTransaction: String) async { records.append(signedTransaction) }
 
         func signIn() async throws {
             if cancelsSignIn { throw AccountError.cancelled }
@@ -344,6 +347,33 @@ final class CloudSetupFlowTests: XCTestCase {
         await settle(flow)
         XCTAssertEqual(backend.creates, [])
         XCTAssertEqual(flow.phase, .idle)
+    }
+
+    // 2026-12-02: with a server, the Apple ID's subscription (a resubscription, one bought elsewhere) is still reported, so
+    // the cloud records it with its notices (a cancel) and the account page shows it as it is; nothing is created.
+    func testWithAServerTheSubscriptionIsReportedNotCreated() async {
+        let backend = Backend(), store = Store()
+        backend.hosted = true
+        store.backend = backend
+        store.signedEntitlement = "resubscribed"
+        store.entitlementAccount = KrewBotAccount.purchaseToken(accountHash: "me")
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        let reported = { (n: Int) async in for _ in 0..<200 where backend.records.count < n { try? await Task.sleep(for: .milliseconds(5)) } }
+        flow.resume() // a launch, a sign-in
+        await reported(1)
+        XCTAssertEqual(backend.records, ["resubscribed"])
+        flow.open() // signing in with a server, the welcome card, Restore purchases
+        await settle(flow)
+        await reported(2)
+        XCTAssertEqual(backend.records, ["resubscribed", "resubscribed"])
+        flow.approved(signedTransaction: "renewed", account: backend.purchaseToken) // StoreKit: nothing was waiting
+        await reported(3)
+        XCTAssertEqual(backend.records.last, "renewed")
+        flow.approved(signedTransaction: "theirs", account: UUID()) // another account's: not ours to report
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(backend.records.count, 3)
+        XCTAssertEqual(backend.creates, [])
+        XCTAssertEqual(store.purchases, [])
     }
 
     // D200: an account whose only server's subscription ended gets it back by subscribing again (Resubscribe).

@@ -139,7 +139,9 @@ export class AppleTokens {
           continue;
         }
         if (code === "ERR_JWT_EXPIRED") throw new AccountRefusal("not_fresh");
-        throw new AccountRefusal("bad_token", code ?? String(err));
+        // Which claim (aud, iss): the log says why without the token (relay/sessions.ts refuse).
+        const claim = (err as { claim?: string }).claim;
+        throw new AccountRefusal("bad_token", code ? (claim ? `${code} ${claim}` : code) : String(err));
       }
     }
   }

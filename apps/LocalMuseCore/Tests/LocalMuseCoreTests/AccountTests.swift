@@ -526,6 +526,113 @@ extension AccountTests {
     }
 }
 
+extension AccountTests {
+    /// Apple's sheet giving a new token each time it's shown (the stand-in's is always the same).
+    final class Sheets: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        var shown: Int { lock.withLock { n } }
+        func next() -> Int { lock.withLock { n += 1; return n } }
+    }
+
+    @MainActor
+    static func account(_ cloud: Cloud, identity: DeviceIdentity, sheets: Sheets) -> KrewBotAccount {
+        KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in try cloud.post(url, body) }),
+                       keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
+                       apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)-\(sheets.next())", authorizationCode: "code", user: "001234.apple") },
+                       identity: { identity })
+    }
+
+    /// 2026-12-02: an assistant refused the sign-in's token (bad_token) and the app offered it again on every retry and
+    /// tap until it aged out. Refused, it's dropped: retries wait, and a tap asks Apple for a new one, once.
+    @MainActor
+    func testARefusedTokenIsntOfferedAgainAndATapGetsANewOne() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let sheets = Sheets()
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral(), sheets: sheets)
+        try await account.signIn()
+        let first = try XCTUnwrap(account.freshJoinToken())
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        final class Offered: @unchecked Sendable {
+            private let lock = NSLock()
+            private var all: [String] = []
+            var tokens: [String] { lock.withLock { all } }
+            func add(_ t: String) { lock.withLock { all.append(t) } }
+        }
+        let seen = Offered()
+        join.join = { a, _, proof in
+            seen.add(proof.apple)
+            if proof.apple == first { throw RelayError.refused("bad_token") }
+            return Self.creds(aid: a.aid)
+        }
+        await join.joinAll()
+        XCTAssertEqual(join.rows.first?.state, .needsApple)
+        XCTAssertNil(account.freshJoinToken(), "the refused token isn't kept")
+        await join.joinAll() // a retry (the first run's loop, a status read): nothing to offer, nothing sent
+        XCTAssertEqual(seen.tokens, [first])
+        try await join.add("A")
+        XCTAssertEqual(sheets.shown, 2, "one new sheet for the tap")
+        XCTAssertEqual(seen.tokens.count, 2)
+        XCTAssertNotEqual(seen.tokens.last, first)
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"])
+    }
+
+    /// 2026-12-02: taps on a row while its join ran started more. A tap while a join is under way does nothing (the rows
+    /// don't take taps then: `busy`).
+    @MainActor
+    func testATapWhileAJoinRunsStartsNothing() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let sheets = Sheets()
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral(), sheets: sheets)
+        try await account.signIn()
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var waiting: CheckedContinuation<Void, Never>?
+            private var calls = 0
+            var count: Int { lock.withLock { calls } }
+            func hold() async { await withCheckedContinuation { c in lock.withLock { calls += 1; waiting = c } } }
+            func open() { lock.withLock { waiting?.resume(); waiting = nil } }
+        }
+        let gate = Gate()
+        join.join = { a, _, _ in
+            await gate.hold()
+            return Self.creds(aid: a.aid)
+        }
+        let running = Task { await join.joinAll() }
+        for _ in 0..<200 where gate.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(join.busy)
+        account.dropJoinToken(try XCTUnwrap(account.freshJoinToken())) // a tap now would otherwise ask Apple again
+        try await join.add("A")
+        XCTAssertEqual(sheets.shown, 1, "no sheet, no second join while one runs")
+        gate.open()
+        await running.value
+        XCTAssertEqual(gate.count, 1)
+        XCTAssertFalse(join.busy)
+    }
+
+    /// 2026-12-02: two subscriptions listed at once (TestFlight): the one Apple's renewal status follows is the one
+    /// shown, so a cancelled one reads "Ends …", not "Active until …".
+    func testTheSubscriptionShownIsTheOneAppleFollows() {
+        let day = { (d: Double) in Date(timeIntervalSince1970: d * 86400) }
+        let listed: [(id: UInt64, ends: Date)] = [(854604, day(10)), (993320, day(11))]
+        let pick = { (renewals: [UInt64: Bool]) in
+            CloudSubscription.current(listed, originalID: \.id, expires: \.ends, renewals: renewals).map { ($0.entitlement.id, $0.renews) }
+        }
+        XCTAssertEqual(pick([854604: false])?.0, 854604)
+        XCTAssertEqual(pick([854604: false])?.1, false)
+        XCTAssertEqual(pick([:])?.0, 993320, "no status: the latest ending")
+        XCTAssertNil(pick([:])?.1 ?? nil)
+        XCTAssertNil(CloudSubscription.current([(id: UInt64, ends: Date)](), originalID: \.id, expires: \.ends, renewals: [:]))
+    }
+}
+
 func XCTAssertThrowsErrorAsync(_ expr: @autoclosure () async throws -> some Any, file: StaticString = #filePath, line: UInt = #line) async {
     do {
         _ = try await expr()

@@ -8,7 +8,9 @@
 // Already subscribed on this Apple Account (a new iPhone, a reinstall): no second purchase, that one is used.
 // D200: an account that already has a hosted assistant (bought, or made by an admin) never gets one from signing in,
 // Restore purchases or the welcome card: the app opens the one it has, and a subscription on the Apple ID is left
-// unused. Settings → Account's "Get another private server" says there can be only one for now.
+// unused. Settings → Account's "Get another private server" says there can be only one for now. The Apple ID's
+// subscription is still reported to the cloud (cloud/create `record`, which places nothing), so a resubscription or a
+// purchase made elsewhere is recorded with its notices (a cancel) and the account page shows it as it is.
 import LocalMuseCore
 import SwiftUI
 
@@ -33,6 +35,8 @@ public protocol CloudSetupBackend: AnyObject {
     func hasHostedAssistant() async throws -> Bool
     /// D200: opens the account's hosted assistant here (joins it, then it comes to the front).
     func openHosted() async
+    /// D200: reports the Apple ID's subscription for the account: the cloud records it and places nothing.
+    func record(signedTransaction: String) async
 }
 
 extension KrewBotAccount: CloudSetupBackend {
@@ -43,6 +47,8 @@ extension KrewBotAccount: CloudSetupBackend {
     }
 
     public func openHosted() async { await AccountJoin.shared.joinAll() }
+
+    public func record(signedTransaction: String) async { await recordSubscription(signedTransaction: signedTransaction) }
 
     public func create(signedTransaction: String) async throws -> CloudReady {
         let aid = try await createHostedAssistant(signedTransaction: signedTransaction)
@@ -163,18 +169,26 @@ public final class CloudSetupFlow {
     }
 
     /// A purchase approved later (CloudSubscription.onApproved): its server, if this device was waiting for it and
-    /// it's this account's (or no account's).
+    /// it's this account's (or no account's). Any other (a renewal, a resubscription, one made elsewhere) is only
+    /// reported (D200).
     public func approved(signedTransaction: String, account: UUID?) {
-        guard awaitingApproval, backend.signedIn, mine(account) else { return }
+        guard backend.signedIn, mine(account) else { return }
+        guard awaitingApproval else { return report(signedTransaction) }
         if busy { approvalWhileBusy = true; return }
         run { await self.create(signedTransaction, checked: false) }
     }
 
     /// At launch and after signing in: an approval that came while the app couldn't create (offline, signed out, a
-    /// failure) is finished now.
+    /// failure) is finished now; otherwise the Apple ID's subscription is reported (D200).
     public func resume() {
-        guard !busy, awaitingApproval, backend.signedIn, let signed = store.signedEntitlement, mine(store.entitlementAccount) else { return }
+        guard backend.signedIn, let signed = store.signedEntitlement, mine(store.entitlementAccount) else { return }
+        guard !busy, awaitingApproval else { return report(signed) }
         run { await self.create(signed, checked: false) }
+    }
+
+    /// D200: the cloud records the subscription (and the notices it kept for it) and places nothing; quietly.
+    private func report(_ signedTransaction: String) {
+        Task { await backend.record(signedTransaction: signedTransaction) }
     }
 
     private var isFailed: Bool { if case .failed = phase { true } else { false } }
@@ -277,6 +291,7 @@ public final class CloudSetupFlow {
         awaitingApproval = false
         phase = .idle
         presented = false
+        if let signed = store.signedEntitlement, mine(store.entitlementAccount) { report(signed) }
         await backend.openHosted()
         return false
     }
