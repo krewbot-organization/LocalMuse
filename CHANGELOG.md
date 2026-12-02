@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.4](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.3...v0.7.4) (2026-12-02)
+
+
+### Bug Fixes
+
+* **account:** send StoreKit's device verification ID with cloud/create (D201) ([#51](https://github.com/krewbot-organization/LocalMuse/issues/51)) ([f1c7177](https://github.com/krewbot-organization/LocalMuse/commit/f1c717717ef09802215a23570e3d868656c2d142))
+
 ## [0.7.3](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.2...v0.7.3) (2026-12-02)
 
 
