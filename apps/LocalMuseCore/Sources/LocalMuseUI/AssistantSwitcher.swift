@@ -283,6 +283,7 @@ struct AssistantSwitcherButton: View {
                     }
             }
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(list.sessions.count > 1 ? "Switch assistant" : "Assistants")
         .accessibilityValue(list.active.map { AssistantSummary(session: $0).name } ?? "")
         .accessibilityHint(list.newElsewhere > 0 ? "Another assistant has something new" : "")
@@ -386,3 +387,21 @@ struct AssistantPickerRow: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
+
+#if os(iOS)
+extension ToolbarContent {
+    /// No glass behind this item (iOS 26): on the glass, iOS restyles the item for legibility and the face's dark
+    /// eyes turn white. The face is round already, so it stands on its own.
+    @ToolbarContentBuilder func withoutGlass() -> some ToolbarContent {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+#endif
