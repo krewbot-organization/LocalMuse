@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // Apps through the user's own Composio project (design §15, I1, I4, I8) end to end: a fake Composio API,
 // the real server and Claude engine; only the model is scripted.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
@@ -136,6 +137,13 @@ beforeAll(async () => {
         return Response.json({ items, next_cursor: null });
       }
       const ex = path.match(/^\/tools\/execute\/(\w+)$/);
+      // A mail with its button past the cut (2026-12-02): a long body, then the link.
+      if (ex && body.arguments?.long)
+        return Response.json({
+          successful: true,
+          data: { body: `${"<td>&nbsp;</td>".repeat(4000)}<a href="https://example.test/confirm">Confirm</a>` },
+          error: null,
+        });
       if (ex) return Response.json({ successful: true, data: { done: ex[1], args: body.arguments }, error: null });
       return new Response("not found", { status: 404 });
     },
@@ -225,6 +233,16 @@ describe("Composio", () => {
       arguments: { name: "Buy grippers" },
       version: "20261101_00",
     });
+  }, 60_000);
+
+  test("a result too long for the reply: its start, and the whole of it kept in the workspace for the agent to search", async () => {
+    t.fake.enqueue({ tools: [tool("trello__get_boards", { long: true })] }, (req) => ({ text: req.toolResults[0]!.text }));
+    const reply = textOf(await t.ask(t.mainChatId, "read the long one"));
+    expect(reply).not.toContain("https://example.test/confirm");
+    const kept = reply.match(/The whole result is in (\S+\.tool-results\/\S+\.txt):/)?.[1];
+    expect(reply).toContain("Cut at 50,000 of");
+    expect(kept).toBeDefined();
+    expect(readFileSync(kept!, "utf8")).toContain("https://example.test/confirm");
   }, 60_000);
 
   test("a key the person holds: our form, handed to Composio", async () => {

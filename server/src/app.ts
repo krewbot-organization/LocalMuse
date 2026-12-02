@@ -746,6 +746,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     logos,
     ...(opts.composioConnectUrl ? { connectUrl: opts.composioConnectUrl } : {}),
   });
+  connectors.resultsDir = join(paths.workspace, ".tool-results");
   // The browser's profile (cookies) is server state, out of the agent's reach.
   // The Mac tools run in the Mac app, over its socket (design §13).
   const mac = new MacBridge();
