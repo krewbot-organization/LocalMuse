@@ -10,9 +10,16 @@ export const ACTION_SNAPSHOT_MAX = 8_000;
 // order", "Reserve a time", "Add to cart", "Remove" and "Continue" outside a checkout are steps the user can take
 // back. Replaces permissions D11/D21's word lists (any "order", "book", "reserve", "remove", "share"…).
 
-/** Paying, or moving money: Ask-only (decision 12), never Always. A price on the button is paying too. */
+/** Paying, or moving money: Ask-only (decision 12), never Always. A price on the button: PRICED, below. */
 const PAYING =
-  /\b(place (?:your |my |the |this )?order|place (?:a |your )?bid|confirm (?:and |& )?pay|pay now|pay (?:with|by|using)\b|complete (?:the |your |my )?(?:purchase|payment|order|booking|checkout|reservation)|submit (?:your |my |the )?(?:order|payment)|buy now|buy (?:it|this)|book and pay|book now|reserve and pay|confirm (?:your |my |the )?(?:booking|reservation|purchase|order)|send money|transfer|withdraw|deposit|wire|donate)\b|^\s*(?:pay|buy|purchase|checkout and pay)\s*$|[$€£¥]\s?\d/i;
+  /\b(place (?:your |my |the |this )?order|place (?:a |your )?bid|confirm (?:and |& )?pay|pay now|pay (?:with|by|using)\b|complete (?:the |your |my )?(?:purchase|payment|order|booking|checkout|reservation)|submit (?:your |my |the )?(?:order|payment)|buy now|buy (?:it|this)|book and pay|book now|reserve and pay|confirm (?:your |my |the )?(?:booking|reservation|purchase|order)|send money|transfer|withdraw|deposit|wire|donate)\b|^\s*(?:pay|buy|purchase|checkout and pay)\s*$/i;
+/**
+ * A price on a button pays only with a word that spends it ("Pay $12", "Send $20", "Tip $5") or at the checkout.
+ * A bare price is a choice (seen 2026-12-02: a seat map's "$50.40" price filter asked as buying).
+ */
+const PRICED = /[$€£¥]\s?\d/;
+const SPENDS =
+  /\b(pay|buy|purchase|order|checkout|check out|book|reserve|rent|renew|upgrade|subscribe|donate|tip|send|give|bid|get (?:it|tickets?))\b/i;
 /** Subscribing commits to a paid plan when there's a price or a plan around it (a channel's Subscribe isn't). */
 const PAID_PLAN = /[$€£¥]\s?\d|\b(per month|per year|a month|a year|\/\s?mo|\/\s?yr|billed|free trial|trial ends|plan)\b/i;
 const SUBSCRIBE = /\b(subscribe|start (?:my |your )?(?:subscription|membership|trial)|join (?:now|prime|premium))\b/i;
@@ -22,9 +29,12 @@ const SPEAKS = /\b(send|post|publish|reply|comment|tweet)\b/i;
 const DESTROYS =
   /\b(delete|unsubscribe|cancel (?:my |your |the |this )?(?:order|subscription|account|booking|reservation|plan|membership|trip|flight))\b|\bclose (?:my |your )?account\b/i;
 
-/** Whether the button's label pays: a payment phrase, a price, or subscribing to a paid plan. */
+/** Whether the button's label pays: a payment phrase, a price it spends, or subscribing to a paid plan. */
 function pays(info: ElementInfo): boolean {
-  return PAYING.test(info.name) || (SUBSCRIBE.test(info.name) && (PAID_PLAN.test(info.name) || PAID_PLAN.test(info.context ?? "")));
+  const priced = PRICED.test(info.name) && (SPENDS.test(info.name) || info.checkout || AT_CHECKOUT.test(info.context ?? ""));
+  return (
+    PAYING.test(info.name) || priced || (SUBSCRIBE.test(info.name) && (PAID_PLAN.test(info.name) || PAID_PLAN.test(info.context ?? "")))
+  );
 }
 
 /**
