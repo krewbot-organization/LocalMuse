@@ -176,6 +176,19 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertFalse(VoiceModelDownloader.matches(dir.appendingPathComponent("none"), .init(path: "none", size: 5, sha256: sha)))
     }
 
+    // MARK: CallKit
+
+    /// CallKit refuses an app's outgoing call unless the app declares voip (TestFlight 2026-12-01: every call ended
+    /// at once with "The call couldn't start.").
+    func testTheIPhoneAppDeclaresTheBackgroundModesACallNeeds() throws {
+        let yml = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../project.yml")
+        let text = try String(contentsOf: yml, encoding: .utf8)
+        let ios = try XCTUnwrap(text.components(separatedBy: "\n  LocalMuseiOS:").dropFirst().first).components(separatedBy: "\n  Local").first ?? ""
+        let line = try XCTUnwrap(ios.split(separator: "\n").first { $0.contains("UIBackgroundModes:") })
+        XCTAssertTrue(line.contains("voip"), "CallKit needs voip: \(line)")
+        XCTAssertTrue(line.contains("audio"), "a locked call needs audio: \(line)")
+    }
+
     // MARK: Alpha
 
     func testCallsAreOffUntilTheAlphaFeatureIsOn() throws {
