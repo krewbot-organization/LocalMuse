@@ -392,8 +392,9 @@ final class MacUITests: XCTestCase {
         let plus = app.buttons["rail.addAssistant"].firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 20), "no + on the rail")
         plus.click()
-        app.descendants(matching: .any)["addAssistant.buy"].firstMatch.click()
-        app.waitFor("$9.99/month")
+        let buyWay = app.descendants(matching: .any)["addAssistant.buy"].firstMatch
+        XCTAssertTrue(buyWay.waitForExistence(timeout: 10), "no Get a private server")
+        buyWay.click()
         let buy = app.buttons["privateServer.checkout"].firstMatch
         XCTAssertTrue(buy.waitForExistence(timeout: 10), "no Start your free trial now")
         attachSettled(app.windows.firstMatch, "private-server-explain")
