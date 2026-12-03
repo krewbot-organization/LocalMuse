@@ -13,7 +13,7 @@ final class PairingUITests: XCTestCase {
     /// Off for now (owner, 2026-12-03): each sets the relay's state through the chat, and since the Muse layout
     /// (#77) a click on the Mac's message box doesn't give it the keyboard. To fix, then take this out.
     override func setUpWithError() throws {
-        throw XCTSkip("Off for now: the Mac's message box doesn't take the keyboard on a click")
+        try XCTSkipIf(true, "Off for now: the Mac's message box doesn't take the keyboard on a click")
         continueAfterFailure = false
         app = try launchApp()
     }
