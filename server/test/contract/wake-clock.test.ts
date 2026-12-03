@@ -213,7 +213,31 @@ describe("the gateway clock", () => {
     clock.stop();
   });
 
-  test("a freeze while linked (the clock jumped while up): the link is made afresh, not trusted", async () => {
+  test("a freeze while linked (the suspend landing after the still-awake relink): the link is made afresh, not trusted", async () => {
+    received.length = 0;
+    answer = 202;
+    let skew = 0;
+    let stops = 0;
+    const { clock, link } = gatewayClock(100, { now: () => Date.now() + skew, resumeCheckMs: 20, resumeJumpMs: 5000, stillAwakeMs: 150 });
+    clock.start();
+    await Bun.sleep(170); // handed over at 100 ms
+    expect(clock.asleep).toBe(true);
+    clock.hold("turn"); // work that started as the gateway took it
+    await Bun.sleep(250); // relinked as never suspended at ~250 ms; the turn keeps it up and linked
+    expect(link.starts).toBe(1);
+    expect(link.up).toBe(true);
+    const starts = link.starts;
+    const stop = link.stop;
+    link.stop = () => (stops++, stop());
+    skew = 3_600_000;
+    await Bun.sleep(60);
+    expect(stops).toBe(1);
+    expect(link.starts).toBe(starts + 1);
+    expect(link.up).toBe(true);
+    clock.stop();
+  });
+
+  test("a stall with no hand-over (the CPU starved, not suspended) keeps the relay link and the devices on it (Dough, 2026-12-03)", async () => {
     received.length = 0;
     answer = 202;
     let skew = 0;
@@ -223,12 +247,13 @@ describe("the gateway clock", () => {
     link.stop = () => (stops++, stop());
     clock.start();
     await Bun.sleep(60);
+    for (const s of [6_000, 12_000, 30_000]) {
+      skew = s; // the server froze s ms, again and again
+      await Bun.sleep(60);
+    }
     expect(stops).toBe(0);
-    skew = 3_600_000;
-    await Bun.sleep(60);
-    expect(stops).toBe(1);
-    expect(link.starts).toBe(1);
-    expect(link.up).toBe(true);
+    expect(link.starts).toBe(0);
+    expect(received).toHaveLength(0);
     clock.stop();
   });
 
@@ -391,9 +416,10 @@ describe("the gateway clock", () => {
     heartbeats.length = 0;
     answer = 202;
     let skew = 0;
-    const { clock } = gatewayClock(60_000, { heartbeatMs: 60_000, now: () => Date.now() + skew, resumeCheckMs: 20, resumeJumpMs: 500 });
+    const { clock } = gatewayClock(100, { heartbeatMs: 60_000, now: () => Date.now() + skew, resumeCheckMs: 20, resumeJumpMs: 500 });
     clock.start();
-    await Bun.sleep(60);
+    await Bun.sleep(250);
+    expect(clock.asleep).toBe(true); // handed over
     expect(heartbeats).toHaveLength(0);
     skew = 3_600_000;
     await Bun.sleep(100);
