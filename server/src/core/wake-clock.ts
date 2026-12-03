@@ -218,6 +218,11 @@ export class GatewayClock extends WakeRecord implements WakeClock {
   private stopped = true;
   /** Asked and accepted: the machine is being suspended. */
   asleep = false;
+  /**
+   * A hand-over the gateway took that no resume has followed yet: only then can the machine be suspended (the cloud
+   * suspends a Machine only for an idle hand-over, control.ts suspendIdle), even after the still-awake relink.
+   */
+  private mayBeSuspended = false;
   /** A scheduled run just finished with no recent user action: the short window applies. */
   private afterRun = false;
   /** When a person last did something on a device (wall clock, ms). */
@@ -235,6 +240,7 @@ export class GatewayClock extends WakeRecord implements WakeClock {
   start(): void {
     this.stopped = false;
     this.asleep = false;
+    this.mayBeSuspended = false;
     this.afterRun = false;
     this.arm();
     this.watchForResume();
@@ -313,6 +319,9 @@ export class GatewayClock extends WakeRecord implements WakeClock {
    * relink, work that started as the gateway took it), and a link from before a freeze can't be trusted. So:
    * make the link afresh (the knock that woke it is waiting at the relay) and start the idle window again.
    * Still running long after the hand-over means the suspend never came: relink too.
+   * With no hand-over since the last resume the machine can't have been suspended: a jump is the server stalling
+   * (the CPU starved by a browser, 2026-12-03: Dough relinked 15 times in 10 minutes, each cutting the phone off
+   * as "asleep"), so the link stays; a link that really died ends by its own silence watch.
    */
   private watchForResume(): void {
     const now = this.o.now ?? Date.now;
@@ -323,11 +332,15 @@ export class GatewayClock extends WakeRecord implements WakeClock {
     clearInterval(this.watch);
     this.watch = setInterval(() => {
       const t = now();
-      const resumed = t - last > (this.asleep ? jumpAsleep : jump);
+      const gap = t - last;
+      const resumed = gap > (this.asleep ? jumpAsleep : jump);
       last = t;
       if (this.stopped) return;
-      if (resumed) {
+      if (resumed && !this.mayBeSuspended) {
+        log.info("stalled, not suspended (no hand-over): keeping the relay link", { stalledMs: gap });
+      } else if (resumed) {
         log.info("resumed: relinking to the relay");
+        this.mayBeSuspended = false;
         this.asleep = false;
         this.afterRun = false;
         this.o.link.stop();
@@ -390,6 +403,7 @@ export class GatewayClock extends WakeRecord implements WakeClock {
       // Taken: the suspend is coming whatever starts now (work that started while asking freezes with the
       // machine and carries on after the resume, which the watcher notices).
       this.asleep = true;
+      this.mayBeSuspended = true;
       this.afterRun = false;
       this.handedOverAt = (this.o.now ?? Date.now)();
       log.info("idle: asked the gateway to suspend this machine", { nextDueAt: next?.at, nextUserDueAt: nextUser?.at });

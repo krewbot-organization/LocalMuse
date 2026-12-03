@@ -114,6 +114,12 @@ describe("a hosted machine resumed, then replaced", () => {
   let gw: FakeGateway;
   let t: TestServer;
   let skew = 0;
+  let clock: GatewayClock;
+  /**
+   * A resume follows a hand-over the gateway took (the cloud suspends for nothing else): marked as taken, without
+   * its goodnight, which would end the test's own connection.
+   */
+  const handedOver = () => ((clock as unknown as { mayBeSuspended: boolean }).mayBeSuspended = true);
 
   beforeAll(async () => {
     const m = await machineFiles(9);
@@ -124,14 +130,14 @@ describe("a hosted machine resumed, then replaced", () => {
       ...m.files,
       interfaces: {
         wakeClock: (d) =>
-          new GatewayClock({
+          (clock = new GatewayClock({
             ...d,
             idleMs: () => 600_000,
             heartbeatMs: 1100,
             now: () => Date.now() + skew,
             resumeCheckMs: 20,
             resumeJumpMs: 5000,
-          }),
+          })),
       },
     });
   }, 60_000);
@@ -143,6 +149,7 @@ describe("a hosted machine resumed, then replaced", () => {
   test("on resume the up report goes out again, though nothing changed", async () => {
     await until("a heartbeat", () => gw.of("lm-heartbeat").length > 0); // up and settled
     const before = gw.of("lm-devices").length;
+    handedOver();
     skew = 3_600_000;
     const reports = await until("the up report after the resume", () => gw.of("lm-devices").length > before && gw.of("lm-devices"));
     expect(reports.at(-1)).toMatchObject({ generation: 9, dids: [] });
@@ -158,6 +165,7 @@ describe("a hosted machine resumed, then replaced", () => {
     expect(parking.parked()).toBe(false);
     parking.idleAnswered({ state: "suspending", parksAt: now + 600, parkNoticeAt: now - 1 }); // the next hand-over's answer
     const alert = t.host.waitFor((e) => e.type === "alert" && e.title === PARK_NOTICE.title, 5000);
+    handedOver();
     skew += 3_600_000;
     await alert; // within the resume check, not the minute's tick
     expect(parking.lastUseAt()).toBe(used);
