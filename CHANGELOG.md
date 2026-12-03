@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.3...v0.10.0) (2026-12-03)
+
+
+### Features
+
+* buy and manage KrewBot Cloud on the Mac with Stripe ([#76](https://github.com/krewbot-organization/LocalMuse/issues/76)) ([b191ed3](https://github.com/krewbot-organization/LocalMuse/commit/b191ed36501875055225765125c995beb531e3f1))
+* iPhone layout like Muse, and the Mac Library and Spaces like Muse ([#77](https://github.com/krewbot-organization/LocalMuse/issues/77)) ([149b64b](https://github.com/krewbot-organization/LocalMuse/commit/149b64b82b7989c4df2522887f629940e506241b))
+* Mac layout like Muse (rail, chats column, assistant panel, add assistant) ([#74](https://github.com/krewbot-organization/LocalMuse/issues/74)) ([8d73fd1](https://github.com/krewbot-organization/LocalMuse/commit/8d73fd15c34d19ad90ce603da54c0c7326c20ff4))
+* memory the Muse way, and Library → System files on the Mac ([#75](https://github.com/krewbot-organization/LocalMuse/issues/75)) ([60115df](https://github.com/krewbot-organization/LocalMuse/commit/60115df6c6648a19357d123609653de31871d929))
+
+
+### Bug Fixes
+
+* Muse layout follow-ups (drawer under the clock, assistant names, Mac caret, UI tests) ([#79](https://github.com/krewbot-organization/LocalMuse/issues/79)) ([b276377](https://github.com/krewbot-organization/LocalMuse/commit/b276377658c7fa8a788f969a1f4369770c9954f0))
+
 ## [0.9.3](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.2...v0.9.3) (2026-12-02)
 
 
