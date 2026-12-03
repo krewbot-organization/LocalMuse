@@ -455,7 +455,7 @@ extension AccountTests {
         XCTAssertEqual(AccountJoin.state(after: URLError(.timedOut)), .waking, "asleep or offline: it joins when it's next up")
         // D200: the account's assistants are hosted (D193): never "Waiting for your Mac".
         XCTAssertEqual(AccountJoin.text(.waking, name: "Ada"), "Waking your assistant…")
-        XCTAssertEqual(AccountJoin.text(.needsApple, name: "Ada"), "Sign in again to add Ada")
+        XCTAssertEqual(AccountJoin.text(.needsApple, name: "Ada"), "Add your assistant Ada")
         XCTAssertEqual(AccountJoin.text(.approval, name: "Ada"), "Waiting for approval on your other devices")
         XCTAssertNil(AccountJoin.text(.gone, name: "Ada"))
     }
