@@ -515,39 +515,37 @@ final class PhoneUITests: XCTestCase {
         add(a)
     }
 
-    /// Open browsers are drawer rows above the side chats, and there's none while none is open (2026-12-01). Run
+    /// The open browsers are the panel's Browser tab, each live (Muse's, 2026-12-03); none in the side menu. Run
     /// with and without KREWBOT_SEED_BROWSER=1 to check both.
-    func testWebSectionOnlyWhileABrowserIsOpen() {
+    func testTheBrowserTabShowsWhatsOpen() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.phoneDrawer()
-        let chats = app.staticTexts["SIDE CHATS"]
-        XCTAssertTrue(chats.waitForExistence(timeout: 15))
-        let row = app.descendants(matching: .any)["drawer.browser"].firstMatch
+        XCTAssertFalse(app.descendants(matching: .any)["drawer.browser"].exists, "a browser in the side menu")
+        app.phoneCloseDrawer()
+        app.phonePanel("browser")
         if hasSeededBrowser {
-            XCTAssertTrue(row.waitForExistence(timeout: 20), "no row for the open browser")
-            XCTAssertLessThan(row.frame.minY, chats.frame.minY, "the browser isn't above the side chats")
+            XCTAssertTrue(app.buttons["browser.open"].firstMatch.waitForExistence(timeout: 20), "no live browser in the tab")
+            app.waitFor("1 browser session", timeout: 10)
+            attachSettled(app, "panel-browser-tab")
         } else {
-            XCTAssertFalse(row.waitForExistence(timeout: 3), "a browser row with no browser open")
+            app.waitFor("Nothing open", timeout: 10)
         }
     }
 
-    /// An open browser sits under a "Browser" title, Friends after it (owner, 2026-12-03).
-    func testOpenBrowsersHaveTheirOwnTitle() throws {
+    /// An open browser is live in the chat that opened it (Muse's card, 2026-12-03).
+    func testAnOpenBrowserIsLiveInItsChat() throws {
+        try requireSeededBrowser()
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.phoneDrawer()
-        let row = app.descendants(matching: .any)["drawer.browser"].firstMatch
-        guard row.waitForExistence(timeout: 10) else { throw XCTSkip("no browser open") }
-        let title = app.staticTexts["BROWSER"]
-        XCTAssertTrue(title.exists, "no Browser title over the open browsers")
-        XCTAssertLessThan(title.frame.minY, row.frame.minY, "the Browser title isn't above its rows")
-        attachSettled(app, "drawer-browser-section")
+        XCTAssertTrue(app.buttons["browser.open"].firstMatch.waitForExistence(timeout: 20), "no live browser card in the chat")
+        app.waitFor("Seeded page", timeout: 10)
+        attachSettled(app, "chat-browser-card")
     }
 
     func testLiveBrowserTakeOverAndHandBack() throws {
         try requireSeededBrowser()
-        // An open browser is a row at the top of the side menu, while it's open.
+        // An open browser is a live card in its chat, while it's open.
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.phoneDrawerRow("Seeded page").tap()
+        app.buttons["browser.open"].firstMatch.tap()
         // The screencast shows, and the user can take over, tap the page's box (the keyboard comes up), type
         // straight into the page (the box's text becomes its title) and hand back.
         let live = app.descendants(matching: .any)["browser.live"]

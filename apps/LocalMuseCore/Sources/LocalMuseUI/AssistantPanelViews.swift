@@ -17,13 +17,15 @@ extension View {
 
 /// What the assistant's side panel shows (Muse's panel, owner 2026-12-02).
 enum AssistantPanelTab: String, CaseIterable, Identifiable {
-    case schedules, background, approvals, identity
+    // Browser between Approvals and Identity, as Muse's iPhone panel (owner, 2026-12-03).
+    case schedules, background, approvals, browser, identity
     var id: String { rawValue }
     var title: String {
         switch self {
         case .schedules: "Schedules"
         case .background: "Background"
         case .approvals: "Approvals"
+        case .browser: "Browser"
         case .identity: "Identity"
         }
     }
@@ -32,6 +34,7 @@ enum AssistantPanelTab: String, CaseIterable, Identifiable {
         case .schedules: "list.bullet"
         case .background: "person.2.wave.2"
         case .approvals: "checkmark.shield"
+        case .browser: "display"
         case .identity: "touchid"
         }
     }
@@ -163,6 +166,8 @@ struct AssistantPanel: View {
                     } else {
                         ApprovalsView(session: session, openChat: openChat)
                     }
+                case .browser:
+                    PanelBrowsers(session: session)
                 case .identity:
                     AssistantIdentity(session: session)
                 }

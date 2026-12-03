@@ -134,6 +134,8 @@ public struct RootView: View {
     @State private var phonePanel = false
     @State private var phonePanelTab: AssistantPanelTab = .schedules
     @State private var phoneSheet: PhoneSheetItem?
+    /// iPhone: a browser's live view, full screen (Muse's, owner 2026-12-03), not a sheet over the tabs.
+    @State private var phoneBrowser: PhoneSheetItem?
     @State private var addingAssistant = false
     /// The chat on the Chat tab (the main chat until another is opened).
     @State private var phoneChat: String?
@@ -313,6 +315,15 @@ public struct RootView: View {
     private var openTracking: Int { session.trackingItems.filter { $0.state == .open && ($0.snoozedUntil ?? 0) < Int64(Date().timeIntervalSince1970 * 1000) }.count }
 
     /// Opens a chat from any screen (on the iPhone, switching to the Chat tab).
+    /// Opens a destination. On the iPhone it opens even when it's already the selection: after its page was closed
+    /// (Done), the same browser or page again changed nothing, and nothing opened (owner, 2026-12-03).
+    private func go(_ d: Destination) {
+        #if os(iOS)
+        if selection == d, sizeClass != .regular { phoneOpen(d); return }
+        #endif
+        selection = d
+    }
+
     private func openChat(_ id: String) {
         selection = .chat(id)
         preferredColumn = .detail
@@ -385,7 +396,7 @@ public struct RootView: View {
     private var chatSplit: some View {
         navigation
         .environment(\.museNavigate) { destination in
-            selection = destination
+            go(destination)
             preferredColumn = .detail
         }
         // Several assistants on this device: which one the friend is for (2026-11-27). Another one is brought to the
@@ -653,14 +664,7 @@ public struct RootView: View {
                         railIcon("Friends", "person.2", .friends, badge: session.friendsGate.badge(session.friendsToSetUp.count))
                     }
                     RailDivider()
-                    // The browsers the assistant has open, one icon each, while any is open (owner, 2026-12-01).
-                    ForEach(session.browsers) { browser in
-                        RailIcon(title: browser.title.isEmpty ? browser.url : browser.title,
-                                 symbol: browser.takenOver ? "hand.raised" : "globe",
-                                 selected: selection == .browser(browser.id), identifier: "sidebar.browser") {
-                            selection = .browser(browser.id)
-                        }
-                    }
+                    // The open browsers aren't here: they're in the assistant's panel (Browser) and live in their chat (Muse's, 2026-12-03).
                     // Muse's: the pinned Spaces, then + to create one; all of them are in the Library (owner, 2026-12-02).
                     ForEach(session.pinnedSpaces) { space in
                         RailLetterIcon(title: space.title, selected: selection == .space(space.name)) { selection = .space(space.name) }
@@ -743,7 +747,7 @@ public struct RootView: View {
                                 phonePath = NavigationPath()
                             },
                             openChat: { id in drawerOpen = false; openChat(id) },
-                            open: { d in drawerOpen = false; selection = d },
+                            open: { d in drawerOpen = false; go(d) },
                             search: { q in drawerOpen = false; searchQuery = q; selection = .search },
                             newChat: { drawerOpen = false; newChat() },
                             createSpace: {
@@ -765,7 +769,7 @@ public struct RootView: View {
         .fullScreenCover(isPresented: $phonePanel) {
             AssistantPanel(session: session, tab: $phonePanelTab, width: nil,
                            openChat: { id in phonePanel = false; openChat(id) }) { phonePanel = false }
-                .environment(\.museNavigate) { d in phonePanel = false; selection = d }
+                .environment(\.museNavigate) { d in phonePanel = false; go(d) }
         }
         .sheet(item: $phoneSheet) { item in
             NavigationStack {
@@ -773,31 +777,42 @@ public struct RootView: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { phoneSheet = nil } } }
             }
         }
+        .fullScreenCover(item: $phoneBrowser) { item in
+            NavigationStack {
+                screen(item.destination)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { phoneBrowser = nil } } }
+            }
+        }
         .sheet(isPresented: $addingAssistant) { PhoneAddAssistant { addingAssistant = false } }
         .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat))
         // Where a destination opens on the iPhone: a chat on the Chat tab; Feed, To-do and Library are tabs;
         // Approvals, Schedules and Workers in the assistant's panel; the rest as a page over the tabs.
         .onChange(of: selection, initial: true) { _, d in
-            guard let d else { return }
-            switch d {
-            case .chat(let id): phoneChat = id; tab = .chat; phonePath = NavigationPath()
-            case .feed: tab = .feed
-            case .tracking: tab = .tracking
-            case .library: tab = .library
-            case .space(let name):
-                // A page in the Library, the tab bar still there (Muse's), not a sheet over the tabs.
-                tab = .library
-                phonePath = NavigationPath()
-                if let space = session.spaces.first(where: { $0.name == name }) {
-                    // Once the Library is the stack's root (its destination for a Space is declared there).
-                    DispatchQueue.main.async { phonePath.append(space) }
-                }
-            case .approvals, .schedules, .workers:
-                phonePanelTab = d == .approvals ? .approvals : d == .workers ? .background : .schedules
-                phonePanel = true
-            default:
-                phoneSheet = PhoneSheetItem(destination: d)
+            if let d { phoneOpen(d) }
+        }
+    }
+
+    /// Where a destination opens on the iPhone (from the selection changing, or `go`).
+    private func phoneOpen(_ d: Destination) {
+        switch d {
+        case .chat(let id): phoneChat = id; tab = .chat; phonePath = NavigationPath()
+        case .feed: tab = .feed
+        case .tracking: tab = .tracking
+        case .library: tab = .library
+        case .space(let name):
+            // A page in the Library, the tab bar still there (Muse's), not a sheet over the tabs.
+            tab = .library
+            phonePath = NavigationPath()
+            if let space = session.spaces.first(where: { $0.name == name }) {
+                // Once the Library is the stack's root (its destination for a Space is declared there).
+                DispatchQueue.main.async { phonePath.append(space) }
             }
+        case .approvals, .schedules, .workers:
+            phonePanelTab = d == .approvals ? .approvals : d == .workers ? .background : .schedules
+            phonePanel = true
+        default:
+            if case .browser = d { phoneBrowser = PhoneSheetItem(destination: d) } else { phoneSheet = PhoneSheetItem(destination: d) }
         }
     }
 
