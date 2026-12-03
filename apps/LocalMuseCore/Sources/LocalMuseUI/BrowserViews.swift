@@ -41,6 +41,11 @@ struct BrowserView: View {
     /// iPhone: the last tap, in the live view: another one there soon after is a double tap, and in a field a
     /// tap on the cursor (the edit menu offers Paste).
     @State private var lastTap: (at: CGPoint, time: Date)?
+    /// iPhone: the live view zoomed in by a pinch (1 to 4, owner 2026-12-03), and moved by dragging while zoomed;
+    /// only the picture: the page itself keeps its size. `pinchFrom`: the zoom and pan when the pinch started.
+    @State private var zoom: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @State private var pinchFrom: (zoom: CGFloat, pan: CGSize)?
 
     private var browser: BrowserInfo? { session.browsers.first { $0.id == browserId } }
 
@@ -181,12 +186,21 @@ struct BrowserView: View {
             image
                 .resizable()
                 .aspectRatio(CGFloat(frame.width) / CGFloat(max(frame.height, 1)), contentMode: .fit)
+                #if os(iOS)
+                .scaleEffect(zoom)
+                .offset(pan)
+                #endif
                 .overlay {
                     GeometryReader { g in
                         let scale = Double(frame.width) / Double(max(g.size.width, 1))
                         Color.clear
                             .contentShape(Rectangle())
+                            #if os(iOS)
+                            .gesture(pointer(b, scale: scale, size: g.size, top: g.frame(in: .global).minY + lift, origin: g.frame(in: .global).origin))
+                            .simultaneousGesture(pinch(size: g.size))
+                            #else
                             .gesture(pointer(b, scale: scale, top: g.frame(in: .global).minY + lift, origin: g.frame(in: .global).origin))
+                            #endif
                             #if os(macOS)
                             // Typing goes straight to the page once it's been clicked.
                             .focusable()
@@ -297,45 +311,60 @@ struct BrowserView: View {
     /// Like Safari: a long press on text selects the word (a press and hold anywhere else, so Press & Hold
     /// checks still work), holding and dragging selects, a double tap selects a word, and a tap on the cursor
     /// in a field shows Paste. `origin` is where the live view is in the window, for the edit menu.
-    private func pointer(_ b: BrowserInfo, scale: Double, top: CGFloat, origin: CGPoint) -> some SwiftUI.Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+    private func pointer(_ b: BrowserInfo, scale: Double, size: CGSize, top: CGFloat, origin: CGPoint) -> some SwiftUI.Gesture {
+        // Where a point of the live view is on the page, through the zoom.
+        func page(_ p: CGPoint) -> (x: Double, y: Double) {
+            let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            return (((p.x - c.x - pan.width) / zoom + c.x) * scale, ((p.y - c.y - pan.height) / zoom + c.y) * scale)
+        }
+        return DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { v in
-                guard b.takenOver else { return }
                 if gesture == nil {
-                    let started = PointerState(start: v.startLocation)
+                    var started = PointerState(start: v.startLocation)
+                    started.panFrom = pan
+                    gesture = started
                     gesture = started
                     // Still pressed and not scrolling after a moment: the button goes down there.
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(300))
-                        guard let now = gesture, now.id == started.id, !now.scrolling, !now.held else { return }
+                        guard b.takenOver, let now = gesture, now.id == started.id, !now.scrolling, !now.held, !now.pinched else { return }
                         gesture?.held = true
-                        enqueue(BrowserInput(id: b.id, kind: .down, x: now.start.x * scale, y: now.start.y * scale))
+                        let at = page(now.start)
+                        enqueue(BrowserInput(id: b.id, kind: .down, x: at.x, y: at.y))
                     }
                 }
-                guard var g = gesture else { return }
+                guard var g = gesture, !g.pinched else { return }
                 let moved = hypot(v.location.x - g.start.x, v.location.y - g.start.y)
                 if g.held {
                     // A drag: send moves, a few points apart.
                     if hypot(v.location.x - g.last.x, v.location.y - g.last.y) >= 4 {
                         g.last = v.location
-                        enqueue(BrowserInput(id: b.id, kind: .move, x: v.location.x * scale, y: v.location.y * scale))
+                        let at = page(v.location)
+                        enqueue(BrowserInput(id: b.id, kind: .move, x: at.x, y: at.y))
                     }
                 } else if moved > 12 {
                     g.scrolling = true
+                }
+                // Zoomed in: a drag moves the picture (the page scrolls past its edge, when it's let go).
+                if g.scrolling && zoom > 1 {
+                    pan = clamped(CGSize(width: g.panFrom.width + v.translation.width, height: g.panFrom.height + v.translation.height), size: size)
                 }
                 gesture = g
             }
             .onEnded { v in
                 defer { gesture = nil }
-                guard b.takenOver, let g = gesture else { return }
+                guard b.takenOver, let g = gesture, !g.pinched else { return }
                 let at = CGPoint(x: origin.x + v.location.x, y: origin.y + v.location.y)
                 if g.held {
                     let dragged = g.last != g.start
-                    enqueue(BrowserInput(id: b.id, kind: .up, x: v.location.x * scale, y: v.location.y * scale), menuAt: dragged ? at : nil)
+                    let up = page(v.location), start = page(g.start)
+                    enqueue(BrowserInput(id: b.id, kind: .up, x: up.x, y: up.y), menuAt: dragged ? at : nil)
                     // Held still: on text, the word there is selected.
-                    if !dragged { enqueue(BrowserInput(id: b.id, kind: .word, x: g.start.x * scale, y: g.start.y * scale), menuAt: at) }
+                    if !dragged { enqueue(BrowserInput(id: b.id, kind: .word, x: start.x, y: start.y), menuAt: at) }
                 } else if g.scrolling {
-                    enqueue(BrowserInput(id: b.id, kind: .scroll, deltaY: -v.translation.height * scale))
+                    // Zoomed: only what went past the picture's edge scrolls the page.
+                    let past = zoom > 1 ? g.panFrom.height + v.translation.height - pan.height : v.translation.height
+                    if abs(past) > 1 { enqueue(BrowserInput(id: b.id, kind: .scroll, deltaY: -past / zoom * scale)) }
                 } else {
                     // Where the tap is in the window, to lift the page above the keyboard if it comes up.
                     tapY = top + g.start.y
@@ -343,10 +372,38 @@ struct BrowserView: View {
                     let double = near && Date().timeIntervalSince(lastTap!.time) < 0.4
                     lastTap = double ? nil : (g.start, Date())
                     // A second tap: a double click (selects a word); in a field with the keyboard up, on the cursor.
-                    enqueue(BrowserInput(id: b.id, kind: .click, x: g.start.x * scale, y: g.start.y * scale, clicks: double ? 2 : 1),
+                    let start = page(g.start)
+                    enqueue(BrowserInput(id: b.id, kind: .click, x: start.x, y: start.y, clicks: double ? 2 : 1),
                             menuAt: double || (near && keyboardUp) ? at : nil)
                 }
             }
+    }
+
+    /// Pinch to zoom the live view in (to 4×) around the fingers, and back out; at 1× it's as it was.
+    private func pinch(size: CGSize) -> some SwiftUI.Gesture {
+        MagnifyGesture()
+            .onChanged { v in
+                // Two fingers: whatever the first one started isn't a tap, press or scroll on the page.
+                gesture?.pinched = true
+                let from = pinchFrom ?? (zoom, pan)
+                if pinchFrom == nil { pinchFrom = from }
+                let z = min(max(from.zoom * v.magnification, 1), 4)
+                // The spot under the fingers stays under them.
+                let p = CGPoint(x: v.startLocation.x - size.width / 2, y: v.startLocation.y - size.height / 2)
+                zoom = z
+                pan = clamped(CGSize(width: p.x - (p.x - from.pan.width) * z / from.zoom,
+                                     height: p.y - (p.y - from.pan.height) * z / from.zoom), size: size)
+            }
+            .onEnded { _ in
+                pinchFrom = nil
+                if zoom < 1.05 { withAnimation(.snappy) { zoom = 1; pan = .zero } }
+            }
+    }
+
+    /// The picture never shows past its edges.
+    private func clamped(_ offset: CGSize, size: CGSize) -> CGSize {
+        let w = (zoom - 1) * size.width / 2, h = (zoom - 1) * size.height / 2
+        return CGSize(width: min(max(offset.width, -w), w), height: min(max(offset.height, -h), h))
     }
 
     #endif
@@ -1089,6 +1146,10 @@ private struct PointerState {
     var last: CGPoint
     var scrolling = false
     var held = false
+    /// iPhone: a second finger came: it's a pinch (zoom), nothing on the page.
+    var pinched = false
+    /// iPhone: where the zoomed picture was when the drag started.
+    var panFrom = CGSize.zero
     init(start: CGPoint) {
         self.start = start
         self.last = start
