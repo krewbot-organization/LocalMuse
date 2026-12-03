@@ -20,6 +20,19 @@ private struct StaysAtEnd: ViewModifier {
     }
 }
 
+/// iOS 18 and macOS 15 say when the person is moving the scroll view (their finger on it, or its fling after).
+private struct TracksDragging: ViewModifier {
+    let changed: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, macOS 15, *) {
+            content.onScrollPhaseChange { _, phase in changed(phase == .tracking || phase == .interacting || phase == .decelerating) }
+        } else {
+            content
+        }
+    }
+}
+
 struct ChatView: View {
     let session: Session
     let chat: Chat
@@ -35,6 +48,8 @@ struct ChatView: View {
     @State private var focusedField: String?
     /// The scrolls that follow the first one to the end (see settleAtBottom); a newer request replaces it.
     @State private var settleTask: Task<Void, Never>?
+    /// The person's finger is on the chat (iOS 18, macOS 15): nothing scrolls it to the end meanwhile.
+    @State private var dragging = false
     /// A width change waiting for the resize to finish, and whether the chat was at its end when it began.
     @State private var resizeTask: Task<Void, Never>?
     @State private var resizeWasAtBottom = false
@@ -224,7 +239,7 @@ struct ChatView: View {
                 .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.width, height: $0.size.height + $0.safeAreaInsets.bottom) } action: { size in
                     if chatWidth == 0 { chatWidth = size.width }
                     guard Self.widthChanged(from: chatWidth, to: size.width) || resizeTask != nil else {
-                        if Self.followsEnd(atBottom: atBottom, focusedField: focusedField) { settleAtBottom(proxy) }
+                        if Self.followsEnd(atBottom: atBottom, focusedField: focusedField, dragging: dragging) { settleAtBottom(proxy) }
                         return
                     }
                     if resizeTask == nil { resizeWasAtBottom = atBottom }
@@ -264,7 +279,11 @@ struct ChatView: View {
                 .onChange(of: scenePhase) { old, new in
                     if old == .active { atBottomWhenLeft = atBottom } else if new == .active, atBottomWhenLeft { settleAtBottom(proxy) }
                 }
-                .modifier(StaysAtEnd { settleAtBottom(proxy) })
+                .modifier(StaysAtEnd { if !dragging { settleAtBottom(proxy) } })
+                .modifier(TracksDragging { on in
+                    dragging = on
+                    if on { settleTask?.cancel() }
+                })
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 0) {
                         // Its running workers (D45; the Workers screen lists them too, D46): each its status and Stop, gone when it ends.
@@ -379,7 +398,7 @@ struct ChatView: View {
         settleTask = Task { @MainActor in
             for delay in [0.05, 0.3, 0.8] {
                 try? await Task.sleep(for: .seconds(delay))
-                if Task.isCancelled { return }
+                if Task.isCancelled || dragging { return }
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
         }
@@ -397,13 +416,18 @@ struct ChatView: View {
 
     /// Whether the chat keeps to its newest message when its room changes or a message comes: only at the end, and
     /// not while a card's field has the keyboard (it would scroll the field away as the person types or pastes).
-    static func followsEnd(atBottom: Bool, focusedField: String?) -> Bool { atBottom && focusedField == nil }
+    /// Never while the person is dragging it: a new chat's first message is shorter than the screen, so its end
+    /// stays in view and every frame of the keyboard going down pulled it back under their finger (it flickered
+    /// when scrolled up, seen 2026-12-02).
+    static func followsEnd(atBottom: Bool, focusedField: String?, dragging: Bool = false) -> Bool {
+        atBottom && focusedField == nil && !dragging
+    }
 
     /// How long the keyboard takes to come up, before the focused card is scrolled into view.
     static let keyboardSettleSeconds = 0.35
 
     private func follow(_ proxy: ScrollViewProxy, animated: Bool, flagsNew: Bool = true) {
-        guard Self.followsEnd(atBottom: atBottom, focusedField: focusedField) else {
+        guard Self.followsEnd(atBottom: atBottom, focusedField: focusedField, dragging: dragging) else {
             if flagsNew { newBelow = true }
             return
         }

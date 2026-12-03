@@ -51,4 +51,11 @@ final class FreeLimitCardTests: XCTestCase {
         XCTAssertFalse(ChatView.followsEnd(atBottom: true, focusedField: "m1"))
         XCTAssertFalse(ChatView.followsEnd(atBottom: false, focusedField: nil))
     }
+
+    /// A new chat's first message is shorter than the screen, so its end is always in view: scrolled up, every
+    /// keyboard frame pulled it back to the end under the finger and it flickered (2026-12-02). Never while dragging.
+    func testTheChatNeverFollowsItsEndWhileDragged() {
+        XCTAssertFalse(ChatView.followsEnd(atBottom: true, focusedField: nil, dragging: true))
+        XCTAssertTrue(ChatView.followsEnd(atBottom: true, focusedField: nil, dragging: false))
+    }
 }
