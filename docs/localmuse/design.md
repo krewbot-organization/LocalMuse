@@ -875,6 +875,84 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   may edit it, and tells you), and **MEMORY.md**, what it knows about you (the Feed's interests under a Feed
   heading). The agent maintains them with its file tools; the folder is a git repo, committed once per agent
   reply that changed it.
+- **Memory (decided 2026-12-02, replacing the two pages of 2026-11-30):** Meta Muse's mechanism (facts pulled from
+  chats in the background, a page per person or topic, facts with their sources, a forget flow, a nightly
+  summary), made smaller. To be built in three steps: (1) facts, pages, the index, the after-chat pass and the
+  protection of the user's edits; (2) memory search, the nightly pass and NOW.md; (3) forgetting. Until each
+  step ships, the two pages above it stay as they are.
+  - **The folder** (`~/KrewBot/memory`, still a git repo):
+    - **SOUL.md**, who the assistant is: it may edit it and tells you; the passes never write it.
+    - **USER.md**, who you are: name, how to address you, time zone, work, preferences. Small (~0.5k tokens)
+      and stable, so it stays separate from MEMORY.md.
+    - **MEMORY.md**, the other lasting facts (~2k tokens), and the Feed's interests under a Feed heading.
+    - **NOW.md**, the nightly summary: current projects, commitments, open threads (~1.5k tokens).
+    - **pages/<slug>.md**, one per person, group or topic (~1k tokens each). Line 1 is
+      `<Name>: <summary>. Also: <other names, other languages>`, at most 200 characters. Slugs are
+      `[a-z0-9-]+` only (a trust boundary); a taken one gets `-2`.
+    - **INDEX.md**, one line per page (`[[slug]] <line 1>`, the slug when line 1 is missing), ranked by bullet
+      count and how recently the page changed. Code rebuilds it in `Wiki.commitNow`, so every writer (a reply,
+      a pass, an edit, Undo) keeps it current; it's excluded from git.
+  - **Every prompt** gets SOUL, USER, MEMORY, NOW and the top 30 index lines (~6k tokens), most stable first
+    (SOUL, the built-in instructions, USER, then MEMORY, NOW, the index) so prompt caching keeps the prefix. The
+    check-in's and the news pass's prompts (`jobSystemPrompt`) get the same. Friend sessions get no memory.
+  - **Facts** are rows in the server's database (so backups and live migration carry them), after Muse's
+    `memory.claims`: `facts(id, at, type, confidence, text, quote, chat_id, message_id, page, replaces, status,
+    valid_until, reinforced_at)` with an FTS5 table over `text`. Types: fact, preference, event, relationship,
+    boundary, correction; confidence high, medium or low; status active, superseded, expired or retracted. A
+    fact is tied to its bullet by its exact text. No embeddings: the index does that job (below), and a vector
+    column can be added later if it misses things.
+  - **Who writes, one writer per fact:**
+    - **The reply** writes only when the user says to remember something or corrects it. In `afterTurn`, the
+      lines its commit added are recorded as facts from that message, with no model call.
+    - **The after-chat pass**, 10 minutes after a chat goes quiet (or at start, for chats with messages newer
+      than kv `memory.pass`): one hidden run with its own short prompt reads only the user's messages and the
+      agent's replies to them, with USER, MEMORY and the index, and returns facts as JSON (type, confidence,
+      text, quote, message id, page, the fact it replaces; line 1 for a new page). Code keeps a fact only if
+      its quote is in the cited message and that message is the user's or the agent's reply (memory takes
+      only what the user said or the agent concluded, never mail, pages or other people); a fact seen again
+      bumps `reinforced_at`; a newer one marks the old one superseded and replaces its bullet. One commit,
+      "Memory from <chat>".
+    - **The nightly pass**, once a night and only if facts were added since kv `memory.night`: condenses each
+      page over its cap, refreshes the pages' line 1, and rewrites NOW.md. When the server was off for more
+      than a day, it's queued right after the next after-chat pass instead of running at start.
+    - Both passes run on Sonnet on the Claude track (subscription or Anthropic key), otherwise the fast
+      model (§6). No new setting.
+  - **The user's edits win.** A bullet is tied to its fact by exact text, and a pass only ever replaces a line
+    an active fact points at. When the user's edit or Undo removes or rewrites a bullet, its fact is retracted
+    (a bullet only moved, regrouped or reordered, keeps it), so no pass touches that line again; a newer fact
+    on the same subject becomes a new bullet. A pass reads and writes the pages under the wiki's lock and backs
+    off when a turn is running, so it never overwrites an edit (step 1, 2026-12-02: simpler than `git blame`
+    on commit subjects, same result). The nightly pass's condensed page or new NOW.md is rejected if it drops
+    a line no fact points at, or the Feed heading.
+  - **Finding things, LLM-wiki style:** the index lines in the prompt, then the page (file tools); else the
+    whole INDEX.md (~55 tokens a page) or a grep of the folder; else `memory_search` (FTS5 over facts, each hit
+    with its page, status, source message and the facts it replaced), then `search_chats`. The "Also:" names
+    let a question asked in other words or another language find the page. Bullets from before this version
+    have no fact rows: the index, the page or grep find them.
+  - **Forgetting** (`memory_forget`): a plan first (pages, lines, facts, and what it can't reach), then on the
+    user's confirmation, under the wiki's lock: the facts are retracted, the lines removed (a "Forget" commit
+    Undo refuses), the matching messages deleted from `messages_fts` (the chats stay readable), and the
+    folder's history rewritten with core git (`fast-export`, the lines dropped from every blob,
+    `fast-import --force`, then reflog expiry, `gc --prune=now`, and the `.git.broken-*` copies deleted). It
+    says "forgotten" only when no stored object and no search finds it. Commit subjects survive the rewrite, so
+    edit protection keeps working (tested on a scratch repo, 2026-12-02). Out of reach, and the plan says so:
+    backups (Time Machine, the user's own `/data` backups), telemetry already sent, compaction checkpoints and
+    the engines' own session files.
+  - **Existing users:** MEMORY.md stays as it is, and USER.md starts empty; the after-chat pass reads chats from
+    the update on (its cursor starts at the newest message), and puts new who-they-are facts in USER.md. The
+    nightly pass (step 2) can move old ones.
+  - **Built (2026-12-02), in three steps:** (1) facts, USER.md, pages, the index, the after-chat pass and edit
+    protection; (2) `memory_search`, the nightly pass and NOW.md; (3) forget. Settled while building:
+    - The nightly pass runs in the first hourly tick from 2 to 6 local time unless it ran since 2 that morning, so
+      a catch-up in the evening never moves it into the day. Its cursor is its start time. A page that changed while
+      the model answered keeps that change; expired bullets are dropped from the model's text too. User lines are
+      the lines added by `Edit …`/`Undo…` commits still on the page (`git log --grep`, no cap).
+    - Forget matches whole words, any case ("ann" isn't "annual"), and refuses the memory's own file names
+      ("memory", "user", "now"…). A page whose slug or line 1 names the subject goes whole, from every commit. After
+      a forget the after-chat pass starts after the newest message (chats of the last minutes before it aren't
+      remembered), and a pass that was running throws its result away.
+    - The agent writes memory itself only when asked to remember or correcting; in a live run a free model wrote
+      what the user said about themselves anyway until the instruction said so outright.
 - **Identity:**
   - **The assistant's name (name D18–D20):** one name per assistant, its own: settings.json `assistantName`,
     what it calls itself and what the switcher, the account page, notifications and friends show. Renaming it
@@ -890,6 +968,13 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - Built-in instructions are ours and update with the app.
   - The **SOUL.md and MEMORY.md cards** at the end of Settings → KrewBot open each page to read and edit, with
     Undo for the assistant's latest change.
+    Only those two, as in Muse, here and in the assistant's panel (2026-12-02); `memory.get/set/undo` also take
+    `user`, `now` and a page path, and `memory.list` lists the pages.
+  - **Library → System files** (Mac, 2026-12-02, after Muse's Library): the assistant's whole folder (`~/KrewBot`)
+    as a table (Name, Type, Last modified, Size), folders first, a folder opening in place. Any text file opens
+    to read and save (`files.list/get/set`); hidden files and symlinks are left out, and a save over a newer
+    change is refused. A memory page saved there is the user's edit (`Edit X`, so the passes keep its lines);
+    `INDEX.md` is read-only, rebuilt by code.
 
 ## 8. Agent tools: our MCP endpoint
 

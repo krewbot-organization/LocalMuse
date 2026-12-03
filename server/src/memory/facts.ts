@@ -1,0 +1,190 @@
+// Memory's facts (design §7, decided 2026-12-02): one row per fact, after Muse's memory.claims. A fact is tied to its
+// bullet on a page by its exact text, nothing else. facts_fts is written with the row, so search is never stale.
+import { toFtsQuery } from "../chats/chat-store.ts";
+import { newId } from "../core/ids.ts";
+import type { Db } from "../db/database.ts";
+
+export const FACT_TYPES = ["fact", "preference", "event", "relationship", "boundary", "correction"] as const;
+export const CONFIDENCES = ["high", "medium", "low"] as const;
+export type FactType = (typeof FACT_TYPES)[number];
+export type Confidence = (typeof CONFIDENCES)[number];
+export type FactStatus = "active" | "superseded" | "expired" | "retracted";
+
+export interface Fact {
+  id: string;
+  at: number;
+  type: FactType;
+  confidence: Confidence;
+  text: string;
+  quote: string;
+  chat_id: string | null;
+  message_id: string | null;
+  page: string;
+  replaces: string | null;
+  status: FactStatus;
+  /** A fact true only until then ("this week"): the nightly pass expires it and takes its bullet off. */
+  valid_until: number | null;
+  reinforced_at: number | null;
+}
+
+export type NewFact = Pick<Fact, "type" | "confidence" | "text" | "quote" | "page"> &
+  Partial<Pick<Fact, "chat_id" | "message_id" | "replaces" | "valid_until">>;
+
+export class Facts {
+  constructor(
+    private readonly db: Db,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  add(f: NewFact): string {
+    const id = newId();
+    this.db
+      .query(
+        "INSERT INTO facts (id, at, type, confidence, text, quote, chat_id, message_id, page, replaces, valid_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        id,
+        this.now(),
+        f.type,
+        f.confidence,
+        f.text,
+        f.quote,
+        f.chat_id ?? null,
+        f.message_id ?? null,
+        f.page,
+        f.replaces ?? null,
+        f.valid_until ?? null,
+      );
+    this.db.query("INSERT INTO facts_fts (text, fact_id) VALUES (?, ?)").run(f.text, id);
+    return id;
+  }
+
+  get(id: string): Fact | undefined {
+    return (this.db.query("SELECT * FROM facts WHERE id = ?").get(id) as Fact | null) ?? undefined;
+  }
+
+  /** The active fact with this exact text on this page, if any (a fact said again isn't a new one). */
+  active(text: string, page: string): Fact | undefined {
+    return (
+      (this.db.query("SELECT * FROM facts WHERE text = ? AND page = ? AND status = 'active' LIMIT 1").get(text, page) as Fact | null) ??
+      undefined
+    );
+  }
+
+  reinforce(id: string): void {
+    this.db.query("UPDATE facts SET reinforced_at = ? WHERE id = ?").run(this.now(), id);
+  }
+
+  /**
+   * Facts no longer true or no longer wanted: superseded by a newer one, expired, or retracted (the user removed the
+   * bullet). A retracted fact leaves search; the others stay findable, with their status.
+   */
+  setStatus(ids: string[], status: Exclude<FactStatus, "active">): void {
+    for (const id of ids) {
+      this.db.query("UPDATE facts SET status = ? WHERE id = ?").run(status, id);
+      if (status === "retracted") this.db.query("DELETE FROM facts_fts WHERE fact_id = ?").run(id);
+    }
+  }
+
+  /** The active facts on a page whose text is one of `texts` (bullet texts, markers already stripped). */
+  onPage(page: string, texts: string[]): Fact[] {
+    if (!texts.length) return [];
+    const wanted = new Set(texts);
+    return (this.db.query("SELECT * FROM facts WHERE page = ? AND status = 'active'").all(page) as Fact[]).filter((f) =>
+      wanted.has(f.text),
+    );
+  }
+
+  /** Active facts added after `since`. */
+  addedSince(since: number): Fact[] {
+    return this.db.query("SELECT * FROM facts WHERE at > ? AND status = 'active' ORDER BY at").all(since) as Fact[];
+  }
+
+  /** Active facts whose time ran out. */
+  due(): Fact[] {
+    return this.db
+      .query("SELECT * FROM facts WHERE status = 'active' AND valid_until IS NOT NULL AND valid_until < ?")
+      .all(this.now()) as Fact[];
+  }
+
+  /** memory_search: facts matching the words, best first, retracted ones never. */
+  search(query: string, limit = 15): Fact[] {
+    const match = toFtsQuery(query);
+    if (!match) return [];
+    return this.db
+      .query("SELECT f.* FROM facts_fts s JOIN facts f ON f.id = s.fact_id WHERE facts_fts MATCH ? ORDER BY rank LIMIT ?")
+      .all(match, limit) as Fact[];
+  }
+
+  /** The fact that replaced this one, if any. */
+  replacedBy(id: string): Fact | undefined {
+    return (this.db.query("SELECT * FROM facts WHERE replaces = ? LIMIT 1").get(id) as Fact | null) ?? undefined;
+  }
+
+  private matchingRows(matches: (s: string) => boolean, pages: string[]): Array<{ id: string }> {
+    const rows = this.db.query("SELECT id, text, quote, page FROM facts").all() as Array<{
+      id: string;
+      text: string;
+      quote: string;
+      page: string;
+    }>;
+    return rows.filter((f) => matches(f.text) || matches(f.quote) || pages.includes(f.page));
+  }
+
+  /** How many facts hold the words, or are on a page about them (forget's plan). */
+  matching(matches: (s: string) => boolean, pages: string[] = []): number {
+    return this.matchingRows(matches, pages).length;
+  }
+
+  /** Forget (design §7): every fact that holds the words or is on a page about them, deleted with its search row. */
+  forget(matches: (s: string) => boolean, pages: string[] = []): number {
+    const gone = this.matchingRows(matches, pages);
+    for (const f of gone) {
+      this.db.query("DELETE FROM facts_fts WHERE fact_id = ?").run(f.id);
+      this.db.query("UPDATE facts SET replaces = NULL WHERE replaces = ?").run(f.id);
+      this.db.query("DELETE FROM facts WHERE id = ?").run(f.id);
+    }
+    return gone.length;
+  }
+
+  /**
+   * A page changed by someone who isn't the pass (a reply, the nightly condense): facts of bullets that went are
+   * superseded, new bullets become facts (from `from`), the first of them replacing the first that went.
+   */
+  track(page: string, change: { added: string[]; removed: string[] }, from: Partial<Pick<Fact, "chat_id" | "message_id">> = {}): void {
+    const { added, removed } = bulletChanges(change);
+    const gone = this.onPage(page, removed);
+    this.setStatus(
+      gone.map((f) => f.id),
+      "superseded",
+    );
+    for (const [i, text] of added.entries()) {
+      if (this.active(text, page)) continue;
+      this.add({
+        type: "fact",
+        confidence: "high",
+        text,
+        quote: "",
+        page,
+        ...from,
+        ...(i === 0 && gone[0] ? { replaces: gone[0].id } : {}),
+      });
+    }
+  }
+}
+
+/** A page line's bullet text: `- Likes window seats` → `Likes window seats`; "" when it isn't a bullet. */
+export function bulletText(line: string): string {
+  const m = /^\s*[-*]\s+(.*)$/.exec(line);
+  return m ? m[1]!.trim() : "";
+}
+
+/**
+ * A commit's real changes to bullets: a bullet that was only moved (regrouped under a heading, reordered) shows as
+ * both removed and added in a diff, and is neither.
+ */
+export function bulletChanges(change: { added: string[]; removed: string[] }): { added: string[]; removed: string[] } {
+  const added = new Set(change.added.map(bulletText).filter(Boolean));
+  const removed = new Set(change.removed.map(bulletText).filter(Boolean));
+  return { added: [...added].filter((t) => !removed.has(t)), removed: [...removed].filter((t) => !added.has(t)) };
+}

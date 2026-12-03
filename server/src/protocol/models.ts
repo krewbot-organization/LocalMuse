@@ -897,10 +897,20 @@ export const FeedPost = Type.Object({
 });
 export type FeedPost = Static<typeof FeedPost>;
 
-/** The two memory pages the user sees and edits (decided 2026-11-30): who the assistant is, and what it knows. */
-export const MemoryPageName = Type.Union([Type.Literal("soul"), Type.Literal("memory")], {
-  description: "soul: SOUL.md, who the assistant is; memory: MEMORY.md, what it knows about the user",
-});
+/** The memory pages the user sees and edits (design §7): who the assistant is, who the user is, what it knows, and a page per person or topic. */
+export const MemoryPageName = Type.Union(
+  [
+    Type.Literal("soul"),
+    Type.Literal("memory"),
+    Type.Literal("user"),
+    Type.Literal("now"),
+    Type.String({ pattern: "^pages/[a-z0-9]+(-[a-z0-9]+)*\\.md$" }),
+  ],
+  {
+    description:
+      "soul: SOUL.md, who the assistant is; user: USER.md, who the user is; memory: MEMORY.md, other lasting facts; now: NOW.md, what's going on now (rewritten nightly); pages/<slug>.md: a person, group or topic (memory.list)",
+  },
+);
 export type MemoryPageName = Static<typeof MemoryPageName>;
 
 export const MemoryPageInfo = Type.Object({
@@ -917,6 +927,35 @@ export const MemoryPageInfo = Type.Object({
   ),
 });
 export type MemoryPageInfo = Static<typeof MemoryPageInfo>;
+
+/** A page of People & topics (design §7), best first. */
+export const MemoryPageEntry = Type.Object({
+  page: Type.String({ description: "pages/<slug>.md, the name memory.get/set/undo take" }),
+  title: Type.String({ description: "Its line 1: `<Name>: <summary>. Also: <other names>`, or the slug" }),
+});
+export type MemoryPageEntry = Static<typeof MemoryPageEntry>;
+
+/** Library → System files (Mac): a file or folder in the assistant's folder (~/KrewBot). */
+export const SystemFile = Type.Object({
+  name: Type.String(),
+  path: Type.String({ description: "Relative to the assistant's folder, `/`-separated: what files.list/get/set take" }),
+  folder: Type.Boolean(),
+  modifiedAt: Type.Integer(),
+  size: Type.Optional(Type.Integer({ description: "A file's size in bytes" })),
+  items: Type.Optional(Type.Integer({ description: "How many files and folders a folder holds (hidden ones left out)" })),
+});
+export type SystemFile = Static<typeof SystemFile>;
+
+export const SystemFileContent = Type.Object({
+  path: Type.String(),
+  size: Type.Integer(),
+  modifiedAt: Type.Integer({ description: "Passed back to files.set, which refuses a save over a newer change" }),
+  text: Type.Optional(Type.String({ description: "Absent: not a text file, or larger than 1 MB" })),
+  editable: Type.Boolean({
+    description: "False for a file that isn't text, and INDEX.md (rebuilt by code). A memory page is saved as the user's edit (design §7)",
+  }),
+});
+export type SystemFileContent = Static<typeof SystemFileContent>;
 
 export const Account = Type.Object({
   id: Id,

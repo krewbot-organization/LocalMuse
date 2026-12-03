@@ -5,6 +5,9 @@ import { EventEnvelope } from "./events.ts";
 import { PairRelayRoute, PublicJwk } from "./http.ts";
 import {
   BugReportContents,
+  MemoryPageEntry,
+  SystemFile,
+  SystemFileContent,
   MemoryPageInfo,
   MemoryPageName,
   Account,
@@ -997,6 +1000,21 @@ export const Methods = {
   "memory.get": { params: Type.Object({ page: MemoryPageName }), result: MemoryPageInfo },
   "memory.set": { params: Type.Object({ page: MemoryPageName, text: Type.String({ maxLength: 50_000 }) }), result: MemoryPageInfo },
   "memory.undo": { params: Type.Object({ page: MemoryPageName }), result: MemoryPageInfo },
+  "memory.list": { params: Type.Object({}), result: Type.Object({ pages: Type.Array(MemoryPageEntry) }) },
+  // Library → System files on the Mac (decided 2026-12-02): the assistant's folder, a level at a time.
+  "files.list": {
+    params: Type.Object({ path: Type.String({ maxLength: 1024, description: 'A folder; "" for the assistant\'s folder itself' }) }),
+    result: Type.Object({ files: Type.Array(SystemFile) }),
+  },
+  "files.get": { params: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }) }), result: SystemFileContent },
+  "files.set": {
+    params: Type.Object({
+      path: Type.String({ minLength: 1, maxLength: 1024 }),
+      text: Type.String({ maxLength: 1_000_000 }),
+      modifiedAt: Type.Optional(Type.Integer({ description: "From files.get: a change made since then refuses the save" })),
+    }),
+    result: SystemFileContent,
+  },
 
   "tailscale.status": { params: Empty, result: TailscaleState },
   "tailscale.login": { params: Type.Object({ authKey: Type.Optional(Type.String({ maxLength: 500 })) }), result: TailscaleState },

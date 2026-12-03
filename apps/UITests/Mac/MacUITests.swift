@@ -245,7 +245,8 @@ final class MacUITests: XCTestCase {
         app.scrollTo("Background check-in")
     }
 
-    /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards (2026-11-30): open one, edit and save it.
+    /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards, as in Muse (design §7): open one, edit and save it. The other
+    /// pages are in Library → System files, the assistant's whole folder: a folder opens in place, a file to read and edit.
     func testSoulAndMemoryCards() {
         open("Settings")
         settingsCategory("muse")
@@ -254,6 +255,9 @@ final class MacUITests: XCTestCase {
         let soul = app.descendants(matching: .any)["memory.card.soul"]
         XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
         XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
+        for gone in ["user", "now", "people"] {
+            XCTAssertFalse(app.descendants(matching: .any)["memory.card.\(gone)"].exists, "a \(gone) card: only SOUL.md and MEMORY.md have one")
+        }
         attachSettled(app.windows.firstMatch, "mac-soul-memory-cards")
         soul.click()
         app.waitFor("You're not a chatbot", timeout: 10)
@@ -270,6 +274,23 @@ final class MacUITests: XCTestCase {
         app.descendants(matching: .any)["memory.card.memory"].click()
         app.waitFor("What I know about you", timeout: 10)
         attachSettled(app.windows.firstMatch, "mac-memory-sheet")
+        app.buttons["Done"].click()
+
+        // Library → System files: the folder as a table; memory opens in place, then a person's page.
+        open("Library")
+        app.buttons["System files"].firstMatch.click()
+        for path in ["memory", "memory/pages", "memory/pages/anna.md"] {
+            let row = app.descendants(matching: .any)["systemfiles.row.\(path)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "no \(path) in System files")
+            row.click()
+        }
+        let page = app.textViews["systemfiles.editor"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "Anna's page didn't open as editable text")
+        XCTAssertTrue((page.value as? String ?? "").contains("is a nurse in Milan"), "Anna's page shows the wrong text")
+        attachSettled(app.windows.firstMatch, "mac-system-files-page")
+        app.buttons["systemfiles.done"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["systemfiles.row.memory/USER.md"].exists, "USER.md isn't in System files")
+        attachSettled(app.windows.firstMatch, "mac-system-files")
     }
 
     /// B7 (beta feedback, 2026-11-25): clicking a Tracking item opens it, with its details and actions.

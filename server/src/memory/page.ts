@@ -1,9 +1,10 @@
 import type { MemoryPageInfo } from "../protocol/models.ts";
-import { type PageCommit, SETUP_COMMIT, type Wiki } from "./wiki.ts";
+import { bulletChanges } from "./facts.ts";
+import { FORGET_COMMIT, type PageCommit, SETUP_COMMIT, type Wiki } from "./wiki.ts";
 
 /**
- * One of the two pages the user sees (SOUL.md, MEMORY.md; decided 2026-11-30): the agent maintains it, the
- * user reads and edits it on a card that shows the agent's latest change in one line, with Undo.
+ * A memory page the user sees (SOUL.md, USER.md, MEMORY.md, pages/<slug>.md; design §7): the agent and the memory
+ * pass maintain it, the user reads and edits it on a card that shows the agent's latest change in one line, with Undo.
  */
 export class MemoryPage {
   private readonly userEdit: string;
@@ -14,10 +15,13 @@ export class MemoryPage {
   constructor(
     private readonly wiki: Wiki,
     readonly name: string,
+    /** Bullets the user's edit or Undo took out of the page (their texts): their facts are retracted (design §7). */
+    private readonly removed?: (page: string, texts: string[]) => void,
   ) {
     this.userEdit = `Edit ${name}`;
     this.undoMessage = `Undo the assistant's change to ${name}`;
-    this.notAgent = new Set([SETUP_COMMIT, "Create memory", this.userEdit, this.undoMessage]);
+    // A Forget commit isn't the agent's to show or undo: Undo would put the forgotten lines back.
+    this.notAgent = new Set([SETUP_COMMIT, "Create memory", this.userEdit, this.undoMessage, FORGET_COMMIT]);
   }
 
   text(): string {
@@ -38,15 +42,20 @@ export class MemoryPage {
   }
 
   async set(text: string): Promise<MemoryPageInfo> {
-    await this.wiki.write(this.name, text.endsWith("\n") ? text : `${text}\n`, this.userEdit);
+    await this.userWrite(text.endsWith("\n") ? text : `${text}\n`, this.userEdit);
     return this.get();
   }
 
   /** Puts back the page as it was before the agent's latest change. Nothing to undo → unchanged. */
   async undo(): Promise<MemoryPageInfo> {
     const [newest] = await this.wiki.pageHistory(this.name, 1);
-    if (this.byAgent(newest)) await this.wiki.write(this.name, await this.wiki.pageBefore(newest.hash, this.name), this.undoMessage);
+    if (this.byAgent(newest)) await this.userWrite(await this.wiki.pageBefore(newest.hash, this.name), this.undoMessage);
     return this.get();
+  }
+
+  private async userWrite(text: string, message: string): Promise<void> {
+    const hash = await this.wiki.write(this.name, text, message);
+    if (hash && this.removed) this.removed(this.name, bulletChanges(await this.wiki.pageChange(hash, this.name)).removed);
   }
 
   /** Whether the newest commit to the page is the agent's (a later user edit or undo means there's nothing to show). */

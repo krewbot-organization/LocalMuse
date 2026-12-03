@@ -471,6 +471,18 @@
   "memory.undo": {
     "page": "soul"
   },
+  "memory.list": {},
+  "files.list": {
+    "path": "memory"
+  },
+  "files.get": {
+    "path": "memory/USER.md"
+  },
+  "files.set": {
+    "path": "skills/notes.md",
+    "text": "# Notes\n\n- Ask before booking.\n",
+    "modifiedAt": 1794207200000
+  },
   "tailscale.status": {},
   "tailscale.login": {
     "authKey": "tskey-auth-example"

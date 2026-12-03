@@ -321,7 +321,7 @@ final class PhoneUITests: XCTestCase {
         app.scrollTo("Background check-in")
     }
 
-    /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards (2026-11-30): tap one to read it, edit and save it;
+    /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards, as in Muse (design §7): tap one to read it, edit and save it;
     /// the Feed has no instructions card any more.
     func testSoulAndMemoryCards() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
@@ -341,6 +341,9 @@ final class PhoneUITests: XCTestCase {
         for _ in 0..<3 where !soul.isHittable { app.swipeUp() }
         XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
         XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
+        for gone in ["user", "now", "people"] {
+            XCTAssertFalse(app.descendants(matching: .any)["memory.card.\(gone)"].exists, "a \(gone) card: only SOUL.md and MEMORY.md have one")
+        }
         attachSettled(app, "settings-soul-memory-cards")
 
         soul.tap()
@@ -364,6 +367,7 @@ final class PhoneUITests: XCTestCase {
         app.descendants(matching: .any)["memory.card.memory"].tap()
         app.waitFor("What I know about you", timeout: 10)
         attachSettled(app, "memory-sheet")
+        app.buttons["Done"].tap()
     }
 
     /// Settings → Connections: an app's page, and Back, from the list and from All apps (B4: Back left an empty page).

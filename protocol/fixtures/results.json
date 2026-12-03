@@ -1463,6 +1463,39 @@
     "text": "# SOUL.md\n\nYou're not a chatbot. You're becoming someone.\n",
     "changedAt": 1794207300000
   },
+  "memory.list": {
+    "pages": [
+      {
+        "page": "pages/anna.md",
+        "title": "Anna: the user's sister, a nurse in Milan. Also: sorella"
+      },
+      {
+        "page": "pages/climbing.md",
+        "title": "climbing"
+      }
+    ]
+  },
+  "files.list": {
+    "files": [
+      { "name": "pages", "path": "memory/pages", "folder": true, "modifiedAt": 1794207200000, "items": 2 },
+      { "name": "MEMORY.md", "path": "memory/MEMORY.md", "folder": false, "modifiedAt": 1794207200000, "size": 982 },
+      { "name": "SOUL.md", "path": "memory/SOUL.md", "folder": false, "modifiedAt": 1794207100000, "size": 795 }
+    ]
+  },
+  "files.get": {
+    "path": "memory/USER.md",
+    "size": 43,
+    "modifiedAt": 1794207200000,
+    "text": "# USER.md\n\n- Prefers window seats when flying\n",
+    "editable": true
+  },
+  "files.set": {
+    "path": "skills/notes.md",
+    "size": 31,
+    "modifiedAt": 1794207260000,
+    "text": "# Notes\n\n- Ask before booking.\n",
+    "editable": true
+  },
   "tailscale.status": {
     "state": "running",
     "dnsName": "krewbot1.example.tailnet.ts.net",

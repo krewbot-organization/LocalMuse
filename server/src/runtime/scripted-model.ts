@@ -54,6 +54,12 @@ export class ScriptedModel {
    */
   titling: (req: MainRequest) => Reply = () => ({ text: "Test chat" });
   readonly titlingRequests: MainRequest[] = [];
+  /** The after-chat memory pass (src/memory/pass.ts), kept apart like titling. Default: no facts. */
+  remembering: (req: MainRequest) => Reply = () => ({ text: "[]" });
+  readonly rememberingRequests: MainRequest[] = [];
+  /** The nightly memory pass (src/memory/night.ts). Default: nothing changes. */
+  tidying: (req: MainRequest) => Reply = () => ({ text: "{}" });
+  readonly tidyingRequests: MainRequest[] = [];
   /** When set, every request is rejected as if the token were revoked. */
   rejectAuth = false;
   /** Web searches made through Anthropic's server-side search tool (the query and the request's headers). */
@@ -91,6 +97,10 @@ export class ScriptedModel {
     this.searchResults = () => [];
     this.titling = () => ({ text: "Test chat" });
     this.titlingRequests.length = 0;
+    this.remembering = () => ({ text: "[]" });
+    this.rememberingRequests.length = 0;
+    this.tidying = () => ({ text: "{}" });
+    this.tidyingRequests.length = 0;
   }
 
   stop(): void {
@@ -117,6 +127,14 @@ export class ScriptedModel {
       const main = toMainRequest(body);
       this.titlingRequests.push(main);
       reply = this.titling(main);
+    } else if (isMain && JSON.stringify(body.messages ?? []).includes("Pull the lasting facts about the user")) {
+      const main = toMainRequest(body);
+      this.rememberingRequests.push(main);
+      reply = this.remembering(main);
+    } else if (isMain && JSON.stringify(body.messages ?? []).includes("Tidy the memory of a KrewBot")) {
+      const main = toMainRequest(body);
+      this.tidyingRequests.push(main);
+      reply = this.tidying(main);
     } else if (isMain) {
       const main = toMainRequest(body);
       const worker = JSON.stringify(body.system ?? "").includes("You are a KrewBot worker");

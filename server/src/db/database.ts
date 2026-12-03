@@ -508,6 +508,27 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE account_spent ADD COLUMN spender TEXT;
   `,
+  // Memory's facts (design §7, decided 2026-12-02, after Muse's memory.claims): each fact once, with where it came
+  // from, the page its bullet is on, what it replaced and whether it still holds. The pages are the readable copy.
+  `
+  CREATE TABLE facts (
+    id TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    confidence TEXT NOT NULL,
+    text TEXT NOT NULL,
+    quote TEXT NOT NULL,
+    chat_id TEXT,
+    message_id TEXT,
+    page TEXT NOT NULL,
+    replaces TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    valid_until INTEGER,
+    reinforced_at INTEGER
+  );
+  CREATE INDEX facts_page ON facts(page, status);
+  CREATE VIRTUAL TABLE facts_fts USING fts5(text, fact_id UNINDEXED, tokenize = 'porter unicode61');
+  `,
 ];
 
 export type Db = Database;

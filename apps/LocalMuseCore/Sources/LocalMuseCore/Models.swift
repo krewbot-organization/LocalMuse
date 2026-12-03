@@ -1195,14 +1195,72 @@ public struct FeedPost: Codable, Identifiable, Hashable, Sendable {
     public var isUpdated: Bool { updatedAt > createdAt }
 }
 
-/// SOUL.md and MEMORY.md, the two memory pages the user reads and edits (decided 2026-11-30).
-public enum MemoryPageName: String, Codable, Hashable, Sendable, CaseIterable {
-    /// Who the assistant is.
-    case soul
-    /// What the assistant knows about the user (the Feed's interests too).
-    case memory
+/// A memory page the user reads and edits (design §7): SOUL.md, USER.md, MEMORY.md, NOW.md, or a person or topic's
+/// `pages/<slug>.md` (memory.list).
+public struct MemoryPageName: RawRepresentable, Codable, Hashable, Sendable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
 
-    public var fileName: String { self == .soul ? "SOUL.md" : "MEMORY.md" }
+    /// Who the assistant is.
+    public static let soul = Self(rawValue: "soul")
+    /// Who the user is, and their preferences.
+    public static let user = Self(rawValue: "user")
+    /// The other lasting facts (the Feed's interests too).
+    public static let memory = Self(rawValue: "memory")
+    /// What's going on now: projects, commitments, open threads (rewritten nightly).
+    public static let now = Self(rawValue: "now")
+    /// The cards in Settings → KrewBot and the assistant's panel, as in Muse; the other pages are in Library → System files (Mac).
+    public static let cards: [Self] = [.soul, .memory]
+
+    public var fileName: String {
+        switch rawValue {
+        case "soul": "SOUL.md"
+        case "user": "USER.md"
+        case "memory": "MEMORY.md"
+        case "now": "NOW.md"
+        default: rawValue
+        }
+    }
+}
+
+/// A page of People & topics, best first (memory.list).
+public struct MemoryPageEntry: Codable, Hashable, Sendable {
+    public var page: MemoryPageName
+    /// Its line 1: `<Name>: <summary>. Also: <other names>`, or the slug.
+    public var title: String
+}
+
+public struct MemoryPageList: Codable, Hashable, Sendable {
+    public var pages: [MemoryPageEntry]
+}
+
+/// Library → System files (Mac): a file or folder in the assistant's folder (~/KrewBot).
+public struct SystemFile: Codable, Identifiable, Hashable, Sendable {
+    public var name: String
+    /// Relative to the assistant's folder, `/`-separated.
+    public var path: String
+    public var folder: Bool
+    public var modifiedAt: Int64
+    /// A file's size in bytes.
+    public var size: Int?
+    /// How many files and folders a folder holds.
+    public var items: Int?
+    public var id: String { path }
+}
+
+public struct SystemFileList: Codable, Hashable, Sendable {
+    public var files: [SystemFile]
+}
+
+public struct SystemFileContent: Codable, Hashable, Sendable {
+    public var path: String
+    public var size: Int
+    /// Passed back on save: a change made since refuses it.
+    public var modifiedAt: Int64
+    /// nil: not a text file, or larger than 1 MB.
+    public var text: String?
+    /// False for a file that isn't text, and INDEX.md (rebuilt by the server).
+    public var editable: Bool
 }
 
 public struct MemoryPageInfo: Codable, Hashable, Sendable {

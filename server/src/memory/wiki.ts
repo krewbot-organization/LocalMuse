@@ -1,13 +1,15 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../core/log.ts";
+import { bulletText } from "./facts.ts";
 
 const log = logger("memory");
 
 /**
- * The memory (decided 2026-11-30): two pages, the only ones the user sees and edits. SOUL.md is who the assistant
- * is (it may grow into it and edit it, and tells the user when it does); MEMORY.md is what it knows about the
- * user, as bullets it may group under headings of its own. Feed interests live in MEMORY.md too.
+ * The memory (design §7, decided 2026-12-02): SOUL.md is who the assistant is (it may grow into it and edit it, and
+ * tells the user when it does); USER.md is who the user is; MEMORY.md the other lasting facts, Feed interests
+ * included; NOW.md what's going on now (the nightly pass rewrites it); pages/<slug>.md one page per person, group or
+ * topic, with INDEX.md listing them.
  */
 const SEED: Record<string, string> = {
   "SOUL.md": `# SOUL.md
@@ -25,15 +27,39 @@ This is your persona, yours to grow into and edit over time. Some starting truth
 
 If you change this file, tell the user. It's your soul, and they should know.
 `,
+  "USER.md": `# USER.md
+
+Who you are: your name, how to address you, your time zone, your work and your preferences. Ask me to change
+anything, or edit it here.
+`,
   "MEMORY.md": `# MEMORY.md
 
 What I know about you, kept short. Ask me to change anything, or edit it here.
+`,
+  "NOW.md": `# NOW.md
+
+What's going on now: your current projects, what you've committed to, open threads. I rewrite it every night.
 `,
 };
 
 export const SOUL = "SOUL.md";
 export const MEMORY = "MEMORY.md";
+export const USER = "USER.md";
+export const NOW = "NOW.md";
+export const PAGES = "pages";
+/** The wiki index (design §7): rebuilt from the pages on every commit, never committed. */
+export const INDEX = "INDEX.md";
+/** A page's path in the folder: the trust boundary for every name a model or an app gives. */
+export const PAGE_PATH = /^pages\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
+/** The pages the apps name by a word (the protocol's MemoryPageName); others go by their path. */
+export const PAGE_FILES = { memory: MEMORY, user: USER, now: NOW } as const;
+/** A page's line 1 in INDEX.md is at most this long. */
+const INDEX_LINE = 200;
 export const SETUP_COMMIT = "Set up memory";
+/** What forgetting commits: the subject itself is never in a commit message. */
+export const FORGET_COMMIT = "Forget what the user asked";
+/** Commit subjects that mean the user wrote the lines: an edit on a card, or Undo of the assistant's change. */
+export const isUserCommit = (subject: string) => subject.startsWith("Edit ") || subject.startsWith("Undo the assistant's change to ");
 /** The one commit of the current pages after a broken repo was set aside. */
 export const RECOVERY_COMMIT = "Recovered memory";
 /** A broken repo is moved here (kept, never deleted), with when: `.git.broken-<time>`. */
@@ -60,6 +86,9 @@ export class Wiki {
    */
   historyOff = false;
 
+  /** How many forgets have started: a pass that read memory before one throws its result away (it may hold the words). */
+  forgets = 0;
+
   constructor(
     readonly dir: string,
     private readonly o: { now?: () => number } = {},
@@ -72,6 +101,7 @@ export class Wiki {
   }
 
   async init(): Promise<void> {
+    mkdirSync(join(this.dir, PAGES), { recursive: true });
     for (const [name, content] of Object.entries(SEED)) {
       const path = join(this.dir, name);
       if (!existsSync(path)) writeFileSync(path, content);
@@ -106,7 +136,7 @@ export class Wiki {
     }
     await this.durable(); // also on a repo made before this was set
     mkdirSync(join(this.dir, ".git", "info"), { recursive: true });
-    writeFileSync(join(this.dir, ".git", "info", "exclude"), `${BROKEN_PREFIX}*\n`);
+    writeFileSync(join(this.dir, ".git", "info", "exclude"), `${BROKEN_PREFIX}*\n${INDEX}\n`);
     if (!fresh) {
       // Its refs and the objects they reach are readable (a broken ref or a truncated object fails here).
       await this.git("rev-parse", "--verify", "HEAD");
@@ -126,6 +156,129 @@ export class Wiki {
       writeFileSync(join(this.dir, name), content);
       return this.commitNow(commitMessage);
     });
+  }
+
+  /**
+   * Pages changed and committed together, under the lock (a memory pass): `change` reads the pages as they are now
+   * and returns the new texts, or undefined to change nothing. No other write lands between the read and the write.
+   */
+  update(
+    change: (read: (name: string) => string) => Record<string, string | null> | undefined,
+    commitMessage: string,
+  ): Promise<string | undefined> {
+    return this.serialized(async () => {
+      const pages = change((name) => this.read(name));
+      if (!pages) return undefined;
+      for (const [name, content] of Object.entries(pages)) {
+        if (content === null) rmSync(join(this.dir, name), { force: true });
+        else writeFileSync(join(this.dir, name), content);
+      }
+      return this.commitNow(commitMessage);
+    });
+  }
+
+  /**
+   * The lines of a page the user wrote (design §7: the user's edits win): lines still on the page that an edit on its
+   * card or an Undo put there. Passes that rewrite a page keep every one of them.
+   */
+  async userLines(name: string): Promise<Set<string>> {
+    const now = new Set(
+      this.read(name)
+        .split("\n")
+        .map((l) => l.trim()),
+    );
+    const mine = new Set<string>();
+    if (this.historyOff) return mine;
+    // Every user commit to the page, however old (git picks them by subject: no cap).
+    const out = await this.serialized(() =>
+      this.git("log", "--format=%H", "--extended-regexp", "--grep=^(Edit |Undo the assistant's change to )", "--", name),
+    );
+    for (const hash of out.split("\n").filter(Boolean)) {
+      for (const l of (await this.pageChange(hash, name)).added) if (now.has(l)) mine.add(l);
+    }
+    return mine;
+  }
+
+  /** The pages about a subject (its slug or line 1 names it): forget deletes them whole. */
+  pagesAbout(matches: (s: string) => boolean): string[] {
+    return this.pagePaths().filter(
+      (p) =>
+        matches(p.slice(PAGES.length + 1, -3).replaceAll("-", " ")) ||
+        matches(
+          this.read(p)
+            .split("\n")
+            .find((l) => l.trim()) ?? "",
+        ),
+    );
+  }
+
+  /**
+   * Forget (design §7, step 3): every line `matches` finds is gone from the pages (one commit) and from every stored
+   * object in the history; commit messages lose the words too. Then the old objects are pruned and the broken repos
+   * kept aside are deleted. Returns whether nothing that matches is left anywhere in the repo.
+   */
+  forget(matches: (s: string) => boolean): Promise<boolean> {
+    this.forgets++;
+    return this.serialized(async () => {
+      const whole = this.pagesAbout(matches);
+      for (const name of [SOUL, USER, MEMORY, NOW, ...this.pagePaths()]) {
+        const text = this.read(name);
+        if (whole.includes(name)) rmSync(join(this.dir, name));
+        else if (text.split("\n").some(matches)) writeFileSync(join(this.dir, name), dropLines(text, matches));
+      }
+      await this.commitNow(FORGET_COMMIT);
+      for (const f of readdirSync(this.dir)) if (f.startsWith(BROKEN_PREFIX)) rmSync(join(this.dir, f), { recursive: true, force: true });
+      if (this.historyOff) return true;
+      const stream = await this.gitBytes(["fast-export", "--all", "--signed-tags=strip", "--reencode=yes"]);
+      await this.gitBytes(["fast-import", "--force", "--quiet"], scrubExport(stream, matches, whole));
+      await this.git("reset", "-q", "--hard");
+      await this.git("reflog", "expire", "--expire=now", "--all");
+      await this.git("gc", "-q", "--prune=now");
+      const all = new TextDecoder().decode(await this.gitBytes(["cat-file", "--batch-all-objects", "--batch"]));
+      return !all.split("\n").some(matches);
+    });
+  }
+
+  /** The pages under pages/, as paths (`pages/<slug>.md`). */
+  pagePaths(): string[] {
+    const dir = join(this.dir, PAGES);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .map((f) => `${PAGES}/${f}`)
+      .filter((p) => PAGE_PATH.test(p));
+  }
+
+  /**
+   * The pages, best first: ranked by how many bullets a page has, then how recently it changed (design §7). `title`
+   * is its line 1, or the slug when that's empty, at most 200 characters.
+   */
+  pages(): Array<{ page: string; slug: string; title: string }> {
+    return this.pagePaths()
+      .map((page) => {
+        const text = this.read(page);
+        const slug = page.slice(PAGES.length + 1, -3);
+        const first = (text.split("\n").find((l) => l.trim()) ?? "")
+          .replace(/^#+\s*/, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        const title = first.length > INDEX_LINE ? `${first.slice(0, INDEX_LINE - 1)}…` : first || slug;
+        const bullets = text.split("\n").filter(bulletText).length;
+        return { page, slug, title, bullets, at: statSync(join(this.dir, page)).mtimeMs };
+      })
+      .sort((a, b) => b.bullets - a.bullets || b.at - a.at)
+      .map(({ page, slug, title }) => ({ page, slug, title }));
+  }
+
+  /** INDEX.md's lines, best first: `[[slug]] <line 1>`. */
+  indexLines(): string[] {
+    return this.pages().map((p) => `[[${p.slug}]] ${p.title}`);
+  }
+
+  /** The files a commit changed. */
+  changedFiles(hash: string): Promise<string[]> {
+    return this.serialized(async () =>
+      this.historyOff ? [] : (await this.git("show", "--name-only", "--format=", hash)).split("\n").filter(Boolean),
+    );
   }
 
   /** Commit everything if anything changed. Returns the commit hash, or undefined if nothing changed. */
@@ -186,12 +339,27 @@ export class Wiki {
   }
 
   private async commitNow(message: string): Promise<string | undefined> {
+    // Every writer comes through here (a reply, a pass, an edit, Undo), so the index is never stale (design §7).
+    writeFileSync(join(this.dir, INDEX), this.indexLines().join("\n") + "\n");
     if (this.historyOff) return undefined;
     const status = await this.git("status", "--porcelain");
     if (!status.trim()) return undefined;
     await this.git("add", "-A");
     await this.git("commit", "-q", "--no-verify", "-m", message);
     return (await this.git("rev-parse", "HEAD")).trim();
+  }
+
+  private async gitBytes(args: string[], input?: Uint8Array): Promise<Uint8Array> {
+    const p = Bun.spawn(["git", ...args], {
+      cwd: this.dir,
+      stdin: input ?? "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    const [out, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited]);
+    if (code !== 0) throw new Error(`git ${args[0]} failed: ${err.trim()}`);
+    return new Uint8Array(out);
   }
 
   private async git(...args: string[]): Promise<string> {
@@ -205,4 +373,80 @@ export class Wiki {
     if (code !== 0) throw new Error(`git ${args[0]} failed: ${err.trim()}`);
     return out;
   }
+}
+
+/** A page without the lines that match. */
+export function dropLines(text: string, matches: (s: string) => boolean): string {
+  return text
+    .split("\n")
+    .filter((l) => !matches(l))
+    .join("\n");
+}
+
+/**
+ * A `git fast-export` stream with the matching lines dropped from every file's content, files whose path matches
+ * dropped from every commit, and the words taken out of every commit message (its subject stays readable). Lengths are counted in bytes, as fast-import reads them.
+ */
+export function scrubExport(stream: Uint8Array, matches: (s: string) => boolean, gonePaths: string[] = []): Uint8Array {
+  const gone = new Set(gonePaths);
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const out: Uint8Array[] = [];
+  let i = 0;
+  let inBlob = false;
+  while (i < stream.length) {
+    let nl = stream.indexOf(10, i);
+    if (nl < 0) nl = stream.length;
+    const line = dec.decode(stream.subarray(i, nl));
+    const data = /^data (\d+)$/.exec(line);
+    if (!data) {
+      if (/^(blob|commit|tag|reset) ?/.test(line)) inBlob = line === "blob";
+      // A page forgotten whole leaves every commit, so no tree lists it and its old versions are pruned.
+      const path = /^M \S+ \S+ (.+)$/.exec(line)?.[1] ?? /^D (.+)$/.exec(line)?.[1];
+      const keep = !(path && gone.has(path.replace(/^"|"$/g, "")));
+      if (keep) out.push(stream.subarray(i, Math.min(nl + 1, stream.length)));
+      i = nl + 1;
+      continue;
+    }
+    const start = nl + 1;
+    const end = start + Number(data[1]);
+    const raw = stream.subarray(start, end);
+    const text = dec.decode(raw);
+    const scrubbed = inBlob ? dropLines(text, matches) : scrubMessage(text, matches);
+    // Untouched content keeps its exact bytes (a BOM, bytes that aren't UTF-8).
+    const bytes = scrubbed === text ? raw : enc.encode(scrubbed);
+    out.push(enc.encode(`data ${bytes.length}\n`), bytes);
+    i = end;
+  }
+  const total = out.reduce((n, b) => n + b.length, 0);
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const b of out) {
+    all.set(b, at);
+    at += b.length;
+  }
+  return all;
+}
+
+/** A commit message whose matching lines lose their quoted parts: `Memory from "Anna's party"` → `Memory from "…"`. */
+function scrubMessage(text: string, matches: (s: string) => boolean): string {
+  return text
+    .split("\n")
+    .map((l) => {
+      if (!matches(l)) return l;
+      const quoted = l.replace(/"[^"]*"/g, '"…"');
+      return matches(quoted) ? "A forgotten change" : quoted;
+    })
+    .join("\n");
+}
+
+/**
+ * What forget matches: the words as a whole word or phrase, any case ("ann" isn't "annual" or "Joanna"). The memory's
+ * own file names can't be a subject: forgetting "memory" would take MEMORY.md out of the history.
+ */
+export function subjectMatcher(subject: string): ((s: string) => boolean) | undefined {
+  const words = subject.trim();
+  if (/^(soul|user|memory|now|index|pages?|md)$/i.test(words.replace(/\.md$/i, ""))) return undefined;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu");
+  return (s: string) => re.test(s);
 }

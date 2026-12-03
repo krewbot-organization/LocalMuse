@@ -528,6 +528,20 @@ export class ChatStore {
     this.db.query("DELETE FROM messages_fts WHERE message_id = ?").run(messageId);
     if (text) this.db.query("INSERT INTO messages_fts (text, message_id, chat_id) VALUES (?, ?, ?)").run(text, messageId, chatId);
   }
+
+  /** Search rows whose text holds the words (forget's plan). */
+  indexedMatching(matches: (s: string) => boolean): number[] {
+    return (this.db.query("SELECT rowid AS id, text FROM messages_fts").all() as Array<{ id: number; text: string }>)
+      .filter((r) => matches(r.text))
+      .map((r) => r.id);
+  }
+
+  /** Forget (design §7): the matching messages leave chat search; the chats themselves stay readable. */
+  unindex(matches: (s: string) => boolean): number {
+    const ids = this.indexedMatching(matches);
+    for (const id of ids) this.db.query("DELETE FROM messages_fts WHERE rowid = ?").run(id);
+    return ids.length;
+  }
 }
 
 function toMessage(row: MessageRow): Message {
