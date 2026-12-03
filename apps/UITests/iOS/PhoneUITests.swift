@@ -477,7 +477,7 @@ final class PhoneUITests: XCTestCase {
             app.phoneSettings()
             let devices = app.descendants(matching: .any)["settings.devices"].firstMatch
             XCTAssertTrue(devices.waitForExistence(timeout: 10), "Settings didn't open (round \(round))")
-            app.buttons["Done"].firstMatch.tap()
+            app.buttons["settings.close"].firstMatch.tap()
             XCTAssertTrue(devices.waitForNonExistence(timeout: 10), "Settings didn't close (round \(round))")
         }
     }

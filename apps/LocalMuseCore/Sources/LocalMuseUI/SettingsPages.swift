@@ -120,6 +120,15 @@ struct SettingsView: View {
         }
     }
 
+    #if os(iOS)
+    /// The iPhone list's cards, in order.
+    static let groups: [[SettingsPage]] = [
+        [.muse, .model, .voice, .usage],
+        [.connections, .privacy, .devices, .thisMac],
+        [.account, .advanced, .alpha],
+    ]
+    #endif
+
     @ViewBuilder private func pageView(_ p: SettingsPage) -> some View {
         if p == .devices {
             DevicesView(session: session, canAddDevices: canAddDevices, onUnpair: onUnpair)
@@ -183,18 +192,20 @@ struct SettingsView: View {
                 }
             }
             if notificationsOff { NotificationsOffRow() }
-            ForEach(pages) { p in
-                NavigationLink(value: p) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(p.title)
-                            Text(p.summary(hosted: session.isHosted, modeSwitch: modeSwitch != nil)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            // Muse's: a few cards of plain rows (an icon and the name; search still reads the summaries) (owner,
+            // 2026-12-03). The assistant, then what it reaches and where it runs, then the account and the rest.
+            ForEach(Self.groups, id: \.self) { group in
+                let rows = pages.filter(group.contains)
+                if !rows.isEmpty {
+                    Section {
+                        ForEach(rows) { p in
+                            NavigationLink(value: p) {
+                                Label { Text(p.title) } icon: { Image(systemName: p.symbol).foregroundStyle(MuseTheme.ink) }
+                            }
+                            .accessibilityIdentifier("settings.\(p.rawValue)")
                         }
-                    } icon: {
-                        Image(systemName: p.symbol).foregroundStyle(MuseTheme.accent)
                     }
                 }
-                .accessibilityIdentifier("settings.\(p.rawValue)")
             }
         }
         .scrollContentBackground(.hidden)

@@ -230,6 +230,10 @@ struct DevicesView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .museCentered(width: 600)
         .navigationTitle("Devices")
+        #if os(iOS)
+        // A small title over the page, as the other Settings pages (and Muse's) (owner, 2026-12-03).
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .confirmationDialog(confirmTitle, isPresented: .init(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }),
                             titleVisibility: .visible) {
             Button("Remove", role: .destructive) {

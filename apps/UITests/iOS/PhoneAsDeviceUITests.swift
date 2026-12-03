@@ -79,11 +79,11 @@ final class PhoneAsDeviceUITests: XCTestCase {
         openDevices()
         app.waitFor("Asleep")
         shot("Devices, Mac asleep")
-        // Devices is pushed in Settings, a sheet over the chat: Back to Settings, then Done.
+        // Devices is pushed in Settings, a sheet over the chat: Back to Settings, then its ✕.
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        let done = app.buttons["Done"].firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 5), "no Done in Settings")
-        done.tap()
+        let close = app.buttons["settings.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "no ✕ in Settings")
+        close.tap()
         XCTAssertTrue(app.composer.waitForExistence(timeout: 10))
         app.waitFor("Carrying on where I stopped.", timeout: 40)
         app.waitFor("You said: are you back?", timeout: 30)
