@@ -21,7 +21,7 @@ public final class AccountJoin {
         /// Its device cap is reached (D59, D167): the words say so.
         case full(String)
         /// This device's Apple sign-in is stale and it isn't approved (D202: an approved one joins without it), or the
-        /// assistant refused it (bad_token, not_fresh, removed_key): "Add Bo" (D200; owner 2026-12-02), one Face ID.
+        /// assistant refused it (bad_token, not_fresh, removed_key): "Add your assistant Bo" (D200; owner 2026-12-02), one Face ID.
         case needsApple
         /// It isn't on the account any more (forgotten, the owner removed it).
         case gone
@@ -99,7 +99,7 @@ public final class AccountJoin {
         case .approval: "Waiting for approval on your other devices"
         case .waking: "Waking your assistant…"
         case .full(let words): words
-        case .needsApple: "Add \(name)"
+        case .needsApple: "Add your assistant \(name)"
         case .gone: nil
         }
     }
