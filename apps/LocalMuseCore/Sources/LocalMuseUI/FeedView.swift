@@ -30,7 +30,7 @@ struct FeedView: View {
         .listStyle(.plain)
         .navigationTitle("Feed")
         .sheet(item: $selected) { post in
-            FeedPostDetail(post: post, menu: { menu(post) }, actions: detailActions(post))
+            FeedPostDetail(post: post, actions: detailActions(post))
                 #if os(iOS)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -100,7 +100,7 @@ struct FeedView: View {
         }
     }
 
-    /// One post with its quick actions: Add to To-do, Less like this, Hide, and the menu for the rest.
+    /// One post with its quick actions: Add to To-do and Ask about this, and a menu with Less like this and Hide.
     private func card(_ post: FeedPost) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             FeedCard(post: post, isNew: isNew(post)) { selected = post }
@@ -112,10 +112,16 @@ struct FeedView: View {
                         .background(MuseTheme.wash, in: Capsule())
                 }
                 .help("Add to To-do")
+                Button { openInChat(post) } label: {
+                    Label("Ask about this", systemImage: "bubble.left").font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .foregroundStyle(MuseTheme.accent)
+                        .background(MuseTheme.wash, in: Capsule())
+                }
+                .help("Ask about this in the main chat")
                 Spacer()
-                iconButton("hand.thumbsdown", label: "Show less like this") { act { try await session.lessLikeThis(post.id) } }
-                iconButton("eye.slash", label: "Hide this post") { act { try await session.hideFeedPost(post.id) } }
-                Menu { menu(post) } label: {
+                // Only what the card doesn't show (owner, 2026-12-02: no option twice): Less like this, Hide.
+                Menu { moreMenu(post) } label: {
                     Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle())
                 }
                 .menuIndicator(.hidden)
@@ -137,15 +143,6 @@ struct FeedView: View {
             track: { selected = nil; act { try await session.trackFeedPost(post.id) } },
             lessLikeThis: { selected = nil; act { try await session.lessLikeThis(post.id) } },
             hide: { selected = nil; act { try await session.hideFeedPost(post.id) } })
-    }
-
-    private func iconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.caption).foregroundStyle(.secondary)
-                .frame(width: 28, height: 28).contentShape(Rectangle())
-        }
-        .help(label)
-        .accessibilityLabel(label)
     }
 
     private func isNew(_ post: FeedPost) -> Bool {
@@ -189,6 +186,16 @@ struct FeedView: View {
         }
         Divider()
         Button("Hide", systemImage: "eye.slash", role: .destructive) { act { try await session.hideFeedPost(post.id) } }
+    }
+
+    /// The card's … : what its pills don't already offer.
+    @ViewBuilder private func moreMenu(_ post: FeedPost) -> some View {
+        let rest = Group {
+            Button("Less like this", systemImage: "hand.thumbsdown") { act { try await session.lessLikeThis(post.id) } }
+            Divider()
+            Button("Hide", systemImage: "eye.slash", role: .destructive) { act { try await session.hideFeedPost(post.id) } }
+        }
+        if let q = post.searchQuery { Section("Found by searching “\(q)”") { rest } } else { rest }
     }
 
     @ViewBuilder private func postActions(_ post: FeedPost) -> some View {
@@ -331,9 +338,8 @@ struct FeedPostActions {
 }
 
 /// A Feed post in full (a sheet): the source, the whole text, why it was picked, and the actions.
-struct FeedPostDetail<MenuContent: View>: View {
+struct FeedPostDetail: View {
     let post: FeedPost
-    @ViewBuilder let menu: () -> MenuContent
     let actions: FeedPostActions
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
@@ -347,9 +353,14 @@ struct FeedPostDetail<MenuContent: View>: View {
                     Image(systemName: card.icon).font(.system(size: 14, weight: .bold)).foregroundStyle(card.tint)
                         .frame(width: 32, height: 32)
                         .background(card.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    Text(card.meta).font(.callout).foregroundStyle(.secondary)
-                    Spacer()
-                    Button { dismiss() } label: { Image(systemName: "xmark").font(.callout.weight(.semibold)) }
+                    Text(card.meta).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(MuseTheme.surface)).overlay(Circle().strokeBorder(MuseTheme.line))
+                            .contentShape(Circle())
+                    }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
                         .keyboardShortcut(.cancelAction)
                         .accessibilityLabel("Close")
@@ -369,35 +380,39 @@ struct FeedPostDetail<MenuContent: View>: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(MuseTheme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
-                VStack(spacing: 10) {
-                    HStack(spacing: 10) {
-                        if let s = post.sourceUrl, let url = URL(string: s) {
-                            Button { openURL(url) } label: {
-                                Label(openTitle, systemImage: "arrow.up.right.square").frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(MusePrimaryButtonStyle())
-                        }
-                        Button(action: actions.askMuse) {
-                            Label("Ask about this", systemImage: "bubble.left.and.text.bubble.right").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(MuseSecondaryButtonStyle())
+                VStack(spacing: 14) {
+                    // The two main actions, each on one line: side by side when they fit, else one under the other
+                    // (owner, 2026-12-02: the sheet was crowded, its buttons wrapping at odd sizes).
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { mainActions }
+                        VStack(spacing: 10) { mainActions }
                     }
-                    HStack(spacing: 18) {
-                        Button("Add to To-do", systemImage: "checklist", action: actions.track)
-                        Button("Less like this", systemImage: "hand.thumbsdown", action: actions.lessLikeThis)
-                        Button("Hide", systemImage: "eye.slash", role: .destructive, action: actions.hide)
-                        Spacer()
-                        Menu { menu() } label: { Image(systemName: "ellipsis.circle") }
-                            .menuIndicator(.hidden).fixedSize()
-                            .accessibilityLabel("Post actions")
+                    // The rest, equal tiles: an icon over a short name. No "more" menu here: the card's menu has only
+                    // these and Open in chat, which is Ask about this (owner, 2026-12-02).
+                    HStack(spacing: 8) {
+                        ActionTile(title: "Add to To-do", symbol: "checklist", action: actions.track)
+                        ActionTile(title: "Less like this", symbol: "hand.thumbsdown", action: actions.lessLikeThis)
+                        ActionTile(title: "Hide", symbol: "eye.slash", action: actions.hide)
                     }
-                    .buttonStyle(MuseQuietButtonStyle())
                 }
             }
             .padding(24)
         }
         .background(MuseTheme.canvas)
         // TODO(design): no per-post read API; the Feed marks everything seen when you leave it.
+    }
+
+    @ViewBuilder private var mainActions: some View {
+        if let s = post.sourceUrl, let url = URL(string: s) {
+            Button { openURL(url) } label: {
+                Label(openTitle, systemImage: "arrow.up.right.square").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+            }
+            .buttonStyle(MusePrimaryButtonStyle())
+        }
+        Button(action: actions.askMuse) {
+            Label("Ask about this", systemImage: "bubble.left.and.text.bubble.right").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+        }
+        .buttonStyle(MuseSecondaryButtonStyle())
     }
 
     private var openTitle: String {
@@ -420,5 +435,35 @@ extension FeedPost {
         if host == "mail.google.com" || host.hasPrefix("outlook.") { return .mail }
         if host == "calendar.google.com" { return .calendar }
         return nil
+    }
+}
+
+/// A detail sheet's smaller action (a Feed post's, a to-do's): an icon over a short name, the row's the same width.
+struct ActionTile: View {
+    let title: String
+    let symbol: String
+    var tint: Color = MuseTheme.ink
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { ActionTileLabel(title: title, symbol: symbol, tint: tint) }.buttonStyle(.plain)
+    }
+}
+
+struct ActionTileLabel: View {
+    let title: String
+    let symbol: String
+    var tint: Color = MuseTheme.ink
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .regular)).frame(height: 22)
+            Text(title).font(.caption).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(tint)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(MuseTheme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

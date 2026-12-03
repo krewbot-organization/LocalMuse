@@ -127,12 +127,22 @@ public struct RootView: View {
     @State private var friendsOff = false
 
     #if os(iOS)
-    enum Tab: Hashable { case chat, feed, tracking, library }
+    typealias Tab = PhoneTab
     @State private var tab: Tab = .chat
+    /// The iPhone's drawer (≡), the assistant's panel (its face), a page opened from the drawer, Add an assistant.
+    @State private var drawerOpen = false
+    @State private var phonePanel = false
+    @State private var phonePanelTab: AssistantPanelTab = .schedules
+    @State private var phoneSheet: PhoneSheetItem?
+    @State private var addingAssistant = false
+    /// The chat on the Chat tab (the main chat until another is opened).
+    @State private var phoneChat: String?
+    /// What's pushed on the open tab: a Space opens in the Library, as a page (Muse's).
+    @State private var phonePath = NavigationPath()
 
     public var body: some View {
         Group {
-            if sizeClass == .regular { chatSplit } else { tabs }
+            chatSplit
         }
             // A dozing assistant (hosted, asleep) is woken by the person; coming to the foreground reconnects
             // too (the app's scene phase). Each time it comes to the front, the assistant hears one
@@ -162,24 +172,6 @@ public struct RootView: View {
             .museSession(session, pointer: pointer)
     }
 
-    private var tabs: some View {
-        TabView(selection: $tab) {
-            chatSplit
-                .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
-                .badge(session.unreadTotal)
-                .tag(Tab.chat)
-            NavigationStack { screen(.feed) }
-                .tabItem { Label("Feed", systemImage: "newspaper") }
-                .tag(Tab.feed)
-            NavigationStack { screen(.tracking) }
-                .tabItem { Label("To-do", systemImage: "checklist") }
-                .badge(openTracking)
-                .tag(Tab.tracking)
-            NavigationStack { screen(.library) }
-                .tabItem { Label("Library", systemImage: "books.vertical") }
-                .tag(Tab.library)
-        }
-    }
     #else
     public var body: some View {
         chatSplit.task(id: "\(String(describing: session.state))-\(String(describing: actions.pending))-\(actions.pendingAssistant ?? "")") { await runPendingAction() }
@@ -354,31 +346,38 @@ public struct RootView: View {
     private var detailWithBanners: some View {
         detail
             // Pushes the content down instead of covering the navigation bar.
-            .safeAreaInset(edge: .top) {
-                VStack(spacing: 0) {
-                    ConnectionBanner(session: session, onUnpair: features.onUnpair)
-                    HandoffBanner(session: session)
-                    BudgetBanner(session: session)
-                    PausedBanner(session: session)
-                    SignInStepPrompt(session: session)
-                    AccountCardsBanner()
-                    #if os(macOS)
-                    // A private server's payment pending in the browser, its page left (MacPrivateServer).
-                    if selection != .privateServer { PrivateServerWaitingBar(belowFace: openChatNow != nil) }
-                    #endif
-                }
-            }
+            .safeAreaInset(edge: .top) { banners }
             .environment(\.musePairAgain, features.onUnpair)
+    }
+
+    /// What needs saying over the page: connection, hand-off, budget, paused, the sign-in step, account cards.
+    private var banners: some View {
+        VStack(spacing: 0) {
+            ConnectionBanner(session: session, onUnpair: features.onUnpair)
+            HandoffBanner(session: session)
+            BudgetBanner(session: session)
+            PausedBanner(session: session)
+            SignInStepPrompt(session: session)
+            AccountCardsBanner()
+            #if os(macOS)
+            // A private server's payment pending in the browser, its page left (MacPrivateServer).
+            if selection != .privateServer { PrivateServerWaitingBar(belowFace: openChatNow != nil) }
+            #endif
+        }
     }
 
     @ViewBuilder private var navigation: some View {
         #if os(macOS)
         macShell
         #else
-        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $preferredColumn) {
-            sidebar
-        } detail: {
-            NavigationStack { detailWithBanners }
+        if sizeClass == .regular {
+            NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $preferredColumn) {
+                sidebar
+            } detail: {
+                NavigationStack { detailWithBanners }
+            }
+        } else {
+            phoneShell
         }
         #endif
     }
@@ -653,7 +652,7 @@ public struct RootView: View {
                     if session.friendsGate.showsFriendsRow {
                         railIcon("Friends", "person.2", .friends, badge: session.friendsGate.badge(session.friendsToSetUp.count))
                     }
-                    if !session.browsers.isEmpty || shows(.spaces) { RailDivider() }
+                    RailDivider()
                     // The browsers the assistant has open, one icon each, while any is open (owner, 2026-12-01).
                     ForEach(session.browsers) { browser in
                         RailIcon(title: browser.title.isEmpty ? browser.url : browser.title,
@@ -662,11 +661,14 @@ public struct RootView: View {
                             selection = .browser(browser.id)
                         }
                     }
-                    if shows(.spaces) {
-                        ForEach(session.pinnedSpaces) { space in
-                            RailLetterIcon(title: space.title, selected: selection == .space(space.name)) { selection = .space(space.name) }
-                        }
-                        railIcon("Spaces", "rectangle.on.rectangle", .spaces)
+                    // Muse's: the pinned Spaces, then + to create one; all of them are in the Library (owner, 2026-12-02).
+                    ForEach(session.pinnedSpaces) { space in
+                        RailLetterIcon(title: space.title, selected: selection == .space(space.name)) { selection = .space(space.name) }
+                    }
+                    RailIcon(title: "Create a space", symbol: "plus.square", selected: false, identifier: "rail.createSpace") {
+                        guard let main = session.mainChat else { return }
+                        if (session.drafts[main.id] ?? "").isEmpty { session.drafts[main.id] = "Make me a space for " }
+                        openChat(main.id)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -679,7 +681,6 @@ public struct RootView: View {
                 AssistantFaces(list: assistants, othersOnly: true)
             }
             AddAssistantRailButton(session: session)
-            railIcon("Devices", "iphone", .devices)
             railIcon("Settings", "gearshape", .settings)
         }
         .padding(.top, MacRail.top).padding(.bottom, 12)
@@ -709,6 +710,131 @@ public struct RootView: View {
             // and title are back when you come back.
             .searchable(text: $searchQuery, isPresented: $searchPresented, prompt: "Search")
             .onSubmit(of: .search) { searchPresented = false; selection = .search; preferredColumn = .detail }
+    }
+    #endif
+
+    #if os(iOS)
+    // MARK: - the iPhone (Muse's layout, owner 2026-12-02: PhoneNavigation.swift)
+
+    private var phoneShell: some View {
+        ZStack(alignment: .leading) {
+            phoneTab
+            if drawerOpen {
+                Color.black.opacity(0.25).ignoresSafeArea()
+                    .onTapGesture { drawerOpen = false }
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+                PhoneDrawer(session: session, tab: tab, selectedChat: phoneChatValue?.id,
+                            openTab: { t in
+                                drawerOpen = false
+                                if t == .chat, let main = session.mainChat { phoneChat = main.id }
+                                tab = t
+                                phonePath = NavigationPath()
+                            },
+                            openChat: { id in drawerOpen = false; openChat(id) },
+                            open: { d in drawerOpen = false; selection = d },
+                            newChat: { drawerOpen = false; newChat() },
+                            createSpace: {
+                                drawerOpen = false
+                                guard let main = session.mainChat else { return }
+                                if (session.drafts[main.id] ?? "").isEmpty { session.drafts[main.id] = "Make me a space for " }
+                                openChat(main.id)
+                            },
+                            addAssistant: { drawerOpen = false; addingAssistant = true },
+                            close: { drawerOpen = false },
+                            menu: { chat in chatMenu(chat) })
+                    .frame(maxWidth: 330)
+                    .transition(.move(edge: .leading))
+                    .gesture(DragGesture().onEnded { v in if v.translation.width < -60 { drawerOpen = false } })
+            }
+        }
+        .animation(.snappy(duration: 0.28), value: drawerOpen)
+        // Full screen, as Muse's.
+        .fullScreenCover(isPresented: $phonePanel) {
+            AssistantPanel(session: session, tab: $phonePanelTab, width: nil,
+                           openChat: { id in phonePanel = false; openChat(id) }) { phonePanel = false }
+                .environment(\.museNavigate) { d in phonePanel = false; selection = d }
+        }
+        .sheet(item: $phoneSheet) { item in
+            NavigationStack {
+                screen(item.destination)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { phoneSheet = nil } } }
+            }
+        }
+        .sheet(isPresented: $addingAssistant) { PhoneAddAssistant { addingAssistant = false } }
+        .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat))
+        // Where a destination opens on the iPhone: a chat on the Chat tab; Feed, To-do and Library are tabs;
+        // Approvals, Schedules and Workers in the assistant's panel; the rest as a page over the tabs.
+        .onChange(of: selection, initial: true) { _, d in
+            guard let d else { return }
+            switch d {
+            case .chat(let id): phoneChat = id; tab = .chat; phonePath = NavigationPath()
+            case .feed: tab = .feed
+            case .tracking: tab = .tracking
+            case .library: tab = .library
+            case .space(let name):
+                // A page in the Library, the tab bar still there (Muse's), not a sheet over the tabs.
+                tab = .library
+                phonePath = NavigationPath()
+                if let space = session.spaces.first(where: { $0.name == name }) {
+                    // Once the Library is the stack's root (its destination for a Space is declared there).
+                    DispatchQueue.main.async { phonePath.append(space) }
+                }
+            case .approvals, .schedules, .workers:
+                phonePanelTab = d == .approvals ? .approvals : d == .workers ? .background : .schedules
+                phonePanel = true
+            default:
+                phoneSheet = PhoneSheetItem(destination: d)
+            }
+        }
+    }
+
+    /// The chat the Chat tab shows: the one opened last, else the main chat.
+    private var phoneChatValue: Chat? {
+        session.chats.first { $0.id == phoneChat } ?? session.mainChat
+    }
+
+    private var phoneTab: some View {
+        let name = session.info?.assistantName ?? session.credentials.name
+        let chat = tab == .chat ? phoneChatValue : nil
+        return NavigationStack(path: $phonePath) {
+            Group {
+                switch tab {
+                case .chat:
+                    if let chat { ChatView(session: session, chat: chat).id(chat.id) } else {
+                        ContentUnavailableView("KrewBot", systemImage: "sparkles", description: Text("Connecting…"))
+                    }
+                case .feed: screen(.feed)
+                case .tracking: screen(.tracking)
+                case .library: screen(.library)
+                }
+            }
+            .safeAreaInset(edge: .top) { banners }
+            // Inside the stack, so each page (the chat's message box too) sits above it.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // Choosing a tab starts it at its top (what was pushed on the last one goes).
+                PhoneTabBar(tab: .init(get: { tab }, set: { tab = $0; phonePath = NavigationPath() }),
+                            badges: [.chat: session.unreadTotal, .tracking: openTracking])
+            }
+            .environment(\.musePairAgain, features.onUnpair)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { drawerOpen = true } label: { Image(systemName: "line.3.horizontal") }
+                        .accessibilityLabel("Menu")
+                        .accessibilityIdentifier("toolbar.drawer")
+                }
+                ToolbarItem(placement: .principal) {
+                    PhoneFaceTitle(name: chat.map { $0.kind == .main ? name : $0.title } ?? name,
+                                   mood: chat?.busy == true ? .thinking : .idle,
+                                   waiting: session.pendingApprovals.count) {
+                        phonePanelTab = session.pendingApprovals.isEmpty ? .schedules : .approvals
+                        phonePanel = true
+                    }
+                }
+                .withoutGlass()
+            }
+        }
     }
     #endif
 
@@ -869,7 +995,7 @@ public struct RootView: View {
             // Turned off while open (from another device): its page goes with it.
             if session.friendsGate.showsFriendsRow { FriendsView(session: session) } else { FriendsOffView(openSettings: openAlphaSettings) }
         case .settings:
-            SettingsView(session: session, modeSwitch: features.modeSwitch)
+            SettingsView(session: session, modeSwitch: features.modeSwitch, canAddDevices: features.canAddDevices, onUnpair: features.onUnpair)
         case .browser(let id):
             BrowserView(session: session, browserId: id)
         case .space(let name):
@@ -1255,5 +1381,13 @@ private struct EmptyTitle: ViewModifier {
     func body(content: Content) -> some View {
         if on { content.navigationTitle("") } else { content }
     }
+}
+#endif
+
+#if os(iOS)
+/// A page opened over the iPhone's tabs (Settings, Devices, a Space…).
+struct PhoneSheetItem: Identifiable {
+    let destination: Destination
+    var id: String { String(describing: destination) }
 }
 #endif

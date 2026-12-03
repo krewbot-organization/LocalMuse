@@ -8,7 +8,7 @@ import UserNotifications
 #endif
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case muse, model, voice, usage, connections, privacy, thisMac, account, advanced, alpha
+    case muse, model, voice, usage, connections, privacy, devices, thisMac, account, advanced, alpha
     var id: String { rawValue }
 
     var title: String {
@@ -19,6 +19,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .usage: "Usage"
         case .connections: "Connections"
         case .privacy: "Privacy & Security"
+        case .devices: "Devices"
         case .thisMac: "This Mac"
         case .account: "Account"
         case .advanced: "Advanced"
@@ -34,6 +35,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .usage: "chart.bar"
         case .connections: "puzzlepiece.extension"
         case .privacy: "lock.shield"
+        case .devices: "iphone"
         case .thisMac: "laptopcomputer"
         case .account: "person.crop.circle"
         case .advanced: "slider.horizontal.3"
@@ -49,6 +51,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .usage: "The tokens the assistant used, and how full each chat's context is."
         case .connections: "Accounts, apps and services the assistant can use, with what it may do in each; the vault, skills, and reaching it away from home."
         case .privacy: "What the assistant can reach, the passcode and the app lock, what macOS lets KrewBot do, and keeping the Mac awake."
+        case .devices: "Where the assistant runs, your devices, and the people you share it with."
         case .thisMac: "Apps and data on this Mac the assistant can use."
         case .account: "Your KrewBot account, only for cloud features."
         case .advanced: "The background check-in, Tailscale, how this Mac runs KrewBot, and erasing everything."
@@ -80,6 +83,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .privacy: ["permissions", "full access", "sandbox", "passcode", "lock", "face id", "touch id", "security",
                         "accessibility", "full disk access", "automation", "screen recording", "keychain", "microphone",
                         "awake", "sleep", "power", "disk"]
+        case .devices: ["device", "iphone", "mac", "pair", "qr", "guest", "share", "owner", "unpair"]
         case .thisMac: ["messages", "cookies", "notes"]
         case .account: ["krewbot account", "sign in", "sign out", "email", "plan", "cloud", "hosted", "delete account"]
         case .alpha: ["alpha", "beta", "experimental", "preview", "friends", "early"]
@@ -96,6 +100,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     let session: Session
     var modeSwitch: ModeSwitch?
+    /// Devices lives here (owner, 2026-12-02), no longer a rail icon or a drawer row.
+    var canAddDevices = false
+    var onUnpair: (() -> Void)?
     /// The page asked for from elsewhere (a Friends link while Friends is off opens Alpha features), else KrewBot.
     @State private var page: SettingsPage? = SettingsPage(rawValue: AppActions.shared.settingsPage ?? "") ?? .muse
     #if os(iOS)
@@ -110,6 +117,14 @@ struct SettingsView: View {
         SettingsPage.allCases.filter {
             ($0 != .thisMac || session.macHost != nil) && ($0 != .alpha || !(session.info?.alpha ?? []).isEmpty)
                 && ($0 != .voice || VoiceCalls.isOn(in: session.info)) && $0.matches(query)
+        }
+    }
+
+    @ViewBuilder private func pageView(_ p: SettingsPage) -> some View {
+        if p == .devices {
+            DevicesView(session: session, canAddDevices: canAddDevices, onUnpair: onUnpair)
+        } else {
+            SettingsPageView(session: session, page: p, modeSwitch: modeSwitch)
         }
     }
 
@@ -138,8 +153,7 @@ struct SettingsView: View {
             Divider()
             Group {
                 if let page, pages.contains(page) {
-                    SettingsPageView(session: session, page: page, modeSwitch: modeSwitch)
-                        .id(page)
+                    pageView(page).id(page)
                 } else {
                     MuseEmptyState(title: "No settings match", symbol: "magnifyingglass", detail: "Try another word.")
                 }
@@ -192,7 +206,7 @@ struct SettingsView: View {
             Task { notificationsOff = await NotificationsOffRow.areOff() }
         }
         // Every push in this stack is by value, with its destinations here (see AllConnectionsRoute).
-        .navigationDestination(for: SettingsPage.self) { SettingsPageView(session: session, page: $0, modeSwitch: modeSwitch) }
+        .navigationDestination(for: SettingsPage.self) { pageView($0) }
         .navigationDestination(isPresented: $openAlpha) { SettingsPageView(session: session, page: .alpha, modeSwitch: modeSwitch) }
         .connectionDestinations(session)
         .onAppear { AppActions.shared.settingsPage = nil }
@@ -255,6 +269,7 @@ struct SettingsPageView: View {
             case .advanced: advanced
             case .alpha: AlphaFeaturesSection(session: session)
             case .voice: VoiceSettingsSection(session: session)
+            case .devices: EmptyView()  // its own page (DevicesView), not a form
             }
             if let message { Text(message).foregroundStyle(.secondary) }
             if let error { Text(error).foregroundStyle(MuseTheme.danger) }
