@@ -144,16 +144,9 @@ struct PhoneDrawer<ChatMenu: View>: View {
                         }
                         row("Create a space", symbol: "plus.square", id: "drawer.createSpace", action: createSpace)
                         divider
-                        // The open browsers under their own title, a line under them (owner, 2026-12-03).
-                        if !session.browsers.isEmpty { header("Browser") }
-                        ForEach(session.browsers) { browser in
-                            row(browser.title.isEmpty ? browser.url : browser.title, symbol: browser.takenOver ? "hand.raised" : "globe",
-                                id: "drawer.browser") {
-                                open(.browser(browser.id))
-                            }
-                        }
+                        // The open browsers aren't here: they're in the assistant's panel (Browser) and live in their chat
+                        // (Muse's, 2026-12-03).
                         if session.friendsGate.showsFriendsRow {
-                            if !session.browsers.isEmpty { divider }
                             row("Friends", symbol: "person.2") { open(.friends) }
                         }
                     }

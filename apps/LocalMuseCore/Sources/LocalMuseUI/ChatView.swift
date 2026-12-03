@@ -155,6 +155,16 @@ struct ChatView: View {
                                 .padding(.top, messages.last?.author == .user ? 0 : 10)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
+                        // The browsers this chat has open, live, as Muse's card (owner, 2026-12-03): at the end while
+                        // they're open; every one is in the panel's Browser tab too.
+                        ForEach(session.browsers.filter { $0.chatId == chat.id }) { browser in
+                            BrowserSessionCard(session: session, browser: browser)
+                                .frame(maxWidth: 420, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 10)
+                                .id("browser-\(browser.id)")
+                                .transition(.opacity)
+                        }
                         ForEach(workerApprovals, id: \.0.id) { a, title in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(fromWorker(title)).font(.caption).foregroundStyle(.secondary)
@@ -191,7 +201,8 @@ struct ChatView: View {
                     .environment(\.chatDidExpand) { if atBottom { keepAtBottom(proxy) } }
                 }
                 .overlay {
-                    if messages.isEmpty && outgoing.isEmpty && !waiting {
+                    // Not over a browser the chat has open (its live card is in the transcript, 2026-12-03).
+                    if messages.isEmpty && outgoing.isEmpty && !waiting && !session.browsers.contains(where: { $0.chatId == chat.id }) {
                         ChatGreeting(session: session, chat: chat)
                     }
                 }

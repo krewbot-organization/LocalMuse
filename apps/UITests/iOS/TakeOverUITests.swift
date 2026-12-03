@@ -70,12 +70,12 @@ final class TakeOverUITests: XCTestCase {
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.keyboards.firstMatch)
         wait(for: [gone], timeout: 10)
 
-        // Leave the live view (a sheet over the chat) still in control: the drawer has it with the hand, and the
-        // card says the browser is the user's.
+        // Leave the live view (a sheet over the chat) still in control: the live card says it's the user's, with the
+        // page's title, and the card asking for the user says so too.
         app.buttons["Done"].firstMatch.tap()
-        XCTAssertTrue(app.phoneDrawerRow("typed on a phone").waitForExistence(timeout: 15))
-        shot("6 drawer, yours")
-        app.phoneCloseDrawer()
+        // (The title has what earlier tests left in the box too.)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'browser.open' AND label CONTAINS 'Yours now' AND label CONTAINS 'typed on a phone'")).firstMatch.waitForExistence(timeout: 15), "the live card doesn't say it's yours")
+        shot("6 live card, yours")
         app.waitFor("The browser is yours", timeout: 15)
         XCTAssertTrue(app.buttons["Hand back"].firstMatch.exists)
         shot("7 card, yours")
@@ -87,9 +87,12 @@ final class TakeOverUITests: XCTestCase {
         XCTAssertFalse(app.element(containing: "The browser is yours").exists)
         shot("8 handed back by a message")
 
-        // From the drawer: watching, then taking over and handing back never resize the page.
-        // Its title follows the page's, which follows the box.
-        app.phoneDrawerRow("typed on a phone").tap()
+        // From the live card: watching, then taking over and handing back never resize the page.
+        // Its title follows the page's, which follows the box. (The keyboard from the message is still up, over the
+        // card's lower half: its top is tapped, as a finger would.)
+        let card = app.buttons["browser.open"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
         XCTAssertTrue(app.buttons["browser.takeOver"].waitForExistence(timeout: 15))
         attachSettled(app, "9 watching")
         sameSize(live.frame.size, size, "watching: the same size as in control")

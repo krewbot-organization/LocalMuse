@@ -1125,7 +1125,7 @@ struct LoginCard: View {
     }
 }
 
-private func platformImage(_ data: Data) -> Image? {
+func platformImage(_ data: Data) -> Image? {
     #if os(iOS)
     UIImage(data: data).map { Image(uiImage: $0) }
     #else

@@ -432,24 +432,35 @@ final class MacUITests: XCTestCase {
         app.waitFor("Dentist moved to Thu 15:00")
     }
 
-    /// An open browser is an icon on the rail, and only while it's open (2026-12-01). Run with and without
-    /// KREWBOT_SEED_BROWSER=1 to check both.
-    func testWebSectionOnlyWhileABrowserIsOpen() {
+    /// The open browsers are the assistant panel's Browser tab, each live, and live in their chat (Muse's,
+    /// 2026-12-03); none on the rail. Run with and without KREWBOT_SEED_BROWSER=1 to check both.
+    func testTheBrowserTabShowsWhatsOpen() {
         XCTAssertTrue(app.buttons["rail.feed"].waitForExistence(timeout: 20), "no rail")
-        let icon = app.buttons["sidebar.browser"].firstMatch
+        XCTAssertFalse(app.buttons["sidebar.browser"].exists, "a browser on the rail")
+        openPanel("browser")
+        let panel = app.descendants(matching: .any)["assistant.panel"]
         if hasSeededBrowser {
-            XCTAssertTrue(icon.waitForExistence(timeout: 20), "no browser icon with a browser open")
+            XCTAssertTrue(panel.buttons["browser.open"].firstMatch.waitForExistence(timeout: 20), "no live browser in the tab")
+            app.waitFor("1 browser session", timeout: 10)
+            XCTAssertEqual(app.buttons.matching(identifier: "browser.open").count, 2, "not in the chat too")
+            attachSettled(app.windows.firstMatch, "Mac, browser tab and chat card")
         } else {
-            XCTAssertFalse(icon.waitForExistence(timeout: 3), "a browser icon with no browser open")
+            app.waitFor("Nothing open", timeout: 10)
         }
+    }
+
+    /// The main chat's live browser card (the seeded browser is the main chat's).
+    private func openSeededBrowser() {
+        if !app.buttons["chat.header"].exists { open("Chat") }
+        let card = app.buttons["browser.open"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "no live browser card in the chat")
+        card.click()
     }
 
     func testLiveBrowserTakeOverAndHandBack() throws {
         try requireSeededBrowser()
-        // An open browser is an icon on the rail, while it's open.
-        let browser = app.buttons["sidebar.browser"].firstMatch
-        XCTAssertTrue(browser.waitForExistence(timeout: 20), "no browser on the rail")
-        browser.click()
+        // An open browser is a live card in its chat, while it's open.
+        openSeededBrowser()
         XCTAssertTrue(app.descendants(matching: .any)["browser.live"].waitForExistence(timeout: 20))
         app.buttons["browser.takeOver"].click()
         XCTAssertTrue(app.buttons["browser.handBack"].waitForExistence(timeout: 10))
@@ -480,7 +491,7 @@ final class MacUITests: XCTestCase {
     /// selects text, and right-click offers Cut, Copy, Paste and Select All.
     func testCopyAndPasteAsInABrowserWindow() throws {
         try requireSeededBrowser()
-        open("Seeded page")
+        openSeededBrowser()
         let live = app.descendants(matching: .any)["browser.live"]
         XCTAssertTrue(live.waitForExistence(timeout: 20))
         app.buttons["browser.takeOver"].click()
