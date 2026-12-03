@@ -1,13 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../core/log.ts";
+import { bulletText } from "./facts.ts";
 
 const log = logger("memory");
 
 /**
- * The memory (decided 2026-11-30): two pages, the only ones the user sees and edits. SOUL.md is who the assistant
- * is (it may grow into it and edit it, and tells the user when it does); MEMORY.md is what it knows about the
- * user, as bullets it may group under headings of its own. Feed interests live in MEMORY.md too.
+ * The memory (design §7, decided 2026-12-02): SOUL.md is who the assistant is (it may grow into it and edit it, and
+ * tells the user when it does); USER.md is who the user is; MEMORY.md the other lasting facts, Feed interests
+ * included; pages/<slug>.md one page per person, group or topic, with INDEX.md listing them.
  */
 const SEED: Record<string, string> = {
   "SOUL.md": `# SOUL.md
@@ -25,6 +26,11 @@ This is your persona, yours to grow into and edit over time. Some starting truth
 
 If you change this file, tell the user. It's your soul, and they should know.
 `,
+  "USER.md": `# USER.md
+
+Who you are: your name, how to address you, your time zone, your work and your preferences. Ask me to change
+anything, or edit it here.
+`,
   "MEMORY.md": `# MEMORY.md
 
 What I know about you, kept short. Ask me to change anything, or edit it here.
@@ -33,6 +39,16 @@ What I know about you, kept short. Ask me to change anything, or edit it here.
 
 export const SOUL = "SOUL.md";
 export const MEMORY = "MEMORY.md";
+export const USER = "USER.md";
+export const PAGES = "pages";
+/** The wiki index (design §7): rebuilt from the pages on every commit, never committed. */
+export const INDEX = "INDEX.md";
+/** A page's path in the folder: the trust boundary for every name a model or an app gives. */
+export const PAGE_PATH = /^pages\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
+/** The pages the apps name by a word (the protocol's MemoryPageName); others go by their path. */
+export const PAGE_FILES = { memory: MEMORY, user: USER } as const;
+/** A page's line 1 in INDEX.md is at most this long. */
+const INDEX_LINE = 200;
 export const SETUP_COMMIT = "Set up memory";
 /** The one commit of the current pages after a broken repo was set aside. */
 export const RECOVERY_COMMIT = "Recovered memory";
@@ -72,6 +88,7 @@ export class Wiki {
   }
 
   async init(): Promise<void> {
+    mkdirSync(join(this.dir, PAGES), { recursive: true });
     for (const [name, content] of Object.entries(SEED)) {
       const path = join(this.dir, name);
       if (!existsSync(path)) writeFileSync(path, content);
@@ -106,7 +123,7 @@ export class Wiki {
     }
     await this.durable(); // also on a repo made before this was set
     mkdirSync(join(this.dir, ".git", "info"), { recursive: true });
-    writeFileSync(join(this.dir, ".git", "info", "exclude"), `${BROKEN_PREFIX}*\n`);
+    writeFileSync(join(this.dir, ".git", "info", "exclude"), `${BROKEN_PREFIX}*\n${INDEX}\n`);
     if (!fresh) {
       // Its refs and the objects they reach are readable (a broken ref or a truncated object fails here).
       await this.git("rev-parse", "--verify", "HEAD");
@@ -126,6 +143,62 @@ export class Wiki {
       writeFileSync(join(this.dir, name), content);
       return this.commitNow(commitMessage);
     });
+  }
+
+  /**
+   * Pages changed and committed together, under the lock (a memory pass): `change` reads the pages as they are now
+   * and returns the new texts, or undefined to change nothing. No other write lands between the read and the write.
+   */
+  update(change: (read: (name: string) => string) => Record<string, string> | undefined, commitMessage: string): Promise<boolean> {
+    return this.serialized(async () => {
+      const pages = change((name) => this.read(name));
+      if (!pages) return false;
+      for (const [name, content] of Object.entries(pages)) writeFileSync(join(this.dir, name), content);
+      await this.commitNow(commitMessage);
+      return true;
+    });
+  }
+
+  /** The pages under pages/, as paths (`pages/<slug>.md`). */
+  pagePaths(): string[] {
+    const dir = join(this.dir, PAGES);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .map((f) => `${PAGES}/${f}`)
+      .filter((p) => PAGE_PATH.test(p));
+  }
+
+  /**
+   * The pages, best first: ranked by how many bullets a page has, then how recently it changed (design §7). `title`
+   * is its line 1, or the slug when that's empty, at most 200 characters.
+   */
+  pages(): Array<{ page: string; slug: string; title: string }> {
+    return this.pagePaths()
+      .map((page) => {
+        const text = this.read(page);
+        const slug = page.slice(PAGES.length + 1, -3);
+        const first = (text.split("\n").find((l) => l.trim()) ?? "")
+          .replace(/^#+\s*/, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        const title = first.length > INDEX_LINE ? `${first.slice(0, INDEX_LINE - 1)}…` : first || slug;
+        const bullets = text.split("\n").filter(bulletText).length;
+        return { page, slug, title, bullets, at: statSync(join(this.dir, page)).mtimeMs };
+      })
+      .sort((a, b) => b.bullets - a.bullets || b.at - a.at)
+      .map(({ page, slug, title }) => ({ page, slug, title }));
+  }
+
+  /** INDEX.md's lines, best first: `[[slug]] <line 1>`. */
+  indexLines(): string[] {
+    return this.pages().map((p) => `[[${p.slug}]] ${p.title}`);
+  }
+
+  /** The files a commit changed. */
+  changedFiles(hash: string): Promise<string[]> {
+    return this.serialized(async () =>
+      this.historyOff ? [] : (await this.git("show", "--name-only", "--format=", hash)).split("\n").filter(Boolean),
+    );
   }
 
   /** Commit everything if anything changed. Returns the commit hash, or undefined if nothing changed. */
@@ -186,6 +259,8 @@ export class Wiki {
   }
 
   private async commitNow(message: string): Promise<string | undefined> {
+    // Every writer comes through here (a reply, a pass, an edit, Undo), so the index is never stale (design §7).
+    writeFileSync(join(this.dir, INDEX), this.indexLines().join("\n") + "\n");
     if (this.historyOff) return undefined;
     const status = await this.git("status", "--porcelain");
     if (!status.trim()) return undefined;

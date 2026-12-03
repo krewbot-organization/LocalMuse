@@ -340,7 +340,7 @@ struct SettingsPageView: View {
         } footer: {
             Text("The color of the assistant's face, and light or dark, on all your devices.")
         }
-        // SOUL.md and MEMORY.md (decided 2026-11-30): the only memory you see, at the end.
+        // The memory you see (design §7): SOUL.md, USER.md, MEMORY.md, and People & topics, at the end.
         Section {
             MemoryCards(session: session)
                 .listRowInsets(EdgeInsets())

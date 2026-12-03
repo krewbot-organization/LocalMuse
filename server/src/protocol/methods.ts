@@ -5,6 +5,7 @@ import { EventEnvelope } from "./events.ts";
 import { PairRelayRoute, PublicJwk } from "./http.ts";
 import {
   BugReportContents,
+  MemoryPageEntry,
   MemoryPageInfo,
   MemoryPageName,
   Account,
@@ -997,6 +998,7 @@ export const Methods = {
   "memory.get": { params: Type.Object({ page: MemoryPageName }), result: MemoryPageInfo },
   "memory.set": { params: Type.Object({ page: MemoryPageName, text: Type.String({ maxLength: 50_000 }) }), result: MemoryPageInfo },
   "memory.undo": { params: Type.Object({ page: MemoryPageName }), result: MemoryPageInfo },
+  "memory.list": { params: Type.Object({}), result: Type.Object({ pages: Type.Array(MemoryPageEntry) }) },
 
   "tailscale.status": { params: Empty, result: TailscaleState },
   "tailscale.login": { params: Type.Object({ authKey: Type.Optional(Type.String({ maxLength: 500 })) }), result: TailscaleState },

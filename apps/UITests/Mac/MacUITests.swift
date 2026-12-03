@@ -221,7 +221,7 @@ final class MacUITests: XCTestCase {
         app.scrollTo("Background check-in")
     }
 
-    /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards (2026-11-30): open one, edit and save it.
+    /// Settings → KrewBot ends with the SOUL.md, USER.md and MEMORY.md cards (design §7): open one, edit and save it.
     func testSoulAndMemoryCards() {
         open("Settings")
         settingsCategory("muse")
@@ -230,6 +230,7 @@ final class MacUITests: XCTestCase {
         let soul = app.descendants(matching: .any)["memory.card.soul"]
         XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
         XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
+        XCTAssertTrue(app.descendants(matching: .any)["memory.card.user"].exists, "no USER.md card")
         attachSettled(app.windows.firstMatch, "mac-soul-memory-cards")
         soul.click()
         app.waitFor("You're not a chatbot", timeout: 10)

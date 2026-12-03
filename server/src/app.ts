@@ -109,6 +109,8 @@ import { procCpuSeconds, type CpuReader } from "./turns/stuck.ts";
 import { CheckIn, checkInOffsetMs } from "./checkin/check-in.ts";
 import { Feed } from "./feed/feed.ts";
 import { MemoryPage } from "./memory/page.ts";
+import { Facts, bulletChanges } from "./memory/facts.ts";
+import { MemoryPass, passWrites } from "./memory/pass.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
 import { NewsPass } from "./feed/news-pass.ts";
@@ -236,6 +238,8 @@ export interface AppOptions {
   metrics?: { fetch?: typeof fetch; intervalMs?: number };
   /** Tests: how long a chat's engine stays open, in ms (settings.json has minutes). */
   keepOpenMs?: number;
+  /** How long a chat stays quiet before the memory pass reads it (tests; default 10 minutes). */
+  memoryQuietMs?: number;
   /** Tests: how long scheduled results wait to go to the chat's agent together (default a minute, workers D28). */
   resultWindowMs?: number;
   /** The telemetry ingestor when settings.json doesn't set telemetry.url: KrewBot's; null: none (tests). */
@@ -381,9 +385,13 @@ export interface Services {
   tracking: Tracking;
   feed: Feed;
   bugReports: BugReports;
-  /** SOUL.md and MEMORY.md, the two pages the user sees (decided 2026-11-30). */
+  /** SOUL.md, USER.md, MEMORY.md and pages/<slug>.md: the memory pages the user sees (design §7). */
   soul: MemoryPage;
   memory: MemoryPage;
+  memoryPage(name: string): MemoryPage;
+  facts: Facts;
+  /** The after-chat memory pass (design §7). */
+  memoryPass?: MemoryPass;
   /** The guided setup's steps that apply here (krewbot_status lists them). */
   setupSteps(): string[];
   checkIn: CheckIn;
@@ -1047,6 +1055,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     notifier: use.notifier({ settings, apnsHosts: opts.apnsHosts, relay: relayPush }),
   });
   const stopPush = opts.standby ? () => {} : push.start();
+  const facts = new Facts(db, opts.clock);
+  // A page the user edits or undoes: the facts of the lines taken out are retracted (design §7).
+  const memoryPage = (name: string) =>
+    new MemoryPage(wiki, name, (page, lines) =>
+      facts.setStatus(
+        facts.onPage(page, lines).map((f) => f.id),
+        "retracted",
+      ),
+    );
   const services: Services = {
     transcripts,
     onMac,
@@ -1113,7 +1130,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
       now: opts.clock,
     }),
     soul: new MemoryPage(wiki, SOUL),
-    memory: new MemoryPage(wiki, MEMORY),
+    memory: memoryPage(MEMORY),
+    memoryPage,
+    facts,
     setupSteps: () => setupStepsHere({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform), writingFrom: lastPlatform() }),
     library: new Library(db, paths.workspace, attachments),
     spaces: new Spaces(paths.spaces, events),
@@ -1312,6 +1331,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     engineModel: (engine, model) => settings.noteEngineModel(engine, model),
     afterTurn: async (title, chatId) => {
       const commit = await wiki.commitIfChanged(`Reply in "${title}"`);
+      if (commit) await recordReplyFacts(commit, chatId).catch((err) => log.warn("reply facts not recorded", { error: String(err) }));
+      services.memoryPass?.schedule();
       // The assistant changed its soul: the user hears it, with Undo (decided 2026-11-30). SOUL.md asks it to say so
       // too; this note doesn't depend on it.
       const soulChange = commit ? await services.soul.changeIn(commit).catch(() => undefined) : undefined;
@@ -1688,6 +1709,37 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // Moving away is from a Mac only for now (decisions of 2026-11-08).
   if (onMac) mcp.register(...transferTools(services.migration, approvals));
   mcp.addSource(connectors.toolSource);
+  // Lines a reply wrote to memory (the user asked it to remember, or corrected it: design §7) become facts from the
+  // user's latest message, with no model call; lines it took out are superseded.
+  const recordReplyFacts = async (commit: string, chatId: string) => {
+    const { messages } = chats.listMessages(chatId, { limit: 20 });
+    const source = messages.findLast((m) => m.author === "user");
+    for (const page of await wiki.changedFiles(commit)) {
+      if (!passWrites(page)) continue;
+      const { added, removed } = bulletChanges(await wiki.pageChange(commit, page));
+      facts.setStatus(
+        facts.onPage(page, removed).map((f) => f.id),
+        "superseded",
+      );
+      for (const text of added) {
+        if (facts.active(text, page)) continue;
+        facts.add({ type: "fact", confidence: "high", text, quote: "", page, chat_id: chatId, message_id: source?.id ?? null });
+      }
+    }
+  };
+  services.memoryPass = new MemoryPass({
+    db,
+    chats,
+    wiki,
+    facts,
+    runHidden: (t) => services.turns.runHidden(t),
+    model: () => (settings.model.provider ? PROVIDERS[settings.model.provider].memoryModel : undefined) ?? fastModel(),
+    modelReady: () => settings.model.status !== "not_configured" && !modelLimited(),
+    timeZone: () => userTimeZone(),
+    busy: () => services.turns.busyCount() > 0,
+    parked: () => parking.parked(),
+    quietMs: opts.memoryQuietMs,
+  });
   services.chatTitles = new ChatTitler({
     chats,
     runHidden: (t) => services.turns.runHidden(t),
@@ -1953,6 +2005,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   if ((opts.autoCheckIn ?? true) && !opts.standby && !localCopy) {
     services.checkIn.start();
     services.newsPass.start();
+    // Chats left unread by a restart (design §7: missed runs catch up at start).
+    services.memoryPass?.schedule();
     parking.start();
     browsers.start();
   }
@@ -1985,6 +2039,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("check-in", () => services.checkIn.stop());
       await step("parking", () => parking.stop());
       await step("news pass", () => services.newsPass.stop());
+      services.memoryPass?.stop();
       await step("chrome setup", () => chromeSetup.close());
       await step("mac access", () => macAccess.close());
       await step("browsers", () => browsers.stop());

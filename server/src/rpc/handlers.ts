@@ -7,6 +7,7 @@ import { MESSAGES_ON } from "../mcp/tools/mac.ts";
 import { macPermissions } from "../mac/mac-permissions.ts";
 import type { VaultInput } from "../vault/vault.ts";
 import type { Connector } from "../protocol/models.ts";
+import { PAGE_FILES } from "../memory/wiki.ts";
 import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
 import { toConversation } from "../friends/friends.ts";
 import type { PublicJwk } from "../protocol/http.ts";
@@ -815,11 +816,12 @@ export function buildRouter(s: Services): RpcRouter {
     }
     return { info: s.info() };
   });
-  // SOUL.md and MEMORY.md, the cards at the end of Settings → KrewBot (decided 2026-11-30).
-  const pages = { soul: s.soul, memory: s.memory };
-  r.on("memory.get", ({ page }) => pages[page].get());
-  r.on("memory.set", ({ page, text }) => pages[page].set(text));
-  r.on("memory.undo", ({ page }) => pages[page].undo());
+  // The memory pages, the cards at the end of Settings → KrewBot (design §7): SOUL, USER, MEMORY, and People & topics.
+  const page = (name: string) => (name === "soul" ? s.soul : s.memoryPage(PAGE_FILES[name as keyof typeof PAGE_FILES] ?? name));
+  r.on("memory.get", ({ page: name }) => page(name).get());
+  r.on("memory.set", ({ page: name, text }) => page(name).set(text));
+  r.on("memory.undo", ({ page: name }) => page(name).undo());
+  r.on("memory.list", () => ({ pages: s.wiki.pages().map(({ page, title }) => ({ page, title })) }));
 
   r.on("tailscale.status", () => s.tailscale.state());
   // Signing in is asking for the built-in node: it's turned on first (settings.json tailscale.enabled).

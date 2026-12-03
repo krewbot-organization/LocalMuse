@@ -1,19 +1,28 @@
 import SwiftUI
 import LocalMuseCore
 
-/// SOUL.md and MEMORY.md, side by side at the end of Settings → KrewBot (decided 2026-11-30): the only memory the
-/// user sees. Each card shows the page, a care note and when it last changed; tapping opens it to read, edit, and
-/// undo the assistant's latest change. The same on the iPhone and the Mac.
+/// The memory the user sees, at the end of Settings → KrewBot (design §7): SOUL.md, USER.md and MEMORY.md, and People &
+/// topics, a page per person or topic. Each card shows the page, a care note and when it last changed; tapping opens it
+/// to read, edit, and undo the assistant's latest change. The same on the iPhone and the Mac.
 struct MemoryCards: View {
     let session: Session
     @State private var pages: [MemoryPageName: MemoryPageInfo] = [:]
+    /// nil: the server has no people pages (an older one) or hasn't answered yet.
+    @State private var people: [MemoryPageEntry]?
     @State private var open: MemoryPageName?
+    @State private var openPeople = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ForEach(MemoryPageName.allCases, id: \.self) { name in
-                MemoryCard(name: name, info: pages[name]) { open = name }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], spacing: 12) {
+            ForEach(MemoryPageName.cards, id: \.self) { name in
+                MemoryCard(id: name.rawValue, symbol: name.symbol, title: name.fileName, detail: changed(pages[name])) { open = name }
                     .disabled(!session.isConnected || pages[name] == nil)
+            }
+            if let people {
+                MemoryCard(id: "people", symbol: "person.2.fill", title: "People & topics", detail: people.isEmpty ? "None yet" : "\(people.count) pages") {
+                    openPeople = true
+                }
+                    .disabled(!session.isConnected)
             }
         }
         .task(id: session.isConnected) { await load() }
@@ -23,13 +32,61 @@ struct MemoryCards: View {
                 .frame(minWidth: 520, idealWidth: 620, minHeight: 460, idealHeight: 620)
                 #endif
         }
+        .sheet(isPresented: $openPeople, onDismiss: { Task { await load() } }) {
+            MemoryPeopleSheet(session: session, entries: people ?? [])
+                #if os(macOS)
+                .frame(minWidth: 520, idealWidth: 620, minHeight: 460, idealHeight: 620)
+                #endif
+        }
     }
 
     private func load() async {
         guard session.isConnected else { return }
-        for name in MemoryPageName.allCases {
+        for name in MemoryPageName.cards {
             if let info = try? await session.memoryPage(name) { pages[name] = info }
         }
+        people = try? await session.memoryPages()
+    }
+
+    private func changed(_ info: MemoryPageInfo?) -> String {
+        guard let at = info?.changedAt else { return info == nil ? "Loading…" : "Not changed yet" }
+        return "Changed \(at.date.formatted(date: .abbreviated, time: .omitted))"
+    }
+}
+
+/// People & topics: the pages, best first; one opens like the other cards.
+private struct MemoryPeopleSheet: View {
+    let session: Session
+    let entries: [MemoryPageEntry]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(entries, id: \.page) { entry in
+                NavigationLink {
+                    MemoryPageSheet(session: session, name: entry.page, title: name(entry), info: nil) { _ in }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name(entry)).font(MuseTheme.headline)
+                        Text(entry.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                .accessibilityIdentifier("memory.page.\(entry.page.rawValue)")
+            }
+            .overlay {
+                if entries.isEmpty {
+                    Text("Your assistant adds a page here for each person or topic you talk about.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+                }
+            }
+            .navigationTitle("People & topics")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+
+    /// "Anna" from "Anna: the user's sister…".
+    private func name(_ entry: MemoryPageEntry) -> String {
+        String(entry.title.split(separator: ":", maxSplits: 1).first ?? Substring(entry.title)).trimmingCharacters(in: .whitespaces)
     }
 }
 
@@ -38,32 +95,45 @@ extension MemoryPageName: Identifiable {
 }
 
 private extension MemoryPageName {
-    var symbol: String { self == .soul ? "heart.fill" : "bubble.left.and.text.bubble.right.fill" }
+    var symbol: String {
+        switch self {
+        case .soul: "heart.fill"
+        case .user: "person.crop.circle.fill"
+        case .memory: "bubble.left.and.text.bubble.right.fill"
+        default: "person.2.fill"
+        }
+    }
     var blurb: String {
-        self == .soul ? "Who your assistant is. It can grow into it, and tells you when it changes it."
-                      : "What your assistant knows about you, and what you want in your Feed."
+        switch self {
+        case .soul: "Who your assistant is. It can grow into it, and tells you when it changes it."
+        case .user: "Who you are: your name, how to address you, your work and your preferences."
+        case .memory: "What else your assistant knows about you, and what you want in your Feed."
+        default: "What your assistant knows about this person or topic, from your chats."
+        }
     }
 }
 
 /// One page as a card: the icon, the file's name, ACCESS WITH CARE, and the last change.
 private struct MemoryCard: View {
-    let name: MemoryPageName
-    let info: MemoryPageInfo?
+    let id: String
+    let symbol: String
+    let title: String
+    let detail: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: name.symbol)
+                Image(systemName: symbol)
                     .font(.title2)
                     .foregroundStyle(MuseTheme.accent)
                     .frame(width: 40, height: 40)
                     .background(MuseTheme.accent.opacity(0.14), in: Circle())
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(name.fileName).font(MuseTheme.headline).foregroundStyle(.primary)
+                    Text(title).font(MuseTheme.headline).foregroundStyle(.primary).lineLimit(2)
                     Text("ACCESS WITH CARE").font(.caption2.weight(.semibold)).tracking(0.8).foregroundStyle(MuseTheme.coral)
                 }
-                Text(changed).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .museCard()
@@ -71,14 +141,9 @@ private struct MemoryCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name.fileName), access with care, \(changed)")
+        .accessibilityLabel("\(title), access with care, \(detail)")
         .accessibilityHint("Opens it to read or edit")
-        .accessibilityIdentifier("memory.card.\(name.rawValue)")
-    }
-
-    private var changed: String {
-        guard let at = info?.changedAt else { return info == nil ? "Loading…" : "Not changed yet" }
-        return "Changed \(at.date.formatted(date: .abbreviated, time: .omitted))"
+        .accessibilityIdentifier("memory.card.\(id)")
     }
 }
 
@@ -86,6 +151,7 @@ private struct MemoryCard: View {
 struct MemoryPageSheet: View {
     let session: Session
     let name: MemoryPageName
+    let title: String
     let changed: (MemoryPageInfo) -> Void
     @State private var info: MemoryPageInfo?
     @State private var draft = ""
@@ -93,9 +159,10 @@ struct MemoryPageSheet: View {
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(session: Session, name: MemoryPageName, info: MemoryPageInfo?, changed: @escaping (MemoryPageInfo) -> Void) {
+    init(session: Session, name: MemoryPageName, title: String? = nil, info: MemoryPageInfo?, changed: @escaping (MemoryPageInfo) -> Void) {
         self.session = session
         self.name = name
+        self.title = title ?? name.fileName
         self.changed = changed
         _info = State(initialValue: info)
     }
@@ -103,7 +170,7 @@ struct MemoryPageSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Label(name.fileName, systemImage: name.symbol).font(MuseTheme.title)
+                Label(title, systemImage: name.symbol).font(MuseTheme.title)
                 Spacer()
                 if editing {
                     Button("Cancel") { editing = false }.buttonStyle(MuseQuietButtonStyle()).keyboardShortcut(.cancelAction)
@@ -135,7 +202,7 @@ struct MemoryPageSheet: View {
                     .padding(8)
                     .background(MuseTheme.canvas, in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous).strokeBorder(MuseTheme.line))
-                    .accessibilityLabel(name.fileName)
+                    .accessibilityLabel(title)
                     .accessibilityIdentifier("memory.editor")
             } else {
                 ScrollView {

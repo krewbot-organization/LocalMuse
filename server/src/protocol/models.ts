@@ -897,10 +897,14 @@ export const FeedPost = Type.Object({
 });
 export type FeedPost = Static<typeof FeedPost>;
 
-/** The two memory pages the user sees and edits (decided 2026-11-30): who the assistant is, and what it knows. */
-export const MemoryPageName = Type.Union([Type.Literal("soul"), Type.Literal("memory")], {
-  description: "soul: SOUL.md, who the assistant is; memory: MEMORY.md, what it knows about the user",
-});
+/** The memory pages the user sees and edits (design §7): who the assistant is, who the user is, what it knows, and a page per person or topic. */
+export const MemoryPageName = Type.Union(
+  [Type.Literal("soul"), Type.Literal("memory"), Type.Literal("user"), Type.String({ pattern: "^pages/[a-z0-9]+(-[a-z0-9]+)*\\.md$" })],
+  {
+    description:
+      "soul: SOUL.md, who the assistant is; user: USER.md, who the user is; memory: MEMORY.md, other lasting facts; pages/<slug>.md: a person, group or topic (memory.list)",
+  },
+);
 export type MemoryPageName = Static<typeof MemoryPageName>;
 
 export const MemoryPageInfo = Type.Object({
@@ -917,6 +921,13 @@ export const MemoryPageInfo = Type.Object({
   ),
 });
 export type MemoryPageInfo = Static<typeof MemoryPageInfo>;
+
+/** A page of People & topics (design §7), best first. */
+export const MemoryPageEntry = Type.Object({
+  page: Type.String({ description: "pages/<slug>.md, the name memory.get/set/undo take" }),
+  title: Type.String({ description: "Its line 1: `<Name>: <summary>. Also: <other names>`, or the slug" }),
+});
+export type MemoryPageEntry = Static<typeof MemoryPageEntry>;
 
 export const Account = Type.Object({
   id: Id,
