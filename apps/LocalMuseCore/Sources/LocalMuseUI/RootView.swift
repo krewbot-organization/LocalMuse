@@ -203,7 +203,7 @@ public struct RootView: View {
     /// Settings → Alpha features (a Friends link while Friends is off).
     private func openAlphaSettings() {
         actions.settingsPage = SettingsPage.alpha.rawValue
-        selection = .settings
+        go(.settings)
         preferredColumn = .detail
         #if os(iOS)
         tab = .chat
@@ -252,7 +252,7 @@ public struct RootView: View {
             actions.finish()
             openChat(chat)
             if takeOver { try? await session.takeOverBrowser(id) }
-            selection = .browser(id)
+            go(.browser(id))
         case .camera(let main):
             actions.finish()
             openChat(main)
@@ -262,7 +262,7 @@ public struct RootView: View {
         case .addFriend(let link, let here):
             guard session.isConnected else { return }
             actions.finish()
-            selection = .friends
+            go(.friends)
             preferredColumn = .detail
             #if os(iOS)
             tab = .chat
@@ -277,7 +277,7 @@ public struct RootView: View {
         case .openFriend(let id):
             guard session.isConnected else { return }
             actions.finish()
-            selection = .friends
+            go(.friends)
             preferredColumn = .detail
             #if os(iOS)
             tab = .chat
@@ -748,7 +748,7 @@ public struct RootView: View {
                             },
                             openChat: { id in drawerOpen = false; openChat(id) },
                             open: { d in drawerOpen = false; go(d) },
-                            search: { q in drawerOpen = false; searchQuery = q; selection = .search },
+                            search: { q in drawerOpen = false; searchQuery = q; go(.search) },
                             newChat: { drawerOpen = false; newChat() },
                             createSpace: {
                                 drawerOpen = false

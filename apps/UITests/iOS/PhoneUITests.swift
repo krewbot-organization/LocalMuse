@@ -470,6 +470,18 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("Turn on Messages?", timeout: 15)
     }
 
+    /// Settings opens again after Done (owner, 2026-12-03: the first time worked, then the gear did nothing).
+    func testSettingsOpensAgainAfterDone() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        for round in 1...2 {
+            app.phoneSettings()
+            let devices = app.descendants(matching: .any)["settings.devices"].firstMatch
+            XCTAssertTrue(devices.waitForExistence(timeout: 10), "Settings didn't open (round \(round))")
+            app.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(devices.waitForNonExistence(timeout: 10), "Settings didn't close (round \(round))")
+        }
+    }
+
     /// The menu puts the keyboard away as it opens (owner, 2026-12-03: it stayed up over the drawer).
     func testTheMenuPutsTheKeyboardAway() {
         let field = app.composer
