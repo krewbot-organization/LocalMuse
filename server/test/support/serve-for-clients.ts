@@ -15,7 +15,7 @@
 // "banned" the relay banned this Mac, "moved" moved off the Mac that joined (a route: codes are made), "real" the
 // real status (no relay, so pairing.localOnly makes the code). ":<seconds>" goes back to the real status after
 // that long (a later state cancels it).
-// "sleepmac:<text>" streams <text> slowly while the Mac running it goes to sleep and, 20 s later, wakes
+// "sleepmac:<text>" streams <text> slowly while the Mac running it goes to sleep and, 45 s later, wakes
 // (system.willSleep / system.didWake). --phone pairs an iPhone too (`phoneToken`), for tests that run as one.
 // --first-run leaves setup undone (the apps show the first run); --container runs it as a server with no Mac
 // (a hosted assistant's layout and behaviour).
@@ -120,7 +120,8 @@ t.fake.fallback = (req) => {
   const sleep = lastText.match(/sleepmac:(.+)$/m);
   if (sleep) {
     setTimeout(() => void t.app.services.macSleep.willSleep(), 600);
-    setTimeout(() => t.app.services.macSleep.didWake(), 20_000);
+    // 45 s: long enough for the iPhone test to reach Settings → Devices (menu, Settings, Devices) while it sleeps.
+    setTimeout(() => t.app.services.macSleep.didWake(), 45_000);
     return { text: `${sleep[1]!.trim()} `.repeat(40), chunkDelayMs: 60 };
   }
   if (lastText.includes("The Mac went to sleep")) return { text: "Carrying on where I stopped." };
