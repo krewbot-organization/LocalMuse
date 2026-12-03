@@ -78,14 +78,14 @@ final class TailnetRouteTests: XCTestCase {
         do {
             _ = try await Pairing.pair(payload, deviceName: "Test Mac", platform: .mac)
             XCTFail("reached the tailnet without the proxy")
-        } catch let e as PairingError { XCTAssertEqual(e, .tailnetUnreachable(name: "KrewBot", onIPhone: false)) }
+        } catch let e as PairingError { XCTAssertEqual(e, .tailnetUnreachable(name: payload.name, onIPhone: false)) }
 
         // A wrong password is refused by the proxy.
         TailnetRoute.current = TailnetProxy(address: socks.address, username: "krewbot", password: "wrong")
         do {
             _ = try await Pairing.pair(payload, deviceName: "Test Mac", platform: .mac)
             XCTFail("the proxy let a wrong password through")
-        } catch let e as PairingError { XCTAssertEqual(e, .tailnetUnreachable(name: "KrewBot", onIPhone: false)) }
+        } catch let e as PairingError { XCTAssertEqual(e, .tailnetUnreachable(name: payload.name, onIPhone: false)) }
 
         TailnetRoute.current = TailnetProxy(address: socks.address, username: "krewbot", password: "per-launch-secret")
         let creds = try await Pairing.pair(payload, deviceName: "Test Mac", platform: .mac)
