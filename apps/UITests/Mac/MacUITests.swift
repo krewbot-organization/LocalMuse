@@ -382,6 +382,29 @@ final class MacUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "private-server-sign-in")
     }
 
+    /// D203–D205, with Stripe stood in for (KREWBOT_UI_TEST_CHECKOUT): the free trial's button opens Checkout's sheet;
+    /// paid, the page says the server is being created, then that it's ready.
+    func testPrivateServerCheckoutCreatesTheServer() {
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_PRIVATE_SERVER_STEP"] = "explain"
+        app.launchEnvironment["KREWBOT_UI_TEST_CHECKOUT"] = "paid"
+        app.launch()
+        let plus = app.buttons["rail.addAssistant"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 20), "no + on the rail")
+        plus.click()
+        app.descendants(matching: .any)["addAssistant.buy"].firstMatch.click()
+        app.waitFor("$9.99/month plus tax")
+        let buy = app.buttons["privateServer.checkout"].firstMatch
+        XCTAssertTrue(buy.waitForExistence(timeout: 10), "no Start your free trial now")
+        attachSettled(app.windows.firstMatch, "private-server-explain")
+        buy.click()
+        app.waitFor("Creating your private server…", timeout: 15)
+        attachSettled(app.windows.firstMatch, "private-server-creating")
+        XCTAssertTrue(app.buttons["privateServer.setUp"].waitForExistence(timeout: 20), "never ready")
+        app.waitFor("Your private server is ready")
+        attachSettled(app.windows.firstMatch, "private-server-ready")
+    }
+
     func testSearchGroupsResults() {
         open("Search")
         let field = app.textFields["search.field"].firstMatch
