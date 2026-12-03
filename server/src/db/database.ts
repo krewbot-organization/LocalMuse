@@ -523,9 +523,11 @@ const MIGRATIONS: string[] = [
     page TEXT NOT NULL,
     replaces TEXT,
     status TEXT NOT NULL DEFAULT 'active',
+    valid_until INTEGER,
     reinforced_at INTEGER
   );
   CREATE INDEX facts_page ON facts(page, status);
+  CREATE VIRTUAL TABLE facts_fts USING fts5(text, fact_id UNINDEXED, tokenize = 'porter unicode61');
   `,
 ];
 

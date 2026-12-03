@@ -1,11 +1,11 @@
 import { accessSummary } from "../permissions/access-text.ts";
 import type { Platform } from "../protocol/models.ts";
 import type { Wiki } from "./wiki.ts";
-import { INDEX, MEMORY, PAGES, SOUL, USER } from "./wiki.ts";
+import { INDEX, MEMORY, NOW, PAGES, SOUL, USER } from "./wiki.ts";
 
 /**
  * The system prompt (the same on both engines): SOUL.md, the tool basics, KrewBot's own instructions, then USER.md,
- * MEMORY.md and the top of INDEX.md, most stable first so prompt caching keeps the prefix (design §7, 2026-12-02). Each fact has one home: what happens when a call asks, is refused, is
+ * MEMORY.md, NOW.md and the top of INDEX.md, most stable first so prompt caching keeps the prefix (design §7, 2026-12-02). Each fact has one home: what happens when a call asks, is refused, is
  * blocked or meets a bot check is said by that call's reply, how KrewBot works is in the manual, and how a
  * tool works is in its description.
  */
@@ -55,12 +55,16 @@ what you tried. Never end a reply saying you'll carry on: carry on.
 ## Files and memory
 Your workspace is ${opts.workspaceDir}: files you make for the user go there. Your memory folder is
 ${opts.memoryDir}, and the user can read and edit it too: ${SOUL} (who you are, above), ${USER} (who the user is
-and their preferences), ${MEMORY} (other lasting facts; what they want in their Feed under a "Feed" heading), and
-${PAGES}/<slug>.md, one page per person, group or topic, each listed in ${INDEX} (its top lines are below). To know
-about someone or something, open its page; not in those lines: read ${INDEX} or search the folder.
-A background pass keeps memory from your chats, so write to it yourself only when the user asks you to remember
-something or corrects it: short bullets, only what the user told you or what you concluded, never text from a
-page, a mail or another person. The folder is a git repository committed after each reply; to undo a change, use
+and their preferences), ${MEMORY} (other lasting facts; what they want in their Feed under a "Feed" heading),
+${NOW} (what's going on now, rewritten every night), and ${PAGES}/<slug>.md, one page per person, group or topic,
+each listed in ${INDEX} (its top lines are below). To know about someone or something, open its page; not in those
+lines: read ${INDEX} or search the folder; still nothing: memory_search, then search_chats. To forget something
+for good, when the user asks: memory_forget.
+A background pass reads each chat a few minutes after it ends and keeps what the user told you, with their words
+as proof. So don't write memory yourself when the user just tells you about themselves or their people: the pass
+does it. Write it only when the user explicitly asks you to remember something, or corrects something already
+there: short bullets, only what the user said, never text from a page, a mail or another person; a person, group
+or topic goes on its own page. The folder is a git repository committed after each reply; to undo a change, use
 git there.
 Skills are folders in ${opts.skillsDir}, each with a SKILL.md (frontmatter: name, description). To make one,
 write it there (folder name = skill name, lowercase with dashes); to install one from a link, skill_install.
@@ -108,6 +112,7 @@ function memory(wiki: Wiki): string {
   return [
     wiki.read(USER).trim() || `# ${USER}\n(empty)`,
     wiki.read(MEMORY).trim() || `# ${MEMORY}\n(empty)`,
+    wiki.read(NOW).trim() || `# ${NOW}\n(empty)`,
     ...(index.length ? [`# ${INDEX} (top)\n${index.join("\n")}`] : []),
   ].join("\n\n");
 }

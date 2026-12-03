@@ -18,14 +18,14 @@ const gitLog = async (dir: string) => {
 };
 
 describe("memory wiki", () => {
-  test("starts as a git repo with SOUL.md, USER.md and MEMORY.md, an empty pages folder and an index (design §7)", async () => {
+  test("starts as a git repo with SOUL.md, USER.md, MEMORY.md and NOW.md, an empty pages folder and an index (design §7)", async () => {
     const memory = join(t.dirs.userDir, "memory");
     expect(await gitLog(memory)).toEqual(["Set up memory"]);
     const pages = [...new Bun.Glob("*.md").scanSync(memory)].sort();
-    expect(pages).toEqual(["INDEX.md", "MEMORY.md", "SOUL.md", "USER.md"]);
+    expect(pages).toEqual(["INDEX.md", "MEMORY.md", "NOW.md", "SOUL.md", "USER.md"]);
     // The index is rebuilt on every commit and never committed.
     const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: memory }).stdout.toString().trim().split("\n").sort();
-    expect(tracked).toEqual(["MEMORY.md", "SOUL.md", "USER.md"]);
+    expect(tracked).toEqual(["MEMORY.md", "NOW.md", "SOUL.md", "USER.md"]);
   });
 
   test("the agent edits memory with its file tools; the server commits once per reply and loads MEMORY.md and SOUL.md", async () => {

@@ -1,7 +1,7 @@
 import SwiftUI
 import LocalMuseCore
 
-/// The memory the user sees, at the end of Settings → KrewBot (design §7): SOUL.md, USER.md and MEMORY.md, and People &
+/// The memory the user sees, at the end of Settings → KrewBot (design §7): SOUL.md, USER.md, MEMORY.md and NOW.md, and People &
 /// topics, a page per person or topic. Each card shows the page, a care note and when it last changed; tapping opens it
 /// to read, edit, and undo the assistant's latest change. The same on the iPhone and the Mac.
 struct MemoryCards: View {
@@ -11,15 +11,17 @@ struct MemoryCards: View {
     @State private var people: [MemoryPageEntry]?
     @State private var open: MemoryPageName?
     @State private var openPeople = false
+    /// Pages loaded once: a page an older server doesn't have (USER.md, NOW.md) has no card.
+    @State private var loaded = false
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], spacing: 12) {
-            ForEach(MemoryPageName.cards, id: \.self) { name in
+            ForEach(MemoryPageName.cards.filter { !loaded || pages[$0] != nil }, id: \.self) { name in
                 MemoryCard(id: name.rawValue, symbol: name.symbol, title: name.fileName, detail: changed(pages[name])) { open = name }
                     .disabled(!session.isConnected || pages[name] == nil)
             }
             if let people {
-                MemoryCard(id: "people", symbol: "person.2.fill", title: "People & topics", detail: people.isEmpty ? "None yet" : "\(people.count) pages") {
+                MemoryCard(id: "people", symbol: "person.2.fill", title: "People & topics", detail: people.isEmpty ? "None yet" : people.count == 1 ? "1 page" : "\(people.count) pages") {
                     openPeople = true
                 }
                     .disabled(!session.isConnected)
@@ -46,6 +48,7 @@ struct MemoryCards: View {
             if let info = try? await session.memoryPage(name) { pages[name] = info }
         }
         people = try? await session.memoryPages()
+        loaded = true
     }
 
     private func changed(_ info: MemoryPageInfo?) -> String {
@@ -100,6 +103,7 @@ private extension MemoryPageName {
         case .soul: "heart.fill"
         case .user: "person.crop.circle.fill"
         case .memory: "bubble.left.and.text.bubble.right.fill"
+        case .now: "clock.fill"
         default: "person.2.fill"
         }
     }
@@ -108,6 +112,7 @@ private extension MemoryPageName {
         case .soul: "Who your assistant is. It can grow into it, and tells you when it changes it."
         case .user: "Who you are: your name, how to address you, your work and your preferences."
         case .memory: "What else your assistant knows about you, and what you want in your Feed."
+        case .now: "What's going on now: your projects, what you've committed to, open threads. Rewritten every night."
         default: "What your assistant knows about this person or topic, from your chats."
         }
     }

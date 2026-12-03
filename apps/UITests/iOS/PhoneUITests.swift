@@ -321,7 +321,7 @@ final class PhoneUITests: XCTestCase {
         app.scrollTo("Background check-in")
     }
 
-    /// Settings → KrewBot ends with the SOUL.md, USER.md and MEMORY.md cards (design §7): tap one to read it, edit and save it;
+    /// Settings → KrewBot ends with the SOUL.md, USER.md and MEMORY.md cards, NOW.md and People & topics (design §7): tap one to read it, edit and save it;
     /// the Feed has no instructions card any more.
     func testSoulAndMemoryCards() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
@@ -342,6 +342,8 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
         XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
         XCTAssertTrue(app.descendants(matching: .any)["memory.card.user"].exists, "no USER.md card")
+        XCTAssertTrue(app.descendants(matching: .any)["memory.card.now"].exists, "no NOW.md card")
+        XCTAssertTrue(app.descendants(matching: .any)["memory.card.people"].exists, "no People & topics card")
         attachSettled(app, "settings-soul-memory-cards")
 
         soul.tap()
@@ -365,6 +367,16 @@ final class PhoneUITests: XCTestCase {
         app.descendants(matching: .any)["memory.card.memory"].tap()
         app.waitFor("What I know about you", timeout: 10)
         attachSettled(app, "memory-sheet")
+        app.buttons["Done"].tap()
+
+        // People & topics lists the pages; one opens like the other cards.
+        app.descendants(matching: .any)["memory.card.people"].tap()
+        let anna = app.descendants(matching: .any)["memory.page.pages/anna.md"]
+        XCTAssertTrue(anna.waitForExistence(timeout: 10), "no page for Anna")
+        attachSettled(app, "people-and-topics")
+        anna.tap()
+        app.waitFor("is a nurse in Milan", timeout: 10)
+        attachSettled(app, "people-page")
     }
 
     /// Settings → Connections: an app's page, and Back, from the list and from All apps (B4: Back left an empty page).

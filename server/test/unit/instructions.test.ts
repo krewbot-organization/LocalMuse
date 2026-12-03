@@ -24,7 +24,7 @@ const build = (wiki: Wiki, dir: string, o: Partial<Parameters<typeof buildSystem
     ...o,
   });
 
-test("the prompt is SOUL.md, the tool basics, KrewBot's instructions, then MEMORY.md (decided 2026-11-30)", async () => {
+test("the prompt is SOUL.md, the tool basics, KrewBot's instructions, then USER.md, MEMORY.md, NOW.md and the index (design §7)", async () => {
   const { dir, wiki } = await memory();
   writeFileSync(join(dir, "MEMORY.md"), "# MEMORY.md\n\n- Vegetarian\n");
   const text = build(wiki, dir);
@@ -33,8 +33,13 @@ test("the prompt is SOUL.md, the tool basics, KrewBot's instructions, then MEMOR
   expect(at("You're not a chatbot.")).toBeGreaterThan(0);
   expect(at("# Tools")).toBeGreaterThan(at("You're not a chatbot."));
   expect(at("# You are Muse")).toBeGreaterThan(at("# Tools"));
-  expect(at("# MEMORY.md")).toBeGreaterThan(at("# You are Muse"));
-  expect(text.trimEnd().endsWith("- Vegetarian")).toBe(true);
+  expect(at("# USER.md")).toBeGreaterThan(at("# You are Muse"));
+  expect(at("# MEMORY.md")).toBeGreaterThan(at("# USER.md"));
+  expect(at("- Vegetarian")).toBeGreaterThan(at("# MEMORY.md"));
+  expect(at("# NOW.md")).toBeGreaterThan(at("- Vegetarian"));
+  // The pages change most often, so they come last (prompt caching keeps the rest).
+  writeFileSync(join(dir, "pages", "anna.md"), "Anna: the user's sister\n");
+  expect(build(wiki, dir).trimEnd().endsWith("[[anna]] Anna: the user's sister")).toBe(true);
   // SOUL.md has the two lines added to the user's text.
   expect(text).toContain("**Bias for action.**");
   expect(text).toContain("**Remember them.**");

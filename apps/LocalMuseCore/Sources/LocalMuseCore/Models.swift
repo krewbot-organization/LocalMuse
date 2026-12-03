@@ -1195,7 +1195,7 @@ public struct FeedPost: Codable, Identifiable, Hashable, Sendable {
     public var isUpdated: Bool { updatedAt > createdAt }
 }
 
-/// A memory page the user reads and edits (design §7): SOUL.md, USER.md, MEMORY.md, or a person or topic's
+/// A memory page the user reads and edits (design §7): SOUL.md, USER.md, MEMORY.md, NOW.md, or a person or topic's
 /// `pages/<slug>.md` (memory.list).
 public struct MemoryPageName: RawRepresentable, Codable, Hashable, Sendable {
     public var rawValue: String
@@ -1207,14 +1207,17 @@ public struct MemoryPageName: RawRepresentable, Codable, Hashable, Sendable {
     public static let user = Self(rawValue: "user")
     /// The other lasting facts (the Feed's interests too).
     public static let memory = Self(rawValue: "memory")
+    /// What's going on now: projects, commitments, open threads (rewritten nightly).
+    public static let now = Self(rawValue: "now")
     /// The cards in Settings → KrewBot, in order; People & topics lists the pages.
-    public static let cards: [Self] = [.soul, .user, .memory]
+    public static let cards: [Self] = [.soul, .user, .memory, .now]
 
     public var fileName: String {
         switch rawValue {
         case "soul": "SOUL.md"
         case "user": "USER.md"
         case "memory": "MEMORY.md"
+        case "now": "NOW.md"
         default: rawValue
         }
     }

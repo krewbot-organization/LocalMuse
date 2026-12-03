@@ -1,6 +1,6 @@
 import type { MemoryPageInfo } from "../protocol/models.ts";
 import { bulletChanges } from "./facts.ts";
-import { type PageCommit, SETUP_COMMIT, type Wiki } from "./wiki.ts";
+import { FORGET_COMMIT, type PageCommit, SETUP_COMMIT, type Wiki } from "./wiki.ts";
 
 /**
  * A memory page the user sees (SOUL.md, USER.md, MEMORY.md, pages/<slug>.md; design §7): the agent and the memory
@@ -20,7 +20,8 @@ export class MemoryPage {
   ) {
     this.userEdit = `Edit ${name}`;
     this.undoMessage = `Undo the assistant's change to ${name}`;
-    this.notAgent = new Set([SETUP_COMMIT, "Create memory", this.userEdit, this.undoMessage]);
+    // A Forget commit isn't the agent's to show or undo: Undo would put the forgotten lines back.
+    this.notAgent = new Set([SETUP_COMMIT, "Create memory", this.userEdit, this.undoMessage, FORGET_COMMIT]);
   }
 
   text(): string {

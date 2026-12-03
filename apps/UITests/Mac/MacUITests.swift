@@ -245,7 +245,7 @@ final class MacUITests: XCTestCase {
         app.scrollTo("Background check-in")
     }
 
-    /// Settings → KrewBot ends with the SOUL.md, USER.md and MEMORY.md cards (design §7): open one, edit and save it.
+    /// Settings → KrewBot ends with the SOUL.md, USER.md and MEMORY.md cards, NOW.md and People & topics (design §7): open one, edit and save it.
     func testSoulAndMemoryCards() {
         open("Settings")
         settingsCategory("muse")
@@ -255,6 +255,8 @@ final class MacUITests: XCTestCase {
         XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
         XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
         XCTAssertTrue(app.descendants(matching: .any)["memory.card.user"].exists, "no USER.md card")
+        XCTAssertTrue(app.descendants(matching: .any)["memory.card.now"].exists, "no NOW.md card")
+        XCTAssertTrue(app.descendants(matching: .any)["memory.card.people"].exists, "no People & topics card")
         attachSettled(app.windows.firstMatch, "mac-soul-memory-cards")
         soul.click()
         app.waitFor("You're not a chatbot", timeout: 10)
@@ -271,6 +273,15 @@ final class MacUITests: XCTestCase {
         app.descendants(matching: .any)["memory.card.memory"].click()
         app.waitFor("What I know about you", timeout: 10)
         attachSettled(app.windows.firstMatch, "mac-memory-sheet")
+        app.buttons["Done"].click()
+
+        // People & topics lists the pages; one opens like the other cards.
+        app.descendants(matching: .any)["memory.card.people"].click()
+        let anna = app.descendants(matching: .any)["memory.page.pages/anna.md"]
+        XCTAssertTrue(anna.waitForExistence(timeout: 10), "no page for Anna")
+        anna.click()
+        app.waitFor("is a nurse in Milan", timeout: 10)
+        attachSettled(app.windows.firstMatch, "mac-people-page")
     }
 
     /// B7 (beta feedback, 2026-11-25): clicking a Tracking item opens it, with its details and actions.
