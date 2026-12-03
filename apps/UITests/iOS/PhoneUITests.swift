@@ -481,6 +481,14 @@ final class PhoneUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "the keyboard stayed up")
     }
 
+    /// A swipe in from the left edge opens the drawer, as ≡ does (owner, 2026-12-03).
+    func testASwipeFromTheLeftEdgeOpensTheDrawer() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
+        XCTAssertTrue(app.descendants(matching: .any)["drawer"].waitForExistence(timeout: 5), "the drawer didn't open")
+    }
+
     func testPasswordCards() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.phoneDrawerRow("Password cards").tap()

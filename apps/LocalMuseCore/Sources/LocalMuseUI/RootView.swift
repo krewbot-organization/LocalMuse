@@ -719,6 +719,17 @@ public struct RootView: View {
     private var phoneShell: some View {
         ZStack(alignment: .leading) {
             phoneTab
+                // A swipe in from the left edge opens the drawer, as ≡ does (owner, 2026-12-03); not on a pushed
+                // page, where that swipe goes back. Alongside the page's own gestures: a tap there is still a tap.
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 20, coordinateSpace: .global).onEnded { v in
+                        guard !drawerOpen, phonePath.isEmpty, v.startLocation.x < 24 else { return }
+                        let dx = max(v.translation.width, v.predictedEndTranslation.width)
+                        if dx > 60 && abs(v.translation.height) < dx {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            drawerOpen = true
+                        }
+                    })
             if drawerOpen {
                 Color.black.opacity(0.25).ignoresSafeArea()
                     .onTapGesture { drawerOpen = false }
