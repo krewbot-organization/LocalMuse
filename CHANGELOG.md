@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.11.0...v0.12.0) (2026-12-03)
+
+
+### Features
+
+* browser sessions as Muse shows them (live card in the chat, Browser tab in the panel) ([#90](https://github.com/krewbot-organization/LocalMuse/issues/90)) ([c5d5929](https://github.com/krewbot-organization/LocalMuse/commit/c5d59290e82e1d4f642b124cb777912e0df0629d))
+
+
+### Bug Fixes
+
+* **ios:** every way into a page opens it again ([#94](https://github.com/krewbot-organization/LocalMuse/issues/94)) ([61619e7](https://github.com/krewbot-organization/LocalMuse/commit/61619e70b66d45172055c375de95c4fe4f8015be))
+
 ## [0.11.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.10.1...v0.11.0) (2026-12-03)
 
 
