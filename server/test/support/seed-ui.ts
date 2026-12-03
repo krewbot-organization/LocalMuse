@@ -8,6 +8,14 @@ import type { TestServer } from "./harness.ts";
 export async function seedForUi(t: TestServer, o: { browser?: boolean } = {}): Promise<void> {
   const s = t.app.services;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // Memory (design §7): a person's page for People & topics, and what's going on now.
+  await s.wiki.update(
+    () => ({
+      "pages/anna.md": "Anna: the user's sister, a nurse in Milan. Also: sorella\n\n- Anna, the user's sister, is a nurse in Milan\n",
+      "NOW.md": "# NOW.md\n\n- Trip to Lisbon, Tue 8 to Fri 11 Dec\n",
+    }),
+    'Memory from "Family"',
+  );
   const vendors = s.chats.create("Vendors");
   // Settings → Usage: one call's tokens, the chat's context from it, and one compaction.
   const at = new Date();

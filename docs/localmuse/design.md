@@ -941,8 +941,18 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - **Existing users:** MEMORY.md stays as it is, and USER.md starts empty; the after-chat pass reads chats from
     the update on (its cursor starts at the newest message), and puts new who-they-are facts in USER.md. The
     nightly pass (step 2) can move old ones.
-  - **Built in three steps:** (1) facts, USER.md, pages, the index, the after-chat pass and edit protection
-    (2026-12-02); (2) `memory_search`, the nightly pass and NOW.md; (3) forget.
+  - **Built (2026-12-02), in three steps:** (1) facts, USER.md, pages, the index, the after-chat pass and edit
+    protection; (2) `memory_search`, the nightly pass and NOW.md; (3) forget. Settled while building:
+    - The nightly pass runs in the first hourly tick from 2 to 6 local time unless it ran since 2 that morning, so
+      a catch-up in the evening never moves it into the day. Its cursor is its start time. A page that changed while
+      the model answered keeps that change; expired bullets are dropped from the model's text too. User lines are
+      the lines added by `Edit …`/`Undo…` commits still on the page (`git log --grep`, no cap).
+    - Forget matches whole words, any case ("ann" isn't "annual"), and refuses the memory's own file names
+      ("memory", "user", "now"…). A page whose slug or line 1 names the subject goes whole, from every commit. After
+      a forget the after-chat pass starts after the newest message (chats of the last minutes before it aren't
+      remembered), and a pass that was running throws its result away.
+    - The agent writes memory itself only when asked to remember or correcting; in a live run a free model wrote
+      what the user said about themselves anyway until the instruction said so outright.
 - **Identity:**
   - **The assistant's name (name D18–D20):** one name per assistant, its own: settings.json `assistantName`,
     what it calls itself and what the switcher, the account page, notifications and friends show. Renaming it

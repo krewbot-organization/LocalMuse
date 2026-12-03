@@ -40,6 +40,8 @@ export interface MemoryPassDeps {
   busy(): boolean;
   /** A hosted assistant the cloud has parked: no background work. */
   parked?(): boolean;
+  /** After a pass that read everything: the nightly pass catches up here when a night was missed. */
+  afterPass?(): Promise<unknown>;
   quietMs?: number;
 }
 
@@ -52,6 +54,8 @@ interface Proposed {
   page: string;
   replaces?: string;
   line1?: string;
+  /** The last day it's true (YYYY-MM-DD), for a fact that won't last ("this week"). */
+  until?: string;
 }
 
 export class MemoryPass {
@@ -93,11 +97,14 @@ export class MemoryPass {
     const newest = (this.d.db.query("SELECT MAX(id) AS id FROM messages").get() as { id: string | null }).id;
     if (!newest) return;
     const cursor = kvGet(this.d.db, PASS_CURSOR) ?? "";
+    // A forget while this pass runs: what it read may hold the words, and the forget moved the cursor on.
+    const forgets = this.d.wiki.forgets;
     const chats = this.d.db
       .query("SELECT DISTINCT chat_id FROM messages WHERE hidden = 0 AND author = 'user' AND id > ? AND id <= ?")
       .all(cursor, newest) as Array<{ chat_id: string }>;
     for (const { chat_id } of chats) {
-      const outcome = await this.chat(chat_id, cursor, newest);
+      const outcome = await this.chat(chat_id, cursor, newest, forgets);
+      if (this.d.wiki.forgets !== forgets) return;
       if (outcome === "busy") return this.schedule();
       if (outcome === "failed") {
         // The cursor stays, so the next pass tries again; past MAX_TRIES the pass moves on without it.
@@ -105,12 +112,14 @@ export class MemoryPass {
         log.warn("memory pass: skipping a chat that keeps failing", { chatId: chat_id });
       }
     }
+    if (this.d.wiki.forgets !== forgets) return;
     this.failures = 0;
     kvSet(this.d.db, PASS_CURSOR, newest);
+    await this.d.afterPass?.();
   }
 
   /** One chat's new messages → facts. */
-  private async chat(chatId: string, after: string, upTo: string): Promise<"done" | "failed" | "busy"> {
+  private async chat(chatId: string, after: string, upTo: string, forgets: number): Promise<"done" | "failed" | "busy"> {
     if (!this.d.chats.exists(chatId)) return "done";
     const messages = said(this.readSince(chatId, after, upTo));
     if (!messages.some((m) => m.author === "user")) return "done";
@@ -134,7 +143,7 @@ export class MemoryPass {
     // Read, change and write under the wiki's lock; a turn that started meanwhile wins, and the pass comes back later.
     let busy = false;
     await this.d.wiki.update((read) => {
-      if ((busy = this.d.busy())) return;
+      if (this.d.wiki.forgets !== forgets || (busy = this.d.busy())) return;
       return this.apply(chatId, facts, read);
     }, `Memory from "${title}"`);
     return busy ? "busy" : "done";
@@ -162,10 +171,12 @@ export class MemoryPass {
       "",
       "Reply with a JSON array only, no tools, no prose. One object per fact:",
       '{"type": "fact|preference|event|relationship|boundary|correction", "confidence": "high|medium|low",',
-      ' "text": "the fact, one short line, in the language the user wrote in", "quote": "the user\'s exact words",',
+      ' "text": "the fact, one short line, in the language the user wrote in, never a guessed he or she for the user",',
+      ' "quote": "the user\'s exact words",',
       ' "message_id": "the id of the user message the quote is from", "page": "USER.md | MEMORY.md | pages/<slug>.md",',
       ' "replaces": "the bullet\'s text it updates, exactly as on the page (only when it does)",',
-      ' "line1": "<Name>: <summary>. Also: <other names> (only for a page not in the index)"}',
+      ' "line1": "<Name>: <summary>. Also: <other names> (only for a page not in the index)",',
+      ' "until": "YYYY-MM-DD, the last day it\'s true (only for a fact that won\'t last: a trip, a deadline, this week)"}',
       "USER.md: who the user is (name, how to address them, time zone, work) and their preferences. pages/<slug>.md:",
       "one page per person, group or topic (slug: lowercase letters, digits and dashes; use the index's slug when the",
       "page exists). MEMORY.md: any other lasting fact. Nothing new: reply [].",
@@ -193,7 +204,7 @@ export class MemoryPass {
       }
       if (PAGE_PATH.test(page) && !text(page).trim()) pages.set(page, `${f.line1 || page.slice(6, -3)}\n`);
       const old = f.replaces ? this.d.facts.onPage(page, [f.replaces])[0] : undefined;
-      this.d.facts.add({ ...f, page, chat_id: chatId, replaces: old?.id ?? null });
+      this.d.facts.add({ ...f, page, chat_id: chatId, replaces: old?.id ?? null, valid_until: endOf(f.until) });
       if (old) this.d.facts.setStatus([old.id], "superseded");
       pages.set(page, (old && replaceBullet(text(page), old.text, f.text)) ?? addBullet(text(page), f.text));
     }
@@ -275,6 +286,7 @@ export function checkFacts(candidates: unknown[], messages: Array<{ id: string; 
       page: str("page"),
       ...(str("replaces") ? { replaces: str("replaces") } : {}),
       ...(line1 ? { line1 } : {}),
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(str("until")) ? { until: str("until") } : {}),
     };
     const source = byId.get(fact.message_id);
     if (
@@ -293,6 +305,9 @@ export function checkFacts(candidates: unknown[], messages: Array<{ id: string; 
   }
   return out;
 }
+
+/** shortcut: the end of that day in the server's time zone, not the user's. */
+const endOf = (day: string | undefined) => (day ? Date.parse(`${day}T23:59:59`) || null : null);
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 

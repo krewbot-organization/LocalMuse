@@ -109,8 +109,10 @@ import { procCpuSeconds, type CpuReader } from "./turns/stuck.ts";
 import { CheckIn, checkInOffsetMs } from "./checkin/check-in.ts";
 import { Feed } from "./feed/feed.ts";
 import { MemoryPage } from "./memory/page.ts";
-import { Facts, bulletChanges } from "./memory/facts.ts";
-import { MemoryPass, passWrites } from "./memory/pass.ts";
+import { Facts } from "./memory/facts.ts";
+import { MemoryPass, PASS_CURSOR, passWrites } from "./memory/pass.ts";
+import { NightPass } from "./memory/night.ts";
+import { memoryTools } from "./mcp/tools/memory.ts";
 import { CheckedFeedSources } from "./feed/sources.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
 import { NewsPass } from "./feed/news-pass.ts";
@@ -392,6 +394,8 @@ export interface Services {
   facts: Facts;
   /** The after-chat memory pass (design §7). */
   memoryPass?: MemoryPass;
+  /** The nightly memory pass (design §7). */
+  nightPass?: NightPass;
   /** The guided setup's steps that apply here (krewbot_status lists them). */
   setupSteps(): string[];
   checkIn: CheckIn;
@@ -1056,6 +1060,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   const stopPush = opts.standby ? () => {} : push.start();
   const facts = new Facts(db, opts.clock);
+  let nightTimer: ReturnType<typeof setInterval> | undefined;
   // A page the user edits or undoes: the facts of the lines taken out are retracted (design §7).
   const memoryPage = (name: string) =>
     new MemoryPage(wiki, name, (page, lines) =>
@@ -1619,6 +1624,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   mcp.register(
     ...chatSearchTools(chats),
+    ...memoryTools(facts, wiki, chats, approvals, () => {
+      // Chats not read yet may say it again: the pass starts after them (design §7, forget).
+      const newest = (db.query("SELECT MAX(id) AS id FROM messages").get() as { id: string | null }).id;
+      if (newest) kvSet(db, PASS_CURSOR, newest);
+    }),
     ...attachmentTools(services.library, approvals, events),
     ...tailscaleTools(reach.tailscale, chats),
     ...scheduleTools(services.schedules),
@@ -1715,29 +1725,35 @@ export async function startApp(opts: AppOptions): Promise<App> {
     const { messages } = chats.listMessages(chatId, { limit: 20 });
     const source = messages.findLast((m) => m.author === "user");
     for (const page of await wiki.changedFiles(commit)) {
-      if (!passWrites(page)) continue;
-      const { added, removed } = bulletChanges(await wiki.pageChange(commit, page));
-      facts.setStatus(
-        facts.onPage(page, removed).map((f) => f.id),
-        "superseded",
-      );
-      for (const text of added) {
-        if (facts.active(text, page)) continue;
-        facts.add({ type: "fact", confidence: "high", text, quote: "", page, chat_id: chatId, message_id: source?.id ?? null });
-      }
+      if (passWrites(page)) facts.track(page, await wiki.pageChange(commit, page), { chat_id: chatId, message_id: source?.id ?? null });
     }
   };
+  const memoryModel = () => (settings.model.provider ? PROVIDERS[settings.model.provider].memoryModel : undefined) ?? fastModel();
+  services.nightPass = new NightPass({
+    db,
+    wiki,
+    facts,
+    runHidden: (t) => services.turns.runHidden(t),
+    model: memoryModel,
+    modelReady: () => settings.model.status !== "not_configured" && !modelLimited(),
+    timeZone: () => userTimeZone(),
+    busy: () => services.turns.busyCount() > 0,
+    parked: () => parking.parked(),
+    chatId: () => chats.mainChatId(),
+    now: opts.clock,
+  });
   services.memoryPass = new MemoryPass({
     db,
     chats,
     wiki,
     facts,
     runHidden: (t) => services.turns.runHidden(t),
-    model: () => (settings.model.provider ? PROVIDERS[settings.model.provider].memoryModel : undefined) ?? fastModel(),
+    model: memoryModel,
     modelReady: () => settings.model.status !== "not_configured" && !modelLimited(),
     timeZone: () => userTimeZone(),
     busy: () => services.turns.busyCount() > 0,
     parked: () => parking.parked(),
+    afterPass: () => services.nightPass!.afterChatPass(),
     quietMs: opts.memoryQuietMs,
   });
   services.chatTitles = new ChatTitler({
@@ -2007,6 +2023,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     services.newsPass.start();
     // Chats left unread by a restart (design §7: missed runs catch up at start).
     services.memoryPass?.schedule();
+    nightTimer = setInterval(
+      () => void services.nightPass?.tick().catch((err) => log.warn("nightly memory pass", { error: String(err) })),
+      3600_000,
+    );
+    nightTimer.unref?.();
     parking.start();
     browsers.start();
   }
@@ -2040,6 +2061,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("parking", () => parking.stop());
       await step("news pass", () => services.newsPass.stop());
       services.memoryPass?.stop();
+      if (nightTimer) clearInterval(nightTimer);
       await step("chrome setup", () => chromeSetup.close());
       await step("mac access", () => macAccess.close());
       await step("browsers", () => browsers.stop());
