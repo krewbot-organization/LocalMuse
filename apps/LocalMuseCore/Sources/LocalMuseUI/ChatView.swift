@@ -291,6 +291,15 @@ struct ChatView: View {
                     .frame(maxWidth: MuseTheme.column + 32)
                     #endif
                     .frame(maxWidth: .infinity)
+                    // The messages fade out behind the message box, none showing under or around it (Muse's).
+                    .background(alignment: .bottom) {
+                        LinearGradient(stops: [.init(color: MuseTheme.canvas.opacity(0), location: 0),
+                                               .init(color: MuseTheme.canvas, location: 0.35)],
+                                       startPoint: .top, endPoint: .bottom)
+                            .padding(.top, -24)
+                            .ignoresSafeArea(edges: .bottom)
+                            .allowsHitTesting(false)
+                    }
                     .animation(.snappy, value: needs.first?.id)
                 }
             }
@@ -731,13 +740,8 @@ struct MessageView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
         case .agent:
             HStack(alignment: .bottom, spacing: 10) {
-                #if os(iOS)
-                Group {
-                    if showsAvatar { MuseAvatar(size: 30, mood: mood, lively: lively) } else { Color.clear }
-                }
-                .frame(width: 30, height: 30)
-                #endif
-                // The Mac shows the assistant's face once, at the top of the chat (ChatHeader), as Muse does.
+                // The assistant's face is once, at the top of the chat (the Mac's ChatHeader, the iPhone's
+                // PhoneFaceTitle), as Muse does: none beside each reply.
                 VStack(alignment: .leading, spacing: 6) {
                     let blocks = AgentBlock.blocks(message.parts)
                     ForEach(blocks) { block in
@@ -903,17 +907,13 @@ struct PartView: View {
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .background(MuseTheme.accent, in: BubbleShape(mine: true))
                 } else {
-                    #if os(macOS)
+                    // Muse's soft gray bubbles, no outline (the Mac's and the iPhone's).
                     StreamingMarkdown(text: t.text, streaming: message.status == .streaming && live)
                         .padding(.horizontal, 16).padding(.vertical, 12)
+                        #if os(macOS)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        #endif
                         .background(MuseTheme.agentBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    #else
-                    StreamingMarkdown(text: t.text, streaming: message.status == .streaming && live)
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        .background(MuseTheme.surface, in: BubbleShape(mine: false))
-                        .overlay(BubbleShape(mine: false).stroke(MuseTheme.line))
-                    #endif
                 }
             }
             .help(sentAt)
@@ -1261,6 +1261,12 @@ struct AttachmentPreview: View {
 }
 
 struct Composer: View {
+    /// The Mac's bar keeps its send arrow (faded while empty), as Muse's; the iPhone's swaps it with the mic.
+    #if os(macOS)
+    static let alwaysShowsSend = true
+    #else
+    static let alwaysShowsSend = false
+    #endif
     let session: Session
     let chat: Chat
     private var assistantName: String { session.info?.assistantName ?? session.credentials.name }
@@ -1338,10 +1344,14 @@ struct Composer: View {
             // Quiet: only once it's been failing for longer than a wake takes. The session is read here, not in
             // the timeline: a timeline closure that reads it leaves an Observation registration behind each tick.
             let longAfter = session.macAsleep ? nil : session.unreachableLongAfter
-            TimelineView(.periodic(from: .now, by: 5)) { context in
-                if let longAfter, context.date > longAfter {
-                    Text("Not connected — messages will send when \(assistantName) is back; files can be added then.").font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("composer-offline-hint")
+            // Only while there's a time to wait for: an empty row still took the stack's spacing and pushed the
+            // bar's icons below its middle (owner, 2026-12-02).
+            if let longAfter {
+                TimelineView(.periodic(from: .now, by: 5)) { context in
+                    if context.date > longAfter {
+                        Text("Not connected — messages will send when \(assistantName) is back; files can be added then.").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("composer-offline-hint")
+                    }
                 }
             }
             HStack(alignment: .center, spacing: 0) {
@@ -1349,9 +1359,9 @@ struct Composer: View {
                     Button("Add files…", systemImage: "doc") { importing = true }
                     Button("Add photos…", systemImage: "photo") { pickingPhotos = true }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).foregroundStyle(MuseTheme.accent).frame(width: 30, height: 30)
-                        .background(MuseTheme.wash, in: Circle())
-                        .frame(width: 44, height: 44).contentShape(Rectangle()) // a 44 pt target around the 30 pt circle (UX 10)
+                    // A plain +, the mic's match at the other end (Muse's, owner 2026-12-02); a 44 pt target (UX 10).
+                    Image(systemName: "plus").font(.system(size: 19, weight: .regular)).foregroundStyle(.primary)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                     .accessibilityLabel("Add attachments")
                     .menuIndicator(.hidden)
@@ -1386,11 +1396,15 @@ struct Composer: View {
                         .accessibilityLabel("Stop")
                 }
                 CallButton(session: session, chatId: chat.id)
+                // As Muse's: on the iPhone the mic while there's nothing to send, the send arrow once there is (the
+                // bar's two ends stay balanced); on the Mac the mic, then the send arrow, faded while empty.
+                if !canSend || dictation.listening || Self.alwaysShowsSend {
                 Button {
                     if !dictation.listening { beforeDictation = text }
                     dictation.toggle()
                 } label: {
                     Image(systemName: dictation.listening ? "mic.fill" : "mic")
+                        .font(.system(size: 19, weight: .regular))
                         .foregroundStyle(dictation.listening ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                         .symbolEffect(.pulse, isActive: dictation.listening)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -1398,6 +1412,8 @@ struct Composer: View {
                 .foregroundStyle(.secondary)
                 .help(dictation.listening ? "Stop dictation" : "Dictate")
                 .accessibilityLabel(dictation.listening ? "Stop dictation" : "Dictate")
+                }
+                if canSend || Self.alwaysShowsSend {
                 Button(action: send) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 14, weight: .bold))
@@ -1410,15 +1426,25 @@ struct Composer: View {
                     .accessibilityLabel("Send")
                     .disabled(!canSend)
                     .keyboardShortcut(.return, modifiers: .command)
+                    .transition(.scale.combined(with: .opacity))
+                }
             }
+            .animation(.snappy(duration: 0.18), value: canSend)
             .buttonStyle(.plain)
             #if os(iOS)
             .imageScale(.large)
             #endif
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(focused ? MuseTheme.accent.opacity(0.45) : MuseTheme.line))
+        // Muse's pill: about 58 pt on the Mac, 44 on the iPhone, fully round at one line.
+        #if os(macOS)
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(focused ? MuseTheme.accent.opacity(0.45) : MuseTheme.line))
+        #else
+        .padding(.horizontal, 4).padding(.vertical, 0)
+        .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(focused ? MuseTheme.accent.opacity(0.45) : MuseTheme.line))
+        #endif
         .shadow(color: MuseTheme.accent.opacity(0.08), radius: 14, y: 4)
         .animation(.easeOut(duration: 0.15), value: focused)
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 14)

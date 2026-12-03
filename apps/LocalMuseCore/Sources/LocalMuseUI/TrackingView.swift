@@ -237,25 +237,34 @@ struct TrackingDetail: View {
                     }
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    // As the Feed's sheet (owner, 2026-12-02: the buttons were all different sizes): the two main
+                    // actions full width, then Snooze and Dismiss as equal tiles.
                     VStack(spacing: 10) {
                         if item.state != .dismissed {
-                            Button(item.state == .done ? "Mark not done" : "Mark done",
-                                   systemImage: item.state == .done ? "arrow.uturn.backward" : "checkmark") { setDone(item.state != .done) }
-                                .buttonStyle(MusePrimaryButtonStyle())
-                                .accessibilityIdentifier("tracking.detail.done")
+                            Button { setDone(item.state != .done) } label: {
+                                Label(item.state == .done ? "Mark not done" : "Mark done",
+                                      systemImage: item.state == .done ? "arrow.uturn.backward" : "checkmark")
+                                    .lineLimit(1).frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(MusePrimaryButtonStyle())
+                            .accessibilityIdentifier("tracking.detail.done")
                         }
-                        Button("Open in chat", systemImage: "bubble.left", action: openInChat)
-                            .buttonStyle(MuseSecondaryButtonStyle())
+                        Button(action: openInChat) {
+                            Label("Open in chat", systemImage: "bubble.left").lineLimit(1).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(MuseSecondaryButtonStyle())
                         if item.state == .open {
-                            HStack(spacing: 10) {
+                            HStack(spacing: 8) {
                                 Menu {
                                     ForEach(SnoozeChoice.all(), id: \.title) { choice in Button(choice.title) { snooze(choice.until) } }
-                                } label: { Label("Snooze", systemImage: "moon.zzz").frame(maxWidth: .infinity) }
-                                    .menuStyle(.button)
-                                    .buttonStyle(MuseSecondaryButtonStyle())
-                                Button("Dismiss", systemImage: "xmark", role: .destructive, action: dismiss)
-                                    .buttonStyle(MuseSecondaryButtonStyle(tint: MuseTheme.danger))
+                                } label: { ActionTileLabel(title: "Snooze", symbol: "moon.zzz") }
+                                    .menuIndicator(.hidden)
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Snooze")
+                                ActionTile(title: "Dismiss", symbol: "xmark", tint: MuseTheme.danger, action: dismiss)
+                                    .accessibilityLabel("Dismiss")
                             }
+                            .padding(.top, 4)
                         }
                     }
                     .frame(maxWidth: .infinity)

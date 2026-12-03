@@ -143,6 +143,7 @@ struct SpaceView: View {
     let name: String
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
     @State private var controller = SpaceWebController()
     @State private var loadedPage: Int64?
     @State private var error: String?
@@ -165,8 +166,12 @@ struct SpaceView: View {
                     .padding(8).background(.thinMaterial, in: Capsule()).padding(8)
             }
         }
-        .padding(16)
-        .frame(maxWidth: 1200).frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The page fills the screen, Muse's (both platforms).
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(macOS)
+        // Muse's one bar: the title, then its … and an X (no back arrow) when opened from the Library.
+        .navigationBarBackButtonHidden(isPresented)
+        #endif
         .background(MuseTheme.canvas)
         .navigationTitle(space?.title ?? name)
         #if os(iOS)
@@ -174,10 +179,38 @@ struct SpaceView: View {
         #endif
         .toolbar {
             if let space {
-                Button(space.pinned ? "Unpin" : "Pin", systemImage: space.pinned ? "pin.slash" : "pin") {
-                    Task { try? await session.setSpacePinned(name, pinned: !space.pinned) }
+                #if os(iOS)
+                // One … (Muse's): Pin or Unpin, then Delete.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button(space.pinned ? "Unpin" : "Pin", systemImage: space.pinned ? "pin.slash" : "pin") {
+                            Task { try? await session.setSpacePinned(name, pinned: !space.pinned) }
+                        }
+                        Divider()
+                        Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("Space options")
                 }
-                Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                #else
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Menu {
+                        Button(space.pinned ? "Unpin" : "Pin", systemImage: space.pinned ? "pin.slash" : "pin") {
+                            Task { try? await session.setSpacePinned(name, pinned: !space.pinned) }
+                        }
+                        Divider()
+                        Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    } label: { Image(systemName: "ellipsis") }
+                    .menuIndicator(.hidden)
+                    .accessibilityLabel("Space options")
+                    .panelTip("Options")
+                    if isPresented {
+                        Button("Close", systemImage: "xmark") { dismiss() }
+                            .labelStyle(.iconOnly)
+                            .keyboardShortcut(.cancelAction)
+                            .panelTip("Close")
+                    }
+                }
+                #endif
             }
         }
         .confirmationDialog("Delete \(space?.title ?? name)?", isPresented: $confirmDelete, titleVisibility: .visible) {

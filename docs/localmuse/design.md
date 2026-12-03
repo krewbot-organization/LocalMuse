@@ -2092,10 +2092,17 @@ from its Schedules row. Devices, Settings and **Workers** sit in the sidebar's f
 row), each with its chat, status, how long and Stop, a row opening its read-only transcript; with none, "No
 workers yet". Search is the sidebar's field (⌘K on the Mac, the rail's Search).
 
-**iPhone:** four tabs, Chat (the pinned main chat), Feed, To-do and Library. The Chat tab's list (one step
-back from the main chat) has the same rows for the rest: approvals on top, then Spaces and Schedules when
-there are any, then the Web section while a browser is open, then the chats. Search is the field at the top of that list. Settings,
-Devices and Workers are behind its gear (Workers is never a tab).
+**iPhone (2026-12-02, Muse's layout):** a floating bar of icons at the bottom: **Chat** (the chat open last, else
+the main chat), **Feed**, **To-do** and **Library**, counts on Chat and To-do. Every tab's top bar has **≡** on the
+left, the assistant's face and the chat's name in the middle (a count while approvals wait) and the page's own
+buttons. ≡ opens a drawer from the left: the assistant's name, the tabs, the pinned Spaces (their first letter on
+their own color) and Spaces, live browsers, Friends (alpha), Devices, the other assistants (a tap brings one to the
+front; the account's not here yet), **Add an assistant** (Get a private server: the App Store purchase; Connect your
+own: pairing), the side chats and Archived (each with its menu), and at its foot Settings, Search (filters the
+chats; Return searches everything) and New chat. The face opens the **assistant's panel** full screen (the Mac's:
+Schedules, Background, Approvals, Identity; anything that opens Approvals, Schedules or Workers opens it). The
+other pages (Settings, Devices, a Space, a browser, Search) open over the tabs with Done. Chat replies are the
+Mac's soft gray bubbles, no face beside each. The iPad keeps its sidebar.
 
 **Several assistants (2026-11-24; the relay and the server already allowed several per device):** a device
 can be paired with several assistants at once: the Mac's own (Host mode), ones on another machine, ones
