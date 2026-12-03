@@ -318,6 +318,10 @@ public struct RootView: View {
         preferredColumn = .detail
         #if os(iOS)
         tab = .chat
+        // Set here too: when the chat was already the selection (the Chat tab had gone back to the main chat since),
+        // the selection didn't change and the chat didn't open (owner, 2026-12-03).
+        phoneChat = id
+        phonePath = NavigationPath()
         #endif
     }
 
@@ -817,7 +821,11 @@ public struct RootView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { drawerOpen = true } label: { Image(systemName: "line.3.horizontal") }
+                    Button {
+                        // The keyboard goes first: left up, it covered the drawer's foot (owner, 2026-12-03).
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        drawerOpen = true
+                    } label: { Image(systemName: "line.3.horizontal") }
                         .accessibilityLabel("Menu")
                         .accessibilityIdentifier("toolbar.drawer")
                 }
