@@ -226,6 +226,8 @@ struct DevicesView: View {
             if let error { Text(error).foregroundStyle(MuseTheme.danger) }
         }
         .animation(.snappy, value: pairing?.link)
+        // A Settings page now (owner, 2026-12-02): from the top, not centered.
+        .frame(maxHeight: .infinity, alignment: .top)
         .museCentered(width: 600)
         .navigationTitle("Devices")
         .confirmationDialog(confirmTitle, isPresented: .init(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }),
@@ -240,6 +242,11 @@ struct DevicesView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func devicePills(_ d: Device) -> some View {
+        if session.isThisDevice(d) { MuseStatusPill(title: "This device", symbol: "location.fill").fixedSize() }
+        if d.isHost { MuseStatusPill(title: "Assistant", symbol: "sparkles").fixedSize() }
     }
 
     private func row(_ d: Device) -> some View {
@@ -257,10 +264,16 @@ struct DevicesView: View {
                         }
                     }
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(session.deviceLabel(d)).font(MuseTheme.headline)
-                        if session.isThisDevice(d) { MuseStatusPill(title: "This device", symbol: "location.fill") }
-                        if d.isHost { MuseStatusPill(title: "Assistant", symbol: "sparkles") }
+                    // The name, its pills beside it when they fit, else under it (never broken into syllables).
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Text(session.deviceLabel(d)).font(MuseTheme.headline).lineLimit(1)
+                            devicePills(d)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(session.deviceLabel(d)).font(MuseTheme.headline).lineLimit(1)
+                            HStack(spacing: 6) { devicePills(d) }
+                        }
                     }
                     if split, d.isGuest {
                         // D196: the guest's Apple email, so the owner knows who it is.

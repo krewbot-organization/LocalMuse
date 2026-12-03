@@ -13,11 +13,13 @@ struct LibraryView: View {
     enum Tab: String, CaseIterable {
         case all = "All", media = "Media", files = "Files", links = "Links", spaces = "Spaces", system = "System files"
         /// The chips shown: System files, the assistant's whole folder, is on the Mac only (decided 2026-12-02).
+        /// Spaces has its own button (the Mac's rail, the iPhone's drawer): no chip here (owner, 2026-12-02). The iPhone
+        /// has Muse's few: Files first, then Media and Links, no All.
         static var shown: [Tab] {
             #if os(macOS)
-            allCases
+            allCases.filter { $0 != .spaces }
             #else
-            allCases.filter { $0 != .system }
+            [.files, .media, .links]
             #endif
         }
         var symbol: String {
@@ -38,6 +40,9 @@ struct LibraryView: View {
     let reveal: ((LocalMuseCore.LibraryItem) -> Void)?
     @State private var query = ""
     @State private var tab: Tab
+    /// The iPhone's … (Muse's): the order, and System files.
+    @State private var byTitle = false
+    @State private var showingSystemFiles = false
     /// The Spaces page (the rail's or sidebar's Spaces): only the Spaces, titled so, without the Library's filters.
     private let spacesOnly: Bool
 
@@ -47,7 +52,12 @@ struct LibraryView: View {
         self.openChat = openChat
         self.reveal = reveal
         spacesOnly = startTab == .spaces
-        _tab = State(initialValue: startTab)
+        #if os(iOS)
+        _tab = State(initialValue: startTab == .all ? .files : startTab)
+        #else
+        // Muse's Mac Library opens on its Spaces.
+        _tab = State(initialValue: startTab == .all ? .spaces : startTab)
+        #endif
     }
     @State private var items: [LocalMuseCore.LibraryItem] = []
     @State private var loaded = false
@@ -72,51 +82,30 @@ struct LibraryView: View {
             }
             return inTab && (query.isEmpty || item.name.localizedCaseInsensitiveContains(query))
         }
-        .sorted { $0.modifiedAt > $1.modifiedAt }
+        .sorted { byTitle ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : $0.modifiedAt > $1.modifiedAt }
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                if !spacesOnly {
-                HStack(spacing: 12) {
-                    MuseChips(options: Tab.shown.map { ($0, $0.rawValue, $0.symbol) }, selection: $tab)
-                    #if os(macOS)
-                    Spacer(minLength: 0)
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("Search Library", text: $query).textFieldStyle(.plain)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(MuseTheme.surface, in: Capsule())
-                    .overlay(Capsule().strokeBorder(MuseTheme.line))
-                    .frame(maxWidth: 260)
-                    #endif
-                }
-                }
-                if tab == .system {
-                    #if os(macOS)
-                    SystemFilesView(session: session)
-                    #endif
-                } else if !loaded && tab != .spaces {
-                    ProgressView("Gathering your library…").frame(maxWidth: .infinity).padding(60)
-                } else if tab == .spaces {
-                    spaceRows
-                } else {
-                    fileRows
-                }
-                if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
-            }
-            .padding(24)
-            .frame(maxWidth: 1200)
-            .frame(maxWidth: .infinity)
-            .animation(.snappy(duration: 0.25), value: tab)
-        }
+        page
         .background(MuseTheme.canvas)
-        #if os(iOS)
-        .searchable(text: $query, prompt: spacesOnly ? "Search Spaces" : "Search Library")
-        #endif
         .navigationTitle(spacesOnly ? "Spaces" : "Library")
+        #if os(iOS)
+        .toolbar {
+            if !spacesOnly {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Section { sortToggles }
+                        Section {
+                            Button("System files", systemImage: "folder") { showingSystemFiles = true }
+                        }
+                    } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("Library options")
+                    .accessibilityIdentifier("library.more")
+                }
+            }
+        }
+        .navigationDestination(isPresented: $showingSystemFiles) { PhoneSystemFolder(session: session) }
+        #endif
         .navigationDestination(for: Space.self) { SpaceView(session: session, name: $0.name) }
         #if os(iOS)
         .fullScreenCover(item: $previewing) { item in previewSheet(item) }
@@ -150,6 +139,65 @@ struct LibraryView: View {
         .task(id: "\(session.libraryRevision)-\(session.isConnected)") {
             guard session.isConnected else { return }
             do { items = try await session.library(); loaded = true } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    @ViewBuilder private var sortToggles: some View {
+        Toggle("Last modified", isOn: .init(get: { !byTitle }, set: { if $0 { byTitle = false } }))
+        Toggle("Title", isOn: .init(get: { byTitle }, set: { if $0 { byTitle = true } }))
+    }
+
+    @ViewBuilder private var page: some View {
+        #if os(macOS)
+        // Muse's Mac Library: its own column (search; Files: Spaces, Documents; Media: Images, Links; System files at
+        // the foot), then the chosen one under a big title.
+        HStack(spacing: 0) {
+            macColumn
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                macHeader
+                listScroll
+            }
+        }
+        #else
+        listScroll
+        #endif
+    }
+
+    private var listScroll: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                #if os(iOS)
+                // Muse's: a segmented control across the page, no search (owner, 2026-12-02).
+                if !spacesOnly { PhoneSegments(options: Tab.shown.map { ($0, $0 == .files ? "Files" : $0.rawValue) }, selection: $tab) }
+                #endif
+                if tab == .system {
+                    #if os(macOS)
+                    SystemFilesView(session: session)
+                    #endif
+                } else if showsPhoneFiles {
+                    phoneFilesSection
+                } else if !loaded && tab != .spaces {
+                    ProgressView("Gathering your library…").frame(maxWidth: .infinity).padding(60)
+                } else if tab == .spaces {
+                    #if os(macOS)
+                    macSpaceCards
+                    #else
+                    spaceRows
+                    #endif
+                } else {
+                    #if os(macOS)
+                    if tab == .files { docList } else { fileRows }
+                    #else
+                    fileRows
+                    #endif
+                }
+                if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+            }
+            .padding(24)
+            .frame(maxWidth: 1200)
+            .frame(maxWidth: .infinity)
+            .animation(.snappy(duration: 0.25), value: tab)
         }
     }
 
@@ -211,6 +259,267 @@ struct LibraryView: View {
             .contextMenu { menu(item) }
             .accessibilityLabel(item.name)
     }
+
+    /// The iPhone's Files tab is a list (phoneFiles); the Mac keeps its grid.
+    private var showsPhoneFiles: Bool {
+        #if os(iOS)
+        tab == .files && !spacesOnly
+        #else
+        false
+        #endif
+    }
+
+    @ViewBuilder private var phoneFilesSection: some View {
+        #if os(iOS)
+        phoneFiles
+        #endif
+    }
+
+    #if os(iOS)
+    /// The iPhone's Files, Muse's: one list, the Spaces first (pinned first) then the documents, each a compact row with
+    /// its icon, its name, what it is, a pin when pinned and its ⋮ menu.
+    @ViewBuilder private var phoneFiles: some View {
+        let docs = shown.filter { LibraryKind($0) == .document }
+        let spaces = sortedSpaces
+        if loaded && docs.isEmpty && spaces.isEmpty {
+            MuseEmptyState(title: "Your library is empty", symbol: "doc.text",
+                           detail: "Spaces and documents I make for you, and files you share in chat, collect here.")
+                .frame(minHeight: 360)
+        } else if !loaded && spaces.isEmpty {
+            ProgressView("Gathering your library…").frame(maxWidth: .infinity).padding(60)
+        }
+        LazyVStack(spacing: 0) {
+            ForEach(spaces) { space in
+                NavigationLink(value: space) {
+                    phoneRow(title: space.title, detail: "Space", pinned: space.pinned) {
+                        Text(space.title.prefix(1).uppercased())
+                            .font(.system(size: 16, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(PhoneDrawerColors.color(for: space.title), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    } menu: {
+                        Button(space.pinned ? "Unpin" : "Pin", systemImage: space.pinned ? "pin.slash" : "pin") {
+                            act { try await session.setSpacePinned(space.name, pinned: !space.pinned) }
+                        }
+                        Divider()
+                        Button("Delete", systemImage: "trash", role: .destructive) { act { try await session.deleteSpace(space.name) } }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(docs) { item in
+                Button { open(item) } label: {
+                    phoneRow(title: item.name, detail: docDetail(item), pinned: false) {
+                        Text((item.name as NSString).pathExtension.uppercased().prefix(4))
+                            .font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                            .frame(width: 36, height: 36)
+                            .background(MuseTheme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    } menu: { menu(item) }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    #endif
+
+    private func docDetail(_ item: LocalMuseCore.LibraryItem) -> String {
+        let ext = (item.name as NSString).pathExtension.uppercased()
+        let size = ByteCountFormatter.string(fromByteCount: Int64(item.size), countStyle: .file)
+        return [ext.isEmpty ? nil : ext, size].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func phoneRow<Icon: View, M: View>(title: String, detail: String, pinned: Bool,
+                                               @ViewBuilder icon: () -> Icon, @ViewBuilder menu: () -> M) -> some View {
+        HStack(spacing: 12) {
+            icon()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body.weight(.medium)).foregroundStyle(MuseTheme.ink).lineLimit(1)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if pinned { Image(systemName: "pin").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Pinned") }
+            Menu { menu() } label: {
+                Image(systemName: "ellipsis").rotationEffect(.degrees(90)).foregroundStyle(.secondary)
+                    .frame(width: 32, height: 40).contentShape(Rectangle())
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            #endif
+            .accessibilityLabel("\(title) options")
+        }
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The Spaces, pinned first, then by the order chosen.
+    private var sortedSpaces: [Space] {
+        session.spaces
+            .filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+            .sorted { a, b in
+                if a.pinned != b.pinned { return a.pinned }
+                return byTitle ? a.title.localizedStandardCompare(b.title) == .orderedAscending : a.updatedAt > b.updatedAt
+            }
+    }
+
+    #if os(macOS)
+    private var macTitle: String {
+        switch tab {
+        case .spaces: "Spaces"
+        case .files: "Documents"
+        case .media: "Images"
+        case .links: "Links"
+        case .system: "System files"
+        case .all: "Library"
+        }
+    }
+
+    private var macColumn: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search", text: $query).textFieldStyle(.plain)
+            }
+            .padding(.horizontal, 10).frame(height: 30)
+            .background(MuseTheme.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(MuseTheme.line))
+            .padding(.bottom, 14)
+            columnHeader("Files")
+            columnRow(.spaces, "Spaces", "rectangle.on.rectangle")
+            columnRow(.files, "Documents", "doc.text")
+            columnHeader("Media").padding(.top, 14)
+            columnRow(.media, "Images", "photo")
+            columnRow(.links, "Links", "link")
+            Spacer(minLength: 12)
+            columnRow(.system, "System files", "folder")
+        }
+        .padding(12)
+        .frame(width: 210)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func columnHeader(_ title: String) -> some View {
+        Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            .padding(.horizontal, 8).padding(.bottom, 4)
+    }
+
+    private func columnRow(_ t: Tab, _ title: String, _ symbol: String) -> some View {
+        Button { tab = t } label: {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8).frame(height: 30)
+                .background(tab == t ? MuseTheme.agentBubble : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(tab == t ? .isSelected : [])
+        .accessibilityIdentifier("library.column.\(t.rawValue)")
+    }
+
+    private var macHeader: some View {
+        HStack(spacing: 10) {
+            Text(macTitle).font(.system(size: 28, weight: .bold))
+            Spacer(minLength: 12)
+            if tab != .system {
+                Menu { sortToggles } label: {
+                    Image(systemName: "line.3.horizontal.decrease").frame(width: 32, height: 32)
+                        .background(MuseTheme.agentBubble, in: Circle())
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Sort").panelTip("Sort")
+            }
+            if tab == .spaces {
+                Button { createSpace() } label: { Label("Create a space", systemImage: "plus") }
+                    .buttonStyle(MusePrimaryButtonStyle())
+                    .accessibilityIdentifier("library.createSpace")
+            }
+        }
+        .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 4)
+    }
+
+    /// Spaces are made by asking: the main chat, a request started in its box.
+    private func createSpace() {
+        guard let main = session.mainChat else { return }
+        if (session.drafts[main.id] ?? "").isEmpty { session.drafts[main.id] = "Make me a space for " }
+        openChat(main.id)
+    }
+
+    /// Muse's Spaces: cards, a cover over the title and when it changed.
+    @ViewBuilder private var macSpaceCards: some View {
+        let spaces = sortedSpaces
+        if spaces.isEmpty {
+            MuseEmptyState(title: "No Spaces yet", symbol: "rectangle.on.rectangle",
+                           detail: "Ask me for a page, like “make me a page with my reading list”.")
+                .frame(minHeight: 360)
+        }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 240, maximum: 320), spacing: 16)], alignment: .leading, spacing: 16) {
+            ForEach(spaces) { space in
+                NavigationLink(value: space) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        let color = PhoneDrawerColors.color(for: space.title)
+                        ZStack {
+                            LinearGradient(colors: [color.opacity(0.35), color.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            Text(space.title.prefix(1).uppercased())
+                                .font(.system(size: 54, weight: .bold, design: .rounded)).foregroundStyle(color.opacity(0.8))
+                        }
+                        .frame(height: 150)
+                        HStack(spacing: 10) {
+                            Text(space.title.prefix(1).uppercased())
+                                .font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(space.title).font(.subheadline.weight(.semibold)).foregroundStyle(MuseTheme.ink).lineLimit(1)
+                                (Text("Space · ") + Text(Date(timeIntervalSince1970: Double(space.updatedAt) / 1000), format: .relative(presentation: .named)))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            if space.pinned { Image(systemName: "pin").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        .padding(12)
+                    }
+                    .background(MuseTheme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MuseTheme.line))
+                }
+                .buttonStyle(MuseTileButtonStyle())
+                .contextMenu {
+                    Button(space.pinned ? "Unpin" : "Pin", systemImage: space.pinned ? "pin.slash" : "pin") {
+                        act { try await session.setSpacePinned(space.name, pinned: !space.pinned) }
+                    }
+                    Divider()
+                    Button("Delete", systemImage: "trash", role: .destructive) { act { try await session.deleteSpace(space.name) } }
+                }
+                .accessibilityLabel(space.title)
+            }
+        }
+    }
+
+    /// Documents as rows (like the iPhone's): type, name, size, ⋮.
+    @ViewBuilder private var docList: some View {
+        let docs = shown.filter { LibraryKind($0) == .document }
+        if loaded && docs.isEmpty {
+            MuseEmptyState(title: query.isEmpty ? "No documents yet" : "Nothing matches “\(query)”", symbol: "doc.text",
+                           detail: "Documents I make for you and files you share in chat collect here.")
+                .frame(minHeight: 360)
+        }
+        LazyVStack(spacing: 0) {
+            ForEach(docs) { item in
+                Button { open(item) } label: {
+                    phoneRow(title: item.name, detail: docDetail(item), pinned: false) {
+                        Text((item.name as NSString).pathExtension.uppercased().prefix(4))
+                            .font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                            .frame(width: 36, height: 36)
+                            .background(MuseTheme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    } menu: { menu(item) }
+                }
+                .buttonStyle(.plain)
+                .contextMenu { menu(item) }
+                Divider().opacity(0.5)
+            }
+        }
+    }
+    #endif
 
     /// Spaces (design §16): pages the agent built; pinned ones are also in the sidebar.
     @ViewBuilder private var spaceRows: some View {
@@ -639,3 +948,10 @@ struct QuickLookView: NSViewRepresentable {
     }
 }
 #endif
+
+/// A Space's letter color (the iPhone's drawer, the Mac's Library cards).
+enum PhoneDrawerColors {
+    private static let colors: [Color] = [MuseTheme.coral, MuseTheme.sage, MuseTheme.apricot, MuseTheme.accent,
+                                          Color(red: 0.36, green: 0.55, blue: 0.80), Color(red: 0.55, green: 0.45, blue: 0.75)]
+    static func color(for title: String) -> Color { colors[title.unicodeScalars.reduce(0) { $0 + Int($1.value) } % colors.count] }
+}

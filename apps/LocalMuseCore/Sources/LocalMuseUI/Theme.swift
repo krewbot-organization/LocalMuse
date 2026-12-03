@@ -62,6 +62,9 @@ public extension View {
     /// The app-wide tint and page color.
     func museAppearance() -> some View {
         tint(MuseTheme.accent).background(MuseTheme.canvas.ignoresSafeArea())
+            // Icons sit right next to their text (owner, 2026-12-02): the system's style keeps a wide column for
+            // the icon, a gap in every pill and line.
+            .labelStyle(MuseLabelStyle())
     }
 
     /// A raised surface: cards, the composer, grid tiles.
@@ -1051,5 +1054,16 @@ struct MuseChips<Value: Hashable>: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// The app's labels: the icon, a small gap, the text (MuseAppearance). A toolbar's icon-only buttons say so
+/// themselves (`.labelStyle(.iconOnly)`).
+struct MuseLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            configuration.icon
+            configuration.title
+        }
     }
 }

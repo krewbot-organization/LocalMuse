@@ -1,9 +1,9 @@
 // Library → System files on the Mac (decided 2026-12-02, after Muse's Library): the assistant's whole folder (~/KrewBot)
 // as a table, Name, Type, Last modified and Size, folders first; a folder opens in place, a file opens to read and edit.
 // A memory page saved here is the user's edit, as on its card (the server commits it).
-#if os(macOS)
 import LocalMuseCore
 import SwiftUI
+#if os(macOS)
 
 struct SystemFilesView: View {
     let session: Session
@@ -124,8 +124,10 @@ struct SystemFilesView: View {
     }
 }
 
-/// A file in full: its text to edit and save, or why it can't be shown.
-private struct SystemFileSheet: View {
+#endif
+
+/// A file in full: its text to edit and save, or why it can't be shown (the Mac's table and the iPhone's list).
+struct SystemFileSheet: View {
     let session: Session
     let file: SystemFile
     @State private var content: SystemFileContent?
@@ -219,6 +221,101 @@ private struct SystemFileSheet: View {
                 draft = fresh.text ?? text
             } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+/// What a file is and how big, as the System files lists say it.
+enum SystemFileText {
+    static func kind(_ f: SystemFile) -> String {
+        if f.folder { return "Folder" }
+        let ext = (f.name as NSString).pathExtension.lowercased()
+        return ext.isEmpty ? "File" : ext.uppercased()
+    }
+
+    static func size(_ f: SystemFile) -> String {
+        if f.folder { return f.items.map { $0 == 1 ? "1 item" : "\($0) items" } ?? "" }
+        return f.size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
+    }
+}
+
+#if os(iOS)
+/// System files on the iPhone, as Muse's (owner, 2026-12-02): from the Library's …, one folder a page, folders
+/// first; a folder opens its own page, a file opens to read and edit (SystemFileSheet).
+struct PhoneSystemFolder: View {
+    let session: Session
+    /// The folder ("" is the assistant's folder).
+    var path = ""
+    @State private var files: [SystemFile]?
+    @State private var open: SystemFile?
+    @State private var error: String?
+    @State private var byName = true
+
+    private var sorted: [SystemFile] {
+        let all = files ?? []
+        let folders = all.filter(\.folder), rest = all.filter { !$0.folder }
+        let order: (SystemFile, SystemFile) -> Bool = byName
+            ? { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            : { $0.modifiedAt > $1.modifiedAt }
+        return folders.sorted(by: order) + rest.sorted(by: order)
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(sorted, id: \.path) { f in
+                    Group {
+                        if f.folder {
+                            NavigationLink { PhoneSystemFolder(session: session, path: f.path) } label: { row(f) }
+                        } else {
+                            Button { open = f } label: { row(f) }.buttonStyle(.plain)
+                        }
+                    }
+                    .listRowBackground(MuseTheme.canvas)
+                }
+            } header: {
+                HStack {
+                    Text("Name")
+                    Spacer()
+                    Button { byName.toggle() } label: { Image(systemName: "arrow.up.arrow.down") }
+                        .accessibilityLabel(byName ? "Sort by last modified" : "Sort by name")
+                }
+                .font(.callout.weight(.semibold)).textCase(nil)
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(MuseTheme.canvas)
+        .overlay { if files == nil && error == nil { ProgressView() } }
+        .navigationTitle(path.isEmpty ? "System files" : (path as NSString).lastPathComponent)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: session.isConnected) { await load() }
+        .refreshable { await load() }
+        .sheet(item: $open, onDismiss: { Task { await load() } }) { file in SystemFileSheet(session: session, file: file) }
+        .accessibilityIdentifier("systemfiles.list")
+    }
+
+    private func row(_ f: SystemFile) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: f.folder ? "folder.fill" : "doc.text")
+                .font(.system(size: f.folder ? 24 : 20))
+                .foregroundStyle(f.folder ? AnyShapeStyle(Color.accentColor.opacity(0.85)) : AnyShapeStyle(.secondary))
+                .frame(width: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(f.name).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(f.folder ? "Folder" : [SystemFileText.kind(f), SystemFileText.size(f)].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityIdentifier("systemfiles.row.\(f.path)")
+    }
+
+    private func load() async {
+        guard session.isConnected else { return }
+        do { files = try await session.systemFiles(in: path); error = nil } catch { self.error = error.localizedDescription }
     }
 }
 #endif
