@@ -112,3 +112,64 @@ extension XCUIElement {
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed, "\"\(text)\" is still shown", file: file, line: line)
     }
 }
+
+#if os(iOS)
+/// The iPhone's Muse layout (PhoneNavigation.swift): the floating tab bar, ≡ for the drawer, the assistant's face
+/// for its panel (Schedules, Background, Approvals, Identity), and Settings at the drawer's foot.
+extension XCUIApplication {
+    /// A tab of the floating bar: "Chat", "Feed", "To-do" or "Library".
+    func phoneTab(_ name: String) {
+        let tab = buttons["tab.\(name.lowercased())"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15), "no \(name) tab")
+        tab.tap()
+    }
+
+    /// Opens the drawer (≡ at the top left of every tab).
+    func phoneDrawer() {
+        let button = buttons["toolbar.drawer"]
+        XCTAssertTrue(button.waitForExistence(timeout: 15), "no drawer button")
+        button.tap()
+        XCTAssertTrue(descendants(matching: .any)["drawer"].waitForExistence(timeout: 5), "the drawer didn't open")
+    }
+
+    /// Closes the drawer by tapping the page beside it.
+    func phoneCloseDrawer() {
+        coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+    }
+
+    /// A row of the drawer, scrolled to if needed (side chats, Spaces, browsers, assistants).
+    func phoneDrawerRow(_ text: String) -> XCUIElement {
+        phoneDrawer()
+        let row = buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
+        for _ in 0..<8 where !(row.exists && row.isHittable) {
+            coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.75)).press(forDuration: 0.05, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)))
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "no \(text) in the drawer")
+        return row
+    }
+
+    /// Settings, from the gear at the drawer's foot (a sheet, closed with Done).
+    func phoneSettings() {
+        phoneDrawer()
+        let gear = buttons["drawer.settings"].firstMatch
+        XCTAssertTrue(gear.waitForExistence(timeout: 5), "no Settings in the drawer")
+        gear.tap()
+    }
+
+    /// The assistant's panel (a tap on its face at the top), on one of its tabs: "schedules", "background",
+    /// "approvals" or "identity".
+    func phonePanel(_ tab: String) {
+        let face = buttons["chat.header"]
+        XCTAssertTrue(face.waitForExistence(timeout: 15), "no assistant face")
+        face.tap()
+        let button = buttons["panel.tab.\(tab)"]
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "no \(tab) in the panel")
+        button.tap()
+    }
+
+    func phoneClosePanel() {
+        let close = buttons["panel.close"]
+        if close.waitForExistence(timeout: 5) { close.tap() }
+    }
+}
+#endif

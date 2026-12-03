@@ -729,6 +729,7 @@ public struct RootView: View {
                             },
                             openChat: { id in drawerOpen = false; openChat(id) },
                             open: { d in drawerOpen = false; selection = d },
+                            search: { q in drawerOpen = false; searchQuery = q; selection = .search },
                             newChat: { drawerOpen = false; newChat() },
                             createSpace: {
                                 drawerOpen = false

@@ -1,5 +1,5 @@
-// The iPhone app driven like a user (design §16): tabs for Chat, Feed, To-do and Library, the side
-// menu for the rest. Data comes from the seeded test server (server/test/support/seed-ui.ts).
+// The iPhone app driven like a user (design §16, Muse's layout): the floating tab bar for Chat, Feed, To-do and
+// Library, ≡ for the drawer (Spaces, side chats, assistants, Settings), the assistant's face for its panel. Data comes from the seeded test server (server/test/support/seed-ui.ts).
 import XCTest
 
 final class PhoneUITests: XCTestCase {
@@ -21,7 +21,7 @@ final class PhoneUITests: XCTestCase {
     }
 
     private func tab(_ name: String) {
-        app.tabBars.buttons[name].tap()
+        app.phoneTab(name)
     }
 
     func testVisualSurfacesInBothAppearances() {
@@ -56,10 +56,10 @@ final class PhoneUITests: XCTestCase {
         XCTAssertLessThanOrEqual(end.frame.maxY, composer.frame.minY, "the end of the chat is behind the message box")
         attachSettled(app, "iphone-chat")
 
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.phoneDrawer()
         app.waitFor("Lisbon in December")
-        app.swipeUp()  // the chats are below the browsers and Spaces
         attachSettled(app, "iphone-chats")
+        app.phoneCloseDrawer()
 
         tab("Feed")
         app.waitFor("Package arriving today")
@@ -73,7 +73,6 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("lisbon-itinerary.md", timeout: 20)
         attachSettled(app, "iphone-library")
 
-        app.buttons["Spaces"].tap()
         app.element(containing: "Lisbon trip").tap()
         app.waitFor("Sintra day trip", timeout: 20)
         attachSettled(app, "iphone-space")
@@ -88,13 +87,13 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("You said: hello from the UI test", timeout: 60)
     }
 
-    /// Workers is in the gear menu beside Settings and Devices (workers D46, navigation N9), not a tab; with no
-    /// worker yet it says so. Named to run before the tests that start workers (the server is shared).
+    /// Workers are the assistant panel's Background (its face at the top), not a tab; with no worker yet it says
+    /// so. Named to run before the tests that start workers (the server is shared).
     func testAGearMenuHasWorkersWithItsEmptyState() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        XCTAssertFalse(app.tabBars.buttons["Workers"].exists, "workers have no tab")
+        XCTAssertFalse(app.buttons["tab.workers"].exists, "workers have no tab")
         openWorkersFromTheGear()
-        app.waitFor("No workers yet")
+        app.waitFor("Nothing in the background")
         app.waitFor(" starts one when a job needs to run on its own.")
         attachSettled(app, "workers-empty")
     }
@@ -108,7 +107,7 @@ final class PhoneUITests: XCTestCase {
         field.typeText("worker:Compare lamp prices")
         app.buttons["Send"].tap()
         app.waitFor("I've handed it to a worker.", timeout: 60).swipeDown()
-        XCTAssertFalse(app.tabBars.buttons["Workers"].exists, "workers have no tab")
+        XCTAssertFalse(app.buttons["tab.workers"].exists, "workers have no tab")
         app.waitFor("Running", timeout: 30)
         app.buttons["worker.stop"].tap()
         app.waitUntilGone("Running", timeout: 30)
@@ -119,20 +118,14 @@ final class PhoneUITests: XCTestCase {
         attachSettled(app, "workers-list")
         app.element(containing: "Compare lamp prices").tap()
         app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
-        XCTAssertFalse(app.composer.exists, "a worker's transcript takes no messages")
+        // In the panel (full screen over the chat, whose box is still there behind it).
+        let panel = app.descendants(matching: .any)["assistant.panel"]
+        XCTAssertEqual(panel.textViews.count + panel.textFields.count, 0, "a worker's transcript takes no messages")
     }
 
-    /// From the main chat: Back to the side menu, then the gear's Workers.
+    /// The assistant's panel (its face at the top), on Background.
     private func openWorkersFromTheGear() {
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings, devices and workers"]
-        XCTAssertTrue(gear.waitForExistence(timeout: 10))
-        // A toolbar menu: XCUITest can't "scroll to visible" it, so tap where it is.
-        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Devices"].exists)
-        app.buttons["Workers"].tap()
-        XCTAssertTrue(app.navigationBars["Workers"].waitForExistence(timeout: 10), "Workers didn't open")
+        app.phonePanel("background")
     }
 
     /// A worker's approval card shows in the chat that started it, with the worker's name; answering it there
@@ -230,23 +223,21 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.tap()
         field.typeText("a half-written thought")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.scrollTo("Schedules")
-        app.element(containing: "Schedules").tap()
+        app.phonePanel("schedules")
         app.waitFor("Call the bank")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.swipeDown()
-        app.cells.element(boundBy: 0).tap()
+        app.phoneClosePanel()
+        tab("Feed")
+        tab("Chat")
         // Found by its text: a box with text no longer reports its placeholder.
         let kept = app.descendants(matching: .any).matching(NSPredicate(format: "value == 'a half-written thought'")).firstMatch
         XCTAssertTrue(kept.waitForExistence(timeout: 10), "the draft was lost")
-        XCTAssertTrue(app.navigationBars["KrewBot"].exists, "back in the chat it was typed in")
+        XCTAssertTrue(app.buttons["chat.header"].exists, "back in the chat it was typed in")
     }
 
     func testLibraryFilesMediaAndPreview() {
         tab("Library")
         app.waitFor("q3-summary.md")
-        app.waitFor("reports")
+        app.waitFor("Reading list")  // the Spaces are listed with the files (Muse's)
         app.buttons["Media"].tap()
         app.waitFor("chart.png")
         app.buttons["Files"].tap()
@@ -258,7 +249,6 @@ final class PhoneUITests: XCTestCase {
     /// A Space in the locked-down web view: it shows, and its button saves state that survives reopening.
     func testSpaceShowsAndKeepsItsState() {
         tab("Library")
-        app.buttons["Spaces"].tap()
         app.element(containing: "Reading list").tap()
         app.waitFor("Dune", timeout: 20)
         app.waitFor("0 done")
@@ -274,40 +264,33 @@ final class PhoneUITests: XCTestCase {
     }
 
     func testSideMenuSearchSchedulesAndSettings() {
-        // The Chat tab opens on the main chat; back goes to the side menu.
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        // The drawer lists the side chats and the Spaces; a Space opens in the Library.
+        app.phoneDrawerRow("Vendors")
+        app.phoneCloseDrawer()
+        app.phoneDrawerRow("Reading list").tap()
+        app.waitFor("Dune", timeout: 20)
+        // A pushed page has no tab bar: back to the Library first.
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.scrollTo("Vendors")
-        app.swipeDown()  // back to the top of the side menu
 
-        // Spaces and Schedules show once there's one (the seed has both).
-        app.element(containing: "Spaces").tap()
-        app.waitFor("Reading list")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-
-        app.element(containing: "Schedules").tap()
+        // Schedules are in the assistant's panel.
+        tab("Chat")
+        app.phonePanel("schedules")
         app.waitFor("Call the bank")
         app.waitFor("Weekly summary")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.phoneClosePanel()
 
-        // Search is the field at the top of the side menu: Return opens the results.
-        let field = app.searchFields.firstMatch
+        // Search is the field at the drawer's foot: Return opens the results.
+        app.phoneDrawer()
+        let field = app.descendants(matching: .any)["drawer.search"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("insurance\n")
         app.waitFor("Renew car insurance")
-        // Leave the search field, then go back to the side menu.
-        // iOS 26 and later leave the field with Close, earlier ones with Cancel; then back with "KrewBot".
-        for leave in ["Cancel", "Close"] where app.buttons[leave].exists { app.buttons[leave].tap() }
-        let back = app.navigationBars.buttons["KrewBot"]
-        if back.waitForExistence(timeout: 5) { back.tap() }
+        app.buttons["Done"].firstMatch.tap()
 
-        // Settings and Devices are behind the gear menu; Settings is a list of categories.
-        // A toolbar menu: XCUITest can't "scroll to visible" it, so tap where it is.
-        let gear = app.buttons["Settings, devices and workers"]
-        XCTAssertTrue(gear.waitForExistence(timeout: 10))
-        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["Settings"].tap()
+        // Settings is the gear at the drawer's foot, a list of categories.
+        app.phoneSettings()
         settingsCategory("model")
         app.scrollTo("Searches go to")
         app.waitFor("Anthropic web search")
@@ -328,12 +311,7 @@ final class PhoneUITests: XCTestCase {
         tab("Feed")
         XCTAssertFalse(app.staticTexts["Read instructions"].waitForExistence(timeout: 3), "the Feed still has its instructions card")
         tab("Chat")
-        // Settings is behind the gear, in the side menu (Back from the chat).
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings, devices and workers"]
-        XCTAssertTrue(gear.waitForExistence(timeout: 10))
-        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["Settings"].tap()
+        app.phoneSettings()
         settingsCategory("muse")
         XCTAssertFalse(app.staticTexts["Your instructions"].exists)
         let soul = app.descendants(matching: .any)["memory.card.soul"]
@@ -373,11 +351,7 @@ final class PhoneUITests: XCTestCase {
     /// Settings → Connections: an app's page, and Back, from the list and from All apps (B4: Back left an empty page).
     func testConnectorPageAndBack() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings, devices and workers"]
-        XCTAssertTrue(gear.waitForExistence(timeout: 10))
-        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["Settings"].tap()
+        app.phoneSettings()
         settingsCategory("connections")
         app.waitFor("Apps")
         let notes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Example Notes")).firstMatch
@@ -401,11 +375,7 @@ final class PhoneUITests: XCTestCase {
     /// providers); on a Claude subscription the chats' model is picked from a menu, applied at once, nothing pasted.
     func testPickAnthropicModelOnTheSubscription() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings, devices and workers"]
-        XCTAssertTrue(gear.waitForExistence(timeout: 10))
-        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["Settings"].tap()
+        app.phoneSettings()
         settingsCategory("model")
         app.waitFor("Claude subscription")
         app.waitFor("Check-ins, Feed and titles")
@@ -430,11 +400,7 @@ final class PhoneUITests: XCTestCase {
     /// Settings → Connections: the grouped list, a connection's page with its accounts and permissions.
     func testConnectionsListAndDetail() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings, devices and workers"]
-        XCTAssertTrue(gear.waitForExistence(timeout: 10))
-        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["Settings"].tap()
+        app.phoneSettings()
         settingsCategory("connections")
         app.waitFor("Apps")
         attachSettled(app, "connections-list")
@@ -474,18 +440,17 @@ final class PhoneUITests: XCTestCase {
     /// Signed out (2026-11-28): the soft "Sign in with Apple" card at the top of Settings, and not in the chats.
     func testSignInWithAppleCard() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.phoneDrawer()
         XCTAssertFalse(app.buttons["account.signInWithApple"].exists, "Sign in with Apple belongs in Settings, not the chats")
-        app.buttons["Settings, devices and workers"].tap()
-        app.buttons["Settings"].firstMatch.tap()
+        app.phoneCloseDrawer()
+        app.phoneSettings()
         XCTAssertTrue(app.buttons["account.signInWithApple"].waitForExistence(timeout: 10), "no Sign in with Apple in Settings")
         attachSettled(app, "iphone-signin-settings")
     }
 
     func testMacOnlyCardsSayWhereToDoThem() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.scrollTo("Mac requests").tap()
+        app.phoneDrawerRow("Mac requests").tap()
         app.waitFor("Turn on Messages?", timeout: 15)
         app.waitFor("This can only be turned on at your Mac, in KrewBot.", timeout: 5)
         app.waitFor("This is done on your Mac, in KrewBot.", timeout: 5)
@@ -494,13 +459,7 @@ final class PhoneUITests: XCTestCase {
 
     func testPasswordCards() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        // On a wide screen the chats are in the sidebar on the left: scroll it, not the chat beside it.
-        let chat = app.element(containing: "Password cards")
-        for _ in 0..<10 where !chat.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.8)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.3)))
-        }
-        chat.tap()
+        app.phoneDrawerRow("Password cards").tap()
         app.waitFor("New password for", timeout: 15)
         app.waitFor("shop.example.com said: Use at least 12 characters", timeout: 5)
         app.waitFor("If you keep it in Passwords or Chrome too, update it there.", timeout: 5)
@@ -524,24 +483,19 @@ final class PhoneUITests: XCTestCase {
         add(a)
     }
 
-    /// Open browsers have their own "Web" section just above Chats, and no section while none is open
-    /// (2026-12-01). Run with and without KREWBOT_SEED_BROWSER=1 to check both.
+    /// Open browsers are drawer rows above the side chats, and there's none while none is open (2026-12-01). Run
+    /// with and without KREWBOT_SEED_BROWSER=1 to check both.
     func testWebSectionOnlyWhileABrowserIsOpen() {
-        // The side menu (the Chat tab's list).
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        let sidebar: XCUIApplication = app
-        let chats = sidebar.staticTexts["Chats"]
+        app.phoneDrawer()
+        let chats = app.staticTexts["SIDE CHATS"]
         XCTAssertTrue(chats.waitForExistence(timeout: 15))
-        let web = sidebar.staticTexts["Web"]
+        let row = app.descendants(matching: .any)["drawer.browser"].firstMatch
         if hasSeededBrowser {
-            XCTAssertTrue(web.waitForExistence(timeout: 20), "no Web section with a browser open")
-            let row = sidebar.descendants(matching: .any)["sidebar.browser"].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 10))
-            XCTAssertLessThan(web.frame.minY, row.frame.minY, "the browser isn't under Web")
-            XCTAssertLessThan(row.frame.minY, chats.frame.minY, "Web isn't above Chats")
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "no row for the open browser")
+            XCTAssertLessThan(row.frame.minY, chats.frame.minY, "the browser isn't above the side chats")
         } else {
-            XCTAssertFalse(web.waitForExistence(timeout: 3), "a Web section with no browser open")
+            XCTAssertFalse(row.waitForExistence(timeout: 3), "a browser row with no browser open")
         }
     }
 
@@ -549,8 +503,7 @@ final class PhoneUITests: XCTestCase {
         try requireSeededBrowser()
         // An open browser is a row at the top of the side menu, while it's open.
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.element(containing: "Seeded page").tap()
+        app.phoneDrawerRow("Seeded page").tap()
         // The screencast shows, and the user can take over, tap the page's box (the keyboard comes up), type
         // straight into the page (the box's text becomes its title) and hand back.
         let live = app.descendants(matching: .any)["browser.live"]

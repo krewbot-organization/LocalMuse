@@ -105,6 +105,8 @@ struct PhoneDrawer<ChatMenu: View>: View {
     let openTab: (PhoneTab) -> Void
     let openChat: (String) -> Void
     let open: (Destination) -> Void
+    /// Return in the drawer's field: everything searched for the words typed (the Search page).
+    let search: (String) -> Void
     let newChat: () -> Void
     /// Create a space (Muse's): the main chat, a request started in its box.
     let createSpace: () -> Void
@@ -143,7 +145,8 @@ struct PhoneDrawer<ChatMenu: View>: View {
                         row("Create a space", symbol: "plus.square", id: "drawer.createSpace", action: createSpace)
                         divider
                         ForEach(session.browsers) { browser in
-                            row(browser.title.isEmpty ? browser.url : browser.title, symbol: browser.takenOver ? "hand.raised" : "globe") {
+                            row(browser.title.isEmpty ? browser.url : browser.title, symbol: browser.takenOver ? "hand.raised" : "globe",
+                                id: "drawer.browser") {
                                 open(.browser(browser.id))
                             }
                         }
@@ -216,6 +219,7 @@ struct PhoneDrawer<ChatMenu: View>: View {
                 }
                 .padding(.horizontal, 8).padding(.bottom, 12)
             }
+            .clipped()
             // Settings, Search (the chats here; Return searches everything) and New chat (Muse's foot).
             HStack(spacing: 10) {
                 Button { open(.settings) } label: {
@@ -224,11 +228,12 @@ struct PhoneDrawer<ChatMenu: View>: View {
                 }
                 .buttonStyle(.plain).foregroundStyle(MuseTheme.ink)
                 .accessibilityLabel("Settings")
+                .accessibilityIdentifier("drawer.settings")
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search", text: $query)
                         .submitLabel(.search)
-                        .onSubmit { open(.search) }
+                        .onSubmit { search(query) }
                         .accessibilityIdentifier("drawer.search")
                 }
                 .padding(.horizontal, 14).frame(height: 44)
@@ -243,7 +248,11 @@ struct PhoneDrawer<ChatMenu: View>: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
         }
+        // Scrolled, the list stops under the clock instead of running behind it.
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 0) }
         .background(MuseTheme.canvas)
+        // A container: its own id without replacing its buttons' (drawer.settings, drawer.search…).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("drawer")
     }
 

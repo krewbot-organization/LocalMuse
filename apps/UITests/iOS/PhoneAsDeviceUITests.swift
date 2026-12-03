@@ -26,11 +26,11 @@ final class PhoneAsDeviceUITests: XCTestCase {
 
     private func openDevices() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        app.buttons["BackButton"].firstMatch.tap()
-        let gear = app.buttons["Settings, devices and workers"]
-        XCTAssertTrue(gear.waitForExistence(timeout: 10))
-        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["Devices"].tap()
+        // Settings → Devices (owner, 2026-12-02).
+        app.phoneSettings()
+        let devices = app.descendants(matching: .any)["settings.devices"]
+        XCTAssertTrue(devices.waitForExistence(timeout: 10), "no Devices in Settings")
+        devices.tap()
     }
 
     /// An assistant that was never reached (nothing loaded yet) and can't be: never a dead end.
@@ -76,17 +76,11 @@ final class PhoneAsDeviceUITests: XCTestCase {
         app.buttons["Send"].tap()
         shot("Chat, message waiting")
         // Devices says it too, and the way back to the chat.
-        app.buttons["BackButton"].firstMatch.tap()
-        let gear = app.buttons["Settings, devices and workers"]
-        XCTAssertTrue(gear.waitForExistence(timeout: 10))
-        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["Devices"].tap()
+        openDevices()
         app.waitFor("Asleep")
         shot("Devices, Mac asleep")
-        app.buttons["BackButton"].firstMatch.tap()
-        let mainChat = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "KrewBot, ")).firstMatch
-        XCTAssertTrue(mainChat.waitForExistence(timeout: 10))
-        mainChat.tap()
+        // Settings is a sheet over the chat: Done is the way back.
+        app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(app.composer.waitForExistence(timeout: 10))
         app.waitFor("Carrying on where I stopped.", timeout: 40)
         app.waitFor("You said: are you back?", timeout: 30)

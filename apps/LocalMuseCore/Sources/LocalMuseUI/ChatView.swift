@@ -1438,6 +1438,12 @@ struct Composer: View {
         // Muse's pill: about 58 pt on the Mac, 44 on the iPhone, fully round at one line.
         #if os(macOS)
         .padding(.horizontal, 8).padding(.vertical, 6)
+        // A click anywhere on the bar, not only on the line of text, puts the caret in the message box (Muse's):
+        // behind the buttons and the text, so they still take their own clicks.
+        .background {
+            Color.clear.contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .onTapGesture { focused = true }
+        }
         .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(focused ? MuseTheme.accent.opacity(0.45) : MuseTheme.line))
         #else
@@ -1502,8 +1508,10 @@ struct Composer: View {
         }
         guard let draft = session.drafts[chat.id] else { return }
         session.drafts[chat.id] = nil
-        text = draft + text
+        // Focus first, then the text: focusing a field that already has text selects it all on the Mac, so the
+        // first letter typed replaced a started request ("Make me a space for "); this way the caret is at its end.
         focused = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { text = draft + text }
     }
 
     private var canSend: Bool {
