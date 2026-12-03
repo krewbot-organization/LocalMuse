@@ -523,6 +523,18 @@ final class PhoneUITests: XCTestCase {
         }
     }
 
+    /// An open browser sits under a "Browser" title, Friends after it (owner, 2026-12-03).
+    func testOpenBrowsersHaveTheirOwnTitle() throws {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneDrawer()
+        let row = app.descendants(matching: .any)["drawer.browser"].firstMatch
+        guard row.waitForExistence(timeout: 10) else { throw XCTSkip("no browser open") }
+        let title = app.staticTexts["BROWSER"]
+        XCTAssertTrue(title.exists, "no Browser title over the open browsers")
+        XCTAssertLessThan(title.frame.minY, row.frame.minY, "the Browser title isn't above its rows")
+        attachSettled(app, "drawer-browser-section")
+    }
+
     func testLiveBrowserTakeOverAndHandBack() throws {
         try requireSeededBrowser()
         // An open browser is a row at the top of the side menu, while it's open.
