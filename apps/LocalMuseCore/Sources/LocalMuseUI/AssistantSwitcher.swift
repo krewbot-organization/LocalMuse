@@ -123,52 +123,69 @@ struct ForgetAssistantMessage: View {
 #if os(macOS)
 // MARK: - the Mac's rail
 
-/// The rail along the left edge of the Mac's window.
+/// The rail along the left edge of the Mac's window before an assistant's screens show (loading, first run): the
+/// assistants' faces alone. Once they show, the faces sit at the top of the navigation rail (RootView).
 public struct AssistantRail: View {
     let list: AssistantList
-    @State private var forgetting: Session?
 
     public init(list: AssistantList) { self.list = list }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 12) {
-                    ForEach(Array(list.sessions.enumerated()), id: \.element.credentials.serverId) { index, session in
-                        AssistantRailButton(session: session, active: session === list.active, index: index) {
-                            list.activate(session.credentials.serverId)
-                        }
-                        .contextMenu { menu(session, index: index) }
-                    }
-                    // Assistants on the account not on this Mac yet (D171, D179): a tap adds one.
-                    ForEach(AccountJoin.shared.rows, id: \.assistant.aid) { row in
-                        let text = AccountJoin.text(row.state, name: row.assistant.displayName) ?? ""
-                        Button { Task { try? await AccountJoin.shared.add(row.assistant.aid) } } label: {
-                            Image(systemName: row.state == .needsApple ? "person.crop.circle.badge.plus" : "clock")
-                                .font(.system(size: 17)).foregroundStyle(MuseTheme.accent)
-                                .frame(width: 40, height: 40)
-                                .background(Circle().strokeBorder(MuseTheme.accent.opacity(0.4), lineWidth: 1.5))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(AccountJoin.shared.busy || row.state == .approval)
-                        .help(text)
-                        .accessibilityLabel(text)
-                    }
-                    addButton
-                }
+        ScrollView(.vertical, showsIndicators: false) {
+            AssistantFaces(list: list)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity)
-            }
         }
         // The window's traffic lights sit on top of the rail (about 70 pt wide, 28 pt tall), as in a team chat
         // app: the rail is wide enough for all three, and the first face starts below them.
-        .padding(.top, 44)
-        .frame(width: 78)
+        .padding(.top, MacRail.top)
+        .frame(width: MacRail.width)
         .frame(maxHeight: .infinity)
-        .background(MuseTheme.sidebar)
+        .background(MuseTheme.canvas)
         .overlay(alignment: .trailing) { Rectangle().fill(MuseTheme.line).frame(width: 1) }
+    }
+}
+
+/// The assistants on this Mac, one face each (the one in front marked), the account's not here yet, and Add.
+struct AssistantFaces: View {
+    let list: AssistantList
+    /// The rail's foot (owner, 2026-12-02): only the ones not in front (its face is at the top of the chat), and no
+    /// Add (the + under them adds one).
+    var othersOnly = false
+    @State private var forgetting: Session?
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ForEach(Array(list.sessions.enumerated()), id: \.element.credentials.serverId) { index, session in
+                if !(othersOnly && session === list.active) {
+                    AssistantRailButton(session: session, active: session === list.active, index: index) {
+                        list.activate(session.credentials.serverId)
+                    }
+                    .contextMenu { menu(session, index: index) }
+                }
+            }
+            // Assistants on the account not on this Mac yet (D171, D179): a tap adds one.
+            ForEach(AccountJoin.shared.rows, id: \.assistant.aid) { row in
+                let text = AccountJoin.text(row.state, name: row.assistant.displayName) ?? ""
+                Button { Task { try? await AccountJoin.shared.add(row.assistant.aid) } } label: {
+                    Image(systemName: row.state == .needsApple ? "person.crop.circle.badge.plus" : "clock")
+                        .font(.system(size: 17)).foregroundStyle(MuseTheme.accent)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().strokeBorder(MuseTheme.accent.opacity(0.4), lineWidth: 1.5))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(AccountJoin.shared.busy || row.state == .approval)
+                .help(text)
+                .accessibilityLabel(text)
+            }
+            if !othersOnly { addButton }
+        }
         .background {
+            // ⌘1…⌘9 for the one in front too (its face isn't shown here).
+            if othersOnly, let i = list.sessions.firstIndex(where: { $0 === list.active }), i < 9 {
+                Button("") {}.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command).hidden()
+            }
             // ⌃⇥ / ⌃⇧⇥: the next and previous assistant.
             Button("Next assistant") { list.activateNext(1) }.keyboardShortcut(.tab, modifiers: .control).hidden()
             Button("Previous assistant") { list.activateNext(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift]).hidden()
@@ -243,7 +260,7 @@ struct AssistantRailButton: View {
                 .animation(.snappy(duration: 0.18), value: hovering)
         }
         .onHover { hovering = $0 }
-        .help(summary.description + (index < 9 ? "  ⌘\(index + 1)" : ""))
+        .hoverTip(summary.description, shortcut: index < 9 ? "⌘\(index + 1)" : nil, edge: .trailing)
         .modifier(NumberShortcut(index: index))
         .accessibilityLabel(summary.description)
         .accessibilityAddTraits(active ? .isSelected : [])

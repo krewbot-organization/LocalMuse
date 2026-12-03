@@ -61,6 +61,7 @@ final class AppModel {
         if let test = UITestServer.credentials() {
             // A UI test: connect to its seeded server; no server of our own, login item or keep-awake.
             assistants.add(test)
+            for extra in UITestServer.extraCredentials() { assistants.add(extra, activate: false) }
             return
         }
         // Nothing is asked at launch (design §13): notifications when the first one goes out, Start at login
@@ -375,8 +376,10 @@ struct LocalMuseMacApp: App {
     var body: some Scene {
         Window("KrewBot", id: "main") {
             HStack(spacing: 0) {
-                // The rail of assistants (AssistantSwitcher): once there's a choice to make.
-                if model.assistants.showsSwitcher, UITestServer.credentials() == nil {
+                // The rail of assistants (AssistantSwitcher): once there's a choice to make, until the assistant's
+                // own screens show (their navigation rail has the faces at its top).
+                if model.assistants.showsSwitcher, UITestServer.credentials() == nil,
+                   !(model.session.map { $0.info != nil && $0.info?.setupDone != false } ?? false) {
                     AssistantRail(list: model.assistants)
                         // Up to the window's top edge, under the traffic lights, like a team chat app's rail.
                         .ignoresSafeArea(.container, edges: .top)
@@ -410,8 +413,6 @@ struct LocalMuseMacApp: App {
             .sheet(isPresented: $model.adding) {
                 ConnectView(dialer: model.dialer, link: $model.pairingLink, onPaired: { model.paired($0) },
                             onCancel: { model.adding = false; model.pairingLink = "" })
-                    .padding(24)
-                    .frame(minWidth: 600, minHeight: 520)
             }
             // The launch animation, once each time the app starts.
             .launchSplash()
@@ -471,6 +472,8 @@ struct LocalMuseMacApp: App {
             }
         }
         .defaultSize(width: 1000, height: 700)
+        // The compact title bar (Muse's): the window's buttons small and close together, as without a toolbar.
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
         }

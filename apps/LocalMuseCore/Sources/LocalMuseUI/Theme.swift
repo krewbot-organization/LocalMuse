@@ -15,6 +15,7 @@ public enum MuseTheme {
     public static let canvas = adaptive(0xFBF8F3, 0x1C181E)       // page background
     public static let sidebar = adaptive(0xF4EEE7, 0x231E25)
     public static let surface = adaptive(0xFFFFFF, 0x2A242D)      // cards and bubbles
+    public static let agentBubble = adaptive(0xF1EEEA, 0x2E2830)  // the Mac's reply bubbles (Muse's soft gray)
     public static let wash = adaptive(0xF3E6EC, 0x3B2C37)         // tinted fills: user bubble, chips
     public static let line = adaptive(0xEADFE3, 0x3A3239)         // hairlines
     public static let ink = adaptive(0x2A1F27, 0xF4ECF0)

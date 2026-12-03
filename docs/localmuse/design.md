@@ -1948,7 +1948,40 @@ Messages and container behaviour:
 behind it, so a new user sees the main chat, Feed, To-do, Library and chats, and the rest arrives as they
 use it. To-do is the user-facing name of Tracking (§11; tools, protocol and storage keep `tracking`).
 
-**Mac and iPad:** one sidebar, in this order, with headers only on Web and Chats:
+**Mac (2026-12-02, Muse's layout):** a narrow **rail of icons** along the window's left edge, the traffic lights
+on top of it, each icon's name on hover. From the top: **Chat** (the main chat, its unread count), **Search** (⌘K; its field at the top of the
+results), Feed, To-do, Library and Friends under the same rules as below,
+then one icon per live browser and the pinned Spaces with **Spaces**; at the foot Update ready (when one is),
+the **other assistants** (each its face, what's new on it, ⌘1…⌘9, its menu: Move Up/Down, Forget; the account's
+not on this Mac yet; a click brings one to the front; ⌃⇥ / ⌃⇧⇥ too; the one in front isn't repeated: its face is at
+the top of the chat), **+**, **Devices** (a phone) and **Settings**. The + is **Add an assistant** (owner,
+2026-12-02), a card with two ways: **Connect your own** (the pairing card: how to get the link, paste its
+krewbot://pair link) or **Get a private server**, a page of its own: Sign in with Apple
+first (D192), then what a private server is (always on, private, everywhere, cancel any time) and its price, then
+the checkout, finished in the browser (the Mac app can't use StoreKit, D194; the web checkout isn't built yet; while
+it's pending the page can be left, and a bar at the top of the window leads back to it), and
+"ready" once the account has its server, whose Set it up brings the new assistant to the front (joining it from the
+account if needed) so its first run asks its name and the AI it uses; an account that has one hears D200's "At the moment you can only have one
+hosted server." The account itself is in Settings → Account. The chats are a **column** the **Chats** button at the top left opens (⌘J; Muse's): docked between the rail
+and the page, or over the page when the page would keep less than 480 pt. Its top has a Search field (filters the
+chats by title and last line) and a … menu (New chat ⌘N, Show archived, Close); then the main chat and the side
+chats, each with its menu; with no side chat yet, "Start a side chat" and New side chat. Esc clears the search,
+then closes it; opening any page that isn't a chat closes it too. The Chats button is on chat pages only: on
+another page (Feed, To-do, Library, a Space, Settings…) its place has the **side-by-side chat** toggle, which docks
+the last chat (else the main one) left of the page, about two fifths of the window (over the page when the page
+would keep less than 420 pt), with a button to open it full. Pinned Spaces show on the rail as their first letter on their own color. A chat is one centered column (`MuseTheme.column`): the
+assistant's face and the chat's name once at the top, replies in soft gray bubbles across the column with no
+face beside each, the message box floating under the column. The face opens the **assistant's panel** on the
+right (⌘I; Muse's): the face large, its name and whether it's connected, then four tabs: **Schedules**,
+**Background** (the Workers list, its count of what's running on the tab), **Approvals** (the face counts those
+waiting; anything that opens Approvals, Schedules or Workers opens them here) and
+**Identity** (its name, then SOUL.md and MEMORY.md, the same cards as Settings → KrewBot). While it's open the face
+leaves the top of the chat. A row's detail (a worker's transcript, a schedule's runs) opens inside the panel with
+Back. The panel's left edge resizes it (dragged) or closes it (clicked); in a window too narrow to keep the chat 480
+pt wide beside it, it slides over the chat. Rail icons, tabs and the top bar's buttons show their name (and
+shortcut) in a bubble on hover.
+
+**iPad:** one sidebar, in this order, with headers only on Web and Chats:
 
 - the main chat, with Muse's face and what she's up to;
 - **Approvals**, only while one is waiting (with the count): it needs you now;
@@ -1962,10 +1995,10 @@ use it. To-do is the user-facing name of Tracking (§11; tools, protocol and sto
 
 When the last approval, browser, Space or schedule goes while its page is open, the main chat opens. While a
 worker (§12) runs, its chat shows it above the message box with its status and Stop, and a schedule's runs open
-from its Schedules row. Devices, Settings and **Workers** sit in the sidebar's footer, always (workers D46,
+from its Schedules row. Devices, Settings and **Workers** sit in the sidebar's footer (on the Mac, Workers is the assistant panel's Background tab), always (workers D46,
 2026-12-02): Workers lists running workers first, then the last day's finished ones (a schedule's runs as one
 row), each with its chat, status, how long and Stop, a row opening its read-only transcript; with none, "No
-workers yet". Search is the sidebar's field (⌘K).
+workers yet". Search is the sidebar's field (⌘K on the Mac, the rail's Search).
 
 **iPhone:** four tabs, Chat (the pinned main chat), Feed, To-do and Library. The Chat tab's list (one step
 back from the main chat) has the same rows for the rest: approvals on top, then Spaces and Schedules when
@@ -2062,8 +2095,8 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
 - **iPhone:** the Chat tab lands on Muse. The side-chat list shows each chat's title, last line (the
   server's `Chat.preview`) and time.
 - **iPad:** a Mac-like sidebar with every destination.
-- **Mac chrome:** a native, translucent sidebar with warm content. Below 760 pt the sidebar collapses
-  automatically, and the toolbar button lets you peek at it.
+- **Mac chrome:** the rail and the page share the warm canvas, a hairline between them; the window's
+  toolbar is see-through, holding only the Chats button.
 - **Feed:** tapping a post opens a detail sheet: the full body, why it was picked, and its actions.
 - **Tracking:** grouped by when (Overdue, Today, This week, Later, No date).
 - **Library:** opening an item shows Quick Look with Muse's actions (Ask about this, Share, Save, Delete)

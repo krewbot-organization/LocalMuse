@@ -106,6 +106,101 @@ struct ConnectView: View {
     private var working: Bool { progress != nil }
 
     var body: some View {
+        Group {
+            // From the rail's + (owner, 2026-12-02): the cream card the + flow uses; the first run keeps its page.
+            if onCancel != nil { card } else { page }
+        }
+        .sheet(isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
+            if let relay = confirming {
+                AwayFromHomeStep(relayURL: relay, onDone: {
+                    confirming = nil
+                    afterSignIn = true
+                    pair()
+                }, onCancel: { confirming = nil })
+            }
+        }
+        .onChange(of: link) { old, new in
+            // A link to a server on a tailnet needs this Mac on the tailnet too: start the built-in Tailscale.
+            if linkReachesTailnet { dialer.start() }
+            // A clicked link fills the field: connect right away.
+            if old.isEmpty, new.hasPrefix("krewbot://pair") { pair() }
+        }
+        .onAppear {
+            if linkReachesTailnet { dialer.start() }
+            // A clicked link the person said yes to before this screen was up: connect right away.
+            if link.hasPrefix("krewbot://pair") { pair() }
+        }
+    }
+
+    /// "Connect your own", the + flow's second way: how to get the link, the link, Connect.
+    private var card: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button { cancel(); onCancel?() } label: {
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Cancel")
+            }
+            .padding([.top, .horizontal], 12)
+            VStack(spacing: 16) {
+                VStack(spacing: 8) {
+                    Image(systemName: "link").font(.system(size: 30, weight: .semibold)).foregroundStyle(MuseTheme.glow)
+                    Text("Connect your own").font(MuseTheme.title)
+                    Text("A Mac or server you run yourself. Get its pairing link, then paste it here or click it.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    HowToStep(n: 1, text: "On a server: run `krewbot pair`, or use the code it printed at first start.")
+                    HowToStep(n: 2, text: "On another Mac: KrewBot → Devices → Add device.")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .museCard()
+                TextField("Pairing link", text: $link, prompt: Text("krewbot://pair?…"), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(.callout, design: .monospaced))
+                    .lineLimit(2...4)
+                    .onSubmit(pair)
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(MuseTheme.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(MuseTheme.line))
+                    .disabled(working)
+                    .accessibilityIdentifier("connect.link")
+                if linkReachesTailnet { TailnetStatus(dialer: dialer).frame(maxWidth: .infinity, alignment: .leading) }
+                status
+                Button("Connect", action: pair)
+                    .buttonStyle(MusePrimaryButtonStyle())
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(working || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Text(AttestError.lostOnlyDevice).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .accessibilityIdentifier("connect.lostDevice")
+            }
+            .padding(.horizontal, 36).padding(.bottom, 28)
+        }
+        .frame(width: 460)
+        .background(MuseTheme.canvas)
+    }
+
+    /// Where pairing has got to, the Apple sign-in an invite needs, or what went wrong.
+    @ViewBuilder private var status: some View {
+        if let progress {
+            PairingProgressView(progress: progress, name: (try? PairingLink(link: link))?.assistantName, onCancel: cancel)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if needsApple {
+            InviteSignIn(onGrant: { proof in
+                needsApple = false
+                pair(grant: proof)
+            }, onCancel: { needsApple = false })
+        }
+        if let error { Text(error).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center) }
+    }
+
+    /// The first run's page (Connect mode): the link, then Connect or Run KrewBot on this Mac instead.
+    private var page: some View {
         VStack(spacing: 20) {
             VStack(spacing: 6) {
                 Text(onCancel == nil ? "Connect to your assistant" : "Add an assistant").font(.title.bold())
@@ -162,26 +257,6 @@ struct ConnectView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .sheet(isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
-            if let relay = confirming {
-                AwayFromHomeStep(relayURL: relay, onDone: {
-                    confirming = nil
-                    afterSignIn = true
-                    pair()
-                }, onCancel: { confirming = nil })
-            }
-        }
-        .onChange(of: link) { old, new in
-            // A link to a server on a tailnet needs this Mac on the tailnet too: start the built-in Tailscale.
-            if linkReachesTailnet { dialer.start() }
-            // A clicked link fills the field: connect right away.
-            if old.isEmpty, new.hasPrefix("krewbot://pair") { pair() }
-        }
-        .onAppear {
-            if linkReachesTailnet { dialer.start() }
-            // A clicked link the person said yes to before this screen was up: connect right away.
-            if link.hasPrefix("krewbot://pair") { pair() }
-        }
     }
 
     private var linkReachesTailnet: Bool { (try? PairingLink(link: link))?.reachesTailnet ?? false }
@@ -238,6 +313,22 @@ struct ConnectView: View {
         pairingTask?.cancel()
         pairingTask = nil
         progress = nil
+    }
+}
+
+/// One numbered step of how to get a pairing link (`code` in backticks shows as code).
+private struct HowToStep: View {
+    let n: Int
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(n)")
+                .font(.caption.weight(.bold)).foregroundStyle(MuseTheme.accent)
+                .frame(width: 20, height: 20)
+                .background(MuseTheme.accent.opacity(0.12), in: Circle())
+            Text(LocalizedStringKey(text)).font(.callout).foregroundStyle(MuseTheme.ink).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
