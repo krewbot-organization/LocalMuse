@@ -774,7 +774,19 @@ public struct RootView: View {
         .sheet(item: $phoneSheet) { item in
             NavigationStack {
                 screen(item.destination)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { phoneSheet = nil } } }
+                    .toolbar {
+                        if item.destination == .settings {
+                            // Settings closes with a round ✕, as Muse's (owner, 2026-12-03).
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button { phoneSheet = nil } label: { Image(systemName: "xmark") }
+                                    .tint(MuseTheme.ink)
+                                    .accessibilityLabel("Close")
+                                    .accessibilityIdentifier("settings.close")
+                            }
+                        } else {
+                            ToolbarItem(placement: .confirmationAction) { Button("Done") { phoneSheet = nil } }
+                        }
+                    }
             }
         }
         .fullScreenCover(item: $phoneBrowser) { item in
