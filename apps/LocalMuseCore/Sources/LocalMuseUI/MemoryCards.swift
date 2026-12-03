@@ -1,41 +1,24 @@
 import SwiftUI
 import LocalMuseCore
 
-/// The memory the user sees, at the end of Settings → KrewBot (design §7): SOUL.md, USER.md, MEMORY.md and NOW.md, and People &
-/// topics, a page per person or topic. Each card shows the page, a care note and when it last changed; tapping opens it
-/// to read, edit, and undo the assistant's latest change. The same on the iPhone and the Mac.
+/// The memory the user sees, at the end of Settings → KrewBot and in the assistant's panel (design §7): SOUL.md and
+/// MEMORY.md, as in Muse; the other pages are in Library → System files on the Mac. Each card shows the page, a care
+/// note and when it last changed; tapping opens it to read, edit, and undo the assistant's latest change.
 struct MemoryCards: View {
     let session: Session
     @State private var pages: [MemoryPageName: MemoryPageInfo] = [:]
-    /// nil: the server has no people pages (an older one) or hasn't answered yet.
-    @State private var people: [MemoryPageEntry]?
     @State private var open: MemoryPageName?
-    @State private var openPeople = false
-    /// Pages loaded once: a page an older server doesn't have (USER.md, NOW.md) has no card.
-    @State private var loaded = false
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], spacing: 12) {
-            ForEach(MemoryPageName.cards.filter { !loaded || pages[$0] != nil }, id: \.self) { name in
+            ForEach(MemoryPageName.cards, id: \.self) { name in
                 MemoryCard(id: name.rawValue, symbol: name.symbol, title: name.fileName, detail: changed(pages[name])) { open = name }
                     .disabled(!session.isConnected || pages[name] == nil)
-            }
-            if let people {
-                MemoryCard(id: "people", symbol: "person.2.fill", title: "People & topics", detail: people.isEmpty ? "None yet" : people.count == 1 ? "1 page" : "\(people.count) pages") {
-                    openPeople = true
-                }
-                    .disabled(!session.isConnected)
             }
         }
         .task(id: session.isConnected) { await load() }
         .sheet(item: $open) { name in
             MemoryPageSheet(session: session, name: name, info: pages[name]) { pages[name] = $0 }
-                #if os(macOS)
-                .frame(minWidth: 520, idealWidth: 620, minHeight: 460, idealHeight: 620)
-                #endif
-        }
-        .sheet(isPresented: $openPeople, onDismiss: { Task { await load() } }) {
-            MemoryPeopleSheet(session: session, entries: people ?? [])
                 #if os(macOS)
                 .frame(minWidth: 520, idealWidth: 620, minHeight: 460, idealHeight: 620)
                 #endif
@@ -47,8 +30,6 @@ struct MemoryCards: View {
         for name in MemoryPageName.cards {
             if let info = try? await session.memoryPage(name) { pages[name] = info }
         }
-        people = try? await session.memoryPages()
-        loaded = true
     }
 
     private func changed(_ info: MemoryPageInfo?) -> String {
@@ -57,47 +38,11 @@ struct MemoryCards: View {
     }
 }
 
-/// People & topics: the pages, best first; one opens like the other cards.
-private struct MemoryPeopleSheet: View {
-    let session: Session
-    let entries: [MemoryPageEntry]
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List(entries, id: \.page) { entry in
-                NavigationLink {
-                    MemoryPageSheet(session: session, name: entry.page, title: name(entry), info: nil) { _ in }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(name(entry)).font(MuseTheme.headline)
-                        Text(entry.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                }
-                .accessibilityIdentifier("memory.page.\(entry.page.rawValue)")
-            }
-            .overlay {
-                if entries.isEmpty {
-                    Text("Your assistant adds a page here for each person or topic you talk about.")
-                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
-                }
-            }
-            .navigationTitle("People & topics")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-    }
-
-    /// "Anna" from "Anna: the user's sister…".
-    private func name(_ entry: MemoryPageEntry) -> String {
-        String(entry.title.split(separator: ":", maxSplits: 1).first ?? Substring(entry.title)).trimmingCharacters(in: .whitespaces)
-    }
-}
-
 extension MemoryPageName: Identifiable {
     public var id: String { rawValue }
 }
 
-private extension MemoryPageName {
+extension MemoryPageName {
     var symbol: String {
         switch self {
         case .soul: "heart.fill"

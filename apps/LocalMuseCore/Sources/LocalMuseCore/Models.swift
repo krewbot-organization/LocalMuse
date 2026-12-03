@@ -1209,8 +1209,8 @@ public struct MemoryPageName: RawRepresentable, Codable, Hashable, Sendable {
     public static let memory = Self(rawValue: "memory")
     /// What's going on now: projects, commitments, open threads (rewritten nightly).
     public static let now = Self(rawValue: "now")
-    /// The cards in Settings → KrewBot, in order; People & topics lists the pages.
-    public static let cards: [Self] = [.soul, .user, .memory, .now]
+    /// The cards in Settings → KrewBot and the assistant's panel, as in Muse; the other pages are in Library → System files (Mac).
+    public static let cards: [Self] = [.soul, .memory]
 
     public var fileName: String {
         switch rawValue {
@@ -1232,6 +1232,35 @@ public struct MemoryPageEntry: Codable, Hashable, Sendable {
 
 public struct MemoryPageList: Codable, Hashable, Sendable {
     public var pages: [MemoryPageEntry]
+}
+
+/// Library → System files (Mac): a file or folder in the assistant's folder (~/KrewBot).
+public struct SystemFile: Codable, Identifiable, Hashable, Sendable {
+    public var name: String
+    /// Relative to the assistant's folder, `/`-separated.
+    public var path: String
+    public var folder: Bool
+    public var modifiedAt: Int64
+    /// A file's size in bytes.
+    public var size: Int?
+    /// How many files and folders a folder holds.
+    public var items: Int?
+    public var id: String { path }
+}
+
+public struct SystemFileList: Codable, Hashable, Sendable {
+    public var files: [SystemFile]
+}
+
+public struct SystemFileContent: Codable, Hashable, Sendable {
+    public var path: String
+    public var size: Int
+    /// Passed back on save: a change made since refuses it.
+    public var modifiedAt: Int64
+    /// nil: not a text file, or larger than 1 MB.
+    public var text: String?
+    /// False for a file that isn't text, and INDEX.md (rebuilt by the server).
+    public var editable: Bool
 }
 
 public struct MemoryPageInfo: Codable, Hashable, Sendable {

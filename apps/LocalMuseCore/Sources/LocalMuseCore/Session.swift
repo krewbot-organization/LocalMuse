@@ -1945,6 +1945,11 @@ public final class Session {
     public func setMemoryPage(_ page: MemoryPageName, text: String) async throws -> MemoryPageInfo { try await conn().setMemoryPage(page, text: text) }
     public func undoMemoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await conn().undoMemoryPage(page) }
     public func memoryPages() async throws -> [MemoryPageEntry] { try await conn().memoryPages() }
+    public func systemFiles(in path: String) async throws -> [SystemFile] { try await conn().systemFiles(in: path) }
+    public func systemFile(_ path: String) async throws -> SystemFileContent { try await conn().systemFile(path) }
+    public func saveSystemFile(_ path: String, text: String, modifiedAt: Int64) async throws -> SystemFileContent {
+        try await conn().saveSystemFile(path, text: text, modifiedAt: modifiedAt)
+    }
     public func tailscaleLogin(authKey: String? = nil) async throws -> TailscaleState { try await conn().tailscaleLogin(authKey: authKey) }
     public func tailscaleSetEnabled(_ enabled: Bool) async throws -> TailscaleState { try await conn().tailscaleSetEnabled(enabled) }
 

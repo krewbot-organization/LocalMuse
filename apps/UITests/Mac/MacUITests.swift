@@ -245,7 +245,8 @@ final class MacUITests: XCTestCase {
         app.scrollTo("Background check-in")
     }
 
-    /// Settings → KrewBot ends with the SOUL.md, USER.md and MEMORY.md cards, NOW.md and People & topics (design §7): open one, edit and save it.
+    /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards, as in Muse (design §7): open one, edit and save it. The other
+    /// pages are in Library → System files, the assistant's whole folder: a folder opens in place, a file to read and edit.
     func testSoulAndMemoryCards() {
         open("Settings")
         settingsCategory("muse")
@@ -254,9 +255,9 @@ final class MacUITests: XCTestCase {
         let soul = app.descendants(matching: .any)["memory.card.soul"]
         XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
         XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
-        XCTAssertTrue(app.descendants(matching: .any)["memory.card.user"].exists, "no USER.md card")
-        XCTAssertTrue(app.descendants(matching: .any)["memory.card.now"].exists, "no NOW.md card")
-        XCTAssertTrue(app.descendants(matching: .any)["memory.card.people"].exists, "no People & topics card")
+        for gone in ["user", "now", "people"] {
+            XCTAssertFalse(app.descendants(matching: .any)["memory.card.\(gone)"].exists, "a \(gone) card: only SOUL.md and MEMORY.md have one")
+        }
         attachSettled(app.windows.firstMatch, "mac-soul-memory-cards")
         soul.click()
         app.waitFor("You're not a chatbot", timeout: 10)
@@ -275,13 +276,21 @@ final class MacUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "mac-memory-sheet")
         app.buttons["Done"].click()
 
-        // People & topics lists the pages; one opens like the other cards.
-        app.descendants(matching: .any)["memory.card.people"].click()
-        let anna = app.descendants(matching: .any)["memory.page.pages/anna.md"]
-        XCTAssertTrue(anna.waitForExistence(timeout: 10), "no page for Anna")
-        anna.click()
-        app.waitFor("is a nurse in Milan", timeout: 10)
-        attachSettled(app.windows.firstMatch, "mac-people-page")
+        // Library → System files: the folder as a table; memory opens in place, then a person's page.
+        open("Library")
+        app.buttons["System files"].firstMatch.click()
+        for path in ["memory", "memory/pages", "memory/pages/anna.md"] {
+            let row = app.descendants(matching: .any)["systemfiles.row.\(path)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "no \(path) in System files")
+            row.click()
+        }
+        let page = app.textViews["systemfiles.editor"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "Anna's page didn't open as editable text")
+        XCTAssertTrue((page.value as? String ?? "").contains("is a nurse in Milan"), "Anna's page shows the wrong text")
+        attachSettled(app.windows.firstMatch, "mac-system-files-page")
+        app.buttons["systemfiles.done"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["systemfiles.row.memory/USER.md"].exists, "USER.md isn't in System files")
+        attachSettled(app.windows.firstMatch, "mac-system-files")
     }
 
     /// B7 (beta feedback, 2026-11-25): clicking a Tracking item opens it, with its details and actions.

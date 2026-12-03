@@ -11,7 +11,15 @@ import Quartz
 
 struct LibraryView: View {
     enum Tab: String, CaseIterable {
-        case all = "All", media = "Media", files = "Files", links = "Links", spaces = "Spaces"
+        case all = "All", media = "Media", files = "Files", links = "Links", spaces = "Spaces", system = "System files"
+        /// The chips shown: System files, the assistant's whole folder, is on the Mac only (decided 2026-12-02).
+        static var shown: [Tab] {
+            #if os(macOS)
+            allCases
+            #else
+            allCases.filter { $0 != .system }
+            #endif
+        }
         var symbol: String {
             switch self {
             case .all: "square.grid.2x2"
@@ -19,6 +27,7 @@ struct LibraryView: View {
             case .files: "doc.text"
             case .links: "link"
             case .spaces: "rectangle.on.rectangle"
+            case .system: "folder"
             }
         }
     }
@@ -59,6 +68,7 @@ struct LibraryView: View {
             case .media: kind == .photo || kind == .video
             case .files: kind == .document
             case .links: kind == .link
+            case .system: false
             }
             return inTab && (query.isEmpty || item.name.localizedCaseInsensitiveContains(query))
         }
@@ -70,7 +80,7 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 22) {
                 if !spacesOnly {
                 HStack(spacing: 12) {
-                    MuseChips(options: Tab.allCases.map { ($0, $0.rawValue, $0.symbol) }, selection: $tab)
+                    MuseChips(options: Tab.shown.map { ($0, $0.rawValue, $0.symbol) }, selection: $tab)
                     #if os(macOS)
                     Spacer(minLength: 0)
                     HStack(spacing: 6) {
@@ -84,7 +94,11 @@ struct LibraryView: View {
                     #endif
                 }
                 }
-                if !loaded && tab != .spaces {
+                if tab == .system {
+                    #if os(macOS)
+                    SystemFilesView(session: session)
+                    #endif
+                } else if !loaded && tab != .spaces {
                     ProgressView("Gathering your library…").frame(maxWidth: .infinity).padding(60)
                 } else if tab == .spaces {
                     spaceRows

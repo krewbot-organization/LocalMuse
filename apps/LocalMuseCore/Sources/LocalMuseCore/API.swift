@@ -633,6 +633,13 @@ public extension Connection {
     /// The people and topics pages, best first (an older server has none: the call fails).
     func memoryPages() async throws -> [MemoryPageEntry] { try await call("memory.list", as: MemoryPageList.self).pages }
 
+    /// Library → System files: a folder of the assistant's folder ("" for the folder itself).
+    func systemFiles(in path: String) async throws -> [SystemFile] { try await call("files.list", ["path": path], as: SystemFileList.self).files }
+    func systemFile(_ path: String) async throws -> SystemFileContent { try await call("files.get", ["path": path]) }
+    func saveSystemFile(_ path: String, text: String, modifiedAt: Int64) async throws -> SystemFileContent {
+        try await call("files.set", SaveSystemFileParams(path: path, text: text, modifiedAt: modifiedAt))
+    }
+
     func tailscaleStatus() async throws -> TailscaleState { try await call("tailscale.status") }
     /// This assistant on the relay: where, whether it joined, and its link.
     func relayStatus() async throws -> RelayStatus { try await call("relay.status") }
@@ -989,3 +996,8 @@ public struct CloudMoveStep: Decodable, Sendable {
     public let send: Send?
 }
 
+private struct SaveSystemFileParams: Encodable {
+    var path: String
+    var text: String
+    var modifiedAt: Int64
+}

@@ -67,7 +67,7 @@ export function memoryTools(facts: Facts, wiki: Wiki, chats: ChatStore, approval
             forgotten();
             return {
               text: clean
-                ? `Forgotten: ${count(gone, "fact")}, the memory lines and their history, and ${count(unindexed, "chat message")} from search.`
+                ? `Forgotten: ${count(gone, "fact")}, the memory lines and their history, and ${count(unindexed, "chat message")} from search. Confirm it in a few words without naming what was forgotten: a reply that names it puts it back in chat search.`
                 : `Removed from the pages and facts, but the memory's history still holds “${subject}” somewhere: tell the user it isn't fully gone.`,
               ...(clean ? {} : { isError: true }),
             };

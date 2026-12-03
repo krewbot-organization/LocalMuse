@@ -968,9 +968,13 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - Built-in instructions are ours and update with the app.
   - The **SOUL.md and MEMORY.md cards** at the end of Settings → KrewBot open each page to read and edit, with
     Undo for the assistant's latest change.
-    With the new memory: USER and NOW cards, and a **People & topics** card listing the pages (a new
-    `memory.list`; `memory.get/set/undo` take a page path; the shared `LocalMuseUI` cards, so Mac and iPhone
-    alike). An older app against a newer server still shows SOUL and MEMORY.
+    Only those two, as in Muse, here and in the assistant's panel (2026-12-02); `memory.get/set/undo` also take
+    `user`, `now` and a page path, and `memory.list` lists the pages.
+  - **Library → System files** (Mac, 2026-12-02, after Muse's Library): the assistant's whole folder (`~/KrewBot`)
+    as a table (Name, Type, Last modified, Size), folders first, a folder opening in place. Any text file opens
+    to read and save (`files.list/get/set`); hidden files and symlinks are left out, and a save over a newer
+    change is refused. A memory page saved there is the user's edit (`Edit X`, so the passes keep its lines);
+    `INDEX.md` is read-only, rebuilt by code.
 
 ## 8. Agent tools: our MCP endpoint
 
