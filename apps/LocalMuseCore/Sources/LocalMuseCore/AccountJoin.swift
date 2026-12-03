@@ -4,10 +4,12 @@
 // are on an account (D193); one this device has already (matched by the assistant's key) isn't joined twice. Shared by
 // the iPhone and Mac apps: the first run's "Connecting your assistants…", the switcher's rows, and Settings.
 import Foundation
+import os
 
 @MainActor
 @Observable
 public final class AccountJoin {
+    nonisolated static let log = Logger(subsystem: "app.krewbot", category: "account-join")
     /// An assistant on the account that isn't on this device (yet).
     public enum State: Equatable, Sendable {
         case joining
@@ -112,6 +114,7 @@ public final class AccountJoin {
         let todo = Self.missing(status.assistants, have: have()).filter { states[$0.aid] != .gone && $0.aid != ownAid }
         let token = apple ?? account.freshJoinToken()
         guard token != nil || account.approved else {
+            if !todo.isEmpty { Self.log.info("no fresh Apple token and not approved: \(todo.count) wait for a sign-in") }
             for a in todo where states[a.aid] == nil { states[a.aid] = .needsApple }
             return
         }
@@ -134,7 +137,11 @@ public final class AccountJoin {
         guard !busy else { return }
         adding = true
         defer { adding = false }
-        let token = try await account.joinToken()
+        let token: String
+        do { token = try await account.joinToken() } catch {
+            Self.log.error("add \(aid, privacy: .public): no Apple token: \(String(describing: error), privacy: .public)")
+            throw error
+        }
         if states[aid] == .gone { states[aid] = nil }
         await joinAll(apple: token)
     }
@@ -159,6 +166,7 @@ public final class AccountJoin {
                     onJoined?(creds)
                 case .failure(let error):
                     states[aid] = Self.state(after: error)
+                    Self.log.error("join \(aid, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                     // Refused (2026-12-02: bad_token seven times in a row): a new token next, not this one again.
                     if let token, error is RelayError, states[aid] == .needsApple { account.dropJoinToken(token) }
                 }

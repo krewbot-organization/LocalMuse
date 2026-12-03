@@ -43,7 +43,7 @@ extension KrewBotAccount: CloudSetupBackend {
     public func hasHostedAssistant() async throws -> Bool {
         try await refresh()
         guard let s = status else { throw AccountError.unreachable }
-        return s.hostedAssistants.contains { $0.subscription?.ended != true }
+        return s.hasRunningHostedAssistant
     }
 
     public func openHosted() async { await AccountJoin.shared.joinAll() }

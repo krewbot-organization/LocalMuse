@@ -2042,12 +2042,19 @@ not on this Mac yet; a click brings one to the front; ⌃⇥ / ⌃⇧⇥ too; th
 the top of the chat), **+**, **Devices** (a phone) and **Settings**. The + is **Add an assistant** (owner,
 2026-12-02), a card with two ways: **Connect your own** (the pairing card: how to get the link, paste its
 krewbot://pair link) or **Get a private server**, a page of its own: Sign in with Apple
-first (D192), then what a private server is (always on, private, everywhere, cancel any time) and its price, then
-the checkout, finished in the browser (the Mac app can't use StoreKit, D194; the web checkout isn't built yet; while
-it's pending the page can be left, and a bar at the top of the window leads back to it), and
-"ready" once the account has its server, whose Set it up brings the new assistant to the front (joining it from the
-account if needed) so its first run asks its name and the AI it uses; an account that has one hears D200's "At the moment you can only have one
-hosted server." The account itself is in Settings → Account. The chats are a **column** the **Chats** button at the top left opens (⌘J; Muse's): docked between the rail
+first (D192), then what a private server is (always on, private, everywhere, cancel any time) and its price
+("$9.99/month"), then **Start your free trial now** (**Resubscribe** for an account that had a subscription:
+no second free week), which opens Stripe's Checkout in a sheet in the app (the Mac app can't use StoreKit, so it sells
+the same subscription through Stripe: the cloud's D203–D216). Closed without paying, the page is back where it was;
+paid, "Creating your private server…" while the app nudges the cloud with the Checkout session (every 2 s for 20 s,
+then the account's status until the server shows; after 2 minutes an error with Try again, which asks for the paid
+server again rather than paying twice), then "ready", whose Set it up brings the new assistant to the front (joining
+it from the account if needed) so its first run asks its name and the AI it uses. An account whose server runs hears
+D200's "At the moment you can only have one hosted server."; one whose subscription ended resubscribes here, and the
+paused banner's Resubscribe opens the same Checkout. A Stripe subscription's Manage subscription (Settings → Account)
+opens Stripe's Customer Portal in the same sheet, an App Store one Apple's subscriptions page; the iPhone says "Paid
+through KrewBot on your Mac", with a Manage link to the portal in Safari on the US storefront only. Delete account
+cancels a Stripe subscription (no "cancel first" as for the App Store's, D198). The account itself is in Settings → Account. The chats are a **column** the **Chats** button at the top left opens (⌘J; Muse's): docked between the rail
 and the page, or over the page when the page would keep less than 480 pt. Its top has a Search field (filters the
 chats by title and last line) and a … menu (New chat ⌘N, Show archived, Close); then the main chat and the side
 chats, each with its menu; with no side chat yet, "Start a side chat" and New side chat. Esc clears the search,

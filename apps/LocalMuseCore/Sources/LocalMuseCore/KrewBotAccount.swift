@@ -98,18 +98,23 @@ public struct AccountStatus: Codable, Hashable, Sendable {
     /// A hosted assistant's subscription as the cloud follows it: `active`, `grace` (billing retrying) or `ended`
     /// (D197: paused, no wakes); whether it renews; when the paid period ends (seconds).
     public struct Subscription: Codable, Hashable, Sendable {
+        /// Where it was bought (D203, D206): "appstore" or "stripe" (the Mac); nil from an older cloud: the App Store.
+        public var store: String?
         public var state: String
         public var autoRenew: Bool
         public var endsAt: Double?
-        public init(state: String, autoRenew: Bool, endsAt: Double? = nil) {
+        public init(store: String? = nil, state: String, autoRenew: Bool, endsAt: Double? = nil) {
+            self.store = store
             self.state = state
             self.autoRenew = autoRenew
             self.endsAt = endsAt
         }
 
         public var ended: Bool { state == "ended" }
-        /// Delete account waits while it will renew (D198).
-        public var blocksDelete: Bool { !ended && autoRenew }
+        /// Bought on the Mac with Stripe (D203): managed in Stripe's Customer Portal, not Apple's.
+        public var stripe: Bool { store == "stripe" }
+        /// Delete account waits while an App Store one will renew (D198); a Stripe one is cancelled with it (D212).
+        public var blocksDelete: Bool { !stripe && !ended && autoRenew }
     }
 
     public struct Approval: Codable, Hashable, Sendable, Identifiable {
@@ -148,8 +153,15 @@ public struct AccountStatus: Codable, Hashable, Sendable {
     public var hasHostedAssistant: Bool { !hostedAssistants.isEmpty }
     /// D198: a KrewBot Cloud subscription that will renew: Delete account waits until it's cancelled.
     public var deleteWaitsForCancel: Bool { hostedAssistants.contains { $0.subscription?.blocksDelete == true } }
-    /// D198: a subscription cancelled but still paid for: deleting loses the days left.
-    public var paidDaysLeft: Bool { hostedAssistants.contains { $0.subscription.map { !$0.ended && !$0.autoRenew } ?? false } }
+    /// D198: an App Store subscription cancelled but still paid for: deleting loses the days left.
+    public var paidDaysLeft: Bool { hostedAssistants.contains { $0.subscription.map { !$0.stripe && !$0.ended && !$0.autoRenew } ?? false } }
+    /// D212: a Stripe subscription not ended yet: Delete account cancels it now.
+    public var deleteCancelsStripe: Bool { hostedAssistants.contains { $0.subscription.map { $0.stripe && !$0.ended } ?? false } }
+    /// The account's KrewBot Cloud subscription (D194: one hosted assistant), an ended one included; nil for none.
+    public var subscription: Subscription? { hostedAssistants.lazy.compactMap(\.subscription).first }
+    /// D197, D213: a hosted assistant still running (an admin's, or its subscription not ended): no second one is sold.
+    /// A paused one is brought back by subscribing again.
+    public var hasRunningHostedAssistant: Bool { hostedAssistants.contains { $0.subscription?.ended != true } }
 
     /// The Devices line (UX-11, UX-14): the account's own hosted assistant's devices, and the cap only while the relay
     /// enforces it (the cloud's D132 pauses it); nil when there's nothing to say.
@@ -215,6 +227,8 @@ public enum AccountError: Error, Equatable, LocalizedError {
             case "subscription_active": "Your KrewBot Cloud subscription still renews. Cancel it in Manage subscription first, then delete your account."
             // D194, D200: one hosted assistant per account for now.
             case "one_per_account": "At the moment you can only have one hosted server."
+            // D208: the Customer Portal for an account that never paid by card.
+            case "no_subscription": "There's no KrewBot Cloud subscription paid by card on this account."
             case "other_account": "The KrewBot Cloud subscription on this Apple Account belongs to a different KrewBot account. Sign out of KrewBot and sign in to the KrewBot account you used when you subscribed, or cancel that subscription in Manage subscription."
             // Any request that expired unanswered (PROTOCOL.md "Answers").
             case "try_later": "KrewBot didn't answer in time. Try again in a minute."
@@ -760,6 +774,30 @@ public final class KrewBotAccount {
         return body
     }
 
+    // MARK: - KrewBot Cloud bought on the Mac (Stripe, D203–D216)
+
+    /// D204: Stripe's Checkout page for this account's subscription (its link encrypted to this device, D216).
+    /// Refused `one_per_account`, `not_approved`, `signed_out`, `suspended`, `try_later`.
+    public func checkoutURL() async throws -> URL { try await stripeLink("v1/account/cloud/checkout") }
+
+    /// D208: Stripe's Customer Portal (Manage subscription), the same way. Refused `no_subscription`, `try_later`.
+    public func portalURL() async throws -> URL { try await stripeLink("v1/account/cloud/portal") }
+
+    /// D205: the nudge once Checkout came back paid: the hosted assistant's `aid` once it's placed, nil not yet.
+    /// Refused `other_account`, `one_per_account`, `try_later`.
+    public func checkoutDone(session: String) async throws -> String? {
+        guard let token = saved?.token else { throw AccountError.refused("signed_out") }
+        return try await service.call("v1/account/cloud/checkout/done", ["token": .string(token), "session": .string(session)]).result["aid"]?.stringValue
+    }
+
+    private func stripeLink(_ path: String) async throws -> URL {
+        guard let token = saved?.token else { throw AccountError.refused("signed_out") }
+        struct Link: Decodable { var url: URL }
+        let url = try JSONDecoder().decode(Link.self, from: await service.secret(path, ["token": .string(token)], key: OneTimeKey())).url
+        guard url.scheme == "https" else { throw AccountError.refused("bad_answer") }
+        return url
+    }
+
     // MARK: - private
 
     /// This device is off the account: the app forgets what it reached through it (D159), then the sign-in goes.
@@ -859,7 +897,55 @@ public final class AppleIDSheet: NSObject, ASAuthorizationControllerDelegate, AS
 }
 #endif
 
+/// How Stripe's sheet came back (D204: the accounts service sends it on to `krewbot://stripe`).
+public enum StripeReturn: Equatable, Sendable {
+    /// `?session=cs_…`: Checkout paid (or its free week started): the app nudges the cloud with it (D205).
+    case paid(session: String)
+    /// `?cancelled=1`, or closed by the person: nothing happened.
+    case cancelled
+    /// No query: back from the Customer Portal: the status is read again.
+    case back
+
+    /// The sheet's callback; anything else (another link, a malformed session) counts as cancelled.
+    public init(_ url: URL?) {
+        guard let url, url.scheme == "krewbot", url.host == "stripe" else { self = .cancelled; return }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if let session = items.first(where: { $0.name == "session" })?.value {
+            self = session.range(of: "^cs_(live|test)_[A-Za-z0-9]{1,200}$", options: .regularExpression) != nil ? .paid(session: session) : .cancelled
+        } else {
+            self = items.isEmpty ? .back : .cancelled
+        }
+    }
+}
+
 #if os(macOS)
+/// Stripe's Checkout and Customer Portal in a system web sheet, like Apple's sign-in page (D204, D208): what it came
+/// back with; closed by the person, `.cancelled`.
+@MainActor
+public final class StripeSheet: NSObject, ASWebAuthenticationPresentationContextProviding {
+    /// The sheet showing (ASWebAuthenticationSession doesn't keep its context provider).
+    private static var showing: StripeSheet?
+
+    public static func open(_ url: URL) async -> StripeReturn {
+        let sheet = StripeSheet()
+        showing = sheet
+        defer { showing = nil }
+        return await withCheckedContinuation { c in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: AppleWebSignIn.callbackScheme) { callback, _ in
+                c.resume(returning: StripeReturn(callback))
+            }
+            session.presentationContextProvider = sheet
+            // In front, or macOS's "wants to use … to sign in" question can open behind another app's window.
+            NSApp.activate()
+            if !session.start() { c.resume(returning: .cancelled) }
+        }
+    }
+
+    public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+    }
+}
+
 /// The Mac's Sign in with Apple (the cloud's D186): Apple's sign-in page in a system web sheet for the Services ID,
 /// the email only, this device's JOIN_NONCE and a random `state`. Apple posts its answer to the accounts service,
 /// which hands it on to `krewbot://apple-signin`; only this session's answer with its own `state` is taken.
@@ -920,6 +1006,7 @@ public final class AppleWebSignIn: NSObject, ASWebAuthenticationPresentationCont
                 }
             }
             session.presentationContextProvider = self
+            NSApp.activate() // as Stripe's sheet: its question in front
             if !session.start() { c.resume(throwing: AccountError.refused("bad_token")) }
         }
     }

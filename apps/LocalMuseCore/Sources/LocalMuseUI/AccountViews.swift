@@ -2,8 +2,8 @@
 // (a self-built app can't: its pairing stays). Signed in: the approval card (D172), the Apple email or "Private email
 // (via Apple)", the account code with Copy, Devices (this one marked, last used, Remove), Assistants (hosted only, D193:
 // an assistant on a Mac or server is never on the account), automatic join (D172), plan, device cap and use, hosted
-// hours, Sign out (D159) and Delete account (D161, waiting for the subscription to be cancelled, D198), each saying what
-// happens (D174).
+// hours, Sign out (D159) and Delete account (D161, waiting for an App Store subscription to be cancelled, D198; a
+// Stripe one is cancelled with it, D212), each saying what happens (D174).
 import LocalMuseCore
 import StoreKit
 import SwiftUI
@@ -95,7 +95,11 @@ struct AccountSection: View {
 
     @ViewBuilder private var signedIn: some View {
         Section { AccountApprovalCards() }
+        #if os(iOS)
+        // The App Store's, from StoreKit (the Mac, a Developer ID app, has none: it shows the account's, below).
         CloudSubscriptionSection(subscription: .shared)
+        #endif
+        AccountSubscriptionSection(account: account)
         Section {
             LabeledContent("Email", value: account.emailText ?? "")
             if let code = account.accountCode {
@@ -169,8 +173,14 @@ struct AccountSection: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("To delete your account, first cancel your KrewBot Cloud subscription. It must not renew.")
                         .font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("account.deleteBlocked")
-                    Button("Manage subscription") { managingSubscription = true }
-                        .accessibilityIdentifier("account.manageSubscription")
+                    Button("Manage subscription") {
+                        #if os(iOS)
+                        managingSubscription = true
+                        #else
+                        NSWorkspace.shared.open(AccountSubscriptionSection.appleSubscriptions)
+                        #endif
+                    }
+                    .accessibilityIdentifier("account.manageSubscription")
                 }
             } else {
                 Button("Delete account…", role: .destructive) { confirmDelete = true }
@@ -178,7 +188,7 @@ struct AccountSection: View {
                     .confirmationDialog("Delete your KrewBot account?", isPresented: $confirmDelete, titleVisibility: .visible) {
                         Button("Sign in with Apple to delete", role: .destructive) { run { try await account.delete() } }
                     } message: {
-                        Text(deleteMessage)
+                        Text(Self.deleteMessage(account.status))
                     }
             }
             if busy { ProgressView().controlSize(.small) }
@@ -268,10 +278,14 @@ struct AccountSection: View {
     }
 
     /// D174: what Delete account does.
-    private var deleteMessage: String {
+    static func deleteMessage(_ status: AccountStatus?) -> String {
         let words = "Your KrewBot account and your private server are deleted, with its guests. An assistant on your Mac keeps running, and this \(AttestError.deviceWord) stays connected to it."
-        // D198: cancelled but still paid for: those days are lost.
-        guard account.status?.paidDaysLeft == true else { return words }
+        // D212: a Stripe subscription is cancelled with the account.
+        if status?.deleteCancelsStripe == true {
+            return words + " Deleting your account cancels your KrewBot Cloud subscription now. The unused days are refunded to your card."
+        }
+        // D198: an App Store one cancelled but still paid for: those days are lost.
+        guard status?.paidDaysLeft == true else { return words }
         return words + " Your subscription is cancelled but paid until the end of its period: the days left are lost."
     }
 
@@ -492,5 +506,93 @@ struct CloudSubscriptionSection: View {
         #endif
         // D200: whatever was changed in Apple's sheet shows here at once (and the cloud's view shortly after).
         .onChange(of: managing) { _, open in if !open { SubscriptionLive.shared.sheetClosed() } }
+    }
+}
+
+/// KrewBot Cloud's subscription as the account's status has it (D209: each device says where it was bought and how to
+/// manage it). The Mac: either store's; a Stripe one opens Stripe's Customer Portal in a sheet (D208), an App Store
+/// one Apple's subscriptions page. The iPhone: only one paid by card on the Mac (the App Store's is
+/// CloudSubscriptionSection's): "Paid through KrewBot on your Mac", and on the US storefront a Manage link to the
+/// portal in Safari (App Review's guideline 3.1.3 elsewhere). Never a Stripe price or buy button on the iPhone.
+struct AccountSubscriptionSection: View {
+    var account: KrewBotAccount
+    @State private var busy = false
+    @State private var error: String?
+    /// The portal is open (the Mac's sheet, the iPhone's Safari): the status is read again once it's closed or left.
+    @State private var portalOpen = false
+    @State private var storefront: String?
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+
+    static let appleSubscriptions = URL(string: "https://apps.apple.com/account/subscriptions")!
+
+    /// D209: the iPhone links out to the portal on the US storefront only (StoreKit's country code).
+    static func linksOut(storefront: String?) -> Bool { storefront == "USA" }
+
+    /// "Renews Dec 4", "Ends Dec 4" (turned off), "Payment didn't go through" (billing retrying), "Ended".
+    static func summary(_ s: AccountStatus.Subscription) -> String {
+        if s.ended { return "Ended" }
+        if s.state == "grace" { return "Payment didn't go through" }
+        guard let end = s.endsAt else { return "Active" }
+        let day = Date(timeIntervalSince1970: end).formatted(.dateTime.month(.abbreviated).day())
+        return s.autoRenew ? "Renews \(day)" : "Ends \(day)"
+    }
+
+    var body: some View {
+        #if os(iOS)
+        let sub = account.status?.subscription.flatMap { $0.stripe ? $0 : nil }
+        #else
+        let sub = account.status?.subscription
+        #endif
+        if let sub {
+            Section {
+                LabeledContent("KrewBot Cloud", value: Self.summary(sub))
+                #if os(iOS)
+                Text("Paid through KrewBot on your Mac").foregroundStyle(.secondary)
+                if Self.linksOut(storefront: storefront) {
+                    Button("Manage") { manage(sub) }.disabled(busy).accessibilityIdentifier("account.manageStripe")
+                }
+                #else
+                Button("Manage subscription") { manage(sub) }.disabled(busy).accessibilityIdentifier("account.manageSubscription")
+                #endif
+                if let error { ErrorLine(error) }
+            } footer: {
+                #if os(iOS)
+                if !Self.linksOut(storefront: storefront) { Text("You subscribed in KrewBot on your Mac. Manage or cancel it there.") }
+                #else
+                Text(sub.stripe ? "Paid by card. Change the card, see your invoices or cancel in Manage subscription."
+                     : "Billed to your Apple Account. Cancel at least a day before it renews.")
+                #endif
+            }
+            .task { storefront = await Storefront.current?.countryCode }
+            // D200: back from the portal (Safari on the iPhone), the change shows (the cloud hears Stripe's shortly after).
+            .onChange(of: scenePhase) { _, p in
+                if p == .active, portalOpen {
+                    portalOpen = false
+                    SubscriptionLive.shared.sheetClosed()
+                }
+            }
+        }
+    }
+
+    private func manage(_ sub: AccountStatus.Subscription) {
+        #if os(macOS)
+        guard sub.stripe else { NSWorkspace.shared.open(Self.appleSubscriptions); return }
+        #endif
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                let url = try await account.portalURL()
+                #if os(macOS)
+                _ = await StripeSheet.open(url)
+                SubscriptionLive.shared.sheetClosed()
+                #else
+                portalOpen = true
+                openURL(url)
+                #endif
+            } catch { self.error = error.localizedDescription }
+        }
     }
 }

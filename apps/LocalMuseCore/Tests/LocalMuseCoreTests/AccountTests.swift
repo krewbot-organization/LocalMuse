@@ -174,6 +174,8 @@ final class AccountTests: XCTestCase {
         var renew: String?
         var approverChain: [String] = []
         var approval = ""
+        /// D205: the hosted assistant a paid Checkout placed (nil: not yet).
+        var placed: String?
 
         func status() -> String {
             let a = assistants.map { #"{"aid":"\#($0.aid)","name":"\#($0.name)","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"relayUrl":"wss://relay.example","place":"hosted","lastUsedAt":\#($0.lastUsedAt)}"# }
@@ -207,6 +209,10 @@ final class AccountTests: XCTestCase {
             case "approvals/answer", "devices/remove", "assistants/forget", "assistants/name", "settings", "sign-out": return try ok(.object([:]))
             case "voucher": return try ok(.object(["voucher": .string("v-\(body["did"]?.stringValue ?? "")")]))
             case "move": return RelayReply(202, Data(#"{"request":"r2","secret":"s2"}"#.utf8))
+            case "cloud/checkout", "cloud/portal":
+                let url = name == "cloud/portal" ? "https://billing.stripe.com/p/session/test_1" : "https://checkout.stripe.com/c/pay/cs_test_a1"
+                return try ok(.string(AccountTests.seal(#"{"url":"\#(url)"}"#, to: body["key"]!, requestId: id)))
+            case "cloud/checkout/done": return try ok(.object(placed.map { ["aid": .string($0)] } ?? [:]))
             default: return RelayReply(404, Data())
             }
         }

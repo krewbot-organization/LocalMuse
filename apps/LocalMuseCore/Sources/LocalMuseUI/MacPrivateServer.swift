@@ -1,27 +1,112 @@
 // "Add an assistant" on the Mac (owner, 2026-12-02): the rail's + opens a card with two ways: connect one you run (the
 // pairing card) or get a private server, which is a page of its own (owner, same day, "try it as a page"): Sign in
-// with Apple first (D192), then what a private server is, then the purchase, finished in the browser: the Mac app is
-// a Developer ID build, so it can't use StoreKit (D194); the owner chose a web checkout for the Mac. The checkout's
-// backend isn't built yet (MacCheckout.url is where it will be); the screens are. While the payment is pending the
-// page can be left: a bar at the top of the window leads back. The server shows up on the account when it's bought,
-// and the last step's Set it up brings it to the front, where its first run asks its name and its AI.
+// with Apple first (D192), then what a private server is, then the purchase. The Mac app is a Developer ID build, so it
+// can't use StoreKit: it sells the same subscription through Stripe (D203), whose Checkout opens in a sheet in the app
+// (D204). Paid, the cloud places the server and the app nudges it (D205) until it's there; the last step's Set it up
+// brings it to the front, where its first run asks its name and its AI.
 #if os(macOS)
 import LocalMuseCore
 import SwiftUI
 
-enum MacCheckout {
-    /// Where the Mac's checkout opens (the web checkout, not built yet).
-    static let url = URL(string: "https://krewbot.com/checkout")!
-    /// What the private server costs (D190's product: one week free, then $9.99 a month).
-    static let price = "1 week free, then $9.99/month"
-}
-
-/// A private server being bought on this Mac, kept while its page is left (the window's bar).
+/// The Mac's purchase (D203–D205): Stripe's Checkout in a sheet, then the server, asked for until it's placed. One for
+/// the app, so the paused banner's Resubscribe and the page share it.
+@MainActor
 @Observable
-final class PrivateServerPurchase {
-    static let shared = PrivateServerPurchase()
-    /// The checkout is open in the browser and the server isn't on the account yet.
-    var waiting = false
+final class MacCheckout {
+    static let shared = MacCheckout(backend: UITestServer.checkoutStandIn() ?? .account(.shared))
+    /// D207: the price (no tax collected for now, D221; the free week is on the button).
+    static let price = "$9.99/month"
+
+    enum Phase: Equatable { case idle, opening, creating, ready(aid: String), failed(String), alreadyHave }
+
+    /// What it runs on: the account and Stripe's sheet (a stand-in in UI tests).
+    struct Backend {
+        var link: @MainActor () async throws -> URL
+        var sheet: @MainActor (URL) async -> StripeReturn
+        /// cloud/checkout/done: the server's aid once it's placed.
+        var done: @MainActor (_ session: String) async throws -> String?
+        /// The status read again: the hosted assistant a live subscription pays for, once there is one.
+        var readStatus: @MainActor () async -> String?
+
+        static func account(_ account: KrewBotAccount) -> Backend {
+            Backend(link: { try await account.checkoutURL() }, sheet: { await StripeSheet.open($0) }, done: { session in
+                let aid = try await account.checkoutDone(session: session)
+                if aid != nil { try? await account.refresh() }
+                return aid
+            }, readStatus: {
+                try? await account.refresh()
+                return account.status?.hostedAssistants.first { $0.subscription.map { !$0.ended } ?? false }?.aid
+            })
+        }
+    }
+
+    private(set) var phase: Phase = .idle
+    let backend: Backend
+    /// Paid: the cloud nudged this often for `nudgeFor`, then the status read every `statusEvery` until `giveUpAfter`.
+    @ObservationIgnored var nudgeEvery: Duration = .seconds(2)
+    @ObservationIgnored var nudgeFor: Duration = .seconds(20)
+    @ObservationIgnored var statusEvery: Duration = .seconds(5)
+    @ObservationIgnored var giveUpAfter: Duration = .seconds(120)
+    /// The paid Checkout, kept so Try again asks for its server instead of paying again.
+    @ObservationIgnored private var session: String?
+
+    init(backend: Backend) { self.backend = backend }
+
+    /// "Start your free trial now", or "Resubscribe" for an account that had a subscription (D207: one free week).
+    nonisolated static func buyTitle(_ status: AccountStatus?) -> String { status?.subscription != nil ? "Resubscribe" : "Start your free trial now" }
+
+    /// Checkout in its sheet; paid, the server. Closed without paying: back where it was. Paid already (Try again): the
+    /// server only.
+    func buy() async {
+        guard phase != .opening, phase != .creating else { return }
+        if let session { return await create(session) }
+        phase = .opening
+        do {
+            let url = try await backend.link()
+            guard case .paid(let paid) = await backend.sheet(url) else { phase = .idle; return }
+            session = paid
+            await create(paid)
+        } catch let e as AccountError where e.code == "one_per_account" {
+            // It has its server already (bought on another device meanwhile): the page says so.
+            _ = await backend.readStatus()
+            phase = .alreadyHave
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Done with it (Set it up, Not now): the next visit starts afresh.
+    func reset() {
+        guard phase != .opening, phase != .creating else { return }
+        phase = .idle
+        session = nil
+    }
+
+    private func create(_ session: String) async {
+        phase = .creating
+        let clock = ContinuousClock(), start = clock.now
+        while clock.now - start < giveUpAfter {
+            let nudging = clock.now - start < nudgeFor
+            do {
+                if let aid = nudging ? try await backend.done(session) : await backend.readStatus() {
+                    self.session = nil
+                    phase = .ready(aid: aid)
+                    return
+                }
+            } catch let e as AccountError where e.code == "one_per_account" {
+                // A second subscription for an account that has its server: the cloud cancels it (D213).
+                _ = await backend.readStatus()
+                self.session = nil
+                phase = .alreadyHave
+                return
+            } catch let e as AccountError where e.code != nil && e.code != "try_later" {
+                phase = .failed(e.localizedDescription)
+                return
+            } catch {} // not reached, or not answered in time: asked again
+            try? await Task.sleep(for: nudging ? nudgeEvery : statusEvery)
+        }
+        phase = .failed("Your payment went through, but your server isn't ready yet. Try again in a minute.")
+    }
 }
 
 /// The + at the foot of the rail: add an assistant.
@@ -77,31 +162,39 @@ struct AddAssistantCard: View {
         }
         .frame(width: 460)
         .background(MuseTheme.canvas)
+        // A container: its id doesn't replace its two ways' own (addAssistant.buy, .connect).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("addAssistant.sheet")
     }
 }
 
-/// The private server's page: sign in, what you get, checkout (in the browser), ready.
+/// The private server's page: sign in, what you get, checkout (Stripe's, in a sheet), creating, ready.
 struct PrivateServerPage: View {
     let session: Session
     var account: KrewBotAccount = .shared
-    var purchase: PrivateServerPurchase = .shared
-    @Environment(\.openURL) private var openURL
+    var checkout: MacCheckout = .shared
     @Environment(\.museAssistants) private var assistants
     @Environment(\.museNavigate) private var navigate
 
-    enum Step: Equatable { case signIn, explain, checkout, ready, alreadyHave }
+    enum Step: Equatable { case signIn, explain, alreadyHave }
     @State private var step: Step = .signIn
+    /// Set it up, on its way to this Mac (joined from the account): the ready page waits on it, then says why not.
+    @State private var adding = false
 
     var body: some View {
         ScrollView {
             Group {
-                switch step {
-                case .signIn: signIn
-                case .explain: explain
-                case .checkout: checkout
-                case .ready: ready
+                switch checkout.phase {
+                case .creating: creating
+                case .ready(let aid): ready(aid)
+                case .failed(let error): failed(error)
                 case .alreadyHave: alreadyHave
+                case .idle, .opening:
+                    switch step {
+                    case .signIn: signIn
+                    case .explain: explain
+                    case .alreadyHave: alreadyHave
+                    }
                 }
             }
             .frame(maxWidth: 620)
@@ -112,56 +205,58 @@ struct PrivateServerPage: View {
         .background(MuseTheme.canvas)
         .navigationTitle("Private server")
         .animation(.snappy, value: step)
-        .onAppear {
-            step = start
-            if step == .checkout { purchase.waiting = true }
-        }
-        // Bought: the account's server arrives (its status is read live, D200).
-        .onChange(of: account.status?.hasHostedAssistant == true) { _, has in
-            if has && (step == .checkout || purchase.waiting) {
-                purchase.waiting = false
-                step = .ready
-            }
-        }
+        .animation(.snappy, value: checkout.phase)
+        .onAppear { step = start }
         .accessibilityIdentifier("privateServer.page")
     }
 
     private var start: Step {
         #if DEBUG
-        // UI tests and screenshots: a step to start on (signIn, explain, checkout, ready, alreadyHave).
+        // UI tests and screenshots: a step to start on (signIn, explain, alreadyHave).
         if let name = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_PRIVATE_SERVER_STEP"] {
             switch name {
             case "explain": return .explain
-            case "checkout": return .checkout
-            case "ready": return .ready
             case "alreadyHave": return .alreadyHave
             default: return .signIn
             }
         }
         #endif
-        if purchase.waiting { return .checkout }
-        if account.status?.hasHostedAssistant == true { return .alreadyHave }
+        if account.status?.hasRunningHostedAssistant == true { return .alreadyHave }
         return account.signedIn ? .explain : .signIn
     }
 
     /// Back to the main chat (Not now, OK).
     private func leave() {
+        checkout.reset()
         if let main = session.mainChat { navigate?(.chat(main.id)) }
     }
 
     /// The new server in front: its first run (FirstRunView: name, then the AI and its key) shows at once. Not on
     /// this Mac yet, it's joined from the account first (AccountJoin), which brings it to the front.
-    private func setUp() {
-        guard let aid = account.status?.hostedAssistants.first?.aid else { return leave() }
+    /// The ready page stays until it's here: a join that fails says why (its switcher row's words) and offers it again,
+    /// instead of falling back to the buy page.
+    private func setUp(_ aid: String) {
         if let s = assistants?.session(for: aid) {
+            checkout.reset()
             assistants?.activate(s.credentials.serverId)
-        } else {
-            let list = assistants
-            Task {
-                try? await AccountJoin.shared.add(aid)
-                if let s = list?.session(for: aid) { list?.activate(s.credentials.serverId) }
+            return
+        }
+        let list = assistants
+        adding = true
+        Task {
+            try? await AccountJoin.shared.add(aid)
+            adding = false
+            if let s = list?.session(for: aid) {
+                checkout.reset()
+                list?.activate(s.credentials.serverId)
             }
         }
+    }
+
+    /// Why the new server isn't on this Mac yet, after Set it up (its switcher row's words), or nil.
+    private func notAdded(_ aid: String) -> String? {
+        guard let row = AccountJoin.shared.rows.first(where: { $0.assistant.aid == aid }) else { return nil }
+        return AccountJoin.text(row.state, name: row.assistant.displayName)
     }
 
     // MARK: - the steps
@@ -181,7 +276,7 @@ struct PrivateServerPage: View {
             Text("Get your private server").font(MuseTheme.display).multilineTextAlignment(.center)
             Text("First, sign in with Apple. Your server belongs to your Apple ID, so all your devices can reach it.")
                 .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            AppleSignInButton(account: account) { step = account.status?.hasHostedAssistant == true ? .alreadyHave : .explain }
+            AppleSignInButton(account: account) { step = account.status?.hasRunningHostedAssistant == true ? .alreadyHave : .explain }
                 .padding(.top, 8)
             Button("Not now", action: leave).buttonStyle(.plain).foregroundStyle(.secondary)
         }
@@ -207,13 +302,15 @@ struct PrivateServerPage: View {
             }
             VStack(spacing: 10) {
                 Text(MacCheckout.price).font(.title3.weight(.semibold))
-                Button("Continue to checkout") {
-                    openURL(MacCheckout.url)
-                    purchase.waiting = true
-                    step = .checkout
+                Button { Task { await checkout.buy() } } label: {
+                    HStack(spacing: 8) {
+                        if checkout.phase == .opening { ProgressView().controlSize(.small) }
+                        Text(MacCheckout.buyTitle(account.status))
+                    }
                 }
                 .buttonStyle(MusePrimaryButtonStyle())
                 .controlSize(.large)
+                .disabled(checkout.phase == .opening)
                 .accessibilityIdentifier("privateServer.checkout")
                 Button("Not now", action: leave).buttonStyle(.plain).foregroundStyle(.secondary)
                 HStack(spacing: 6) {
@@ -226,35 +323,48 @@ struct PrivateServerPage: View {
         }
     }
 
-    private var checkout: some View {
+    private var creating: some View {
         VStack(spacing: 16) {
             MuseAvatar(size: 96, mood: .thinking)
-            Text("Finish in your browser").font(MuseTheme.display)
-            Text("Pay in the page that just opened. Your server is set up as soon as the payment goes through: it takes about a minute. You can carry on in KrewBot meanwhile.")
-                .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Waiting for your payment…").foregroundStyle(.secondary)
-            }
-            .padding(.top, 4)
-            .accessibilityIdentifier("privateServer.waiting")
-            HStack(spacing: 14) {
-                Button("Open checkout again") { openURL(MacCheckout.url) }.buttonStyle(MuseQuietButtonStyle())
-                Button("Cancel") { purchase.waiting = false; step = .explain }.buttonStyle(.plain).foregroundStyle(.secondary)
-            }
-            .padding(.top, 6)
+            Text("Creating your private server…").font(MuseTheme.display).multilineTextAlignment(.center)
+                .accessibilityIdentifier("privateServer.creating")
+            Text("This takes about a minute.").font(.title3).foregroundStyle(.secondary)
+            ProgressView().padding(.top, 4)
         }
     }
 
-    private var ready: some View {
-        VStack(spacing: 16) {
+    private func ready(_ aid: String) -> some View {
+        // Resubscribed (D197): the paused assistant already on this Mac is back as it was.
+        let back = assistants?.session(for: aid) != nil
+        return VStack(spacing: 16) {
             MuseAvatar(size: 96, mood: .happy, lively: true)
-            Text("Your private server is ready").font(MuseTheme.display).multilineTextAlignment(.center)
-            Text("Next, give your new assistant a name and choose the AI it uses. Your iPhone connects to it on its own.")
+            Text(back ? "Your assistant is back" : "Your private server is ready").font(MuseTheme.display).multilineTextAlignment(.center)
+            Text(back ? "It picks up where it left off, with its memory and chats."
+                 : "Next, give your new assistant a name and choose the AI it uses. Your iPhone connects to it on its own.")
                 .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button("Set it up", action: setUp)
+            Button(back ? "Open it" : notAdded(aid) == nil ? "Set it up" : "Try again") { setUp(aid) }
                 .buttonStyle(MusePrimaryButtonStyle()).controlSize(.large)
+                .disabled(adding)
                 .accessibilityIdentifier("privateServer.setUp")
+            if adding {
+                ProgressView().controlSize(.small)
+            } else if let why = notAdded(aid) {
+                Text(why).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center)
+                    .accessibilityIdentifier("privateServer.notAdded")
+            }
+        }
+    }
+
+    private func failed(_ error: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 44)).foregroundStyle(MuseTheme.danger)
+            Text("Something went wrong").font(MuseTheme.display)
+            Text(error).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .accessibilityIdentifier("privateServer.error")
+            Button("Try again") { Task { await checkout.buy() } }
+                .buttonStyle(MusePrimaryButtonStyle()).controlSize(.large)
+                .accessibilityIdentifier("privateServer.retry")
+            Button("Not now", action: leave).buttonStyle(.plain).foregroundStyle(.secondary)
         }
     }
 
@@ -266,34 +376,6 @@ struct PrivateServerPage: View {
             Text("At the moment you can only have one hosted server.")
                 .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button("OK", action: leave).buttonStyle(MusePrimaryButtonStyle())
-        }
-    }
-}
-
-/// While a private server's payment is pending and its page isn't open: a bar at the top of the window, back to it.
-struct PrivateServerWaitingBar: View {
-    /// On a chat: under the assistant's face and name, which sit at the top (ChatHeader).
-    var belowFace = false
-    var purchase: PrivateServerPurchase = .shared
-    @Environment(\.museNavigate) private var navigate
-
-    var body: some View {
-        if purchase.waiting {
-            Button { navigate?(.privateServer) } label: {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text("Finishing your private server… pay in your browser.").font(.callout)
-                    Spacer(minLength: 8)
-                    Text("Open").font(.callout.weight(.semibold)).foregroundStyle(MuseTheme.accent)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(MuseTheme.wash, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .frame(maxWidth: MuseTheme.column)
-                .padding(.horizontal, 16).padding(.top, belowFace ? 44 : 6)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("privateServer.waitingBar")
         }
     }
 }

@@ -43,6 +43,29 @@ public enum UITestServer {
         #endif
     }
 
+    #if os(macOS)
+    /// Stripe stood in for on the Mac's private server page (KREWBOT_UI_TEST_CHECKOUT): `paid` pays at once and the
+    /// server is placed on the second ask, `cancelled` closes the sheet unpaid, `taken` is refused one_per_account.
+    @MainActor static func checkoutStandIn() -> MacCheckout.Backend? {
+        #if DEBUG
+        guard let mode = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_CHECKOUT"] else { return nil }
+        var asked = 0
+        return MacCheckout.Backend(link: {
+            if mode == "taken" { throw AccountError.refused("one_per_account") }
+            return URL(string: "https://checkout.stripe.com/c/pay/cs_test_standin")!
+        }, sheet: { _ in
+            try? await Task.sleep(for: .seconds(1))
+            return mode == "paid" ? .paid(session: "cs_test_standin") : .cancelled
+        }, done: { _ in
+            asked += 1
+            return asked > 1 ? "standin-aid" : nil
+        }, readStatus: { nil })
+        #else
+        nil
+        #endif
+    }
+    #endif
+
     private static func testCredentials() -> ServerCredentials? {
         #if DEBUG
         guard let json = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_SERVER"], let data = json.data(using: .utf8) else { return nil }

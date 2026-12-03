@@ -1,0 +1,193 @@
+// KrewBot Cloud bought on the Mac with Stripe (the cloud's D203–D216): the subscription's store as the account's status
+// says it, what each device shows for it (the buy button, the iPhone's storefront rule, Delete account's warning), the
+// sheet's return links, the accounts service's checkout, portal and nudge calls, and the Mac's purchase from Checkout
+// to its server (MacCheckout, against a stand-in).
+import XCTest
+@testable import LocalMuseCore
+@testable import LocalMuseUI
+
+final class StripeCheckoutTests: XCTestCase {
+    private func status(_ subscription: String?) throws -> AccountStatus {
+        let sub = subscription.map { #","subscription":\#($0)"# } ?? ""
+        let plain = #"{"code":"7Q4M-2XRT","emailPrivate":true,"autoJoin":false,"plan":"free","status":"active","features":{"moveToCloud":false,"cloudVouchers":false},"maxDevices":{"mac":2,"mobile":2},"hosted":[],"devices":[],"assistants":[{"aid":"A","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"relayUrl":"wss://relay.example","place":"hosted"\#(sub)}],"approvals":[]}"#
+        return try JSONDecoder().decode(AccountStatus.self, from: Data(plain.utf8))
+    }
+
+    // An older cloud sends no store: the App Store's (D198 still blocks Delete while it renews). A Stripe one never
+    // blocks it: Delete cancels it (D212), and says so; its paid days aren't "lost" (D198's words are the App Store's).
+    func testTheStoreDecidesDeleteAndItsWarning() throws {
+        let apple = try status(#"{"state":"active","autoRenew":true,"endsAt":1797062400}"#)
+        XCTAssertNil(apple.subscription?.store)
+        XCTAssertEqual(apple.subscription?.stripe, false)
+        XCTAssertTrue(apple.deleteWaitsForCancel)
+        XCTAssertFalse(apple.deleteCancelsStripe)
+
+        let stripe = try status(#"{"store":"stripe","state":"active","autoRenew":true,"endsAt":1797062400}"#)
+        XCTAssertEqual(stripe.subscription?.stripe, true)
+        XCTAssertFalse(stripe.deleteWaitsForCancel, "D212: no cancel first for Stripe")
+        XCTAssertTrue(stripe.deleteCancelsStripe)
+        XCTAssertTrue(AccountSection.deleteMessage(stripe).hasSuffix(
+            "Deleting your account cancels your KrewBot Cloud subscription now. The unused days are refunded to your card."))
+
+        let stripeOff = try status(#"{"store":"stripe","state":"active","autoRenew":false,"endsAt":1797062400}"#)
+        XCTAssertFalse(stripeOff.paidDaysLeft)
+        XCTAssertTrue(AccountSection.deleteMessage(stripeOff).contains("refunded to your card"))
+
+        let appleOff = try status(#"{"store":"appstore","state":"active","autoRenew":false,"endsAt":1797062400}"#)
+        XCTAssertTrue(AccountSection.deleteMessage(appleOff).contains("the days left are lost"))
+        XCTAssertFalse(AccountSection.deleteMessage(appleOff).contains("refunded"))
+
+        let ended = try status(#"{"store":"stripe","state":"ended","autoRenew":false}"#)
+        XCTAssertFalse(ended.deleteCancelsStripe)
+        XCTAssertFalse(AccountSection.deleteMessage(ended).contains("subscription"))
+    }
+
+    // D207: the free week once per account: one that had a subscription (an ended one) resubscribes; a paused server
+    // doesn't count as running, so the page sells again (D197, D213); an admin's (no subscription) does.
+    func testTheButtonSaysTrialOrResubscribe() throws {
+        XCTAssertEqual(MacCheckout.buyTitle(nil), "Start your free trial now")
+        var none = try status(nil)
+        none.assistants = []
+        XCTAssertEqual(MacCheckout.buyTitle(none), "Start your free trial now")
+        XCTAssertFalse(none.hasRunningHostedAssistant)
+        let ended = try status(#"{"store":"stripe","state":"ended","autoRenew":false}"#)
+        XCTAssertEqual(MacCheckout.buyTitle(ended), "Resubscribe")
+        XCTAssertFalse(ended.hasRunningHostedAssistant)
+        XCTAssertTrue(try status(nil).hasRunningHostedAssistant, "an admin's server runs with no subscription")
+        XCTAssertTrue(try status(#"{"state":"grace","autoRenew":true}"#).hasRunningHostedAssistant)
+    }
+
+    // D209: the iPhone links out to Stripe's portal on the US storefront only; elsewhere it only says where to manage it.
+    func testTheIPhoneLinksOutOnlyInTheUS() {
+        XCTAssertTrue(AccountSubscriptionSection.linksOut(storefront: "USA"))
+        for other in ["ITA", "GBR", "CAN", nil] { XCTAssertFalse(AccountSubscriptionSection.linksOut(storefront: other)) }
+        XCTAssertEqual(AccountSubscriptionSection.summary(.init(store: "stripe", state: "ended", autoRenew: false)), "Ended")
+        XCTAssertEqual(AccountSubscriptionSection.summary(.init(store: "stripe", state: "grace", autoRenew: true)), "Payment didn't go through")
+        XCTAssertTrue(AccountSubscriptionSection.summary(.init(store: "stripe", state: "active", autoRenew: false, endsAt: 1_797_062_400)).hasPrefix("Ends "))
+    }
+
+    // D204: the accounts service sends the sheet on to krewbot://stripe: paid with its session, cancelled, or back from
+    // the portal. Anything else is taken as closed unpaid.
+    func testTheSheetsReturnLinks() {
+        XCTAssertEqual(StripeReturn(URL(string: "krewbot://stripe?session=cs_test_a1B2")), .paid(session: "cs_test_a1B2"))
+        XCTAssertEqual(StripeReturn(URL(string: "krewbot://stripe?session=cs_live_Z9")), .paid(session: "cs_live_Z9"))
+        XCTAssertEqual(StripeReturn(URL(string: "krewbot://stripe?cancelled=1")), .cancelled)
+        XCTAssertEqual(StripeReturn(URL(string: "krewbot://stripe")), .back)
+        XCTAssertEqual(StripeReturn(nil), .cancelled, "closed by the person")
+        XCTAssertEqual(StripeReturn(URL(string: "krewbot://stripe?session=../x")), .cancelled)
+        XCTAssertEqual(StripeReturn(URL(string: "krewbot://apple-signin?session=cs_test_a1")), .cancelled)
+        XCTAssertEqual(StripeReturn(URL(string: "https://stripe?session=cs_test_a1")), .cancelled)
+    }
+
+    // D216: Checkout's and the portal's links come encrypted to this device's one-time key; the nudge carries the session.
+    @MainActor
+    func testTheAccountsCheckoutPortalAndNudge() async throws {
+        let cloud = AccountTests.Cloud()
+        let account = AccountTests.account(cloud, identity: try DeviceIdentity.ephemeral())
+        do { _ = try await account.checkoutURL(); XCTFail("signed out") } catch let e as AccountError { XCTAssertEqual(e.code, "signed_out") }
+        try await account.signIn()
+        let checkout = try await account.checkoutURL()
+        XCTAssertEqual(checkout.host, "checkout.stripe.com")
+        XCTAssertNotNil(cloud.bodies["cloud/checkout"]?["key"])
+        XCTAssertEqual(cloud.bodies["cloud/checkout"]?["token"]?.stringValue, "tok")
+        let portal = try await account.portalURL()
+        XCTAssertEqual(portal.host, "billing.stripe.com")
+        let notYet = try await account.checkoutDone(session: "cs_test_a1")
+        XCTAssertNil(notYet)
+        XCTAssertEqual(cloud.bodies["cloud/checkout/done"]?["session"]?.stringValue, "cs_test_a1")
+        cloud.placed = "A1"
+        let placed = try await account.checkoutDone(session: "cs_test_a1")
+        XCTAssertEqual(placed, "A1")
+    }
+
+    // MARK: - the Mac's purchase
+
+    /// A stand-in for the account and Stripe's sheet: the sheet's answer, the nudge's answers in turn, the status's.
+    @MainActor
+    private final class Stand {
+        var link: Result<URL, AccountError> = .success(URL(string: "https://checkout.stripe.com/c/pay/cs_test_a1")!)
+        var sheet: StripeReturn = .paid(session: "cs_test_a1")
+        var nudges: [Result<String?, AccountError>] = []
+        var placedInStatus: String?
+        var sheets = 0, nudged = 0, statusReads = 0
+
+        func checkout() -> MacCheckout {
+            let c = MacCheckout(backend: .init(link: { try self.link.get() }, sheet: { _ in
+                self.sheets += 1
+                return self.sheet
+            }, done: { _ in
+                self.nudged += 1
+                return self.nudges.isEmpty ? nil : try self.nudges.removeFirst().get()
+            }, readStatus: {
+                self.statusReads += 1
+                return self.placedInStatus
+            }))
+            c.nudgeEvery = .milliseconds(5)
+            c.nudgeFor = .milliseconds(60)
+            c.statusEvery = .milliseconds(5)
+            c.giveUpAfter = .milliseconds(200)
+            return c
+        }
+    }
+
+    // Paid: nudged until the cloud says it's placed. Closed unpaid: back where it was, nothing asked.
+    @MainActor
+    func testPaidIsNudgedUntilPlacedAndClosedIsNothing() async {
+        let s = Stand()
+        s.nudges = [.success(nil), .failure(.refused("try_later")), .failure(.unreachable), .success("A1")]
+        let c = s.checkout()
+        await c.buy()
+        XCTAssertEqual(c.phase, .ready(aid: "A1"))
+        XCTAssertEqual(s.nudged, 4, "try_later and no answer are asked again")
+
+        let closed = Stand()
+        closed.sheet = .cancelled
+        let c2 = closed.checkout()
+        await c2.buy()
+        XCTAssertEqual(c2.phase, .idle)
+        XCTAssertEqual(closed.nudged, 0)
+    }
+
+    // Past the nudges, the status is read until the server shows; none by the end: an error, and Try again asks for the
+    // paid one again without a second Checkout.
+    @MainActor
+    func testPastTheNudgesTheStatusThenAnErrorAndTryAgainDoesntPayTwice() async {
+        let s = Stand()
+        let c = s.checkout()
+        await c.buy()
+        guard case .failed = c.phase else { return XCTFail("\(c.phase)") }
+        XCTAssertGreaterThan(s.statusReads, 0)
+        XCTAssertEqual(s.sheets, 1)
+        s.placedInStatus = "A1"
+        await c.buy()
+        XCTAssertEqual(c.phase, .ready(aid: "A1"))
+        XCTAssertEqual(s.sheets, 1, "paid once: no second Checkout")
+        c.reset()
+        XCTAssertEqual(c.phase, .idle)
+    }
+
+    // one_per_account (the account has its server: bought elsewhere meanwhile) is the "You have a private server" step,
+    // not an error; another refusal is said.
+    @MainActor
+    func testOnePerAccountIsAlreadyHave() async {
+        let s = Stand()
+        s.link = .failure(.refused("one_per_account"))
+        let c = s.checkout()
+        await c.buy()
+        XCTAssertEqual(c.phase, .alreadyHave)
+        XCTAssertEqual(s.statusReads, 1, "the status read again")
+        XCTAssertEqual(s.sheets, 0)
+
+        let n = Stand()
+        n.nudges = [.failure(.refused("one_per_account"))]
+        let c2 = n.checkout()
+        await c2.buy()
+        XCTAssertEqual(c2.phase, .alreadyHave)
+
+        let o = Stand()
+        o.nudges = [.failure(.refused("other_account"))]
+        let c3 = o.checkout()
+        await c3.buy()
+        XCTAssertEqual(c3.phase, .failed(AccountError.refused("other_account").localizedDescription))
+    }
+}

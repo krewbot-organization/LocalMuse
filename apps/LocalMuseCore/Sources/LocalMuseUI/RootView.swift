@@ -359,10 +359,6 @@ public struct RootView: View {
             PausedBanner(session: session)
             SignInStepPrompt(session: session)
             AccountCardsBanner()
-            #if os(macOS)
-            // A private server's payment pending in the browser, its page left (MacPrivateServer).
-            if selection != .privateServer { PrivateServerWaitingBar(belowFace: openChatNow != nil) }
-            #endif
         }
     }
 
@@ -1161,6 +1157,7 @@ struct BudgetBanner: View {
 struct PausedBanner: View {
     let session: Session
     var account: KrewBotAccount = .shared
+    @Environment(\.museNavigate) private var navigate
 
     static func ended(aid: String?, status: AccountStatus?) -> Bool {
         guard let aid, let s = status else { return false }
@@ -1173,20 +1170,21 @@ struct PausedBanner: View {
                 Image(systemName: "pause.circle").foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Your subscription ended").font(MuseTheme.headline).accessibilityIdentifier("paused.ended")
-                    #if os(iOS)
                     Text("Your assistant is paused. Its data is kept: resubscribe to pick up where you left off.")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
-                    #else
-                    Text("Your assistant is paused. Its data is kept: resubscribe in KrewBot on your iPhone to pick up where you left off.")
-                        .font(.callout).fixedSize(horizontal: false, vertical: true)
-                    #endif
                 }
                 Spacer()
-                #if os(iOS)
-                Button("Resubscribe") { CloudSetupFlow.shared.open() }
-                    .buttonStyle(MusePrimaryButtonStyle())
-                    .accessibilityIdentifier("paused.resubscribe")
-                #endif
+                Button("Resubscribe") {
+                    #if os(iOS)
+                    CloudSetupFlow.shared.open()
+                    #else
+                    // D203: the Mac resubscribes with Stripe's Checkout, its page following it.
+                    navigate?(.privateServer)
+                    Task { await MacCheckout.shared.buy() }
+                    #endif
+                }
+                .buttonStyle(MusePrimaryButtonStyle())
+                .accessibilityIdentifier("paused.resubscribe")
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
