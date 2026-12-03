@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.11.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.10.1...v0.11.0) (2026-12-03)
+
+
+### Features
+
+* **ios:** a swipe from the left edge opens the drawer ([#87](https://github.com/krewbot-organization/LocalMuse/issues/87)) ([97cc6ff](https://github.com/krewbot-organization/LocalMuse/commit/97cc6ff856c8e772f4c232cbd79252164e2b4999))
+* **ios:** pinch to zoom the live browser view ([#86](https://github.com/krewbot-organization/LocalMuse/issues/86)) ([b241d80](https://github.com/krewbot-organization/LocalMuse/commit/b241d80669054917203297a8f14a410d679ffd6a))
+
+
+### Bug Fixes
+
+* **ios:** a chat doesn't scroll itself to the end while it's dragged ([#88](https://github.com/krewbot-organization/LocalMuse/issues/88)) ([411c310](https://github.com/krewbot-organization/LocalMuse/commit/411c310494fe5ba8a64083170db0b6e948c97f10))
+
 ## [0.10.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.10.0...v0.10.1) (2026-12-03)
 
 
