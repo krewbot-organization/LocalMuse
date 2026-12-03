@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.10.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.10.0...v0.10.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **apps:** "Add your assistant Cody" in the assistant switcher ([#73](https://github.com/krewbot-organization/LocalMuse/issues/73)) ([ddda3f8](https://github.com/krewbot-organization/LocalMuse/commit/ddda3f8daf7783fa1a081d71c5513cd2ca524685))
+* **apps:** Browser title and a divider in the iPhone menu ([#84](https://github.com/krewbot-organization/LocalMuse/issues/84)) ([5edeec3](https://github.com/krewbot-organization/LocalMuse/commit/5edeec35556565cd313287c05045e646ff611074))
+* **server:** a stalled hosted assistant keeps its relay link ([#85](https://github.com/krewbot-organization/LocalMuse/issues/85)) ([71deb14](https://github.com/krewbot-organization/LocalMuse/commit/71deb14e7f2c795d3466d73643b109f889c4c1d5))
+* the Mac's message box takes a click again; iPhone side chats and the menu's keyboard ([#82](https://github.com/krewbot-organization/LocalMuse/issues/82)) ([7dfec03](https://github.com/krewbot-organization/LocalMuse/commit/7dfec03217848abc793247d6ea6a6d789cd2797b))
+
 ## [0.10.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.3...v0.10.0) (2026-12-03)
 
 
