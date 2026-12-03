@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.12.0...v0.13.0) (2026-12-03)
+
+
+### Features
+
+* **ios:** Settings as Muse's (a round ✕, categories in three cards) ([#95](https://github.com/krewbot-organization/LocalMuse/issues/95)) ([98e8845](https://github.com/krewbot-organization/LocalMuse/commit/98e8845374b12307010b8dfa9fd4257d2000d210))
+
 ## [0.12.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.11.0...v0.12.0) (2026-12-03)
 
 
