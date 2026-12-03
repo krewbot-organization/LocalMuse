@@ -2043,7 +2043,7 @@ the top of the chat), **+**, **Devices** (a phone) and **Settings**. The + is **
 2026-12-02), a card with two ways: **Connect your own** (the pairing card: how to get the link, paste its
 krewbot://pair link) or **Get a private server**, a page of its own: Sign in with Apple
 first (D192), then what a private server is (always on, private, everywhere, cancel any time) and its price
-("$9.99/month plus tax"), then **Start your free trial now** (**Resubscribe** for an account that had a subscription:
+("$9.99/month"), then **Start your free trial now** (**Resubscribe** for an account that had a subscription:
 no second free week), which opens Stripe's Checkout in a sheet in the app (the Mac app can't use StoreKit, so it sells
 the same subscription through Stripe: the cloud's D203–D216). Closed without paying, the page is back where it was;
 paid, "Creating your private server…" while the app nudges the cloud with the Checkout session (every 2 s for 20 s,

@@ -14,8 +14,8 @@ import SwiftUI
 @Observable
 final class MacCheckout {
     static let shared = MacCheckout(backend: UITestServer.checkoutStandIn() ?? .account(.shared))
-    /// D207, D210: the price before tax (the free week is on the button).
-    static let price = "$9.99/month plus tax"
+    /// D207: the price (no tax collected for now, D221; the free week is on the button).
+    static let price = "$9.99/month"
 
     enum Phase: Equatable { case idle, opening, creating, ready(aid: String), failed(String), alreadyHave }
 
