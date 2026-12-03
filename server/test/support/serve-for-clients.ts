@@ -147,6 +147,8 @@ console.log(
     mainChatId: t.mainChatId,
     browser: seedBrowser,
     phoneToken,
+    // The assistant's name, for apps listing several test assistants (a real one is named at pairing).
+    assistantName: info.assistantName,
   }),
 );
 let stopping = false;

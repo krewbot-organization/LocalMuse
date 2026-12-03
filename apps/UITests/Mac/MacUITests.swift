@@ -71,6 +71,9 @@ final class MacUITests: XCTestCase {
             app.launch()
             XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
             let window = app.windows.firstMatch
+            // The test size is set a moment after launch (UITestWindow).
+            let sized = Date().addingTimeInterval(5)
+            while abs(window.frame.width - size.dx) > 8 && Date() < sized { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
             XCTAssertEqual(window.frame.width, size.dx, accuracy: 8)
             XCTAssertEqual(window.frame.height, size.dy, accuracy: 8)
             let capture = XCTAttachment(screenshot: window.screenshot())
@@ -169,8 +172,9 @@ final class MacUITests: XCTestCase {
     /// run before the tests that start workers (the server is shared).
     func testAFooterHasWorkersWithItsEmptyState() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["rail.devices"].firstMatch.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.buttons["rail.settings"].firstMatch.exists)
+        // Devices is in Settings now (owner, 2026-12-02), not on the rail.
+        XCTAssertTrue(app.buttons["rail.settings"].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["rail.devices"].firstMatch.exists)
         openWorkers()
         app.waitFor("Nothing in the background")
         app.waitFor(" starts one when a job needs to run on its own.")
@@ -216,7 +220,10 @@ final class MacUITests: XCTestCase {
         app.waitFor("Sign the Acme PO")
         app.waitFor("Renew car insurance")
 
+        // The Library opens on its Spaces (Muse's); the files are under Documents.
         open("Library")
+        app.waitFor("Reading list")
+        app.descendants(matching: .any)["library.column.Files"].firstMatch.click()
         app.waitFor("q3-summary.md")
         app.element(containing: "q3-summary.md").rightClick()
         XCTAssertTrue(app.menuItems["Show in Finder"].waitForExistence(timeout: 5))
@@ -580,8 +587,22 @@ final class MacUITests: XCTestCase {
         app.waitUntilGone("You're in control", timeout: 10)
     }
 
-    func testSpacesAreInTheSidebar() {
-        open("Spaces")
+    /// The rail has the pinned Spaces and + to create one (Muse's); all of them are the Library's Spaces, as cards.
+    func testSpacesAreInTheLibraryAndTheRailCreatesOne() {
+        XCTAssertTrue(app.buttons["rail.createSpace"].firstMatch.waitForExistence(timeout: 20), "no Create a space on the rail")
+        open("Library")
         app.waitFor("Reading list")
+        XCTAssertTrue(app.buttons["library.createSpace"].firstMatch.exists, "no Create a space in the Library")
+        app.element(containing: "Reading list").click()
+        app.waitFor("Dune", timeout: 20)
+        attachSettled(app.windows.firstMatch, "Mac, Space")
+        app.buttons["Close"].firstMatch.click()
+        app.waitFor("Reading list")
+        // + starts the request in the main chat, the caret after it (not the text selected).
+        app.buttons["rail.createSpace"].firstMatch.click()
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 10))
+        app.composer.typeText("my trip")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "value == 'Make me a space for my trip'")).firstMatch
+            .waitForExistence(timeout: 5), "the started request was replaced")
     }
 }

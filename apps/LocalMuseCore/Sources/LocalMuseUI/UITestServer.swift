@@ -66,12 +66,12 @@ public enum UITestServer {
     public static func extraCredentials() -> [ServerCredentials] {
         #if DEBUG
         guard let json = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_EXTRA_SERVERS"], let data = json.data(using: .utf8) else { return [] }
-        struct Info: Decodable { let baseUrl: String; let fingerprint: String; let serverId: String; let phoneToken: String? }
+        struct Info: Decodable { let baseUrl: String; let fingerprint: String; let serverId: String; let phoneToken: String?; let assistantName: String? }
         guard let infos = try? JSONDecoder().decode([Info].self, from: data) else { return [] }
         return infos.compactMap { info in
             guard let token = info.phoneToken else { return nil }
             let address = info.baseUrl.replacingOccurrences(of: "http", with: "ws").replacingOccurrences(of: "127.0.0.1", with: "localhost")
-            return ServerCredentials(serverId: info.serverId, name: "UI test server", token: token, addresses: [address], fingerprint: info.fingerprint)
+            return ServerCredentials(serverId: info.serverId, name: info.assistantName ?? "UI test server", token: token, addresses: [address], fingerprint: info.fingerprint)
         }
         #else
         return []

@@ -70,11 +70,12 @@ final class TakeOverUITests: XCTestCase {
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.keyboards.firstMatch)
         wait(for: [gone], timeout: 10)
 
-        // Leave the live view still in control: the menu and the card say the browser is the user's.
-        app.buttons["BackButton"].firstMatch.tap()
-        app.waitFor("You're in control", timeout: 15)
-        shot("6 menu, yours")
-        app.element(containing: "KrewBot, ").tap()
+        // Leave the live view (a sheet over the chat) still in control: the drawer has it with the hand, and the
+        // card says the browser is the user's.
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.phoneDrawerRow("typed on a phone").waitForExistence(timeout: 15))
+        shot("6 drawer, yours")
+        app.phoneCloseDrawer()
         app.waitFor("The browser is yours", timeout: 15)
         XCTAssertTrue(app.buttons["Hand back"].firstMatch.exists)
         shot("7 card, yours")
@@ -86,10 +87,9 @@ final class TakeOverUITests: XCTestCase {
         XCTAssertFalse(app.element(containing: "The browser is yours").exists)
         shot("8 handed back by a message")
 
-        // From the menu: watching, then taking over and handing back never resize the page.
-        app.buttons["BackButton"].firstMatch.tap()
+        // From the drawer: watching, then taking over and handing back never resize the page.
         // Its title follows the page's, which follows the box.
-        app.element(containing: "typed on a phone").tap()
+        app.phoneDrawerRow("typed on a phone").tap()
         XCTAssertTrue(app.buttons["browser.takeOver"].waitForExistence(timeout: 15))
         attachSettled(app, "9 watching")
         sameSize(live.frame.size, size, "watching: the same size as in control")

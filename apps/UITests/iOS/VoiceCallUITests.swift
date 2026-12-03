@@ -13,11 +13,7 @@ final class VoiceCallUITests: XCTestCase {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
 
         // Settings → Alpha features → Voice calls, as a person turns it on.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        let gear = app.buttons["Settings, devices and workers"]
-        XCTAssertTrue(gear.waitForExistence(timeout: 10))
-        gear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["Settings"].tap()
+        app.phoneSettings()
         let alpha = app.descendants(matching: .any)["settings.alpha"]
         if !alpha.waitForExistence(timeout: 5) { app.swipeUp() }
         alpha.tap()

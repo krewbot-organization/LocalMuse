@@ -36,10 +36,13 @@ final class PairingUITests: XCTestCase {
         app.waitFor("Relay state: \(state.split(separator: ":")[0]).", timeout: 30)
     }
 
-    /// Devices (a button in the sidebar's footer), then Add device.
+    /// Settings → Devices (owner, 2026-12-02), then Add device.
     private func addDevice() {
-        let devices = app.buttons["Devices"].firstMatch
-        XCTAssertTrue(devices.waitForExistence(timeout: 15), "no Devices")
+        let settings = app.buttons["rail.settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 15), "no Settings")
+        settings.click()
+        let devices = app.descendants(matching: .any)["settings.devices"].firstMatch
+        XCTAssertTrue(devices.waitForExistence(timeout: 15), "no Devices in Settings")
         devices.click()
         let add = app.buttons["Add device"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 15), "no Add device")
