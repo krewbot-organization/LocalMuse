@@ -935,6 +935,8 @@ public final class StripeSheet: NSObject, ASWebAuthenticationPresentationContext
                 c.resume(returning: StripeReturn(callback))
             }
             session.presentationContextProvider = sheet
+            // In front, or macOS's "wants to use … to sign in" question can open behind another app's window.
+            NSApp.activate()
             if !session.start() { c.resume(returning: .cancelled) }
         }
     }
@@ -1004,6 +1006,7 @@ public final class AppleWebSignIn: NSObject, ASWebAuthenticationPresentationCont
                 }
             }
             session.presentationContextProvider = self
+            NSApp.activate() // as Stripe's sheet: its question in front
             if !session.start() { c.resume(throwing: AccountError.refused("bad_token")) }
         }
     }

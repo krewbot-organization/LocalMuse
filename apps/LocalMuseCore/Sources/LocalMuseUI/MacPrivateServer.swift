@@ -176,6 +176,8 @@ struct PrivateServerPage: View {
 
     enum Step: Equatable { case signIn, explain, alreadyHave }
     @State private var step: Step = .signIn
+    /// Set it up, on its way to this Mac (joined from the account): the ready page waits on it, then says why not.
+    @State private var adding = false
 
     var body: some View {
         ScrollView {
@@ -229,17 +231,30 @@ struct PrivateServerPage: View {
 
     /// The new server in front: its first run (FirstRunView: name, then the AI and its key) shows at once. Not on
     /// this Mac yet, it's joined from the account first (AccountJoin), which brings it to the front.
+    /// The ready page stays until it's here: a join that fails says why (its switcher row's words) and offers it again,
+    /// instead of falling back to the buy page.
     private func setUp(_ aid: String) {
-        checkout.reset()
         if let s = assistants?.session(for: aid) {
+            checkout.reset()
             assistants?.activate(s.credentials.serverId)
-        } else {
-            let list = assistants
-            Task {
-                try? await AccountJoin.shared.add(aid)
-                if let s = list?.session(for: aid) { list?.activate(s.credentials.serverId) }
+            return
+        }
+        let list = assistants
+        adding = true
+        Task {
+            try? await AccountJoin.shared.add(aid)
+            adding = false
+            if let s = list?.session(for: aid) {
+                checkout.reset()
+                list?.activate(s.credentials.serverId)
             }
         }
+    }
+
+    /// Why the new server isn't on this Mac yet, after Set it up (its switcher row's words), or nil.
+    private func notAdded(_ aid: String) -> String? {
+        guard let row = AccountJoin.shared.rows.first(where: { $0.assistant.aid == aid }) else { return nil }
+        return AccountJoin.text(row.state, name: row.assistant.displayName)
     }
 
     // MARK: - the steps
@@ -325,9 +340,16 @@ struct PrivateServerPage: View {
             Text(back ? "It picks up where it left off, with its memory and chats."
                  : "Next, give your new assistant a name and choose the AI it uses. Your iPhone connects to it on its own.")
                 .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button(back ? "Open it" : "Set it up") { setUp(aid) }
+            Button(back ? "Open it" : notAdded(aid) == nil ? "Set it up" : "Try again") { setUp(aid) }
                 .buttonStyle(MusePrimaryButtonStyle()).controlSize(.large)
+                .disabled(adding)
                 .accessibilityIdentifier("privateServer.setUp")
+            if adding {
+                ProgressView().controlSize(.small)
+            } else if let why = notAdded(aid) {
+                Text(why).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center)
+                    .accessibilityIdentifier("privateServer.notAdded")
+            }
         }
     }
 
