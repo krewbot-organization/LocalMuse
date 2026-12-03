@@ -1435,9 +1435,10 @@ struct Composer: View {
             .imageScale(.large)
             #endif
         }
-        // Muse's pill: about 58 pt on the Mac, 44 on the iPhone, fully round at one line.
+        // Muse's pill: about 62 pt on the Mac, 44 on the iPhone, fully round at one line. Not 58 on the Mac: with
+        // 6 pt above and below, a click on the line of text didn't give it the keyboard (2026-12-03).
         #if os(macOS)
-        .padding(.horizontal, 8).padding(.vertical, 6)
+        .padding(.horizontal, 8).padding(.vertical, 9)
         // A click anywhere on the bar, not only on the line of text, puts the caret in the message box (Muse's):
         // behind the buttons and the text, so they still take their own clicks.
         .background {

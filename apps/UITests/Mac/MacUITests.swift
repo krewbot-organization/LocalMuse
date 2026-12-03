@@ -6,19 +6,17 @@ import XCTest
 final class MacUITests: XCTestCase {
     var app: XCUIApplication!
 
-    /// Off for now (owner, 2026-12-03): since the Muse layout (#77) a click on the Mac's message box (and on the
-    /// search and memory fields) doesn't give it the keyboard, so these can't type. To fix, then take them out.
+    /// Off for now (owner, 2026-12-03), to fix: the search and memory fields don't take the keyboard on a click (as
+    /// the message box didn't before its bar grew to 62 pt), a worker's Stop never shows, the app's main thread is
+    /// busy for 30 s, a wrong check here, and one failing since before #77 (a click with no hit point).
     static let offForNow: Set<String> = [
-        "testChatSendsAndStreamsTheReply", "testAfterASleepTheMacExplainsAndOffersKeepAwake",
-        "testARunningWorkerShowsInItsChatWithStop", "testAWorkersApprovalShowsInItsChat", "testSoulAndMemoryCards",
-        "testAnUnsentDraftStaysWithTheChatAndTheHeaderIsSolid", "testShiftReturnAddsALineAndReturnSends",
-        "testSearchGroupsResults", "testSpacesAreInTheLibraryAndTheRailCreatesOne",
-        // Failing before #77 too: no "Connect your own" after sign-in, and a click that finds no hit point.
-        "testPlusOffersAPrivateServerAfterSignIn", "testToDoLibrarySchedulesAndSettings",
+        "testSearchGroupsResults", "testSoulAndMemoryCards", "testARunningWorkerShowsInItsChatWithStop",
+        "testAWorkersApprovalShowsInItsChat", "testSpacesAreInTheLibraryAndTheRailCreatesOne",
+        "testToDoLibrarySchedulesAndSettings",
     ]
 
     override func setUpWithError() throws {
-        try XCTSkipIf(Self.offForNow.contains { name.contains($0) }, "Off for now: the Mac's message box doesn't take the keyboard on a click (see offForNow)")
+        try XCTSkipIf(Self.offForNow.contains { name.contains($0) }, "Off for now (see offForNow)")
         continueAfterFailure = false
         app = try launchApp()
     }

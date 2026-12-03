@@ -457,6 +457,30 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Remind me on my Mac"].firstMatch.waitForExistence(timeout: 5), "no way to be reminded on the Mac")
     }
 
+    /// A side chat opens again after going back to the main chat (owner, 2026-12-03: the second tap did nothing,
+    /// the main chat stayed).
+    func testASideChatOpensAgainAfterTheMainChat() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneDrawerRow("Mac requests").tap()
+        app.waitFor("Turn on Messages?", timeout: 15)
+        app.phoneDrawer()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Main chat'")).firstMatch.tap()
+        app.waitUntilGone("Turn on Messages?")
+        app.phoneDrawerRow("Mac requests").tap()
+        app.waitFor("Turn on Messages?", timeout: 15)
+    }
+
+    /// The menu puts the keyboard away as it opens (owner, 2026-12-03: it stayed up over the drawer).
+    func testTheMenuPutsTheKeyboardAway() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard")
+        app.phoneDrawer()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "the keyboard stayed up")
+    }
+
     func testPasswordCards() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.phoneDrawerRow("Password cards").tap()
