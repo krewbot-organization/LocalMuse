@@ -162,6 +162,8 @@ struct AddAssistantCard: View {
         }
         .frame(width: 460)
         .background(MuseTheme.canvas)
+        // A container: its id doesn't replace its two ways' own (addAssistant.buy, .connect).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("addAssistant.sheet")
     }
 }
