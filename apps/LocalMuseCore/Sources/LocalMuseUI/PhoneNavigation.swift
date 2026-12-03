@@ -144,6 +144,8 @@ struct PhoneDrawer<ChatMenu: View>: View {
                         }
                         row("Create a space", symbol: "plus.square", id: "drawer.createSpace", action: createSpace)
                         divider
+                        // The open browsers under their own title, a line under them (owner, 2026-12-03).
+                        if !session.browsers.isEmpty { header("Browser") }
                         ForEach(session.browsers) { browser in
                             row(browser.title.isEmpty ? browser.url : browser.title, symbol: browser.takenOver ? "hand.raised" : "globe",
                                 id: "drawer.browser") {
@@ -151,6 +153,7 @@ struct PhoneDrawer<ChatMenu: View>: View {
                             }
                         }
                         if session.friendsGate.showsFriendsRow {
+                            if !session.browsers.isEmpty { divider }
                             row("Friends", symbol: "person.2") { open(.friends) }
                         }
                     }
