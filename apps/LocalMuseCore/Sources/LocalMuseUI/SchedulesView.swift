@@ -5,6 +5,8 @@ import SwiftUI
 struct SchedulesView: View {
     let session: Session
     let openChat: (String) -> Void
+    /// In a narrow place (the Mac's assistant panel): smaller margins.
+    var compact = false
     @State private var confirmDelete: Schedule?
     @State private var error: String?
 
@@ -35,7 +37,8 @@ struct SchedulesView: View {
                             .font(.caption).foregroundStyle(.secondary).padding(.top, 4)
                         if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
                     }
-                    .padding(24)
+                    .padding(compact ? 16 : 24)
+                    .padding(.top, compact ? -12 : 0)
                     .frame(maxWidth: MuseTheme.column)
                     .frame(maxWidth: .infinity)
                     .animation(.snappy, value: sorted.map(\.id))
@@ -68,6 +71,17 @@ struct SchedulesView: View {
         Task { do { try await work() } catch { self.error = error.localizedDescription } }
     }
 
+    /// When the next run is, short enough for one line: "Today 8:00 AM", "Tomorrow 8:00 AM", "Thu 8:00 AM" within the
+    /// week, otherwise "Dec 4, 8:00 AM" (Muse's).
+    static func next(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(date, inSameDayAs: now) { return "Today \(time)" }
+        if calendar.isDateInTomorrow(date) { return "Tomorrow \(time)" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        if days > 1 && days < 7 { return "\(date.formatted(.dateTime.weekday(.abbreviated))) \(time)" }
+        return "\(date.formatted(.dateTime.month(.abbreviated).day())), \(time)"
+    }
+
     /// When a run was: its time today ("9:00"), otherwise its day too ("Mon 9:00"), never a bare old time.
     static func when(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
         let time = date.formatted(date: .omitted, time: .shortened)
@@ -96,22 +110,17 @@ struct ScheduleRow<MenuContent: View, RunView: View>: View {
                     .background((schedule.kind == .reminder ? MuseTheme.apricot : MuseTheme.accent).opacity(0.14),
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(schedule.title).font(MuseTheme.headline)
-                    HStack(spacing: 6) {
-                        if schedule.paused {
-                            MuseStatusPill(title: "Paused", symbol: "pause.fill", tint: .secondary)
-                        } else if let next = schedule.nextRunAt {
-                            MuseStatusPill(title: next.date.formatted(date: .abbreviated, time: .shortened), symbol: "calendar")
-                        } else {
-                            MuseStatusPill(title: "Done", symbol: "checkmark", tint: MuseTheme.sage)
-                        }
-                        Text(repeatText).font(.caption).foregroundStyle(.secondary)
+                    Text(schedule.title).font(MuseTheme.headline).lineLimit(2)
+                    // The date stays on one line; with no room beside it, "Repeats" goes under it.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { status; repeats }
+                        VStack(alignment: .leading, spacing: 4) { status; repeats }
                     }
                     // Each run's result, quiet ones too (D27): "9:00, no change"; "Running" while it runs (D20).
                     // It opens the run's transcript while Workers keeps it.
                     if let line = lastRunText {
                         if let run = lastRun {
-                            NavigationLink { runLink(run) } label: {
+                            PanelLink { runLink(run) } label: {
                                 Label(line, systemImage: "chevron.right").labelStyle(TrailingIconLabelStyle())
                             }
                             .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -140,6 +149,24 @@ struct ScheduleRow<MenuContent: View, RunView: View>: View {
         }
         .museCard()
         .opacity(schedule.paused ? 0.7 : 1)
+    }
+
+    @ViewBuilder private var status: some View {
+        Group {
+            if schedule.paused {
+                MuseStatusPill(title: "Paused", symbol: "pause.fill", tint: .secondary)
+            } else if let next = schedule.nextRunAt {
+                MuseStatusPill(title: SchedulesView.next(next.date), symbol: "calendar")
+            } else {
+                MuseStatusPill(title: "Done", symbol: "checkmark", tint: MuseTheme.sage)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private var repeats: some View {
+        Text(repeatText).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
 
     private var lastRunText: String? {

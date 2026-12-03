@@ -29,12 +29,15 @@ struct LibraryView: View {
     let reveal: ((LocalMuseCore.LibraryItem) -> Void)?
     @State private var query = ""
     @State private var tab: Tab
+    /// The Spaces page (the rail's or sidebar's Spaces): only the Spaces, titled so, without the Library's filters.
+    private let spacesOnly: Bool
 
-    /// `startTab: .spaces` for the sidebar's Spaces row.
+    /// `startTab: .spaces` for the sidebar's Spaces row: the Spaces page alone.
     init(session: Session, openChat: @escaping (String) -> Void, reveal: ((LocalMuseCore.LibraryItem) -> Void)?, startTab: Tab = .all) {
         self.session = session
         self.openChat = openChat
         self.reveal = reveal
+        spacesOnly = startTab == .spaces
         _tab = State(initialValue: startTab)
     }
     @State private var items: [LocalMuseCore.LibraryItem] = []
@@ -65,6 +68,7 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                if !spacesOnly {
                 HStack(spacing: 12) {
                     MuseChips(options: Tab.allCases.map { ($0, $0.rawValue, $0.symbol) }, selection: $tab)
                     #if os(macOS)
@@ -78,6 +82,7 @@ struct LibraryView: View {
                     .overlay(Capsule().strokeBorder(MuseTheme.line))
                     .frame(maxWidth: 260)
                     #endif
+                }
                 }
                 if !loaded && tab != .spaces {
                     ProgressView("Gathering your library…").frame(maxWidth: .infinity).padding(60)
@@ -95,9 +100,9 @@ struct LibraryView: View {
         }
         .background(MuseTheme.canvas)
         #if os(iOS)
-        .searchable(text: $query, prompt: "Search Library")
+        .searchable(text: $query, prompt: spacesOnly ? "Search Spaces" : "Search Library")
         #endif
-        .navigationTitle("Library")
+        .navigationTitle(spacesOnly ? "Spaces" : "Library")
         .navigationDestination(for: Space.self) { SpaceView(session: session, name: $0.name) }
         #if os(iOS)
         .fullScreenCover(item: $previewing) { item in previewSheet(item) }

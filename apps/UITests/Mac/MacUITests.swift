@@ -1,4 +1,4 @@
-// The Mac app driven like a user (design §16): one sidebar with every section. Data comes from the seeded
+// The Mac app driven like a user (design §16): one rail of icons (Muse's layout) with every section. Data comes from the seeded
 // test server (server/test/support/seed-ui.ts).
 import AppKit
 import XCTest
@@ -28,13 +28,38 @@ final class MacUITests: XCTestCase {
     }
 
     private func open(_ section: String) {
-        // Most destinations are sidebar rows; Devices and Settings are buttons in the sidebar's footer.
-        // The sidebar fills in once the app has connected (slower on a cold first launch).
-        XCTAssertTrue(app.outlines.firstMatch.waitForExistence(timeout: 20), "no sidebar")
-        let inSidebar = app.outlines.firstMatch.element(containing: section).waitForExistence(timeout: 15)
-        // Look the row up again right before clicking: the sidebar redraws as data arrives.
-        let row = inSidebar ? app.outlines.firstMatch.element(containing: section) : app.buttons[section].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "no \(section) in the sidebar")
+        // Every destination is an icon on the rail (Muse's layout, 2026-12-02), found by its identifier: its label
+        // carries its count. The rail fills in once the app has connected (slower on a cold first launch).
+        let icon = app.buttons["rail.\(section.lowercased())"].firstMatch
+        XCTAssertTrue(icon.waitForExistence(timeout: 20), "no \(section) on the rail")
+        icon.click()
+    }
+
+    /// The assistant's panel (its face at the top of a chat), on a tab: Schedules, Approvals or Identity.
+    private func openPanel(_ tab: String) {
+        // The face is at the top of a chat: from another page, the main chat first.
+        if !app.buttons["chat.header"].exists { open("Chat") }
+        let face = app.buttons["chat.header"].firstMatch
+        XCTAssertTrue(face.waitForExistence(timeout: 20), "no face at the top of the chat")
+        if !app.descendants(matching: .any)["assistant.panel"].exists { face.click() }
+        let segment = app.buttons["panel.tab.\(tab.lowercased())"].firstMatch
+        XCTAssertTrue(segment.waitForExistence(timeout: 10), "no \(tab) tab in the assistant's panel")
+        segment.click()
+    }
+
+    /// A chat by its title, from the chats column (the Chats button at the top left opens it, Muse's); the main chat
+    /// is the rail's Chat.
+    private func openChat(_ title: String) {
+        let column = app.descendants(matching: .any)["chats.column"]
+        if !column.exists {
+            // The Chats button is on chat pages only (a page shows the side-by-side chat's toggle there).
+            if !app.buttons["toolbar.chats"].exists { open("Chat") }
+            let button = app.buttons["toolbar.chats"].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 20), "no Chats button")
+            button.click()
+        }
+        let row = column.element(containing: title)
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "no \(title) in the chats column")
         row.click()
     }
 
@@ -57,7 +82,7 @@ final class MacUITests: XCTestCase {
             feed.name = "Feed-\(Int(size.dx))"
             feed.lifetime = .keepAlways
             add(feed)
-            open("KrewBot")
+            open("Chat")
         }
     }
 
@@ -70,10 +95,11 @@ final class MacUITests: XCTestCase {
         app.launch()
         let window = app.windows.firstMatch
         XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
-        app.waitFor("Lisbon in December", timeout: 20)
+        // The side chats are in the Chats panel now: the main chat's reply is what shows.
+        app.waitFor("Osteria Verde", timeout: 20)
         app.waitFor("Used 3 tools", timeout: 20).click()
         app.waitFor("Open a browser")
-        XCTAssertTrue(app.buttons["Approve"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Allow once"].firstMatch.waitForExistence(timeout: 15))
         attachSettled(window, "mac-chat")
 
         open("Feed")
@@ -122,40 +148,36 @@ final class MacUITests: XCTestCase {
         field.typeText("worker:Compare lamp prices\r")
         app.waitFor("I've handed it to a worker.", timeout: 60)
         app.waitFor("Running", timeout: 30)
-        XCTAssertFalse(app.outlines.firstMatch.element(containing: "Workers").exists, "workers have no sidebar row")
         attachSettled(app.windows.firstMatch, "Mac, a running worker in its chat")
         app.buttons["worker.stop"].click()
         app.waitUntilGone("Running", timeout: 30)
 
-        // Workers (the footer, D46) still lists it, stopped; its transcript takes no messages.
+        // Background (the assistant's panel, owner 2026-12-02) still lists it, stopped; its transcript opens in the
+        // panel and takes no messages.
         openWorkers()
         app.waitFor("Compare lamp prices", timeout: 15)
         app.waitFor("Stopped")
         attachSettled(app.windows.firstMatch, "Mac, Workers")
         app.element(containing: "Compare lamp prices").click()
         app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
-        XCTAssertFalse(app.composer.exists, "a worker's transcript takes no messages")
+        let panel = app.descendants(matching: .any)["assistant.panel"]
+        XCTAssertEqual(panel.textViews.count + panel.textFields.count, 0, "a worker's transcript takes no messages")
+        XCTAssertTrue(panel.buttons["panel.back"].exists, "no Back in the panel")
     }
 
-    /// Workers is in the sidebar's footer beside Devices and Settings, not a sidebar row (workers D46, navigation
-    /// N9); with no worker yet it says so. Named to run before the tests that start workers (the server is shared).
+    /// Workers is the assistant panel's Background tab (owner, 2026-12-02); with no worker yet it says so. Named to
+    /// run before the tests that start workers (the server is shared).
     func testAFooterHasWorkersWithItsEmptyState() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["Devices"].firstMatch.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.buttons["Settings"].firstMatch.exists)
-        XCTAssertFalse(app.outlines.firstMatch.element(containing: "Workers").exists, "workers have no sidebar row")
+        XCTAssertTrue(app.buttons["rail.devices"].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["rail.settings"].firstMatch.exists)
         openWorkers()
-        app.waitFor("No workers yet")
+        app.waitFor("Nothing in the background")
         app.waitFor(" starts one when a job needs to run on its own.")
         attachSettled(app.windows.firstMatch, "Mac, Workers empty")
     }
 
-    /// The footer's Workers button (not a sidebar row, so not `open`, which looks in the sidebar first).
-    private func openWorkers() {
-        let button = app.buttons["Workers"].firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 20), "no Workers in the sidebar's footer")
-        button.click()
-    }
+    private func openWorkers() { openPanel("Background") }
 
     /// A worker's approval card shows in the chat that started it, with the worker's name; answering it there
     /// clears it (workers D17; the test server's "workerpush:", whose worker asks to push).
@@ -165,12 +187,14 @@ final class MacUITests: XCTestCase {
         field.click()
         field.typeText("workerpush:Push the code\r")
         app.waitFor("From the worker “Push the code”", timeout: 60)
-        // The Approvals row shows only while one waits.
-        XCTAssertTrue(app.outlines.firstMatch.element(containing: "Approvals").waitForExistence(timeout: 10))
+        // While one waits, the face at the top of the chat counts it (Approvals are in its panel).
+        let face = app.buttons["chat.header"].firstMatch
+        XCTAssertTrue(face.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'chat.header' AND label CONTAINS 'waiting'")).firstMatch.waitForExistence(timeout: 10))
         attachSettled(app.windows.firstMatch, "Mac, a worker's approval in its chat")
         app.buttons["Don't allow"].firstMatch.click()
         app.waitUntilGone("From the worker “Push the code”")
-        XCTAssertTrue(app.outlines.firstMatch.element(containing: "Approvals").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'chat.header' AND label CONTAINS 'waiting'")).firstMatch.waitForNonExistence(timeout: 10))
     }
 
     func testFeedCardsAndContextMenu() {
@@ -198,7 +222,7 @@ final class MacUITests: XCTestCase {
         XCTAssertTrue(app.menuItems["Show in Finder"].waitForExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
 
-        open("Schedules")
+        openPanel("Schedules")
         app.waitFor("Call the bank")
         app.waitFor("Weekly summary")
 
@@ -266,10 +290,9 @@ final class MacUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.click()
         field.typeText("a half-written thought")
-        open("Schedules")
+        openPanel("Schedules")
         app.waitFor("Call the bank")
-        // A chat the sidebar shows without scrolling (on main the list runs under the sidebar's footer).
-        open("Password cards")
+        openChat("Password cards")
         XCTAssertTrue(app.composer.waitForExistence(timeout: 10), "this chat's box is empty: each chat has its own draft")
         // Enough long messages that the chat scrolls, then scroll up a little: text passes under the title.
         for i in 1...10 {
@@ -279,7 +302,7 @@ final class MacUITests: XCTestCase {
         }
         app.element(containing: "You said: message 10 to fill").scroll(byDeltaX: 0, deltaY: 150)
         attachSettled(app.windows.firstMatch, "chat-header-scrolled")
-        open("KrewBot")
+        open("Chat")
         // Found by its text: a box with text may no longer report its placeholder.
         let kept = app.descendants(matching: .any).matching(NSPredicate(format: "value == 'a half-written thought'")).firstMatch
         XCTAssertTrue(kept.waitForExistence(timeout: 10), "the draft was lost")
@@ -325,46 +348,46 @@ final class MacUITests: XCTestCase {
         app.menuItems.matching(NSPredicate(format: "title CONTAINS[c] 'default'")).firstMatch.click()
     }
 
-    /// The sidebar's profile (2026-11-27), at the bottom left as in the App Store: signed out, the soft "Sign in with
-    /// Apple" card sits right there (2026-11-28; Apple's web page on the Mac, D186).
-    func testProfileOffersSignInWithApple() {
-        let signIn = app.buttons["account.signInWithApple"]
-        XCTAssertTrue(signIn.waitForExistence(timeout: 15), "no Sign in with Apple at the bottom of the sidebar")
-        XCTAssertFalse(app.buttons["profile.signIn"].exists, "the plain Sign In row should give way to the Sign in with Apple card")
-        attachSettled(app.windows.firstMatch, "sidebar-profile")
+    /// The rail's + (owner, 2026-12-02): two ways to add an assistant; "Get a private server" starts, signed out, with
+    /// Sign in with Apple (D192; Apple's web page on the Mac, D186).
+    func testPlusOffersAPrivateServerAfterSignIn() {
+        let plus = app.buttons["rail.addAssistant"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 20), "no + on the rail")
+        plus.click()
+        XCTAssertTrue(app.descendants(matching: .any)["addAssistant.connect"].waitForExistence(timeout: 10), "no Connect your own")
+        app.descendants(matching: .any)["addAssistant.buy"].firstMatch.click()
+        XCTAssertTrue(app.buttons["account.signInWithApple"].waitForExistence(timeout: 15), "no Sign in with Apple first")
+        app.waitFor("Get your private server")
+        attachSettled(app.windows.firstMatch, "private-server-sign-in")
     }
 
     func testSearchGroupsResults() {
-        let field = app.searchFields.firstMatch
+        open("Search")
+        let field = app.textFields["search.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()
         field.typeText("dentist")
         app.waitFor("Dentist moved to Thu 15:00")
     }
 
-    /// Open browsers have their own "Web" section just above Chats, and no section while none is open
-    /// (2026-12-01). Run with and without KREWBOT_SEED_BROWSER=1 to check both.
+    /// An open browser is an icon on the rail, and only while it's open (2026-12-01). Run with and without
+    /// KREWBOT_SEED_BROWSER=1 to check both.
     func testWebSectionOnlyWhileABrowserIsOpen() {
-        XCTAssertTrue(app.outlines.firstMatch.waitForExistence(timeout: 20), "no sidebar")
-        let sidebar = app.outlines.firstMatch
-        let chats = sidebar.staticTexts["Chats"]
-        XCTAssertTrue(chats.waitForExistence(timeout: 15))
-        let web = sidebar.staticTexts["Web"]
+        XCTAssertTrue(app.buttons["rail.feed"].waitForExistence(timeout: 20), "no rail")
+        let icon = app.buttons["sidebar.browser"].firstMatch
         if hasSeededBrowser {
-            XCTAssertTrue(web.waitForExistence(timeout: 20), "no Web section with a browser open")
-            let row = sidebar.descendants(matching: .any)["sidebar.browser"].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 10))
-            XCTAssertLessThan(web.frame.minY, row.frame.minY, "the browser isn't under Web")
-            XCTAssertLessThan(row.frame.minY, chats.frame.minY, "Web isn't above Chats")
+            XCTAssertTrue(icon.waitForExistence(timeout: 20), "no browser icon with a browser open")
         } else {
-            XCTAssertFalse(web.waitForExistence(timeout: 3), "a Web section with no browser open")
+            XCTAssertFalse(icon.waitForExistence(timeout: 3), "a browser icon with no browser open")
         }
     }
 
     func testLiveBrowserTakeOverAndHandBack() throws {
         try requireSeededBrowser()
-        // An open browser is a row at the top of the sidebar, while it's open.
-        open("Seeded page")
+        // An open browser is an icon on the rail, while it's open.
+        let browser = app.buttons["sidebar.browser"].firstMatch
+        XCTAssertTrue(browser.waitForExistence(timeout: 20), "no browser on the rail")
+        browser.click()
         XCTAssertTrue(app.descendants(matching: .any)["browser.live"].waitForExistence(timeout: 20))
         app.buttons["browser.takeOver"].click()
         XCTAssertTrue(app.buttons["browser.handBack"].waitForExistence(timeout: 10))
@@ -525,7 +548,7 @@ final class MacUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "Mac, typed in the page")
         // Elsewhere, still in control: the sidebar and the card say so.
         app.waitFor("You're in control", timeout: 10)
-        open("KrewBot")
+        open("Chat")
         app.waitFor("The browser is yours", timeout: 15)
         attachSettled(app.windows.firstMatch, "Mac, card while the browser is yours")
         app.composer.click()

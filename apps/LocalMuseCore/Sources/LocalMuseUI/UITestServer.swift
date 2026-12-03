@@ -61,6 +61,23 @@ public enum UITestServer {
         #endif
     }
 
+    /// Screenshots with several assistants (KREWBOT_UI_TEST_EXTRA_SERVERS: a JSON array of test servers' infos, each
+    /// started with --phone): each joins as a paired device, not the host, beside the main test server.
+    public static func extraCredentials() -> [ServerCredentials] {
+        #if DEBUG
+        guard let json = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_EXTRA_SERVERS"], let data = json.data(using: .utf8) else { return [] }
+        struct Info: Decodable { let baseUrl: String; let fingerprint: String; let serverId: String; let phoneToken: String? }
+        guard let infos = try? JSONDecoder().decode([Info].self, from: data) else { return [] }
+        return infos.compactMap { info in
+            guard let token = info.phoneToken else { return nil }
+            let address = info.baseUrl.replacingOccurrences(of: "http", with: "ws").replacingOccurrences(of: "127.0.0.1", with: "localhost")
+            return ServerCredentials(serverId: info.serverId, name: "UI test server", token: token, addresses: [address], fingerprint: info.fingerprint)
+        }
+        #else
+        return []
+        #endif
+    }
+
     /// A fresh cache folder per UI-test launch, so tests never see a previous run's data.
     public static var cacheDirectory: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("KrewBot-uitest-\(UUID().uuidString)")

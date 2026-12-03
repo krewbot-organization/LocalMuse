@@ -24,6 +24,8 @@ public enum Destination: Hashable {
     case settings
     case browser(String)
     case space(String)
+    /// The Mac's "Get a private server" page (the rail's +).
+    case privateServer
 }
 
 /// Things only one platform provides (e.g. "Add device" on the Mac).
@@ -74,6 +76,16 @@ public struct RootView: View {
     @State private var renamingChat: Chat?
     @State private var newTitle = ""
     @State private var deletingChat: Chat?
+    /// The Mac's chats panel (the Chats button), open.
+    @State private var chatsOpen = false
+    /// The Mac's side-by-side chat (Muse's): the last chat beside a page that isn't a chat.
+    @State private var sideChatOpen = false
+    /// The chat last open, for the side-by-side chat.
+    @State private var lastChat: String?
+    #if os(macOS)
+    /// The Mac's assistant panel (the face at the top of a chat): open, and its tab.
+    @State private var panel = AssistantPanelState.shared
+    #endif
 
     /// The chat rows' menu: the same order and icons as every other menu (destructive last).
     @ViewBuilder private func chatMenu(_ chat: Chat) -> some View {
@@ -338,39 +350,41 @@ public struct RootView: View {
         }
     }
 
-    private var chatSplit: some View {
+    /// The open page under the banners (connection, hand-off, budget, paused, sign-in step, account cards).
+    private var detailWithBanners: some View {
+        detail
+            // Pushes the content down instead of covering the navigation bar.
+            .safeAreaInset(edge: .top) {
+                VStack(spacing: 0) {
+                    ConnectionBanner(session: session, onUnpair: features.onUnpair)
+                    HandoffBanner(session: session)
+                    BudgetBanner(session: session)
+                    PausedBanner(session: session)
+                    SignInStepPrompt(session: session)
+                    AccountCardsBanner()
+                    #if os(macOS)
+                    // A private server's payment pending in the browser, its page left (MacPrivateServer).
+                    if selection != .privateServer { PrivateServerWaitingBar(belowFace: openChatNow != nil) }
+                    #endif
+                }
+            }
+            .environment(\.musePairAgain, features.onUnpair)
+    }
+
+    @ViewBuilder private var navigation: some View {
+        #if os(macOS)
+        macShell
+        #else
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $preferredColumn) {
             sidebar
         } detail: {
-            NavigationStack {
-                detail
-                    // Pushes the content down instead of covering the navigation bar.
-                    .safeAreaInset(edge: .top) {
-                        VStack(spacing: 0) {
-                            ConnectionBanner(session: session, onUnpair: features.onUnpair)
-                            HandoffBanner(session: session)
-                            BudgetBanner(session: session)
-                            PausedBanner(session: session)
-                            SignInStepPrompt(session: session)
-                            AccountCardsBanner()
-                        }
-                    }
-                    .environment(\.musePairAgain, features.onUnpair)
-            }
-            #if os(macOS)
-            .toolbarBackground(.hidden, for: .windowToolbar)
-            #endif
-        }
-        #if os(macOS)
-        // Narrow windows give the chat the whole width; the sidebar toggle slides it back.
-        .background {
-            GeometryReader { geo in
-                Color.clear.onChange(of: geo.size.width < 760, initial: true) { _, narrow in
-                    withAnimation { columns = narrow ? .detailOnly : .all }
-                }
-            }
+            NavigationStack { detailWithBanners }
         }
         #endif
+    }
+
+    private var chatSplit: some View {
+        navigation
         .environment(\.museNavigate) { destination in
             selection = destination
             preferredColumn = .detail
@@ -442,42 +456,263 @@ public struct RootView: View {
     /// Schedules once there's one; then the other chats. Devices and Settings sit at the bottom.
     /// The sidebar: its list, and on the Mac the footer under it (stacked, not over it: the sidebar list ignores a
     /// bottom inset, so an inset footer covered its last chats).
-    @ViewBuilder private var sidebar: some View {
-        #if os(macOS)
-        VStack(spacing: 0) {
-            sidebarList
-            VStack(spacing: 2) {
-                Divider().padding(.bottom, 4)
-                if let appUpdate { UpdateReadyRow(update: appUpdate) }
-                footerRow("Devices", symbol: "iphone.and.arrow.forward", destination: .devices)
-                footerRow("Settings", symbol: "gearshape", destination: .settings)
-                // Beside Devices and Settings, always (workers D46, navigation N9); the count is what's running.
-                footerRow("Workers", symbol: "person.2.wave.2", destination: .workers, badge: session.runningWorkers)
-                // The KrewBot account, as the App Store shows the Apple Account (2026-11-27).
-                Divider().padding(.vertical, 4)
-                ProfileRow(session: session, account: .shared) {
-                    actions.settingsPage = SettingsPage.account.rawValue
-                    selection = .settings
+    #if os(macOS)
+    /// The Mac's window, as Muse's (owner, 2026-12-02): the rail of icons on the left, the open page beside it, and
+    /// the chats in a panel from the Chats button at the top left (MacNavigation.swift).
+    private var macShell: some View {
+        GeometryReader { geo in
+            // Narrow windows: the panel slides over the chat instead of squeezing it (the chat keeps 480 pt).
+            let room = geo.size.width - MacRail.width
+            let over = room - panel.width < 480
+            let width = over ? min(panel.width, max(room - 40, AssistantPanelState.widths.lowerBound)) : panel.width
+            // The chats column docks beside the page while the page keeps 480 pt (with the panel, if docked);
+            // otherwise it slides over the page (Muse's).
+            let chatsOver = room - ChatsColumn<EmptyView>.width - (panel.open && !over ? width : 0) < 480
+            // The side-by-side chat takes about two fifths, docked while the page keeps 420 pt, otherwise over it.
+            let sideWidth = min(max(room * 0.42, 360), 560)
+            let sideOver = room - sideWidth - (panel.open && !over ? width : 0) < 420
+            let sideChat = openChatNow == nil && sideChatOpen ? sideBySideChat : nil
+            HStack(spacing: 0) {
+                rail
+                    // Up to the window's top edge, under the traffic lights.
+                    .ignoresSafeArea(.container, edges: .top)
+                if chatsOpen && !chatsOver {
+                    chatsColumn(over: false).transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                if let sideChat, !sideOver {
+                    sideBySide(sideChat).frame(width: sideWidth).transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                pages
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .leading) {
+                        if chatsOpen && chatsOver {
+                            chatsColumn(over: true)
+                                .shadow(color: .black.opacity(0.12), radius: 16, x: 4)
+                                .transition(.move(edge: .leading))
+                        }
+                        if let sideChat, sideOver {
+                            sideBySide(sideChat).frame(width: min(sideWidth, room - 40))
+                                .shadow(color: .black.opacity(0.12), radius: 16, x: 4)
+                                .transition(.move(edge: .leading))
+                        }
+                    }
+                if panel.open && !over {
+                    assistantPanel(width: width, maxWidth: room - 480)
                 }
             }
-            .padding(.horizontal, 10).padding(.bottom, 10)
+            .overlay(alignment: .trailing) {
+                if panel.open && over {
+                    assistantPanel(width: width, maxWidth: room - 40)
+                        .shadow(color: .black.opacity(0.12), radius: 16, x: -4)
+                }
+            }
         }
-        .searchable(text: $searchQuery, isPresented: $searchPresented, placement: .sidebar, prompt: "Search")
+        // Approvals, Schedules and Workers (Background) are the assistant's: they open in its panel (from a notification, the chat's
+        // "needs you" tray, anywhere), not as a page.
+        .onChange(of: selection) { _, d in
+            // The chats column is the chats' (Muse's): leaving them for any other page closes it.
+            if case .chat(let id) = d { lastChat = id } else if chatsOpen { withAnimation(.snappy) { chatsOpen = false } }
+            guard d == .approvals || d == .schedules || d == .workers else { return }
+            panel.show(d == .approvals ? .approvals : d == .workers ? .background : .schedules)
+            if let main = session.mainChat { selection = .chat(main.id) }
+        }
+        .background(MuseTheme.canvas.ignoresSafeArea())
         .background {
-            Button("Search") { searchPresented = true; selection = .search }
-                .keyboardShortcut("k", modifiers: .command).hidden()
+            Button("Search") { selection = .search }.keyboardShortcut("k", modifiers: .command).hidden()
+            Button("Assistant panel") { panel.show(nil) }.keyboardShortcut("i", modifiers: .command).hidden()
+            Button("Chats") { withAnimation(.snappy) { chatsOpen.toggle() } }.keyboardShortcut("j", modifiers: .command).hidden()
+            // Esc closes the chats column wherever the focus is (its Search clears itself first).
+            if chatsOpen {
+                Button("Close chats") { withAnimation(.snappy) { chatsOpen = false } }.keyboardShortcut(.escape, modifiers: []).hidden()
+            }
+            Button("New chat") { newChat() }.keyboardShortcut("n", modifiers: .command).hidden()
+                .disabled(!session.isConnected)
         }
-        .onChange(of: searchQuery) { _, q in if !q.isEmpty { selection = .search } }
-        .navigationSplitViewColumnWidth(min: 220, ideal: 250)
-        #else
+        .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat))
+    }
+
+    /// The chat open, if a chat is the open page.
+    private var openChatNow: Chat? {
+        guard case .chat(let id) = selection else { return nil }
+        return session.chats.first { $0.id == id }
+    }
+
+    /// The open page in its navigation stack. Pages keep the window's see-through toolbar (their title, their buttons,
+    /// the Chats button); a chat hides it and draws its own top bar (MacChatTopBar), so the face is centered on the
+    /// chat's column whatever the window's width (macOS centers a toolbar's middle item on the window, not the column).
+    private var pages: some View {
+        let chat = openChatNow
+        return NavigationStack {
+            Group {
+                if selection == .search {
+                    VStack(spacing: 0) {
+                        MacSearchField(query: $searchQuery)
+                        detailWithBanners
+                    }
+                } else {
+                    detailWithBanners
+                }
+            }
+            // A chat has no title in the title bar (its face names it): without one the window's name showed there.
+            .modifier(EmptyTitle(on: chat != nil))
+            .toolbar {
+                // A page that isn't a chat: the side-by-side chat's toggle where the Chats button was (Muse's).
+                if chat == nil {
+                    ToolbarItem(placement: .navigation) {
+                        Button { withAnimation(.snappy) { sideChatOpen.toggle() } } label: {
+                            Image(systemName: "sidebar.left")
+                        }
+                        .hoverTip(sideChatOpen ? "Close side-by-side chat" : "Open side-by-side chat")
+                        .accessibilityLabel(sideChatOpen ? "Close side-by-side chat" : "Open side-by-side chat")
+                        .accessibilityIdentifier("toolbar.sideChat")
+                    }
+                }
+            }
+        }
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .overlay(alignment: .top) {
+            if let chat {
+                MacChatTopBar(chats: chatsOpen ? nil : chatsButton,
+                              name: chat.kind == .main ? (session.info?.assistantName ?? session.credentials.name) : chat.title,
+                              mood: chat.busy ? .thinking : .idle,
+                              waiting: session.pendingApprovals.count)
+            }
+        }
+    }
+
+    private var chatsButton: ChatsButton {
+        ChatsButton(unread: session.sideChats.reduce(0) { $0 + $1.unreadCount }, open: $chatsOpen)
+    }
+
+    /// The assistant's panel with its draggable left edge (AssistantPanelEdge). Its content starts under the title bar
+    /// (which takes the clicks there, its Close too); its background runs up to the window's top.
+    private func assistantPanel(width: CGFloat, maxWidth: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            AssistantPanelEdge(state: panel, maxWidth: maxWidth)
+            AssistantPanel(session: session, tab: $panel.tab, width: width, openChat: openChat) { panel.show(nil) }
+        }
+        .transition(.move(edge: .trailing))
+    }
+
+    /// The chat for the side-by-side chat: the last one open, else the main chat.
+    private var sideBySideChat: Chat? {
+        session.chats.first { $0.id == lastChat } ?? session.mainChat
+    }
+
+    /// The side-by-side chat: the chat beside the page, its name over it; Expand opens it full.
+    private func sideBySide(_ chat: Chat) -> some View {
+        ChatView(session: session, chat: chat)
+            .id("side-\(chat.id)")
+            .overlay(alignment: .topTrailing) {
+                Button { withAnimation(.snappy) { sideChatOpen = false }; openChat(chat.id) } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .hoverTip("Open full chat")
+                .accessibilityLabel("Open full chat")
+                .padding(.trailing, 10).padding(.top, 6)
+            }
+            .background(MuseTheme.canvas)
+            .overlay(alignment: .trailing) { MuseTheme.line.frame(width: 1).ignoresSafeArea() }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("sideChat")
+    }
+
+    /// The chats column (ChatsColumn). Over the page (a narrow window), opening a chat closes it.
+    private func chatsColumn(over: Bool) -> some View {
+        ChatsColumn(session: session, selectedChat: selectedChatId,
+                    open: { id in if over { withAnimation(.snappy) { chatsOpen = false } }; openChat(id) },
+                    newChat: { if over { withAnimation(.snappy) { chatsOpen = false } }; newChat() },
+                    close: { withAnimation(.snappy) { chatsOpen = false } },
+                    menu: { chat in chatMenu(chat) })
+            // Up level with the face on a chat (its toolbar is empty: clicks there reach the column); under the
+            // toolbar on other pages, whose title and buttons would take the Search field's clicks.
+            .ignoresSafeArea(.container, edges: openChatNow != nil ? .top : [])
+    }
+
+    private var selectedChatId: String? {
+        if case .chat(let id) = selection { id } else { nil }
+    }
+
+    /// The rail: the assistants' faces (several of them), Muse's chat, Search, Feed, To-do, Library and what comes and
+    /// goes; Devices, Settings and the account at the bottom. Approvals, Schedules and Workers (Background) are in the assistant's
+    /// panel (AssistantPanel).
+    private var rail: some View {
+        VStack(spacing: 6) {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 6) {
+                    if let main = session.mainChat {
+                        RailIcon(title: "Chat", symbol: "bubble.left", selected: selection == .chat(main.id),
+                                 badge: main.unreadCount, identifier: "rail.chat") { openChat(main.id) }
+                    }
+                    RailIcon(title: "Search", symbol: "magnifyingglass", selected: selection == .search, shortcut: "⌘K") { selection = .search }
+                    railIcon("Feed", "sparkles.rectangle.stack", .feed)
+                    railIcon("To-do", "checklist", .tracking, badge: openTracking)
+                    railIcon("Library", "books.vertical", .library)
+                    // Friends is alpha (docs/localmuse/alpha-features.md): no icon at all while it's off.
+                    if session.friendsGate.showsFriendsRow {
+                        railIcon("Friends", "person.2", .friends, badge: session.friendsGate.badge(session.friendsToSetUp.count))
+                    }
+                    if !session.browsers.isEmpty || shows(.spaces) { RailDivider() }
+                    // The browsers the assistant has open, one icon each, while any is open (owner, 2026-12-01).
+                    ForEach(session.browsers) { browser in
+                        RailIcon(title: browser.title.isEmpty ? browser.url : browser.title,
+                                 symbol: browser.takenOver ? "hand.raised" : "globe",
+                                 selected: selection == .browser(browser.id), identifier: "sidebar.browser") {
+                            selection = .browser(browser.id)
+                        }
+                    }
+                    if shows(.spaces) {
+                        ForEach(session.pinnedSpaces) { space in
+                            RailLetterIcon(title: space.title, selected: selection == .space(space.name)) { selection = .space(space.name) }
+                        }
+                        railIcon("Spaces", "rectangle.on.rectangle", .spaces)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+            }
+            if let appUpdate, appUpdate.readyVersion != nil { UpdateRailIcon(update: appUpdate) }
+            // The other assistants, each its face (a click brings it to the front), then + to add one: buy a private
+            // server or connect one you run (owner, 2026-12-02). The account itself is in Settings → Account.
+            if let assistants, showsOtherAssistants(assistants) {
+                AssistantFaces(list: assistants, othersOnly: true)
+            }
+            AddAssistantRailButton(session: session)
+            railIcon("Devices", "iphone", .devices)
+            railIcon("Settings", "gearshape", .settings)
+        }
+        .padding(.top, MacRail.top).padding(.bottom, 12)
+        .frame(width: MacRail.width)
+        .frame(maxHeight: .infinity)
+        .background(MuseTheme.canvas)
+        .overlay(alignment: .trailing) { Rectangle().fill(MuseTheme.line).frame(width: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Navigation")
+    }
+
+    private func showsOtherAssistants(_ list: AssistantList) -> Bool {
+        #if DEBUG
+        // Screenshots: the other assistants in a UI-test launch.
+        if ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_SWITCHER"] == "1" { return true }
+        #endif
+        return list.showsSwitcher && UITestServer.credentials() == nil
+    }
+
+    private func railIcon(_ title: String, _ symbol: String, _ destination: Destination, badge: Int = 0) -> some View {
+        RailIcon(title: title, symbol: symbol, selected: selection == destination, badge: badge) { selection = destination }
+    }
+    #else
+    @ViewBuilder private var sidebar: some View {
         sidebarList
             // Return opens the results (their page has its own field); the list leaves search mode, so its gear
             // and title are back when you come back.
             .searchable(text: $searchQuery, isPresented: $searchPresented, prompt: "Search")
             .onSubmit(of: .search) { searchPresented = false; selection = .search; preferredColumn = .detail }
-        #endif
     }
+    #endif
 
+    #if os(iOS)
     private var sidebarList: some View {
         List(selection: $selection) {
             if let main = session.mainChat {
@@ -584,24 +819,9 @@ public struct RootView: View {
         }
         #endif
         .navigationTitle(session.info?.assistantName ?? session.credentials.name)
-        .alert("Rename chat", isPresented: .init(get: { renamingChat != nil }, set: { if !$0 { renamingChat = nil } })) {
-            TextField("Title", text: $newTitle)
-            Button("Rename") {
-                if let chat = renamingChat, !newTitle.trimmingCharacters(in: .whitespaces).isEmpty {
-                    let title = newTitle
-                    Task { try? await session.rename(chat.id, to: title) }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog("Delete “\(deletingChat?.title ?? "")”?", isPresented: .init(get: { deletingChat != nil }, set: { if !$0 { deletingChat = nil } }), titleVisibility: .visible) {
-            Button("Delete chat", role: .destructive) {
-                if let chat = deletingChat { Task { try? await session.delete(chat.id) } }
-            }
-        } message: {
-            Text("Its messages are deleted for good.")
-        }
+        .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat))
     }
+    #endif
 
     private func newChat() {
         Task {
@@ -609,22 +829,6 @@ public struct RootView: View {
         }
     }
 
-    #if os(macOS)
-    private func footerRow(_ title: String, symbol: String, destination: Destination, badge: Int = 0) -> some View {
-        Button { selection = destination } label: {
-            HStack {
-                Label(title, systemImage: symbol)
-                Spacer(minLength: 4)
-                if badge > 0 { CountBadge(count: badge) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(selection == destination ? MuseTheme.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-    #endif
 
     @ViewBuilder private var detail: some View {
         if let selection { screen(selection) } else {
@@ -670,6 +874,12 @@ public struct RootView: View {
             BrowserView(session: session, browserId: id)
         case .space(let name):
             SpaceView(session: session, name: name).id(name)
+        case .privateServer:
+            #if os(macOS)
+            PrivateServerPage(session: session)
+            #else
+            EmptyView()
+            #endif
         }
     }
 }
@@ -1008,3 +1218,42 @@ struct AccountCardsBanner: View {
             }
     }
 }
+
+/// Renaming and deleting a chat (its menu's Rename… and Delete…), wherever the chats are listed.
+struct ChatDialogs: ViewModifier {
+    let session: Session
+    @Binding var renamingChat: Chat?
+    @Binding var newTitle: String
+    @Binding var deletingChat: Chat?
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Rename chat", isPresented: .init(get: { renamingChat != nil }, set: { if !$0 { renamingChat = nil } })) {
+                TextField("Title", text: $newTitle)
+                Button("Rename") {
+                    if let chat = renamingChat, !newTitle.trimmingCharacters(in: .whitespaces).isEmpty {
+                        let title = newTitle
+                        Task { try? await session.rename(chat.id, to: title) }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog("Delete “\(deletingChat?.title ?? "")”?", isPresented: .init(get: { deletingChat != nil }, set: { if !$0 { deletingChat = nil } }), titleVisibility: .visible) {
+                Button("Delete chat", role: .destructive) {
+                    if let chat = deletingChat { Task { try? await session.delete(chat.id) } }
+                }
+            } message: {
+                Text("Its messages are deleted for good.")
+            }
+    }
+}
+
+#if os(macOS)
+/// An empty title in the title bar, only when `on` (a page's own title stays otherwise).
+private struct EmptyTitle: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.navigationTitle("") } else { content }
+    }
+}
+#endif

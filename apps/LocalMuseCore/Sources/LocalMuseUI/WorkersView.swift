@@ -9,6 +9,8 @@ import SwiftUI
 struct WorkersView: View {
     let session: Session
     let openChat: (String) -> Void
+    /// In a narrow place (the Mac's assistant panel): smaller margins.
+    var compact = false
     @State private var error: String?
 
     static let emptyTitle = "No workers yet"
@@ -18,13 +20,15 @@ struct WorkersView: View {
     var body: some View {
         Group {
             if session.workers.isEmpty {
-                MuseEmptyState(title: Self.emptyTitle, symbol: "person.2.wave.2", detail: Self.emptyDetail(session.info?.assistantName))
+                // In the Mac's assistant panel this list is "Background" (owner, 2026-12-02).
+                MuseEmptyState(title: compact ? "Nothing in the background" : Self.emptyTitle, symbol: "person.2.wave.2",
+                               detail: Self.emptyDetail(session.info?.assistantName))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(session.workerGroups) { g in
                             let w = g.first
-                            NavigationLink {
+                            PanelLink {
                                 if let id = w.scheduleId, g.runs.count > 1 {
                                     ScheduleRunsView(session: session, scheduleId: id, title: w.title, openChat: openChat)
                                 } else {
@@ -43,7 +47,8 @@ struct WorkersView: View {
                         }
                         if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
                     }
-                    .padding(24)
+                    .padding(compact ? 16 : 24)
+                    .padding(.top, compact ? -12 : 0)
                     .frame(maxWidth: MuseTheme.column)
                     .frame(maxWidth: .infinity)
                     .animation(.snappy, value: session.workerGroups.map(\.id))
@@ -130,7 +135,7 @@ struct ScheduleRunsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if runs.isEmpty { ContentUnavailableView("No runs", systemImage: "person.2.slash") }
                 ForEach(runs) { w in
-                    NavigationLink { WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat) } label: {
+                    PanelLink { WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat) } label: {
                         WorkerRow(session: session, worker: w, title: Self.started(w.startedAt)) { stop(w) }
                     }
                     .buttonStyle(.plain)
@@ -241,5 +246,32 @@ struct WorkerTranscriptView: View {
     private func follow() {
         if let w = session.workers.first(where: { $0.id == id }) { last = w; return }
         if let last, let rerun = session.rerun(of: last) { shownId = rerun.id }
+    }
+}
+
+// MARK: - Opening a detail where the list is
+
+private struct OpenInPanelKey: EnvironmentKey { static let defaultValue: ((AnyView) -> Void)? = nil }
+
+extension EnvironmentValues {
+    /// Set by the Mac's assistant panel (it isn't a navigation stack): a row's detail opens inside the panel, with Back.
+    var openInPanel: ((AnyView) -> Void)? {
+        get { self[OpenInPanelKey.self] }
+        set { self[OpenInPanelKey.self] = newValue }
+    }
+}
+
+/// A NavigationLink, or inside the Mac's assistant panel a button that opens `destination` in the panel.
+struct PanelLink<Destination: View, Label: View>: View {
+    @Environment(\.openInPanel) private var openInPanel
+    @ViewBuilder let destination: () -> Destination
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        if let openInPanel {
+            Button { openInPanel(AnyView(destination())) } label: { label() }
+        } else {
+            NavigationLink(destination: destination, label: label)
+        }
     }
 }

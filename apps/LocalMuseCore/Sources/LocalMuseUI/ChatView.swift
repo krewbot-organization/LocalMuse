@@ -160,11 +160,19 @@ struct ChatView: View {
                     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: messages.count)
                     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: outgoing.count)
                     .animation(.easeOut(duration: 0.2), value: waiting)
-                    // The whole width of the window (Mac) or screen (iPhone): long replies and tables read
-                    // better than in a narrow column.
+                    #if os(macOS)
+                    // One centered column, as Muse's (owner, 2026-12-02): the messages and the composer share it.
+                    .frame(maxWidth: MuseTheme.column)
+                    .padding(.horizontal, 20).padding(.top, ChatHeader.height).padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
+                    .environment(\.chatWidth, min(chatWidth, MuseTheme.column))
+                    #else
+                    // The whole width of the screen (iPhone): long replies and tables read better than in a
+                    // narrow column.
                     .padding(.horizontal, 20).padding(.vertical, 24)
                     .frame(maxWidth: .infinity)
                     .environment(\.chatWidth, chatWidth)
+                    #endif
                     .environment(\.chatDidExpand) { if atBottom { keepAtBottom(proxy) } }
                 }
                 .overlay {
@@ -279,13 +287,20 @@ struct ChatView: View {
                         if let loadError { Text(loadError).font(.caption).foregroundStyle(MuseTheme.danger).padding(.horizontal) }
                         if !readOnly { Composer(session: session, chat: chat) }
                     }
+                    #if os(macOS)
+                    .frame(maxWidth: MuseTheme.column + 32)
+                    #endif
                     .frame(maxWidth: .infinity)
                     .animation(.snappy, value: needs.first?.id)
                 }
             }
         }
         .background(MuseTheme.canvas.ignoresSafeArea())
+        #if os(iOS)
+        // The Mac's chat has no title: its face names it (ChatHeader), and beside a page (the side-by-side chat) an
+        // empty title would take the page's.
         .navigationTitle(navigationTitle)
+        #endif
         #if os(iOS)
         // As on the Mac (B3): messages scrolled up under the see-through title bar showed through it, a blurred
         // bubble beside the title (seen 2026-12-01). The bar takes the chat's own color.
@@ -298,15 +313,18 @@ struct ChatView: View {
         // toolbar's height: the title sits on it and the messages go behind it. (.toolbarBackground here
         // doesn't win over RootView's on the Mac: seen in the UI test's screenshot.)
         .overlay(alignment: .top) {
+            // The messages fade out as they pass under the title bar (Muse's), instead of a solid strip (B3).
             GeometryReader { geo in
-                MuseTheme.canvas
-                    .frame(height: geo.safeAreaInsets.top)
-                    .overlay(alignment: .bottom) { Divider().opacity(0.6) }
+                LinearGradient(colors: [MuseTheme.canvas, MuseTheme.canvas.opacity(0.85), MuseTheme.canvas.opacity(0)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: geo.safeAreaInsets.top + ChatHeader.height + 8)
                     .ignoresSafeArea(edges: .top)
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
+        // Who you're talking to is drawn at the top by RootView (MacChatTopBar), centered on this column.
+
         #endif
         .task(id: session.isConnected) {
             guard session.isConnected else { return }
@@ -321,14 +339,11 @@ struct ChatView: View {
         }
     }
 
-    /// The main chat on the Mac has no title: Muse's row in the sidebar says who you're talking to.
+    #if os(iOS)
     private var navigationTitle: String {
-        #if os(macOS)
-        chat.kind == .main ? "" : chat.title
-        #else
         chat.kind == .main ? (session.info?.assistantName ?? "Main") : chat.title
-        #endif
     }
+    #endif
 
     /// How long the chat's width has to hold still before bubbles re-wrap to it.
     static let resizeSettleMs = 150
@@ -607,15 +622,74 @@ struct WrapLayout: Layout {
     }
 }
 
+#if os(macOS)
+/// The top of the Mac's chat, as Muse's: the assistant's face up in the title bar on a white disc (a toolbar item), a
+/// count while approvals wait; it opens the assistant's panel (AssistantPanel).
+struct ChatHeader: View {
+    /// How far the header reaches below the title bar: the chat's first message starts under it.
+    static let height: CGFloat = 32
+    let name: String
+    let mood: MuseAvatar.Mood
+    /// Approvals waiting: a count on the face (they're in its panel).
+    var waiting = 0
+    private var panel: AssistantPanelState { .shared }
+
+    var body: some View {
+        Button { panel.show(waiting > 0 ? .approvals : nil) } label: {
+            VStack(spacing: -7) {
+                MuseAvatar(size: 40, mood: mood, lively: true)
+                    .padding(3)
+                    .background(Circle().fill(MuseTheme.surface))
+                    .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                    .overlay(alignment: .topTrailing) {
+                        if waiting > 0 { CountBadge(count: waiting).scaleEffect(0.8).offset(x: 6, y: -3) }
+                    }
+                ChatHeaderName(name: name)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // While the panel is open its own big face stands for it (Muse's): none up here.
+        .opacity(panel.open ? 0 : 1)
+        .disabled(panel.open)
+        .hoverTip("Schedules, approvals and identity", shortcut: "⌘I")
+        .accessibilityLabel(waiting > 0 ? "\(name), \(waiting) waiting" : name)
+        .accessibilityHint("Opens its schedules, approvals and identity")
+        .accessibilityIdentifier("chat.header")
+    }
+}
+
+/// The chat's name in a small white pill, just under the face in the title bar.
+struct ChatHeaderName: View {
+    let name: String
+
+    var body: some View {
+        Text(name)
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 10).padding(.vertical, 3)
+            .background(Capsule().fill(MuseTheme.surface))
+            .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
+            .accessibilityHidden(true)
+    }
+}
+#endif
+
 /// How wide bubbles get (like a messaging app): the chat spans the window, a bubble doesn't. On a wide
 /// window the agent's take up to three quarters and the user's two thirds; on a phone the agent's take the
 /// whole width and the user's most of it.
 enum ChatBubbles {
     static let wide: CGFloat = 700
+    #if os(macOS)
+    // The Mac's chat is one centered column (Muse's): the agent's take all of it, the user's most of it.
+    static func agent(_ width: CGFloat) -> CGFloat { .infinity }
+    static func mine(_ width: CGFloat) -> CGFloat { width <= 0 ? .infinity : max(width * 0.8, 200) }
+    #else
     static func agent(_ width: CGFloat) -> CGFloat { width >= wide ? width * 0.75 : .infinity }
     static func mine(_ width: CGFloat) -> CGFloat {
         width <= 0 ? .infinity : width >= wide ? width * 0.65 : max(width * 0.85, 200)
     }
+    #endif
 }
 
 private struct ChatWidthKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
@@ -657,10 +731,13 @@ struct MessageView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
         case .agent:
             HStack(alignment: .bottom, spacing: 10) {
+                #if os(iOS)
                 Group {
                     if showsAvatar { MuseAvatar(size: 30, mood: mood, lively: lively) } else { Color.clear }
                 }
                 .frame(width: 30, height: 30)
+                #endif
+                // The Mac shows the assistant's face once, at the top of the chat (ChatHeader), as Muse does.
                 VStack(alignment: .leading, spacing: 6) {
                     let blocks = AgentBlock.blocks(message.parts)
                     ForEach(blocks) { block in
@@ -826,10 +903,17 @@ struct PartView: View {
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .background(MuseTheme.accent, in: BubbleShape(mine: true))
                 } else {
+                    #if os(macOS)
+                    StreamingMarkdown(text: t.text, streaming: message.status == .streaming && live)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(MuseTheme.agentBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    #else
                     StreamingMarkdown(text: t.text, streaming: message.status == .streaming && live)
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .background(MuseTheme.surface, in: BubbleShape(mine: false))
                         .overlay(BubbleShape(mine: false).stroke(MuseTheme.line))
+                    #endif
                 }
             }
             .help(sentAt)
