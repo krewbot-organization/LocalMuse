@@ -630,6 +630,8 @@ public extension Connection {
     }
     /// Reverts the assistant's latest edit of the page.
     func undoMemoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await call("memory.undo", ["page": page.rawValue]) }
+    /// The people and topics pages, best first (an older server has none: the call fails).
+    func memoryPages() async throws -> [MemoryPageEntry] { try await call("memory.list", as: MemoryPageList.self).pages }
 
     func tailscaleStatus() async throws -> TailscaleState { try await call("tailscale.status") }
     /// This assistant on the relay: where, whether it joined, and its link.

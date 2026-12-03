@@ -33,6 +33,8 @@ export interface ProviderSpec {
   /** Used when Settings doesn't name a model. Undefined means one must be given. */
   defaultModel?: string;
   defaultFastModel?: string;
+  /** The memory pass's model (design §7, decided 2026-12-02); undefined: the fast model. */
+  memoryModel?: string;
 }
 
 const bearer = (token: string): [string, string] => ["authorization", `Bearer ${token}`];
@@ -47,6 +49,7 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     basePath: "",
     authHeader: bearer,
     defaultFastModel: "claude-haiku-5-5",
+    memoryModel: "claude-sonnet-5-5",
   },
   // A ChatGPT Plus or Pro plan, through OpenCode's own ChatGPT sign-in (the one Codex uses). OpenCode keeps that
   // sign-in and talks to OpenAI itself, like the free models: there's no key for our proxy to hold. The model
@@ -72,6 +75,7 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     opencodeProvider: "anthropic",
     defaultModel: "claude-opus-5-5",
     defaultFastModel: "claude-haiku-5-5",
+    memoryModel: "claude-sonnet-5-5",
   },
   openai: {
     id: "openai",

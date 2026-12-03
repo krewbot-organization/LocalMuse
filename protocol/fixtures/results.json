@@ -1463,6 +1463,18 @@
     "text": "# SOUL.md\n\nYou're not a chatbot. You're becoming someone.\n",
     "changedAt": 1794207300000
   },
+  "memory.list": {
+    "pages": [
+      {
+        "page": "pages/anna.md",
+        "title": "Anna: the user's sister, a nurse in Milan. Also: sorella"
+      },
+      {
+        "page": "pages/climbing.md",
+        "title": "climbing"
+      }
+    ]
+  },
   "tailscale.status": {
     "state": "running",
     "dnsName": "krewbot1.example.tailnet.ts.net",

@@ -917,11 +917,13 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
       than a day, it's queued right after the next after-chat pass instead of running at start.
     - Both passes run on Sonnet on the Claude track (subscription or Anthropic key), otherwise the fast
       model (§6). No new setting.
-  - **The user's edits win.** Commit subjects say who wrote (`Edit <page>`, the Undo commit). Before a pass
-    changes or removes a line, `git blame` on it: a line the user wrote is never touched (a conflicting fact
-    becomes a new bullet), and a condensed page or a new NOW.md that drops one, or the Feed heading, is
-    rejected. The recovery commit counts as the agent's; lines Undo puts back count as the user's. When the user
-    removes a bullet, its fact is retracted.
+  - **The user's edits win.** A bullet is tied to its fact by exact text, and a pass only ever replaces a line
+    an active fact points at. When the user's edit or Undo removes or rewrites a bullet, its fact is retracted
+    (a bullet only moved, regrouped or reordered, keeps it), so no pass touches that line again; a newer fact
+    on the same subject becomes a new bullet. A pass reads and writes the pages under the wiki's lock and backs
+    off when a turn is running, so it never overwrites an edit (step 1, 2026-12-02: simpler than `git blame`
+    on commit subjects, same result). The nightly pass's condensed page or new NOW.md is rejected if it drops
+    a line no fact points at, or the Feed heading.
   - **Finding things, LLM-wiki style:** the index lines in the prompt, then the page (file tools); else the
     whole INDEX.md (~55 tokens a page) or a grep of the folder; else `memory_search` (FTS5 over facts, each hit
     with its page, status, source message and the facts it replaced), then `search_chats`. The "Also:" names
@@ -936,8 +938,11 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     edit protection keeps working (tested on a scratch repo, 2026-12-02). Out of reach, and the plan says so:
     backups (Time Machine, the user's own `/data` backups), telemetry already sent, compaction checkpoints and
     the engines' own session files.
-  - **Existing users:** MEMORY.md stays; the first after-chat pass moves who-they-are and preference bullets to
-    USER.md like any fact (one commit, undoable).
+  - **Existing users:** MEMORY.md stays as it is, and USER.md starts empty; the after-chat pass reads chats from
+    the update on (its cursor starts at the newest message), and puts new who-they-are facts in USER.md. The
+    nightly pass (step 2) can move old ones.
+  - **Built in three steps:** (1) facts, USER.md, pages, the index, the after-chat pass and edit protection
+    (2026-12-02); (2) `memory_search`, the nightly pass and NOW.md; (3) forget.
 - **Identity:**
   - **The assistant's name (name D18–D20):** one name per assistant, its own: settings.json `assistantName`,
     what it calls itself and what the switcher, the account page, notifications and friends show. Renaming it

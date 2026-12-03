@@ -1195,14 +1195,40 @@ public struct FeedPost: Codable, Identifiable, Hashable, Sendable {
     public var isUpdated: Bool { updatedAt > createdAt }
 }
 
-/// SOUL.md and MEMORY.md, the two memory pages the user reads and edits (decided 2026-11-30).
-public enum MemoryPageName: String, Codable, Hashable, Sendable, CaseIterable {
-    /// Who the assistant is.
-    case soul
-    /// What the assistant knows about the user (the Feed's interests too).
-    case memory
+/// A memory page the user reads and edits (design §7): SOUL.md, USER.md, MEMORY.md, or a person or topic's
+/// `pages/<slug>.md` (memory.list).
+public struct MemoryPageName: RawRepresentable, Codable, Hashable, Sendable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
 
-    public var fileName: String { self == .soul ? "SOUL.md" : "MEMORY.md" }
+    /// Who the assistant is.
+    public static let soul = Self(rawValue: "soul")
+    /// Who the user is, and their preferences.
+    public static let user = Self(rawValue: "user")
+    /// The other lasting facts (the Feed's interests too).
+    public static let memory = Self(rawValue: "memory")
+    /// The cards in Settings → KrewBot, in order; People & topics lists the pages.
+    public static let cards: [Self] = [.soul, .user, .memory]
+
+    public var fileName: String {
+        switch rawValue {
+        case "soul": "SOUL.md"
+        case "user": "USER.md"
+        case "memory": "MEMORY.md"
+        default: rawValue
+        }
+    }
+}
+
+/// A page of People & topics, best first (memory.list).
+public struct MemoryPageEntry: Codable, Hashable, Sendable {
+    public var page: MemoryPageName
+    /// Its line 1: `<Name>: <summary>. Also: <other names>`, or the slug.
+    public var title: String
+}
+
+public struct MemoryPageList: Codable, Hashable, Sendable {
+    public var pages: [MemoryPageEntry]
 }
 
 public struct MemoryPageInfo: Codable, Hashable, Sendable {

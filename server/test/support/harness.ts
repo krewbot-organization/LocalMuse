@@ -111,6 +111,8 @@ export async function startTestServer(
     telemetry?: AppOptions["telemetry"];
     metrics?: AppOptions["metrics"];
     keepOpenMs?: number;
+    /** How long a chat stays quiet before the memory pass reads it (default: an hour, so it stays out of tests). */
+    memoryQuietMs?: number;
     /** Scheduled results' batching window (default here 100 ms; the app's is a minute). */
     resultWindowMs?: number;
     telemetryUrl?: string;
@@ -196,6 +198,7 @@ export async function startTestServer(
     telemetry: opts.telemetry,
     metrics: opts.metrics,
     keepOpenMs: opts.keepOpenMs,
+    memoryQuietMs: opts.memoryQuietMs ?? 3_600_000,
     resultWindowMs: opts.resultWindowMs ?? 100,
     policyFile: opts.policyFile ?? join(home, "no-policy.json"),
     identityFile: opts.identityFile ?? join(home, "no-identity.json"),

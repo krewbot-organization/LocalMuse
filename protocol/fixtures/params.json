@@ -471,6 +471,7 @@
   "memory.undo": {
     "page": "soul"
   },
+  "memory.list": {},
   "tailscale.status": {},
   "tailscale.login": {
     "authKey": "tskey-auth-example"

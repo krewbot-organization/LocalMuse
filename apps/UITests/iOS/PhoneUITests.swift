@@ -321,7 +321,7 @@ final class PhoneUITests: XCTestCase {
         app.scrollTo("Background check-in")
     }
 
-    /// Settings → KrewBot ends with the SOUL.md and MEMORY.md cards (2026-11-30): tap one to read it, edit and save it;
+    /// Settings → KrewBot ends with the SOUL.md, USER.md and MEMORY.md cards (design §7): tap one to read it, edit and save it;
     /// the Feed has no instructions card any more.
     func testSoulAndMemoryCards() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
@@ -341,6 +341,7 @@ final class PhoneUITests: XCTestCase {
         for _ in 0..<3 where !soul.isHittable { app.swipeUp() }
         XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
         XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
+        XCTAssertTrue(app.descendants(matching: .any)["memory.card.user"].exists, "no USER.md card")
         attachSettled(app, "settings-soul-memory-cards")
 
         soul.tap()
