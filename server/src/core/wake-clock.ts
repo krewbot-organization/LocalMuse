@@ -254,13 +254,17 @@ export class GatewayClock extends WakeRecord implements WakeClock {
     clearTimeout(this.beat);
   }
 
-  /** The next heartbeat a minute from now (from the last one, never a backlog), or in `ms`; sent only while up. */
+  /**
+   * The next heartbeat a minute from now (from the last one, never a backlog), or in `ms`; sent only while up.
+   * `busy: true` while work holds the machine (the cloud's busy-silence rule): a silence that follows isn't taken for
+   * a hang at once (heavy work can starve the beat), only after a longer wait.
+   */
   private heartbeat(ms = this.o.heartbeatMs ?? 60_000): void {
     clearTimeout(this.beat);
     this.beat = setTimeout(() => {
       if (this.stopped) return;
       if (!this.asleep)
-        void this.o.gateway.send("lm-heartbeat").then((r) => {
+        void this.o.gateway.send("lm-heartbeat", this.busy().length ? { busy: true } : {}).then((r) => {
           if (!r.ok && !this.replaced(r.error) && r.error !== "network") log.warn("the gateway refused a heartbeat", { error: r.error });
         });
       this.heartbeat();
