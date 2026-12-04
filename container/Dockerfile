@@ -35,6 +35,12 @@ RUN ./configure --prefix=/opt/ffmpeg --disable-everything --disable-autodetect -
  && make -j"$(nproc)" && make install \
  && mkdir /opt/ffmpeg/lib && ldd /opt/ffmpeg/bin/ffmpeg | awk '/libx264|libxcb-shm/ {print $3}' | xargs -I{} cp -L {} /opt/ffmpeg/lib/ \
  && /opt/ffmpeg/bin/ffmpeg -hide_banner -buildconf >/dev/null
+# Their licenses go with them (NOTICE.md): FFmpeg's GPL-2.0 text from this checkout, and the Debian copyright files
+# of the libraries copied next to it (x264, GPL-2.0; libxcb-shm), as the image's own packages keep theirs.
+RUN cp COPYING.GPLv2 /opt/ffmpeg/COPYING \
+ && for d in /usr/share/doc/libx264-[0-9]* /usr/share/doc/libxcb-shm0; do \
+      mkdir -p "/opt/ffmpeg/doc/${d##*/}" && cp -L "$d/copyright" "/opt/ffmpeg/doc/${d##*/}/copyright"; done \
+ && ls /opt/ffmpeg/doc/libx264-*/copyright
 
 FROM oven/bun:1.4.5
 # Xvfb: a virtual screen, so the browser runs with a real window (headless Chrome is what bot checks flag);
@@ -85,7 +91,9 @@ COPY container/storage.sh bin/storage.sh
 COPY --from=juicefs /juicefs /usr/local/bin/juicefs
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=ffmpeg /opt/ffmpeg/lib/ /usr/local/lib/
-RUN ldconfig && ffmpeg -hide_banner -version >/dev/null
+COPY --from=ffmpeg /opt/ffmpeg/COPYING /opt/ffmpeg/COPYING
+COPY --from=ffmpeg /opt/ffmpeg/doc/ /usr/share/doc/
+RUN ldconfig && ffmpeg -hide_banner -version >/dev/null && test -s /opt/ffmpeg/COPYING && ls /usr/share/doc/libx264-*/copyright
 
 # The server runs as `krewbot`; the engines (and so the agent's commands) as `agent`. They share only
 # the folders the agent works in, through `lmshare` (design §9: the container has no sandbox). The agent's

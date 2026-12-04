@@ -45,7 +45,9 @@ n7.1.2 program built with [x264](https://www.videolan.org/developers/x264.html) 
 built with `--enable-gpl`), to stream the live browser as video. It runs as a separate program, unmodified;
 KrewBot's code doesn't link it. FFmpeg's source is at https://git.ffmpeg.org/ffmpeg.git, tag n7.1.2 (the
 Dockerfile names the commit); x264 is the Debian package `libx264-dev` of the image's base, whose source
-Debian publishes. Neither is in the Mac or iPhone apps.
+Debian publishes. In the image, FFmpeg's GPL-2.0 text is at `/opt/ffmpeg/COPYING` and x264's copyright and
+license at `/usr/share/doc/libx264-*/copyright` (kept by the image's cleanup, which removes only other docs).
+Neither is in the Mac or iPhone apps.
 
 ## libsrtp
 
