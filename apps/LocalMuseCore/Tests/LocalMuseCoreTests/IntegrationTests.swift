@@ -10,6 +10,8 @@ struct TestServerInfo: Decodable {
     let fingerprint: String
     let serverId: String
     let mainChatId: String
+    /// With `--tailnet`: the tailnet listener's port (where the Tailscale helper would send).
+    let tailnetPort: Int?
 }
 
 final class TestServer {
@@ -17,7 +19,7 @@ final class TestServer {
     let info: TestServerInfo
     private let stdin = Pipe()
 
-    init() throws {
+    init(arguments: [String] = []) throws {
         let repo = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
@@ -25,7 +27,7 @@ final class TestServer {
             .first { FileManager.default.isExecutableFile(atPath: $0) }
         guard let bun else { throw XCTSkip("bun not installed") }
         process.executableURL = URL(fileURLWithPath: bun)
-        process.arguments = ["test/support/serve-for-clients.ts"]
+        process.arguments = ["test/support/serve-for-clients.ts"] + arguments
         process.currentDirectoryURL = repo.appendingPathComponent("server")
         let out = Pipe()
         process.standardOutput = out
