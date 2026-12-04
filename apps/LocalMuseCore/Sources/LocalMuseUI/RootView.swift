@@ -690,6 +690,8 @@ public struct RootView: View {
         .padding(.top, MacRail.top).padding(.bottom, 12)
         .frame(width: MacRail.width)
         .frame(maxHeight: .infinity)
+        // Under the traffic lights: the title bar's double-click and drag (TitleBarDoubleClick).
+        .titleBarStrip()
         .background(MuseTheme.canvas)
         .overlay(alignment: .trailing) { Rectangle().fill(MuseTheme.line).frame(width: 1) }
         .accessibilityElement(children: .contain)

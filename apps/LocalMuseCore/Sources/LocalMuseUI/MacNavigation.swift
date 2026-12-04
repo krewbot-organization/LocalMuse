@@ -90,6 +90,8 @@ struct MacChatTopBar: View {
             ChatHeader(name: name, mood: mood, waiting: waiting).padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .top)
+        // Its empty space is the title bar: a double-click zooms the window, a drag moves it (TitleBarDoubleClick).
+        .titleBarStrip()
         .ignoresSafeArea(.container, edges: .top)
     }
 }
