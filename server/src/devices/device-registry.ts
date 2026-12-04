@@ -147,6 +147,19 @@ export class DeviceRegistry {
     return n >= cap[kind] ? cap : undefined;
   }
 
+  /** Devices of each kind that count against the relay's cap (as `full` counts them: not the host, with a key). */
+  relayUse(): MaxDevices {
+    const rows = this.db
+      .query("SELECT platform, COUNT(*) AS n FROM devices WHERE removed_at IS NULL AND is_host = 0 AND did IS NOT NULL GROUP BY platform")
+      .all() as Array<{ platform: Platform; n: number }>;
+    const use: MaxDevices = { mac: 0, mobile: 0 };
+    for (const r of rows) {
+      const kind = KINDS[r.platform];
+      if (kind) use[kind] += r.n;
+    }
+    return use;
+  }
+
   async createPairingCode(createdBy?: string, ttlMs = PAIRING_CODE_TTL_MS): Promise<{ code: string; expiresAt: number }> {
     this.checkPairing();
     this.db.query("DELETE FROM pairing_codes WHERE expires_at < ?").run(Date.now());

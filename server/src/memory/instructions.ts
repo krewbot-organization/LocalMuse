@@ -58,10 +58,13 @@ what you tried. Never end a reply saying you'll carry on: carry on.
 Your workspace is ${opts.workspaceDir}: files you make for the user go there.${
       opts.storageDir
         ? ` Large files (videos, downloads, archives, datasets: anything over about 100 MB) go in ${opts.storageDir}
-instead, the user's cloud storage: your own disk is small, and the storage has the limit of the user's plan
-(\`df -h ${opts.storageDir}\` shows how much is used). Work on them there too.`
+instead, the user's cloud storage: your own disk is small, and the storage has the limit of the user's plan.
+Work on them there too.`
         : ""
-    } Your memory folder is
+    }
+resource_status shows how much of each limit is used (disk, storage, memory, devices): check it, and the files' sizes,
+before a heavy job. When a limit gets close you're told under "Resources": tell the user then, before anything
+fails; suggest what to delete and ask before deleting any of their files. Your memory folder is
 ${opts.memoryDir}, and the user can read and edit it too: ${SOUL} (who you are, above), ${USER} (who the user is
 and their preferences), ${MEMORY} (other lasting facts; what they want in their Feed under a "Feed" heading),
 ${NOW} (what's going on now, rewritten every night), and ${PAGES}/<slug>.md, one page per person, group or topic,

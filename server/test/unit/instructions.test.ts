@@ -158,6 +158,6 @@ test("hosted with storage mounted (cloud D227): large files go to the storage fo
   const { dir, wiki } = await memory();
   const text = build(wiki, dir, { runsOn: "hosted", storageDir: "/data/files/storage" });
   expect(text).toContain("anything over about 100 MB) go in /data/files/storage");
-  expect(text).toContain("`df -h /data/files/storage`");
-  expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain("storage");
+  expect(text).toContain("resource_status shows how much of each limit is used");
+  expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain("/data/files/storage");
 });
