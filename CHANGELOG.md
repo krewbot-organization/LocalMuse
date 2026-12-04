@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.0...v1.1.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **apps:** a message to a silent assistant fails at its deadline; the chat no longer freezes at its end ([#106](https://github.com/krewbot-organization/LocalMuse/issues/106)) ([e734e39](https://github.com/krewbot-organization/LocalMuse/commit/e734e39731c4cadc5bb8f384690704530733fc88))
+* **server:** end frozen Chrome for good, one sweep at a time, 2 browsers when hosted; friendNotes boot crash ([#107](https://github.com/krewbot-organization/LocalMuse/issues/107)) ([a9afe31](https://github.com/krewbot-organization/LocalMuse/commit/a9afe318bc32b3cc2c6a7c9adbde50b6c59d1894))
+
 ## [1.1.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.2...v1.1.0) (2026-12-04)
 
 
