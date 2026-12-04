@@ -1,10 +1,14 @@
 // Library → System files on the Mac (decided 2026-12-02, after Muse's Library): the assistant's whole folder (~/KrewBot)
 // as a table, Name, Type, Last modified and Size, folders first; a folder opens in place, a file opens to read and edit.
-// A memory page saved here is the user's edit, as on its card (the server commits it). On the Mac any file, big ones
-// included, gets Quick Look, Save (a download with progress) and Delete (the cloud's D232); the iPhone's list doesn't.
+// A memory page saved here is the user's edit, as on its card (the server commits it). Any file, big ones included,
+// gets Quick Look, Save (a download with progress) and Delete (the cloud's D232), on the iPhone too (owner,
+// 2026-12-04; there Save is the share sheet's Save to Files): SystemFileActions.swift.
 import LocalMuseCore
 import QuickLook
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 #if os(macOS)
 import AppKit
 
@@ -39,6 +43,7 @@ struct SystemFilesView: View {
             if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger).padding(.top, 8) }
         }
         .task(id: session.isConnected) { await reload() }
+        .onAppear { SystemFileCopies().discardAll() }
         .sheet(item: $open, onDismiss: { Task { await reload() } }) { file in
             SystemFileSheet(session: session, file: file)
                 .frame(minWidth: 640, idealWidth: 820, minHeight: 480, idealHeight: 680)
@@ -138,11 +143,13 @@ struct SystemFileSheet: View {
     @State private var error: String?
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
-    #if os(macOS)
-    /// D232: the downloaded copy Quick Look shows, a download's progress (0–1), and Delete's question.
+    /// D232: the download's progress and the copies it made, the copy Quick Look shows, and Delete's question.
+    @State private var transfer = SystemFileTransfer()
     @State private var preview: URL?
-    @State private var downloading: Double?
     @State private var confirmDelete = false
+    #if os(iOS)
+    /// The copy the share sheet offers (Save to Files, or send it on).
+    @State private var sharing: URL?
     #endif
 
     private var changed: Bool { content?.text != nil && draft != content?.text }
@@ -155,9 +162,7 @@ struct SystemFileSheet: View {
                     Text(file.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer()
-                #if os(macOS)
                 fileActions
-                #endif
                 if content?.editable == true {
                     Button("Save") { save() }.buttonStyle(MusePrimaryButtonStyle())
                         .disabled(!changed || saving || !session.isConnected)
@@ -183,38 +188,77 @@ struct SystemFileSheet: View {
                         .accessibilityLabel(file.name)
                         .accessibilityIdentifier("systemfiles.editor")
                 } else {
-                    MuseEmptyState(title: "Not a text file", symbol: "doc",
-                                   detail: "\(ByteCountFormatter.string(fromByteCount: Int64(content.size), countStyle: .file)). Only text files open here.")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: 16) {
+                        MuseEmptyState(title: "Not a text file", symbol: "doc",
+                                       detail: "\(ByteCountFormatter.string(fromByteCount: Int64(content.size), countStyle: .file)). Only text files open here.")
+                        #if os(iOS)
+                        Button("Quick Look", systemImage: "eye") { quickLook() }
+                            .buttonStyle(MusePrimaryButtonStyle())
+                            .disabled(busy)
+                            .accessibilityIdentifier("systemfiles.quickLook.open")
+                        #endif
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else if error == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            #if os(macOS)
-            if let downloading {
-                ProgressView(value: downloading) { Text("Downloading \(file.name)…").font(.caption) }
+            if let progress = transfer.progress {
+                ProgressView(value: progress) { Text("Downloading \(file.name)…").font(.caption) }
                     .accessibilityIdentifier("systemfiles.progress")
             }
-            #endif
-            if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+            if let error = error ?? transfer.error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(MuseTheme.canvas)
         .interactiveDismissDisabled(changed)
         .task { await load() }
-        #if os(macOS)
         .quickLookPreview($preview)
-        .confirmationDialog("Delete \(file.name)?", isPresented: $confirmDelete) {
+        // A closed Quick Look's copy goes at once; whatever's left when the sheet closes, then.
+        .onChange(of: preview) { old, new in if new == nil, let old { transfer.discard(old) } }
+        .onDisappear { transfer.discardAll() }
+        #if os(iOS)
+        .sheet(isPresented: .init(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
+            if let url = sharing {
+                ShareSheet(url: url).ignoresSafeArea().onDisappear { transfer.discard(url) }
+            }
+        }
+        #endif
+        .confirmationDialog(SystemFileActions.deleteTitle(file), isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("It's deleted from your assistant's folder for good, and its space is free at once.")
+            Text(SystemFileActions.deleteMessage)
         }
-        #endif
     }
 
-    #if os(macOS)
+    private var busy: Bool { transfer.progress != nil || !session.isConnected }
+
+    #if os(iOS)
+    /// Quick Look, Share (Save to Files, or send it on) and Delete, for any file (D232, owner 2026-12-04), in a menu.
+    private var fileActions: some View {
+        Menu {
+            Button("Quick Look", systemImage: "eye") { quickLook() }
+                .accessibilityIdentifier("systemfiles.quickLook")
+            Button("Save or Share…", systemImage: "square.and.arrow.up") { share() }
+                .accessibilityIdentifier("systemfiles.share")
+            if SystemFileActions.canDelete(file) {
+                Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    .accessibilityIdentifier("systemfiles.delete")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.title3)
+        }
+        .accessibilityLabel("File actions")
+        .accessibilityIdentifier("systemfiles.actions")
+        .disabled(busy)
+    }
+
+    private func share() {
+        Task { if let url = await transfer.copy(file, from: session) { sharing = url } }
+    }
+    #else
     /// Quick Look, Save… and Delete, for any file (D232).
     private var fileActions: some View {
         HStack(spacing: 8) {
@@ -223,49 +267,30 @@ struct SystemFileSheet: View {
             Button { saveAs() } label: { Image(systemName: "square.and.arrow.down") }
                 .help("Save a copy").accessibilityLabel("Save a copy").accessibilityIdentifier("systemfiles.download")
             // A memory page is the assistant's to forget (memory_forget), not deleted here.
-            if !file.path.hasPrefix("memory/") {
+            if SystemFileActions.canDelete(file) {
                 Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
                     .help("Delete").accessibilityLabel("Delete").accessibilityIdentifier("systemfiles.delete")
             }
         }
         .buttonStyle(MuseQuietButtonStyle())
-        .disabled(downloading != nil || !session.isConnected)
-    }
-
-    private func quickLook() {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("KrewBot-files/\(UUID().uuidString)")
-        download(to: dir.appendingPathComponent(file.name), making: dir) { preview = $0 }
+        .disabled(busy)
     }
 
     private func saveAs() {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = file.name
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        download(to: url, making: nil) { _ in }
+        Task { _ = await transfer.save(file, to: url, from: session) }
     }
+    #endif
 
-    private func download(to url: URL, making dir: URL?, then: @escaping (URL) -> Void) {
-        downloading = 0
-        error = nil
-        Task {
-            defer { downloading = nil }
-            do {
-                if let dir { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
-                try await session.downloadSystemFile(file.path, to: url) { p in Task { @MainActor in if downloading != nil { downloading = p } } }
-                then(url)
-            } catch { self.error = error.localizedDescription }
-        }
+    private func quickLook() {
+        Task { if let url = await transfer.copy(file, from: session) { preview = url } }
     }
 
     private func delete() {
-        Task {
-            do {
-                try await session.deleteSystemFile(file.path)
-                dismiss()
-            } catch { self.error = error.localizedDescription }
-        }
+        Task { if await transfer.delete(file, from: session) { dismiss() } }
     }
-    #endif
 
     /// What the file is, above it (not part of it), for the assistant's own files, as Muse does.
     private var note: String? {
@@ -320,7 +345,8 @@ enum SystemFileText {
 
 #if os(iOS)
 /// System files on the iPhone, as Muse's (owner, 2026-12-02): from the Library's …, one folder a page, folders
-/// first; a folder opens its own page, a file opens to read and edit (SystemFileSheet).
+/// first; a folder opens its own page, a file opens to read and edit (SystemFileSheet), with Quick Look, Save or
+/// Share and Delete in its menu, and Delete on a swipe too (D232, owner 2026-12-04).
 struct PhoneSystemFolder: View {
     let session: Session
     /// The folder ("" is the assistant's folder).
@@ -329,6 +355,8 @@ struct PhoneSystemFolder: View {
     @State private var open: SystemFile?
     @State private var error: String?
     @State private var byName = true
+    /// The file Delete (a swipe) asks about.
+    @State private var deleting: SystemFile?
 
     private var sorted: [SystemFile] {
         let all = files ?? []
@@ -348,6 +376,11 @@ struct PhoneSystemFolder: View {
                             NavigationLink { PhoneSystemFolder(session: session, path: f.path) } label: { row(f) }
                         } else {
                             Button { open = f } label: { row(f) }.buttonStyle(.plain)
+                                .swipeActions(edge: .trailing) {
+                                    if SystemFileActions.canDelete(f) {
+                                        Button { deleting = f } label: { Label("Delete", systemImage: "trash") }.tint(MuseTheme.danger)
+                                    }
+                                }
                         }
                     }
                     .listRowBackground(MuseTheme.canvas)
@@ -371,8 +404,27 @@ struct PhoneSystemFolder: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: session.isConnected) { await load() }
         .refreshable { await load() }
+        // Copies left from an earlier time (the app quit with one open); no sheet is open while this shows.
+        .onAppear { if path.isEmpty { SystemFileCopies().discardAll() } }
         .sheet(item: $open, onDismiss: { Task { await load() } }) { file in SystemFileSheet(session: session, file: file) }
+        .confirmationDialog(deleting.map(SystemFileActions.deleteTitle) ?? "",
+                            isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { if let deleting { delete(deleting) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(SystemFileActions.deleteMessage)
+        }
         .accessibilityIdentifier("systemfiles.list")
+    }
+
+    private func delete(_ f: SystemFile) {
+        Task {
+            do {
+                try await session.deleteSystemFile(f.path)
+                files?.removeAll { $0.path == f.path }
+                error = nil
+            } catch { self.error = error.localizedDescription }
+        }
     }
 
     private func row(_ f: SystemFile) -> some View {
@@ -397,5 +449,13 @@ struct PhoneSystemFolder: View {
         guard session.isConnected else { return }
         do { files = try await session.systemFiles(in: path); error = nil } catch { self.error = error.localizedDescription }
     }
+}
+/// The share sheet for one file: Save to Files, or send it on.
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 #endif
