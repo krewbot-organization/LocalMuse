@@ -115,6 +115,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(info.checkIn.everyHours, 2)
         XCTAssertEqual(info.webSearch.service, "Anthropic web search")
         XCTAssertEqual(info.hosted, false)
+        XCTAssertEqual(info.size, "plus", "D235")
         XCTAssertEqual(info.alpha?.map(\.id), ["friends"])
         XCTAssertEqual(info.alpha?.first?.enabled, false)
         XCTAssertEqual(info.macLocked, true, "D137")

@@ -92,6 +92,7 @@ import type { Notifier } from "./push/notifier.ts";
 import { RelayPushNotifier, RoutedNotifier, type RelayPushDeps } from "./push/relay-push.ts";
 import { MacSleep, RESUME_PROMPT } from "./core/mac-sleep.ts";
 import { Parking } from "./core/parking.ts";
+import { machineSize } from "./core/machine-size.ts";
 import { procMemory, Quotas, scratchDir } from "./core/quotas.ts";
 import { quotaTools } from "./mcp/tools/quotas.ts";
 import { GatewayClock, InProcessClock, isUserAction, type WakeClock } from "./core/wake-clock.ts";
@@ -1883,6 +1884,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   }
   function serverInfo(): ServerInfo {
     const model = settings.model;
+    // D235: the Machine's size, so a guest's device sees the plan too (its account doesn't list the assistant).
+    const size = runsOn() === "hosted" ? machineSize() : undefined;
     return {
       serverId: settings.serverId,
       assistantName: settings.assistantName,
@@ -1915,6 +1918,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       setupDone: settings.setupDone,
       headless: !onMac,
       hosted: !!settingsFile.value.gateway?.url,
+      ...(size ? { size } : {}),
       ...(mac.locked ? { macLocked: true } : {}),
       ...(settingsFile.value.gateway?.publicUrl ? { gatewayUrl: settingsFile.value.gateway.publicUrl } : {}),
       model: {
