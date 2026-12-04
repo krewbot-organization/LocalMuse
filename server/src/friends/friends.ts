@@ -373,7 +373,7 @@ export class Friends {
     const rows = this.d.db
       .query(
         `SELECT i.jti, i.label, i.created_at, i.expires_at FROM friend_invites i JOIN relay_tickets t ON t.jti = i.jti
-         WHERE t.secret_hash IS NOT NULL AND t.tries < ? AND t.expires_at >= ? AND i.expires_at > ? ORDER BY i.created_at DESC`,
+         WHERE t.secret_hash IS NOT NULL AND t.tries < ? AND t.expires_at >= ? AND i.expires_at > ? ORDER BY i.created_at DESC, i.rowid DESC`,
       )
       .all(TICKET_TRIES, Math.floor(this.now() / 1000), this.now()) as Array<{
       jti: string;

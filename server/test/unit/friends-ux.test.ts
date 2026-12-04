@@ -221,3 +221,23 @@ describe("a friend's flood (#45)", () => {
     expect(count(db, "SELECT COUNT(*) AS n FROM friend_messages")).toBe(0);
   });
 });
+
+describe("open invites", () => {
+  test("invites made in the same millisecond still list newest first (F-5)", async () => {
+    let n = 0;
+    const { db, friends } = await setup({
+      ownName: () => "Ada",
+      now: () => 1_000_000,
+      gate: {
+        issueTicket: async (expiresAt: number) => {
+          const jti = `j${n++}`;
+          db.query("INSERT INTO relay_tickets (jti, expires_at, secret_hash) VALUES (?, ?, 'h')").run(jti, Math.floor(expiresAt / 1000));
+          return { ticket: "t", secret: "s", jti };
+        },
+        issuePass: async () => "pass",
+      },
+    });
+    for (const label of ["Zed", "Spare", "Bobby"]) await friends.createInvite(label);
+    expect(friends.openInvites().map((i) => i.label)).toEqual(["Bobby", "Spare", "Zed"]);
+  });
+});
