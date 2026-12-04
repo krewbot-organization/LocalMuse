@@ -73,7 +73,8 @@ enum RelayKeychain {
     /// caller mustn't take it for "no key yet" and replace the device's key, which would void every pass.
     /// `accessGroup`: a Keychain access group shared with an app extension (the push key, PushKey.swift); nil is
     /// the app's own.
-    static func read(account: String, accessGroup: String? = nil, service: String = service) throws -> Data? {
+    static func read(account: String, accessGroup: String? = nil, service: String = service,
+                     dataProtection: Bool = DataProtectionKeychain.on) throws -> Data? {
         var out: AnyObject?
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -83,7 +84,7 @@ enum RelayKeychain {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
-        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        let status = SecItemCopyMatching(DataProtectionKeychain.scoped(query, dataProtection) as CFDictionary, &out)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
         return out as? Data
@@ -100,22 +101,24 @@ enum RelayKeychain {
             kSecAttrAccessible as String: accessible,
         ]
         if let accessGroup { attrs[kSecAttrAccessGroup as String] = accessGroup }
-        let status = SecItemAdd(attrs as CFDictionary, nil)
+        let status = SecItemAdd(DataProtectionKeychain.scoped(attrs) as CFDictionary, nil)
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
-    static func delete(account: String, accessGroup: String? = nil, service: String = service) {
+    static func delete(account: String, accessGroup: String? = nil, service: String = service,
+                       dataProtection: Bool = DataProtectionKeychain.on) {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
         if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
-        SecItemDelete(query as CFDictionary)
+        SecItemDelete(DataProtectionKeychain.scoped(query, dataProtection) as CFDictionary)
     }
 
     /// The accounts of every item in `service` (and `accessGroup`, if given).
-    static func accounts(accessGroup: String? = nil, service: String = service) -> [String] {
+    static func accounts(accessGroup: String? = nil, service: String = service,
+                         dataProtection: Bool = DataProtectionKeychain.on) -> [String] {
         var out: AnyObject?
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -124,7 +127,8 @@ enum RelayKeychain {
             kSecMatchLimit as String: kSecMatchLimitAll,
         ]
         if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return [] }
+        guard SecItemCopyMatching(DataProtectionKeychain.scoped(query, dataProtection) as CFDictionary, &out) == errSecSuccess,
+              let items = out as? [[String: Any]] else { return [] }
         return items.compactMap { $0[kSecAttrAccount as String] as? String }
     }
 }

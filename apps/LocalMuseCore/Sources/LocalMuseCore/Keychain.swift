@@ -53,6 +53,55 @@ public enum CredentialStore {
     }
 }
 
+/// macOS keeps items in its file-based login keychain unless asked for the data-protection one, and the file one
+/// ignores ThisDeviceOnly: Time Machine and Migration Assistant copy it (audit #46). With `on`, every KrewBot item on
+/// the Mac goes to the data-protection keychain, and `migrate()` moves the existing ones there once. Off until it's
+/// tested that an updated app moves them without a macOS keychain dialog (UX review item 17). It needs the app's
+/// application-identifier entitlement (the release signing adds it with the Developer ID profile): a build without
+/// one gets errSecMissingEntitlement there, so ad hoc builds must keep it off. The iPhone has only that keychain.
+public enum DataProtectionKeychain {
+    public static var on = false
+    static let movedKey = "keychainDataProtectionMoved"
+
+    /// `query` for the data-protection keychain when `dataProtection` (macOS; unchanged elsewhere and when off).
+    public static func scoped(_ query: [String: Any], _ dataProtection: Bool = on) -> [String: Any] {
+        #if os(macOS)
+        guard dataProtection else { return query }
+        var q = query
+        q[kSecUseDataProtectionKeychain as String] = true
+        return q
+        #else
+        return query
+        #endif
+    }
+
+    /// Once (when on): the Mac's items from the login keychain into the data-protection one. An item that can't be
+    /// read or written stays where it is, and it's tried again at the next launch.
+    public static func migrate(defaults: UserDefaults = .standard) {
+        #if os(macOS)
+        guard on, !defaults.bool(forKey: movedKey) else { return }
+        var allMoved = true
+        let services: [(String, CFString)] = [
+            ("KrewBot", kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
+            (RelayKeychain.service, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
+            ("KrewBot.passcode", kSecAttrAccessibleWhenUnlockedThisDeviceOnly),
+        ]
+        for (service, accessible) in services {
+            for account in RelayKeychain.accounts(service: service, dataProtection: false) {
+                do {
+                    guard let data = try RelayKeychain.read(account: account, service: service, dataProtection: false) else { continue }
+                    try RelayKeychain.write(data, account: account, service: service, accessible: accessible)
+                    RelayKeychain.delete(account: account, service: service, dataProtection: false)
+                } catch {
+                    allMoved = false
+                }
+            }
+        }
+        if allMoved { defaults.set(true, forKey: movedKey) }
+        #endif
+    }
+}
+
 /// The app's own Keychain items out of the group it shares with its notification service extension. Before the
 /// app's own group came first in its entitlements, the shared group was the default, so items saved then (the
 /// device key, passes, the server's credentials, the passcode copy) landed in it; each moves to the app's group

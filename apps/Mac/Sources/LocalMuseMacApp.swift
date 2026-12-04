@@ -48,6 +48,8 @@ final class AppModel {
 
     init() {
         let test = UITestServer.credentials() != nil
+        // Before anything reads the Keychain (a no-op while DataProtectionKeychain is off, audit #46).
+        if !test { DataProtectionKeychain.migrate() }
         assistants = AssistantList(keepsAllConnected: true, defaults: test ? nil : .standard) { [unowned self] creds in
             self.makeSession(creds, test: test)
         }
@@ -196,7 +198,7 @@ final class AppModel {
         s.forgetLocalData()
         knownPending[s.credentials.serverId] = nil
         guard assistants.isEmpty else { return }
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "KrewBot"] as CFDictionary)
+        SecItemDelete(DataProtectionKeychain.scoped([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "KrewBot"]) as CFDictionary)
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
         AppMode.saved = .host
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("KrewBot")

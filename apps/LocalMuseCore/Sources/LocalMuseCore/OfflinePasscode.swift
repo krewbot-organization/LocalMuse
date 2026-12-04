@@ -116,7 +116,8 @@ public final class KeychainPasscodeStore: OfflinePasscodeStore {
     public init() {}
 
     private func query(_ serverId: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service, kSecAttrAccount as String: serverId]
+        DataProtectionKeychain.scoped([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
+                                       kSecAttrAccount as String: serverId])
     }
 
     public func load(_ serverId: String) -> OfflinePasscode? {
