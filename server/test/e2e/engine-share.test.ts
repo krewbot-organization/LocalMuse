@@ -14,12 +14,15 @@ test("on a fresh data folder the engines' own folders and the guard plugin are s
   try {
     const state = join(t.dirs.dataDir, "engines");
     for (const dir of ["opencode", "claude"]) expect(statSync(join(state, dir)).mode & 0o070).toBe(0o070);
-    expect(statSync(join(state, "opencode", "plugin", "krewbot-guard", "index.js")).mode & 0o040).toBe(0o040);
+    // The guard plugin (security audit #8): the server's, the engine user reads it and can't write it or its folder.
+    const plugin = join(t.dirs.dataDir, "opencode-guard");
+    expect(statSync(plugin).mode & 0o7777).toBe(0o2750);
+    expect(statSync(join(plugin, "index.js")).mode & 0o777).toBe(0o640);
+    expect(statSync(join(plugin, "index.js")).gid).toBe(process.getgid!());
     // A friend session's own engine folders too (found live on a hosted machine: OpenCode, as the engine
     // user, couldn't start in its owner-only folders, so every friend conversation failed at once).
     const friend = join(state, "friends", "state");
     for (const dir of ["opencode", "opencode/run", "opencode/tmp", "tmp"]) expect(statSync(join(friend, dir)).mode & 0o070).toBe(0o070);
-    expect(statSync(join(friend, "opencode", "plugin", "krewbot-guard", "index.js")).mode & 0o040).toBe(0o040);
   } finally {
     await t.stop();
     process.umask(umask);

@@ -15,7 +15,7 @@ import { encodePairingLink, type PairingPayload } from "../protocol/http.ts";
 import type { MigrationStatus } from "../protocol/models.ts";
 import type { Services } from "../app.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
-import { areaRoots, describe, snapshotDb, tableCounts, type Area, type FileEntry, type Manifest } from "./manifest.ts";
+import { AREAS, areaRoots, describe, snapshotDb, tableCounts, type Area, type FileEntry, type Manifest } from "./manifest.ts";
 import { Ssh, type Tunnel } from "./ssh.ts";
 import type { Check } from "./diagnostics.ts";
 import { DONE_MARKER, type ReceiverState } from "./receiver.ts";
@@ -173,7 +173,7 @@ export class Migration {
   private outgoing?: { privateJwk: JWK; abort: boolean };
   private pollTimer?: ReturnType<typeof setTimeout>;
   private code = "";
-  private sent: Record<Area, FileEntry[]> = { data: [], user: [] };
+  private sent: Record<Area, FileEntry[]> = { data: [], user: [], history: [] };
   /**
    * The pairing link for this Mac's own device on the new server (a relay ticket, minted before the final copy
    * so it's in the copied database), and when it runs out. In memory only: it carries the ticket's secret. It's
@@ -403,7 +403,7 @@ export class Migration {
       return { status: this.status() };
     }
     const send = running ? await this.outgoingRequest(true) : undefined;
-    this.sent = { data: [], user: [] };
+    this.sent = { data: [], user: [], history: [] };
     this.manifest = undefined;
     this.st = { phase: kvGet(s.db, CLOUD_KEY) ? "approved" : "idle", target: CLOUD_TARGET, checks: [], detail: APPROVED };
     this.set({});
@@ -471,7 +471,7 @@ export class Migration {
     await this.o.secrets.set(CLOUD_SECRET, JSON.stringify({ start: { ticket: a.ticket, key: a.key } }));
     const run = { ticket, key: a.key };
     this.cloudRun = run;
-    this.sent = { data: [], user: [] };
+    this.sent = { data: [], user: [], history: [] };
     this.set({ phase: "setting_up", target: CLOUD_TARGET, checks: this.st.checks, detail: "Preparing your assistant's new home" });
     void (async () => {
       const transport = await this.dialCloud(run, a.code);
@@ -710,12 +710,18 @@ export class Migration {
 
       const roots = areaRoots(s.paths);
       const files = {} as Record<Area, FileEntry[]>;
-      for (const area of ["data", "user"] as Area[]) files[area] = await describe(roots[area], this.sent[area]);
+      for (const area of AREAS) files[area] = await describe(roots[area], this.sent[area]);
       const differ = full
-        ? { data: files.data.map((f) => f.path), user: files.user.map((f) => f.path) }
-        : ((await this.call("POST", "/transfer/diff", files)) as Record<Area, string[]>);
-      for (const area of ["data", "user"] as Area[]) {
-        if (differ[area].length) await this.sendTar(area, roots[area], differ[area], tmp);
+        ? (Object.fromEntries(AREAS.map((a) => [a, files[a].map((f) => f.path)])) as Record<Area, string[]>)
+        : ((await this.call("POST", "/transfer/diff", files)) as Partial<Record<Area, string[]>>);
+      for (const area of AREAS) {
+        // A target older than the history area (2026-12-04) doesn't take it: the memory's pages move, its history doesn't.
+        const paths = differ[area] ?? [];
+        if (paths.length)
+          await this.sendTar(area, roots[area], paths, tmp).catch((err) => {
+            if (area !== "history" || !String(err).includes("bad area")) throw err;
+            log.warn("the new server doesn't take the memory's history: it starts a new one");
+          });
         this.sent[area] = files[area];
       }
       return { files, counts, secrets: Object.keys(values).length };
@@ -871,7 +877,7 @@ export class Migration {
     this.tunnel = undefined;
     if (this.ssh) await this.ssh.run(`${this.sudo} $S docker rm -f krewbot; $S docker volume rm krewbot`);
     this.st = { phase: "idle", checks: [] };
-    this.sent = { data: [], user: [] };
+    this.sent = { data: [], user: [], history: [] };
   }
 }
 

@@ -7,8 +7,13 @@ import { join, relative, sep } from "node:path";
 import type { Db } from "../db/database.ts";
 import type { Paths } from "../core/paths.ts";
 
-/** `data`: the server's private files that move (attachments). `user`: the visible folder (wiki, workspace, skills, Spaces). */
-export type Area = "data" | "user";
+/**
+ * `data`: the server's private files that move (attachments). `user`: the visible folder (wiki, workspace, skills,
+ * Spaces). `history`: the memory's git history, private since 2026-12-04 (a server before that has none, and sends it
+ * as memory/.git in `user`, which the new one moves in at its start: Wiki.init).
+ */
+export type Area = "data" | "user" | "history";
+export const AREAS: Area[] = ["data", "user", "history"];
 
 export interface FileEntry {
   path: string;
@@ -26,7 +31,7 @@ export interface Manifest {
 
 /** The roots of each area on this server. */
 export function areaRoots(paths: Paths): Record<Area, string> {
-  return { data: paths.attachments, user: paths.userDir };
+  return { data: paths.attachments, user: paths.userDir, history: paths.memoryHistory };
 }
 
 /** Files under `root`, relative, regular files only (no symlinks); skips the server's own dirs nested in a container's userDir. */

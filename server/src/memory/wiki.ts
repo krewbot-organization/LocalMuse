@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { logger } from "../core/log.ts";
+import { readInside, statInside, writeInside } from "../core/no-links.ts";
 import { bulletText } from "./facts.ts";
 
 const log = logger("memory");
@@ -62,8 +63,29 @@ export const FORGET_COMMIT = "Forget what the user asked";
 export const isUserCommit = (subject: string) => subject.startsWith("Edit ") || subject.startsWith("Undo the assistant's change to ");
 /** The one commit of the current pages after a broken repo was set aside. */
 export const RECOVERY_COMMIT = "Recovered memory";
-/** A broken repo is moved here (kept, never deleted), with when: `.git.broken-<time>`. */
+/** A broken repo is moved beside it (kept, never deleted), with when: `memory.git.broken-<time>` (`.git.broken-<time>` in the folder, before 2026-12-04). */
 export const BROKEN_PREFIX = ".git.broken-";
+/**
+ * The memory's git config, written whole at every start: nothing in it runs a program (security audit #5). fsync:
+ * each commit is on disk before git answers (objects, refs, index): a cloud Machine is suspended and may then be
+ * stopped (an image rollout) without the dirty pages ever written, and on staging the next boot found
+ * "refs/heads/main: reference broken", its commit failing and the server with it.
+ */
+const GIT_CONFIG = `[core]
+\trepositoryformatversion = 0
+\tfilemode = true
+\tbare = false
+\tlogallrefupdates = true
+\tfsync = added
+[user]
+\tname = KrewBot
+\temail = krewbot@localhost
+`;
+/**
+ * Every git call: no hooks, no fsmonitor, and no config but the repo's own (rewritten above), so no filter, diff or
+ * merge driver can run (the agent writes the work tree, .gitattributes included).
+ */
+const HARDENED = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"];
 
 /** One commit that touched a page. */
 export interface PageCommit {
@@ -74,7 +96,9 @@ export interface PageCommit {
 
 /**
  * The memory folder (design §7): SOUL.md and MEMORY.md in a git repo that the agent maintains with its file
- * tools. The server commits once per agent reply that changed it; undo is done by asking the agent.
+ * tools. The server commits once per agent reply that changed it; undo is done by asking the agent. The repo itself
+ * (`gitDir`) is in the server's private data folder, out of the agent's reach (security audit 2026-12-03, #5): the
+ * agent writes only the pages.
  */
 export class Wiki {
   /** git can't run concurrently in one repo: every git operation goes through this queue. */
@@ -91,6 +115,7 @@ export class Wiki {
 
   constructor(
     readonly dir: string,
+    readonly gitDir: string,
     private readonly o: { now?: () => number } = {},
   ) {}
 
@@ -102,10 +127,9 @@ export class Wiki {
 
   async init(): Promise<void> {
     mkdirSync(join(this.dir, PAGES), { recursive: true });
-    for (const [name, content] of Object.entries(SEED)) {
-      const path = join(this.dir, name);
-      if (!existsSync(path)) writeFileSync(path, content);
-    }
+    for (const [name, content] of Object.entries(SEED))
+      if (!lstatSync(join(this.dir, name), { throwIfNoEntry: false })) writeInside(this.dir, name, content);
+    this.adoptOldRepo();
     try {
       await this.setUp();
       return;
@@ -115,8 +139,8 @@ export class Wiki {
       log.warn("the memory's history is broken; setting it aside and starting it again", { error: String(err) });
     }
     try {
-      const aside = BROKEN_PREFIX + new Date(this.o.now?.() ?? Date.now()).toISOString().replace(/[:.]/g, "-");
-      renameSync(join(this.dir, ".git"), join(this.dir, aside));
+      const aside = `${this.gitDir}.broken-${new Date(this.o.now?.() ?? Date.now()).toISOString().replace(/[:.]/g, "-")}`;
+      renameSync(this.gitDir, aside);
       await this.setUp(RECOVERY_COMMIT);
       log.warn("the memory's history started again; the broken one is kept", { kept: aside });
     } catch (err) {
@@ -125,18 +149,40 @@ export class Wiki {
     }
   }
 
+  /**
+   * The repo that was in the folder (memory/.git, before 2026-12-04) moves to the private one, once: only a real
+   * folder (never a link), and only while there's no private repo yet. Its config and hooks are replaced (setUp),
+   * since the agent could write them. A .git left in the folder after that is the agent's: git never reads it.
+   */
+  private adoptOldRepo(): void {
+    const old = join(this.dir, ".git");
+    if (existsSync(this.gitDir) || !lstatSync(old, { throwIfNoEntry: false })?.isDirectory()) return;
+    mkdirSync(dirname(this.gitDir), { recursive: true });
+    try {
+      renameSync(old, this.gitDir);
+    } catch (err) {
+      // Another file system (a user folder elsewhere): leave it, and start a history of its own.
+      log.warn("couldn't move the memory's history into the data folder; starting a new one", { error: String(err) });
+      return;
+    }
+    rmSync(join(this.gitDir, "hooks"), { recursive: true, force: true });
+    log.info("moved the memory's history into the data folder");
+  }
+
   /** A repo for the pages (made when there's none), fsynced, checked readable, with the pages committed. */
   private async setUp(firstCommit = SETUP_COMMIT): Promise<void> {
-    const fresh = !existsSync(join(this.dir, ".git"));
+    const fresh = !existsSync(this.gitDir);
     if (fresh) {
       await this.git("init", "-q");
       await this.git("symbolic-ref", "HEAD", "refs/heads/main");
-      await this.git("config", "user.name", "KrewBot");
-      await this.git("config", "user.email", "krewbot@localhost");
     }
-    await this.durable(); // also on a repo made before this was set
-    mkdirSync(join(this.dir, ".git", "info"), { recursive: true });
-    writeFileSync(join(this.dir, ".git", "info", "exclude"), `${BROKEN_PREFIX}*\n${INDEX}\n`);
+    // Written whole, also on a repo made before fsync was set: only the server writes it now, but a repo moved from
+    // the folder had a config the agent could change.
+    // The server's alone: a repo moved from a container's shared folder kept the engine user's group.
+    chmodSync(this.gitDir, 0o700);
+    writeFileSync(join(this.gitDir, "config"), GIT_CONFIG);
+    mkdirSync(join(this.gitDir, "info"), { recursive: true });
+    writeFileSync(join(this.gitDir, "info", "exclude"), `${BROKEN_PREFIX}*\n${INDEX}\n`);
     if (!fresh) {
       // Its refs and the objects they reach are readable (a broken ref or a truncated object fails here).
       await this.git("rev-parse", "--verify", "HEAD");
@@ -146,14 +192,14 @@ export class Wiki {
     await this.commitNow(fresh ? firstCommit : SETUP_COMMIT);
   }
 
+  /** A page's text; "" when there's none, or when it's a link or not a regular file (logged: the agent may plant one). */
   read(name: string): string {
-    const path = join(this.dir, name);
-    return existsSync(path) ? readFileSync(path, "utf8") : "";
+    return readInside(this.dir, name) ?? "";
   }
 
   write(name: string, content: string, commitMessage: string): Promise<string | undefined> {
     return this.serialized(async () => {
-      writeFileSync(join(this.dir, name), content);
+      writeInside(this.dir, name, content);
       return this.commitNow(commitMessage);
     });
   }
@@ -171,7 +217,7 @@ export class Wiki {
       if (!pages) return undefined;
       for (const [name, content] of Object.entries(pages)) {
         if (content === null) rmSync(join(this.dir, name), { force: true });
-        else writeFileSync(join(this.dir, name), content);
+        else writeInside(this.dir, name, content);
       }
       return this.commitNow(commitMessage);
     });
@@ -224,10 +270,13 @@ export class Wiki {
       for (const name of [SOUL, USER, MEMORY, NOW, ...this.pagePaths()]) {
         const text = this.read(name);
         if (whole.includes(name)) rmSync(join(this.dir, name));
-        else if (text.split("\n").some(matches)) writeFileSync(join(this.dir, name), dropLines(text, matches));
+        else if (text.split("\n").some(matches)) writeInside(this.dir, name, dropLines(text, matches));
       }
       await this.commitNow(FORGET_COMMIT);
       for (const f of readdirSync(this.dir)) if (f.startsWith(BROKEN_PREFIX)) rmSync(join(this.dir, f), { recursive: true, force: true });
+      const aside = `${basename(this.gitDir)}.broken-`;
+      for (const f of readdirSync(dirname(this.gitDir)))
+        if (f.startsWith(aside)) rmSync(join(dirname(this.gitDir), f), { recursive: true, force: true });
       if (this.historyOff) return true;
       const stream = await this.gitBytes(["fast-export", "--all", "--signed-tags=strip", "--reencode=yes"]);
       await this.gitBytes(["fast-import", "--force", "--quiet"], scrubExport(stream, matches, whole));
@@ -239,12 +288,13 @@ export class Wiki {
     });
   }
 
-  /** The pages under pages/, as paths (`pages/<slug>.md`). */
+  /** The pages under pages/, as paths (`pages/<slug>.md`): regular files only, never a link. */
   pagePaths(): string[] {
     const dir = join(this.dir, PAGES);
-    if (!existsSync(dir)) return [];
-    return readdirSync(dir)
-      .map((f) => `${PAGES}/${f}`)
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => `${PAGES}/${e.name}`)
       .filter((p) => PAGE_PATH.test(p));
   }
 
@@ -263,7 +313,7 @@ export class Wiki {
           .trim();
         const title = first.length > INDEX_LINE ? `${first.slice(0, INDEX_LINE - 1)}…` : first || slug;
         const bullets = text.split("\n").filter(bulletText).length;
-        return { page, slug, title, bullets, at: statSync(join(this.dir, page)).mtimeMs };
+        return { page, slug, title, bullets, at: statInside(this.dir, page)?.mtimeMs ?? 0 };
       })
       .sort((a, b) => b.bullets - a.bullets || b.at - a.at)
       .map(({ page, slug, title }) => ({ page, slug, title }));
@@ -329,18 +379,9 @@ export class Wiki {
     return this.serialized(() => (this.historyOff ? Promise.resolve("") : this.git("show", `${hash}^:${name}`).catch(() => "")));
   }
 
-  /**
-   * Each commit on disk before git answers (objects, refs, index): a cloud Machine is suspended and may then be
-   * stopped (an image rollout) without the dirty pages ever written, and on staging the next boot found
-   * "refs/heads/main: reference broken", its commit failing and the server with it.
-   */
-  private async durable(): Promise<void> {
-    await this.git("config", "core.fsync", "added");
-  }
-
   private async commitNow(message: string): Promise<string | undefined> {
     // Every writer comes through here (a reply, a pass, an edit, Undo), so the index is never stale (design §7).
-    writeFileSync(join(this.dir, INDEX), this.indexLines().join("\n") + "\n");
+    writeInside(this.dir, INDEX, this.indexLines().join("\n") + "\n");
     if (this.historyOff) return undefined;
     const status = await this.git("status", "--porcelain");
     if (!status.trim()) return undefined;
@@ -350,12 +391,12 @@ export class Wiki {
   }
 
   private async gitBytes(args: string[], input?: Uint8Array): Promise<Uint8Array> {
-    const p = Bun.spawn(["git", ...args], {
+    const p = Bun.spawn(["git", ...HARDENED, ...args], {
       cwd: this.dir,
       stdin: input ?? "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      env: this.env(),
     });
     const [out, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited]);
     if (code !== 0) throw new Error(`git ${args[0]} failed: ${err.trim()}`);
@@ -363,15 +404,22 @@ export class Wiki {
   }
 
   private async git(...args: string[]): Promise<string> {
-    const p = Bun.spawn(["git", ...args], {
-      cwd: this.dir,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    });
+    const p = Bun.spawn(["git", ...HARDENED, ...args], { cwd: this.dir, stdout: "pipe", stderr: "pipe", env: this.env() });
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     if (code !== 0) throw new Error(`git ${args[0]} failed: ${err.trim()}`);
     return out;
+  }
+
+  /** The private repo for the folder's pages; no system or global config (the user's own may name hooks or drivers). */
+  private env(): Record<string, string | undefined> {
+    return {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_DIR: this.gitDir,
+      GIT_WORK_TREE: this.dir,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+    };
   }
 }
 

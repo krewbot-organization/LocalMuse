@@ -880,7 +880,7 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   summary), made smaller. To be built in three steps: (1) facts, pages, the index, the after-chat pass and the
   protection of the user's edits; (2) memory search, the nightly pass and NOW.md; (3) forgetting. Until each
   step ships, the two pages above it stay as they are.
-  - **The folder** (`~/KrewBot/memory`, still a git repo):
+  - **The folder** (`~/KrewBot/memory`, still a git repo, its history kept in the data folder since 2026-12-03, §9):
     - **SOUL.md**, who the assistant is: it may edit it and tells you; the passes never write it.
     - **USER.md**, who you are: name, how to address you, time zone, work, preferences. Small (~0.5k tokens)
       and stable, so it stays separate from MEMORY.md.
@@ -933,7 +933,7 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     user's confirmation, under the wiki's lock: the facts are retracted, the lines removed (a "Forget" commit
     Undo refuses), the matching messages deleted from `messages_fts` (the chats stay readable), and the
     folder's history rewritten with core git (`fast-export`, the lines dropped from every blob,
-    `fast-import --force`, then reflog expiry, `gc --prune=now`, and the `.git.broken-*` copies deleted). It
+    `fast-import --force`, then reflog expiry, `gc --prune=now`, and the `memory.git.broken-*` copies deleted). It
     says "forgotten" only when no stored object and no search finds it. Commit subjects survive the rewrite, so
     edit protection keeps working (tested on a scratch repo, 2026-12-02). Out of reach, and the plan says so:
     backups (Time Machine, the user's own `/data` backups), telemetry already sent, compaction checkpoints and
@@ -1153,6 +1153,31 @@ Full detail is in [permissions.md](permissions.md).
   and checks every press, whatever its button (`"none"` included: pointerdown still fires).
 - **Accepted:** the Mac app trusts whatever answers on 127.0.0.1:47110 in host mode (only another macOS user
   on the same Mac could exploit it). **Skipped:** checking the App Attest assertion counter at the relay.
+
+**Security audit of 2026-12-03 (the sandbox and the folders the agent writes):**
+
+- **The kernel profile is the boundary where the string guard can't be** (inline code runs freely, D3): the
+  sandboxed profile refuses Apple Events (`appleevent-send`) except to the apps set to Always for "Control
+  other apps" (an allow to that app's bundle ID; the card's button reads "Always for <app>"), and the Shortcuts
+  command. Driving any other app, from a script or osascript, goes through run_outside_sandbox's card, and the
+  guard sends `osascript` to an app not set to Always there directly. No Always for apps that run code (Finder,
+  Terminal, iTerm, System Events, Script Editor, Shortcuts, Automator…). Both profiles refuse launchd job
+  creation and writes to the crontab folder; full access keeps Apple Events.
+- **The run folder and the OpenCode guard plugin are the server's:** every profile denies writes to the run
+  folder (the Claude sandbox wrapper and profile, written again before every start) and to the plugin's own
+  folder in the data folder (`opencode-guard`; in a container, read-only to the engine user), written again and
+  checked before every OpenCode start. The plugin's check-in secret is read once and taken out of OpenCode's
+  environment, and `/ready` takes it once.
+- **The memory's history is private:** its git repo lives in the data folder (`memory.git`; a `memory/.git` is
+  moved there once, its hooks and config replaced), every git call runs with no hooks, fsmonitor, system or
+  global config, so no filter or diff driver runs, and live migration carries it as its own area. The server
+  reads and writes memory pages and Spaces only as regular files reached without a link (a linked page reads as
+  empty, and is logged; a write replaces a link instead of following it), and copies attachments into the
+  workspace only as new files, never through a link.
+- **Uploads read like curl and wget read them** (`--json`, `-F`/`-T` attached, `@file`, `--data-*`, `-G`,
+  `--url-query`, `-K`; wget's `--post-*`, `--body-*`, `--method`, `-e`): a speed bump, not a boundary (a GET
+  with data in its URL and inline code still send). gh's read allows and git's push ask are matched on the
+  subcommand (git's global options dropped).
 
 **Every ask can be eased (the owner's guideline, 2026-11-26):** for anything the agent asks about, the user
 should have a way to stop being asked when they want it: an Always scoped as narrowly as makes sense, or an

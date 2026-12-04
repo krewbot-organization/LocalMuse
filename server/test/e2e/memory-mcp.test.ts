@@ -13,7 +13,7 @@ afterAll(async () => {
 beforeEach(() => t.fake.reset());
 
 const gitLog = async (dir: string) => {
-  const p = Bun.spawn(["git", "log", "--format=%s"], { cwd: dir, stdout: "pipe" });
+  const p = Bun.spawn(["git", "--git-dir", join(t.dirs.dataDir, "memory.git"), "log", "--format=%s"], { cwd: dir, stdout: "pipe" });
   return (await new Response(p.stdout).text()).trim().split("\n");
 };
 
@@ -24,7 +24,11 @@ describe("memory wiki", () => {
     const pages = [...new Bun.Glob("*.md").scanSync(memory)].sort();
     expect(pages).toEqual(["INDEX.md", "MEMORY.md", "NOW.md", "SOUL.md", "USER.md"]);
     // The index is rebuilt on every commit and never committed.
-    const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: memory }).stdout.toString().trim().split("\n").sort();
+    const tracked = Bun.spawnSync(["git", "--git-dir", join(t.dirs.dataDir, "memory.git"), "ls-files"], { cwd: memory })
+      .stdout.toString()
+      .trim()
+      .split("\n")
+      .sort();
     expect(tracked).toEqual(["MEMORY.md", "NOW.md", "SOUL.md", "USER.md"]);
   });
 

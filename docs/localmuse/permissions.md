@@ -139,8 +139,22 @@ sandbox stays off. The OpenCode block below is one generated output, not the sou
 
 ## Notes
 
-- **Rule order:** the last matching rule wins, so cautious rules go last. A mid-pattern `*` rule can be
-  beaten by putting the keyword in an argument (e.g. `gh pr create --title list`).
+- **Rule order:** the last matching rule wins, so cautious rules go last. A mid-pattern `*` rule could be
+  beaten by putting the keyword in an argument or a redirect (`gh auth token > view`): an allow now holds only
+  when the command's subcommand alone allows it too (gh's command and subcommand, git without its global options
+  such as `-C`, `-c`, `--git-dir`, `--work-tree`; security audit 2026-12-03, #40).
+- **The upload card is a speed bump, not a boundary (security audit 2026-12-03, #35):** curl's and wget's
+  arguments are read the way they read them (`--json`, `-F`/`-T` with the value attached, `@file` anywhere,
+  `--data-*`, `-G` with data, `--url-query`, `-K`; wget's `--post-*`, `--body-*`, `--method`, `-e`), and any
+  body, form, file, method or option file asks. A GET with the data in its URL, a download tool we don't read, and
+  code in another language (`python3 -c`, `node -e`, run freely by D3) still send without a card. No network
+  proxy or egress allow-list (layer D) stands behind it.
+- **App control and persistence at the kernel (security audit 2026-12-03, #9):** the sandboxed profile refuses
+  Apple Events, except to the apps the user set to Always for "Control other apps" (a per-app allow of
+  `appleevent-send` to the app's bundle ID; never offered for apps that run code: Finder, Terminal, System
+  Events, Script Editor, iTerm, Shortcuts…), and the Shortcuts command. Driving any other app goes through the
+  "Run outside the sandbox" card. Both profiles refuse launchd job creation and writes to the crontab folder;
+  full access keeps Apple Events.
 - **Verified in OpenCode v1.19.5** (KrewBot moved to 2.3.2 on 2026-11-23; OpenCode's own permission rules now
   allow everything but Code Mode, subagents and `question`, and the guard plugin is the gate):
   - bash commands are parsed with tree-sitter, and each part of a pipe, `&&` chain or `$(…)` is checked;

@@ -116,7 +116,7 @@ const dir = mkdtempSync(join(tmpdir(), "lm-hosted-browser-"));
 const build = (runsOn: "mac" | "hosted" | "server", paired: Platform[]) =>
   buildSystemInstructions({
     assistantName: "Muse",
-    wiki: new Wiki(dir),
+    wiki: new Wiki(dir, `${dir}.git`),
     memoryDir: dir,
     workspaceDir: dir,
     skillsDir: dir,

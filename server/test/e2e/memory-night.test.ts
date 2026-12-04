@@ -24,7 +24,8 @@ beforeEach(() => t.fake.reset());
 
 const read = (name: string) => (existsSync(join(memory, name)) ? readFileSync(join(memory, name), "utf8") : "");
 const facts = () => t.app.services.db.query("SELECT * FROM facts ORDER BY at, id").all() as Fact[];
-const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: memory }).stdout.toString();
+const git = (...args: string[]) =>
+  Bun.spawnSync(["git", "--git-dir", join(t.dirs.dataDir, "memory.git"), ...args], { cwd: memory }).stdout.toString();
 /** A page written the way a reply writes it (the agent's commit), its bullets recorded as facts. */
 const agentWrites = async (page: string, text: string) => {
   writeFileSync(join(memory, page), text);
@@ -226,7 +227,9 @@ describe("memory_search and memory_forget", () => {
     expect(facts().some((f) => /zorbel/i.test(f.text + f.quote))).toBe(false);
     expect(t.app.services.chats.search("Zorbel", 10)).toHaveLength(0);
     // Every stored object: no old version, no commit message holds it; the history and its subjects are still there.
-    const objects = Bun.spawnSync(["git", "cat-file", "--batch-all-objects", "--batch"], { cwd: memory }).stdout.toString();
+    const objects = Bun.spawnSync(["git", "--git-dir", join(t.dirs.dataDir, "memory.git"), "cat-file", "--batch-all-objects", "--batch"], {
+      cwd: memory,
+    }).stdout.toString();
     expect(objects.toLowerCase()).not.toContain("zorbel");
     expect(git("log", "--format=%s")).toContain("Set up memory");
     // Chats not read yet could say it again: the after-chat pass starts after them.

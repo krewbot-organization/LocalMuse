@@ -12,6 +12,13 @@ export interface SandboxPaths {
   /** KrewBot's private files the agent must never touch (database, secrets, certs, host token). */
   protectedPaths: string[];
   /**
+   * KrewBot's folders the engine reads but never writes (security audit 2026-12-03, #8 and #65): the run folder, where
+   * the sandbox wrappers and profiles are, and the OpenCode guard plugin's folder.
+   */
+  readOnly?: string[];
+  /** Sandboxed: the apps (bundle IDs) the agent's commands may send Apple Events to, set to Always by the user. */
+  appleEvents?: string[];
+  /**
    * Ports the agent may not connect to, on any address: Chrome's DevTools (KrewBot's, and the user's Chrome on
    * 9222), where a connection drives the browser with no card (security review 2026-11-25).
    */
@@ -20,6 +27,38 @@ export interface SandboxPaths {
 
 const q = (p: string) => JSON.stringify(p); // SBPL strings use the same escaping as JSON
 
+const bundleIds = new Map<string, string | undefined>();
+/**
+ * An app's bundle ID by its name ("Notes" → com.apple.Notes), for an Apple Events allow: the app in the system's or
+ * the user's Applications folders. shortcut: apps installed elsewhere aren't found, so driving them stays outside the
+ * sandbox (their Always still runs them with no card there); search Spotlight if that's ever missed.
+ */
+export function bundleIdOf(app: string, home = process.env.HOME ?? ""): string | undefined {
+  if (process.platform !== "darwin" || !/^[^/]+$/.test(app)) return undefined;
+  if (bundleIds.has(app)) return bundleIds.get(app);
+  let id: string | undefined;
+  for (const dir of [
+    "/System/Applications",
+    "/System/Applications/Utilities",
+    "/Applications",
+    "/Applications/Utilities",
+    `${home}/Applications`,
+  ]) {
+    const p = Bun.spawnSync([
+      "/usr/bin/plutil",
+      "-extract",
+      "CFBundleIdentifier",
+      "raw",
+      "-o",
+      "-",
+      `${dir}/${app}.app/Contents/Info.plist`,
+    ]);
+    if (p.exitCode === 0 && (id = p.stdout.toString().trim())) break;
+  }
+  bundleIds.set(app, id || undefined);
+  return id || undefined;
+}
+
 /**
  * Sandboxed (the default): read and write only the workspace and memory, plus what the engine needs.
  * KrewBot's private files and credential stores stay closed. A "Use this file" card has no Always (D4).
@@ -27,9 +66,16 @@ const q = (p: string) => JSON.stringify(p); // SBPL strings use the same escapin
 export function sandboxedProfile(p: SandboxPaths): string {
   // No LaunchServices (security review 2026-11-25): an app `open` starts runs outside the sandbox, so
   // `open x.command` ran anything. Opening something on the Mac goes through run_outside_sandbox's card.
+  // No Apple Events (security audit 2026-12-03, #9) except to the apps set to Always: telling Finder or Terminal to
+  // open a script ran it outside too. Nor the Shortcuts command (a shortcut can run a shell script): both go through
+  // that card as well.
   return `(version 1)
 (allow default)
 (deny lsopen)
+(deny appleevent-send)
+${(p.appleEvents ?? []).map((id) => `(allow appleevent-send (appleevent-destination ${q(id)}))`).join("\n")}
+(deny process-exec (literal "/usr/bin/shortcuts"))
+${PERSISTENCE}
 (deny file-read* file-write* (subpath ${q(p.home)}))
 (allow file-read* file-write*
   ${[...p.writable, p.engineState].map((d) => `(subpath ${q(d)})`).join("\n  ")})
@@ -57,6 +103,12 @@ export const FULL_ACCESS_READ_ONLY = [
 ];
 const FILES = new Set([".netrc", ".docker/config.json", ".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".profile"]);
 /**
+ * Nothing starts by itself later, in either mode (the forbidden list's persistence group, at the kernel's level,
+ * security audit #9): no launchd jobs, no crontab (its files; macOS also refuses a sandboxed setuid crontab).
+ */
+const PERSISTENCE = `(deny job-creation)
+(deny file-write* (subpath "/private/var/at"))`;
+/**
  * A session answering (or asking) a friend (friends.md): deny-by-default. It may run the engine binary and
  * read what it needs to start (its own folders, the system libraries, a few devices), read and write only its
  * own working and engine-state folders and the temp folders, and connect only to the model endpoint and our
@@ -79,6 +131,7 @@ export function friendSessionProfile(p: {
   /** The engine binaries' folders (and our run folder, where the sandbox wrappers live): read and run. */
   readable: string[];
   protectedPaths: string[];
+  readOnly?: string[];
   tmp: string[];
   /** The model endpoint's host and port, when it isn't on this machine. */
   remote?: { port: number };
@@ -112,7 +165,7 @@ export function friendSessionProfile(p: {
 (allow network-inbound (local ip "localhost:*"))
 (allow system-socket)
 ${p.remote ? `(allow network-outbound (remote tcp "*:${p.remote.port}"))` : ""}
-${protectedRules({ protectedPaths: p.protectedPaths } as SandboxPaths)}
+${protectedRules(p)}
 `;
 }
 
@@ -124,6 +177,7 @@ export function fullAccessProfile(p: SandboxPaths): string {
   };
   return `(version 1)
 (allow default)
+${PERSISTENCE}
 (deny file-read* file-write*
   ${FULL_ACCESS_CLOSED.map(at).join(" ")})
 (deny file-write*
@@ -132,13 +186,14 @@ ${protectedRules(p)}
 `;
 }
 
-function protectedRules(p: SandboxPaths): string {
+function protectedRules(p: Pick<SandboxPaths, "protectedPaths" | "closedPorts" | "readOnly">): string {
   // "*:port", not "localhost:port": localhost misses ::ffff:127.0.0.1 (measured on macOS 15).
   // Bind is closed too, so a command can't take the port and make the server pick another one mid-turn.
   const ports = p.closedPorts?.length
     ? `\n(deny network-outbound\n  ${p.closedPorts.map((n) => `(remote ip "*:${n}")`).join("\n  ")})` +
       `\n(deny network-bind\n  ${p.closedPorts.map((n) => `(local ip "*:${n}")`).join("\n  ")})`
     : "";
-  if (!p.protectedPaths.length) return ports.trim();
-  return `(deny file-read* file-write*\n  ${p.protectedPaths.map((d) => `(subpath ${q(d)})`).join("\n  ")})${ports}`;
+  const readOnly = p.readOnly?.length ? `\n(deny file-write*\n  ${p.readOnly.map((d) => `(subpath ${q(d)})`).join("\n  ")})` : "";
+  if (!p.protectedPaths.length) return (readOnly + ports).trim();
+  return `(deny file-read* file-write*\n  ${p.protectedPaths.map((d) => `(subpath ${q(d)})`).join("\n  ")})${readOnly}${ports}`;
 }
