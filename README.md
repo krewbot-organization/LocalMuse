@@ -37,7 +37,12 @@ Tailscale node, the Docker image and the design ([Repository](#repository) has t
   </tr>
 </table>
 
-<!-- mac screenshot: docs/screenshots/mac-chat-light.png -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mac-chat-dark.png">
+    <img src="docs/screenshots/mac-chat-light.png" width="100%" alt="The Mac app: booking dinner in the browser, waiting for approval">
+  </picture>
+</p>
 
 The data in these is made up (`apps/scripts/screenshots.sh` takes them from a demo server).
 
