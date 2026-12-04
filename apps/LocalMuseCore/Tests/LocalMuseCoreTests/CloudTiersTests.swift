@@ -140,6 +140,37 @@ final class CloudTiersTests: XCTestCase {
         XCTAssertTrue(PlanFacts(status: theirs, aid: "A", owner: true, platform: .iPhone).tierKnown)
     }
 
+    // D235: a guest sees the plan from the size the assistant's server says, read-only; an older server says none.
+    func testAGuestSeesThePlanTheServerSays() throws {
+        let theirs = try status(subscription: #"{"state":"active","autoRenew":true,"tier":"pro"}"#)
+        for platform in [PlanFacts.Platform.iPhone, .mac] {
+            let guest = PlanFacts(status: theirs, aid: "not-on-this-account", owner: false, platform: platform, serverSize: "plus")
+            XCTAssertTrue(guest.tierKnown)
+            XCTAssertEqual(guest.tier, .plus)
+            XCTAssertFalse(guest.owner)
+            XCTAssertFalse(guest.canChange)
+            XCTAssertEqual(CloudTier.allCases.map(guest.action), [.none, .current, .none], "no Upgrade or Downgrade")
+            XCTAssertFalse(guest.waitsForSleep, "no Apply now")
+            XCTAssertNil(guest.pendingText(locale: utc))
+            XCTAssertNil(guest.storageText)
+        }
+        // Not signed in to the cloud at all: the server's size still says it.
+        XCTAssertEqual(PlanFacts(status: nil, aid: "A", owner: false, platform: .iPhone, serverSize: "pro").tier, .pro)
+        // An older server (no size) or one from the future: today's hidden state.
+        XCTAssertFalse(PlanFacts(status: theirs, aid: "not-on-this-account", owner: false, platform: .iPhone, serverSize: nil).tierKnown)
+        XCTAssertFalse(PlanFacts(status: theirs, aid: "not-on-this-account", owner: false, platform: .iPhone, serverSize: "huge").tierKnown)
+    }
+
+    // D235: for the owner the account's status wins over what the server says.
+    func testTheOwnersStatusWinsOverTheServersSize() throws {
+        let s = try status(assistant: #","size":"base""#, subscription: #"{"store":"appstore","state":"active","autoRenew":true,"tier":"pro"}"#)
+        let f = PlanFacts(status: s, aid: "A", owner: true, platform: .iPhone, serverSize: "plus")
+        XCTAssertEqual(f.tier, .pro)
+        XCTAssertEqual(f.size, .base)
+        XCTAssertTrue(f.waitsForSleep)
+        XCTAssertEqual(f.action(.plus), .downgrade)
+    }
+
     // Review of #103: Apply now's "Restarting…" ends once the Machine runs the plan, the plan changes, or after 2 min.
     func testRestartingEnds() throws {
         let waiting = try status(assistant: #","size":"base""#, subscription: #"{"state":"active","autoRenew":true,"tier":"plus"}"#)

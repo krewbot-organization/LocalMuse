@@ -83,7 +83,8 @@ public enum CloudTier: String, Codable, CaseIterable, Sendable, Comparable {
     public static func < (a: CloudTier, b: CloudTier) -> Bool { a.rank < b.rank }
 }
 
-/// The plan screen's facts for one hosted assistant (D231, D236), from the account's status.
+/// The plan screen's facts for one hosted assistant (D231, D236), from the account's status; a guest's from the size its
+/// server says (D235).
 public struct PlanFacts: Equatable, Sendable {
     public enum Platform: Sendable { case iPhone, mac }
 
@@ -102,8 +103,9 @@ public struct PlanFacts: Equatable, Sendable {
     }
 
     public var tier: CloudTier
-    /// Whether `tier` is known: the account lists the assistant (an admin's is Base). A guest's account doesn't (D196),
-    /// so a guest's plan isn't shown rather than guessed.
+    /// Whether `tier` is known: the account lists the assistant (an admin's is Base), or, for a guest's account, which
+    /// doesn't (D196), the assistant's server says its Machine's size (D235). An older server doesn't: a guest's plan
+    /// isn't shown then, rather than guessed.
     public var tierKnown: Bool
     /// The size the Machine runs now (D226): differs from `tier` until the next sleep or Apply now.
     public var size: CloudTier?
@@ -120,11 +122,14 @@ public struct PlanFacts: Equatable, Sendable {
     /// does a purchase in the group switch it rather than buy a second one, billed twice.
     public var thisAppleID: Bool
 
-    public init(status: AccountStatus?, aid: String?, owner: Bool, platform: Platform, thisAppleID: Bool = true) {
+    /// `serverSize`: the size the assistant's server says it runs on (ServerInfo.size), used only when the account
+    /// doesn't list the assistant: the account's status wins for its owner.
+    public init(status: AccountStatus?, aid: String?, owner: Bool, platform: Platform, thisAppleID: Bool = true, serverSize: String? = nil) {
         let a = status?.hostedAssistants.first { $0.aid == aid } ?? (aid == nil ? status?.hostedAssistants.first : nil)
+        let told = a == nil ? serverSize.flatMap(CloudTier.init(rawValue:)) : nil
         subscription = a?.subscription
-        tier = a?.subscription?.tier.flatMap(CloudTier.init(rawValue:)) ?? .base
-        size = a?.size.flatMap(CloudTier.init(rawValue:))
+        tier = a?.subscription?.tier.flatMap(CloudTier.init(rawValue:)) ?? told ?? .base
+        size = a?.size.flatMap(CloudTier.init(rawValue:)) ?? told
         storage = a?.storage
         let h = status?.hosted.first { $0.aid == a?.aid }
         hoursUsed = h?.uptimeHours
@@ -132,7 +137,7 @@ public struct PlanFacts: Equatable, Sendable {
         sellable = status?.sellable
         // A guest's account doesn't hold the assistant (D196): only its owner's lists it with its subscription.
         self.owner = owner && a != nil
-        tierKnown = a != nil
+        tierKnown = a != nil || told != nil
         self.platform = platform
         self.thisAppleID = thisAppleID
     }

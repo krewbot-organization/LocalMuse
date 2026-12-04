@@ -133,13 +133,14 @@ struct PlanSection: View {
         let mine = true
         #endif
         return PlanFacts(status: account.status, aid: session.credentials.relay?.aid, owner: !session.isGuestHere, platform: platform,
-                         thisAppleID: mine)
+                         thisAppleID: mine, serverSize: session.info?.size)
     }
 
     var body: some View {
         let f = facts
         Section {
-            // A guest's account doesn't list the assistant: its plan isn't known here, so it isn't guessed.
+            // A guest's account doesn't list the assistant: its plan is the size its server says (D235); an older
+            // server's isn't known here, so it isn't guessed.
             if f.tierKnown { LabeledContent("Plan", value: f.tier.name).accessibilityIdentifier("plan.tier") }
             if let storage = f.storageText { LabeledContent("Storage used", value: storage).accessibilityIdentifier("plan.storage") }
             if let hours = f.hoursText { LabeledContent("Hours this month", value: hours).accessibilityIdentifier("plan.hours") }

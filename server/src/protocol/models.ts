@@ -1225,6 +1225,12 @@ export const ServerInfo = Type.Object({
     description:
       "A gateway hosts this assistant (settings.json gateway.url): devices sign in with Apple (the cloud's D165) or a paired Mac adds one, through the relay; no Tailscale, no setup on a Mac (C5)",
   }),
+  size: Type.Optional(
+    Type.Union([Type.Literal("base"), Type.Literal("plus"), Type.Literal("pro")], {
+      description:
+        "Hosted: the Machine's size (the cloud's D233), as the Machine knows it; every device sees the plan from it, a guest's too (D235). Absent off hosted, from older servers, or when the size isn't known",
+    }),
+  ),
   gatewayUrl: Type.Optional(
     Type.String({
       description: "Hosted: the gateway's public address (settings.json gateway.publicUrl), for credentials that came without it (g=)",

@@ -937,6 +937,9 @@ public struct ServerInfo: Codable, Hashable, Sendable {
     /// (contract C5, D135).
     /// Optional (missing = not hosted): snapshots cached before it was added still decode.
     public var hosted: Bool?
+    /// Hosted: the Machine's size, "base", "plus" or "pro" (the cloud's D233), as the Machine knows it: a guest's plan
+    /// (D235), whose account doesn't list the assistant. Absent off hosted and from older servers.
+    public var size: String?
     /// Hosted: the gateway's public address (settings.json `gateway.publicUrl`), for credentials that
     /// came without it (`g=`). Absent from older servers and self-hosted ones.
     public var gatewayUrl: String?

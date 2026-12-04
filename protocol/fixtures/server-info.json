@@ -26,6 +26,7 @@
  "headless": false,
  "macLocked": true,
  "hosted": false,
+ "size": "plus",
  "model": {
   "provider": "anthropic",
   "model": "claude-opus-5-5",
