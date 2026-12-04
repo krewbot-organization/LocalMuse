@@ -3,9 +3,11 @@ import { existsSync, mkdirSync } from "node:fs";
 import type { EventHub } from "../core/events.ts";
 import { logger } from "../core/log.ts";
 import type { BrowserInfo, Cookie } from "../protocol/models.ts";
+import type { VideoTrack } from "../relay/video-track.ts";
 import { type Challenge, challengeOn, checkboxOf, detectChallenge, widgetLoading } from "./challenge.ts";
 import { conceal, findChrome, launchChrome, reveal, type Engine } from "./chrome.ts";
-import type { Tab } from "./tab.ts";
+import type { ScreenVideo } from "./screen-video.ts";
+import { HIDDEN_WINDOWS, type Tab } from "./tab.ts";
 import { connectUserChrome, type AllowResult, type PortFileReader } from "./user-chrome.ts";
 import { CHROME_DATA } from "./profile-import.ts";
 
@@ -42,6 +44,8 @@ interface Open {
   takenOver: boolean;
   title: string;
   watchers: Map<string, FrameSink>;
+  /** The connection watching it as video (the screen streams one page at a time), and how to stop that. */
+  video?: { watcherId: string; keyframe(): void; stop(): void };
   /** The screencast running, or its start in progress (stops listening when resolved). */
   cdp?: Promise<() => void>;
   /** A stop of the screencast in progress: a new start waits for it (Chromium refuses a second start). */
@@ -56,6 +60,8 @@ interface Open {
   cards?: string[];
   /** While the user has it: what they did (counts only, never what they typed), for the log and the agent. */
   use?: { since: number; clicks: number; keys: number; chars: number };
+  /** The user's input still landing: the next waits for it (the apps send without waiting for replies). */
+  inputs?: Promise<unknown>;
 }
 
 export interface BrowsersOptions {
@@ -110,6 +116,10 @@ export interface BrowsersOptions {
   checkboxWaitMs?: { before: number; after: number };
   /** Brings a page's window up for the user; tests pass their own. */
   reveal?: (page: Tab) => Promise<void>;
+  /** KrewBot's windows are hidden and paint nothing (a Mac); tests pass their own. */
+  hiddenWindows?: boolean;
+  /** The screen the browser is on, as video (a hosted server): watchers whose connection has a video track get it. */
+  screenVideo?: ScreenVideo;
 }
 
 /**
@@ -263,6 +273,8 @@ export class Browsers {
     } finally {
       this.opening--;
     }
+    // A new tab comes up in front: the page streamed as video stays in front (the stream is that part of the screen).
+    for (const o of this.open.values()) if (o.video) void o.page.bringToFront();
     const id = `b${++this.counter}`;
     const b: Open = { id, chatId, page, lastUsedAt: this.now(), takenOver: false, title: "", watchers: new Map() };
     this.open.set(id, b);
@@ -359,15 +371,15 @@ export class Browsers {
         b.lastUsedAt <= now - idleMs,
     );
     // One the user is watching doesn't go blank under them: it closes when they stop watching.
-    for (const b of done) if (b.watchers.size) b.finished = true;
-    const closing = done.filter((b) => !b.watchers.size);
+    for (const b of done) if (watched(b)) b.finished = true;
+    const closing = done.filter((b) => !watched(b));
     for (const b of closing) await this.close(b.id);
     if (closing.length) log.info("closed the finished task's browsers", { chatId, ids: closing.map((b) => b.id) });
     return closing.map((b) => b.id);
   }
 
   private async closeIfFinished(b: Open): Promise<void> {
-    if (b.finished && !b.watchers.size && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= this.now()) await this.close(b.id);
+    if (b.finished && !watched(b) && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= this.now()) await this.close(b.id);
   }
 
   setTakenOver(id: string, takenOver: boolean): BrowserInfo {
@@ -537,8 +549,19 @@ export class Browsers {
     }, this.o.challengePollMs ?? 2_000);
   }
 
-  /** The user's own input while they've taken the browser over. */
-  async input(
+  /**
+   * The user's own input while they've taken the browser over, one after another in the order it came: the apps
+   * send each at once without waiting for the reply to the last (design §14, 2026-12-04).
+   */
+  input(id: string, p: Parameters<Browsers["inputNow"]>[1]): ReturnType<Browsers["inputNow"]> {
+    const b = this.open.get(id);
+    if (!b) return Promise.reject(new Error("That browser is closed"));
+    const run = (b.inputs ?? Promise.resolve()).then(() => this.inputNow(id, p));
+    b.inputs = run.catch(() => {});
+    return run;
+  }
+
+  private async inputNow(
     id: string,
     p: {
       kind: "click" | "down" | "move" | "up" | "scroll" | "key" | "text" | "copy" | "cut" | "paste" | "selectAll" | "word";
@@ -624,6 +647,39 @@ export class Browsers {
     return () => void this.unwatch(id, watcherId);
   }
 
+  /**
+   * Streams the page to a connection's video track instead (design §14, 2026-12-04): a hosted server's screen,
+   * one page at a time, brought to the front. The page's size, or undefined when it can't (no video here, the
+   * device didn't take the track, the screen streams another page): the watcher then gets JPEG frames (`watch`).
+   * Watched again on the same connection: a fresh key frame (the app opened the live view).
+   */
+  async watchVideo(
+    id: string,
+    watcherId: string,
+    track: VideoTrack,
+    maxWidth: number,
+  ): Promise<{ width: number; height: number } | undefined> {
+    const b = this.open.get(id);
+    if (!b) throw new Error("That browser is closed");
+    if (!this.o.screenVideo || !track.open) return undefined;
+    if (b.video?.watcherId === watcherId) b.video.keyframe();
+    else if ([...this.open.values()].some((o) => o.video)) return undefined;
+    else {
+      await b.page.bringToFront();
+      const r = await b.page.evaluate(() => ({
+        x: screenX,
+        y: screenY + outerHeight - innerHeight,
+        width: innerWidth,
+        height: innerHeight,
+      }));
+      const region = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+      const s = this.o.screenVideo.stream(region, Math.min(maxWidth, VIEWPORT.width), track);
+      b.video = { watcherId, keyframe: s.keyframe, stop: s.stop };
+      log.info("streaming a browser as video", { id, page: region, picture: { width: s.width, height: s.height } });
+    }
+    return b.page.viewport().catch(() => VIEWPORT);
+  }
+
   /** A connection stops watching (it left the viewer). */
   unwatchConnection(id: string, watcherId: string): Promise<void> {
     return this.unwatch(id, watcherId);
@@ -658,10 +714,12 @@ export class Browsers {
       shooting = false;
     };
     // KrewBot's hidden window paints nothing, so the screencast sends no frames at all (0 in 4 s, measured
-    // 2026-11-22): when it's been quiet, screenshots go instead (taking one paints the page too).
+    // 2026-11-22): when it's been quiet, screenshots go instead (taking one paints the page too). A window that
+    // paints (Linux) sends a frame on each change: a quiet screencast there is a still page, and screenshots of it
+    // only cost CPU (a hosted machine throttled by them dropped the phone, 2026-12-04).
     let lastFrame = 0;
     const quiet = setInterval(() => {
-      if (b.watchers.size && Date.now() - lastFrame > 400) void shoot();
+      if ((this.o.hiddenWindows ?? HIDDEN_WINDOWS) && b.watchers.size && Date.now() - lastFrame > 400) void shoot();
     }, 200);
     const stop = tab.cdp.on(
       "Page.screencastFrame",
@@ -722,6 +780,10 @@ export class Browsers {
   private async unwatch(id: string, watcherId: string): Promise<void> {
     const b = this.open.get(id);
     if (!b) return;
+    if (b.video?.watcherId === watcherId) {
+      b.video.stop();
+      b.video = undefined;
+    }
     b.watchers.delete(watcherId);
     if (!b.watchers.size && b.cdp) await this.stopScreencast(b);
     await this.closeIfFinished(b);
@@ -742,7 +804,7 @@ export class Browsers {
     const cutoff = now - (this.o.idleMs ?? IDLE_MS);
     for (const b of [...this.open.values()]) {
       // A bot check nobody solved counts as taken over: it expires with its hold like any other wait.
-      const waiting = (b.takenOver && !b.challenge) || b.watchers.size > 0 || (b.heldUntil ?? 0) > now;
+      const waiting = (b.takenOver && !b.challenge) || watched(b) || (b.heldUntil ?? 0) > now;
       if (b.lastUsedAt < cutoff && !waiting) {
         log.info("closing idle browser", { id: b.id });
         await this.close(b.id);
@@ -769,6 +831,8 @@ export class Browsers {
     if (!b) return;
     this.open.delete(id);
     b.watchers.clear();
+    b.video?.stop();
+    b.video = undefined;
     this.o.events.publish({ type: "browser.closed", browserId: id });
     this.o.onClosed?.(id, b.chatId);
   }
@@ -839,4 +903,9 @@ async function downloadedChromium(): Promise<string> {
   const p = Bun.spawn([process.execPath, cli, "install", "chromium"], { stdout: "ignore", stderr: "pipe" });
   if ((await p.exited) !== 0) throw new Error(`Couldn't download the browser: ${(await new Response(p.stderr).text()).slice(0, 300)}`);
   return exe;
+}
+
+/** Someone is watching it: as frames, or as video. */
+function watched(b: Open): boolean {
+  return b.watchers.size > 0 || !!b.video;
 }

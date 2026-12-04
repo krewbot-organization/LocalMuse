@@ -23,6 +23,7 @@ import { Joiner, MAX_JOINED_BYTES, MAX_JOINED_BYTES_BEFORE_PASS, splitMessage } 
 import type { RelayGate } from "./gate.ts";
 import type { RelayLink, Room, Via } from "./link.ts";
 import { sign, verify, type Identity } from "./signed.ts";
+import { addVideoTrack, type VideoTrack } from "./video-track.ts";
 
 /** A friend invite's ticket (friends.md) has a jti with this prefix: it can only make a friend. */
 export const FRIEND_TICKET_PREFIX = "friend:";
@@ -72,6 +73,8 @@ interface Session {
   via: Via;
   pc?: Pc;
   dc?: Dc;
+  /** The live video track offered with the channel (only where the browser can be streamed as video). */
+  video?: VideoTrack;
   serve?: { message(text: string): Promise<void>; closed(): void };
   /** The hello is being handled: later messages wait in `early` until it's served. */
   helloing?: boolean;
@@ -192,6 +195,8 @@ export class RelaySessions {
         admit(did: string, hello: Record<string, unknown>, ticket: string | undefined): Promise<string | undefined>;
         attach(did: string, peer: DevicePeer): { message(text: string): Promise<void>; closed(): void };
       };
+      /** The browser can be streamed as video here (a hosted server's screen): sessions offer a video track. */
+      video?: () => boolean;
       now?: () => number;
       /** Tests shorten it. */
       helloTimeoutMs?: number;
@@ -298,6 +303,8 @@ export class RelaySessions {
       clearTimeout(s.lostTimer);
       if (state === "disconnected") s.lostTimer = setTimeout(() => this.end(s, "peer lost"), this.d.lostPeerMs ?? LOST_PEER_MS);
     });
+    // Before the channel, so one offer has both. An app that can't play video rejects it (and gets JPEG frames).
+    if (this.d.video?.()) s.video = addVideoTrack(pc);
     const dc = pc.createDataChannel("rpc");
     s.dc = dc;
     dc.onOpen(() => {
@@ -547,6 +554,7 @@ export class RelaySessions {
       close: () => this.end(s, "closed by the server"),
       terminate: () => this.end(s, "closed by the server"),
       getBufferedAmount: () => dc.bufferedAmount(),
+      ...(s.video ? { video: s.video } : {}),
     };
     s.serve = attach(peer);
     if (s.joiner) s.joiner.maxBytes = MAX_JOINED_BYTES;

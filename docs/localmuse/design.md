@@ -1759,7 +1759,24 @@ Messages and container behaviour:
   - **The user's Chrome:** the assistant's tab lives in a minimized window that can be shorter than the page
     (laid out at 1280×832), and Chrome's screencast only has the window's part (measured: 1280×716, at half
     the Retina sharpness). Then the live view gets full screenshots of the page instead, one at a time, at
-    most 5 a second.
+    most 5 a second. Only where the window paints nothing (the Mac); on Linux a still page costs nothing
+    (2026-12-04: the 5-a-second screenshots on still pages helped throttle a shared-CPU cloud machine, its
+    timers fired 10 s late, and the phone's connection dropped every ~40 s during take-over).
+  - **The cloud live view is video** (owner, 2026-12-04): a hosted assistant streams the page as H.264 on a
+    WebRTC video track of the same peer connection as the data channel, offered with it, so it's ready when
+    the connection is. ffmpeg (in the image, built with only screen capture, scaling, still-frame dropping and
+    libx264) captures the page's part of Chrome's Xvfb screen, sized to the device's view (at most 1280 px
+    wide), up to 30 fps, nothing while the page is still, low-latency settings (no B-frames, no lookahead).
+    A lost packet is asked for at once (NACK) and resent (RTX); the rate steps down on loss (30 → 20 → 12 → 6
+    → 3 fps) or a starved CPU, and back up after a clean while. One page streams at a time; another watched
+    at once gets JPEG frames. Opening the live view asks for a fresh key frame; the app shows the last picture,
+    dimmed, at once until live video comes (aim: live within about 1 s). The iPhone and Mac apps play it
+    with VideoToolbox. By capability: the server offers the track only when it can stream (hosted, ffmpeg
+    present), an app asks for video (`browser.watch` `video: {width}`) only when it took the track, and an
+    older app (built without media) rejects the track and still gets JPEG frames. A Mac host keeps JPEG.
+  - **Input doesn't wait** (2026-12-04): taps, keys and scrolls go out at once, in order, without waiting
+    for the reply to the one before; the server lands them in that order; replies (keyboard, selection,
+    copied text) and errors are handled as they come. iPhone and Mac, cloud and Mac host.
   - Mac: the trackpad and the mouse wheel scroll the page under the pointer.
   - Snapshots start with the focused field and open dialogs, which pages often put at their very end (past
     the 30,000-character cut).

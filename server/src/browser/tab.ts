@@ -97,7 +97,7 @@ const NAMED_BY_CONTENT = new Set([
 ]);
 
 /** Only a Mac hides KrewBot's windows (or minimizes the user's Chrome's); elsewhere they're on a screen and paint. */
-const HIDDEN_WINDOWS = process.platform === "darwin";
+export const HIDDEN_WINDOWS = process.platform === "darwin";
 
 /** Thrown for things the agent should hear about plainly (a stale ref, an element that isn't visible). */
 export class TabError extends Error {}

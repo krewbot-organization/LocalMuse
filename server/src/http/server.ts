@@ -17,6 +17,7 @@ import { MODEL_PROXY_PREFIX } from "../runtime/model-proxy.ts";
 import { notification, type RpcRouter } from "../rpc/router.ts";
 import { lanBindAddresses, type LanBind, type LanCertificate } from "../net/tls.ts";
 import type { NamedCert } from "../tailscale/system-cert.ts";
+import type { VideoTrack } from "../relay/video-track.ts";
 
 /** Files are shown, never run: an HTML or SVG file opened from here can't script this server's origin. */
 const FILE_HEADERS = { "x-content-type-options": "nosniff", "content-security-policy": "sandbox" };
@@ -64,6 +65,8 @@ export interface DevicePeer {
   getBufferedAmount(): number;
   /** Cut off now, without a closing handshake. */
   terminate(): void;
+  /** A relay session's live video track (relay/video-track.ts), when it was offered. */
+  video?: VideoTrack;
 }
 
 export interface ListenOptions {
@@ -502,6 +505,7 @@ export class HttpServers {
       },
       onClose: (fn) => closers.add(fn),
       backedUp: () => ws.getBufferedAmount() > 256 * 1024,
+      ...(ws.video ? { video: ws.video } : {}),
     });
     if (reply && ws.readyState === 1) ws.send(reply);
   }

@@ -399,6 +399,8 @@ final class RelayAttempt: @unchecked Sendable {
     private var pc: PeerConnection?
     /// The channel once the assistant opened it; closed with the attempt if it fails before the pass.
     private var dc: DataChannel?
+    /// The video track, when the assistant offered one.
+    private var video: DataChannel?
     private var sessionId: String?
     /// The relay's ice said it had no TURN for this session ("limited" or "unavailable"): STUN only.
     private var turn: String?
@@ -536,6 +538,11 @@ final class RelayAttempt: @unchecked Sendable {
         pc.onStateChange = { [weak self] state in
             if state == .failed || state == .closed { self?.fail(.closed(state == .failed ? "connection failed" : "connection closed")) }
         }
+        // The cloud browser's video track, offered with the channel by a hosted assistant (design §14).
+        pc.onTrack = { [weak self] track in
+            guard let self else { return track.close() }
+            self.lock.withLock { self.video = track }
+        }
         pc.onDataChannel = { [weak self] dc in
             guard let self else { return dc.close() }
             let keep: Bool = self.lock.withLock {
@@ -613,18 +620,18 @@ final class RelayAttempt: @unchecked Sendable {
     // MARK: - ending
 
     private func succeed(pass: String, deviceId: String, dc: DataChannel) {
-        let (c, pc, socket, budget): (CheckedContinuation<RelayChannel, Error>?, PeerConnection?, URLSessionWebSocketTask?, HostedBudget?) =
+        let (c, pc, socket, budget, video): (CheckedContinuation<RelayChannel, Error>?, PeerConnection?, URLSessionWebSocketTask?, HostedBudget?, DataChannel?) =
             lock.withLock {
-                guard !done else { return (nil, nil, nil, nil) }
+                guard !done else { return (nil, nil, nil, nil, nil) }
                 done = true
                 defer { continuation = nil }
-                return (continuation, self.pc, self.socket, self.budget)
+                return (continuation, self.pc, self.socket, self.budget, self.video)
             }
         guard let c, let pc, let socket else { return }
         // The relay normally lets go of the socket once the channel is up ({t:"connected"}); a relay that doesn't
         // keeps the session only while the socket is open, so the connection holds it until it ends.
         c.resume(returning: RelayChannel(pass: pass, deviceId: deviceId, channel: dc, peer: pc, socket: socket, urlSession: session,
-                                         budget: budget))
+                                         budget: budget, video: video.map(BrowserVideo.init(track:))))
     }
 
     /// The task waiting on it was cancelled: end it now (or as soon as it starts).

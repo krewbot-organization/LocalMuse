@@ -530,7 +530,38 @@ export const Methods = {
     result: Type.Object({ mime: Type.String(), data: Type.String({ description: "base64" }) }),
   },
   "browsers.list": { params: Empty, result: list("browsers", BrowserInfo) },
-  "browser.watch": { params: Type.Object({ id: Type.String() }), result: Ok },
+  "browser.watch": {
+    params: Type.Object({
+      id: Type.String(),
+      video: Type.Optional(
+        Type.Object(
+          {
+            width: Type.Integer({
+              minimum: 1,
+              maximum: 4096,
+              description: "The live view's width in pixels: the picture is at most this wide (and 1280)",
+            }),
+          },
+          {
+            description:
+              "This app plays the connection's video track: the server sends the page on it when it can (absent: JPEG browser.frame events)",
+          },
+        ),
+      ),
+    }),
+    result: Type.Object({
+      ok: Type.Literal(true),
+      video: Type.Optional(
+        Type.Object(
+          { width: Type.Integer(), height: Type.Integer() },
+          {
+            description:
+              "The page comes on the video track, at this size in CSS pixels (what browser.input takes); absent: as browser.frame events",
+          },
+        ),
+      ),
+    }),
+  },
   "browser.unwatch": { params: Type.Object({ id: Type.String() }), result: Ok },
   "browser.takeOver": { params: Type.Object({ id: Type.String() }), result: one("browser", BrowserInfo) },
   "browser.handBack": { params: Type.Object({ id: Type.String() }), result: one("browser", BrowserInfo) },

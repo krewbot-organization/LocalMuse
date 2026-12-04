@@ -37,3 +37,17 @@ usage reporting off (`BH_TELEMETRY=0`). It runs on Python and these packages; th
 | typing_extensions | 4.16.0 | PSF-2.0 | `typing_extensions-4.16.0.LICENSE.txt` |
 | certifi | 2026.10.23 | MPL-2.0, unmodified; source at https://github.com/certifi/python-certifi | `certifi-2026.10.23.LICENSE.txt`, `MPL-2.0.txt` |
 | Python (CPython) | 3.12.16 | PSF-2.0 | `python-3.12.16.LICENSE.txt` |
+
+## FFmpeg and x264 (the cloud image)
+
+The hosted assistant's container image (`container/Dockerfile`) includes an [FFmpeg](https://ffmpeg.org)
+n7.1.2 program built with [x264](https://www.videolan.org/developers/x264.html) (both GPL-2.0-or-later,
+built with `--enable-gpl`), to stream the live browser as video. It runs as a separate program, unmodified;
+KrewBot's code doesn't link it. FFmpeg's source is at https://git.ffmpeg.org/ffmpeg.git, tag n7.1.2 (the
+Dockerfile names the commit); x264 is the Debian package `libx264-dev` of the image's base, whose source
+Debian publishes. Neither is in the Mac or iPhone apps.
+
+## libsrtp
+
+The apps' WebRTC library (libdatachannel) is built with media support, which includes
+[libsrtp](https://github.com/cisco/libsrtp) (BSD-3-Clause), used unmodified.

@@ -220,6 +220,8 @@ public final class Connection: NSObject, @unchecked Sendable, URLSessionWebSocke
     public var relayPass: String? { relay?.pass }
     /// A hosted assistant's monthly hours, from 80%, as the relay said them when this connect woke it (cloud D82).
     public var hostedBudget: HostedBudget? { relay?.budget }
+    /// The cloud browser's video on this connection, when a hosted assistant offered its track (design §14).
+    public var browserVideo: BrowserVideo? { relay?.video }
     /// The largest frame either way (the relay's channel has a limit; the WebSocket's is maximumMessageSize).
     private let maxFrameBytes: Int?
     private let lock = NSLock()
@@ -327,8 +329,12 @@ public final class Connection: NSObject, @unchecked Sendable, URLSessionWebSocke
         finish(.closed)
     }
 
-    /// Send a request and decode its result.
-    public func call<R: Decodable>(_ method: String, _ params: some Encodable = EmptyParams(), as: R.Type = R.self) async throws -> R {
+    /// Send a request and decode its result. `sent` runs once it's on its way (or failed before), for callers that
+    /// send the next one without waiting for this one's reply, in order (BrowserInputQueue).
+    public func call<R: Decodable>(_ method: String, _ params: some Encodable = EmptyParams(), as: R.Type = R.self,
+                                   sent: (@Sendable () -> Void)? = nil) async throws -> R {
+        var sent = sent
+        defer { sent?() }
         guard task != nil || relay != nil else { throw ConnectionError.closed }
         let id: Int = lock.withLock { defer { nextId += 1 }; return nextId }
         let frame = try JSONEncoder().encode(RequestFrame(id: id, method: method, params: params))
@@ -336,7 +342,10 @@ public final class Connection: NSObject, @unchecked Sendable, URLSessionWebSocke
             throw ConnectionError.rpc(code: -32600, message: "That's too large to send from here.")
         }
         let text = String(decoding: frame, as: UTF8.self)
+        let onTheWay = sent
+        sent = nil
         let data: Data = try await withCheckedThrowingContinuation { c in
+            defer { onTheWay?() }
             let open: Bool = lock.withLock {
                 if finished { return false }
                 pending[id] = c

@@ -5,6 +5,7 @@ import { logger } from "../core/log.ts";
 import { ErrorCodes, Methods, type MethodName, type ParamsOf, type Results } from "../protocol/methods.ts";
 import type { EventEnvelope } from "../protocol/events.ts";
 import type { Device } from "../protocol/models.ts";
+import type { VideoTrack } from "../relay/video-track.ts";
 
 const log = logger("rpc");
 
@@ -18,6 +19,8 @@ export interface RpcContext {
   connectionId?: string;
   /** This connection's send queue is backed up (live data like browser frames should skip a beat). */
   backedUp?: () => boolean;
+  /** This connection's live video track (a relay session that offered one): the browser goes on it as video. */
+  video?: VideoTrack;
 }
 
 export type Handler<M extends MethodName> = (params: ParamsOf<M>, ctx: RpcContext) => Promise<Results[M]> | Results[M];

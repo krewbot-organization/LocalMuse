@@ -19,10 +19,8 @@ struct BrowserView: View {
     @State private var error: String?
     @State private var busy = false
     @State private var confirmClose = false
-    /// The user's input, sent in order one at a time; text typed meanwhile goes in one call. iPhone: with
-    /// where to show the edit menu if the input leaves text selected or a field focused.
-    @State private var queue: [(input: BrowserInput, menuAt: CGPoint?)] = []
-    @State private var sending = false
+    /// The user's input, each sent at once and in order without waiting for the last reply (BrowserInputQueue).
+    @State private var inputs: BrowserInputQueue?
     /// Mac: the page has the keyboard (after a click on it).
     @FocusState private var pageFocused: Bool
     #if os(macOS)
@@ -182,10 +180,13 @@ struct BrowserView: View {
     }
 
     @ViewBuilder private func screen(_ b: BrowserInfo, lift: CGFloat) -> some View {
-        if let frame = session.browserFrames[browserId], let image = platformImage(frame.jpeg) {
+        if let frame = session.browserFrames[browserId], let image = platformImage(frame) {
             image
                 .resizable()
                 .aspectRatio(CGFloat(frame.width) / CGFloat(max(frame.height, 1)), contentMode: .fit)
+                // The last picture, at once, until the live one comes (design §14).
+                .opacity(frame.live ? 1 : 0.5)
+                .overlay { if !frame.live { ProgressView() } }
                 #if os(iOS)
                 .scaleEffect(zoom)
                 .offset(pan)
@@ -408,34 +409,22 @@ struct BrowserView: View {
 
     #endif
 
-    /// Sends the user's input in order, one call at a time (each waits for the page); characters typed while
-    /// one is on its way go together in the next call. After a tap the iPhone keyboard follows the page:
-    /// up on a field, down elsewhere.
+    /// Sends the user's input at once, in order, without waiting for the reply to the last (BrowserInputQueue).
+    /// After a tap the iPhone keyboard follows the page: up on a field, down elsewhere.
     private func enqueue(_ input: BrowserInput, menuAt: CGPoint? = nil) {
-        queue.append((input, menuAt))
-        guard !sending else { return }
-        sending = true
-        Task {
-            while !queue.isEmpty {
-                var (next, menuAt) = queue.removeFirst()
-                while next.kind == .text, let more = queue.first?.input, more.kind == .text, (next.text ?? "").count + (more.text ?? "").count <= 5000 {
-                    next.text = (next.text ?? "") + (queue.removeFirst().input.text ?? "")
-                }
-                // A trackpad sends many small scrolls: one call for those that piled up.
-                while next.kind == .scroll, let more = queue.first?.input, more.kind == .scroll {
-                    next.deltaY = (next.deltaY ?? 0) + (queue.removeFirst().input.deltaY ?? 0)
-                }
-                do {
-                    let r = try await session.browserInput(next)
-                    if let typing = r.typing { keyboardUp = typing }
-                    // What the page copied goes on this device's clipboard, as in a browser here.
-                    if let copied = r.copied { copyToClipboard(copied) }
-                    if let s = r.selected { selected = s }
-                    if let menuAt, r.selected == true || r.typing == true { menu = PageMenu(at: menuAt) }
-                    error = nil
-                } catch { self.error = error.localizedDescription }
+        let q = inputs ?? BrowserInputQueue { [session] input, sent in try await session.browserInput(input, sent: sent) }
+        inputs = q
+        q.enqueue(input) { result in
+            switch result {
+            case .success(let r):
+                if let typing = r.typing { keyboardUp = typing }
+                // What the page copied goes on this device's clipboard, as in a browser here.
+                if let copied = r.copied { copyToClipboard(copied) }
+                if let s = r.selected { selected = s }
+                if let menuAt, r.selected == true || r.typing == true { menu = PageMenu(at: menuAt) }
+                error = nil
+            case .failure(let e): error = e.localizedDescription
             }
-            sending = false
         }
     }
 
@@ -1123,6 +1112,18 @@ struct LoginCard: View {
             } catch { self.error = error.localizedDescription }
         }
     }
+}
+
+/// A browser's picture: a video frame, or its JPEG.
+func platformImage(_ frame: BrowserFrame) -> Image? {
+    if let cg = frame.image {
+        #if os(iOS)
+        return Image(uiImage: UIImage(cgImage: cg))
+        #else
+        return Image(nsImage: NSImage(cgImage: cg))
+        #endif
+    }
+    return platformImage(frame.jpeg)
 }
 
 func platformImage(_ data: Data) -> Image? {

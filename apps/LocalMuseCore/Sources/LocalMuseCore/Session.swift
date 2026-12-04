@@ -4,10 +4,13 @@
 // need a connection (a dozing assistant is woken and waited for).
 import Foundation
 import Network
+import CoreGraphics
 import Observation
 import os
 #if os(macOS)
 import AppKit
+#else
+import UIKit
 #endif
 
 @MainActor
@@ -75,7 +78,8 @@ public final class Session {
     public private(set) var newFriend: Friend?
     /// Your invites nobody has opened yet (loadFriendInvites); an invite opened becomes a friend and leaves it.
     public private(set) var openFriendInvites: [FriendOpenInvite] = []
-    /// The latest screencast frame of each browser being watched (JPEG).
+    /// The latest picture of each browser being watched (a JPEG frame, or a video frame from a hosted assistant); a
+    /// browser watched before keeps its last one, not live, so a live view opens on it at once (design §14).
     public private(set) var browserFrames: [String: BrowserFrame] = [:]
     /// Each Space's latest save (saveSpaceState), which reads wait for.
     private var spaceSaves: [String: Task<Void, Error>] = [:]
@@ -2335,7 +2339,7 @@ public final class Session {
         let before = browserWatchCalls[id]
         let call = Task { () -> Error? in
             _ = await before?.value
-            do { try await conn().watchBrowser(id) } catch { return error }
+            do { try await watch(id, on: conn()) } catch { return error }
             return nil
         }
         browserWatchCalls[id] = Task { _ = await call.value }
@@ -2354,7 +2358,11 @@ public final class Session {
             guard browserWatches[id] == nil else { return } // watched again meanwhile: the watch stays
             // Only on the connection that has the watch: a dozing assistant isn't woken to end one it no longer has.
             if let c = connection, state == .connected { try? await c.unwatchBrowser(id) }
-            if browserWatches[id] == nil { browserFrames[id] = nil }
+            if browserWatches[id] == nil {
+                // Its last picture stays, dimmed, for the next time it opens.
+                browserFrames[id]?.live = false
+                if videoBrowser == id { videoBrowser = nil }
+            }
         }
         browserWatchCalls[id] = call
         await call.value
@@ -2367,13 +2375,43 @@ public final class Session {
             browserWatchCalls[id] = Task {
                 _ = await before?.value
                 guard browserWatches[id] != nil, connection === c else { return }
-                try? await c.watchBrowser(id)
+                try? await watch(id, on: c)
             }
         }
     }
+
+    /// The browser the connection's video track shows now (its pictures go to browserFrames[id]).
+    @ObservationIgnored private var videoBrowser: String?
+
+    /// Watches a browser on a connection: as video when the connection has the cloud browser's track (the server
+    /// says whether the page comes there; it doesn't for a second page at once), else as JPEG frames. Watching it
+    /// again (the live view opening) gets a fresh key frame from the server.
+    private func watch(_ id: String, on c: Connection) async throws {
+        guard let video = c.browserVideo, video.isOpen else { try await c.watchBrowser(id); return }
+        guard let page = try await c.watchBrowser(id, videoWidth: Self.videoWidth) else { return }
+        videoBrowser = id
+        video.onFrame = { [weak self] image in
+            Task { @MainActor in
+                guard let self, self.videoBrowser == id, self.connection === c else { return }
+                self.browserFrames[id] = BrowserFrame(image: image, width: page.width, height: page.height)
+            }
+        }
+    }
+
+    /// The widest the live view shows the page, in pixels (the picture is never sent wider; the page is 1280).
+    static var videoWidth: Int {
+        #if os(iOS)
+        Int(min(UIScreen.main.nativeBounds.width, 1280))
+        #else
+        1280
+        #endif
+    }
     public func takeOverBrowser(_ id: String) async throws { upsertBrowser(try await conn().takeOverBrowser(id)) }
     public func handBackBrowser(_ id: String) async throws { upsertBrowser(try await conn().handBackBrowser(id)) }
-    @discardableResult public func browserInput(_ p: BrowserInput) async throws -> BrowserInputResult { try await conn().browserInput(p) }
+    /// `sent`: it's on its way (BrowserInputQueue sends the next then, without waiting for this reply).
+    @discardableResult public func browserInput(_ p: BrowserInput, sent: (@Sendable () -> Void)? = nil) async throws -> BrowserInputResult {
+        do { return try await conn().browserInput(p, sent: sent) } catch { sent?(); throw error }
+    }
     public func closeBrowser(_ id: String) async throws {
         try await conn().closeBrowser(id)
         browsers.removeAll { $0.id == id }
@@ -2592,12 +2630,22 @@ struct SessionCache {
     }
 }
 
-/// One screencast frame of a browser being watched.
-public struct BrowserFrame: Sendable, Equatable {
+/// The latest picture of a browser being watched: a JPEG frame, or a decoded video frame (`image`).
+public struct BrowserFrame: @unchecked Sendable, Equatable {
     public let jpeg: Data
+    public let image: CGImage?
     /// The page's size in CSS pixels: what `browser.input` click coordinates are in.
     public let width: Int
     public let height: Int
+    /// False: the last picture from an earlier watch, shown dimmed until a live one comes.
+    public var live = true
+
+    init(jpeg: Data = Data(), image: CGImage? = nil, width: Int, height: Int) {
+        self.jpeg = jpeg
+        self.image = image
+        self.width = width
+        self.height = height
+    }
 }
 
 /// A critical action waiting for the passcode; the app shows a keypad and calls `finish`.
