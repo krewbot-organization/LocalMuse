@@ -5,6 +5,8 @@
   </picture>
 </p>
 
+**[Download for Mac](https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg)** · **[iPhone on the App Store](https://apps.apple.com/app/id6840450461)** · [Source on GitHub](https://github.com/krewbot-organization/LocalMuse) · [krewbot.com](https://www.krewbot.com)
+
 **`localmuse` is the open-source code for Krewbot**, a personal assistant you run yourself.
 
 Muse and other agents are great, but your personal intelligence (what your assistant knows about you, your
@@ -94,9 +96,10 @@ The full design is in [docs/localmuse/design.md](docs/localmuse/design.md).
 
 ### Download
 
-- **Mac:** download the latest Krewbot from [krewbot.com](https://krewbot.com), open the DMG and drag
-  Krewbot to Applications. The app carries its own server, so there's nothing else to run.
-- **iPhone:** get Krewbot on the App Store<!-- TODO: App Store link once the listing is live -->, then scan
+- **Mac:** [download the latest Krewbot](https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg)
+  (signed and notarized), open the DMG and drag Krewbot to Applications. It keeps itself up to date, and it
+  carries its own server, so there's nothing else to run.
+- **iPhone:** get [Krewbot on the App Store](https://apps.apple.com/app/id6840450461), then scan
   the code from Devices → Add iPhone on your Mac.
 
 On first launch the Mac app asks you to:
