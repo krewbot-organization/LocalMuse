@@ -50,8 +50,8 @@ const ref = z.string().min(1).max(20).describe("An element ref from the latest s
 const CHECKOUT_WAIT_MS = 45_000;
 
 /** A worker may open a browser (D29): one is free, and the workers' together leave one for the chats' own agents. */
-export function workerMayOpen(openByWorker: boolean[]): boolean {
-  return openByWorker.length < MAX_BROWSERS && openByWorker.filter(Boolean).length < MAX_BROWSERS - 1;
+export function workerMayOpen(openByWorker: boolean[], max = MAX_BROWSERS): boolean {
+  return openByWorker.length < max && openByWorker.filter(Boolean).length < max - 1;
 }
 
 export function browserTools(
@@ -207,7 +207,11 @@ export function browserTools(
       const mine = browsers.list(chatId)[0];
       if (mine)
         return `You have browser ${mine.id} open already, and a worker uses one at a time: use it, or close it (browser_close) first.`;
-      const free = () => workerMayOpen(browsers.list().map((b) => !!chats.parentOf(b.chatId)));
+      const free = () =>
+        workerMayOpen(
+          browsers.list().map((b) => !!chats.parentOf(b.chatId)),
+          browsers.max,
+        );
       // shortcut: two workers opening at the same moment can both pass; openPage still holds the five.
       if (!free()) {
         chats.waitForBrowser(chatId, true);
@@ -319,8 +323,7 @@ export function browserTools(
     defineTool({
       name: "browser_open",
       title: "Open a browser",
-      description:
-        "Open a web page in a new browser (up to 5 at once, shared with the user's other chats; cookies are kept between browsers). Returns the browser id and the page's accessibility snapshot, whose [ref=eN] marks are what browser_click/type/select act on. Only when the task needs a real browser: a site that needs the user's logins, clicking through, filling in, or that blocks a plain fetch (live prices, availability). A question a search answers goes to web search; one public page that serves its text goes to WebFetch.",
+      description: `Open a web page in a new browser (up to ${browsers.max} at once, shared with the user's other chats; cookies are kept between browsers). Returns the browser id and the page's accessibility snapshot, whose [ref=eN] marks are what browser_click/type/select act on. Only when the task needs a real browser: a site that needs the user's logins, clicking through, filling in, or that blocks a plain fetch (live prices, availability). A question a search answers goes to web search; one public page that serves its text goes to WebFetch.`,
       input: {
         url: z.string().max(4000).describe("An http or https URL"),
         profile: z
