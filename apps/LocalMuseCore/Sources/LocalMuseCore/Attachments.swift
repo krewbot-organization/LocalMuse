@@ -37,6 +37,25 @@ public enum AttachmentUploader {
         return try await get(url, endpoint: endpoint, notFound: "File not found")
     }
 
+    /// `GET /files/<path>` (Library → System files, D232): any size, written to `destination` as it comes, with its
+    /// progress. The path is one encoded segment.
+    public static func downloadSystemFile(path: String, endpoint: Endpoint, to destination: URL, progress: TransferProgress? = nil) async throws {
+        let segment = path.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? path
+        guard let url = URL(string: endpoint.httpBase.absoluteString + "/files/" + segment) else {
+            throw Transfers.error(status: 404, message: nil, upload: false, notFound: "File not found")
+        }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
+        let delegate = FileDownloadDelegate(pinning: PinningDelegate(fingerprint: endpoint.pinnedFingerprint), destination: destination, progress: progress)
+        let session = URLSession(configuration: endpoint.configure(.default), delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let status = try await delegate.run(session.downloadTask(with: request))
+        guard status == 200 else {
+            let message = status == 404 ? nil : delegate.errorBody.flatMap { try? JSONDecoder().decode(HttpError.self, from: $0) }?.error
+            throw Transfers.error(status: status, message: message, upload: false, notFound: "File not found")
+        }
+    }
+
     private static func get(_ url: URL, endpoint: Endpoint, notFound: String) async throws -> Data {
         var request = URLRequest(url: url)
         request.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
@@ -50,5 +69,70 @@ public enum AttachmentUploader {
             throw Transfers.error(status: status, message: message, upload: false, notFound: notFound)
         }
         return data
+    }
+}
+
+/// A download to disk (the system's own temporary file, moved into place), its progress as it comes, the pinned
+/// certificate checked as for every other request.
+final class FileDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    let pinning: PinningDelegate
+    let destination: URL
+    let progress: TransferProgress?
+    /// A refusal's body (the route's `{error}`).
+    private(set) var errorBody: Data?
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Int, Error>?
+    private var status = 0
+    private var moveError: Error?
+
+    init(pinning: PinningDelegate, destination: URL, progress: TransferProgress?) {
+        self.pinning = pinning
+        self.destination = destination
+        self.progress = progress
+    }
+
+    /// Runs the task: its HTTP status once it's done (the file in place when it's 200).
+    func run(_ task: URLSessionDownloadTask) async throws -> Int {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Int, Error>) in
+                lock.withLock { continuation = c }
+                task.resume()
+            }
+        } onCancel: { task.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await pinning.urlSession(session, didReceive: challenge)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        progress?(min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        lock.withLock { status = code }
+        guard code == 200 else {
+            errorBody = try? Data(contentsOf: location)
+            return
+        }
+        do {
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.moveItem(at: location, to: destination)
+        } catch {
+            lock.withLock { moveError = error }
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let (c, result): (CheckedContinuation<Int, Error>?, Result<Int, Error>) = lock.withLock {
+            defer { continuation = nil }
+            if let error = error ?? moveError { return (continuation, .failure(error)) }
+            return (continuation, .success(status))
+        }
+        c?.resume(with: result)
     }
 }

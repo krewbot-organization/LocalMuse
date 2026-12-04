@@ -414,6 +414,10 @@ final class MacUITests: XCTestCase {
         buyWay.click()
         let buy = app.buttons["privateServer.checkout"].firstMatch
         XCTAssertTrue(buy.waitForExistence(timeout: 10), "no Start your free trial now")
+        // D231, D236: the plans side by side; with no Stripe price for Plus and Pro (the stand-in's account says none),
+        // they're "Not yet available on the Mac".
+        XCTAssertTrue(app.descendants(matching: .any)["plan.row.base"].firstMatch.exists, "no plans")
+        XCTAssertTrue(app.descendants(matching: .any)["plan.row.pro"].firstMatch.label.contains("Not yet available on the Mac"))
         attachSettled(app.windows.firstMatch, "private-server-explain")
         buy.click()
         app.waitFor("Creating your private server…", timeout: 15)

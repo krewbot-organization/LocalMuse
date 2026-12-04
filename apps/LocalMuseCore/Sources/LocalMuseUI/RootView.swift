@@ -1225,11 +1225,11 @@ struct PausedBanner: View {
                 Spacer()
                 Button("Resubscribe") {
                     #if os(iOS)
-                    CloudSetupFlow.shared.open()
+                    // D231: the plan screen, as at any purchase.
+                    CloudSetupFlow.shared.choose()
                     #else
-                    // D203: the Mac resubscribes with Stripe's Checkout, its page following it.
+                    // D203, D231: the Mac resubscribes with Stripe's Checkout, from its page's plan screen.
                     navigate?(.privateServer)
-                    Task { await MacCheckout.shared.buy() }
                     #endif
                 }
                 .buttonStyle(MusePrimaryButtonStyle())

@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import type { JWK } from "jose";
 import { Value } from "@sinclair/typebox/value";
 import { Channel, spliceUrl } from "../../src/move/channel.ts";
-import { checkTicket, preChecks } from "../../src/move/cloud.ts";
+import { checkTicket, limitsOf, preChecks, sizeCheck } from "../../src/move/cloud.ts";
 import {
   channelKeys,
   decryptResult,
@@ -240,6 +240,22 @@ describe("the pre-checks (§7.2)", () => {
     );
     // An app that doesn't send the plan's storage: only the volume is checked.
     expect(check({ storage: 400 * GB, rest: 1 * GB }).ok).toBe(true);
+    // The cloud's volume limit, when it sends one, replaces the 10 GB.
+    expect(sizeCheck({ storage: 0, rest: 6 * GB, volume: 5 * GB }).detail).toContain("comes to 6 GB and the cloud holds 5 GB of it");
+  });
+
+  test("D232: the cloud's limits are read from its answer only when both are whole byte counts", () => {
+    expect(limitsOf({ storageBytes: 10, volumeBytes: 20 })).toEqual({ storageBytes: 10, volumeBytes: 20 });
+    for (const bad of [
+      undefined,
+      null,
+      {},
+      { storageBytes: 10 },
+      { storageBytes: -1, volumeBytes: 1 },
+      { storageBytes: "1", volumeBytes: 1 },
+      { storageBytes: 1.5, volumeBytes: 1 },
+    ])
+      expect(limitsOf(bad)).toBeUndefined();
   });
 
   test("tasks and skills that use the Mac's own apps are listed, without stopping it", () => {

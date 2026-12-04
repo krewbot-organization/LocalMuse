@@ -165,7 +165,8 @@ final class FixtureTests: XCTestCase {
         let M = "0mh8x2k1f0abcdefghijkl", C = "0mh8x2k1a0abcdefghijkl", S = "0mh8x2k1d0abcdefghijkl"
         let cases: [(String, any Encodable)] = [
             ("chats.create", TitleParams(title: "Trip")),
-            ("migration.cloud.start", CloudMoveStartParams(maxDevices: MaxDevices(mac: 2, mobile: 2), oh: "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A")),
+            ("migration.cloud.start", CloudMoveStartParams(maxDevices: MaxDevices(mac: 2, mobile: 2), oh: "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
+                                                            storageQuotaBytes: 10_737_418_240)),
             ("migration.cloud.answer", AccountAnswer(status: 202, body: ["request": .string("6f1c2b9e-4d3a-4f5e-8a7b-1c2d3e4f5a6b"),
                                                                         "secret": .string("c2VjcmV0")])),
             ("chats.archive", ArchiveParams(chatId: C, archived: true)),
@@ -353,7 +354,7 @@ final class FixtureTests: XCTestCase {
             "migration.connectCredentials": decode(MovedCredentials.self),
             "migration.cloud.start": decode(CloudMoveStep.self),
             "migration.cloud.cancel": decode(CloudMoveStep.self),
-            "migration.cloud.answer": decode(MigrationStatus.self),
+            "migration.cloud.answer": decode(CloudMoveStep.self),
             "settings.setCheckIn": decode(InfoResult.self),
             "settings.setSearchKey": decode(InfoResult.self),
             "skills.list": decode(SkillsResult.self),
@@ -406,6 +407,7 @@ final class FixtureTests: XCTestCase {
             "files.list": decode(SystemFileList.self),
             "files.get": decode(SystemFileContent.self),
             "files.set": decode(SystemFileContent.self),
+            "files.delete": decode(OkResult.self),
             "tailscale.status": decode(TailscaleState.self),
             "tailscale.login": decode(TailscaleState.self),
             "tailscale.setEnabled": decode(TailscaleState.self),

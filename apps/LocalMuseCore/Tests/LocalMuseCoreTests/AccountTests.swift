@@ -206,7 +206,8 @@ final class AccountTests: XCTestCase {
             case "approvals/ask": return try ok(.object(["id": .string("ask-1")]))
             case "approvals/wait":
                 return try ok(.object(["approval": .string(approval), "chain": .array(approverChain.map(JSONValue.string))]))
-            case "approvals/answer", "devices/remove", "assistants/forget", "assistants/name", "settings", "sign-out": return try ok(.object([:]))
+            case "approvals/answer", "devices/remove", "assistants/forget", "assistants/name", "settings", "sign-out", "cloud/apply-tier":
+                return try ok(.object([:]))
             case "voucher": return try ok(.object(["voucher": .string("v-\(body["did"]?.stringValue ?? "")")]))
             case "move": return RelayReply(202, Data(#"{"request":"r2","secret":"s2"}"#.utf8))
             case "cloud/checkout", "cloud/portal":

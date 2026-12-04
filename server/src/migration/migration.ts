@@ -27,7 +27,19 @@ export type CloudMoveStep = { status: MigrationStatus; send?: { move: string; ke
 import type { Identity } from "../relay/signed.ts";
 import type { JWK } from "jose";
 import { Channel, spliceUrl } from "../move/channel.ts";
-import { MoveRequests, REFUSALS, checkTicket, moveStatus, preChecks, type MoveAnswer, type Pending, type Ticket } from "../move/cloud.ts";
+import {
+  MoveRequests,
+  REFUSALS,
+  checkTicket,
+  moveStatus,
+  preChecks,
+  sizeCheck,
+  type MoveAnswer,
+  type MoveLimits,
+  type MoveSize,
+  type Pending,
+  type Ticket,
+} from "../move/cloud.ts";
 
 const log = logger("migration");
 export const DEFAULT_IMAGE = "ghcr.io/krewbot-organization/krewbot:edge";
@@ -348,7 +360,7 @@ export class Migration {
         schedules: s.schedules.list(),
         skills: s.skills.list(),
         capEnforced: this.o.relayCap?.() !== undefined,
-        size: this.moveSize(storageQuotaBytes),
+        size: this.moveSize(this.approvedLimits(), storageQuotaBytes),
       }),
     ];
     const approved = kvGet(s.db, CLOUD_KEY) !== undefined;
@@ -364,11 +376,34 @@ export class Migration {
    * D232: what a move to the cloud carries: the storage folder (into the cloud storage) and the rest (the user
    * folder, the attachments and the database, onto the volume).
    */
-  private moveSize(quota?: number): { storage: number; rest: number; quota?: number } {
+  private moveSize(limits: MoveLimits | undefined, appQuota?: number): MoveSize {
     const p = this.o.services.paths;
     const roots = areaRoots(p);
     const rest = folderBytes(roots.user, [p.storage]) + folderBytes(roots.data) + (statSync(p.db, { throwIfNoEntry: false })?.size ?? 0);
-    return { storage: folderBytes(p.storage), rest, ...(quota !== undefined ? { quota } : {}) };
+    // The cloud's limits are the source of truth (a moved assistant is Base until it's subscribed); the app's quota
+    // only stands in for an older cloud that sends none.
+    const quota = limits?.storageBytes ?? appQuota;
+    return {
+      storage: folderBytes(p.storage),
+      rest,
+      ...(quota !== undefined ? { quota } : {}),
+      ...(limits ? { volume: limits.volumeBytes } : {}),
+    };
+  }
+
+  /** The limits the cloud sent with the approval (kept with it), if any. */
+  private approvedLimits(): MoveLimits | undefined {
+    const raw = kvGet(this.o.services.db, CLOUD_KEY);
+    return raw ? (JSON.parse(raw) as { limits?: MoveLimits }).limits : undefined;
+  }
+
+  /** D232: the move checked against the cloud's limits; over them, failed with the Size check (the approval kept). */
+  private overLimits(limits: MoveLimits | undefined): boolean {
+    if (!limits) return false;
+    const check = sizeCheck(this.moveSize(limits));
+    if (check.ok) return false;
+    this.set({ phase: "failed", target: CLOUD_TARGET, checks: [check], detail: "Fix these first, then try again." });
+    return true;
   }
 
   /** A signed move request for the app to send; its one-time key kept to open the answer. */
@@ -382,7 +417,7 @@ export class Migration {
    * The accounts service's answer to the request the app sent (`status` 0, `{error: "network"}`: it couldn't reach
    * it), as before when this server sent it: a request still waiting is asked about from here (no token needed).
    */
-  async cloudAnswered(r: { status: number; body: Record<string, unknown> }): Promise<MigrationStatus> {
+  async cloudAnswered(r: { status: number; body: Record<string, unknown> }): Promise<CloudMoveStep> {
     const out = this.outgoing;
     if (!out) throw new Error("No move request is on its way. Try again.");
     this.outgoing = undefined;
@@ -390,8 +425,13 @@ export class Migration {
     if (out.abort) {
       if (a.state === "refused" && a.code !== "hosted")
         log.warn("the cloud didn't take the abort; it ends at its expiry", { code: a.code });
+    } else if (a.state === "started" && this.overLimits(a.limits)) {
+      // D232: an attempt started for a move bigger than the target holds ends before anything is copied: its
+      // signed abort is for the app to send (D136). The limits stay with the approval for the next pre-check.
+      kvSet(this.o.services.db, CLOUD_KEY, JSON.stringify({ phase: "approved", limits: a.limits }));
+      return { status: this.status(), send: await this.outgoingRequest(true) };
     } else await this.cloudAnswer(a);
-    return this.status();
+    return { status: this.status() };
   }
 
   /**
@@ -430,11 +470,14 @@ export class Migration {
       this.set({ phase: "requested", target: CLOUD_TARGET, detail: WAITING });
       this.schedulePoll();
     } else if (a.state === "approved") {
-      kvSet(s.db, CLOUD_KEY, JSON.stringify({ phase: "approved" }));
+      kvSet(s.db, CLOUD_KEY, JSON.stringify({ phase: "approved", ...(a.limits ? { limits: a.limits } : {}) }));
       await this.o.secrets.delete(CLOUD_SECRET);
+      // D232: an approved move bigger than the target holds says so now, before "Start the move".
+      if (this.overLimits(a.limits)) return;
       this.set({ phase: "approved", target: CLOUD_TARGET, detail: APPROVED });
     } else if (a.state === "started") {
-      kvSet(s.db, CLOUD_KEY, JSON.stringify({ phase: "approved" }));
+      const limits = a.limits ?? this.approvedLimits();
+      kvSet(s.db, CLOUD_KEY, JSON.stringify({ phase: "approved", ...(limits ? { limits } : {}) }));
       await this.cloudRunStart(a);
     } else if (a.state === "refused") {
       if (a.code === "try_later" && this.st.phase === "requested") return; // the same request is asked about again

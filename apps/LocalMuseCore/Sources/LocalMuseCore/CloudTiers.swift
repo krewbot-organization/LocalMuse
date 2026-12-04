@@ -1,0 +1,193 @@
+// KrewBot Cloud's three plans (the cloud's D225, D227, D233): Base, Plus and Pro, each a Machine size, a storage
+// folder and the month's running hours, sold in the App Store (one subscription group, Pro > Plus > Base) and through
+// Stripe on the Mac. The plan screen (D231) shows them side by side, the current one, the storage used and this
+// month's hours; what each plan's button does is decided here, apart from the view, so it's tested on its own.
+import Foundation
+
+public enum CloudTier: String, Codable, CaseIterable, Sendable, Comparable {
+    case base, plus, pro
+
+    public var name: String {
+        switch self {
+        case .base: "Base"
+        case .plus: "Plus"
+        case .pro: "Pro"
+        }
+    }
+
+    /// Shared CPUs (D233: Base shared-cpu-2x, Plus 4x, Pro 8x).
+    public var cpus: Int {
+        switch self {
+        case .base: 2
+        case .plus: 4
+        case .pro: 8
+        }
+    }
+
+    /// Memory, GB (D233).
+    public var memoryGB: Int {
+        switch self {
+        case .base: 2
+        case .plus: 4
+        case .pro: 8
+        }
+    }
+
+    /// The storage folder's quota, GB (D227).
+    public var storageGB: Int {
+        switch self {
+        case .base: 10
+        case .plus: 100
+        case .pro: 250
+        }
+    }
+
+    public var storageBytes: Int64 { Int64(storageGB) * 1024 * 1024 * 1024 }
+
+    /// Running hours a month (D233).
+    public var hoursPerMonth: Int {
+        switch self {
+        case .base: 232
+        case .plus: 256
+        case .pro: 275
+        }
+    }
+
+    /// The price where no store says it (the Mac, D207, D225; the iPhone shows the App Store's own).
+    public var price: String {
+        switch self {
+        case .base: "$9.99"
+        case .plus: "$19.99"
+        case .pro: "$39.99"
+        }
+    }
+
+    /// The App Store product (D231: all three in Base's group).
+    public var productID: String {
+        switch self {
+        case .base: "com.krewbot.ios.cloud.monthly"
+        case .plus: "com.krewbot.ios.cloud.plus.monthly"
+        case .pro: "com.krewbot.ios.cloud.pro.monthly"
+        }
+    }
+
+    public init?(productID: String) {
+        guard let t = Self.allCases.first(where: { $0.productID == productID }) else { return nil }
+        self = t
+    }
+
+    /// "2 CPUs · 2 GB memory · 10 GB storage · 232 hours a month".
+    public var specs: String { "\(cpus) CPUs · \(memoryGB) GB memory · \(storageGB) GB storage · \(hoursPerMonth) hours a month" }
+
+    private var rank: Int { Self.allCases.firstIndex(of: self)! }
+    public static func < (a: CloudTier, b: CloudTier) -> Bool { a.rank < b.rank }
+}
+
+/// The plan screen's facts for one hosted assistant (D231, D236), from the account's status.
+public struct PlanFacts: Equatable, Sendable {
+    public enum Platform: Sendable { case iPhone, mac }
+
+    /// What a plan's row offers.
+    public enum Action: Equatable, Sendable {
+        /// The one it pays for now.
+        case current
+        /// Bigger or smaller than the current one: the owner may switch.
+        case upgrade, downgrade
+        /// D236: the Mac sells it only once its Stripe price is set.
+        case notOnMac
+        /// Bought in the other store (the App Store's on the Mac, Stripe's on the iPhone): changed there, said in words.
+        case elsewhere(String)
+        /// A guest, an assistant an admin made, or a subscription that ended: the tier only (D235).
+        case none
+    }
+
+    public var tier: CloudTier
+    /// The size the Machine runs now (D226): differs from `tier` until the next sleep or Apply now.
+    public var size: CloudTier?
+    public var storage: AccountStatus.Storage?
+    public var hoursUsed: Double?
+    public var hoursBudget: Double?
+    public var subscription: AccountStatus.Subscription?
+    public var sellable: AccountStatus.Sellable?
+    /// Only the account's owner changes the plan (D235: the subscription is theirs; a guest sees the tier).
+    public var owner: Bool
+    public var platform: Platform
+
+    public init(status: AccountStatus?, aid: String?, owner: Bool, platform: Platform) {
+        let a = status?.hostedAssistants.first { $0.aid == aid } ?? (aid == nil ? status?.hostedAssistants.first : nil)
+        subscription = a?.subscription
+        tier = a?.subscription?.tier.flatMap(CloudTier.init(rawValue:)) ?? .base
+        size = a?.size.flatMap(CloudTier.init(rawValue:))
+        storage = a?.storage
+        let h = status?.hosted.first { $0.aid == a?.aid }
+        hoursUsed = h?.uptimeHours
+        hoursBudget = h?.uptimeBudgetHours
+        sellable = status?.sellable
+        // A guest's account doesn't hold the assistant (D196): only its owner's lists it with its subscription.
+        self.owner = owner && a != nil
+        self.platform = platform
+    }
+
+    /// Whether the owner may change the plan here at all.
+    public var canChange: Bool { owner && subscription.map { !$0.ended } == true }
+
+    public func action(_ t: CloudTier) -> Action {
+        if t == tier { return .current }
+        guard canChange, let sub = subscription else { return .none }
+        switch platform {
+        case .mac:
+            if !sub.stripe { return .elsewhere("Bought on your iPhone: change it there, in Settings → Plan.") }
+            // An older cloud doesn't say what Stripe sells: Base only (D236's placeholders).
+            if !(sellable?.stripe ?? [CloudTier.base.rawValue]).contains(t.rawValue) { return .notOnMac }
+        case .iPhone:
+            // App Review's 3.1.3: never a Stripe purchase on the iPhone.
+            if sub.stripe { return .elsewhere("Paid on your Mac: change it in KrewBot on your Mac.") }
+            if let sold = sellable?.appstore, !sold.contains(t.rawValue) { return .none }
+        }
+        return t > tier ? .upgrade : .downgrade
+    }
+
+    /// D226, D231: the tier changed and the Machine still runs the old size: "Takes effect at the next sleep", with
+    /// Apply now for the owner.
+    public var waitsForSleep: Bool { size.map { $0 != tier } ?? false }
+
+    /// A scheduled downgrade: "Changes to Plus on Jan 4".
+    public func pendingText(locale: Locale = .current) -> String? {
+        guard let p = subscription?.pendingTier.flatMap(CloudTier.init(rawValue:)), p != tier else { return nil }
+        guard let at = subscription?.pendingAt else { return "Changes to \(p.name) at the end of this period" }
+        return "Changes to \(p.name) on \(Self.day(at, locale: locale))"
+    }
+
+    /// D231: a downgrade that leaves more stored than the smaller plan holds warns first, with the amounts and the date
+    /// (the period's end, when it takes effect); nil when it fits.
+    public func downgradeWarning(to t: CloudTier, locale: Locale = .current) -> String? {
+        guard let used = storage?.usedBytes, used > t.storageBytes else { return nil }
+        let when = subscription?.endsAt.map { "from \(Self.day($0, locale: locale))" } ?? "from the end of this period"
+        return "You store \(Self.gb(used)); \(t.name) holds \(t.storageGB) GB: \(when) the storage folder is read-only "
+            + "until you delete \(Self.gb(used - t.storageBytes)). Your assistant can help."
+    }
+
+    /// "4.2 GB of 10 GB", for the storage used.
+    public var storageText: String? {
+        guard let s = storage else { return nil }
+        return "\(Self.gb(s.usedBytes)) of \(Self.gb(s.quotaBytes))"
+    }
+
+    /// "12 of 232 hours", this month's (UTC).
+    public var hoursText: String? {
+        guard let used = hoursUsed, let budget = hoursBudget else { return nil }
+        func n(_ h: Double) -> String { h.rounded() == h ? String(Int(h)) : String(format: "%.1f", h) }
+        return "\(n(used)) of \(n(budget)) hours"
+    }
+
+    /// GB as the plans say them (GiB): "140 GB", "4.2 GB", "0.1 GB".
+    static func gb(_ bytes: Int64) -> String {
+        let g = Double(bytes) / 1_073_741_824
+        if g >= 10 { return "\(Int(g.rounded())) GB" }
+        return String(format: "%.1f GB", max(0.1, (g * 10).rounded() / 10))
+    }
+
+    static func day(_ seconds: Double, locale: Locale) -> String {
+        Date(timeIntervalSince1970: seconds).formatted(.dateTime.month(.abbreviated).day().locale(locale))
+    }
+}

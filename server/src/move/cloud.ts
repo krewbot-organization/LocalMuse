@@ -20,9 +20,15 @@ export interface Pending {
   key: JWK;
 }
 
+/** D232: what the cloud's target holds, sent with `approved` and `started` (bytes): the storage folder and the rest. */
+export interface MoveLimits {
+  storageBytes: number;
+  volumeBytes: number;
+}
+
 export type MoveAnswer =
-  | { state: "approved" }
-  | { state: "started"; ticket: string; code: string; key: JWK }
+  | { state: "approved"; limits?: MoveLimits }
+  | { state: "started"; ticket: string; code: string; key: JWK; limits?: MoveLimits }
   | { state: "aborted" }
   | { state: "pending"; pending: Pending }
   | { state: "refused"; code: string };
@@ -85,8 +91,12 @@ export class MoveRequests {
         string,
         unknown
       >;
-      if (plain.state === "started") return { state: "started", ticket: String(plain.ticket), code: String(plain.code), key };
-      if (plain.state === "approved" || plain.state === "aborted") return { state: plain.state };
+      const limits = limitsOf(plain.limits);
+      const withLimits = limits ? { limits } : {};
+      if (plain.state === "started")
+        return { state: "started", ticket: String(plain.ticket), code: String(plain.code), key, ...withLimits };
+      if (plain.state === "approved") return { state: "approved", ...withLimits };
+      if (plain.state === "aborted") return { state: "aborted" };
     }
     const code = typeof r.body.error === "string" ? r.body.error : r.status === 503 ? "try_later" : `http_${r.status}`;
     return { state: "refused", code };
@@ -163,7 +173,46 @@ export function preChecks(o: {
    * the plan's storage (the app's, from the subscription's tier; undefined from an app that doesn't send it: not
    * checked).
    */
-  size?: { storage: number; rest: number; quota?: number };
+  size?: MoveSize;
+}): Check[] {
+  return [...(o.size ? [sizeCheck(o.size)] : []), ...otherChecks(o)];
+}
+
+/**
+ * What moves, in bytes (D232): the storage folder (into the cloud storage) and the rest (onto the volume), with the
+ * target's limits: `quota` its storage (the cloud's `limits.storageBytes`; else the app's, from the subscription's
+ * tier; undefined: not checked) and `volume` its volume (the cloud's `limits.volumeBytes`, else 10 GB).
+ */
+export interface MoveSize {
+  storage: number;
+  rest: number;
+  quota?: number;
+  volume?: number;
+}
+
+/** D232: the move fits the target, or it's stopped saying which part doesn't. */
+export function sizeCheck(size: MoveSize): Check {
+  const volume = size.volume ?? VOLUME_MAX_BYTES;
+  const overStorage = size.quota !== undefined && size.storage > size.quota;
+  const tooBig: string[] = [];
+  if (overStorage) tooBig.push(`your storage folder holds ${gb(size.storage)} and your plan's storage holds ${gb(size.quota!)}`);
+  if (size.rest > volume)
+    tooBig.push(`everything outside the storage folder comes to ${gb(size.rest)} and the cloud holds ${gb(volume)} of it`);
+  return {
+    name: "Size",
+    ok: tooBig.length === 0,
+    detail: tooBig.length
+      ? `Too big for the cloud: ${tooBig.join(", and ")}. Delete some files first${overStorage ? ", or choose a bigger plan" : ""}.`
+      : `${gb(size.storage + size.rest)} to move, within your plan.`,
+  };
+}
+
+function otherChecks(o: {
+  devices: Device[];
+  maxDevices: MaxDevices;
+  schedules: Schedule[];
+  skills: Skill[];
+  capEnforced?: boolean;
 }): Check[] {
   const macs = o.devices.filter((d) => d.platform === "mac");
   const mobiles = o.devices.filter((d) => d.platform === "iphone");
@@ -176,24 +225,7 @@ export function preChecks(o: {
   const tasks = o.schedules.filter((s) => s.kind === "task" && !s.paused && MAC_TOOLS.test(`${s.title} ${s.prompt ?? ""}`));
   const skills = o.skills.filter((s) => s.enabled && MAC_TOOLS.test(`${s.name} ${s.description}`));
   const macTools = [...tasks.map((t) => t.title), ...skills.map((s) => s.name)];
-  const size = o.size;
-  const overStorage = size?.quota !== undefined && size.storage > size.quota;
-  const tooBig: string[] = [];
-  if (overStorage) tooBig.push(`your storage folder holds ${gb(size!.storage)} and your plan's storage holds ${gb(size!.quota!)}`);
-  if (size && size.rest > VOLUME_MAX_BYTES)
-    tooBig.push(`everything outside the storage folder comes to ${gb(size.rest)} and the cloud holds ${gb(VOLUME_MAX_BYTES)} of it`);
   return [
-    ...(size
-      ? [
-          {
-            name: "Size",
-            ok: tooBig.length === 0,
-            detail: tooBig.length
-              ? `Too big for the cloud: ${tooBig.join(", and ")}. Delete some files first${overStorage ? ", or choose a bigger plan" : ""}.`
-              : `${gb(size.storage + size.rest)} to move, within your plan.`,
-          },
-        ]
-      : []),
     {
       name: "Devices",
       ok: over.length === 0,
@@ -216,6 +248,14 @@ export function preChecks(o: {
         : "Nothing depends on your Mac's own apps.",
     },
   ];
+}
+
+/** The answer's `limits`, when both are non-negative whole numbers (an older cloud sends none). */
+export function limitsOf(v: unknown): MoveLimits | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const { storageBytes, volumeBytes } = v as Record<string, unknown>;
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  return ok(storageBytes) && ok(volumeBytes) ? { storageBytes, volumeBytes } : undefined;
 }
 
 /** "0.4 GB", "140 GB" (GiB, as the plan's sizes are). */

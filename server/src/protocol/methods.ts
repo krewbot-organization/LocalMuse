@@ -885,7 +885,7 @@ export const Methods = {
    * The accounts service's answer to the request migration.cloud.start or .cancel gave to send, as the app got it
    * (`status` 0 and `{error: "network"}` when it couldn't reach it): opened with this server's one-time key.
    */
-  "migration.cloud.answer": { params: AccountAnswer, result: MigrationStatus },
+  "migration.cloud.answer": { params: AccountAnswer, result: CloudMoveStep },
   /**
    * The host Mac after a handoff: a pairing link (krewbot://pair, with the relay half) for its own device on
    * the new server, which it pairs with through the relay and then uses in Connect mode. While the move's SSH

@@ -452,7 +452,9 @@ struct MoveToCloudSection: View {
             error = "Sign in to your KrewBot account first."
             return
         }
-        run { try await session.startCloudMove(account: account, maxDevices: cap) }
+        // D232: the plan's storage, from the subscription's tier (Base without one); the cloud's own limits win.
+        let quota = (account.status?.subscription?.tier.flatMap(CloudTier.init(rawValue:)) ?? .base).storageBytes
+        run { try await session.startCloudMove(account: account, maxDevices: cap, storageQuotaBytes: quota) }
     }
 
     private func cancel() {
