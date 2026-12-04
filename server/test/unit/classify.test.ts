@@ -1,6 +1,6 @@
 // Which app actions ask before they run (design §15, I2).
 import { describe, expect, test } from "bun:test";
-import { classify, involvesOthers, runsByDefault } from "../../src/apps/classify.ts";
+import { classify, exposesCode, involvesOthers, runsByDefault } from "../../src/apps/classify.ts";
 
 describe("classify", () => {
   test.each([
@@ -86,5 +86,46 @@ describe("classify", () => {
     expect(involvesOthers({ summary: "Focus", sendUpdates: "none" })).toBe(false);
     expect(involvesOthers({ title: "x", to: "a@b.c" })).toBe(true);
     expect(involvesOthers({ title: "x" })).toBe(false);
+  });
+});
+
+describe("code hosts (GitHub, GitLab through Composio; #22)", () => {
+  const github = { codeHost: true };
+  test.each([
+    "create_or_update_file_contents",
+    "update_a_reference",
+    "create_a_reference",
+    "update_branch_protection",
+    "set_repository_visibility",
+    "create_a_tree",
+    "create_a_tag_object",
+    "create_or_update_file",
+  ])("%s asks (a card with Always for that tool)", (name) => {
+    expect(classify(name, github)).toBe("consequential");
+  });
+  test.each(["create_an_issue", "add_labels_to_an_issue", "update_an_issue", "get_repository_content", "list_branches"])(
+    "%s stays as it was",
+    (name) => {
+      expect(classify(name, github)).not.toBe("consequential");
+    },
+  );
+  test("the same names on another app keep their kind", () => {
+    expect(classify("create_or_update_file_contents")).toBe("change");
+  });
+
+  test("a CI workflow written or something made public asks every time", () => {
+    expect(exposesCode("create_or_update_file_contents", { owner: "o", repo: "r", path: ".github/workflows/x.yml", content: "…" })).toBe(
+      true,
+    );
+    expect(exposesCode("create_a_tree", { tree: [{ path: "src/a.ts" }, { path: "/.github/workflows/ci.yml" }] })).toBe(true);
+    expect(exposesCode("push_files", { files: { ".gitlab-ci.yml": "script: x" } })).toBe(true);
+    expect(exposesCode("update_a_repository", { repo: "r", private: false })).toBe(true);
+    expect(exposesCode("set_repository_visibility", { visibility: "Public" })).toBe(true);
+    expect(exposesCode("create_a_gist", { public: true, files: {} })).toBe(true);
+    expect(exposesCode("create_a_repository_for_the_authenticated_user", { name: "x" })).toBe(true);
+    expect(exposesCode("create_a_repository_for_the_authenticated_user", { name: "x", private: true })).toBe(false);
+    expect(exposesCode("create_or_update_file_contents", { path: "README.md", content: "see .github/workflows/ci.yml" })).toBe(false);
+    expect(exposesCode("create_a_gist", { public: false, files: {} })).toBe(false);
+    expect(exposesCode("list_repositories", { visibility: "public" })).toBe(false);
   });
 });

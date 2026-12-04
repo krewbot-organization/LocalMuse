@@ -119,7 +119,7 @@ import { CheckedFeedSources } from "./feed/sources.ts";
 import { AppLinkLog } from "./feed/app-links.ts";
 import { NewsPass } from "./feed/news-pass.ts";
 import { SearchLog } from "./search/search-log.ts";
-import { WebSearch } from "./search/web-search.ts";
+import { normalizeUrl, WebSearch } from "./search/web-search.ts";
 import { SkillSource } from "./skills/skill-source.ts";
 import { Skills } from "./skills/skills.ts";
 import { skillTools } from "./mcp/tools/skills.ts";
@@ -1661,7 +1661,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...quotaTools(quotas),
     ...scheduleTools(services.schedules),
     ...workerTools(chats, () => services.turns),
-    ...trackingTools(services.tracking, (item) => services.feed.sourceTracked(item)),
+    ...trackingTools(
+      services.tracking,
+      (item) => services.feed.sourceTracked(item),
+      (turnId, url) => appLinks.found(turnId, url)?.url ?? searchLog.found(turnId, normalizeUrl(url) ?? "")?.url,
+    ),
     ...spaceTools(services.spaces, paths.workspace),
     ...[...friendTools(services.friends, services.feed), ...answerer.tools()].map((t) => ({
       ...t,

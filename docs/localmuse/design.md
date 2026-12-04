@@ -1781,7 +1781,11 @@ Messages and container behaviour:
     `readOnlyHint`/`destructiveHint` tags, MCP annotations); anything unclassified asks. The per-connection
     and per-tool Allow / Ask / Deny switches override either way, and `apps.askEveryChange` (settings.json,
     default false) restores asking before every change. Approving runs that one call; "always" is the
-    tool's switch in Connections.
+    tool's switch in Connections. On a code host (GitHub, GitLab through Composio; security review
+    2026-12-03 #22) changes to code, refs, branch protection and access ask too (a file write is a commit);
+    a call that writes a CI workflow (`.github/workflows/`, `.gitlab-ci.yml`) or makes something public
+    (visibility, a public gist, `public: true` / `private: false`, a new public repository) asks every time
+    with no Always, whatever the tool's switch. Issues, comments and labels keep their kind.
   - **I3 One page.** The existing Settings → Connections gains a search, "Your apps" (everything connected:
     built-in, MCP servers, Composio apps, each opening its tools, account, switches and Disconnect) and "Add
     an app": built-in connections first, then the curated MCP servers, then "Add by URL", then "More apps",

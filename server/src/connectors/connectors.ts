@@ -13,7 +13,7 @@ import type { Db } from "../db/database.ts";
 import type { SettingsFile } from "../settings/settings-file.ts";
 import { withApproval } from "../mcp/approval.ts";
 import type { ExternalToolSource, McpCallContext, ToolResult } from "../mcp/endpoint.ts";
-import { classify, involvesOthers, reachesPeople, runsByDefault } from "../apps/classify.ts";
+import { classify, exposesCode, involvesOthers, isCodeHost, reachesPeople, runsByDefault } from "../apps/classify.ts";
 import { appTools } from "../permissions/kinds.ts";
 import { describeCall } from "../apps/describe-call.ts";
 import { CURATED, curatedFor } from "../apps/curated.ts";
@@ -279,10 +279,14 @@ export class Connectors {
   }
 
   /** What a tool does without asking: the user's choice for it, else for its connection, else by its kind (I2). */
-  private permission(slug: string, tool: { name: string; read_only: number; destructive: number }): PermissionValue {
+  private permission(
+    slug: string,
+    tool: { name: string; read_only: number; destructive: number },
+    toolkit: string | null,
+  ): PermissionValue {
     const chosen = this.settings.value.connectors?.permissions?.[slug];
     // destructive is only set from Composio's explicit tag; MCP's default "destructive" says little (B6).
-    const hints = { readOnly: tool.read_only === 1, destructive: tool.destructive === 1 };
+    const hints = { readOnly: tool.read_only === 1, destructive: tool.destructive === 1, codeHost: isCodeHost(toolkit) };
     const fallback = runsByDefault(tool.name, hints, this.settings.value.apps?.askEveryChange ?? false);
     return chosen?.[tool.name] ?? chosen?.["*"] ?? (fallback ? "allow" : "ask");
   }
@@ -509,12 +513,12 @@ export class Connectors {
   tools(): ReturnType<ExternalToolSource["list"]> {
     const rows = this.db
       .query(
-        `SELECT t.*, c.slug, c.name AS connector_name, c.via, c.id AS app_id FROM connector_tools t JOIN connectors c ON c.id = t.connector_id
+        `SELECT t.*, c.slug, c.name AS connector_name, c.via, c.id AS app_id, c.toolkit FROM connector_tools t JOIN connectors c ON c.id = t.connector_id
          WHERE c.enabled = 1 AND c.kind != 'composio_hub' AND c.parent_id IS NULL
            AND (c.status = 'ok' OR EXISTS (SELECT 1 FROM connectors k WHERE k.parent_id = c.id AND k.status = 'ok'))
          ORDER BY c.created_at, t.name`,
       )
-      .all() as Array<ToolRow & { slug: string; connector_name: string; via: string | null; app_id: string }>;
+      .all() as Array<ToolRow & { slug: string; connector_name: string; via: string | null; app_id: string; toolkit: string | null }>;
     // Several accounts (connectors C2): one set of tools, each naming the account it's for.
     const labels = new Map<string, string[]>();
     for (const id of new Set(rows.map((r) => r.app_id))) {
@@ -530,7 +534,7 @@ export class Connectors {
     // keep only the first, so a call never reaches a different tool than the one the agent read about.
     const seen = new Set<string>();
     return rows
-      .filter((t) => this.permission(t.slug, t) !== "deny")
+      .filter((t) => this.permission(t.slug, t, t.toolkit) !== "deny")
       .filter((t) => {
         const n = toolName(t.slug, t.name);
         if (seen.has(n)) return false;
@@ -622,13 +626,22 @@ export class Connectors {
     // guests sends them invitations, so it asks (design §15, I2).
     const chosen = this.settings.value.connectors?.permissions?.[connector.slug];
     const userAllowed = (chosen?.[tool.name] ?? chosen?.["*"]) === "allow";
-    if (tool.permission === "allow" && (userAllowed || !involvesOthers(args))) return run();
+    // A CI workflow written or something made public on a code host asks every time, whatever was chosen (#22).
+    const exposes = isCodeHost(connector.toolkit) && exposesCode(tool.name, args);
+    if (tool.permission === "allow" && !exposes && (userAllowed || !involvesOthers(args))) return run();
     // The card's Always covers this one tool (decision 2); one that reaches people warns (decision 3).
     const app = label ? `${connector.name} (${label})` : connector.name;
-    return withApproval(this.approvals, ctx, name, args, `${app}: ${describeCall(tool.title ?? tool.name, args)}`, run, {
-      kind: reachesPeople(tool.name, args) ? "app-message" : "app-action",
-      scope: `${connector.slug}/${tool.name}`,
-    });
+    return withApproval(
+      this.approvals,
+      ctx,
+      name,
+      args,
+      `${app}: ${describeCall(tool.title ?? tool.name, args)}`,
+      run,
+      exposes
+        ? { kind: "app-expose" }
+        : { kind: reachesPeople(tool.name, args) ? "app-message" : "app-action", scope: `${connector.slug}/${tool.name}` },
+    );
   }
 
   /**
@@ -1592,11 +1605,11 @@ export class Connectors {
         ...(t.title ? { title: t.title } : {}),
         description: t.description,
         readOnly: t.read_only === 1,
-        permission: this.permission(r.slug, t),
+        permission: this.permission(r.slug, t, r.toolkit),
         ...(this.settings.value.connectors?.permissions?.[r.slug]?.[t.name]
           ? { choice: this.settings.value.connectors.permissions[r.slug]![t.name]! }
           : {}),
-        allowed: this.permission(r.slug, t) === "allow",
+        allowed: this.permission(r.slug, t, r.toolkit) === "allow",
       }),
     );
     const whole = this.settings.value.connectors?.permissions?.[r.slug]?.["*"];
