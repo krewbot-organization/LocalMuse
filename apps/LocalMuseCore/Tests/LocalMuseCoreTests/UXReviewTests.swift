@@ -122,6 +122,16 @@ final class UXReviewTests: XCTestCase {
         XCTAssertFalse(mine.signedOutElsewhere, "signed out here: nothing to explain")
     }
 
+    /// Reset on this iPhone (TestFlight, 2026-12-01): signed out here even when the cloud can't be reached.
+    func testResetSignsOutHereWithoutTheCloud() async throws {
+        let a = try await account { _, _ in throw URLError(.notConnectedToInternet) }
+        var left: Set<String>?
+        a.onLeft = { left = $0 }
+        await a.signOutHere()
+        XCTAssertFalse(a.signedIn)
+        XCTAssertNotNil(left, "the app forgets what it reached through the account")
+    }
+
     /// UX-12, UX-13: no "relay" in the features, and the deletion's refusal has a subject.
     func testAccountWordsNameNoInternals() throws {
         var s = try JSONDecoder().decode(AccountStatus.self, from: statusPlain)
