@@ -23,7 +23,7 @@ import type { PublicJwk } from "../protocol/http.ts";
 import type { Platform } from "../protocol/models.ts";
 import type { Notice } from "../push/notifier.ts";
 import { sign, SignedError, verify, type Identity } from "../relay/signed.ts";
-import { AccountRefusal, assistantNonce, type AppleTokens, type CheckedToken } from "./apple.ts";
+import { AccountRefusal, assistantNonces, type AppleTokens, type CheckedToken } from "./apple.ts";
 import { chainApproves } from "./chain.ts";
 
 const log = logger("account");
@@ -280,7 +280,7 @@ export class Account {
     }
     // D192: Apple's token otherwise (the purchase-made accounts of D191, which joined without one, are gone), D239:
     // made for this assistant.
-    const nonce = await assistantNonce(j.key, this.d.identity.id);
+    const nonce = await assistantNonces(j.key, this.d.identity.id);
     // The token is this key's (its nonce): spent by this device on a join whose session closed before it was added
     // (a wake, the app's retry), it's this device's again, never another's (spec §2.6's replay is someone else's).
     const spender = j.did;
@@ -367,7 +367,7 @@ export class Account {
   async checkInvite(key: JWK, proof: unknown): Promise<Invitee> {
     const apple = proof && typeof proof === "object" ? (proof as JoinProof).apple : undefined;
     if (apple === undefined) throw new AccountRefusal("sign_in_needed");
-    const token = await this.d.tokens.check(apple, { nonce: await assistantNonce(key, this.d.identity.id), purpose: "invite" });
+    const token = await this.d.tokens.check(apple, { nonce: await assistantNonces(key, this.d.identity.id), purpose: "invite" });
     const owner = this.owner();
     return { token, role: owner && token.oh !== owner.oh ? "guest" : "owner", apple: String(apple), key };
   }
