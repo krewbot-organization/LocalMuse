@@ -22,6 +22,8 @@ export interface Paths {
   skills: string;
   /** Spaces (design §16): one folder per page. */
   spaces: string;
+  /** Hosted: the person's cloud storage (cloud D227), mounted here at boot; never made by the server. */
+  storage: string;
 }
 
 export function defaultDirs(): { dataDir: string; userDir: string } {
@@ -52,6 +54,7 @@ export function resolvePaths(dataDir: string, userDir: string): Paths {
     workspace: join(userDir, "workspace"),
     skills: join(userDir, "skills"),
     spaces: join(userDir, "spaces"),
+    storage: join(userDir, "storage"),
   };
   for (const dir of [p.dataDir, p.attachments, p.certs, p.engineState, p.run, p.memory, p.workspace, p.skills, p.spaces]) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });

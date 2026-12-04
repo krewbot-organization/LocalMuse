@@ -6,7 +6,7 @@ import { LogoCache, type Resolver } from "./apps/logos.ts";
 import { McpRegistry } from "./apps/registry.ts";
 import { ComposioClient } from "./apps/composio.ts";
 import { DEFAULT_PORTS, encodePairingLink, type PublicJwk } from "./protocol/http.ts";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Approvals } from "./approvals/approvals.ts";
@@ -936,6 +936,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // The agent's `~`: its own home in the data folder when the engines run as their own user.
   const home = opts.home ?? (opts.engineUser ? engineHome(paths) : homedir());
   const real = (p: string) => (existsSync(p) ? realpathSync(p) : p);
+  // Hosted: the storage folder, when it's mounted (its own file system; a folder of that name on a Mac isn't it).
+  const storage = existsSync(paths.storage) && statSync(paths.storage).dev !== statSync(paths.userDir).dev ? [paths.storage] : [];
   const protectedPaths = [
     paths.db,
     `${paths.db}-wal`,
@@ -969,7 +971,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const opencodeExecutable = engineUser ? engineWrapper(paths, engineBinaries.opencode, engineUser.name) : engineBinaries.opencode;
   const sandboxPaths: SandboxPaths = {
     home: real(home),
-    writable: [real(paths.workspace), real(paths.memory), real(paths.skills)],
+    writable: [real(paths.workspace), real(paths.memory), real(paths.skills), ...storage],
     engineState: real(paths.engineState),
     readable: [
       real(dirname(engineBinaries.claude)),
@@ -1284,6 +1286,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         wiki,
         memoryDir: paths.memory,
         workspaceDir: paths.workspace,
+        ...(storage.length ? { storageDir: paths.storage } : {}),
         skillsDir: paths.skills,
         sandboxed: !fullAccess(),
         runsOn: runsOn(),
@@ -1306,7 +1309,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       cwd: paths.workspace,
       sandboxRoots: fullAccess()
         ? undefined
-        : [paths.workspace, paths.memory, paths.skills, real(paths.workspace), real(paths.memory), real(paths.skills), skills.exposedDir],
+        : [paths.workspace, paths.memory, paths.skills, real(paths.workspace), real(paths.memory), real(paths.skills), skills.exposedDir, ...storage],
       readOnlyRoots: claudeCodeSkillDirs(),
     }),
     sandboxProfile: () => (useSandbox ? (fullAccess() ? fullAccessProfile(sandboxPaths) : sandboxedProfile(sandboxPaths)) : undefined),
