@@ -133,6 +133,8 @@ export interface MigrationOptions {
   fetch?: typeof fetch;
   /** Tests: how often a waiting request is asked about. */
   pollMs?: number;
+  /** Tests: where the copy's temp folder goes (the system's temp folder otherwise). */
+  tmpDir?: string;
 }
 
 /** A transfer receiver reached some way: through the SSH tunnel, or end to end through the gateway's splice. */
@@ -756,7 +758,7 @@ export class Migration {
     const { network: _network, ...settings } = s.settings.file.value;
     await this.call("PUT", "/transfer/settings", settings);
 
-    const tmp = mkdtempSync(join(tmpdir(), "krewbot-migration-"));
+    const tmp = mkdtempSync(join(this.o.tmpDir ?? tmpdir(), "krewbot-migration-"));
     try {
       const dbFile = join(tmp, "krewbot.sqlite");
       snapshotDb(s.db, dbFile);

@@ -117,6 +117,8 @@ describe("moving a Mac's assistant to the cloud", () => {
       // A relay that enforces the device cap tells it on the link (D59; paused, the cloud's D132, it tells none).
       relayCap: () => ({ mac: 1, mobile: 1 }),
       pollMs: 100,
+      // The streaming test watches the copy's temp folder: one of the test's own (all of /tmp isn't readable on Linux).
+      tmpDir: (ownTmp = mkdtempSync(join(tmpdir(), "move-tmp-"))),
       checked: () => {},
     });
     t.app.services.migration = migration;
@@ -250,11 +252,9 @@ describe("moving a Mac's assistant to the cloud", () => {
     writeFileSync(join(t.dirs.userDir, "storage", "trip.mov"), "MOVIE");
 
     // D232: the copy is streamed: no archive of it (storage included) is written to the temp folder first. The move's
-    // temp folder is pointed at one of the test's own, and only that is watched (all of /tmp isn't readable on Linux).
-    ownTmp = mkdtempSync(join(tmpdir(), "move-tmp-"));
-    const moveTmp = ownTmp;
-    const tmpBefore = process.env.TMPDIR;
-    process.env.TMPDIR = moveTmp;
+    // temp folder is one of the test's own (`tmpDir`), and only that is watched; nothing process-wide changes (other
+    // test files run alongside in this process).
+    const moveTmp = ownTmp!;
     const tars: string[] = [];
     const watcher = watch(moveTmp, { recursive: true }, (_e, name) => {
       if (name && /\.tar$/.test(String(name))) tars.push(String(name));
@@ -279,8 +279,6 @@ describe("moving a Mac's assistant to the cloud", () => {
     );
     watcher.close();
     clearInterval(sampler);
-    if (tmpBefore === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = tmpBefore;
     expect(tars).toEqual([]);
     expect([...tmpEntries].filter((f) => f.endsWith(".tar"))).toEqual([]);
     // The move did use the test's temp folder (its file lists): the watch was looking in the right place.
