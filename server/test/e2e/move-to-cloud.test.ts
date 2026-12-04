@@ -5,7 +5,7 @@
 // its KrewBot account (the target placed with the account's owner hash and root, D165) and is left with a
 // read-only local copy that goes after 7 days.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kvSet } from "../../src/db/database.ts";
@@ -246,6 +246,11 @@ describe("moving a Mac's assistant to the cloud", () => {
     // D232: the Mac's storage folder goes into the cloud's storage folder (here a plain one: no bucket in tests).
     writeFileSync(join(t.dirs.userDir, "storage", "trip.mov"), "MOVIE");
 
+    // D232: the copy is streamed: no archive of it (storage included) is written to the temp folder first.
+    const tars: string[] = [];
+    const watcher = watch(tmpdir(), { recursive: true }, (_e, name) => {
+      if (name && /krewbot-migration-.*\.tar$/.test(String(name))) tars.push(String(name));
+    });
     await viaApp(cloud.url, await t.host.call("migration.cloud.start", { maxDevices, oh: leeOh }), (a) =>
       t.host.call("migration.cloud.answer", a),
     );
@@ -254,6 +259,8 @@ describe("moving a Mac's assistant to the cloud", () => {
         throw new Error(`${err.message}: ${JSON.stringify(migration.status())}; seen ${seen.map((s) => s.phase).join(",")}`);
       },
     );
+    watcher.close();
+    expect(tars).toEqual([]);
     expect(done.movedAt).toBeNumber();
     expect(seen.map((s) => s.phase)).toEqual(
       expect.arrayContaining(["setting_up", "copying", "checking", "ready", "handing_off", "moved"]),

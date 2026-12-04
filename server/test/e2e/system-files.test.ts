@@ -106,4 +106,26 @@ describe("Library → System files (Mac, after Muse's Library)", () => {
     await refused(t.host.call("files.delete", { path: "memory/USER.md" }));
     expect((await t.host.call("files.get", { path: "memory/USER.md" })).size).toBeGreaterThan(0);
   });
+
+  test("delete and download never go through a symlink, and memory/ is judged as resolved", async () => {
+    const token = readFileSync(t.app.hostTokenPath, "utf8");
+    const root = t.dirs.userDir;
+    // A link to a memory page, and one to a file elsewhere in the folder.
+    writeFileSync(join(root, "workspace", "target.txt"), "keep");
+    symlinkSync(join(root, "memory", "USER.md"), join(root, "storage", "user-link.md"));
+    symlinkSync(join(root, "workspace", "target.txt"), join(root, "storage", "target-link.txt"));
+    symlinkSync(join(root, "memory"), join(root, "storage", "mem"));
+    for (const path of ["storage/user-link.md", "storage/target-link.txt", "storage/mem/USER.md"])
+      await refused(t.host.call("files.delete", { path }));
+    expect(readFileSync(join(root, "workspace", "target.txt"), "utf8")).toBe("keep");
+    expect((await t.host.call("files.get", { path: "memory/USER.md" })).size).toBeGreaterThan(0);
+    // Case-insensitive on the Mac: Memory/USER.md is the memory page.
+    if (process.platform === "darwin") await refused(t.host.call("files.delete", { path: "Memory/USER.md" }));
+    expect((await t.host.call("files.get", { path: "memory/USER.md" })).size).toBeGreaterThan(0);
+    // The download refuses links too.
+    const r = await fetch(`${t.baseUrl}/files/${encodeURIComponent("storage/target-link.txt")}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(r.status).toBe(400);
+  });
 });

@@ -6,7 +6,7 @@
 // user's (design §7); INDEX.md is rebuilt by code on every commit, so it's read-only.
 import { lstatSync, realpathSync } from "node:fs";
 import { lstat, readdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { RpcError } from "../core/errors.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import type { MemoryPage } from "../memory/page.ts";
@@ -74,7 +74,8 @@ export class SystemFiles {
 
   /** A file to download (`GET /files/<path>`, a relay file channel's `file` op): any size, streamed by the route. */
   source(path: string): FileSource {
-    const file = this.resolveSync(path);
+    // Not through a symlink (as the list hides them): only the folder's own files go out.
+    const file = this.resolveSync(path, true);
     if (!lstatSync(file).isFile()) throw new RpcError(-32602, `${path} isn't a file`);
     const name = file.slice(file.lastIndexOf(sep) + 1);
     return { path: file, mime: Bun.file(file).type.split(";")[0] || "application/octet-stream", name };
@@ -82,9 +83,13 @@ export class SystemFiles {
 
   /** Deletes a file (not a folder). The memory folder's pages are the assistant's to forget (memory_forget). */
   async delete(path: string): Promise<void> {
-    if (path === MEMORY || path.startsWith(`${MEMORY}/`))
+    // Not through a symlink (deleting the link's target), and memory/ judged on the path as resolved (on the Mac's
+    // case-insensitive disk `Memory/USER.md` is memory/USER.md).
+    const root = await realpath(this.d.root);
+    const file = await this.resolve(path, true);
+    const rel = fold(relative(root, file).split(sep).join("/"));
+    if (rel === MEMORY || rel.startsWith(`${MEMORY}/`))
       throw new RpcError(-32602, "Memory pages are removed by asking your assistant to forget what's on them");
-    const file = await this.resolve(path);
     if (!(await lstat(file)).isFile()) throw new RpcError(-32602, `${path} isn't a file`);
     await unlink(file);
   }
@@ -100,17 +105,18 @@ export class SystemFiles {
   }
 
   /** The real path of `path` (relative to the root), refused when it leaves the root or names a hidden file. */
-  private async resolve(path: string): Promise<string> {
+  private async resolve(path: string, noLinks = false): Promise<string> {
     const parts = this.parts(path);
     const root = await realpath(this.d.root);
     const real = await realpath(join(root, ...parts)).catch(() => {
       throw new RpcError(-32602, `${path || "The assistant's folder"} doesn't exist`);
     });
+    if (noLinks) this.noLinks(root, parts, real, path);
     return this.inside(root, real, path);
   }
 
   /** The same, for the file routes (synchronous, as they are). */
-  private resolveSync(path: string): string {
+  private resolveSync(path: string, noLinks = false): string {
     const parts = this.parts(path);
     const root = realpathSync(this.d.root);
     let real: string;
@@ -119,7 +125,13 @@ export class SystemFiles {
     } catch {
       throw new RpcError(ErrorCodes.NotFound, `${path || "The assistant's folder"} doesn't exist`);
     }
+    if (noLinks) this.noLinks(root, parts, real, path);
     return this.inside(root, real, path);
+  }
+
+  /** Refuses a path that goes through a symlink anywhere: resolved, it's somewhere other than where it's named. */
+  private noLinks(root: string, parts: string[], real: string, path: string): void {
+    if (fold(real) !== fold(join(root, ...parts))) throw new RpcError(-32602, `${path} is a link: it can't be used here`);
   }
 
   private parts(path: string): string[] {
@@ -133,6 +145,11 @@ export class SystemFiles {
     if (real !== root && !real.startsWith(root + sep)) throw new RpcError(-32602, `Not a path in the assistant's folder: ${path}`);
     return real;
   }
+}
+
+/** Paths as the disk compares them: the Mac's is case-insensitive. */
+function fold(p: string): string {
+  return process.platform === "darwin" ? p.toLowerCase() : p;
 }
 
 async function visible(dir: string): Promise<number> {

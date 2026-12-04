@@ -141,7 +141,7 @@ interface Transport {
     method: string,
     path: string,
     headers: Record<string, string>,
-    body?: Uint8Array | Blob,
+    body?: Uint8Array | Blob | ReadableStream<Uint8Array>,
   ): Promise<{ status: number; text: string }>;
   close(): void;
 }
@@ -699,7 +699,7 @@ export class Migration {
         ? new TextEncoder().encode(JSON.stringify(body))
         : typeof body === "string"
           ? new TextEncoder().encode(body)
-          : (body as Uint8Array | Blob | undefined),
+          : (body as Uint8Array | Blob | ReadableStream<Uint8Array> | undefined),
     );
     let out: unknown = {};
     try {
@@ -782,16 +782,26 @@ export class Migration {
   private async sendTar(area: Area, root: string, paths: string[], tmp: string) {
     const list = join(tmp, `${area}.list`);
     await Bun.write(list, paths.join("\n") + "\n");
-    const tar = join(tmp, `${area}.tar`);
     // macOS tar: no extended attributes or AppleDouble files, which GNU tar on the target doesn't want.
     const mac = process.platform === "darwin" ? ["--no-xattrs", "--no-mac-metadata"] : [];
-    const p = Bun.spawn(["tar", "-cf", tar, ...mac, "-C", root, "-T", list], {
-      stdout: "ignore",
+    // Streamed as it's made (D232: the storage folder can be hundreds of GB): no copy of it in the temp folder.
+    const p = Bun.spawn(["tar", "-cf", "-", ...mac, "-C", root, "-T", list], {
+      stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, COPYFILE_DISABLE: "1" },
     });
-    if ((await p.exited) !== 0) throw new Error(`tar: ${(await new Response(p.stderr).text()).slice(0, 300)}`);
-    await this.call("PUT", `/transfer/files?area=${area}`, Bun.file(tar));
+    const sent = this.call("PUT", `/transfer/files?area=${area}`, p.stdout).then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+    const code = await p.exited;
+    // tar's own failure first: the target then only saw a cut-off archive.
+    if (code !== 0) {
+      await sent;
+      throw new Error(`tar: ${(await new Response(p.stderr).text()).slice(0, 300)}`);
+    }
+    const err = await sent;
+    if (err) throw err;
   }
 
   private manifest?: Manifest;
@@ -947,6 +957,8 @@ function tunnelTransport(t: Tunnel): Transport {
         signal: AbortSignal.timeout(path === "/transfer/status" ? 5_000 : 30 * 60_000),
         headers,
         body: body as BodyInit | undefined,
+        // A tar streamed as it's made (sendTar).
+        ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
       });
       return { status: res.status, text: await res.text() };
     },

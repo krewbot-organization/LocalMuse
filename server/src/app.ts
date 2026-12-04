@@ -6,7 +6,7 @@ import { LogoCache, type Resolver } from "./apps/logos.ts";
 import { McpRegistry } from "./apps/registry.ts";
 import { ComposioClient } from "./apps/composio.ts";
 import { DEFAULT_PORTS, encodePairingLink, type PublicJwk } from "./protocol/http.ts";
-import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Approvals } from "./approvals/approvals.ts";
@@ -15,7 +15,7 @@ import { ChatStore } from "./chats/chat-store.ts";
 import { completeCard, findCard, takeSkippedNotes } from "./chats/cards.ts";
 import { EventHub } from "./core/events.ts";
 import { logger } from "./core/log.ts";
-import { resolvePaths, type Paths } from "./core/paths.ts";
+import { resolvePaths, storageFolders, type Paths } from "./core/paths.ts";
 import { eraseData } from "./core/erase.ts";
 import { kvGet, kvSet, openDatabase, type Db } from "./db/database.ts";
 import { isValidTimeZone } from "./schedules/recurrence.ts";
@@ -944,13 +944,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // The agent's `~`: its own home in the data folder when the engines run as their own user.
   const home = opts.home ?? (opts.engineUser ? engineHome(paths) : homedir());
   const real = (p: string) => (existsSync(p) ? realpathSync(p) : p);
-  // The storage folder for large files (D227, D232). Hosted: the cloud storage, only when it's mounted (its own file
-  // system; never made here, so nothing spills onto the volume). On a Mac or the person's own server: a plain folder,
-  // made like the other user folders.
+  // The storage folder for large files (D227, D232): hosted, the mounted cloud storage; elsewhere a plain folder.
   const hostedHere = !onMac && !!settingsFile.value.gateway?.url;
-  if (!hostedHere) mkdirSync(paths.storage, { recursive: true, mode: 0o700 });
-  const mounted = statSync(paths.storage, { throwIfNoEntry: false })?.dev;
-  const storage = !hostedHere || (mounted !== undefined && mounted !== statSync(paths.userDir).dev) ? [paths.storage] : [];
+  const storage = storageFolders(paths, hostedHere, (msg, data) => log.warn(msg, data));
   // D229: the quotas the agent should see coming.
   const quotas = new Quotas({
     hosted: () => runsOn() === "hosted",
@@ -997,7 +993,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const opencodeExecutable = engineUser ? engineWrapper(paths, engineBinaries.opencode, engineUser.name) : engineBinaries.opencode;
   const sandboxPaths: SandboxPaths = {
     home: real(home),
-    writable: [real(paths.workspace), real(paths.memory), real(paths.skills), ...storage],
+    writable: [real(paths.workspace), real(paths.memory), real(paths.skills), ...storage.map(real)],
     engineState: real(paths.engineState),
     readable: [
       real(dirname(engineBinaries.claude)),
@@ -1346,6 +1342,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             real(paths.skills),
             skills.exposedDir,
             ...storage,
+            ...storage.map(real),
           ],
       readOnlyRoots: claudeCodeSkillDirs(),
     }),
