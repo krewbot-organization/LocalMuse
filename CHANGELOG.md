@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.0...v1.0.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ios:** the iPhone's version is the release's (tag v1.0.1 → 1.0.1) ([#108](https://github.com/krewbot-organization/LocalMuse/issues/108)) ([6cced11](https://github.com/krewbot-organization/LocalMuse/commit/6cced11eddce7eaba28302cf2ddaebce381d3eb1))
+
 ## [1.0.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.14.0...v1.0.0) (2026-12-04)
 
 
