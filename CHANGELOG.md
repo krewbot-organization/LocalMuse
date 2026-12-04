@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.1...v1.2.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **account:** accept pre-1.2.1 apps' join and invite tokens for now ([#123](https://github.com/krewbot-organization/LocalMuse/issues/123)) ([e50d714](https://github.com/krewbot-organization/LocalMuse/commit/e50d714fb7064eecea7930a2bcfa9667e45ca71e))
+
 ## [1.2.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.0...v1.2.1) (2026-12-04)
 
 
