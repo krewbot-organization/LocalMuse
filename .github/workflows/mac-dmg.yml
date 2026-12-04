@@ -65,14 +65,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: tailscale-helper/go.mod
-          cache-dependency-path: tailscale-helper/go.sum
+          # No caches in a job that signs (security review 2026-12-03 #29): another job of the run could have
+          # written them.
+          cache: false
       - run: sudo xcode-select -s /Applications/Xcode_16.4.app
       - run: brew install xcodegen ninja
-      # LocalMuseCore's WebRTC library (libdatachannel + mbedTLS), built from source once per script version.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/Library/Caches/krewbot
-          key: libdatachannel-${{ hashFiles('apps/scripts/build-libdatachannel.sh') }}
+      # LocalMuseCore's WebRTC library (libdatachannel + mbedTLS), built from source at pinned commits every time.
       - run: apps/scripts/build-libdatachannel.sh
       - run: xcodegen
         working-directory: apps

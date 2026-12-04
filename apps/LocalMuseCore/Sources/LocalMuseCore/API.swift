@@ -346,6 +346,9 @@ public extension Connection {
     }
     func deleteSchedule(_ id: String) async throws { _ = try await call("schedules.delete", ["id": id], as: OkResult.self) }
     func runScheduleNow(_ id: String) async throws { _ = try await call("schedules.runNow", ["id": id], as: OkResult.self) }
+    func markScheduleSeen(_ id: String) async throws -> Schedule {
+        try await call("schedules.markSeen", ["id": id], as: ScheduleResult.self).schedule
+    }
 
     func trackingItems() async throws -> [TrackingItem] { try await call("tracking.list", as: TrackingItemsResult.self).items }
     func setTrackingDone(_ id: String, done: Bool) async throws -> TrackingItem {

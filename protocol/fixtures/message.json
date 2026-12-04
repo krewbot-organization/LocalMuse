@@ -192,6 +192,19 @@
       "text": "You asked Marco's assistant: “Is Marco free Thursday?”\n> He's free after 7.",
       "from": "friend",
       "friend": { "label": "Marco", "asked": "Is Marco free Thursday?", "answer": "He's free after 7.", "outcome": "answer" }
+    },
+    {
+      "type": "card",
+      "card": "schedule_changed",
+      "schedule": {
+        "id": "0mh8x2k1h0abcdefghijkl",
+        "title": "Morning inbox summary",
+        "prompt": "Summarize unread email and today's calendar.",
+        "repeats": true,
+        "runs": [1794142800000, 1794229200000, 1794315600000],
+        "timeZone": "America/New_York",
+        "change": "created"
+      }
     }
   ]
 }

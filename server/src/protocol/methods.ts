@@ -272,6 +272,7 @@ export const Methods = {
   "schedules.setPaused": { params: Type.Object({ id: Id, paused: Type.Boolean() }), result: one("schedule", Schedule) },
   "schedules.delete": { params: Type.Object({ id: Id }), result: Ok },
   "schedules.runNow": { params: Type.Object({ id: Id }), result: Ok },
+  "schedules.markSeen": { params: Type.Object({ id: Id }), result: one("schedule", Schedule) },
 
   "tracking.list": { params: Empty, result: list("items", TrackingItem) },
   "tracking.setDone": { params: Type.Object({ id: Id, done: Type.Boolean() }), result: one("item", TrackingItem) },

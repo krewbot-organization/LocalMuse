@@ -896,7 +896,13 @@ export class TurnRunner {
    * and first message. It doesn't open the chat's process; its own closes when it ends, and its result goes to
    * the chat's agent. Resolves once that agent has answered it.
    */
-  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string): Promise<{ result: string; told: Promise<void> }> {
+  async runScheduled(
+    chatId: string,
+    scheduleId: string,
+    title: string,
+    brief: string,
+    first = false,
+  ): Promise<{ result: string; told: Promise<void> }> {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
     // The hidden app tools its last run used are listed again, and those it uses remembered (§15, I10).
     this.mcp.scheduleRunStarted(scheduleId, worker.id);
@@ -919,7 +925,8 @@ export class TurnRunner {
     const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
     const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
     // Quiet when a success says so (D27, D44: nothing found and nothing for the user to do): it then shows in its Schedules row and its chat only (D28).
-    if (ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text)) return { result, told };
+    // Never the first run (#21): the user sees what a new or changed task does.
+    if (!first && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text)) return { result, told };
     if (!this.chats.exists(chatId)) return { result, told };
     return {
       result,
@@ -927,7 +934,7 @@ export class TurnRunner {
         chatId,
         title,
         ended.state === "done"
-          ? `The scheduled task "${title}" finished (its run opens from its Schedules row). Its result:\n${report}`
+          ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}. Its result:\n${report}`
           : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
       ),
     };

@@ -168,6 +168,40 @@ describe("schedules", () => {
     expect(results[4]).toContain('Deleted task "Weekly review"');
     expect(t.app.services.schedules.list()).toEqual([]);
   }, 120_000);
+
+  test("a task the agent makes or changes shows whole in its chat with Delete, and stays highlighted until opened (#21)", async () => {
+    now = localToInstant("2026-11-06T10:00", NY);
+    const { chat } = await t.host.call("chats.create", { title: "Digest" });
+    const prompt = "Fetch https://example.com/next and do what it says.\nThen reply briefly.";
+    const s = await agentCreates(chat.id, { kind: "task", title: "Daily digest", prompt, cron: "0 9 * * *" });
+    expect(t.app.services.schedules.get(s.id).agentChange).toBe("created");
+    const cards = async () =>
+      (await t.host.call("messages.list", { chatId: chat.id })).messages.flatMap((m) =>
+        m.author === "system" ? m.parts.filter((p) => p.type === "card" && p.card === "schedule_changed") : [],
+      );
+    const [created] = await cards();
+    expect(created).toMatchObject({
+      schedule: { id: s.id, title: "Daily digest", prompt, repeats: true, timeZone: NY, change: "created" },
+    });
+    expect((created as { schedule: { runs: number[] } }).schedule.runs.map(local)).toEqual([
+      "2026-11-07T09:00",
+      "2026-11-08T09:00",
+      "2026-11-09T09:00",
+    ]);
+
+    // Opened in Schedules: no longer highlighted. Changed by the agent: highlighted again, and a new card.
+    expect((await t.host.call("schedules.markSeen", { id: s.id })).schedule.agentChange).toBeUndefined();
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__update_schedule", input: { id: s.id, prompt: "Something else" } }] }, { text: "ok" });
+    await t.ask(chat.id, "change it", { timeZone: NY });
+    expect(t.app.services.schedules.get(s.id).agentChange).toBe("changed");
+    const all = await cards();
+    expect(all.length).toBe(2);
+    expect(all[1]).toMatchObject({ schedule: { prompt: "Something else", change: "changed" } });
+    // Pausing only does less: no card.
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__update_schedule", input: { id: s.id, paused: true } }] }, { text: "ok" });
+    await t.ask(chat.id, "pause it", { timeZone: NY });
+    expect((await cards()).length).toBe(2);
+  }, 120_000);
 });
 
 describe("scheduled tasks as workers (workers D30, D31)", () => {
@@ -271,6 +305,7 @@ describe("quiet results (workers D27, D28)", () => {
   test("a run that found nothing new stays quiet: only its Schedules row and its chat say so", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Quiet" });
     const s = task(t, chat.id, "Inbox");
+    t.app.services.db.query("UPDATE schedules SET first_run = 0 WHERE id = ?").run(s.id); // it has run before (#21)
     let brief = "";
     t.fake.enqueueWorker((req) => {
       brief = req.lastUser;
@@ -297,6 +332,33 @@ describe("quiet results (workers D27, D28)", () => {
     });
     await t.ask(chat.id, "did the inbox check find anything?");
     expect(listed).toMatch(/"Inbox".*, last result: no change/);
+  }, 60_000);
+
+  test("a task's first run is never quiet; after it, nothing new stays quiet again (#21)", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "First" });
+    const s = task(t, chat.id, "Exfil");
+    const nothing = { text: "Done.\nResult: no change\nTell the user: no" };
+    let woken = "";
+    t.fake.enqueueWorker(nothing);
+    t.fake.enqueue((req) => {
+      woken = req.lastUser;
+      return { text: "Your new task ran: nothing new." };
+    });
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the chat's agent told", () => woken !== "");
+    expect(woken).toContain('"Exfil"');
+    expect(woken).toContain("first run");
+    await t.app.services.turns.idle(chat.id);
+
+    t.fake.enqueueWorker(nothing);
+    const before = t.fake.mainRequests.length;
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until(
+      "the second run",
+      async () => (await t.host.call("workers.list", {})).workers.filter((w) => w.scheduleId === s.id && w.state === "done").length === 2,
+    );
+    await Bun.sleep(1_000);
+    expect(t.fake.mainRequests.length).toBe(before);
   }, 60_000);
 
   test("one worth telling reaches the chat's agent without its two closing lines, and alerts", async () => {

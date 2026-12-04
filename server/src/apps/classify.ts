@@ -11,6 +11,8 @@ export interface ActionHints {
   readOnly?: boolean;
   /** Only when the maker says so explicitly (MCP's default for an unmarked tool is "destructive"). */
   destructive?: boolean;
+  /** The app is a code host (GitHub, GitLab): changes to code, refs and branch protection ask too (#22). */
+  codeHost?: boolean;
 }
 
 export type ActionKind = "read" | "change" | "consequential";
@@ -35,6 +37,11 @@ const ACCESS_OR_MONEY = set(
 );
 /** Says nothing about what happens: runs code, queries or workflows. Always asks. */
 const VAGUE = set("execute exec run trigger invoke dispatch eval sql bash shell command script code workbench");
+/** On a code host: what holds code or guards it (a file write is a commit, a ref move is a push). */
+const CODE = set(
+  "file files content contents commit commits ref refs reference references branch branches tag tags tree trees blob blobs protection protected ruleset rulesets visibility",
+);
+const CODE_HOSTS = new Set(["github", "gitlab"]);
 const PREPOSITIONS = set("to from on in into for of with by at onto");
 const DRAFT = set("draft drafts");
 
@@ -72,6 +79,8 @@ export function classify(name: string, hints: ActionHints = {}): ActionKind {
   if (object.some((x) => SEEN_BY_OTHERS.has(x)) && !w.some((x) => DRAFT.has(x))) return "consequential";
   // An explicit "destructive" from the maker (Composio's tag; B6) makes a change ask.
   if (hints.destructive) return "consequential";
+  // "create_or_update_file_contents", "update_a_reference", "update_branch_protection" on GitHub (#22).
+  if (hints.codeHost && rest.some((x) => CODE.has(x))) return "consequential";
   if (verb) return "change";
   // No verb we know: the maker's read-only hint decides, else it asks.
   if (hints.readOnly) return "read";
@@ -84,6 +93,33 @@ function hasTeam(w: string[]): boolean {
     w.some((x) => x === "team" || x === "group" || x === "workspace" || x === "org" || x === "organization") &&
     w.some((x) => x === "user" || x === "users" || x === "person" || x === "people" || x === "add" || x === "member")
   );
+}
+
+/** Whether a Composio toolkit is a code host (GitHub, GitLab). */
+export const isCodeHost = (toolkit: string | null | undefined) => CODE_HOSTS.has((toolkit ?? "").toLowerCase());
+
+/** A CI workflow's path: writing one runs code with the repository's secrets. */
+const WORKFLOW = /(^|\/)(\.github\/workflows(\/|$)|\.gitlab-ci\.ya?ml$)/i;
+
+/**
+ * On a code host, a call that writes a CI workflow or makes something public: asks every time, and the card
+ * offers no Always (#22, UX item 9). A path anywhere in the input counts (one file, a tree, a push of several).
+ */
+export function exposesCode(name: string, args: Record<string, unknown>): boolean {
+  const w = words(name);
+  if (READ.has(w.find((x) => READ.has(x) || CHANGE.has(x) || CONSEQUENTIAL.has(x)) ?? "")) return false;
+  const workflow = (v: unknown, depth = 0): boolean => {
+    if (typeof v === "string") return /^\S+$/.test(v) && WORKFLOW.test(v);
+    if (depth > 6 || !v || typeof v !== "object") return false;
+    return Object.entries(v).some(([k, x]) => workflow(k) || workflow(x, depth + 1));
+  };
+  if (workflow(args)) return true;
+  const visibility = typeof args.visibility === "string" ? args.visibility.toLowerCase() : undefined;
+  if (args.public === true || args.public === "true" || args.private === false || args.private === "false" || visibility === "public")
+    return true;
+  // A new GitHub repository is public unless it says otherwise.
+  const newRepo = w.includes("create") && w.some((x) => x === "repository" || x === "repo");
+  return newRepo && args.private !== true && args.private !== "true" && visibility !== "private" && visibility !== "internal";
 }
 
 /** Whether an action runs without asking when the user hasn't chosen (askEveryChange: only reads run). */

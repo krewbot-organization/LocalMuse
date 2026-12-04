@@ -286,8 +286,27 @@ export const CardPart = Type.Object({
     // model-limits L2: the model provider refused for a limit (a plan's usage limit, no credit, a rate limit),
     // on any engine and provider. `limit` says who and until when; the card offers the other sign-ins.
     Type.Literal("model_limit"),
+    // Security review 2026-12-03 #21: the agent created or changed a scheduled task; the card shows it whole
+    // (title, when it runs, its full instructions) with Delete (schedules.delete).
+    Type.Literal("schedule_changed"),
   ]),
   skill: Type.Optional(Type.String({ description: "skill_created: the new skill's folder name" })),
+  schedule: Type.Optional(
+    Type.Object(
+      {
+        id: Id,
+        title: Type.String(),
+        prompt: Type.String({ description: "The task's full instructions, as they'll run" }),
+        repeats: Type.Boolean(),
+        runs: Type.Array(Type.Integer(), { maxItems: 3, description: "Its next run times (ms), soonest first" }),
+        timeZone: Type.String(),
+        change: Type.Union([Type.Literal("created"), Type.Literal("changed")]),
+      },
+      {
+        description: "schedule_changed: the task as the agent left it (the Delete button's state is the schedule's own: gone when deleted)",
+      },
+    ),
+  ),
   limit: Type.Optional(
     Type.Object(
       {
@@ -757,6 +776,12 @@ export const Schedule = Type.Object({
   ),
   upcoming: Type.Array(Type.Integer(), { description: "Next fire times, for scheduling local notifications" }),
   createdAt: Type.Integer(),
+  agentChange: Type.Optional(
+    Type.Union([Type.Literal("created"), Type.Literal("changed")], {
+      description:
+        "The agent created or changed this task since the user last opened it in Schedules (highlighted there; schedules.markSeen)",
+    }),
+  ),
 });
 export type Schedule = Static<typeof Schedule>;
 

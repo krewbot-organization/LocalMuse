@@ -44,6 +44,8 @@ export const MAX_CHANNEL_MS = 10 * 60_000;
 const DIRECT_DIAL_MS = 8_000;
 /** Biggest message text between assistants. */
 export const MAX_TEXT = 16_000;
+/** At most this many of one friend's messages, and conversations they started, are kept (#45). */
+export const MAX_STORED_PER_FRIEND = { messages: 5000, conversations: 1000 };
 /** Messages and conversations that ended this long ago are dropped. */
 export const RETENTION_MS = 180 * 24 * 3600_000;
 /** How often the answering queue looks again while questions wait. */
@@ -1104,6 +1106,7 @@ export class Friends {
     // Message IDs are the sender's: one sent twice is stored (and handled) once.
     if (this.d.db.query("SELECT 1 FROM friend_messages WHERE id = ?").get(id)) return true;
     if (w.kind !== "ask" && !this.acceptsAnswer(f, w.conversation, w.kind)) return false;
+    if (w.kind === "ask" && !this.roomForAsk(f, w.conversation)) return false;
     const row = this.d.db
       .query(
         "INSERT INTO friend_messages (id, friend_id, conversation_id, direction, kind, text, created_at, delivered_at) VALUES (?, ?, ?, 'in', ?, ?, ?, ?) RETURNING *",
@@ -1114,6 +1117,26 @@ export class Friends {
     if (w.kind === "ask") this.inboundAsk(f, row);
     else this.answerCame(f, message);
     return true;
+  }
+
+  /**
+   * Checked before a question is stored (#45): past the hourly limit one more is kept and told "too many"
+   * (inboundAsk), the rest are refused (their assistant tries again later); and a friend's stored messages and
+   * conversations are capped.
+   */
+  private roomForAsk(f: FriendRow, conversationId: string): boolean {
+    const q = <T>(sql: string, ...args: Array<string | number>) => this.d.db.query(sql).get(...args) as T;
+    const asked = q<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM friend_messages WHERE friend_id = ? AND direction = 'in' AND kind = 'ask' AND created_at > ?",
+      f.id,
+      this.now() - 3600_000,
+    );
+    if (asked.n > this.d.limits().maxInboundPerHour) return false;
+    const stored = q<{ n: number }>("SELECT COUNT(*) AS n FROM friend_messages WHERE friend_id = ? AND direction = 'in'", f.id);
+    if (stored.n >= MAX_STORED_PER_FRIEND.messages) return false;
+    if (q("SELECT 1 FROM friend_conversations WHERE id = ?", conversationId)) return true;
+    const started = q<{ n: number }>("SELECT COUNT(*) AS n FROM friend_conversations WHERE friend_id = ? AND direction = 'in'", f.id);
+    return started.n < MAX_STORED_PER_FRIEND.conversations;
   }
 
   /** An answer only for a side chat of ours that's waiting for one, at most one per message we sent. */

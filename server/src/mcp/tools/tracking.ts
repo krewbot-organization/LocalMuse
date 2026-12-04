@@ -4,7 +4,12 @@ import type { Tracking } from "../../tracking/tracking.ts";
 import { defineTool } from "../endpoint.ts";
 
 /** Tracking for the agent (design §11): open loops that need action from the user or the agent. */
-export function trackingTools(tracking: Tracking, onTracked?: (item: TrackingItem) => void) {
+export function trackingTools(
+  tracking: Tracking,
+  onTracked?: (item: TrackingItem) => void,
+  /** The link as this turn read it (an app item's own link, or one of its web search results); undefined otherwise. */
+  readLink: (turnId: string, url: string) => string | undefined = () => undefined,
+) {
   return [
     defineTool({
       name: "track",
@@ -21,11 +26,26 @@ export function trackingTools(tracking: Tracking, onTracked?: (item: TrackingIte
           .max(500)
           .optional()
           .describe("app:<url> (an app item's own link), gmail:<threadId>, cal:<eventId> or web:<url>"),
-        sourceUrl: z.string().url().optional(),
+        sourceUrl: z
+          .string()
+          .url()
+          .optional()
+          .describe("An item's own link from an app read in this run, or a page from your own web search results"),
         sourceLabel: z.string().max(100).optional().describe("Sender, calendar or site"),
         wikiPage: z.string().max(200).optional().describe("A related memory page, e.g. projects/house.md"),
       },
       handler: (ctx, args) => {
+        // The To-do's "From …" button opens this link: only one this turn read, so text it read (an email) can't
+        // make it point anywhere else, and only http(s) (#36).
+        if (args.sourceUrl !== undefined) {
+          const url = readLink(ctx.turnId, args.sourceUrl);
+          if (!url || !/^https?:\/\//i.test(url))
+            return {
+              text: "sourceUrl must be an item's own link from an app read in this run, or a page from your own web search results; leave it out otherwise.",
+              isError: true,
+            };
+          args = { ...args, sourceUrl: url };
+        }
         const { item, created } = tracking.track(ctx.chatId, args);
         onTracked?.(item);
         return { text: `${created ? "Added to To-do:" : "Updated"} ${describe(item)}` };

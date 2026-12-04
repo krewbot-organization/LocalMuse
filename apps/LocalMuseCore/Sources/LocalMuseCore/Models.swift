@@ -116,6 +116,22 @@ public enum CardKind: String, Codable, Sendable {
     case freeLimit = "free_limit"
     /// model-limits L2: the model provider refused for a limit (`limit` says who and until when).
     case modelLimit = "model_limit"
+    /// The agent created or changed a scheduled task (`schedule`): shown whole, with Delete (security review #21).
+    case scheduleChanged = "schedule_changed"
+}
+
+/// `schedule_changed` card: the task as the agent left it.
+public struct ScheduleCardInfo: Codable, Hashable, Sendable {
+    public enum Change: String, Codable, Sendable { case created, changed }
+    public var id: String
+    public var title: String
+    /// Its full instructions, as they'll run.
+    public var prompt: String
+    public var repeats: Bool
+    /// Its next run times (ms), soonest first.
+    public var runs: [Int64]
+    public var timeZone: String
+    public var change: Change
 }
 
 /// `model_limit` card: who refused, why, and when it lifts.
@@ -577,6 +593,7 @@ public struct CardPart: Codable, Hashable, Sendable {
     public var stuck: StuckInfo?
     public var bugReport: BugReportInfo?
     public var limit: ModelLimitInfo?
+    public var schedule: ScheduleCardInfo?
     public var done: Bool?
     /// With `done`: the user said "Not now" (`cards.decline`).
     public var declined: Bool?
@@ -1156,6 +1173,8 @@ public struct Schedule: Codable, Identifiable, Hashable, Sendable {
     public var lastResult: String?
     public var upcoming: [Int64]
     public var createdAt: Int64
+    /// The agent created or changed this task since it was last opened in Schedules: highlighted there (#21).
+    public var agentChange: ScheduleCardInfo.Change?
 }
 
 public struct TrackingItem: Codable, Identifiable, Hashable, Sendable {

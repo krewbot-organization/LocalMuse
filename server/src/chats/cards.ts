@@ -25,6 +25,7 @@ const WHAT: Record<CardKind, string> = {
   bug_report: "a bug report card",
   free_limit: "a sign-in card",
   model_limit: "a card saying the model provider's limit was reached",
+  schedule_changed: "a scheduled task card",
 };
 
 export interface FoundCard {

@@ -30,7 +30,7 @@ struct SchedulesView: View {
                                 WorkerTranscriptView(session: session, workerId: w.id, openChat: openChat)
                             }, menu: { menu(s) }, togglePause: {
                                 act { try await session.setSchedulePaused(s.id, paused: !s.paused) }
-                            })
+                            }, opened: { act { try await session.markScheduleSeen(s.id) } })
                             .contextMenu { menu(s) }
                         }
                         Label("To change a schedule, ask in its chat.", systemImage: "bubble.left")
@@ -99,6 +99,8 @@ struct ScheduleRow<MenuContent: View, RunView: View>: View {
     @ViewBuilder let runLink: (Worker) -> RunView
     @ViewBuilder let menu: () -> MenuContent
     let togglePause: () -> Void
+    /// A task the agent made or changed (#21) was opened: tapped anywhere on its row.
+    var opened: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -110,6 +112,9 @@ struct ScheduleRow<MenuContent: View, RunView: View>: View {
                     .background((schedule.kind == .reminder ? MuseTheme.apricot : MuseTheme.accent).opacity(0.14),
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
+                    if let change = schedule.agentChange {
+                        MuseStatusPill(title: change == .created ? "New" : "Changed", symbol: "sparkle")
+                    }
                     Text(schedule.title).font(MuseTheme.headline).lineLimit(2)
                     // The date stays on one line; with no room beside it, "Repeats" goes under it.
                     ViewThatFits(in: .horizontal) {
@@ -144,10 +149,17 @@ struct ScheduleRow<MenuContent: View, RunView: View>: View {
                     .accessibilityLabel("Schedule actions")
             }
             if let prompt = schedule.prompt, !prompt.isEmpty {
-                MuseDetails(title: "What I'll do", text: prompt).padding(.leading, 48)
+                // A task the agent made or changed opens with its instructions showing (#21).
+                MuseDetails(title: "What I'll do", text: prompt, initiallyOpen: schedule.agentChange != nil).padding(.leading, 48)
             }
         }
         .museCard()
+        .overlay {
+            if schedule.agentChange != nil {
+                RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.accent, lineWidth: 2)
+            }
+        }
+        .simultaneousGesture(TapGesture().onEnded { if schedule.agentChange != nil { opened() } })
         .opacity(schedule.paused ? 0.7 : 1)
     }
 

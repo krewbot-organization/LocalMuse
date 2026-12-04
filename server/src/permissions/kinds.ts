@@ -57,6 +57,8 @@ export const KINDS = {
   // (connectors.ts), scope "<app>/<tool>" (decisions 1-3 of 2026-11-15). One that reaches people warns.
   "app-action": { name: "Use an app", scope: "tool" },
   "app-message": { name: "Send or share through an app", scope: "tool", warning: MESSAGES },
+  // A code host's CI workflow written or something made public: asked every time (#22, UX item 9).
+  "app-expose": { name: "Change CI or make code public through an app", noAlways: true, scope: "none" },
   // A tool from another service the engine brings (not KrewBot's, not an app's): scope, the tool's name.
   "other-tool": { name: "Use the tool", scope: "name" },
   "browser-message": { name: "Post or send a message on a website", scope: "site", warning: MESSAGES },

@@ -39,10 +39,11 @@ const TEXT_ELEMENTS = new Set(["title", "desc"]);
 /** Elements a local href may appear on. */
 const HREF_ELEMENTS = new Set(["use", "linearGradient", "radialGradient"]);
 
-const NUM = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`;
+// Each shape below matches a string one way only: an ambiguous one (`\d+\.?\d*`) backtracks quadratically.
+const NUM = String.raw`[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?`;
 const ID = String.raw`[A-Za-z_][\w.-]*`;
 const LOCAL_URL = String.raw`url\(\s*#${ID}\s*\)`;
-const COLOR = String.raw`(?:none|currentColor|transparent|#[0-9a-fA-F]{3,8}|[a-zA-Z]+|(?:rgb|rgba|hsl|hsla)\(\s*[\d.,%\s/+-]*\))`;
+const COLOR = String.raw`(?:none|currentColor|transparent|#[0-9a-fA-F]{3,8}|[a-zA-Z]+|(?:rgb|rgba|hsl|hsla)\([\d.,%\s/+-]*\))`;
 
 const re = (s: string) => new RegExp(`^(?:${s})$`);
 const length = re(`${NUM}(?:px|pt|pc|mm|cm|in|em|ex|%)?`);
@@ -56,6 +57,10 @@ const reference = re(`\\s*(?:none|${LOCAL_URL})\\s*`);
 const keyword = re(String.raw`[A-Za-z][A-Za-z -]*`);
 const opacity = re(`${NUM}%?`);
 const dashArray = re(String.raw`none|[\d\s,.eE+%px-]*`);
+/** The shapes whose values can be long (paths, point lists, transforms); any other value is at most this long. */
+const LONG = new Set([pathData, numberList, transform, dashArray]);
+const MAX_VALUE = 128;
+const valid = (rule: RegExp | undefined, value: string) => !!rule && (value.length <= MAX_VALUE || LONG.has(rule)) && rule.test(value);
 
 /** Presentation attributes: allowed on every element and inside `style`. */
 const PRESENTATION: Record<string, RegExp> = {
@@ -303,7 +308,7 @@ function check(root: Node): boolean {
         if (!checkStyle(value)) return false;
       } else {
         const rule = ATTRIBUTES[name] ?? (isRoot ? ROOT_ATTRIBUTES[name] : undefined);
-        if (!rule || !rule.test(value)) return false;
+        if (!valid(rule, value)) return false;
       }
     }
     const id = node.attrs.get("id");
@@ -349,16 +354,17 @@ function styleDeclarations(style: string): Array<[string, string]> | undefined {
   const out: Array<[string, string]> = [];
   for (const part of style.split(";")) {
     if (/^\s*$/.test(part)) continue;
-    const m = /^\s*([a-z-]+)\s*:\s*(.*?)\s*$/.exec(part);
-    if (!m) return undefined;
-    out.push([m[1]!, m[2]!]);
+    const colon = part.indexOf(":");
+    const prop = part.slice(0, colon).trim();
+    if (colon < 0 || !/^[a-z-]+$/.test(prop)) return undefined;
+    out.push([prop, part.slice(colon + 1).trim()]);
   }
   return out;
 }
 
 function checkStyle(style: string): boolean {
   const decls = styleDeclarations(style);
-  return !!decls && decls.every(([prop, value]) => PRESENTATION[prop]?.test(value) ?? false);
+  return !!decls && decls.every(([prop, value]) => valid(PRESENTATION[prop], value));
 }
 
 function styleRefs(node: Node): string[] {
