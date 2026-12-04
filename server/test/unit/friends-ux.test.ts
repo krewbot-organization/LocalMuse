@@ -9,7 +9,7 @@ import { recentProblems } from "../../src/core/log.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase, type Db } from "../../src/db/database.ts";
 import { FriendAnswerer, sideChatNote } from "../../src/friends/answer.ts";
-import { Friends, type FriendsDeps, type SideOutcome } from "../../src/friends/friends.ts";
+import { Friends, MAX_STORED_PER_FRIEND, type FriendsDeps, type SideOutcome } from "../../src/friends/friends.ts";
 import { friendsSection } from "../../src/memory/instructions.ts";
 import { friendTools } from "../../src/mcp/tools/friends.ts";
 import { DialError, type dial } from "../../src/relay/dialer.ts";
@@ -192,5 +192,32 @@ describe("drafting the owner's answer", () => {
     expect(line).toContain("drafting engine fell over");
     expect(line).not.toContain("Where does Sam work");
     expect(queued.length).toBe(1);
+  });
+});
+
+describe("a friend's flood (#45)", () => {
+  const msg = (n: number, conversation = `conv-${String(n).padStart(4, "0")}`) =>
+    ({ t: "msg", id: `msg-${String(n).padStart(4, "0")}`, conversation, kind: "ask", text: "x".repeat(16_000), at: 0 }) as const;
+  const count = (db: Db, sql: string) => (db.query(sql).get() as { n: number }).n;
+
+  test("past the hourly limit one question is told 'too many'; the rest are refused before anything is stored", async () => {
+    const { db, friends } = await setup();
+    const taken = Array.from({ length: 40 }, (_, i) => friends.receive("f1", msg(i)));
+    expect(taken.filter(Boolean).length).toBe(31);
+    expect(taken.slice(31).every((x) => !x)).toBe(true);
+    expect(count(db, "SELECT COUNT(*) AS n FROM friend_messages WHERE direction = 'in'")).toBe(31);
+    expect(count(db, "SELECT COUNT(*) AS n FROM friend_conversations")).toBe(31);
+    expect(count(db, "SELECT COUNT(*) AS n FROM friend_messages WHERE direction = 'out' AND kind = 'end'")).toBe(1);
+  });
+
+  test("a friend's stored conversations are capped", async () => {
+    const { db, friends } = await setup();
+    const old = Date.now() - 2 * 3600_000;
+    const insert = db.query(
+      "INSERT INTO friend_conversations (id, friend_id, direction, origin_chat_id, turns, state, created_at, updated_at) VALUES (?, 'f1', 'in', NULL, 0, 'done', ?, ?)",
+    );
+    for (let i = 0; i < MAX_STORED_PER_FRIEND.conversations; i++) insert.run(`old-${i}`, old, old);
+    expect(friends.receive("f1", msg(1))).toBe(false);
+    expect(count(db, "SELECT COUNT(*) AS n FROM friend_messages")).toBe(0);
   });
 });

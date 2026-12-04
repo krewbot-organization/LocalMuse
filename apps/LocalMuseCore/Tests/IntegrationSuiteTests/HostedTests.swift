@@ -99,8 +99,8 @@ final class HostedTests: XCTestCase {
         let account = try await signInHosted(hosted, phone)
         do {
             _ = try await AccountJoin.relayJoin(relayURL: relayURL, aid: aid, key: XCTUnwrap(creds.relay?.assistantKey), oh: "not-this-account",
-                                                proof: AccountProof(apple: account.joinToken(), chain: account.chain),
-                                                hello: RelayHello(name: "Other", platform: .iphone), client: other.client)
+                                                proof: AccountProof(apple: account.joinToken(aid: aid), chain: account.chain),
+                                                hello: RelayHello(name: "Other", platform: .iphone), tok: account.tokenId, client: other.client)
             XCTFail("another account's device joined")
         } catch {}
     }

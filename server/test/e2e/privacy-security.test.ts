@@ -129,7 +129,8 @@ describe("a tool that needs a permission asks with a card, and the task carries 
       (req) => ({ text: req.toolResults.at(-1)!.text }),
     );
     const resumed = t.host.waitFor(
-      (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message) === "ran mac_notes_search",
+      (e) =>
+        e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message).startsWith("ran mac_notes_search\n(Ran on "),
       60_000,
     );
     const done = (await t.host.call("mac.access", { messageId: m!.id, action: "check" })).message;

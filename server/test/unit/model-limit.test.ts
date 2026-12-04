@@ -36,6 +36,7 @@ function engine() {
   const e = new OpenCodeEngine({
     stateDir: join(dir, "state"),
     runDir: join(dir, "run"),
+    pluginDir: join(dir, "plugin"),
     executable: "/usr/bin/false",
     provider: () => "chatgpt-subscription",
     fastModel: () => undefined,
@@ -163,6 +164,7 @@ describe("an OpenCode worker", () => {
     const e = new OpenCodeEngine({
       stateDir: join(dir, "state"),
       runDir: join(dir, "run"),
+      pluginDir: join(dir, "plugin"),
       executable: "/usr/bin/false",
       provider: () => "chatgpt-subscription",
       fastModel: () => undefined,

@@ -71,6 +71,8 @@ export async function startTestServer(
     clock?: () => number;
     /** A Tailscale helper to run (e.g. test/support/fake-tailscale); none by default. */
     tailscaleHelper?: string;
+    /** The tailnet listener without the helper: a test's stand-in proxy reaches it (TailnetRouteTests). */
+    tailnet?: boolean;
     /** settings.json tailscale.enabled at start (the built-in node is off by default). */
     tailscaleEnabled?: boolean;
     /** The machine's own Tailscale addresses as the server sees them (default: none, whatever this machine runs). */
@@ -157,7 +159,7 @@ export async function startTestServer(
     userDir,
     secrets: "file",
     home,
-    ports: { internal: 0, lan: 0, tailnet: opts.tailscaleHelper ? 0 : null },
+    ports: { internal: 0, lan: 0, tailnet: opts.tailscaleHelper || opts.tailnet ? 0 : null },
     modelUpstream: opts.liveToken ? undefined : fake.url,
     tailscaleHelper: opts.tailscaleHelper ?? null,
     systemTailnet: () => opts.systemTailnet ?? [],

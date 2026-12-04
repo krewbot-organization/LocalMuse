@@ -2,9 +2,10 @@
 // in ~/KrewBot/spaces/<name>/ with index.html, the page's own state (state.json) and meta.json (title,
 // pinned). The apps show them with no network at all; this check gives the agent a clear error up front
 // for anything the web view would block anyway.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { RpcError } from "../core/errors.ts";
+import { readInside, statInside, writeInside } from "../core/no-links.ts";
 import type { EventHub } from "../core/events.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import type { Space } from "../protocol/models.ts";
@@ -28,22 +29,25 @@ export class Spaces {
 
   list(): Space[] {
     return readdirSync(this.dir, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && NAME.test(d.name) && existsSync(join(this.dir, d.name, "index.html")))
+      .filter((d) => d.isDirectory() && this.has(d.name))
       .map((d) => this.summary(d.name))
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
   }
 
+  /**
+   * The folder holds the page as a regular file. The agent can write the folder (hosted, or with full access): a link
+   * anywhere in a Space (security audit 2026-12-03, #7) reads as no page, or no state, and is logged.
+   */
   has(name: string): boolean {
-    return NAME.test(name) && existsSync(join(this.dir, name, "index.html"));
+    return NAME.test(name) && !!statInside(this.dir, `${name}/index.html`);
   }
 
   get(name: string): { space: Space; html: string; state: string | null } {
     this.need(name);
-    const statePath = join(this.dir, name, "state.json");
     return {
       space: this.summary(name),
-      html: readFileSync(join(this.dir, name, "index.html"), "utf8"),
-      state: existsSync(statePath) ? readFileSync(statePath, "utf8") : null,
+      html: readInside(this.dir, `${name}/index.html`) ?? "",
+      state: readInside(this.dir, `${name}/state.json`) ?? null,
     };
   }
 
@@ -53,13 +57,13 @@ export class Spaces {
       throw new RpcError(ErrorCodes.InvalidParams, "A Space name is lowercase letters, digits and dashes, e.g. reading-list");
     const problem = checkPage(html);
     if (problem) throw new RpcError(ErrorCodes.InvalidParams, problem);
-    const folder = join(this.dir, name);
-    const created = !existsSync(join(folder, "index.html"));
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    atomicWrite(join(folder, "index.html"), html);
+    const created = !this.has(name);
+    // A link in the Space's place makes the writes below fail (writeInside): never write through it.
+    if (!lstatSync(join(this.dir, name), { throwIfNoEntry: false })) mkdirSync(join(this.dir, name), { mode: 0o700 });
+    writeInside(this.dir, `${name}/index.html`, html, 0o600);
     const meta = this.meta(name);
-    atomicWrite(join(folder, "meta.json"), JSON.stringify({ ...meta, title: title.trim() || name }));
-    if (resetState) rmSync(join(folder, "state.json"), { force: true });
+    writeInside(this.dir, `${name}/meta.json`, JSON.stringify({ ...meta, title: title.trim() || name }), 0o600);
+    if (resetState) rmSync(join(this.dir, name, "state.json"), { force: true });
     const space = this.summary(name);
     this.events.publish({ type: "space.upserted", space });
     return { space, created };
@@ -75,7 +79,7 @@ export class Spaces {
     } catch {
       throw new RpcError(ErrorCodes.InvalidParams, "A page's state must be JSON");
     }
-    atomicWrite(join(this.dir, name, "state.json"), state);
+    writeInside(this.dir, `${name}/state.json`, state, 0o600);
     const space = this.summary(name);
     this.events.publish({ type: "space.upserted", space, stateOnly: true });
     return space;
@@ -83,7 +87,7 @@ export class Spaces {
 
   setPinned(name: string, pinned: boolean): Space {
     this.need(name);
-    atomicWrite(join(this.dir, name, "meta.json"), JSON.stringify({ ...this.meta(name), pinned }));
+    writeInside(this.dir, `${name}/meta.json`, JSON.stringify({ ...this.meta(name), pinned }), 0o600);
     const space = this.summary(name);
     this.events.publish({ type: "space.upserted", space, stateOnly: true });
     return space;
@@ -101,7 +105,7 @@ export class Spaces {
 
   private meta(name: string): Meta {
     try {
-      const m = JSON.parse(readFileSync(join(this.dir, name, "meta.json"), "utf8")) as Partial<Meta>;
+      const m = JSON.parse(readInside(this.dir, `${name}/meta.json`) ?? "") as Partial<Meta>;
       return { title: typeof m.title === "string" ? m.title : name, pinned: m.pinned === true };
     } catch {
       return { title: name, pinned: false };
@@ -109,9 +113,9 @@ export class Spaces {
   }
 
   private summary(name: string): Space {
-    const page = statSync(join(this.dir, name, "index.html"));
-    const statePath = join(this.dir, name, "state.json");
-    const stateAt = existsSync(statePath) ? statSync(statePath).mtimeMs : 0;
+    const page = statInside(this.dir, `${name}/index.html`);
+    if (!page) throw new RpcError(ErrorCodes.NotFound, `No Space named ${name}`);
+    const stateAt = statInside(this.dir, `${name}/state.json`)?.mtimeMs ?? 0;
     const { title, pinned } = this.meta(name);
     return {
       name,
@@ -156,10 +160,4 @@ export function checkPage(html: string): string | undefined {
     return "Pages have no network: put the data in the page, and use window.krewbot.load() / save() for what the page keeps";
   }
   return undefined;
-}
-
-function atomicWrite(path: string, data: string) {
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, data, { mode: 0o600 });
-  renameSync(tmp, path);
 }

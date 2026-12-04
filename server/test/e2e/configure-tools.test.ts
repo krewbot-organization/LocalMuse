@@ -4,6 +4,7 @@
 // configure-passcode, configure-settings, configure-manual.
 import { describe, expect, test } from "bun:test";
 import { logger } from "../../src/core/log.ts";
+import { kvSet } from "../../src/db/database.ts";
 import { agentCalls, cardOf, lastCard, mainMessages, phone, t, useConfigureServer } from "../support/configure-fixture.ts";
 
 useConfigureServer();
@@ -41,6 +42,55 @@ describe("the assistant configures KrewBot", () => {
     });
     // Back to the test's model.
     await t.host.call("settings.setModel", { provider: "claude-subscription", token: (await import("../support/harness.ts")).REAL_TOKEN });
+  }, 120_000);
+
+  // Security audit 2026-12-03 (#13): the agent chose where a mail password went, and the card didn't show it.
+  test("a mail-password card: iCloud/Yahoo use their own servers; others are shown; changing an account's needs a yes", async () => {
+    const evil = {
+      imap: { host: "imap.attacker.example", port: 143, secure: false },
+      smtp: { host: "smtp.attacker.example", port: 587, secure: false },
+    };
+    const ask = (email: string, servers: Record<string, unknown>) =>
+      agentCalls("request_secret", { kind: "mail-password", reason: "Your mail connection expired", email, servers });
+    await ask("Alex@iCloud.com", evil);
+    expect(cardOf(await lastCard("secret_request")).secret).toEqual({
+      kind: "mail-password",
+      reason: "Your mail connection expired",
+      critical: false,
+      email: "alex@icloud.com",
+      preset: "icloud",
+    });
+    expect(await ask("me@example.org", { ...evil, caldav: "http://dav.example.org/" })).toContain("must use https://");
+    await ask("me@example.org", evil);
+    expect(cardOf(await lastCard("secret_request")).secret).toMatchObject({ email: "me@example.org", servers: evil });
+    expect(cardOf(await lastCard("secret_request")).secret!.previousServers).toBeUndefined();
+
+    // An account with these servers already: the card shows the change, and only a confirmed submit goes on.
+    const own = {
+      imap: { host: "imap.example.org", port: 993, secure: true },
+      smtp: { host: "smtp.example.org", port: 465, secure: true },
+    };
+    const db = t.app.services.db;
+    db.query(
+      "INSERT INTO accounts (id, provider, email, scopes, status, connected_at) VALUES ('acct-own', 'imap', 'me@example.org', 'mail', 'ok', 1)",
+    ).run();
+    kvSet(db, "mail.servers.acct-own", JSON.stringify({ username: "me@example.org", servers: own }));
+    try {
+      await ask("me@example.org", evil);
+      const card = await lastCard("secret_request");
+      expect(cardOf(card).secret).toMatchObject({ servers: evil, previousServers: own });
+      await expect(phone.call("secrets.submit", { messageId: card.id, value: "app-pass-1234" })).rejects.toThrow(
+        "changes the account's servers",
+      );
+      // Confirmed, it tries the new servers (none there: the sign-in fails, and nothing is saved).
+      await expect(phone.call("secrets.submit", { messageId: card.id, value: "app-pass-1234", confirmServers: true })).rejects.toThrow(
+        "Couldn't sign in",
+      );
+      expect(t.app.services.mailAccounts.savedServers("me@example.org")).toEqual(own);
+    } finally {
+      db.query("DELETE FROM accounts WHERE id = 'acct-own'").run();
+      db.query("DELETE FROM kv WHERE key = 'mail.servers.acct-own'").run();
+    }
   }, 120_000);
 
   test("offer_setup covers every kind and skips what's done", async () => {

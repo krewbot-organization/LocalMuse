@@ -71,12 +71,19 @@ struct ApprovalCard: View {
                     }
                     Text(approval.kind == "connection"
                          ? "Always allow sets this to Always in Settings → Connections, where you can put it back to Ask."
-                         : "Always allow stops asking for this. You can put it back to Ask in Settings → Privacy & Security.")
+                         : "\(alwaysLabel) stops asking for this. You can put it back to Ask in Settings → Privacy & Security.")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
         }
+    }
+
+    /// Driving an app (security audit #9, UX 5): Always for that app alone, which the sandbox then lets it drive.
+    private var alwaysLabel: String {
+        if let label = approval.alwaysLabel { return label }
+        if approval.kind == "control-apps", let app = approval.scope, !app.isEmpty { return "Always for \(app)" }
+        return "Always allow"
     }
 
     @ViewBuilder private var buttons: some View {
@@ -93,7 +100,7 @@ struct ApprovalCard: View {
                 .accessibilityIdentifier("approval.fullAccess")
         }
         if approval.offersAlways == true {
-            Button("Always allow") { decide(true, always: true) }
+            Button(alwaysLabel) { decide(true, always: true) }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .accessibilityIdentifier("approval.always")
         }
@@ -167,7 +174,7 @@ struct DevicesView: View {
     private var account: KrewBotAccount { .shared }
 
     /// This device is a guest on a hosted assistant (D196): no Add device, no Remove; it can leave (Settings).
-    private var thisIsGuest: Bool { session.devices.first(where: session.isThisDevice)?.isGuest == true }
+    private var thisIsGuest: Bool { session.isGuestHere }
     /// A hosted assistant's owner device sees its devices in two parts, the owner's and the guests' (D196).
     private var owners: [Device] { session.devices.filter { !$0.isGuest } }
     private var guests: [Device] { session.devices.filter(\.isGuest) }
@@ -240,7 +247,7 @@ struct DevicesView: View {
                 guard let d = confirmRemove else { return }
                 Task {
                     do {
-                        try await session.removeDevice(d.id)
+                        try await session.removeDevice(d)
                         if session.isThisDevice(d) { onUnpair?() }
                     } catch { self.error = error.localizedDescription }
                 }
@@ -329,7 +336,7 @@ struct DevicesView: View {
 
     private var confirmTitle: String {
         guard let d = confirmRemove else { return "" }
-        return session.isThisDevice(d) ? "Remove this device? You'll need to pair it again to use it." : "Remove \(session.deviceLabel(d))?"
+        return session.removeTitle(d)
     }
 
     /// The list is the assistant's last word: while this device can't reach it, no row says "connected".

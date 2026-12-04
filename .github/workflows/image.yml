@@ -69,5 +69,4 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: KREWBOT_VERSION=${{ inputs.ref }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # No layer cache: other jobs of a release run could write it (security review 2026-12-03 #29).

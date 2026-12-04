@@ -20,6 +20,8 @@ export class CalDavCalendar {
   constructor(private readonly login: CalDavLogin) {}
 
   private async client(): Promise<DAVClient> {
+    // Basic auth only over https (security audit 2026-12-03, #13), an account saved with http:// too.
+    if (!/^https:\/\//i.test(this.login.serverUrl.trim())) throw new Error("The calendar server must use https://");
     const c = new DAVClient({
       serverUrl: this.login.serverUrl,
       credentials: { username: this.login.username, password: this.login.password },

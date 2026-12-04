@@ -232,6 +232,17 @@ export class Approvals {
     if (row) this.publish(row);
   }
 
+  /** The arguments a KrewBot tool's card was queued with (mcp/approval.ts's input key), if it's one. */
+  argsOf(id: number): Record<string, unknown> | undefined {
+    const row = this.db.query("SELECT input_key FROM approvals WHERE id = ?").get(id) as { input_key: string } | null;
+    try {
+      const k = row && (JSON.parse(row.input_key) as { kind?: unknown; args?: unknown });
+      return k && k.kind === "krewbot" && k.args && typeof k.args === "object" ? (k.args as Record<string, unknown>) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   get(id: number): Approval {
     const row = this.db.query("SELECT * FROM approvals WHERE id = ?").get(id) as Row | null;
     if (!row) throw RpcError.notFound("Approval");
@@ -414,6 +425,10 @@ function toApproval(r: Row): Approval {
     a.offersAlways = true;
     const warning = asks.map((x) => alwaysWarning(x.kind, x.scope)).find(Boolean);
     if (warning) a.alwaysWarning = warning;
+    // A vault secret's Always says what it covers (security audit 2026-12-03, #18): any command naming the host.
+    // With another ask on the same card (an upload, #35) the label names both, as the Always covers both.
+    if (asks.some((x) => x.kind === "vault-send"))
+      a.alwaysLabel = `Always ${asks.map((x) => describeKind(x.kind, x.scope).replace(/^./, (c) => c.toLowerCase())).join(", and ")}`;
   }
   // The way through the sandbox (a command, or one file): its card can also turn full access on (approvals.decide).
   if (r.tool === OUTSIDE_SANDBOX_TOOL || r.tool === USE_FILE_TOOL) a.offersFullAccess = true;

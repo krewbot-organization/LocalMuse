@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": {
     "start": "bun run src/main.ts serve",
-    "test": "bun test --parallel --timings=test/timings.json",
-    "test:timings": "bun test --parallel --timings=test/timings.json --update-timings",
+    "test": "NODE_EXTRA_CA_CERTS=$PWD/test/fixtures/mail-tls/ca.pem bun test --parallel --timings=test/timings.json",
+    "test:timings": "NODE_EXTRA_CA_CERTS=$PWD/test/fixtures/mail-tls/ca.pem bun test --parallel --timings=test/timings.json --update-timings",
     "typecheck": "node node_modules/@typescript/native/bin/tsc --noEmit",
     "lint": "eslint src test",
     "format": "prettier --write .",

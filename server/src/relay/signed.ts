@@ -24,12 +24,13 @@ export type Kind =
   | "lm-move-ticket"
   | "lm-move-handoff"
   // The KrewBot account (the cloud's apple-sign-in-spec.md): a device's join, an approval, a log entry, an
-  // assistant added to an account, and its log read.
+  // assistant added to an account, its log read, and a guest it recorded (audit 31: guests/add).
   | "lm-join"
   | "lm-approve"
   | "lm-acctlog"
   | "lm-acctadd"
-  | "lm-logread";
+  | "lm-logread"
+  | "lm-guest";
 
 export type ErrorCode = "bad_signature" | "wrong_kind" | "wrong_key" | "expired" | "bad_claims";
 

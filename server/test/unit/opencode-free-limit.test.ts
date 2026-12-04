@@ -23,6 +23,7 @@ function failTurn(error: object): TurnOutcome | undefined {
   const engine = new OpenCodeEngine({
     stateDir: join(dir, "state"),
     runDir: join(dir, "run"),
+    pluginDir: join(dir, "plugin"),
     executable: "/usr/bin/false",
     provider: () => "opencode-free",
     fastModel: () => undefined,

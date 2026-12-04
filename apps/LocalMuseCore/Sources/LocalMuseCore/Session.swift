@@ -185,6 +185,8 @@ public final class Session {
     public private(set) var passcodeRequest: PasscodeRequest?
     /// Unlocking waits for the connection to check the passcode with the server (no copy on this device yet).
     public internal(set) var checkingPasscodeOnline = false
+    /// A passcode is being checked (here or with the server): the keypad takes no other try meanwhile.
+    public internal(set) var checkingPasscode = false
     /// This device's copies of the passcode (OfflinePasscode.swift); tests use their own.
     var offlinePasscodes: OfflinePasscodeStore = KeychainPasscodeStore()
     /// Tests: fewer rounds than a real copy has.
@@ -1004,8 +1006,8 @@ public final class Session {
                     try await renewExpiredPass(over: c, relay: credentials.relay!)
                     try await synchronize(c)
                 }
-                if let macHost {
-                    try await c.macRegister(tools: macHost.availableTools)
+                if macHost != nil, registersMac {
+                    try await c.macRegister(tools: macTools)
                     if screenLocked { try? await c.macSetLocked(true) } // locked while it was away (D137)
                 }
                 if let params = pushParams() { try? await c.setPushToken(params) }
@@ -1289,9 +1291,9 @@ public final class Session {
                     if let j = c.join, let url = URL(string: j.relayUrl) {
                         // Moved to the cloud: joined through the owner's KrewBot account, this Mac's Apple sign-in and chain.
                         let account = KrewBotAccount.shared
-                        let proof = try await account.joinProof()
+                        let proof = try await account.joinProof(aid: j.aid)
                         creds = try await AccountJoin.relayJoin(relayURL: url, aid: j.aid, key: j.key, oh: j.oh, proof: proof, hello: hello,
-                                                                voucher: { did in try await account.voucher(did: did) })
+                                                                tok: account.tokenId, voucher: { did in try await account.voucher(did: did) })
                     } else {
                         let link = try PairingLink(link: c.link ?? "")
                         until = until ?? link.ticketExpiry ?? Date().addingTimeInterval(self.handoffWindow)
@@ -1514,8 +1516,11 @@ public final class Session {
             if let jpeg = Data(base64Encoded: data) { browserFrames[id] = BrowserFrame(jpeg: jpeg, width: width, height: height) }
         case .macCall(let callId, let tool, let args):
             guard let macHost, let conn = connection else { return }
+            // Only what this assistant may use here (security #27), whatever the server asks.
+            let allowed = macTools.contains(tool)
+            let refused = MacToolResult.error("This Mac hasn't allowed \(assistantName) to use it.")
             Task {
-                let result = await macHost.run(tool: tool, args: args)
+                let result = allowed ? await macHost.run(tool: tool, args: args) : refused
                 try? await conn.macResult(result, callId: callId)
             }
         case .connectorUpserted(let c):
@@ -1640,6 +1645,24 @@ public final class Session {
     /// This device is a guest on a hosted assistant (D196): it uses everything, but adds no devices, removes no one,
     /// doesn't rename or erase the assistant; it can leave.
     public var isGuestHere: Bool { devices.first(where: isThisDevice)?.isGuest == true }
+    /// You own this assistant (security #27): this Mac's own, or a hosted one this device is the owner on.
+    public var ownsAssistant: Bool {
+        thisDeviceIsHost || (isHosted && devices.first(where: isThisDevice).map { !$0.isGuest } == true)
+    }
+    /// What this Mac lets this assistant use (MacUse); `macUseChanged` makes views read it again.
+    public var macUse: MacUse {
+        _ = macUseChanged
+        return MacUse(serverId: credentials.serverId, owned: ownsAssistant)
+    }
+    private var macUseChanged = 0
+    /// The Mac tools this assistant gets from this Mac.
+    var macTools: [String] { macHost.map { macUse.tools($0.availableTools) } ?? [] }
+    /// A guest's Mac registers only once it's let the assistant use it (UX review item 15); any other registers, with
+    /// no tools while it isn't allowed, so the chat can say so.
+    private var registersMac: Bool { !isGuestHere || macUse.allowed }
+    /// Messages is on for this assistant here.
+    public var messagesOn: Bool { macHost?.messagesReadable == true && macUse.messages && macUse.allowed }
+    var assistantName: String { info?.assistantName ?? credentials.name }
 
     // MARK: - actions (need a connection)
 
@@ -1792,6 +1815,23 @@ public final class Session {
     public func removeDevice(_ id: String) async throws {
         try await conn().removeDevice(id, passcode: nil)
     }
+    /// D240 (audit 13): on a hosted assistant, Remove of another owner device that came in through this device's account
+    /// removes it from the account (every assistant), as Settings → Account does; a guest's, or one paired another way,
+    /// only from this assistant.
+    public func removesFromAccount(_ d: Device, account: KrewBotAccount = .shared) -> Bool {
+        onHostedAssistant && !d.isGuest && !isThisDevice(d) && d.joinedVia == "account" && d.did != nil && account.approved
+            && d.account != nil && d.account == account.accountHash
+    }
+    public func removeDevice(_ d: Device, account: KrewBotAccount = .shared) async throws {
+        if removesFromAccount(d, account: account), let did = d.did { try await account.removeDevice(did: did) }
+        try await removeDevice(d.id)
+    }
+    /// The Remove confirmation's words (D240: an account-wide removal says so).
+    public func removeTitle(_ d: Device, account: KrewBotAccount = .shared) -> String {
+        if isThisDevice(d) { return "Remove this device? You'll need to pair it again to use it." }
+        if removesFromAccount(d, account: account) { return "Remove \(deviceLabel(d)) from your KrewBot account? It leaves all your assistants." }
+        return "Remove \(deviceLabel(d))?"
+    }
     /// "Leave this assistant" (D196): a guest removes its own device; its channel may close before the answer.
     public func leave() async throws {
         guard let id = credentials.deviceId else { throw AccountError.refused("signed_out") }
@@ -1875,8 +1915,9 @@ public final class Session {
         keepOfflinePasscode(code)
     }
     public func undoSettings(_ messageId: String) async throws { info = try await conn().undoSettings(messageId) }
-    public func submitSecret(_ messageId: String, value: String) async throws {
-        _ = try await conn().submitSecret(messageId, value: value, passcode: nil)
+    /// `confirmServers`: the user confirmed a mail card's "Servers changed".
+    public func submitSecret(_ messageId: String, value: String, confirmServers: Bool = false) async throws {
+        _ = try await conn().submitSecret(messageId, value: value, confirmServers: confirmServers ? true : nil, passcode: nil)
     }
     public func setAssistantName(_ name: String) async throws { info = try await conn().setAssistantName(name) }
     public func setUserName(_ name: String) async throws { info = try await conn().setUserName(name) }
@@ -2090,6 +2131,11 @@ public final class Session {
         schedules.removeAll { $0.id == id }
     }
     public func runScheduleNow(_ id: String) async throws { try await conn().runScheduleNow(id) }
+    /// Opened in Schedules: a task the agent made or changed is no longer highlighted (#21).
+    public func markScheduleSeen(_ id: String) async throws {
+        let s = try await conn().markScheduleSeen(id)
+        if let i = schedules.firstIndex(where: { $0.id == s.id }) { schedules[i] = s }
+    }
 
     // Library (design §16).
     public func library() async throws -> [LibraryItem] { try await conn().library() }
@@ -2252,12 +2298,24 @@ public final class Session {
     /// Turns Messages on in answer to an access card (or from Settings), then tells the server.
     public func turnOnMessages(answering messageId: String? = nil) async throws {
         guard let macHost else { throw ConnectionError.rpc(code: 0, message: "Turn Messages on in KrewBot on your Mac.") }
+        guard macUse.allowed else { throw ConnectionError.rpc(code: 0, message: "First let \(assistantName) use this Mac.") }
         try await macHost.enableMessages()
-        try await conn().macRegister(tools: macHost.availableTools, messageId: messageId)
+        macUse.messages = true
+        macUseChanged += 1
+        try await conn().macRegister(tools: macTools, messageId: messageId)
     }
     public func turnOffMessages() async {
-        macHost?.disableMessages()
-        if let macHost { try? await conn().macRegister(tools: macHost.availableTools) }
+        macUse.messages = false
+        macUseChanged += 1
+        if macHost != nil { try? await conn().macRegister(tools: macTools) }
+    }
+    /// "Let <name> use this Mac" (security #27), from Settings → This Mac or the chat's card (`messageId`).
+    public func setMacAllowed(_ on: Bool, answering messageId: String? = nil) async throws {
+        guard macHost != nil else { return }
+        macUse.allowed = on
+        macUseChanged += 1
+        // Off: no tools from here on (a guest's Mac too, though it only registers once allowed). Offline: on connecting.
+        if isConnected { try await conn().macRegister(tools: macTools, messageId: messageId) }
     }
     /// Reads the cookies on this Mac and sends them to the server's browser. Returns how many it took.
     @discardableResult

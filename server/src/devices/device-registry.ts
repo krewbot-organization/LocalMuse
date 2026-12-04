@@ -543,6 +543,7 @@ export class DeviceRegistry {
     if (row.did) d.relay = true;
     if (row.account) d.account = row.account;
     if (row.joined_via) d.joinedVia = row.joined_via;
+    if (row.account && row.did) d.did = row.did;
     if (row.apple_email) d.email = row.apple_email;
     if (row.apple_email_private) d.emailPrivate = true;
     return d;

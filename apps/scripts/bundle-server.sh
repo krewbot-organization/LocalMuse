@@ -2,6 +2,7 @@
 # Builds the server pieces the Mac app ships in KrewBot.app/Contents/Resources/server, each one universal
 # (Apple silicon and Intel) unless KREWBOT_ARCHS says otherwise, so one app runs on every Mac whichever Mac built it:
 #   krewbot-server     the Bun server compiled to one binary
+#   *.node             its native addons (node-datachannel, resvg), loaded from here and signed with the app's team
 #   claude               the Claude Code binary from the Agent SDK's platform packages
 #   opencode             the OpenCode binary from the @opencode/cli platform packages
 #   krewbot-tailscale  the tsnet helper
@@ -47,16 +48,19 @@ package() {
   echo "$work/${name//\//_}/package"
 }
 
-# The server embeds the native addons for the slice's chip (compile.ts), from their platform packages:
-# node-datachannel's, and resvg's (app logos).
-slices=()
+# The server loads its native addons from next to it (compile.ts), never an embedded copy Bun writes to TMPDIR
+# (audit #28): node-datachannel's, and resvg's (app logos), from their platform packages. sign-server.sh signs
+# them with the app's team, so the server runs with library validation on.
+slices=() addons=() resvgs=()
 for arch in "${archs[@]}"; do
-  addon="$(package "@node-datachannel/darwin-$arch")/node_datachannel.node"
-  resvg="$(package "@resvg/resvg-js-darwin-$arch")/resvgjs.darwin-$arch.node"
-  KREWBOT_VERSION="${MARKETING_VERSION:-}" "$bun" scripts/compile.ts "$work/krewbot-server-$arch" "bun-darwin-$arch" "$addon" "$resvg" >/dev/null
+  addons+=("$(package "@node-datachannel/darwin-$arch")/node_datachannel.node")
+  resvgs+=("$(package "@resvg/resvg-js-darwin-$arch")/resvgjs.darwin-$arch.node")
+  KREWBOT_VERSION="${MARKETING_VERSION:-}" "$bun" scripts/compile.ts "$work/krewbot-server-$arch" "bun-darwin-$arch" >/dev/null
   slices+=("$work/krewbot-server-$arch")
 done
 join krewbot-server "${slices[@]}"
+join node_datachannel.node "${addons[@]}"
+join resvgjs.node "${resvgs[@]}"
 
 # Each slice keeps its maker's own Developer ID signature.
 claude=() opencode=() tailscale=()

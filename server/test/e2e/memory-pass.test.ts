@@ -24,7 +24,11 @@ beforeEach(() => t.fake.reset());
 
 const read = (name: string) => (existsSync(join(memory, name)) ? readFileSync(join(memory, name), "utf8") : "");
 const facts = () => t.app.services.db.query("SELECT * FROM facts ORDER BY id").all() as Fact[];
-const gitLog = () => Bun.spawnSync(["git", "log", "--format=%s"], { cwd: memory }).stdout.toString().trim().split("\n");
+const gitLog = () =>
+  Bun.spawnSync(["git", "--git-dir", join(t.dirs.dataDir, "memory.git"), "log", "--format=%s"], { cwd: memory })
+    .stdout.toString()
+    .trim()
+    .split("\n");
 const userMessage = async (chatId: string, text: string) => {
   const { messages } = await t.host.call("messages.list", { chatId });
   const m = messages.find((m: Message) => m.author === "user" && m.parts[0]?.type === "text" && m.parts[0].text === text);

@@ -4,7 +4,7 @@
 // a friend's assistant (friends.md): to the relay, a friend is just another key with a pass.
 import nodeDataChannel from "node-datachannel";
 import { Joiner, splitMessage } from "./framing.ts";
-import { fingerprintOf, iceServerStrings, PING, PING_MS, type IceServer } from "./sessions.ts";
+import { fingerprintOf, iceServerStrings, normalizeFingerprint, PING, PING_MS, soleFingerprintOf, type IceServer } from "./sessions.ts";
 import { sign, verify, type Identity } from "./signed.ts";
 
 const { PeerConnection } = nodeDataChannel;
@@ -71,6 +71,8 @@ export function dial(o: {
   let pc: Pc | undefined;
   const pendingSignals: Record<string, unknown>[] = [];
   let session: string | undefined;
+  /** The offer's one DTLS fingerprint, as its lm-dtls signs it: the handshake must pin this certificate (R5). */
+  let signedFp: string | undefined;
   let onDead: (() => void) | undefined;
 
   return new Promise<Dialed>((resolve, reject) => {
@@ -88,10 +90,13 @@ export function dial(o: {
     const handleSignal = async (data: Record<string, unknown>) => {
       if (!pc) return void pendingSignals.push(data);
       if (typeof data.sdp === "string") {
-        // The offer must be bound to the assistant's pinned key (R5).
+        // The offer must be bound to the assistant's pinned key (R5): one fingerprint, the signed one (an extra
+        // line would let the relay slip its own certificate in), as sessions.ts and the apps check.
         const { claims } = await verify("lm-dtls", String(data.dtls), { now: now(), id: aid });
-        if (claims.did !== did || claims.fp !== fingerprintOf(data.sdp))
+        const fp = soleFingerprintOf(data.sdp);
+        if (claims.aid !== aid || claims.did !== did || typeof claims.fp !== "string" || !fp || normalizeFingerprint(claims.fp) !== fp)
           return fail(new DialError("offer not bound to the assistant's key"));
+        signedFp = fp;
         session = String(claims.session);
         pc.setRemoteDescription(data.sdp, data.type as "offer");
       } else if (typeof data.candidate === "string") pc.addRemoteCandidate(data.candidate, String(data.mid ?? "0"));
@@ -161,6 +166,8 @@ export function dial(o: {
               },
             });
           });
+          // The handshake's certificate must be the signed one before anything (an invite's secret) goes out.
+          if (!handshakeMatches(pc!, signedFp)) return fail(new DialError("DTLS certificate isn't the signed one"));
           dc.sendMessage(JSON.stringify({ t: "hello", ...o.hello }));
         });
         for (const d of pendingSignals.splice(0)) signals = signals.then(() => handleSignal(d)).catch(fail);
@@ -170,6 +177,16 @@ export function dial(o: {
       }
     };
   });
+}
+
+/** The DTLS handshake's remote certificate is `fp` (the one the offer's lm-dtls signs). */
+function handshakeMatches(pc: Pc, fp: string | undefined): boolean {
+  try {
+    const r = pc.remoteFingerprint();
+    return !!r && !!fp && normalizeFingerprint(`${r.algorithm} ${r.value}`) === fp;
+  } catch {
+    return false;
+  }
 }
 
 /**

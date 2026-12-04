@@ -91,5 +91,23 @@ final class SpaceWebTests: XCTestCase {
         XCTAssertEqual(href, "about:blank")
         wire.listener.cancel()
     }
+
+    /// Audit #47: the content policy doesn't cover WebRTC (ICE/STUN lookups), so a page gets none, in any frame.
+    func testAPageHasNoWebRTC() async throws {
+        let controller = SpaceWebController(saveDelay: .milliseconds(10))
+        let saved = expectation(description: "saved")
+        var savedText: String?
+        controller.onSave = { savedText = $0; saved.fulfill() }
+        controller.load(html: """
+        <script>
+          let made = "none";
+          try { new RTCPeerConnection({ iceServers: [{ urls: "stun:leak.example" }] }); made = "made"; } catch (e) {}
+          try { window.RTCPeerConnection = function () {}; } catch (e) {}
+          window.krewbot.save({ pc: typeof RTCPeerConnection, wk: typeof webkitRTCPeerConnection, dc: typeof RTCDataChannel, made });
+        </script>
+        """, state: nil)
+        await fulfillment(of: [saved], timeout: 10)
+        XCTAssertEqual(savedText, #"{"pc":"undefined","wk":"undefined","dc":"undefined","made":"none"}"#)
+    }
 }
 #endif

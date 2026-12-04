@@ -1,9 +1,10 @@
 #!/bin/bash
 # Builds LibDataChannel.xcframework (macOS arm64+x86_64, iOS device, iOS simulator) for LocalMuseCore's relay
 # client: libdatachannel (the same WebRTC library the server uses through node-datachannel) with data channels
-# only (NO_MEDIA, NO_WEBSOCKET), on mbedTLS, both built from pinned source tags. No binary is committed: the
+# only (NO_MEDIA, NO_WEBSOCKET), on mbedTLS, both built from pinned source tags checked against their commits
+# (a tag can be moved; the commit pins the submodules too). No binary is committed: the
 # output goes to a cache keyed by the versions, and apps/LocalMuseCore/Frameworks/LibDataChannel.xcframework is
-# a copy of it (git-ignored). CI caches the same folder.
+# a copy of it (git-ignored). The release job builds it fresh: it restores no cache.
 #
 #   apps/scripts/build-libdatachannel.sh            # build if the cache doesn't have this version, then copy
 #   FORCE=1 apps/scripts/build-libdatachannel.sh    # rebuild
@@ -14,7 +15,9 @@ set -euo pipefail
 # Keep LDC_VERSION on the libdatachannel that node-datachannel bundles (server/node_modules/node-datachannel/
 # CMakeLists.txt), so both ends run the same WebRTC stack.
 LDC_VERSION=v0.24.6
+LDC_COMMIT=6b1e2e620f1e37f0eafeee702eaea0043cb305fd
 MBEDTLS_VERSION=mbedtls-3.6.7
+MBEDTLS_COMMIT=068ff080b369adfac81509f9b57b2afabaf82dc5
 MACOS_MIN=14.0
 IOS_MIN=17.0
 
@@ -32,6 +35,12 @@ else
     https://github.com/paullouisageneau/libdatachannel.git "$cache/src/libdatachannel"
   git -c advice.detachedHead=false clone -q --depth 1 --branch "$MBEDTLS_VERSION" --recurse-submodules --shallow-submodules \
     https://github.com/Mbed-TLS/mbedtls.git "$cache/src/mbedtls"
+  for pin in "libdatachannel $LDC_COMMIT" "mbedtls $MBEDTLS_COMMIT"; do
+    # shellcheck disable=SC2086
+    set -- $pin
+    got=$(git -C "$cache/src/$1" rev-parse HEAD)
+    [ "$got" = "$2" ] || { echo "$1: the tag is at $got, not the pinned $2" >&2; rm -rf "$cache"; exit 1; }
+  done
   # What libdatachannel needs from mbedTLS (as Homebrew's mbedtls@3, which its CI builds against): DTLS-SRTP
   # (its DTLS code uses the API even without media) and thread safety (it runs mbedTLS on several threads).
   for opt in MBEDTLS_SSL_DTLS_SRTP MBEDTLS_THREADING_C MBEDTLS_THREADING_PTHREAD; do

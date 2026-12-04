@@ -267,8 +267,8 @@ func joinHosted(_ hosted: [String: JSONValue], _ install: Install, name: String,
     let a = try XCTUnwrap(account.status?.assistants.first { $0.aid == aid }, "the hosted assistant on the account")
     let creds = try await AccountJoin.relayJoin(relayURL: XCTUnwrap(URL(string: a.relayUrl)), aid: aid, key: a.publicJwk,
                                                 oh: XCTUnwrap(account.accountHash),
-                                                proof: AccountProof(apple: account.joinToken(), chain: account.chain),
-                                                hello: RelayHello(name: name, platform: platform), client: install.client,
+                                                proof: AccountProof(apple: account.joinToken(aid: aid), chain: account.chain),
+                                                hello: RelayHello(name: name, platform: platform), tok: account.tokenId, client: install.client,
                                                 voucher: { did in try await account.voucher(did: did) })
     // As AccountJoin keeps it: the gateway from the account's status (D185), for vouchers later by the pass.
     var kept = creds

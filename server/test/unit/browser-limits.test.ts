@@ -89,7 +89,12 @@ test("a page whose close hangs: overlapping sweeps close it once, and its frozen
     now: () => now,
     idleMs: 1000,
     launch: async (profile) => {
-      const e = await launchChrome(profile, { exe: fakeChrome(dir), viewport: { width: 1280, height: 832 }, port: freeLoopbackPort() });
+      const e = await launchChrome(profile, {
+        exe: fakeChrome(dir),
+        viewport: { width: 1280, height: 832 },
+        port: freeLoopbackPort(),
+        pipe: false,
+      });
       chrome = e;
       // Target.closeTarget never answered: the call times out (a minute in real life).
       return {

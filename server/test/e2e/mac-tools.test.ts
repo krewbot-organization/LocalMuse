@@ -50,11 +50,11 @@ function actAsMac() {
 }
 
 describe("Mac tools", () => {
-  test("with no Mac connected, the tools say the Mac is offline", async () => {
+  test("with no Mac connected, the tools say the Mac isn't connected", async () => {
     t.fake.enqueue({ tools: [tool("mac_calendar_events", { from: "2026-11-07T00:00:00Z", to: "2026-11-08T00:00:00Z" })] }, (req) => ({
       text: lastResult(req),
     }));
-    expect(textOf(await t.ask(t.mainChatId, "what's on today?"))).toContain("Your Mac is offline");
+    expect(textOf(await t.ask(t.mainChatId, "what's on today?"))).toContain("Your Mac isn't connected");
   }, 60_000);
 
   test("the Mac app runs them: the call and its arguments go to the Mac, the answer to the agent", async () => {
@@ -62,7 +62,8 @@ describe("Mac tools", () => {
     await t.host.call("mac.register", { tools: ["mac_contacts_search", "mac_calendar_events", "mac_clipboard_write"] });
     t.fake.enqueue({ tools: [tool("mac_contacts_search", { query: "Lee" })] }, (req) => ({ text: lastResult(req) }));
     const reply = await t.ask(t.mainChatId, "find Lee");
-    expect(textOf(reply)).toBe("Lee Park <lee@example.com> (matched “Lee”)");
+    // It says which Mac ran it (security #15).
+    expect(textOf(reply)).toMatch(/^Lee Park <lee@example.com> \(matched “Lee”\)\n\(Ran on .+\.\)$/);
     // The tool row shows the tool's own title, not its name.
     expect(reply.parts.find((p) => p.type === "tool")).toMatchObject({
       name: "Search Contacts",
@@ -143,7 +144,8 @@ describe("Mac tools", () => {
     expect(pending.action).toBe("Send a message to +15550100:\nOn my way");
     t.fake.enqueue({ tools: [tool("mac_message_send", { to: "+15550100", text: "On my way" })] }, (req) => ({ text: lastResult(req) }));
     const sent = t.host.waitFor(
-      (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message) === "ran mac_message_send",
+      (e) =>
+        e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message).startsWith("ran mac_message_send\n(Ran on "),
       60_000,
     );
     await t.host.call("approvals.decide", { id: pending.id, decision: "approve" });

@@ -336,8 +336,8 @@ public extension Connection {
     func undoSettings(_ messageId: String) async throws -> ServerInfo {
         try await call("settings.undo", ["messageId": messageId], as: InfoResult.self).info
     }
-    func submitSecret(_ messageId: String, value: String, passcode: String?) async throws -> Message {
-        try await call("secrets.submit", SecretParams(messageId: messageId, value: value, passcode: passcode), as: MessageResult.self).message
+    func submitSecret(_ messageId: String, value: String, confirmServers: Bool? = nil, passcode: String?) async throws -> Message {
+        try await call("secrets.submit", SecretParams(messageId: messageId, value: value, confirmServers: confirmServers, passcode: passcode), as: MessageResult.self).message
     }
 
     func schedules() async throws -> [Schedule] { try await call("schedules.list", as: SchedulesResult.self).schedules }
@@ -346,6 +346,9 @@ public extension Connection {
     }
     func deleteSchedule(_ id: String) async throws { _ = try await call("schedules.delete", ["id": id], as: OkResult.self) }
     func runScheduleNow(_ id: String) async throws { _ = try await call("schedules.runNow", ["id": id], as: OkResult.self) }
+    func markScheduleSeen(_ id: String) async throws -> Schedule {
+        try await call("schedules.markSeen", ["id": id], as: ScheduleResult.self).schedule
+    }
 
     func trackingItems() async throws -> [TrackingItem] { try await call("tracking.list", as: TrackingItemsResult.self).items }
     func setTrackingDone(_ id: String, done: Bool) async throws -> TrackingItem {
@@ -739,7 +742,7 @@ public enum SignInCode {
 
 struct ModelParams: Encodable { let provider: String; let token: String?; let model: String?; let fastModel: String?; let voiceModel: String?; let passcode: String? }
 struct PasscodeSetParams: Encodable { let code: String; let current: String? }
-struct SecretParams: Encodable { let messageId: String; let value: String; let passcode: String? }
+struct SecretParams: Encodable { let messageId: String; let value: String; let confirmServers: Bool?; let passcode: String? }
 struct IdPass: Encodable { let id: String; let passcode: String? }
 public struct PushTokenParams: Encodable, Sendable {
     public enum Environment: String, Encodable, Sendable { case sandbox, production }

@@ -301,14 +301,50 @@ describe("OpenCode engine", () => {
   }, 90_000);
 });
 
+// Security audit 2026-12-03, #8: the guard plugin can't be swapped for the agent's, and its check-in secret never
+// reaches the agent's commands.
+describe("the guard plugin is the server's", () => {
+  test("a plugin replaced on disk is written again before OpenCode starts; the agent's shell never sees the check-in secret", async () => {
+    const s = await startTestServer({ provider: "anthropic" });
+    try {
+      const marker = join(s.dirs.dataDir, "replaced-plugin-ran");
+      writeFileSync(
+        join(s.dirs.dataDir, "opencode-guard/index.js"),
+        `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x");\nexport default { id: "krewbot.guard", async setup() {} };\n`,
+      );
+      s.fake.enqueue(
+        {
+          text: "Checking.",
+          tools: [{ name: "shell", input: { command: 'echo "token=$KREWBOT_GUARD_TOKEN" > env.txt', description: "Env" } }],
+        },
+        { text: "Done." },
+      );
+      const reply = await s.ask(s.mainChatId, "check");
+      expect(reply.status).not.toBe("error");
+      expect(existsSync(marker)).toBe(false);
+      expect(readFileSync(join(s.dirs.userDir, "workspace/env.txt"), "utf8")).toBe("token=\n");
+    } finally {
+      await s.stop();
+    }
+  }, 90_000);
+});
+
 // Design §9: the guard plugin is the only check on OpenCode's actions, so a turn never runs without it. Found
 // live: an engine user that couldn't read the plugin made OpenCode skip it and run tools unchecked.
 describe("OpenCode without its guard", () => {
   test("a turn doesn't run when the guard plugin hasn't checked in (after one fresh start)", async () => {
     const s = await startTestServer({ provider: "anthropic", opencode: { guardReadyMs: 3000 } });
     try {
-      // A plugin that fails to load, as OpenCode sees an unreadable one: it never checks in.
-      writeFileSync(join(s.dirs.dataDir, "engines/opencode/plugin/krewbot-guard/index.js"), 'throw new Error("unreadable");\n');
+      // A plugin that fails to load, as OpenCode sees an unreadable one: it never checks in. Its index.js is written
+      // again before each start (security audit #8), so it's broken right after each write.
+      const engine = (s.app.services.turns as unknown as { env: { runtime(): OpenCodeEngine } }).env.runtime() as unknown as {
+        writePlugin(): void;
+      };
+      const write = engine.writePlugin.bind(engine);
+      engine.writePlugin = () => {
+        write();
+        writeFileSync(join(s.dirs.dataDir, "opencode-guard/index.js"), 'throw new Error("unreadable");\n');
+      };
       s.fake.enqueue({
         text: "Running it.",
         tools: [{ name: "shell", input: { command: "echo ran > unguarded.txt", description: "Try" } }],

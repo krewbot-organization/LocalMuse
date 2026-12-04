@@ -24,6 +24,8 @@ const NOT_PERMITTED = "Operation not permitted";
  * and osascript when the app it scripts isn't running (it would have to start it).
  */
 const LS_BLOCKED = /LSOpenURLs\w*\(\) failed\b[^\n]*error -54|execution error: File permission error\. \(-54\)/;
+/** What osascript prints when the sandbox refuses its Apple Event (macOS 15): "Application isn't running. (-600)". */
+const EVENTS_BLOCKED = /execution error: .*\(-600\)/;
 
 /**
  * A sandboxed shell command's output, checked for the sandbox's mark: "Operation not permitted" on a path in
@@ -34,6 +36,8 @@ export function sandboxHint(output: string, homes: string[], roots: string[]): s
   // `open` (LaunchServices) is closed in the sandbox: what it starts would run outside it.
   if (LS_BLOCKED.test(output))
     return `[KrewBot] The sandbox blocks starting apps (\`open\`, or osascript telling an app that isn't running): an app it starts would run outside the sandbox. Don't give up or tell the user you can't: call ${OUTSIDE_SANDBOX_TOOL} with just the \`open …\` or \`osascript …\` part (run the rest as usual). The user taps once, on the Mac or the iPhone. Wait for their answer.`;
+  if (EVENTS_BLOCKED.test(output))
+    return `[KrewBot] The sandbox blocks driving other apps (osascript, Apple Events) unless the user set that app to Always. Don't give up or tell the user you can't: call ${OUTSIDE_SANDBOX_TOOL} with just the \`osascript …\` part (run the rest as usual). The user taps once, on the Mac or the iPhone. Wait for their answer.`;
   if (!output.includes(NOT_PERMITTED)) return undefined;
   for (const line of output.split("\n")) {
     if (!line.includes(NOT_PERMITTED)) continue;

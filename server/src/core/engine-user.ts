@@ -15,6 +15,14 @@ export function engineWrapperDir(paths: Paths): string {
   return join(paths.dataDir, "engine-bin");
 }
 
+/**
+ * The OpenCode guard plugin's folder (security audit 2026-12-03, #8): the server's; the engine user reads it (OpenCode
+ * loads the plugin as that user) but can't write it or replace it (the data folder is traverse-only for it).
+ */
+export function guardPluginDir(paths: Paths): string {
+  return join(paths.dataDir, "opencode-guard");
+}
+
 /** A script that runs `binary` as `user`, keeping the environment the server gives it. */
 export function engineWrapper(paths: Paths, binary: string, user: string): string {
   const name = binary.split("/").pop()!;
@@ -51,6 +59,16 @@ export function shareWithEngine(paths: Paths, gid: number): void {
   }
   mkdirSync(engineHome(paths), { recursive: true });
   for (const dir of [paths.userDir, paths.engineState, paths.run, engineHome(paths)]) shareTree(dir, gid);
+  // Read-only for the engine user; setgid, so the plugin rewritten before each start stays readable to it.
+  const plugin = guardPluginDir(paths);
+  if (existsSync(plugin)) {
+    chownSync(plugin, process.getuid!(), gid);
+    if (Bun.spawnSync(["chmod", "2750", plugin]).exitCode !== 0) throw new Error(`Couldn't share ${plugin} with the engine user`);
+    for (const f of readdirSync(plugin)) {
+      chownSync(join(plugin, f), process.getuid!(), gid);
+      chmodSync(join(plugin, f), 0o640);
+    }
+  }
 }
 
 /**

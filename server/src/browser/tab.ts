@@ -133,6 +133,8 @@ export class Tab {
   /** JavaScript dialogs the page showed since the agent last looked (they're answered at once). */
   private dialogs: string[] = [];
   closed = false;
+  /** A password or vault secret was typed into this page: the harness's js() waits for the next one (harness-gate.ts). */
+  secretTyped = false;
 
   private constructor(
     readonly cdp: Cdp,
@@ -194,6 +196,7 @@ export class Tab {
           for (const key of this.worlds.keys()) if (key.endsWith(`/${p.frame.id}`)) this.worlds.delete(key);
           if (p.frame.parentId) return;
           this._url = p.frame.url + (p.frame.urlFragment ?? "");
+          this.secretTyped = false;
           // A new document: its nodes, and so the refs, are new.
           this.refs.clear();
           this.refOfNode.clear();
@@ -463,11 +466,11 @@ export class Tab {
   }
 
   /**
-   * Where the iframes of the top page whose address matches `re` are, in viewport pixels: found through
+   * Where the iframes of the top page whose address `matches` are, in viewport pixels: found through
    * the browser rather than the page, so a frame inside a closed shadow root (Cloudflare Turnstile's) is
    * found too. Hidden or tiny frames are left out.
    */
-  async frameBoxes(re: RegExp): Promise<{ left: number; top: number; width: number; height: number }[]> {
+  async frameBoxes(matches: (url: string) => boolean): Promise<{ left: number; top: number; width: number; height: number }[]> {
     // Chrome keeps the part after # apart (hCaptcha says which frame is which there).
     type Tree = { frame: { id: string; url: string; urlFragment?: string }; childFrames?: Tree[] };
     const frames: { id: string; url: string }[] = [];
@@ -484,7 +487,7 @@ export class Tab {
     }
     const boxes: { left: number; top: number; width: number; height: number }[] = [];
     for (const f of [...new Map(frames.map((f) => [f.id, f])).values()]) {
-      if (!re.test(f.url)) continue;
+      if (!matches(f.url)) continue;
       const box = await (async () => {
         const { backendNodeId } = await this.send<{ backendNodeId: number }>("DOM.getFrameOwner", { frameId: f.id });
         const { model } = await this.send<{ model: { border: number[] } }>("DOM.getBoxModel", { backendNodeId });

@@ -62,10 +62,12 @@ describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
   });
 
   test("from the terminal: `krewbot connect-mail` with the password on stdin", async () => {
-    const { imap, smtp, caldav } = servers.servers;
+    const { caldav } = servers.servers;
     const usage = await cli(t, ["connect-mail", anna.email], anna.password);
     expect(usage.code).toBe(2);
-    const args = ["connect-mail", anna.email, "--imap", `${imap.host}:${imap.port}`, "--smtp", `${smtp.host}:${smtp.port}`];
+    // Ports other than 993/465 log in after STARTTLS (never in the clear): the servers' plain ports, upgraded.
+    const { imap, smtp } = servers.starttlsPorts;
+    const args = ["connect-mail", anna.email, "--imap", `127.0.0.1:${imap}`, "--smtp", `127.0.0.1:${smtp}`];
     // Anna has no calendar: the CalDAV server is checked too, and the error says so.
     const noCalendar = await cli(t, [...args, "--caldav", caldav!], anna.password);
     expect(noCalendar.code).not.toBe(0);

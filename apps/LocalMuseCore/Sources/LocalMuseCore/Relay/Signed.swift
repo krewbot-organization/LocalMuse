@@ -16,6 +16,8 @@ public enum SignedKind: String, Sendable {
     /// The KrewBot account (the cloud's apple-sign-in-spec.md): a join the relay sees (§5.1), an approval link (§4) and
     /// an account log entry (§7), each signed by this device's key.
     case join = "lm-join", approve = "lm-approve", acctlog = "lm-acctlog"
+    /// D239: the device key's proof over the Apple token it signs in or deletes the account with.
+    case devproof = "lm-devproof"
 }
 
 public enum SignedError: Error, Equatable, Sendable {

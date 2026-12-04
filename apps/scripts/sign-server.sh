@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Signs the server binaries in KrewBot.app/Contents/Resources/server, inside out, with the hardened runtime.
+# Signs the server binaries in KrewBot.app/Contents/Resources/server, inside out, with the hardened runtime
+# (the .node addons too: krewbot-server loads them from here, with library validation on).
 # Xcode signs the app but not these, and `bun build --compile` leaves Bun's own signature in them, broken by
 # the appended app. A valid signature of ours matters beyond notarization: the Keychain items the server
 # writes trust the program that wrote them, by its designated requirement (identifier + team), so later
@@ -10,6 +11,10 @@ dir="${1:?usage: sign-server.sh <server dir> <identity> [--timestamp]}"
 identity="${2:?usage: sign-server.sh <server dir> <identity> [--timestamp]}"
 timestamp="--timestamp=none"
 [ "${3:-}" = "--timestamp" ] && timestamp="--timestamp"
+# An ad hoc signature has no team, and the hardened runtime's library validation refuses an addon of no team
+# (ad hoc builds are never notarized): those run without it.
+runtime=(--options runtime)
+[ "$identity" = "-" ] && runtime=()
 here="$(cd "$(dirname "$0")/.." && pwd)"
 server_entitlements="$here/Mac/Server.entitlements"
 
@@ -29,10 +34,11 @@ for bin in "$dir"/*; do
     continue
   fi
   case "$(basename "$bin")" in
-    # Go: no JIT, no extra entitlements.
-    krewbot-tailscale) codesign --force --options runtime "$timestamp" --sign "$identity" "$bin" ;;
+    # Go: no JIT, no extra entitlements. The server's native addons: signed by the same team, which library
+    # validation (on: no disable-library-validation, audit #28) requires before krewbot-server may load them.
+    krewbot-tailscale | *.node) codesign --force ${runtime[@]+"${runtime[@]}"} "$timestamp" --sign "$identity" "$bin" ;;
     # Bun-compiled (krewbot-server, opencode): JavaScriptCore's JIT and Bun's FFI need the entitlements.
-    *) codesign --force --options runtime "$timestamp" --entitlements "$server_entitlements" --sign "$identity" "$bin" ;;
+    *) codesign --force ${runtime[@]+"${runtime[@]}"} "$timestamp" --entitlements "$server_entitlements" --sign "$identity" "$bin" ;;
   esac
   echo "signed $(basename "$bin")"
 done

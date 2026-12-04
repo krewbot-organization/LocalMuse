@@ -10,7 +10,7 @@ import { logger } from "../core/log.ts";
 import { resolvePaths, type Paths } from "../core/paths.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
 import type { App } from "../app.ts";
-import { areaRoots, describe, listFiles, tableCounts, type Area, type Manifest } from "./manifest.ts";
+import { AREAS, areaRoots, describe, listFiles, tableCounts, type Area, type Manifest } from "./manifest.ts";
 import { runDiagnostics, type Check } from "./diagnostics.ts";
 import { checkSettings, type SettingsData } from "../settings/settings-file.ts";
 
@@ -75,8 +75,8 @@ export function receiveTransfer(o: ReceiverOptions): Promise<RunningApp> {
     prepareDb(incomingDb);
     for (const suffix of ["", "-wal", "-shm"]) rmSync(paths.db + suffix, { force: true });
     renameSync(incomingDb, paths.db);
-    for (const area of ["data", "user"] as Area[]) {
-      const keep = new Set(manifest.files[area].map((f) => f.path));
+    for (const area of AREAS) {
+      const keep = new Set((manifest.files[area] ?? []).map((f) => f.path));
       for (const path of listFiles(roots[area], skipFor(paths, area))) if (!keep.has(path)) rmSync(join(roots[area], path));
     }
     return verify(paths, manifest, await o.secrets().list());
@@ -97,7 +97,7 @@ export function receiveTransfer(o: ReceiverOptions): Promise<RunningApp> {
             return json({ state, error, checks: lastChecks });
           case "PUT /transfer/files": {
             const area = url.searchParams.get("area") as Area;
-            if (area !== "data" && area !== "user") return json({ error: "bad area" }, 400);
+            if (!AREAS.includes(area)) return json({ error: "bad area" }, 400);
             // Extracted as it comes in, never kept whole first: a Mac's storage folder (cloud D232) goes straight
             // into the cloud storage folder, and can be bigger than the volume.
             mkdirSync(roots[area], { recursive: true });
@@ -111,9 +111,9 @@ export function receiveTransfer(o: ReceiverOptions): Promise<RunningApp> {
             // touched some, e.g. git refreshing its index): those are what the next copy sends.
             const files = (await req.json()) as Manifest["files"];
             const differ = {} as Record<Area, string[]>;
-            for (const area of ["data", "user"] as Area[]) {
+            for (const area of AREAS) {
               const now = new Map((await describe(roots[area], [], skipFor(paths, area))).map((e) => [e.path, e.sha256]));
-              differ[area] = files[area].filter((f) => now.get(f.path) !== f.sha256).map((f) => f.path);
+              differ[area] = (files[area] ?? []).filter((f) => now.get(f.path) !== f.sha256).map((f) => f.path);
             }
             return json(differ);
           }
@@ -233,9 +233,9 @@ export async function verify(paths: Paths, manifest: Manifest, secretNames: stri
   });
   let files = 0;
   const bad: string[] = [];
-  for (const area of ["data", "user"] as Area[]) {
+  for (const area of AREAS) {
     const now = new Map((await describe(roots[area], [], skipFor(paths, area))).map((e) => [e.path, e.sha256]));
-    for (const f of manifest.files[area]) {
+    for (const f of manifest.files[area] ?? []) {
       files++;
       if (now.get(f.path) !== f.sha256) bad.push(`${area}/${f.path}`);
     }

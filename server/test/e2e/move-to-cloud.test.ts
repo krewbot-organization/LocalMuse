@@ -19,7 +19,7 @@ import type { MigrationStatus } from "../../src/protocol/models.ts";
 import type { MoveFile } from "../../src/move/target.ts";
 import { fakeMoveCloud, viaApp, type FakeMoveCloud } from "../support/fake-move-cloud.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
-import { accountHash, joinNonce } from "../../src/account/apple.ts";
+import { accountHash, assistantNonce } from "../../src/account/apple.ts";
 import { generateIdentity, type Identity } from "../../src/relay/signed.ts";
 import { fakeAppleId } from "../support/fake-apple-id.ts";
 import { standInRelay } from "../support/stand-in-relay.ts";
@@ -308,7 +308,7 @@ describe("moving a Mac's assistant to the cloud", () => {
     expect(creds.join).toMatchObject({ aid: moved.app.services.relayGate.aid, relayUrl: relay.url, oh });
     // The moved assistant has the same owner, from its policy, and lets the Mac (the account's root) in.
     expect(moved.app.services.account.owner()).toMatchObject({ oh, root: macKey.id });
-    const token = await apple.token({ sub: SUB, nonce: await joinNonce(macKey.publicJwk) });
+    const token = await apple.token({ sub: SUB, nonce: await assistantNonce(macKey.publicJwk, moved.app.services.relayGate.aid) });
     const macJoin = {
       did: macKey.id,
       key: macKey.publicJwk,

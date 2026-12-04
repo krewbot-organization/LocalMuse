@@ -1,11 +1,14 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import type { Db } from "../db/database.ts";
+import { logger } from "../core/log.ts";
+import { copyInside } from "../core/no-links.ts";
 import { newId } from "../core/ids.ts";
 import { RpcError } from "../core/errors.ts";
 import type { Attachment } from "../protocol/models.ts";
 
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+const log = logger("attachments");
 const MODEL_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 interface Row {
@@ -70,16 +73,27 @@ export class AttachmentStore {
     return readFileSync(this.filePath(id)).toString("base64");
   }
 
-  /** Copy into the workspace (workspace/attachments/name) and return the path, avoiding name clashes. */
+  /**
+   * Copy into the workspace (workspace/attachments/name) and return the path, avoiding name clashes. The agent writes
+   * the workspace: the copy never goes through a link it put there (security audit 2026-12-03, #44).
+   */
   copyToWorkspace(a: Attachment): string {
     const dir = join(this.workspace, "attachments");
+    // A real folder: anything else in its place (a link) goes.
+    const st = lstatSync(dir, { throwIfNoEntry: false });
+    if (st && !st.isDirectory()) {
+      log.warn("workspace/attachments wasn't a folder; replacing it", { link: st.isSymbolicLink() });
+      rmSync(dir);
+    }
     mkdirSync(dir, { recursive: true });
     const ext = extname(a.name);
     const stem = basename(a.name, ext);
-    let target = join(dir, a.name);
-    for (let i = 2; existsSync(target) && statSync(target).size !== a.size; i++) target = join(dir, `${stem} (${i})${ext}`);
-    if (!existsSync(target)) copyFileSync(this.filePath(a.id), target);
-    return target;
+    for (let i = 1; ; i++) {
+      const name = i === 1 ? a.name : `${stem} (${i})${ext}`;
+      const there = lstatSync(join(dir, name), { throwIfNoEntry: false });
+      if (there ? there.isFile() && there.size === a.size : copyInside(this.workspace, `attachments/${name}`, this.filePath(a.id)))
+        return join(dir, name);
+    }
   }
 }
 

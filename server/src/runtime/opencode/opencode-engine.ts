@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { OpenCode, type OpenCodeClient, type OpenCodeEvent } from "@opencode/client";
 import { randomToken, sha256Hex } from "../../core/ids.ts";
+import { readInside, writeInside } from "../../core/no-links.ts";
 import { logger } from "../../core/log.ts";
 import type { NeutralCall } from "../../permissions/guard.ts";
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
@@ -70,6 +71,8 @@ export interface OpenCodeEngineOptions {
   stateDir: string;
   /** Folder for generated sandbox profiles. */
   runDir: string;
+  /** The guard plugin's folder: the server's, which the agent can read but never write (security audit #8). */
+  pluginDir: string;
   /** The opencode binary; found next to the npm package when omitted. */
   executable?: string;
   /** The provider in Settings → Model (an API-key provider). */
@@ -253,9 +256,21 @@ export class OpenCodeEngine implements ModelRuntime {
     if (opts.extraEnv?.TMPDIR) mkdirSync(opts.extraEnv.TMPDIR, { recursive: true, mode: 0o700 });
     mkdirSync(opts.runDir, { recursive: true, mode: 0o700 });
     this.executable = opts.executable ?? findOpenCodeBinary();
-    // Written up front, so a container's engine user can read it once the folders are shared.
-    mkdirSync(this.pluginDir(), { recursive: true });
-    writeFileSync(join(this.pluginDir(), "index.js"), GUARD_PLUGIN_SOURCE, { mode: 0o600 });
+    // Made up front, so a container's engine user can read it once the server shares it (read-only).
+    this.writePlugin();
+  }
+
+  /**
+   * The guard plugin, written again and checked before every OpenCode start (security audit 2026-12-03, #8). Its folder
+   * is the server's: the agent can read it, never write it (a kernel profile's write deny on a Mac, ownership in a
+   * container), so no process starts with a plugin of the agent's.
+   */
+  private writePlugin(): void {
+    mkdirSync(this.opts.pluginDir, { recursive: true, mode: 0o750 });
+    // In one step (a process starting now never reads half a file); in a container its folder keeps the shared group.
+    writeInside(this.opts.pluginDir, "index.js", GUARD_PLUGIN_SOURCE, 0o640);
+    if (readInside(this.opts.pluginDir, "index.js") !== GUARD_PLUGIN_SOURCE)
+      throw new Error("KrewBot's permission check for OpenCode couldn't be written");
   }
 
   /**
@@ -619,7 +634,7 @@ export class OpenCodeEngine implements ModelRuntime {
       small_model: `${id}/${fast}`,
       enabled_providers: [id],
       providers: opencodeProviderConfig(provider, req.modelEndpoint),
-      plugins: [this.pluginDir()],
+      plugins: [this.opts.pluginDir],
       ...(this.opts.skillsPath ? { skills: [this.opts.skillsPath] } : {}),
       mcp: {
         servers: {
@@ -700,6 +715,7 @@ export class OpenCodeEngine implements ModelRuntime {
   }
 
   private async start(key: string, config: object, cwd: string, sandboxProfile: string | undefined): Promise<Running> {
+    this.writePlugin();
     const cmd = sandboxProfile
       ? ["/usr/bin/sandbox-exec", "-f", await this.profileFile(sandboxProfile), this.executable]
       : [this.executable];
@@ -1117,11 +1133,6 @@ export class OpenCodeEngine implements ModelRuntime {
     return `http://127.0.0.1:${this.bridge!.port}`;
   }
 
-  /** OpenCode 2 loads a local plugin from a folder. */
-  private pluginDir(): string {
-    return join(this.opts.stateDir, "plugin", "krewbot-guard");
-  }
-
   private async onBridge(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/mcp") return this.proxyMcp(req);
@@ -1150,9 +1161,10 @@ export class OpenCodeEngine implements ModelRuntime {
         return Response.json({ hint: hint ?? null });
       }
       case "/ready": {
-        // Only the process it was started with: a stale plugin can't vouch for a new OpenCode.
+        // Only the process it was started with, and once: a stale plugin can't vouch for a new OpenCode.
         const mark = typeof body.token === "string" ? this.guardTokens.get(body.token) : undefined;
         if (!mark) return new Response("unknown", { status: 409 });
+        this.guardTokens.delete(body.token as string);
         mark();
         return Response.json({ ok: true });
       }

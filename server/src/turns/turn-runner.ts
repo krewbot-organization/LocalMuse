@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
-import { commandHosts, PLACEHOLDER, sendHosts, Vault } from "../vault/vault.ts";
+import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
 import type { Approvals } from "../approvals/approvals.ts";
 import { STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
@@ -182,7 +182,8 @@ export interface HiddenTurnResult {
 }
 
 /** `via: "call"`: said on a voice call (design §16), so the reply is spoken. */
-type MessageItem = { kind: "user"; message: Message; timeZone?: string; via?: "call" } | { kind: "system"; message: Message };
+type MessageItem =
+  { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string } | { kind: "system"; message: Message };
 
 /** Told in a turn whose message was said on a voice call (alpha voiceCalls); the voice-call skill has the rest. */
 export const VOICE_CALL_NOTE =
@@ -259,6 +260,8 @@ export class TurnRunner {
     clientMsgId?: string,
     platform?: Platform,
     via?: "call",
+    /** The sending device's account (Account.macAccount): its turn's Mac tools run on that account's Mac (security #15). */
+    asker = "",
   ): Message {
     if (this.frozen) throw RpcError.conflict(this.frozen);
     const parts: Part[] = [];
@@ -271,7 +274,7 @@ export class TurnRunner {
     const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId);
     if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
     if (platform) this.env.sawPlatform?.(platform);
-    this.enqueue(chatId, { kind: "user", message, timeZone, ...(via ? { via } : {}) });
+    this.enqueue(chatId, { kind: "user", message, timeZone, asker, ...(via ? { via } : {}) });
     return message;
   }
 
@@ -893,7 +896,13 @@ export class TurnRunner {
    * and first message. It doesn't open the chat's process; its own closes when it ends, and its result goes to
    * the chat's agent. Resolves once that agent has answered it.
    */
-  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string): Promise<{ result: string; told: Promise<void> }> {
+  async runScheduled(
+    chatId: string,
+    scheduleId: string,
+    title: string,
+    brief: string,
+    first = false,
+  ): Promise<{ result: string; told: Promise<void> }> {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
     // The hidden app tools its last run used are listed again, and those it uses remembered (§15, I10).
     this.mcp.scheduleRunStarted(scheduleId, worker.id);
@@ -916,7 +925,8 @@ export class TurnRunner {
     const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
     const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
     // Quiet when a success says so (D27, D44: nothing found and nothing for the user to do): it then shows in its Schedules row and its chat only (D28).
-    if (ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text)) return { result, told };
+    // Never the first run (#21): the user sees what a new or changed task does.
+    if (!first && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text)) return { result, told };
     if (!this.chats.exists(chatId)) return { result, told };
     return {
       result,
@@ -924,7 +934,7 @@ export class TurnRunner {
         chatId,
         title,
         ended.state === "done"
-          ? `The scheduled task "${title}" finished (its run opens from its Schedules row). Its result:\n${report}`
+          ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}. Its result:\n${report}`
           : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
       ),
     };
@@ -1044,6 +1054,9 @@ export class TurnRunner {
     // friend_ask runs only in a turn the owner started (friends.md); a process's token can't say so per turn.
     if (items.some((i) => i.kind === "user")) this.ownerTurns.add(chatId);
     else this.ownerTurns.delete(chatId);
+    // The turn's Mac tools run on the Mac of whoever wrote its last message; system turns keep the chat's (security #15).
+    const asker = items.findLast((i) => i.kind === "user");
+    if (asker?.kind === "user") this.chats.setAsker(chatId, asker.asker ?? "");
     // A process that outlives the turn keeps its token (its MCP header can't change): one per open process.
     const turnToken = runtime.live ? undefined : this.mcp.issueToken({ chatId, timeZone });
     const mcpFor = () => ({
@@ -1225,8 +1238,27 @@ export class TurnRunner {
       return { decision: "deny", reason: problem };
     }
     const sends = vault.sendsTo(command);
+    // http:// or -k never goes silently (security audit 2026-12-03, #41): a card, with an Always for that one
+    // site (scheme://host:port); none when it reaches several.
+    const sites = unencrypted(command);
+    const clear = sites.length ? [{ kind: "vault-unencrypted" as const, scope: sites.length === 1 ? sites[0]! : "" }] : [];
+    const askedBefore =
+      verdict.tier === "ask" ? (verdict.asks ?? (verdict.kind ? [{ kind: verdict.kind, scope: verdict.scope ?? "" }] : [])) : [];
     if (sends.ok) {
-      const d = await this.decide(g, verdict, stream);
+      const d = clear.length
+        ? await this.decide(
+            g,
+            {
+              ...verdict,
+              tier: "ask",
+              action: `Send ${describeSecrets(command)} without encryption to ${sites.join(", ")}: ${command}`,
+              kind: clear[0]!.kind,
+              scope: clear[0]!.scope,
+              asks: [...askedBefore, ...clear],
+            },
+            stream,
+          )
+        : await this.decide(g, verdict, stream);
       return d.decision === "allow" ? this.fill(g, command, stream) : d;
     }
     // Asks first: the card names the secret and where it would go. Always covers those secrets to those hosts
@@ -1243,10 +1275,7 @@ export class TurnRunner {
       action: `${sends.question}: ${command}`,
       kind: "vault-send",
       scope,
-      asks: [
-        ...(verdict.tier === "ask" ? (verdict.asks ?? (verdict.kind ? [{ kind: verdict.kind, scope: verdict.scope ?? "" }] : [])) : []),
-        ...(legacy ? [] : [{ kind: "vault-send" as const, scope }]),
-      ],
+      asks: [...askedBefore, ...(legacy ? [] : [{ kind: "vault-send" as const, scope }]), ...clear],
     };
     if (!asked.asks!.length) {
       vault.remember(command);
@@ -1528,4 +1557,10 @@ function textOf(m: Message): string {
 /** How a turn ended, for the metrics: stopped by the user or as stuck counts as stopped. */
 function resultOf(o: TurnOutcome, stuck: boolean): TurnResult {
   return stuck ? "stopped" : o.ok ? "complete" : o.cancelled ? "stopped" : "failed";
+}
+
+/** “the vault secret “gh””, or “the vault secrets “a”, “b””: a command's secrets, for its card. */
+function describeSecrets(command: string): string {
+  const names = [...new Set([...command.matchAll(PLACEHOLDER)].map((m) => m[1]!.toLowerCase()))].sort();
+  return `the vault secret${names.length > 1 ? "s" : ""} ${names.map((n) => `“${n}”`).join(", ")}`;
 }

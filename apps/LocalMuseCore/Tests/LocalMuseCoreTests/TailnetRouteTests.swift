@@ -46,7 +46,7 @@ final class TailnetRouteTests: XCTestCase {
     var socks: SocksFixture!
 
     override func setUp() async throws {
-        server = try TestServer()
+        server = try TestServer(arguments: ["--tailnet"])
         socks = try SocksFixture(username: "krewbot", password: "per-launch-secret")
     }
 
@@ -65,7 +65,8 @@ final class TailnetRouteTests: XCTestCase {
     }
 
     func testConnectMacPairsAndConnectsThroughTheTailnetProxy() async throws {
-        let port = try XCTUnwrap(URL(string: server.info.baseUrl)?.port)
+        // The tailnet listener, as the Tailscale helper reaches it: the internal one answers only 127.0.0.1/localhost.
+        let port = try XCTUnwrap(server.info.tailnetPort)
         let tailnet = "ws://krewbot1.tail1234.ts.net:\(port)"
 
         let host = Session(credentials: server.hostCredentials)

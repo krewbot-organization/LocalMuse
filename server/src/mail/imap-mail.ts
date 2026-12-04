@@ -25,6 +25,8 @@ export class ImapMail {
       host: imap.host,
       port: imap.port,
       secure: imap.secure,
+      // Never a login in the clear (security audit 2026-12-03, #13/#23): without TLS from the start, STARTTLS or fail.
+      ...(imap.secure ? {} : { doSTARTTLS: true }),
       auth: { user: this.login.username, pass: this.login.password },
       logger: false,
     });
@@ -50,6 +52,8 @@ export class ImapMail {
       host: smtp.host,
       port: smtp.port,
       secure: smtp.secure,
+      // A server that doesn't offer STARTTLS (or one an attacker stripped it from) fails before AUTH.
+      requireTLS: !smtp.secure,
       auth: { user: this.login.username, pass: this.login.password },
     });
   }

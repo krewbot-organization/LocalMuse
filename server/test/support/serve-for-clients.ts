@@ -29,6 +29,8 @@ let goodnight: (() => Promise<void>) | undefined;
 const seedBrowser = process.env.KREWBOT_SEED_BROWSER === "1";
 const t = await startTestServer({
   onMac: !process.argv.includes("--container"),
+  // A tailnet listener, reached by TailnetRouteTests' stand-in for the Tailscale helper.
+  tailnet: process.argv.includes("--tailnet"),
   // Asked for: the seeded live browser starts a real Chrome on this machine.
   allowBrowser: seedBrowser,
   interfaces: {
@@ -142,6 +144,7 @@ console.log(
   JSON.stringify({
     baseUrl: t.baseUrl,
     lanUrl: t.lanUrl.replace("https", "wss"),
+    tailnetPort: t.app.ports.tailnet,
     hostToken: readFileSync(t.app.hostTokenPath, "utf8"),
     fingerprint: info.certFingerprint,
     serverId: info.serverId,

@@ -1,13 +1,17 @@
 // Real IMAP/SMTP and CalDAV servers for the e2e tests: GreenMail and Radicale in Docker, on loopback ports.
 // Tests that need them are skipped when Docker isn't running.
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 
-const GREENMAIL = "greenmail/standalone:2.1.3";
+// 2.1.16+: STARTTLS on the plain ports (greenmail.setup.starttlsenabled, on by default).
+const GREENMAIL = "greenmail/standalone:2.1.16";
 const RADICALE = "tomsquest/docker-radicale:3.3.0.1";
+// TLS everywhere, as the server requires (test/fixtures/mail-tls/README.md): trusted through NODE_EXTRA_CA_CERTS.
+const TLS = join(import.meta.dir, "..", "fixtures", "mail-tls");
+const CA = join(TLS, "ca.pem");
 
 export const dockerAvailable = (() => {
   try {
@@ -44,18 +48,27 @@ export interface MailUser {
 
 export class MailServers {
   readonly imapPort: number;
+  /** The plain ports, where a login needs STARTTLS first (the server's choice for any port but 993/465). */
+  readonly starttlsPorts: { imap: number; smtp: number };
   readonly smtpPort: number;
   readonly caldavPort: number;
   private readonly containers: string[];
 
-  private constructor(containers: string[], ports: { imap: number; smtp: number; caldav: number }) {
+  private constructor(
+    containers: string[],
+    ports: { imap: number; smtp: number; caldav: number; starttls: { imap: number; smtp: number } },
+  ) {
     this.containers = containers;
     this.imapPort = ports.imap;
     this.smtpPort = ports.smtp;
     this.caldavPort = ports.caldav;
+    this.starttlsPorts = ports.starttls;
   }
 
   static async start(users: MailUser[]): Promise<MailServers> {
+    if (!process.env.NODE_EXTRA_CA_CERTS?.endsWith(join("fixtures", "mail-tls", "ca.pem"))) {
+      throw new Error(`the mail servers' certificate isn't trusted: run with NODE_EXTRA_CA_CERTS=${CA} (as \`bun run test\` does)`);
+    }
     const tag = `krewbot-test-${process.pid}-${Date.now()}`;
     const mail = docker(
       "run",
@@ -64,23 +77,38 @@ export class MailServers {
       "--name",
       `${tag}-mail`,
       "-p",
+      "127.0.0.1::3993",
+      "-p",
+      "127.0.0.1::3465",
+      "-p",
       "127.0.0.1::3143",
       "-p",
       "127.0.0.1::3025",
+      "-v",
+      `${join(TLS, "greenmail.p12")}:/certs/greenmail.p12:ro`,
       "-e",
-      `GREENMAIL_OPTS=-Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users.login=email -Dgreenmail.users=${users.map((u) => `${u.email.split("@")[0]}:${u.password}@${u.email.split("@")[1]}`).join(",")}`,
+      `GREENMAIL_OPTS=-Dgreenmail.setup.test.all -Dgreenmail.tls.keystore.file=/certs/greenmail.p12 -Dgreenmail.tls.keystore.password=changeit -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users.login=email -Dgreenmail.users=${users.map((u) => `${u.email.split("@")[0]}:${u.password}@${u.email.split("@")[1]}`).join(",")}`,
       GREENMAIL,
     );
     const config = mkdtempSync(join(tmpdir(), "radicale-"));
     writeFileSync(
       join(config, "config"),
-      "[server]\nhosts = 0.0.0.0:5232\n[auth]\ntype = none\n[rights]\ntype = owner_only\n[storage]\nfilesystem_folder = /data/collections\n",
+      "[server]\nhosts = 0.0.0.0:5232\nssl = True\ncertificate = /config/cert.pem\nkey = /config/key.pem\n[auth]\ntype = none\n[rights]\ntype = owner_only\n[storage]\nfilesystem_folder = /data/collections\n",
       { mode: 0o644 },
     );
     chmodSync(join(config, "config"), 0o644); // whatever the umask: the container's radicale user reads it
+    for (const f of ["cert.pem", "key.pem"]) {
+      copyFileSync(join(TLS, f), join(config, f));
+      chmodSync(join(config, f), 0o644);
+    }
     chmodSync(config, 0o755); // the container's radicale user reads it (mkdtemp makes it owner-only)
     const cal = docker("run", "-d", "--rm", "--name", `${tag}-cal`, "-p", "127.0.0.1::5232", "-v", `${config}:/config:ro`, RADICALE);
-    const servers = new MailServers([mail, cal], { imap: hostPort(mail, 3143), smtp: hostPort(mail, 3025), caldav: hostPort(cal, 5232) });
+    const servers = new MailServers([mail, cal], {
+      imap: hostPort(mail, 3993),
+      smtp: hostPort(mail, 3465),
+      caldav: hostPort(cal, 5232),
+      starttls: { imap: hostPort(mail, 3143), smtp: hostPort(mail, 3025) },
+    });
     await until("Radicale", async () => (await fetch(`${servers.caldavUrl}/.web/`)).ok, cal);
     await until(
       "GreenMail",
@@ -94,14 +122,14 @@ export class MailServers {
   }
 
   get caldavUrl() {
-    return `http://127.0.0.1:${this.caldavPort}`;
+    return `https://127.0.0.1:${this.caldavPort}`;
   }
 
   /** The "Other" servers form, filled in for this setup. */
   get servers() {
     return {
-      imap: { host: "127.0.0.1", port: this.imapPort, secure: false },
-      smtp: { host: "127.0.0.1", port: this.smtpPort, secure: false },
+      imap: { host: "127.0.0.1", port: this.imapPort, secure: true },
+      smtp: { host: "127.0.0.1", port: this.smtpPort, secure: true },
       caldav: this.caldavUrl,
     };
   }
@@ -110,7 +138,7 @@ export class MailServers {
     const c = new ImapFlow({
       host: "127.0.0.1",
       port: this.imapPort,
-      secure: false,
+      secure: true,
       auth: { user: user.email, pass: user.password },
       logger: false,
     });
@@ -127,7 +155,7 @@ export class MailServers {
     const t = nodemailer.createTransport({
       host: "127.0.0.1",
       port: this.smtpPort,
-      secure: false,
+      secure: true,
       auth: { user: from.email, pass: from.password },
     });
     await t.sendMail({ from: from.email, ...mail });

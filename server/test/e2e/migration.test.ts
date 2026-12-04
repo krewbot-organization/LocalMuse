@@ -229,6 +229,11 @@ describe("live migration to a container", () => {
     expect(readFileSync(join(volume, "files/workspace/plan.md"), "utf8")).toBe("v2");
     expect(readFileSync(join(volume, "files/workspace/new/idea.txt"), "utf8")).toBe("fresh");
     expect(existsSync(join(volume, "files/workspace/old.txt"))).toBe(false);
+    // The memory's history, private since the security audit of 2026-12-03 (#5), moves as its own area.
+    const history = (gitDir: string) => Bun.spawnSync(["git", "--git-dir", gitDir, "log", "--format=%H %s"]).stdout.toString();
+    expect(history(join(t.dirs.dataDir, "memory.git"))).toContain("Set up memory");
+    expect(history(join(volume, "memory.git"))).toContain(history(join(t.dirs.dataDir, "memory.git")).split("\n")[0]!);
+    expect(existsSync(join(volume, "files/memory/.git"))).toBe(false);
     await expect(LocalMuseClient.connect(target, readFileSync(t.app.hostTokenPath, "utf8"))).rejects.toThrow();
 
     // The new server linked to the relay with the same key and registration: the aid is now routed there.

@@ -94,7 +94,7 @@ test("locked: every device hears it; a card that needs the Mac waits; unlocked, 
   }, "the card is done after the unlock");
   await t.app.services.turns.idle(t.mainChatId);
   const after = (await phone.call("messages.list", { chatId: t.mainChatId })).messages;
-  expect(textOf(after.findLast((m) => m.author === "agent")!)).toBe("ran mac_notes_search");
+  expect(textOf(after.findLast((m) => m.author === "agent")!)).toStartWith("ran mac_notes_search\n(Ran on ");
 }, 60_000);
 
 test("a Mac app that disconnects while locked isn't left locked", async () => {

@@ -47,9 +47,18 @@ async function spki(jwk: JWK): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.exportKey("spki", key));
 }
 
-/** JOIN_NONCE(key): base64url(SHA-256("krewbot-join" || SPKI-DER(key))), the device's Sign in with Apple nonce. */
+/** JOIN_NONCE(key): base64url(SHA-256("krewbot-join" || SPKI-DER(key))): the accounts service's sign-in only (D239). */
 export async function joinNonce(deviceKey: JWK): Promise<string> {
   return b64url(await sha256(Buffer.from("krewbot-join"), await spki(deviceKey)));
+}
+
+/**
+ * D239: ASSISTANT_NONCE(key, aid): base64url(SHA-256("krewbot-assistant" || SPKI-DER(key) || aid)), the nonce of a
+ * token a device sends this assistant (a join, an invite). Never JOIN_NONCE: a token an assistant saw can't sign in
+ * to the account, and one made for another assistant doesn't join this one.
+ */
+export async function assistantNonce(deviceKey: JWK, aid: string): Promise<string> {
+  return b64url(await sha256(Buffer.from("krewbot-assistant"), await spki(deviceKey), Buffer.from(aid)));
 }
 
 /** oh: base64url(SHA-256("krewbot-owner:" || sub)), the only form of Apple's user ID kept anywhere. */

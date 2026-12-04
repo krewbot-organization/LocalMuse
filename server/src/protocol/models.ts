@@ -232,7 +232,8 @@ export type SiteLoginProfile = Static<typeof SiteLoginProfile>;
 /**
  * What a mac_access card asks for (design §13, decisions of 2026-11-15): messages (Full Disk Access, then
  * Messages turned on); a macOS permission a Mac tool needs, by its id in the Privacy & Security list; or
- * login-item (Start at login, offered once after the user's 15th message).
+ * login-item (Start at login, offered once after the user's 15th message); this-mac (the asker's Mac hasn't let
+ * this assistant use it: its "Let <name> use this Mac" switch, security #27).
  */
 export const MAC_ACCESS_KINDS = [
   "messages",
@@ -245,6 +246,7 @@ export const MAC_ACCESS_KINDS = [
   "calendars",
   "reminders",
   "login-item",
+  "this-mac",
 ] as const;
 export const MacAccessKind = Type.Union(MAC_ACCESS_KINDS.map((k) => Type.Literal(k)));
 export type MacAccessKind = Static<typeof MacAccessKind>;
@@ -284,8 +286,27 @@ export const CardPart = Type.Object({
     // model-limits L2: the model provider refused for a limit (a plan's usage limit, no credit, a rate limit),
     // on any engine and provider. `limit` says who and until when; the card offers the other sign-ins.
     Type.Literal("model_limit"),
+    // Security review 2026-12-03 #21: the agent created or changed a scheduled task; the card shows it whole
+    // (title, when it runs, its full instructions) with Delete (schedules.delete).
+    Type.Literal("schedule_changed"),
   ]),
   skill: Type.Optional(Type.String({ description: "skill_created: the new skill's folder name" })),
+  schedule: Type.Optional(
+    Type.Object(
+      {
+        id: Id,
+        title: Type.String(),
+        prompt: Type.String({ description: "The task's full instructions, as they'll run" }),
+        repeats: Type.Boolean(),
+        runs: Type.Array(Type.Integer(), { maxItems: 3, description: "Its next run times (ms), soonest first" }),
+        timeZone: Type.String(),
+        change: Type.Union([Type.Literal("created"), Type.Literal("changed")]),
+      },
+      {
+        description: "schedule_changed: the task as the agent left it (the Delete button's state is the schedule's own: gone when deleted)",
+      },
+    ),
+  ),
   limit: Type.Optional(
     Type.Object(
       {
@@ -531,6 +552,16 @@ export const CardPart = Type.Object({
             caldav: Type.Optional(Type.String()),
           }),
         ),
+        previousServers: Type.Optional(
+          Type.Object(
+            {
+              imap: Type.Object({ host: Type.String(), port: Type.Integer(), secure: Type.Boolean() }),
+              smtp: Type.Object({ host: Type.String(), port: Type.Integer(), secure: Type.Boolean() }),
+              caldav: Type.Optional(Type.String()),
+            },
+            { description: "mail-password: the account's servers now, when the card would change them (secrets.submit confirmServers)" },
+          ),
+        ),
         critical: Type.Boolean({ description: "Submitting needs the passcode" }),
         error: Type.Optional(Type.String({ description: "The last try failed (e.g. the provider refused the token)" })),
       },
@@ -694,6 +725,9 @@ export const Approval = Type.Object({
   alwaysWarning: Type.Optional(
     Type.String({ description: "Always is offered but not recommended: why (sending mail or messages in the user's name)" }),
   ),
+  alwaysLabel: Type.Optional(
+    Type.String({ description: "The Always button's own words, when “Always allow” would undersell what it covers" }),
+  ),
   offersFullAccess: Type.Optional(
     Type.Boolean({ description: "The card can approve it by turning full access on (approvals.decide fullAccess), not just once" }),
   ),
@@ -742,6 +776,12 @@ export const Schedule = Type.Object({
   ),
   upcoming: Type.Array(Type.Integer(), { description: "Next fire times, for scheduling local notifications" }),
   createdAt: Type.Integer(),
+  agentChange: Type.Optional(
+    Type.Union([Type.Literal("created"), Type.Literal("changed")], {
+      description:
+        "The agent created or changed this task since the user last opened it in Schedules (highlighted there; schedules.markSeen)",
+    }),
+  ),
 });
 export type Schedule = Static<typeof Schedule>;
 
@@ -1023,6 +1063,8 @@ export const Device = Type.Object({
    */
   account: Type.Optional(Type.String({ minLength: 43, maxLength: 43 })),
   joinedVia: Type.Optional(Type.Union([Type.Literal("account"), Type.Literal("invite"), Type.Literal("code-grant"), Type.Literal("host")])),
+  /** A device that came in through an account: its key ID there (D240: Remove files the account's signed removal of it). */
+  did: Type.Optional(Type.String({ minLength: 43, maxLength: 43 })),
   /**
    * A hosted assistant's device: the owner's or a guest's (D195, D196). None on a self-hosted assistant, where every
    * paired device is equal (D193). A guest uses everything, but can't add or remove devices (it can leave), rename or

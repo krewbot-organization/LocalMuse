@@ -1022,6 +1022,7 @@ struct PartView: View {
             case .bugReport: BugReportCard(session: session, messageId: messageId, card: card)
             case .freeLimit: FreeLimitCard(session: session, messageId: messageId)
             case .modelLimit: ModelLimitCard(session: session, messageId: messageId, card: card)
+            case .scheduleChanged: ScheduleChangedCard(session: session, card: card)
             }
             }
         case .unknown:
@@ -1930,6 +1931,55 @@ struct StuckCard: View {
             defer { busy = false }
             do { try await session.retryCard(messageId) } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+/// A scheduled task the agent created or changed (security review #21): its title, when it runs, its full instructions
+/// and Delete. Once it's deleted (or a one-time task has run) or changed again, the card folds to one line.
+struct ScheduleChangedCard: View {
+    let session: Session
+    let card: CardPart
+    @State private var confirmDelete = false
+    @State private var error: String?
+
+    var body: some View {
+        if let s = card.schedule {
+            let current = session.schedules.first { $0.id == s.id }
+            let stale = current.map { $0.prompt != s.prompt || $0.title != s.title } ?? true
+            MuseChatCard(title: "\(s.change == .created ? "New scheduled task" : "Changed scheduled task"): **\(s.title)**",
+                         symbol: "sparkles", done: stale,
+                         receipt: current == nil ? "“\(s.title)” is no longer scheduled" : "“\(s.title)” changed since",
+                         receiptSymbol: "minus.circle") {
+                Label(Self.timing(s), systemImage: "calendar").font(.callout)
+                MuseFormattedText(text: s.prompt)
+                    .textSelection(.enabled)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(MuseTheme.canvas, in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
+                if !stale {
+                    HStack {
+                        MuseFootnote(text: "It runs on its own at these times, with everything I can use.")
+                        Spacer()
+                        Button("Delete", role: .destructive) { confirmDelete = true }
+                            .buttonStyle(MuseSecondaryButtonStyle())
+                    }
+                }
+                if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+            }
+            .confirmationDialog("Delete \"\(s.title)\"?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    Task { do { try await session.deleteSchedule(s.id) } catch { self.error = error.localizedDescription } }
+                }
+            }
+        }
+    }
+
+    /// "Once: Tomorrow 9:00 AM" or "Repeats: Mon 9:00 AM, Tue 9:00 AM, Wed 9:00 AM…", with its time zone when not this device's.
+    static func timing(_ s: ScheduleCardInfo, now: Date = .now) -> String {
+        let runs = s.runs.map { SchedulesView.next($0.date, now: now) }
+        let zone = s.timeZone == TimeZone.current.identifier ? "" : " (\(s.timeZone))"
+        guard let first = runs.first else { return "Not set to run" }
+        return (s.repeats ? "Repeats: \(runs.joined(separator: ", "))…" : "Once: \(first)") + zone
     }
 }
 

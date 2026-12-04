@@ -106,9 +106,20 @@ export class ChatStore {
     const id = newId();
     this.db
       .query(
-        "INSERT INTO chats (id, kind, title, created_at, last_activity_at, parent_chat_id, task_id, schedule_id, waiting) VALUES (?, 'side', ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO chats (id, kind, title, created_at, last_activity_at, parent_chat_id, task_id, schedule_id, waiting, asker) VALUES (?, 'side', ?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(id, title.trim() || "Worker", now, now, parentChatId, opts.taskId ?? null, opts.scheduleId ?? null, opts.waiting ? 1 : 0);
+      .run(
+        id,
+        title.trim() || "Worker",
+        now,
+        now,
+        parentChatId,
+        opts.taskId ?? null,
+        opts.scheduleId ?? null,
+        opts.waiting ? 1 : 0,
+        // A scheduled run uses the Mac of whoever made the task; any other worker, its chat's asker's (security #15).
+        opts.scheduleId ? this.creatorOf(opts.scheduleId) : this.askerOf(parentChatId),
+      );
     return this.publishWorker(id);
   }
 
@@ -146,6 +157,33 @@ export class ChatStore {
 
   taskOf(workerId: string): string | undefined {
     return this.row(workerId).task_id ?? undefined;
+  }
+
+  /**
+   * Whose Mac this chat's Mac tools run on (security #15): the account of the device whose message started its
+   * turn, a worker's as it was made; "" is the owner's (and any chat no one wrote in: background work).
+   */
+  askerOf(chatId: string): string {
+    for (let id: string | null = chatId, n = 0; id && n < 20; n++) {
+      const r = this.db.query("SELECT parent_chat_id, asker FROM chats WHERE id = ?").get(id) as {
+        parent_chat_id: string | null;
+        asker: string | null;
+      } | null;
+      if (!r) break;
+      if (r.asker !== null) return r.asker;
+      id = r.parent_chat_id;
+    }
+    return "";
+  }
+
+  setAsker(chatId: string, asker: string): void {
+    this.db.query("UPDATE chats SET asker = ? WHERE id = ?").run(asker, chatId);
+  }
+
+  private creatorOf(scheduleId: string): string {
+    return (
+      (this.db.query("SELECT creator FROM schedules WHERE id = ?").get(scheduleId) as { creator: string | null } | null)?.creator ?? ""
+    );
   }
 
   parentOf(chatId: string): string | undefined {

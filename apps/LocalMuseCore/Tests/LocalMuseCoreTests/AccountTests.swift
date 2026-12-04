@@ -59,6 +59,9 @@ final class AccountTests: XCTestCase {
         let oh: String
         let device: Key
         let joinNonce: String
+        let assistantNonce: String
+        struct DeviceProof: Decodable { let purpose: String; let jws: String }
+        let deviceProof: DeviceProof
         let assistant: Key
         let join: Join
         let chain: Chain
@@ -88,7 +91,11 @@ final class AccountTests: XCTestCase {
     func testNoncesAndAccountHashMatchTheCloud() throws {
         let j = try joinVectors()
         XCTAssertEqual(try AccountKeys.joinNonce(j.device.publicJwk), j.joinNonce)
+        XCTAssertEqual(try AccountKeys.assistantNonce(j.device.publicJwk, aid: XCTUnwrap(j.assistant.aid)), j.assistantNonce)
         XCTAssertEqual(AccountKeys.accountHash(sub: j.sub), j.oh)
+        // D239: the cloud's lm-devproof is the kind this app signs, by the device key.
+        let proof = try Signed.verify(.devproof, j.deviceProof.jws, now: j.now, key: j.device.publicJwk)
+        XCTAssertEqual(proof.claims["purpose"]?.stringValue, j.deviceProof.purpose)
     }
 
     /// The cloud's lm-join and lm-approve links verify here; the app's own lm-join carries what the assistant checks.
@@ -132,6 +139,10 @@ final class AccountTests: XCTestCase {
                                      id: me.did, maxAge: 120)
         XCTAssertEqual(Set(mine.claims.keys), ["aid", "did", "oh", "iat", "jti"])
         XCTAssertEqual(mine.claims["did"]?.stringValue, me.did)
+        // D242 (audit 30): with the account token's ID, which the gateway checks before a wake.
+        let withTok = try Signed.verify(.join, RelayClient(identity: me).lmJoin(aid: j.assistant.aid!, oh: j.oh, tok: "t1"),
+                                        now: Date().timeIntervalSince1970, id: me.did, maxAge: 120)
+        XCTAssertEqual(withTok.claims["tok"]?.stringValue, "t1")
     }
 
     func testSignInAndStatusDecode() throws {
@@ -241,13 +252,24 @@ final class AccountTests: XCTestCase {
         XCTAssertTrue(account.approved, "the first device is the root")
         XCTAssertEqual(account.chain, [])
         XCTAssertEqual(account.accountHash, AccountKeys.accountHash(sub: "001234.apple"))
-        XCTAssertEqual(cloud.bodies["apple"]?["identityToken"]?.stringValue, try "apple-\(AccountKeys.joinNonce(me.signer.publicJWK))")
+        let signInToken = try "apple-\(AccountKeys.joinNonce(me.signer.publicJWK))"
+        XCTAssertEqual(cloud.bodies["apple"]?["identityToken"]?.stringValue, signInToken)
+        // D239: with the device key's proof over that token.
+        let proof = try Signed.verify(.devproof, XCTUnwrap(cloud.bodies["apple"]?["deviceProof"]?.stringValue), now: Date().timeIntervalSince1970,
+                                      id: me.did, maxAge: 600)
+        XCTAssertEqual(proof.claims["purpose"]?.stringValue, "sign-in")
+        XCTAssertEqual(proof.claims["token"]?.stringValue, Data(SHA256.hash(data: Data(signInToken.utf8))).base64URL)
         XCTAssertEqual(account.emailText, "ann@example.com")
         XCTAssertEqual(account.accountCode, "7Q4M-2XRT")
         XCTAssertEqual(account.status?.assistants.map(\.aid), ["kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"])
-        // The sign-in's token is fresh: a join right after costs no second sheet (D169).
-        XCTAssertNotNil(account.freshJoinToken())
-        XCTAssertNil(account.freshJoinToken(now: Date().addingTimeInterval(600)), "an assistant takes it 10 minutes after its iat (D184)")
+        // D239: the sign-in's token is the account's only: an assistant gets one made for it.
+        XCTAssertNil(account.freshJoinToken(aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"))
+        let forAda = try await account.joinToken(aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc")
+        XCTAssertEqual(forAda, try "apple-\(AccountKeys.assistantNonce(me.signer.publicJWK, aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"))")
+        XCTAssertEqual(account.freshJoinToken(aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"), forAda)
+        XCTAssertNil(account.freshJoinToken(aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc", now: Date().addingTimeInterval(600)),
+                     "an assistant takes it 10 minutes after its iat (D184)")
+        XCTAssertNil(account.tokenId, "not an lm-account token here")
 
         cloud.renew = "tok2"
         try await account.refresh()
@@ -428,10 +450,14 @@ extension AccountTests {
     @MainActor
     func testAnInviteCarriesOnlyAFreshSignIn() async throws {
         let account = Self.account(Cloud(), identity: try DeviceIdentity.ephemeral())
-        XCTAssertNil(Pairing.inviteGrant(account), "signed out: nothing")
+        XCTAssertNil(Pairing.inviteGrant(account, aid: "A"), "signed out: nothing")
         try await account.signIn()
-        let grant = try XCTUnwrap(Pairing.inviteGrant(account))
-        XCTAssertEqual(grant.apple, account.freshJoinToken())
+        XCTAssertNil(Pairing.inviteGrant(account, aid: "A"), "D239: never the sign-in's own token")
+        let token = try await account.joinToken(aid: "A")
+        let grant = try XCTUnwrap(Pairing.inviteGrant(account, aid: "A"))
+        XCTAssertEqual(grant.apple, token)
+        XCTAssertNil(Pairing.inviteGrant(account, aid: "B"), "made for A only")
+        XCTAssertNil(Pairing.inviteGrant(account, aid: nil))
         XCTAssertEqual(grant.chain, [])
         XCTAssertTrue(RelayError.refused("sign_in_needed").localizedDescription.contains("Sign in with Apple"))
         XCTAssertEqual(RelayError.from(["code": .string("asleep"), "reason": .string("subscription_ended")]), .refused("subscription_ended"))
@@ -461,8 +487,9 @@ extension AccountTests {
         XCTAssertNil(AccountJoin.text(.gone, name: "Ada"))
     }
 
-    /// Signed in, every assistant not here joins at once with the sign-in's token; an asleep Mac's waits; one that
-    /// needs approval is joined again once approved, with the same token; the most recently used comes to the front.
+    /// Signed in, not approved: each assistant not here waits for its own token (D239: the sign-in's is the account's
+    /// only), one sheet each; one that needs approval is joined again once approved, with the same token; approved, the
+    /// rest join on its key and chain (D202); an asleep one waits; the most recently used comes to the front.
     @MainActor
     func testJoinsEveryAssistantOnTheAccountThenOpensTheMostRecent() async throws {
         let cloud = Cloud()
@@ -498,9 +525,16 @@ extension AccountTests {
         XCTAssertTrue(seen.calls.isEmpty)
         try await account.signIn()
         await join.joinAll()
-        XCTAssertEqual(Set(seen.calls.map(\.0)), ["A", "B", "C", "B"], "D is here already")
-        XCTAssertEqual(Set(seen.calls.map(\.1)).count, 1, "one Apple token for every join (D169)")
-        XCTAssertEqual(seen.calls.last { $0.0 == "B" }?.2, ["link"], "joined again with the chain once approved")
+        XCTAssertTrue(seen.calls.isEmpty, "no token made for any of them yet")
+        XCTAssertEqual(join.rows.map(\.state), [.needsApple, .needsApple, .needsApple])
+        try await join.add("B")
+        XCTAssertEqual(seen.calls.map(\.0), ["B", "B"])
+        XCTAssertEqual(Set(seen.calls.map(\.1)), [try "apple-\(AccountKeys.assistantNonce(XCTUnwrap(account.publicKey), aid: "B"))"],
+                       "its own token, the same again once approved")
+        XCTAssertEqual(seen.calls.last?.2, ["link"], "joined again with the chain once approved")
+        await join.joinAll()
+        XCTAssertEqual(Set(seen.calls.map(\.0)), ["A", "B", "C"], "D is here already")
+        XCTAssertEqual(seen.calls.last { $0.0 == "A" }?.1, "", "approved now: on its key and chain")
         XCTAssertEqual(Set(here.compactMap(\.relay?.aid)), ["A", "B", "D"])
         XCTAssertEqual(join.rows.map(\.assistant.aid), ["C"])
         XCTAssertEqual(join.rows.first?.state, .waking)
@@ -528,7 +562,7 @@ extension AccountTests {
         join.ownAid = nil
         cloud.assistants.append(("B", "Bo", 2))
         try await account.refresh()
-        await join.joinAll(apple: nil) // the sign-in's token is still fresh
+        await join.joinAll() // approved (the root): on its key alone
         XCTAssertEqual(here.compactMap(\.relay?.aid).sorted(), ["A", "B"])
     }
 
@@ -551,7 +585,7 @@ extension AccountTests {
         XCTAssertEqual(sheets.shown, 1)
         let later = account() // the next launch: no token kept
         XCTAssertTrue(later.approved)
-        XCTAssertNil(later.freshJoinToken())
+        XCTAssertNil(later.freshJoinToken(aid: "H"))
         cloud.assistants = [("H", "Ada", 1)] // bought now
         try await later.refresh()
         let join = AccountJoin(account: later)
@@ -578,6 +612,34 @@ extension AccountTests {
         XCTAssertEqual(sheets.shown, 2)
         XCTAssertNotNil(seen.all.last?.apple)
         XCTAssertEqual(here.compactMap(\.relay?.aid), ["H"])
+    }
+
+    /// D240 (audit 13): on a hosted assistant, Remove of another owner device that came in through this device's account
+    /// files the account's signed removal (out of every assistant), and the confirmation says so; a guest's, one that
+    /// came in another way, this device itself, or a self-hosted assistant's: this assistant only, as before.
+    @MainActor
+    func testRemovingAnOwnerDeviceOnAHostedAssistantRemovesItFromTheAccount() async throws {
+        let account = Self.account(Cloud(), identity: try DeviceIdentity.ephemeral())
+        try await account.signIn() // the root: approved
+        let oh = try XCTUnwrap(account.accountHash)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "AccountTests.\(UUID().uuidString)"))
+        var creds = Self.creds(aid: "H")
+        let selfHosted = Session(credentials: creds, draftStore: defaults)
+        creds.relay?.gatewayURL = URL(string: "https://gateway.example")
+        let hosted = Session(credentials: creds, draftStore: defaults)
+        func device(_ id: String, via: String? = "account", role: String? = "owner", on: String? = oh, did: String? = "did") -> Device {
+            Device(id: id, name: "iPad", platform: .iphone, isHost: false, pairedAt: 0, lastSeenAt: nil, connected: false, relay: true,
+                   account: on, joinedVia: via, did: did, role: role)
+        }
+        XCTAssertTrue(hosted.removesFromAccount(device("x"), account: account))
+        XCTAssertTrue(hosted.removeTitle(device("x"), account: account).contains("from your KrewBot account"))
+        XCTAssertFalse(selfHosted.removesFromAccount(device("x"), account: account))
+        XCTAssertFalse(hosted.removesFromAccount(device("x", role: "guest"), account: account), "guests: this assistant only")
+        XCTAssertFalse(hosted.removesFromAccount(device("x", via: "invite"), account: account))
+        XCTAssertFalse(hosted.removesFromAccount(device("x", on: "another"), account: account))
+        XCTAssertFalse(hosted.removesFromAccount(device("x", did: nil), account: account))
+        XCTAssertFalse(hosted.removesFromAccount(device("d"), account: account), "this device signs out instead")
+        XCTAssertEqual(hosted.removeTitle(device("x", role: "guest"), account: account), "Remove iPad?")
     }
 
     /// D202: a device that isn't approved still needs a fresh sign-in: with none, its rows wait and nothing is sent.
@@ -648,7 +710,7 @@ extension AccountTests {
         let sheets = Sheets()
         let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral(), sheets: sheets)
         try await account.signIn()
-        let first = try XCTUnwrap(account.freshJoinToken())
+        let first = try await account.joinToken(aid: "A") // a tap on its row
         let join = AccountJoin(account: account)
         var here: [ServerCredentials] = []
         join.have = { here }
@@ -667,11 +729,11 @@ extension AccountTests {
         }
         await join.joinAll()
         XCTAssertEqual(join.rows.first?.state, .needsApple)
-        XCTAssertNil(account.freshJoinToken(), "the refused token isn't kept")
+        XCTAssertNil(account.freshJoinToken(aid: "A"), "the refused token isn't kept")
         await join.joinAll() // a retry (the first run's loop, a status read): nothing to offer, nothing sent
         XCTAssertEqual(seen.tokens, [first])
         try await join.add("A")
-        XCTAssertEqual(sheets.shown, 2, "one new sheet for the tap")
+        XCTAssertEqual(sheets.shown, 3, "one new sheet for the tap")
         XCTAssertEqual(seen.tokens.count, 2)
         XCTAssertNotEqual(seen.tokens.last, first)
         XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"])
@@ -704,7 +766,6 @@ extension AccountTests {
         let running = Task { await join.joinAll() }
         for _ in 0..<200 where gate.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(join.busy)
-        account.dropJoinToken(try XCTUnwrap(account.freshJoinToken())) // a tap now would otherwise ask Apple again
         try await join.add("A")
         XCTAssertEqual(sheets.shown, 1, "no sheet, no second join while one runs")
         gate.open()

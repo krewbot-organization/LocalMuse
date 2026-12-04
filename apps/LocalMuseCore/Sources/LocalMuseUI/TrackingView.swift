@@ -221,7 +221,7 @@ struct TrackingDetail: View {
                             Label("Snoozed until \(until.date.formatted(date: .abbreviated, time: .shortened))", systemImage: "moon.zzz")
                         }
                         if let source = source {
-                            if let s = item.sourceUrl, let url = URL(string: s) {
+                            if let url = AgentLink.url(item.sourceUrl) {
                                 Button { openURL(url) } label: { Label(source, systemImage: "arrow.up.right.square") }
                                     .buttonStyle(.borderless).foregroundStyle(MuseTheme.accent)
                             } else {
@@ -291,11 +291,7 @@ struct TrackingDetail: View {
 
     /// "Gmail · Anna": where it came from.
     private var source: String? {
-        let host = item.sourceUrl.flatMap { URL(string: $0)?.host() }?.replacingOccurrences(of: "www.", with: "")
-        let kind: String? = host.map { h in
-            h.contains("mail.google") ? "Gmail" : h.contains("calendar.google") ? "Calendar" : h.contains("outlook") ? "Outlook" : h
-        }
-        let parts = [kind, item.sourceLabel].compactMap { $0 }.filter { !$0.isEmpty }
+        let parts = [sourceKind(item.sourceUrl), item.sourceLabel].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? nil : "From " + parts.joined(separator: " · ")
     }
 }
@@ -352,7 +348,7 @@ struct TrackingRow: View {
                     if snoozed, let until = item.snoozedUntil { Label(until.date.formatted(date: .abbreviated, time: .shortened), systemImage: "moon.zzz") }
                     if item.state == .dismissed { Text("Dismissed") }
                     if let label = sourceText {
-                        if let s = item.sourceUrl, let url = URL(string: s) {
+                        if let url = AgentLink.url(item.sourceUrl) {
                             Button { openURL(url) } label: { Label(label, systemImage: "arrow.up.right.square") }
                                 .buttonStyle(.borderless)
                                 .foregroundStyle(MuseTheme.accent)
@@ -371,15 +367,7 @@ struct TrackingRow: View {
 
     /// "from Gmail · Anna": where the item came from, as a link when it has one.
     private var sourceText: String? {
-        let host = item.sourceUrl.flatMap { URL(string: $0)?.host() }?.replacingOccurrences(of: "www.", with: "")
-        let kind: String? = {
-            guard let host else { return nil }
-            if host.contains("mail.google") { return "Gmail" }
-            if host.contains("calendar.google") { return "Calendar" }
-            if host.contains("outlook") { return "Outlook" }
-            return host
-        }()
-        let parts = [kind, item.sourceLabel].compactMap { $0 }.filter { !$0.isEmpty }
+        let parts = [sourceKind(item.sourceUrl), item.sourceLabel].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? nil : "from " + parts.joined(separator: " · ")
     }
 
@@ -401,5 +389,16 @@ struct TrackingRow: View {
     static func isOverdue(_ day: String) -> Bool {
         guard let date = dayFormat.date(from: day) else { return false }
         return date < Calendar.current.startOfDay(for: Date())
+    }
+}
+
+/// The link's app by its exact host ("Gmail"), else the host itself: mail.google.evil.com is never "Gmail".
+func sourceKind(_ url: String?) -> String? {
+    guard let host = url.flatMap({ URL(string: $0)?.host()?.lowercased() }) else { return nil }
+    switch host {
+    case "mail.google.com": return "Gmail"
+    case "calendar.google.com": return "Calendar"
+    case "outlook.office.com", "outlook.office365.com", "outlook.live.com": return "Outlook"
+    default: return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 }

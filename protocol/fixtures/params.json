@@ -84,6 +84,9 @@
   "schedules.runNow": {
     "id": "0mh8x2k1d0abcdefghijkl"
   },
+  "schedules.markSeen": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
   "tracking.list": {},
   "tracking.setDone": {
     "id": "0mh8x2k1d0abcdefghijkl",
@@ -510,7 +513,8 @@
   },
   "secrets.submit": {
     "messageId": "0mh8x2k1f0abcdefghijkl",
-    "value": "abcd-efgh-ijkl-mnop"
+    "value": "abcd-efgh-ijkl-mnop",
+    "confirmServers": true
   },
   "usage.get": {},
   "settings.setMetricsToken": { "token": "prom-example-token" }

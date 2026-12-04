@@ -218,7 +218,8 @@ This document records every decision from the two design interviews (2026-11-05 
   sent back to back on the ordered channel, and the other end joins them (at most 16 MiB; pieces out of
   order or too big end the channel). A whole frame is JSON, so it never starts with `~`. Only the two ends
   do this: the relay never carries data. The Mac build
-  embeds the native addon (`server/scripts/compile.ts`). `test/e2e/relay-e2e.test.ts` runs the whole path
+  ships the native addon next to the server, signed by the app's team, and loads it from there with library
+  validation on (`server/scripts/compile.ts`, audit #28). `test/e2e/relay-e2e.test.ts` runs the whole path
   against the real relay (sibling checkout, or `RELAY_URL` for the Cloudflare build under `wrangler dev`)
   with a simulated phone. Registration codes are bound to the assistant: `relay.registerStart` sends the
   same signed `lm-register` as the confirm, so someone else's wrong codes for that address can't use up
@@ -880,7 +881,7 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   summary), made smaller. To be built in three steps: (1) facts, pages, the index, the after-chat pass and the
   protection of the user's edits; (2) memory search, the nightly pass and NOW.md; (3) forgetting. Until each
   step ships, the two pages above it stay as they are.
-  - **The folder** (`~/KrewBot/memory`, still a git repo):
+  - **The folder** (`~/KrewBot/memory`, still a git repo, its history kept in the data folder since 2026-12-03, §9):
     - **SOUL.md**, who the assistant is: it may edit it and tells you; the passes never write it.
     - **USER.md**, who you are: name, how to address you, time zone, work, preferences. Small (~0.5k tokens)
       and stable, so it stays separate from MEMORY.md.
@@ -933,7 +934,7 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     user's confirmation, under the wiki's lock: the facts are retracted, the lines removed (a "Forget" commit
     Undo refuses), the matching messages deleted from `messages_fts` (the chats stay readable), and the
     folder's history rewritten with core git (`fast-export`, the lines dropped from every blob,
-    `fast-import --force`, then reflog expiry, `gc --prune=now`, and the `.git.broken-*` copies deleted). It
+    `fast-import --force`, then reflog expiry, `gc --prune=now`, and the `memory.git.broken-*` copies deleted). It
     says "forgotten" only when no stored object and no search finds it. Commit subjects survive the rewrite, so
     edit protection keeps working (tested on a scratch repo, 2026-12-02). Out of reach, and the plan says so:
     backups (Time Machine, the user's own `/data` backups), telemetry already sent, compaction checkpoints and
@@ -1112,14 +1113,21 @@ Full detail is in [permissions.md](permissions.md).
   Every word that isn't a flag or its value must start with `http://` or `https://`, and its host is read
   from there (userinfo can't hold `/`, `?`, `#` or `\`). What runs is rebuilt from the checked words, each
   single-quoted, the placeholders filled inside them; it never runs in the background (refused with the
-  reason: that output would come back unmasked), and values are masked percent-encoded too, and every word
-  holding a secret base64-encoded (what `-v` shows for `-u`). The container image has `/usr/bin/curl` for it. Anything else, git included (a clone keeps the
+  reason: that output would come back unmasked), and values are masked percent-encoded, in hex, and in base64
+  at each of the 3 byte alignments (a command's own `| base64`), and `-u`'s value as curl sends it in a Basic
+  header (attached or not, with the `:` curl adds when it has none). Security audit of 2026-12-03: `-v`,
+  `--verbose` (and `--trace*`, never listed) with a secret make a send not plain, so it asks (#12); an
+  `http://` target or `-k` never goes silently either (#41): a `vault-unencrypted` card ("Send a vault
+  secret without encryption to http://host:port") whose Always is for that exact site (scheme, host and
+  port), none when several; https without `-k` stays silent. The container image has `/usr/bin/curl` for it. Anything else, git included (a clone keeps the
   token in `.git/config`), asks; the agent's instructions say how to write a plain one (save the reply with
   `-o`, read it in a second command). Every such card has an Always (the owner, 2026-11-26: the risk is
   small, and the card shows the command): its scope is `<secrets> → <hosts>`, the hosts as the command names
   them (a redirect's file isn't a host), or `<secrets> → any command` when it names none, so an Always for
-  one secret never covers another. Its kind is `vault-send` ("Send “gh” to api.github.com", "Use “gh” in any
-  command"); a card for the secret's own site in a command KrewBot can't check says so ("Use … with
+  one secret never covers another. Its kind is `vault-send` ("Use “gh” in commands that mention
+  api.github.com", "Use “gh” in any command": the Always covers any command naming the host, and its button
+  says so, "Always use “gh” in commands that mention api.github.com", the approval's `alwaysLabel`; audit
+  2026-12-03, #18); a card for the secret's own site in a command KrewBot can't check says so ("Use … with
   api.github.com in this command"). An Always given before, `vault-other-host` for a host (any secret),
   still counts; that kind stays the browser's (typing a secret into another site, subdomains covered). A
   secret with no site remembers the hosts of any approved command, not only a plain one.
@@ -1154,10 +1162,47 @@ Full detail is in [permissions.md](permissions.md).
   `open` still starts apps freely (blocking it would break full access), and an app it starts (Terminal
   running a `.command`) runs outside every profile, so it can reach the port and drive the browser without
   the browser's cards. Sandboxed, `open` is closed and the gap isn't there.
-- **The browser-harness gate** refuses taps, touch events, touch emulation and `Page.reload` with a script,
-  and checks every press, whatever its button (`"none"` included: pointerdown still fires).
+  On Linux (the container, hosted machines), where the agent has no sandbox, KrewBot's Chromium has no port at
+  all: it's driven over `--remote-debugging-pipe` (security audit 2026-12-03, #10). Its policy blocks `file://`
+  (`URLBlocklist`: it runs as the server user, which can read the secrets), and the container's Xvfb takes
+  only the server user's cookie (`-auth`, a 0600 Xauthority), so the agent can't watch or drive its window.
+- **The browser-harness gate** lets through only what browser-harness itself sends (security audit
+  2026-12-03, #11: an allowlist built from browser-harness 0.1.13's source, checked by `harness-gate.test.ts`):
+  navigate, reload, history, screenshots, layout, side-effect-free `Runtime.evaluate` (only its expression,
+  `returnByValue` and `awaitPromise` are passed), read-only DOM, a fixed `*.enable` list, and mouse and keys
+  on the page's own session only (a frame's session would skip the hit test). Anything else is refused and
+  logged. Network events carry no Cookie or Set-Cookie header and no `*ExtraInfo` event goes through. Enter
+  and Space count by key code too (13, 32). Once a password or vault secret was typed into a page (the
+  login card, `{{vault:…}}`), its `js()` answers only the harness's own reads (`page_info`, `wait_for_load`)
+  until it goes to another page (#19): an expression could read the field and hand it back in a form masking
+  doesn't catch. It checks every press, whatever its button (`"none"` included: pointerdown still fires).
 - **Accepted:** the Mac app trusts whatever answers on 127.0.0.1:47110 in host mode (only another macOS user
   on the same Mac could exploit it). **Skipped:** checking the App Attest assertion counter at the relay.
+
+**Security audit of 2026-12-03 (the sandbox and the folders the agent writes):**
+
+- **The kernel profile is the boundary where the string guard can't be** (inline code runs freely, D3): the
+  sandboxed profile refuses Apple Events (`appleevent-send`) except to the apps set to Always for "Control
+  other apps" (an allow to that app's bundle ID; the card's button reads "Always for <app>"), and the Shortcuts
+  command. Driving any other app, from a script or osascript, goes through run_outside_sandbox's card, and the
+  guard sends `osascript` to an app not set to Always there directly. No Always for apps that run code (Finder,
+  Terminal, iTerm, System Events, Script Editor, Shortcuts, Automator…). Both profiles refuse launchd job
+  creation and writes to the crontab folder; full access keeps Apple Events.
+- **The run folder and the OpenCode guard plugin are the server's:** every profile denies writes to the run
+  folder (the Claude sandbox wrapper and profile, written again before every start) and to the plugin's own
+  folder in the data folder (`opencode-guard`; in a container, read-only to the engine user), written again and
+  checked before every OpenCode start. The plugin's check-in secret is read once and taken out of OpenCode's
+  environment, and `/ready` takes it once.
+- **The memory's history is private:** its git repo lives in the data folder (`memory.git`; a `memory/.git` is
+  moved there once, its hooks and config replaced), every git call runs with no hooks, fsmonitor, system or
+  global config, so no filter or diff driver runs, and live migration carries it as its own area. The server
+  reads and writes memory pages and Spaces only as regular files reached without a link (a linked page reads as
+  empty, and is logged; a write replaces a link instead of following it), and copies attachments into the
+  workspace only as new files, never through a link.
+- **Uploads read like curl and wget read them** (`--json`, `-F`/`-T` attached, `@file`, `--data-*`, `-G`,
+  `--url-query`, `-K`; wget's `--post-*`, `--body-*`, `--method`, `-e`): a speed bump, not a boundary (a GET
+  with data in its URL and inline code still send). gh's read allows and git's push ask are matched on the
+  subcommand (git's global options dropped).
 
 **Every ask can be eased (the owner's guideline, 2026-11-26):** for anything the agent asks about, the user
 should have a way to stop being asked when they want it: an Always scoped as narrowly as makes sense, or an
@@ -1401,6 +1446,11 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **Reminders** are notifications only, scheduled locally on the iPhone so they fire exactly.
 - **Scheduled tasks** run a prompt, post the result in the chat they were created from, and alert.
 - **Schedules screen** on the Mac and iPhone: next run, pause, delete, "run now". Edits go through the agent.
+- **No card, but shown (security review 2026-12-03 #21):** a task the agent creates or changes (title,
+  instructions, timing, or resuming it) is posted in the chat it came from as a "schedule_changed" card: its
+  title, its next runs, its full instructions and Delete. Schedules highlights it ("New" / "Changed", the
+  instructions open) until the user opens it there (`schedules.markSeen`). Its first run since it was made or its
+  instructions or timing changed is never quiet: the result always reaches the chat's agent.
 - **Catch-up:** a recurring task missed several times runs once.
 - **Cut off:** a task run that the server stopping cut off runs again at the next start. The agent is told so and checks what the cut-off run already did, so it doesn't send anything twice. A one-time task is removed only once its run has finished.
 - **Time zone:** the time zone of the device it was created from, stored with the schedule. Where no device
@@ -1621,7 +1671,8 @@ Messages and container behaviour:
     borrowed from the profiles the user allowed once for every site (`browser.borrowFrom`, one
     `site_login` card with `borrow` listing every profile, those with the site's cookies first; Not now
     is no profile), from the allowed one that used the site last, never one signed in to it (that's the
-    login card's). Before a site opens where such a profile passed its bot check (`PASSED_CHECK`), or
+    login card's). Only the bot-check vendors' cookies (`BOT_COOKIE`) come over (security audit 2026-12-03,
+    #20): the signed-in check misses short or oddly named sessions, which would come over with no card. Before a site opens where such a profile passed its bot check (`PASSED_CHECK`), or
     after a captcha in KrewBot's browser on any site (the harness gate looks once the page loads; the
     page tools at their bot-check step), then the page loads again and the site is remembered
     (`browser.challenged.<site>`) so it's borrowed before it opens next time. Again only once the user
@@ -1649,7 +1700,10 @@ Messages and container behaviour:
     a one-line field it's dropped, since even as text it would submit the form.
   - Page dialogs (alert, confirm, prompt, "leave this page?") are answered at once, the cautious way
     (cancelled; leaving allowed), and the agent is told. Every call to the browser times out after 60 s.
-  - Pages, their iframes and workers, and the popups they open never reach this server's own ports. To
+  - Pages, their iframes and workers, and the popups they open never reach this server's own ports (Chrome's
+    DevTools ports and 9222 included). The internal listener also answers only requests naming 127.0.0.1 or
+    localhost, so a name resolving to loopback (DNS rebinding) or 127.0.0.2 gets nowhere either (security
+    audit 2026-12-03, #42). To
     guard popups, KrewBot catches each new tab paused, adopts those the assistant's pages opened (they
     close with their tab), and lets any other go at once, unread: in the user's own Chrome, their tabs.
 - **Live sessions list:** up to **5 browsers at once**, **2** on a hosted assistant (its machine has 2 GB;
@@ -1791,7 +1845,11 @@ Messages and container behaviour:
     `readOnlyHint`/`destructiveHint` tags, MCP annotations); anything unclassified asks. The per-connection
     and per-tool Allow / Ask / Deny switches override either way, and `apps.askEveryChange` (settings.json,
     default false) restores asking before every change. Approving runs that one call; "always" is the
-    tool's switch in Connections.
+    tool's switch in Connections. On a code host (GitHub, GitLab through Composio; security review
+    2026-12-03 #22) changes to code, refs, branch protection and access ask too (a file write is a commit);
+    a call that writes a CI workflow (`.github/workflows/`, `.gitlab-ci.yml`) or makes something public
+    (visibility, a public gist, `public: true` / `private: false`, a new public repository) asks every time
+    with no Always, whatever the tool's switch. Issues, comments and labels keep their kind.
   - **I3 One page.** The existing Settings → Connections gains a search, "Your apps" (everything connected:
     built-in, MCP servers, Composio apps, each opening its tools, account, switches and Disconnect) and "Add
     an app": built-in connections first, then the curated MCP servers, then "Add by URL", then "More apps",
@@ -1893,10 +1951,22 @@ Messages and container behaviour:
     server with "Save for this site" (saved only once the login works). Cookie import is done (below).
 - **Mac tools (approved 2026-11-07):** the Mac app registers the tools it can run over its own socket
   (`mac.register`); the server forwards each call as a `mac.call` event and waits up to 30 s for
-  `mac.result`. The server owns the definitions and rules; with no Mac connected the tools say "your Mac
-  is offline". Reads, and creating events (no guests), reminders and notes, just run; sending a message
+  `mac.result`. The server owns the definitions and rules; with no Mac connected the tools say "Your Mac
+  isn't connected". Reads, and creating events (no guests), reminders and notes, just run; sending a message
   asks. Messages turns on from an access card (`mac_request_access`) or Settings, once Full Disk Access is
   granted.
+- **Whose Mac (security #15, #27; UX review items 14–15, 2026-12-03):** the server keeps one Mac per Apple
+  account (the device's `account`; the owner's devices, and every device of an assistant on no account, share
+  one). A Mac tool runs only on the Mac of the person asking: the account of the device whose message started
+  the turn (`chats.asker`; a worker keeps its chat's as it was made, a scheduled task's runs its maker's,
+  `schedules.creator`; background work the owner's). No one's call reaches another person's Mac; with none
+  connected for them the tool says "Your Mac isn't connected", and each result says which Mac ran it. On the
+  Mac, an assistant gets its tools by default only if you own it (this Mac's own, or a hosted one you're the
+  owner of); any other, one you're a guest on too, needs "Let <name> use this Mac" (Settings → This Mac,
+  off by default). A Mac that isn't letting an assistant use it registers no tools (a guest's doesn't register
+  at all), and a call there posts a `mac_access` card of kind `this-mac`: "This Mac hasn't allowed <name> to use
+  it", with that switch. Messages is per assistant (the old one switch carried over as on for your own only).
+  `mac_cookies_read` names one site; an empty one is refused.
 - **Cookie import (approved 2026-11-07):** `browser_import_cookies(from, site, reason)` posts a card; on
   Import (with an "All sites" option and a warning) the Mac app reads and decrypts the cookies (Keychain
   prompt for Chrome, Arc, Brave and Edge; Full Disk Access for Safari) and sends them to the server
@@ -2020,6 +2090,14 @@ Messages and container behaviour:
     sent mail goes over SMTP and is copied to Sent. Calendar times without an offset are the user's time
     zone and are written in UTC. The check-in and Feed use the inbox's UIDNEXT and a CalDAV ETag map as
     cursors. In the "Other" form, ports 993 and 465 mean TLS from the start; other ports use STARTTLS.
+  - **Security audit of 2026-12-03 (#13, #23):** always encrypted: without TLS from the start, STARTTLS is
+    required (ImapFlow `doSTARTTLS`, nodemailer `requireTLS`), so a server that doesn't offer it (or one an
+    attacker stripped it from) fails before any login; an `http://` CalDAV URL is refused, saved accounts
+    included. request_secret `mail-password`: an iCloud or Yahoo address (icloud.com, me.com, mac.com;
+    yahoo.*, ymail.com, rocketmail.com) always gets its preset, whatever servers the agent gives; other
+    servers are on the card ("Your password goes to IMAP …, SMTP …"), and a card that would change an existing
+    account's servers shows "Servers changed: from X to Y" with "Change servers and save", which submits
+    `confirmServers` (without it, `secrets.submit` refuses).
 - **Microsoft 365 and Outlook.com (approved 2026-11-08):**
   - One free multi-tenant Entra app registered by the project owner (work, school and personal accounts;
     public client, no secret). Its client ID ships in KrewBot; anyone can paste their own instead. Some

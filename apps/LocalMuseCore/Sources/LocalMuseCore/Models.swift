@@ -116,6 +116,22 @@ public enum CardKind: String, Codable, Sendable {
     case freeLimit = "free_limit"
     /// model-limits L2: the model provider refused for a limit (`limit` says who and until when).
     case modelLimit = "model_limit"
+    /// The agent created or changed a scheduled task (`schedule`): shown whole, with Delete (security review #21).
+    case scheduleChanged = "schedule_changed"
+}
+
+/// `schedule_changed` card: the task as the agent left it.
+public struct ScheduleCardInfo: Codable, Hashable, Sendable {
+    public enum Change: String, Codable, Sendable { case created, changed }
+    public var id: String
+    public var title: String
+    /// Its full instructions, as they'll run.
+    public var prompt: String
+    public var repeats: Bool
+    /// Its next run times (ms), soonest first.
+    public var runs: [Int64]
+    public var timeZone: String
+    public var change: Change
 }
 
 /// `model_limit` card: who refused, why, and when it lifts.
@@ -179,6 +195,10 @@ public struct SecretRequestInfo: Codable, Hashable, Sendable {
     public var model: String?
     public var email: String?
     public var preset: String?
+    /// mail-password with no preset: where the password goes, shown on the card for the user to confirm.
+    public var servers: MailServers?
+    /// The account's servers now, when the card would change them: "Servers changed", confirmed by its button.
+    public var previousServers: MailServers?
     /// Submitting needs the passcode.
     public var critical: Bool
     /// The last try failed (e.g. the provider refused the token).
@@ -573,6 +593,7 @@ public struct CardPart: Codable, Hashable, Sendable {
     public var stuck: StuckInfo?
     public var bugReport: BugReportInfo?
     public var limit: ModelLimitInfo?
+    public var schedule: ScheduleCardInfo?
     public var done: Bool?
     /// With `done`: the user said "Not now" (`cards.decline`).
     public var declined: Bool?
@@ -670,6 +691,8 @@ public struct Approval: Codable, Identifiable, Hashable, Sendable {
     public var expiredReason: String?
     /// An editable card (a drafted answer to a friend): what approving sends; the user may change it.
     public var draft: String?
+    /// The Always button's own words ("Always use “gh” in commands that mention api.github.com"); nil: "Always allow".
+    public var alwaysLabel: String?
 }
 
 /// A kind the user set to Always (Settings → Privacy & Security, with "Back to Ask").
@@ -697,6 +720,8 @@ public struct Device: Codable, Identifiable, Hashable, Sendable {
     /// (a hosted assistant's invite redeemed signed in with Apple, D196); "code-grant"/"host" on older records.
     public var account: String?
     public var joinedVia: String?
+    /// A device that came in through an account: its key ID there (D240: Remove files the account's removal of it).
+    public var did: String?
     /// A hosted assistant's device: "owner" or "guest" (D195, D196). None on a self-hosted assistant, where every paired
     /// device is equal (D193).
     public var role: String?
@@ -1151,6 +1176,8 @@ public struct Schedule: Codable, Identifiable, Hashable, Sendable {
     public var lastResult: String?
     public var upcoming: [Int64]
     public var createdAt: Int64
+    /// The agent created or changed this task since it was last opened in Schedules: highlighted there (#21).
+    public var agentChange: ScheduleCardInfo.Change?
 }
 
 public struct TrackingItem: Codable, Identifiable, Hashable, Sendable {
@@ -1467,6 +1494,16 @@ public struct FriendConversation: Codable, Identifiable, Hashable, Sendable {
     public var updatedAt: Int64
 }
 
+/// A link the agent (or outside content it read) supplied: opened only for http, https and mailto, never the app's
+/// own `krewbot:` links, files or other apps' schemes (audit #48).
+public enum AgentLink {
+    public static func url(_ s: String?) -> URL? { url(s.flatMap { URL(string: $0) }) }
+    public static func url(_ u: URL?) -> URL? {
+        guard let u, ["http", "https", "mailto"].contains(u.scheme?.lowercased() ?? "") else { return nil }
+        return u
+    }
+}
+
 /// A Feed suggestion to ask a friend, `krewbot://friend-ask?f=<friend id>&m=<message>` (friends.md: the
 /// check-in only suggests; the user edits the message and sends it with friends.ask).
 public struct FriendAskLink: Hashable, Sendable {
@@ -1503,7 +1540,7 @@ public struct MailServers: Codable, Hashable, Sendable {
     public struct Server: Codable, Hashable, Sendable {
         public var host: String
         public var port: Int
-        /// TLS from the start; false means STARTTLS (the server upgrades when it can).
+        /// TLS from the start; false means STARTTLS, required (no login in the clear).
         public var secure: Bool
         public init(host: String, port: Int, secure: Bool) { self.host = host; self.port = port; self.secure = secure }
     }
@@ -1511,6 +1548,10 @@ public struct MailServers: Codable, Hashable, Sendable {
     public var smtp: Server
     public var caldav: String?
     public init(imap: Server, smtp: Server, caldav: String?) { self.imap = imap; self.smtp = smtp; self.caldav = caldav }
+    /// "IMAP imap.example.com:993, SMTP smtp.example.com:465, calendar https://…" (a mail-password card).
+    public var summary: String {
+        "IMAP \(imap.host):\(imap.port), SMTP \(smtp.host):\(smtp.port)" + (caldav.map { ", calendar \($0)" } ?? "")
+    }
 }
 
 /// Providers with known servers (mirrors server/src/mail/presets.ts): the user only pastes an app password.

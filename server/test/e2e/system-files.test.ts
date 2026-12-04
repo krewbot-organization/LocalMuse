@@ -12,7 +12,11 @@ afterAll(async () => {
   await t?.stop();
 }, 30_000);
 
-const gitLog = (dir: string) => Bun.spawnSync(["git", "log", "--format=%s"], { cwd: dir }).stdout.toString().trim().split("\n");
+const gitLog = (dir: string) =>
+  Bun.spawnSync(["git", "--git-dir", join(t.dirs.dataDir, "memory.git"), "log", "--format=%s"], { cwd: dir })
+    .stdout.toString()
+    .trim()
+    .split("\n");
 const refused = (p: Promise<unknown>) => expect(p).rejects.toThrow();
 
 describe("Library → System files (Mac, after Muse's Library)", () => {

@@ -28,6 +28,8 @@ async function launch() {
     exe,
     viewport: { width: 1280, height: 832 },
     port: freeLoopbackPort(),
+    // The fake speaks over a port only (Linux's default is the pipe).
+    pipe: false,
   });
   const tree = await until("its processes", () => {
     const t = treeOf([engine.pid!]);

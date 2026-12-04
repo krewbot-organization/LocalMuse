@@ -6,7 +6,8 @@
 // - JavaScript runs only when it changes nothing (Chrome's throwOnSideEffect); acting is mouse and keys;
 // - a click or key that would commit (send, buy, submit) asks first, with the same rules, cards and
 //   Always as the browser tools: it's queued, and the same action again after approval goes through;
-// - cookies, page scripts with effects and the DOM can't be changed directly;
+// - only the commands the harness itself sends go through (an allowlist): cookies, storage, page scripts with
+//   effects and the DOM can't be reached or changed directly, and Network events carry no cookies;
 // - vault values are masked out of everything sent back.
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,23 +43,91 @@ export interface GateHooks {
 
 type Msg = { id?: number; method?: string; params?: any; sessionId?: string };
 
-/** Commands that would act without the gate seeing it, or reach the user's cookies and other tabs. */
-const REFUSED =
-  /^(Network\.(getAllCookies|getCookies|setCookies?|deleteCookies|clearBrowserCookies|setRequestInterception)|Storage\.|Fetch\.|Debugger\.|Runtime\.(callFunctionOn|compileScript|runScript)|Page\.(addScriptToEvaluateOnNewDocument|setDownloadBehavior)|DOM\.(set\w+|remove\w+|moveTo|copyTo|undo|redo|focus)|Browser\.(?!getVersion$)|Input\.(dispatchDragEvent|imeSetComposition)|Emulation\.setScriptExecutionDisabled)$/;
+/**
+ * What the harness may send on a page's session (security audit 2026-12-03, #11): an allowlist, every method
+ * browser-harness's own source sends there (version 0.1.13, NOTICE.md; harness-gate.test.ts lists them against
+ * this), plus reading the page's history and layout. Not its file upload (DOM.setFileInputFiles), refused before
+ * too. Anything else (cookies, storage, Fetch, the debugger, callFunctionOn, DOM writes, replaying a request, a
+ * response's body, Target.* on a page) is refused and logged. Runtime.enable is answered here, never sent.
+ */
+export const ALLOWED = new Set([
+  "Page.enable",
+  "DOM.enable",
+  "Runtime.enable",
+  "Network.enable",
+  "Network.disable",
+  "Page.navigate",
+  "Page.reload",
+  "Page.getNavigationHistory",
+  "Page.captureScreenshot",
+  "Page.getLayoutMetrics",
+  "Page.bringToFront",
+  "Emulation.setEmulatedMedia",
+  "Runtime.evaluate",
+  "DOM.getDocument",
+  "DOM.querySelector",
+  "DOM.querySelectorAll",
+  "DOM.describeNode",
+  "DOM.getBoxModel",
+  "Input.dispatchMouseEvent",
+  "Input.dispatchKeyEvent",
+  "Input.insertText",
+]);
 
 /**
- * Taps, touches and gestures click without the gate's hit test, and Page.reload's scriptToEvaluateOnLoad is
- * addScriptToEvaluateOnNewDocument by another name (security review 2026-11-25). browser-harness acts with the
- * mouse and keys, so none of them is needed.
+ * Whether the gate refuses a command on a page's session: anything not allowed, and a Page.reload with a
+ * scriptToEvaluateOnLoad (addScriptToEvaluateOnNewDocument by another name, security review 2026-11-25).
  */
-const REFUSED_INPUT =
-  /^(Input\.(synthesizeTapGesture|dispatchTouchEvent|emulateTouchFromMouseEvent)|Emulation\.(setTouchEmulationEnabled|setEmitTouchEventsForMouse))$/;
-
-/** Whether the gate refuses a command outright. */
 export function refused(method: string, params: { scriptToEvaluateOnLoad?: unknown } = {}): boolean {
-  if (REFUSED.test(method) || REFUSED_INPUT.test(method)) return true;
+  if (!ALLOWED.has(method)) return true;
   return method === "Page.reload" && params.scriptToEvaluateOnLoad !== undefined && params.scriptToEvaluateOnLoad !== "";
 }
+
+/**
+ * The key presses that commit (Enter, Space): by key, code or text, and by Windows key code too (13, 32), which
+ * a page's keydown sees as keyCode whatever the key says (security audit 2026-12-03, #11).
+ */
+export function commitKey(p: {
+  key?: string;
+  code?: string;
+  text?: string;
+  windowsVirtualKeyCode?: number;
+}): "Enter" | "Space" | undefined {
+  if (p.key === "Enter" || p.code === "Enter" || p.code === "NumpadEnter" || p.text === "\r" || p.windowsVirtualKeyCode === 13)
+    return "Enter";
+  if (p.key === " " || p.code === "Space" || p.text === " " || p.windowsVirtualKeyCode === 32) return "Space";
+  return undefined;
+}
+
+/**
+ * A Network event as the harness gets it (security audit 2026-12-03, #11): no *ExtraInfo event (raw headers and
+ * the cookies sent), and no Cookie or Set-Cookie header in any other. Its waits only need the request ids.
+ */
+export function scrubEvent(method: string, params: unknown): unknown {
+  if (!method.startsWith("Network.")) return params;
+  if (method.endsWith("ExtraInfo")) return undefined;
+  const scrub = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(scrub);
+    if (!v || typeof v !== "object") return v;
+    return Object.fromEntries(
+      Object.entries(v)
+        .filter(([k]) => !/^(set-)?cookie2?$|^(request)?headersText$|^associatedCookies$/i.test(k))
+        .map(([k, x]) => [k, scrub(x)]),
+    );
+  };
+  return scrub(params);
+}
+
+/**
+ * What browser-harness itself reads with js() (page_info, wait_for_load, its debug clicks): still answered on a
+ * page a password or vault secret was typed into, where any other js() waits for the next page (security audit
+ * 2026-12-03, #19: an expression can read a field's value and hand it back in a form masking doesn't catch).
+ */
+export const HARNESS_READS = new Set([
+  "document.readyState",
+  "window.devicePixelRatio",
+  "JSON.stringify({url:location.href,title:document.title,w:innerWidth,h:innerHeight,sx:scrollX,sy:scrollY,pw:document.documentElement.scrollWidth,ph:document.documentElement.scrollHeight})",
+]);
 
 /**
  * Whether a mouse event is a press the gate checks: every press, whatever its button, "none" included (a
@@ -115,6 +184,8 @@ interface Client {
   ws: ServerWebSocket<{ token: string }>;
   /** The harness's sessions, by session id: the browser each one is in. */
   sessions: Map<string, string>;
+  /** Of those, the pages' own (top frame) sessions: the only ones input goes to. */
+  tops: Set<string>;
   untaps: Map<unknown, () => void>;
   queue: Promise<unknown>;
   /** Key presses already let through at key-down: their char isn't asked about again. */
@@ -167,6 +238,7 @@ export class HarnessGate {
       chatId: this.tokens.get(ws.data.token)!,
       ws,
       sessions: new Map(),
+      tops: new Set(),
       untaps: new Map(),
       queue: Promise.resolve(),
       pass: new Set(),
@@ -211,15 +283,28 @@ export class HarnessGate {
     const refuse = (message: string) =>
       this.send(c, { id: m.id, error: { code: -32000, message }, ...(m.sessionId ? { sessionId: m.sessionId } : {}) });
     const method = m.method ?? "";
-    if (refused(method, p)) {
-      log.info("refused", { method, chatId: c.chatId });
-      return refuse(`KrewBot: ${method} isn't available. Act with the mouse and keys; read with js(), which can't change the page.`);
-    }
+    const refuseLogged = (why: string, message: string) => {
+      log.info("refused", { method, why, chatId: c.chatId });
+      return refuse(message);
+    };
     try {
-      if (!m.sessionId) return await this.browserLevel(c, m, reply, refuse);
+      if (!m.sessionId) return await this.browserLevel(c, m, reply, refuseLogged);
+      if (refused(method, p))
+        return refuseLogged(
+          "not allowed",
+          `KrewBot: ${method} isn't available. Act with the mouse and keys; read with js(), which can't change the page.`,
+        );
       const id = c.sessions.get(m.sessionId);
       if (!id) return refuse("KrewBot: that session isn't one of this chat's browsers.");
+      // The gate's hit test is the page's: a click or key sent into a frame's own session would skip it.
+      if (method.startsWith("Input.") && !c.tops.has(m.sessionId))
+        return refuseLogged("input in a frame", "KrewBot: act on the page itself (its own session), not inside one of its frames.");
       const page = this.browsers.forAgent(id, c.chatId);
+      if (method === "Runtime.evaluate" && page.secretTyped && !HARNESS_READS.has(p.expression))
+        return refuseLogged(
+          "secret typed",
+          "KrewBot: js() is paused on this page since a password or vault secret was typed into it, until it goes to another page. Look with a screenshot meanwhile.",
+        );
       const held = await this.check(c, id, page, m);
       if (held) return refuse(held);
       // {{vault:name}} in typed text: KrewBot types the secret, the agent never sees it (decisions of 2026-11-18, Q24).
@@ -239,7 +324,9 @@ export class HarnessGate {
       // gets its captcha, while Page, DOM and Network .enable pass (measured on 2026-11-22 with Chrome 158). The
       // harness asks for it on every tab but uses none of its events, and evaluate works without it.
       if (method === "Runtime.enable") return reply({});
-      if (method === "Runtime.evaluate") m.params = { ...p, throwOnSideEffect: true };
+      // Only what the harness passes, and only when it changes nothing.
+      if (method === "Runtime.evaluate")
+        m.params = { expression: p.expression, returnByValue: p.returnByValue, awaitPromise: p.awaitPromise, throwOnSideEffect: true };
       const sent = page.cdp.send(method, m.params ?? {}, m.sessionId);
       // A mouse event in KrewBot's hidden window waits for a frame (Tab.paintWhile).
       const result = method === "Input.dispatchMouseEvent" ? await page.paintWhile(sent) : await sent;
@@ -296,8 +383,7 @@ export class HarnessGate {
       return this.decide(c, id, page, "Click", info, false);
     }
     if (m.method !== "Input.dispatchKeyEvent") return undefined;
-    const key =
-      p.key === "Enter" || p.code === "Enter" || p.text === "\r" ? "Enter" : p.key === " " || p.code === "Space" ? "Space" : undefined;
+    const key = commitKey(p);
     if (!key) return undefined;
     const press = `${m.sessionId} key ${key}`;
     if (p.type === "keyUp") return void c.pass.delete(press);
@@ -324,7 +410,7 @@ export class HarnessGate {
   }
 
   /** Browser-level commands: the chat's own browsers only. */
-  private async browserLevel(c: Client, m: Msg, reply: (r: unknown) => Promise<void>, refuse: (s: string) => Promise<void>) {
+  private async browserLevel(c: Client, m: Msg, reply: (r: unknown) => Promise<void>, refuse: (why: string, s: string) => Promise<void>) {
     const p = m.params ?? {};
     const mine = this.browsers.list(c.chatId);
     const own = (targetId: string) => {
@@ -351,7 +437,7 @@ export class HarnessGate {
       case "Target.createTarget": {
         const url = p.url && p.url !== "about:blank" ? checkUrl(p.url) : "about:blank";
         const opened = await this.hooks!.open(c.chatId, url);
-        if (typeof opened === "string") return refuse(opened);
+        if (typeof opened === "string") return refuse("open", opened);
         log.info("opened a browser for the harness", { id: opened.id, chatId: c.chatId });
         return reply({ targetId: opened.page.targetId });
       }
@@ -359,6 +445,7 @@ export class HarnessGate {
         const { id, page } = own(p.targetId);
         const r = await page.cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId: p.targetId, flatten: true });
         c.sessions.set(r.sessionId, id);
+        c.tops.add(r.sessionId);
         this.tapEvents(c, page);
         return reply(r);
       }
@@ -376,7 +463,7 @@ export class HarnessGate {
         return reply({ success: true });
       }
     }
-    return refuse(`KrewBot: ${m.method} isn't available.`);
+    return refuse("not allowed", `KrewBot: ${m.method} isn't available.`);
   }
 
   private pageOfSession(c: Client, sessionId: string): Tab {
@@ -393,9 +480,11 @@ export class HarnessGate {
       page.cdp.tap((method, params: any, sessionId) => {
         if (sessionId && c.sessions.has(sessionId)) {
           if (method === "Target.attachedToTarget") c.sessions.set(params.sessionId, c.sessions.get(sessionId)!);
-          void this.send(c, { method, params, sessionId });
+          const scrubbed = scrubEvent(method, params);
+          if (scrubbed !== undefined) void this.send(c, { method, params: scrubbed, sessionId });
         } else if (!sessionId && method === "Target.detachedFromTarget" && c.sessions.has(params.sessionId)) {
           c.sessions.delete(params.sessionId);
+          c.tops.delete(params.sessionId);
           void this.send(c, { method, params });
         }
       }),

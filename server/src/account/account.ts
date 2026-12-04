@@ -23,7 +23,7 @@ import type { PublicJwk } from "../protocol/http.ts";
 import type { Platform } from "../protocol/models.ts";
 import type { Notice } from "../push/notifier.ts";
 import { sign, SignedError, verify, type Identity } from "../relay/signed.ts";
-import { AccountRefusal, joinNonce, type AppleTokens, type CheckedToken } from "./apple.ts";
+import { AccountRefusal, assistantNonce, type AppleTokens, type CheckedToken } from "./apple.ts";
 import { chainApproves } from "./chain.ts";
 
 const log = logger("account");
@@ -32,6 +32,9 @@ export const PENDING_JOIN_MINUTES = 60;
 export const LOG_MAX_AGE_SECONDS = 60;
 /** Log pages read in one sync. */
 const MAX_LOG_PAGES = 20;
+/** guests/add asked again on `try_later` (another pending), waiting 2, 4, 6, 8 s. */
+const GUEST_ADD_TRIES = 5;
+const GUEST_ADD_RETRY_MS = 2_000;
 /** Removed keys and guests the gateway mirrors at most. */
 export const MAX_MIRRORED = 1000;
 /** An account-wide removal (Apple's Stop Using, D168): every key admitted before it. */
@@ -51,6 +54,9 @@ export type DeviceRole = "owner" | "guest";
 export interface Invitee {
   token: CheckedToken;
   role: DeviceRole;
+  /** The invite's Apple token and the device's key: a guest's are forwarded to the cloud (audit 31, guests/add). */
+  apple: string;
+  key: JWK;
 }
 
 export interface AccountDeps {
@@ -151,7 +157,8 @@ export class Account {
       role: "owner",
       ...(root ? { root } : {}),
       ...(local && local !== root ? { fallbackRoot: local } : {}),
-      autoJoin: row?.auto_join === 1,
+      // D241: on until the account's log says otherwise (a setting entry dates it).
+      autoJoin: !row || row.auto_join_iat === 0 || row.auto_join === 1,
     };
   }
 
@@ -172,6 +179,11 @@ export class Account {
     if (!this.hosted) return undefined;
     const owner = this.owner();
     return device.account && owner && device.account !== owner.oh ? "guest" : "owner";
+  }
+
+  /** Whose Mac a device's turns use (security #15): a guest's own account, else the owner's (MacBridge OWNER, ""). */
+  macAccount(device: { account?: string }): string {
+    return this.roleOf(device) === "guest" ? device.account! : "";
   }
 
   private trusted(): Trust[] {
@@ -253,18 +265,22 @@ export class Account {
     const waiting = p && p.oh === j.oh && p.until >= now ? p : undefined;
     // D202: an approved owner device (the root, or its chain approves it) joins on its key alone, no fresh Apple token
     // (a server bought, or added, long after it signed in joins with no sheet). Any removal of its key (its own, or an
-    // account-wide one: D181, D168) sends it back to a fresh Apple sign-in. Every other join still needs the token.
+    // account-wide one: D181, D168), or of any key in its chain (D237: whatever a link's date says), sends it back to a
+    // fresh Apple sign-in. Every other join still needs the token.
     if (j.join.apple === undefined) {
+      if (this.removedAt(j.oh, j.did) !== undefined) throw new AccountRefusal("removed_key");
       const approvedKey =
-        j.did === trust.root || j.did === trust.fallbackRoot || (await chainApproves(j.join.chain, this.chainCheck(j.oh, trust, j.did)));
+        j.did === trust.root ||
+        j.did === trust.fallbackRoot ||
+        (await chainApproves(j.join.chain, { ...this.chainCheck(j.oh, trust, j.did), strict: true }));
       if (approvedKey) {
-        if (this.removedAt(j.oh, j.did) !== undefined) throw new AccountRefusal("removed_key");
         this.pending.delete(j.did);
         return { joinIat: now };
       }
     }
-    // D192: Apple's token otherwise (the purchase-made accounts of D191, which joined without one, are gone).
-    const nonce = await joinNonce(j.key);
+    // D192: Apple's token otherwise (the purchase-made accounts of D191, which joined without one, are gone), D239:
+    // made for this assistant.
+    const nonce = await assistantNonce(j.key, this.d.identity.id);
     // The token is this key's (its nonce): spent by this device on a join whose session closed before it was added
     // (a wake, the app's retry), it's this device's again, never another's (spec §2.6's replay is someone else's).
     const spender = j.did;
@@ -279,13 +295,16 @@ export class Account {
     }
     const removed = this.removedAt(j.oh, j.did);
     if (removed !== undefined && removed >= t.iat) throw new AccountRefusal("removed_key");
+    // D238: a removed key isn't approved by having been the root or by its old chain, only by a link made after its
+    // removal; nor by automatic join (D241): it waits for an Allow from another approved device. The Apple fallback
+    // (D195: no owner device left) still admits it.
+    const own = this.removedAt(j.oh, j.did, false);
     const fallback = this.appleFallback(trust);
     const approved =
-      j.did === trust.root ||
-      j.did === trust.fallbackRoot ||
+      (own === undefined && (j.did === trust.root || j.did === trust.fallbackRoot)) ||
       fallback ||
       (await chainApproves(j.join.chain, this.chainCheck(j.oh, trust, j.did)));
-    if (!approved && !trust.autoJoin) {
+    if (!approved && (own !== undefined || !trust.autoJoin)) {
       // It comes back with its chain and the token it last asked with; one card per waiting device.
       this.pending.set(j.did, { oh: j.oh, hash: t.hash, until: waiting?.until ?? now + pendingFor });
       if (!waiting) this.tell(j.oh, j, false);
@@ -296,6 +315,11 @@ export class Account {
       this.ensureRow(j.oh, "owner");
       this.d.db.query("UPDATE account_trust SET root = ? WHERE oh = ?").run(j.did, j.oh);
       log.info(trust.root ? "the Apple fallback admitted an owner device (D195)" : "the account's first device joined");
+    }
+    // The fallback's device starts afresh, as the cloud's (D238): its own removal no longer counts against it.
+    if (fallback && own !== undefined) {
+      this.d.db.query("DELETE FROM account_removals WHERE oh = ? AND did = ?").run(j.oh, j.did);
+      this.d.changed?.();
     }
     this.d.tokens.use(t, "join", pendingFor + maxAge, spender);
     this.pending.delete(j.did);
@@ -343,9 +367,9 @@ export class Account {
   async checkInvite(key: JWK, proof: unknown): Promise<Invitee> {
     const apple = proof && typeof proof === "object" ? (proof as JoinProof).apple : undefined;
     if (apple === undefined) throw new AccountRefusal("sign_in_needed");
-    const token = await this.d.tokens.check(apple, { nonce: await joinNonce(key), purpose: "invite" });
+    const token = await this.d.tokens.check(apple, { nonce: await assistantNonce(key, this.d.identity.id), purpose: "invite" });
     const owner = this.owner();
-    return { token, role: owner && token.oh !== owner.oh ? "guest" : "owner" };
+    return { token, role: owner && token.oh !== owner.oh ? "guest" : "owner", apple: String(apple), key };
   }
 
   /**
@@ -363,7 +387,40 @@ export class Account {
     this.d.devices.setAccount(deviceId, { oh, joinedVia: "invite", joinIat: iat });
     log.info(who.role === "guest" ? "a guest device redeemed an invite" : "an owner device redeemed an invite");
     this.d.changed?.();
-    if (who.role === "guest") void this.sync(oh);
+    if (who.role === "guest") void this.addGuest(oh, who.apple, who.key).then(() => this.sync(oh));
+  }
+
+  /**
+   * Audit 31: the cloud lets a guest's account log be read here only once it has recorded the guest itself, from the
+   * guest's own invite sign-in, which this assistant forwards under its lm-guest (the cloud's PROTOCOL.md guests/add).
+   * 503 `try_later`: another of this assistant's is pending, so again shortly. False when it didn't get through.
+   */
+  private async addGuest(oh: string, apple: string, device: JWK): Promise<boolean> {
+    for (let attempt = 1; attempt <= GUEST_ADD_TRIES; attempt++) {
+      try {
+        const add = await sign(
+          "lm-guest",
+          { aid: this.d.identity.id, oh, iat: this.nowSeconds(), nonce: crypto.randomUUID() },
+          this.d.identity,
+        );
+        const res = await (this.d.fetch ?? fetch)(new URL("/v1/account/guests/add", this.d.cloudUrl()), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ add, identityToken: apple, device }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        // 202: still with the admin, which finishes it; the log is read again on the next sync.
+        if (res.ok) return true;
+        if (res.status !== 503) {
+          log.warn("the cloud didn't record a guest", { status: res.status, reason: await res.text().catch(() => "") });
+          return false;
+        }
+      } catch (err) {
+        log.warn("couldn't ask the cloud to record a guest", { error: String(err) });
+      }
+      if (attempt < GUEST_ADD_TRIES) await Bun.sleep(GUEST_ADD_RETRY_MS * attempt);
+    }
+    return false;
   }
 
   /** A guest's Apple account with no device left here is no longer read (D196: per device). */
@@ -489,17 +546,9 @@ export class Account {
     const { op, did, value, iat } = claims;
     if (claims.oh !== oh || typeof iat !== "number") return;
     const self = op === "remove" && did === signer;
-    if (!self) {
-      if (trust.role !== "owner") return;
-      const removed = this.removedAt(oh, signer, false);
-      if (removed !== undefined && removed <= iat) return;
-      if (
-        signer !== trust.root &&
-        signer !== trust.fallbackRoot &&
-        !(await chainApproves(claims.chain, this.chainCheck(oh, trust, signer)))
-      )
-        return;
-    }
+    // D237: judged by its place in the log, never its iat: entries are applied in the log's order, so a signer removed
+    // by an earlier entry (and not approved again since) is cut off, whatever date it signs.
+    if (!self && (trust.role !== "owner" || !(await chainApproves(claims.chain ?? [], this.chainCheck(oh, trust, signer))))) return;
     if (op === "remove" && typeof did === "string") {
       this.addRemoval(oh, did, iat);
       this.dropDevices(oh, iat, did);
@@ -509,6 +558,18 @@ export class Account {
         .run((value as { autoJoin: boolean }).autoJoin ? 1 : 0, iat, oh, iat);
     }
     // `forget` (D177) was for self-hosted assistants only (D193): a hosted one is removed by an admin (D184).
+  }
+
+  /**
+   * Devices → Remove of an owner device that came in through the account (D240, audit 13): its key is removed here
+   * too, at once (as the account's signed removal the app files will say when the log is next read), so it can't
+   * join back on its key alone, nor wake the assistant (the gateway's mirror).
+   */
+  removedHere(device: { id: string; account?: string; joinedVia?: JoinedVia }): void {
+    const owner = this.owner();
+    const did = this.d.devices.didOf(device.id);
+    if (!owner || device.account !== owner.oh || device.joinedVia !== "account" || !did) return;
+    this.addRemoval(owner.oh, did, this.nowSeconds());
   }
 
   private addRemoval(oh: string, did: string, at: number) {

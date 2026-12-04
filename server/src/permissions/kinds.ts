@@ -57,6 +57,8 @@ export const KINDS = {
   // (connectors.ts), scope "<app>/<tool>" (decisions 1-3 of 2026-11-15). One that reaches people warns.
   "app-action": { name: "Use an app", scope: "tool" },
   "app-message": { name: "Send or share through an app", scope: "tool", warning: MESSAGES },
+  // A code host's CI workflow written or something made public: asked every time (#22, UX item 9).
+  "app-expose": { name: "Change CI or make code public through an app", noAlways: true, scope: "none" },
   // A tool from another service the engine brings (not KrewBot's, not an app's): scope, the tool's name.
   "other-tool": { name: "Use the tool", scope: "name" },
   "browser-message": { name: "Post or send a message on a website", scope: "site", warning: MESSAGES },
@@ -68,6 +70,9 @@ export const KINDS = {
   // "<secrets> → any command" when the command names no host: an Always for one secret never covers another
   // (security review 2026-11-25; every card has an Always, the owner, 2026-11-26).
   "vault-send": { name: "Use a vault secret in a command", scope: "name" },
+  // A plain curl sending a vault secret over http:// or with -k (security audit 2026-12-03, #41). Scope: the
+  // exact site, "http://host:port".
+  "vault-unencrypted": { name: "Send a vault secret without encryption", scope: "name" },
   "install-skill": { name: "Install a skill", scope: "none" },
   // The person's attachments: each deletion is asked, never Always (decided 2026-11-25).
   "delete-attachments": { name: "Delete attachments", noAlways: true, scope: "none" },
@@ -112,6 +117,8 @@ export function canAlways(id: string | undefined, scope = ""): boolean {
   }
   // One app's one tool, never a whole app.
   if (k.scope === "tool") return /^[^/]+\/[^/]+$/.test(scope);
+  // An app that runs whatever it's told (a shell, a script, a file it opens) always asks (security audit #9).
+  if (id === "control-apps") return !runsCode(scope);
   return true;
 }
 
@@ -194,15 +201,17 @@ export function describeKind(kind: string, scope: string): string {
   }
   if (k.scope === "tool") return appTools.describe(scope) ?? k.name;
   if (!scope) return k.name;
-  // "Send “gh” to api.github.com", "Use “gh” in any command"; "Open Notes", "Open .pdf files".
+  // "Use “gh” in commands that mention api.github.com" (the Always covers any command naming the host: said so,
+  // security audit 2026-12-03, #18), "Use “gh” in any command"; "Open Notes", "Open .pdf files".
   if (kind === "vault-send") {
     const [names = "", hosts = ""] = scope.split(" → ");
     const quoted = names
       .split(", ")
       .map((n) => `“${n}”`)
       .join(", ");
-    return hosts === "any command" ? `Use ${quoted} in any command` : `Send ${quoted} to ${hosts}`;
+    return hosts === "any command" ? `Use ${quoted} in any command` : `Use ${quoted} in commands that mention ${hosts}`;
   }
+  if (kind === "vault-unencrypted") return `${k.name} to ${scope}`;
   if (kind === "open-apps") return `Open ${scope}`;
   const preposition: Record<Scope, string> = {
     none: "",
@@ -250,6 +259,9 @@ const LINKS: Record<string, string> = {
 };
 /** Apps that run what they're given to open (a script, a workflow): opening a file with one has no Always. */
 const RUNNERS = /^(terminal|iterm2?|script editor|automator|shortcuts|python launcher|ghostty|warp|kitty|alacritty)(\.app)?$/i;
+/** And apps that run code when scripted (Finder opens a .command, System Events runs shells and clicks): no Always to drive them. */
+const SCRIPTED_RUNNERS = /^(finder|system events|shortcuts events|script debugger|keyboard maestro( engine)?|xcode|bbedit)(\.app)?$/i;
+export const runsCode = (app: string) => RUNNERS.test(app.trim()) || SCRIPTED_RUNNERS.test(app.trim());
 
 /**
  * The card for a command run outside the sandbox that only starts an app (security review 2026-11-25): the

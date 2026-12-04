@@ -13,6 +13,8 @@ struct PasscodePad: View {
     var problem: String?
     let onDone: (String) -> Void
     var onCancel: (() -> Void)?
+    /// A try is being checked: the pad is dimmed and takes nothing until it's done (one try at a time).
+    var busy = false
     @State private var code = ""
     @FocusState private var focused: Bool
 
@@ -35,6 +37,7 @@ struct PasscodePad: View {
                 }
             }
             .padding(.vertical, 6)
+            .opacity(busy ? 0.4 : 1)
             .accessibilityElement()
             .accessibilityLabel("\(code.count) of 4 digits")
             // The dots are the display. The field that takes the keyboard sits behind them: on the Mac it's
@@ -49,7 +52,7 @@ struct PasscodePad: View {
             .animation(.default, value: problem)
             if let problem { Text(problem).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center) }
             #if os(iOS)
-            keys
+            keys.disabled(busy).opacity(busy ? 0.4 : 1)
             #endif
             if let onCancel { Button("Cancel", role: .cancel, action: onCancel).buttonStyle(MuseQuietButtonStyle()).keyboardShortcut(.cancelAction) }
         }
@@ -62,6 +65,9 @@ struct PasscodePad: View {
             focused = true
             #endif
         }
+        #if os(macOS)
+        .onChange(of: busy) { _, b in if !b { focused = true } }
+        #endif
     }
 
     @ViewBuilder private var input: some View {
@@ -74,6 +80,7 @@ struct PasscodePad: View {
             .focusEffectDisabled()
             .focused($focused)
             .accessibilityIdentifier("passcode-field")
+            .disabled(busy)
             .onChange(of: code) { _, new in accept(new) }
         #else
         // A hidden field takes a hardware keyboard; the pad is for touch.
@@ -83,6 +90,7 @@ struct PasscodePad: View {
             .focused($focused)
             .accessibilityIdentifier("passcode-field")
             .keyboardType(.numberPad)
+            .disabled(busy)
             .onChange(of: code) { _, new in accept(new) }
         #endif
     }
@@ -115,6 +123,7 @@ struct PasscodePad: View {
     #endif
 
     private func accept(_ new: String) {
+        guard !busy else { if !new.isEmpty { code = "" }; return }
         let digits = String(new.filter(\.isNumber).prefix(4))
         if digits != new { code = digits }
         if digits.count == 4 { submit() }
@@ -213,7 +222,7 @@ struct AppLock: ViewModifier {
                         Rectangle().fill(MuseTheme.canvas).ignoresSafeArea()
                         Rectangle().fill(MuseTheme.softGlow).opacity(0.5).ignoresSafeArea()
                         VStack(spacing: 8) {
-                            PasscodePad(title: "Enter your KrewBot passcode", problem: problem, onDone: unlock)
+                            PasscodePad(title: "Enter your KrewBot passcode", problem: problem, onDone: unlock, busy: session.checkingPasscode)
                             if session.checkingPasscodeOnline {
                                 HStack(spacing: 8) {
                                     ProgressView().controlSize(.small)
@@ -257,6 +266,7 @@ struct AppLock: ViewModifier {
                 try await session.unlock(with: code)
                 problem = nil
                 locked = false
+            } catch is PasscodeBusy {
             } catch {
                 problem = error.localizedDescription
             }
@@ -359,9 +369,19 @@ struct SecretRequestCard: View {
                 if card.done == true {
                     Label("Saved", systemImage: "checkmark.circle").foregroundStyle(MuseTheme.sage)
                 } else {
+                    // Where an app password goes (security audit 2026-12-03, #13): the servers, and a change to them.
+                    if let previous = s.previousServers {
+                        let next = s.servers?.summary ?? "\(s.preset == "yahoo" ? "Yahoo" : "iCloud")'s own servers"
+                        Label("Servers changed: from \(previous.summary) to \(next)", systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(MuseTheme.danger).fixedSize(horizontal: false, vertical: true)
+                    } else if let servers = s.servers {
+                        Label("Your password goes to \(servers.summary). Check these are your provider's.", systemImage: "server.rack")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     museSecureField(placeholder(s), text: $value).textFieldStyle(MuseFieldStyle())
                     HStack {
-                        Button("Save") { save(s) }.buttonStyle(MusePrimaryButtonStyle()).disabled(value.isEmpty || busy || !session.isConnected)
+                        Button(s.previousServers == nil ? "Save" : "Change servers and save") { save(s) }
+                            .buttonStyle(MusePrimaryButtonStyle()).disabled(value.isEmpty || busy || !session.isConnected)
                         if busy { ProgressView().controlSize(.small) }
                     }
                     Label("I'll never see what you type here.", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary)
@@ -390,7 +410,7 @@ struct SecretRequestCard: View {
         Task {
             defer { busy = false }
             do {
-                try await session.submitSecret(messageId, value: value)
+                try await session.submitSecret(messageId, value: value, confirmServers: s.previousServers != nil)
                 value = ""
             } catch is PasscodeCancelled {
             } catch {
@@ -428,7 +448,8 @@ struct NoticeCard: View {
     /// the new device sees its own notice too.
     private var removable: Device? {
         guard let a = card.notice?.action, a.kind == .removeDevice,
-              let d = session.devices.first(where: { $0.id == a.deviceId }), !d.isHost, !session.isThisDevice(d) else { return nil }
+              let d = session.devices.first(where: { $0.id == a.deviceId }), !d.isHost, !session.isThisDevice(d), !session.isGuestHere
+        else { return nil }
         return d
     }
 
@@ -474,7 +495,7 @@ struct NoticeCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(tint.opacity(0.2)))
-            .confirmationDialog(confirmRemove.map { "Remove \($0.name)?" } ?? "",
+            .confirmationDialog(confirmRemove.map { session.removeTitle($0) } ?? "",
                                 isPresented: .init(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }),
                                 titleVisibility: .visible) {
                 Button("Remove", role: .destructive) {
@@ -506,7 +527,7 @@ struct NoticeCard: View {
         Task {
             defer { busy = false }
             do {
-                try await session.removeDevice(d.id)
+                try await session.removeDevice(d)
             } catch is PasscodeCancelled {
             } catch {
                 // Already removed elsewhere, or a wrong passcode: said as the server says it.
