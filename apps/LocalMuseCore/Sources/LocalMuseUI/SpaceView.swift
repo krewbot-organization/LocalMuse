@@ -185,9 +185,11 @@ private struct SpaceWebHost: UIViewRepresentable {
 struct SpaceView: View {
     let session: Session
     let name: String
+    /// Opened from the Library: its X goes back there. The rail's Space is a top-level page (the rail leaves it), and a
+    /// dismiss there would close the main window.
+    var closable = false
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.isPresented) private var isPresented
     @State private var controller = SpaceWebController()
     @State private var loadedPage: Int64?
     @State private var error: String?
@@ -214,7 +216,7 @@ struct SpaceView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(macOS)
         // Muse's one bar: the title, then its … and an X (no back arrow) when opened from the Library.
-        .navigationBarBackButtonHidden(isPresented)
+        .navigationBarBackButtonHidden(closable)
         #endif
         .background(MuseTheme.canvas)
         .navigationTitle(space?.title ?? name)
@@ -247,7 +249,7 @@ struct SpaceView: View {
                     .menuIndicator(.hidden)
                     .accessibilityLabel("Space options")
                     .panelTip("Options")
-                    if isPresented {
+                    if closable {
                         Button("Close", systemImage: "xmark") { dismiss() }
                             .labelStyle(.iconOnly)
                             .keyboardShortcut(.cancelAction)
@@ -261,7 +263,7 @@ struct SpaceView: View {
             Button("Delete", role: .destructive) {
                 Task {
                     try? await session.deleteSpace(name)
-                    dismiss()
+                    if closable { dismiss() }
                 }
             }
         } message: { Text("The page and what it saved are deleted from ~/KrewBot/spaces.") }

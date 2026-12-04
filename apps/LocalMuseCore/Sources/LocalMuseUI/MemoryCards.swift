@@ -151,7 +151,8 @@ struct MemoryPageSheet: View {
                 TextEditor(text: $draft).font(.callout.monospaced()).scrollContentBackground(.hidden)
                     .padding(8)
                     .background(MuseTheme.canvas, in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous).strokeBorder(MuseTheme.line))
+                    // Only drawn: a stroke takes the clicks across the editor's middle (as on the Search field).
+                    .overlay(RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous).strokeBorder(MuseTheme.line).allowsHitTesting(false))
                     .accessibilityLabel(title)
                     .accessibilityIdentifier("memory.editor")
             } else {

@@ -255,7 +255,8 @@ struct MacSearchField: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(MuseTheme.surface, in: Capsule())
-        .overlay(Capsule().strokeBorder(focused ? MuseTheme.accent.opacity(0.45) : MuseTheme.line))
+        // Only drawn: a stroke takes the clicks across the field's middle, so a click there didn't give it the keyboard.
+        .overlay(Capsule().strokeBorder(focused ? MuseTheme.accent.opacity(0.45) : MuseTheme.line).allowsHitTesting(false))
         .frame(maxWidth: MuseTheme.column)
         .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 4)
         .onAppear { focused = true }

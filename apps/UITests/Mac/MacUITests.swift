@@ -6,11 +6,8 @@ import XCTest
 final class MacUITests: XCTestCase {
     var app: XCUIApplication!
 
-    /// Tests that fail because the app is wrong (2026-12-04), skipped until it's fixed: why.
-    static let appBugs = [
-        "testSearchGroupsResults": "App bug: a click on Search's field (MacSearchField, MacNavigation.swift) doesn't give it the keyboard",
-        "testSoulAndMemoryCards": "App bug: a click in the SOUL.md editor (the TextEditor in MemoryCards.swift) doesn't give it the keyboard",
-    ]
+    /// Tests that fail because the app is wrong, skipped until it's fixed: why.
+    static let appBugs: [String: String] = [:]
 
     override func setUpWithError() throws {
         if let bug = Self.appBugs.first(where: { name.contains($0.key) })?.value { throw XCTSkip(bug) }
@@ -432,6 +429,12 @@ final class MacUITests: XCTestCase {
         open("Search")
         let field = app.textFields["search.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
+        // The keyboard elsewhere first (the side-by-side chat's message box): the click must bring it to the field.
+        app.buttons["toolbar.sideChat"].firstMatch.click()
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 10))
+        // By coordinate: the bar's drawn border covers the box's center, so XCUITest calls it not hittable.
+        app.composer.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).click()
+        app.composer.typeText("hi")
         field.click()
         field.typeText("dentist")
         app.waitFor("Dentist moved to Thu 15:00")
@@ -657,5 +660,29 @@ final class MacUITests: XCTestCase {
         app.composer.typeText("my trip")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "value == 'Make me a space for my trip'")).firstMatch
             .waitForExistence(timeout: 5), "the started request was replaced")
+    }
+
+    /// A Space from the rail is a top-level page: no X, and Esc doesn't close the window (you leave by the rail). From the
+    /// Library, its X goes back to the Library.
+    func testARailSpaceHasNoCloseAndTheLibrarysDoes() {
+        let pinned = app.buttons.matching(NSPredicate(format: "label == 'Reading list' AND identifier == 'rail.space'")).firstMatch
+        XCTAssertTrue(pinned.waitForExistence(timeout: 20), "no pinned Reading list on the rail")
+        pinned.click()
+        app.waitFor("Dune", timeout: 20)
+        XCTAssertFalse(app.buttons["Close"].exists, "an X on a Space opened from the rail")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 2), "the main window closed")
+        app.waitFor("Dune", timeout: 2)
+
+        open("Library")
+        let card = app.buttons.matching(NSPredicate(format: "label == 'Reading list' AND identifier != 'rail.space'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "no Reading list card in the Library")
+        card.click()
+        app.waitFor("Dune", timeout: 20)
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "no X on a Space opened from the Library")
+        close.click()
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "Close didn't go back to the Library")
+        XCTAssertTrue(app.windows.firstMatch.exists, "the main window closed")
     }
 }
