@@ -154,15 +154,13 @@ final class MacToolsHost: MacHost {
             // One site's cookies from the user's Chrome (or the browser and profile named), as JSON (the
             // server's browser takes them as is).
             let browser = a.optional("browser").flatMap(CookieBrowser.init(rawValue:)) ?? .chrome
-            // One specific site, never every site's (security #27). shortcut: any dotted name passes, a public suffix
-            // ("co.uk") too; the server's own callers already ask for registrable sites only.
-            let site = try a.string("site").trimmingCharacters(in: .whitespaces).lowercased()
-            guard site.contains("."), !site.hasPrefix("."), !site.hasSuffix(".") else { throw ToolError("Name one site, e.g. example.com.") }
+            // One specific site, never every site's (security #27).
+            let site = try a.site()
             let cookies = try await readCookies(from: browser, site: site, profile: a.optional("profile"))
             let json = try JSONEncoder().encode(cookies)
             return MacToolResult(text: String(decoding: json, as: UTF8.self))
         case "mac_cookie_profiles":
-            let site = try a.string("site")
+            let site = try a.site()
             let found = try await Task.detached { try CookieReader.profileCookies(site: site) }.value
             return MacToolResult(text: String(decoding: try JSONEncoder().encode(found), as: UTF8.self))
         case "mac_chrome_endpoint":
@@ -814,6 +812,15 @@ struct Args {
         return s
     }
     func optional(_ key: String) -> String? { values[key]?.string }
+    /// One site, as "example.com": never every site's cookies at once (an empty site, "*", "com" or "co.uk").
+    /// shortcut: a two-letter country's common second levels only, not the whole public suffix list.
+    func site() throws -> String {
+        let s = try string("site").trimmingCharacters(in: .whitespaces).lowercased()
+        let labels = s.split(separator: ".", omittingEmptySubsequences: false)
+        let suffixOnly = labels.count == 2 && labels[1].count == 2 && ["co", "com", "org", "net", "gov", "edu", "ac", "ne", "or"].contains(labels[0])
+        guard labels.count >= 2, !labels.contains(where: \.isEmpty), !s.contains("*"), !suffixOnly else { throw ToolError("Name one site, e.g. example.com.") }
+        return s
+    }
     func int(_ key: String) -> Int? { values[key]?.number.map { Int($0) } }
     func bool(_ key: String) -> Bool? { values[key]?.bool }
     func date(_ key: String) throws -> Date {

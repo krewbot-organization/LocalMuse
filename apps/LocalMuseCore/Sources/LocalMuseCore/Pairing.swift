@@ -246,10 +246,23 @@ public struct ServerCredentials: Codable, Equatable, Sendable {
     /// Endpoints to try, LAN first (pinned certificate), then Tailscale (system trust). None without a token.
     public var endpoints: [Endpoint] {
         guard !token.isEmpty else { return [] }
-        return addresses.compactMap { URL(string: $0) }.map { url in
+        return addresses.compactMap { URL(string: $0) }.filter(Endpoint.usable).map { url in
             let isTailnet = url.host?.hasSuffix(".ts.net") ?? false
             let isLoopback = url.scheme == "ws" || url.scheme == "http"
             return Endpoint(url: url, token: token, pinnedFingerprint: isTailnet || isLoopback ? nil : fingerprint)
+        }
+    }
+}
+
+extension Endpoint {
+    /// Encrypted (TLS, or Tailscale's tunnel), or this device itself: a plain ws:// or http:// address elsewhere would
+    /// carry the code and the token in the clear, unpinned (only a hand-made link has one: servers advertise wss://).
+    static func usable(_ url: URL) -> Bool {
+        let host = url.host ?? ""
+        switch url.scheme {
+        case "wss", "https": return true
+        case "ws", "http": return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) || host.hasSuffix(".ts.net")
+        default: return false
         }
     }
 }
@@ -333,7 +346,7 @@ public enum Pairing {
         var lastError: Error = PairingError.unreachable
         let link = identity == nil ? nil : payload.relay
         for address in payload.addresses {
-            guard let url = URL(string: address) else { continue }
+            guard let url = URL(string: address), Endpoint.usable(url) else { continue }
             try Task.checkCancellation()
             progress?(PairingProgress(.reaching, viaRelay: false))
             let isTailnet = url.host?.hasSuffix(".ts.net") ?? false

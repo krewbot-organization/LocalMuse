@@ -139,8 +139,7 @@ public enum SignedAlert {
     /// each assistant's alerts. Nil title/body: show the relay's fixed text.
     public static func content(_ userInfo: [AnyHashable: Any], store: RelayPushStore, now: Double = Date().timeIntervalSince1970)
         -> (title: String?, body: String?, subtitle: String?, thread: String?, userInfo: [AnyHashable: Any]) {
-        var info = userInfo
-        info.removeValue(forKey: "sealed")
+        var info = untrusted(userInfo)
         guard let sealed = userInfo["sealed"] as? String, let alert = open(sealed, store: store, now: now) else { return (nil, nil, nil, nil, info) }
         if let chatId = alert.chatId { info["chatId"] = chatId }
         if let browserId = alert.browserId { info["browserId"] = browserId }
@@ -149,6 +148,14 @@ public enum SignedAlert {
         info[NotificationKeys.assistant] = aid
         let subtitle = store.aids().count > 1 ? store.assistant(aid)?.name : nil
         return (alert.title, alert.body, subtitle, aid, info)
+    }
+
+    /// A push's userInfo without what the relay could set to choose a tap's action (the relay isn't trusted): only
+    /// the signed alert says what a tap does.
+    public static func untrusted(_ userInfo: [AnyHashable: Any]) -> [AnyHashable: Any] {
+        var info = userInfo
+        for key in ["sealed", "chatId", "browserId", "friendId", "unsent", NotificationKeys.assistant] { info.removeValue(forKey: key) }
+        return info
     }
 
     /// The lm-alert JWS checked against the aid's stored key and this device's did.

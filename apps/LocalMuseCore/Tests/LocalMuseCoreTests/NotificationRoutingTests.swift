@@ -22,12 +22,12 @@ final class NotificationRoutingTests: XCTestCase {
 
     /// The router's tap on the main actor: what it left pending, and whether it brought the app forward.
     @MainActor
-    private func tap(_ info: [AnyHashable: Any]) async -> (pending: AppAction?, opened: Bool) {
+    private func tap(_ info: [AnyHashable: Any], isPush: Bool = false) async -> (pending: AppAction?, opened: Bool) {
         AppActions.shared.pending = nil
         var opened = false
         NotificationRouter.shared.onOpen = { opened = true }
         defer { NotificationRouter.shared.onOpen = nil }
-        await NotificationRouter.shared.tapped(info)
+        await NotificationRouter.shared.tapped(info, isPush: isPush)
         return (AppActions.shared.pending, opened)
     }
 
@@ -102,6 +102,15 @@ final class NotificationRoutingTests: XCTestCase {
         XCTAssertEqual(chat.body, "The report is ready")
         XCTAssertNil(chat.userInfo["sealed"], "the sealed alert isn't kept with the notification")
         var t = await tap(chat.userInfo)
+        XCTAssertEqual(t.pending, .openChat("c1"))
+
+        // The relay's own plain fields never choose a push's tap, also when the extension didn't run (no
+        // mutable-content, or out of time): the app checks the signed alert again.
+        NotificationRouter.shared.pushStore = store
+        defer { NotificationRouter.shared.pushStore = nil }
+        t = await tap(["aps": ["alert": "New activity in KrewBot"], "chatId": "c1", "unsent": true, "browserId": "b2"], isPush: true)
+        XCTAssertNil(t.pending)
+        t = await tap(["sealed": try sealed(["chatId": .string("c1")]), "chatId": "c666", "unsent": true], isPush: true)
         XCTAssertEqual(t.pending, .openChat("c1"))
 
         let browser = SignedAlert.content(["sealed": try sealed(["chatId": .string("c1"), "browserId": .string("b2")])], store: store, now: now)
