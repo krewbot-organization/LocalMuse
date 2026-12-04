@@ -303,6 +303,20 @@ export class HttpServers {
           },
         });
       }
+      // Library → System files on the Mac: any file in the assistant's folder, streamed (cloud D232).
+      const sys = path.match(/^\/files\/(.+)$/);
+      if (sys && req.method === "GET") {
+        const src = this.s.systemFiles.source(decodeURIComponent(sys[1]!));
+        const disposition = url.searchParams.has("download") ? "attachment" : "inline";
+        const file = Bun.file(src.path);
+        return new Response(file, {
+          headers: {
+            "content-type": src.mime,
+            "content-length": String(file.size),
+            "content-disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(src.name)}`,
+          },
+        });
+      }
       return new Response("Not found", { status: 404 });
     } catch (err) {
       if (err instanceof RpcError) {
@@ -364,6 +378,7 @@ export class HttpServers {
       const { path, item } = this.s.library.resolve(id);
       return { path, mime: item.mime, name: item.name };
     },
+    file: (path) => this.s.systemFiles.source(path),
   };
 
   /**

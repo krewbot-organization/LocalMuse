@@ -1,9 +1,12 @@
 // Library → System files on the Mac (decided 2026-12-02, after Muse's Library): the assistant's whole folder (~/KrewBot)
 // as a table, Name, Type, Last modified and Size, folders first; a folder opens in place, a file opens to read and edit.
-// A memory page saved here is the user's edit, as on its card (the server commits it).
+// A memory page saved here is the user's edit, as on its card (the server commits it). On the Mac any file, big ones
+// included, gets Quick Look, Save (a download with progress) and Delete (the cloud's D232); the iPhone's list doesn't.
 import LocalMuseCore
+import QuickLook
 import SwiftUI
 #if os(macOS)
+import AppKit
 
 struct SystemFilesView: View {
     let session: Session
@@ -135,6 +138,12 @@ struct SystemFileSheet: View {
     @State private var error: String?
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
+    #if os(macOS)
+    /// D232: the downloaded copy Quick Look shows, a download's progress (0–1), and Delete's question.
+    @State private var preview: URL?
+    @State private var downloading: Double?
+    @State private var confirmDelete = false
+    #endif
 
     private var changed: Bool { content?.text != nil && draft != content?.text }
 
@@ -146,6 +155,9 @@ struct SystemFileSheet: View {
                     Text(file.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer()
+                #if os(macOS)
+                fileActions
+                #endif
                 if content?.editable == true {
                     Button("Save") { save() }.buttonStyle(MusePrimaryButtonStyle())
                         .disabled(!changed || saving || !session.isConnected)
@@ -178,6 +190,12 @@ struct SystemFileSheet: View {
             } else if error == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            #if os(macOS)
+            if let downloading {
+                ProgressView(value: downloading) { Text("Downloading \(file.name)…").font(.caption) }
+                    .accessibilityIdentifier("systemfiles.progress")
+            }
+            #endif
             if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
         }
         .padding(20)
@@ -185,7 +203,69 @@ struct SystemFileSheet: View {
         .background(MuseTheme.canvas)
         .interactiveDismissDisabled(changed)
         .task { await load() }
+        #if os(macOS)
+        .quickLookPreview($preview)
+        .confirmationDialog("Delete \(file.name)?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) { delete() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It's deleted from your assistant's folder for good, and its space is free at once.")
+        }
+        #endif
     }
+
+    #if os(macOS)
+    /// Quick Look, Save… and Delete, for any file (D232).
+    private var fileActions: some View {
+        HStack(spacing: 8) {
+            Button { quickLook() } label: { Image(systemName: "eye") }
+                .help("Quick Look").accessibilityLabel("Quick Look").accessibilityIdentifier("systemfiles.quickLook")
+            Button { saveAs() } label: { Image(systemName: "square.and.arrow.down") }
+                .help("Save a copy").accessibilityLabel("Save a copy").accessibilityIdentifier("systemfiles.download")
+            // A memory page is the assistant's to forget (memory_forget), not deleted here.
+            if !file.path.hasPrefix("memory/") {
+                Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
+                    .help("Delete").accessibilityLabel("Delete").accessibilityIdentifier("systemfiles.delete")
+            }
+        }
+        .buttonStyle(MuseQuietButtonStyle())
+        .disabled(downloading != nil || !session.isConnected)
+    }
+
+    private func quickLook() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("KrewBot-files/\(UUID().uuidString)")
+        download(to: dir.appendingPathComponent(file.name), making: dir) { preview = $0 }
+    }
+
+    private func saveAs() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = file.name
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        download(to: url, making: nil) { _ in }
+    }
+
+    private func download(to url: URL, making dir: URL?, then: @escaping (URL) -> Void) {
+        downloading = 0
+        error = nil
+        Task {
+            defer { downloading = nil }
+            do {
+                if let dir { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+                try await session.downloadSystemFile(file.path, to: url) { p in Task { @MainActor in if downloading != nil { downloading = p } } }
+                then(url)
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func delete() {
+        Task {
+            do {
+                try await session.deleteSystemFile(file.path)
+                dismiss()
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+    #endif
 
     /// What the file is, above it (not part of it), for the assistant's own files, as Muse does.
     private var note: String? {

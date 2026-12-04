@@ -1527,6 +1527,9 @@
     "text": "# Notes\n\n- Ask before booking.\n",
     "editable": true
   },
+  "files.delete": {
+    "ok": true
+  },
   "tailscale.status": {
     "state": "running",
     "dnsName": "krewbot1.example.tailnet.ts.net",
@@ -2465,21 +2468,23 @@
     }
   },
   "migration.cloud.answer": {
-    "phase": "requested",
-    "target": "KrewBot cloud",
-    "detail": "Waiting for approval. You'll get an email, and it shows here.",
-    "checks": [
-      {
-        "name": "Devices",
-        "ok": true,
-        "detail": "3 devices, within your plan"
-      },
-      {
-        "name": "Mac tools",
-        "ok": true,
-        "detail": "These use this Mac's own apps and will run only while this Mac is awake: Morning texts"
-      }
-    ]
+    "status": {
+      "phase": "requested",
+      "target": "KrewBot cloud",
+      "detail": "Waiting for approval. You'll get an email, and it shows here.",
+      "checks": [
+        {
+          "name": "Devices",
+          "ok": true,
+          "detail": "3 devices, within your plan"
+        },
+        {
+          "name": "Mac tools",
+          "ok": true,
+          "detail": "These use this Mac's own apps and will run only while this Mac is awake: Morning texts"
+        }
+      ]
+    }
   },
   "migration.connectCredentials": {
     "serverId": "0mh8x2k1f0abcdefghijkl",

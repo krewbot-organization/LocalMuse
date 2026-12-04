@@ -100,7 +100,32 @@ public struct AccountStatus: Codable, Hashable, Sendable {
 
         /// Its KrewBot Cloud subscription (D190, D197, D198); nil for one an admin made.
         public var subscription: Subscription?
+        /// D225: the size its Machine runs now ("base", "plus", "pro"); it differs from the subscription's tier until its
+        /// next sleep (D226) or Apply now (D231). Nil from an older cloud.
+        public var size: String?
+        /// D227: its storage folder's use and its tier's quota; nil without a bucket (or from an older cloud).
+        public var storage: Storage?
         public var displayName: String { name ?? "Your assistant" }
+    }
+
+    /// A hosted assistant's storage folder (D227): bytes used (measured hourly) and the tier's quota.
+    public struct Storage: Codable, Hashable, Sendable {
+        public var usedBytes: Int64
+        public var quotaBytes: Int64
+        public init(usedBytes: Int64, quotaBytes: Int64) {
+            self.usedBytes = usedBytes
+            self.quotaBytes = quotaBytes
+        }
+    }
+
+    /// D236: the tiers this environment sells in each store (Stripe only those whose price is set).
+    public struct Sellable: Codable, Hashable, Sendable {
+        public var appstore: [String]
+        public var stripe: [String]
+        public init(appstore: [String], stripe: [String]) {
+            self.appstore = appstore
+            self.stripe = stripe
+        }
     }
 
     /// A device waiting for approval (§8).
@@ -112,11 +137,20 @@ public struct AccountStatus: Codable, Hashable, Sendable {
         public var state: String
         public var autoRenew: Bool
         public var endsAt: Double?
-        public init(store: String? = nil, state: String, autoRenew: Bool, endsAt: Double? = nil) {
+        /// D225: what it pays for ("base", "plus", "pro"); nil from an older cloud: Base.
+        public var tier: String?
+        /// A downgrade scheduled for the period's end (the contract's `pendingTier`, `pendingAt` in seconds).
+        public var pendingTier: String?
+        public var pendingAt: Double?
+        public init(store: String? = nil, state: String, autoRenew: Bool, endsAt: Double? = nil, tier: String? = nil,
+                    pendingTier: String? = nil, pendingAt: Double? = nil) {
             self.store = store
             self.state = state
             self.autoRenew = autoRenew
             self.endsAt = endsAt
+            self.tier = tier
+            self.pendingTier = pendingTier
+            self.pendingAt = pendingAt
         }
 
         public var ended: Bool { state == "ended" }
@@ -146,6 +180,8 @@ public struct AccountStatus: Codable, Hashable, Sendable {
     public var devices: [Device]
     public var assistants: [Assistant]
     public var approvals: [Approval]
+    /// D236: the tiers each store sells here; nil from an older cloud.
+    public var sellable: Sellable?
 
     /// The plan in words: "hosted-basic" is "Hosted basic".
     public var planName: String {
@@ -242,6 +278,10 @@ public enum AccountError: Error, Equatable, LocalizedError {
             // Any request that expired unanswered (PROTOCOL.md "Answers").
             case "try_later": "KrewBot didn't answer in time. Try again in a minute."
             case "other_cloud": "This assistant uses a different KrewBot service from the one you signed in to, so your account can't be used with it."
+            // D231, D236: plans.
+            case "unknown_tier": "That plan isn't available on the Mac yet."
+            case "not_owner": "Only the account that pays for this assistant can change its plan."
+            case "no_change": "Your assistant already runs on this plan."
             default: "Couldn't do that right now. Try again later."
             }
         }
@@ -796,7 +836,17 @@ public final class KrewBotAccount {
 
     /// D204: Stripe's Checkout page for this account's subscription (its link encrypted to this device, D216).
     /// Refused `one_per_account`, `not_approved`, `signed_out`, `suspended`, `try_later`.
-    public func checkoutURL() async throws -> URL { try await stripeLink("v1/account/cloud/checkout") }
+    public func checkoutURL(tier: CloudTier = .base) async throws -> URL {
+        try await stripeLink("v1/account/cloud/checkout", tier == .base ? [:] : ["tier": .string(tier.rawValue)])
+    }
+
+    /// D231: Apply now: the hosted assistant `aid` restarts at its subscription's tier at once (about 10 s; a running job
+    /// stops). Refused `not_owner`, `no_change`, `try_later`.
+    public func applyTier(aid: String) async throws {
+        guard let token = saved?.token else { throw AccountError.refused("signed_out") }
+        _ = try await service.call("v1/account/cloud/apply-tier", ["token": .string(token), "aid": .string(aid)])
+        try? await refresh()
+    }
 
     /// D208: Stripe's Customer Portal (Manage subscription), the same way. Refused `no_subscription`, `try_later`.
     public func portalURL() async throws -> URL { try await stripeLink("v1/account/cloud/portal") }
@@ -808,10 +858,11 @@ public final class KrewBotAccount {
         return try await service.call("v1/account/cloud/checkout/done", ["token": .string(token), "session": .string(session)]).result["aid"]?.stringValue
     }
 
-    private func stripeLink(_ path: String) async throws -> URL {
+    private func stripeLink(_ path: String, _ extra: [String: JSONValue] = [:]) async throws -> URL {
         guard let token = saved?.token else { throw AccountError.refused("signed_out") }
         struct Link: Decodable { var url: URL }
-        let url = try JSONDecoder().decode(Link.self, from: await service.secret(path, ["token": .string(token)], key: OneTimeKey())).url
+        let body = extra.merging(["token": .string(token)]) { _, t in t }
+        let url = try JSONDecoder().decode(Link.self, from: await service.secret(path, body, key: OneTimeKey())).url
         guard url.scheme == "https" else { throw AccountError.refused("bad_answer") }
         return url
     }

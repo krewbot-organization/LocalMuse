@@ -8,7 +8,7 @@ import UserNotifications
 #endif
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case muse, model, voice, usage, connections, privacy, devices, thisMac, account, advanced, alpha
+    case muse, model, voice, usage, connections, privacy, devices, thisMac, account, plan, advanced, alpha
     var id: String { rawValue }
 
     var title: String {
@@ -22,6 +22,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .devices: "Devices"
         case .thisMac: "This Mac"
         case .account: "Account"
+        case .plan: "Plan"
         case .advanced: "Advanced"
         case .alpha: "Alpha features"
         }
@@ -38,6 +39,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .devices: "iphone"
         case .thisMac: "laptopcomputer"
         case .account: "person.crop.circle"
+        case .plan: "square.stack.3d.up"
         case .advanced: "slider.horizontal.3"
         case .alpha: "flask"
         }
@@ -54,6 +56,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .devices: "Where the assistant runs, your devices, and the people you share it with."
         case .thisMac: "Apps and data on this Mac the assistant can use."
         case .account: "Your KrewBot account, only for cloud features."
+        case .plan: "Your KrewBot Cloud plan: Base, Plus or Pro, the storage used and this month's hours."
         case .advanced: "The background check-in, Tailscale, how this Mac runs KrewBot, and erasing everything."
         case .alpha: "Features still being built: off, and nowhere in the apps, until you turn them on."
         }
@@ -85,7 +88,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
                         "awake", "sleep", "power", "disk"]
         case .devices: ["device", "iphone", "mac", "pair", "qr", "guest", "share", "owner", "unpair"]
         case .thisMac: ["messages", "cookies", "notes"]
-        case .account: ["krewbot account", "sign in", "sign out", "email", "plan", "cloud", "hosted", "delete account"]
+        case .account: ["krewbot account", "sign in", "sign out", "email", "cloud", "hosted", "delete account"]
+        case .plan: ["plan", "tier", "base", "plus", "pro", "upgrade", "downgrade", "storage", "hours", "subscription"]
         case .alpha: ["alpha", "beta", "experimental", "preview", "friends", "early"]
         case .advanced: ["check-in", "background", "schedule", "tailscale", "tailnet", "mode", "server", "version", "erase", "wipe", "reset", "delete", "danger"]
         }
@@ -116,6 +120,8 @@ struct SettingsView: View {
     private var pages: [SettingsPage] {
         SettingsPage.allCases.filter {
             ($0 != .thisMac || session.macHost != nil) && ($0 != .alpha || !(session.info?.alpha ?? []).isEmpty)
+                // D231: a hosted assistant's plan.
+                && ($0 != .plan || session.isHosted)
                 && ($0 != .voice || VoiceCalls.isOn(in: session.info)) && $0.matches(query)
         }
     }
@@ -125,7 +131,7 @@ struct SettingsView: View {
     static let groups: [[SettingsPage]] = [
         [.muse, .model, .voice, .usage],
         [.connections, .privacy, .devices, .thisMac],
-        [.account, .advanced, .alpha],
+        [.account, .plan, .advanced, .alpha],
     ]
     #endif
 
@@ -277,6 +283,7 @@ struct SettingsPageView: View {
                     Text("The assistant can use Notes, Spotlight and the clipboard on this Mac (Calendar, Reminders and Contacts are in Connections). Messages is off until you turn it on; sending always asks.")
                 }
             case .account: AccountSection(session: session, openLocalCopy: modeSwitch?.openLocalCopy)
+            case .plan: PlanSection(session: session)
             case .advanced: advanced
             case .alpha: AlphaFeaturesSection(session: session)
             case .voice: VoiceSettingsSection(session: session)

@@ -1213,12 +1213,18 @@ public final class Session {
     /// "Move to the cloud" and "Start the move" (and Try again), from the Mac running the assistant only, with the
     /// account's device cap: the server signs the request, this app sends it with the account's token (the token never
     /// leaves the app, the cloud's D136) and hands the answer back.
-    public func startCloudMove(account: KrewBotAccount, maxDevices: MaxDevices) async throws {
+    /// `storageQuotaBytes`: the plan's storage (D232: the subscription's tier, Base without one), which the server checks
+    /// only until the cloud has sent its own limits.
+    public func startCloudMove(account: KrewBotAccount, maxDevices: MaxDevices, storageQuotaBytes: Int64? = nil) async throws {
         let cloud = try await serverCloud(for: account)
-        let step = try await conn().cloudMoveStart(maxDevices: maxDevices, oh: account.accountHash)
+        let step = try await conn().cloudMoveStart(maxDevices: maxDevices, oh: account.accountHash, storageQuotaBytes: storageQuotaBytes)
         migration = step.status
-        if let send = step.send {
-            migration = try await conn().cloudMoveAnswer(try await account.sendMove(send.move, key: send.key, serverCloud: cloud))
+        guard let send = step.send else { return }
+        let answered = try await conn().cloudMoveAnswer(try await account.sendMove(send.move, key: send.key, serverCloud: cloud))
+        migration = answered.status
+        // D232: started over the cloud's limits: its signed abort goes the same way, before anything is copied.
+        if let abort = answered.send, let answer = try? await account.sendMove(abort.move, key: abort.key, serverCloud: cloud) {
+            migration = try await conn().cloudMoveAnswer(answer).status
         }
     }
 
@@ -1228,7 +1234,7 @@ public final class Session {
         migration = step.status
         guard let send = step.send, let cloud = try? await serverCloud(for: account),
               let answer = try? await account.sendMove(send.move, key: send.key, serverCloud: cloud) else { return }
-        migration = try await conn().cloudMoveAnswer(answer)
+        migration = try await conn().cloudMoveAnswer(answer).status
     }
 
     /// The paired server's accounts service (relay.status cloudUrl), checked against the one the account's token came
@@ -1987,6 +1993,20 @@ public final class Session {
     public func undoMemoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await conn().undoMemoryPage(page) }
     public func memoryPages() async throws -> [MemoryPageEntry] { try await conn().memoryPages() }
     public func systemFiles(in path: String) async throws -> [SystemFile] { try await conn().systemFiles(in: path) }
+    /// Library → System files on the Mac (D232): deletes a file (not a memory page).
+    public func deleteSystemFile(_ path: String) async throws { try await conn().deleteSystemFile(path) }
+    /// Downloads a file in the assistant's folder, any size, straight to `destination` (streamed to disk by either
+    /// route, never held whole), with its progress (D232: Save, Quick Look).
+    public func downloadSystemFile(_ path: String, to destination: URL, progress: TransferProgress? = nil) async throws {
+        try await transfer(upload: false) {
+            switch try await fileRoute() {
+            case .http(let endpoint):
+                try await AttachmentUploader.downloadSystemFile(path: path, endpoint: endpoint, to: destination, progress: progress)
+            case .relay(let c):
+                try await c.relayDownload("file", id: path, notFound: "File not found", to: destination, progress: progress)
+            }
+        }
+    }
     public func systemFile(_ path: String) async throws -> SystemFileContent { try await conn().systemFile(path) }
     public func saveSystemFile(_ path: String, text: String, modifiedAt: Int64) async throws -> SystemFileContent {
         try await conn().saveSystemFile(path, text: text, modifiedAt: modifiedAt)

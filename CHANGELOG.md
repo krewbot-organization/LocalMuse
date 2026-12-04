@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.1.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.0...v1.1.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **apps:** a message to a silent assistant fails at its deadline; the chat no longer freezes at its end ([#106](https://github.com/krewbot-organization/LocalMuse/issues/106)) ([e734e39](https://github.com/krewbot-organization/LocalMuse/commit/e734e39731c4cadc5bb8f384690704530733fc88))
+* **server:** end frozen Chrome for good, one sweep at a time, 2 browsers when hosted; friendNotes boot crash ([#107](https://github.com/krewbot-organization/LocalMuse/issues/107)) ([a9afe31](https://github.com/krewbot-organization/LocalMuse/commit/a9afe318bc32b3cc2c6a7c9adbde50b6c59d1894))
+
+## [1.1.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.2...v1.1.0) (2026-12-04)
+
+
+### Features
+
+* plan screen, storage everywhere, encrypted storage, system files download (cloud D231–D236) ([#103](https://github.com/krewbot-organization/LocalMuse/issues/103)) ([b602784](https://github.com/krewbot-organization/LocalMuse/commit/b60278484a97bc974b3e802af55b10871f2dca68))
+
+
+### Bug Fixes
+
+* **ci:** park the virtual screen's pointer, so a stray move can't end a test's drag ([#113](https://github.com/krewbot-organization/LocalMuse/issues/113)) ([6c06ef9](https://github.com/krewbot-organization/LocalMuse/commit/6c06ef9c4bf4c09f2d86a8845765026fa5573c8a))
+
+## [1.0.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.1...v1.0.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ci:** release-please runs one at a time, so two quick pushes to main can't both release ([#111](https://github.com/krewbot-organization/LocalMuse/issues/111)) ([ce6498f](https://github.com/krewbot-organization/LocalMuse/commit/ce6498fd7edf1d062d17f430f67e8268cfaacf8d))
+
+## [1.0.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.0...v1.0.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ios:** the iPhone's version is the release's (tag v1.0.1 → 1.0.1) ([#108](https://github.com/krewbot-organization/LocalMuse/issues/108)) ([6cced11](https://github.com/krewbot-organization/LocalMuse/commit/6cced11eddce7eaba28302cf2ddaebce381d3eb1))
+
 ## [1.0.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.14.0...v1.0.0) (2026-12-04)
 
 

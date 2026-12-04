@@ -31,7 +31,7 @@ const HANDSHAKE_MS = 75_000;
 export interface Head {
   [k: string]: unknown;
 }
-export type Body = Uint8Array | Blob | undefined;
+export type Body = Uint8Array | Blob | ReadableStream<Uint8Array> | undefined;
 
 /** The splice's URL for one side: the gateway's https or http base, as a WebSocket URL. */
 export function spliceUrl(gateway: string, moveId: string, side: "mac" | "machine"): string {
@@ -101,8 +101,8 @@ export class Channel {
   /** One message: its head, then its body in records (waiting for acks past the window), then its end. */
   async send(head: Head, body?: Body): Promise<void> {
     await this.record(HEAD, new TextEncoder().encode(JSON.stringify(head)));
-    if (body instanceof Blob) {
-      const reader = body.stream().getReader();
+    if (body instanceof Blob || body instanceof ReadableStream) {
+      const reader = (body instanceof Blob ? body.stream() : body).getReader();
       let pending: Uint8Array = new Uint8Array(0);
       for (;;) {
         const { done, value } = await reader.read();

@@ -975,7 +975,10 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     as a table (Name, Type, Last modified, Size), folders first, a folder opening in place. Any text file opens
     to read and save (`files.list/get/set`); hidden files and symlinks are left out, and a save over a newer
     change is refused. A memory page saved there is the user's edit (`Edit X`, so the passes keep its lines);
-    `INDEX.md` is read-only, rebuilt by code.
+    `INDEX.md` is read-only, rebuilt by code. Any file, big ones included, gets Quick Look, Save (a download with
+    progress, `GET /files/<path>` or a relay file channel's `file` op, streamed) and Delete (`files.delete`; not a
+    memory page: the assistant forgets those) (cloud D232). The iPhone's System files (Muse's, 2026-12-02) get
+    none of these: there the person asks the assistant for a file.
 
 ## 8. Agent tools: our MCP endpoint
 
@@ -1701,8 +1704,13 @@ Messages and container behaviour:
     audit 2026-12-03, #42). To
     guard popups, KrewBot catches each new tab paused, adopts those the assistant's pages opened (they
     close with their tab), and lets any other go at once, unread: in the user's own Chrome, their tabs.
-- **Live sessions list:** up to **5 browsers at once**. Idle browsers close after 15 minutes; this timing is
-  proposed and not yet confirmed.
+- **Live sessions list:** up to **5 browsers at once**, **2** on a hosted assistant (its machine has 2 GB;
+  2026-12-04), counted across all chats and workers. When all are taken, a chat with one of its own is told
+  to close one; a chat with none is told at once that the assistant's browsers are busy with other tasks,
+  and asks the person: later, without a browser, or a scheduled retry. Idle browsers close
+  after 15 minutes (one sweep at a time); this timing is proposed and not yet confirmed. Chrome is stopped
+  for good: still there 3 s after SIGTERM (frozen), it's SIGKILLed with every process it started, and a
+  page whose close gets no answer ends its Chrome that way.
 - **No browser left hanging (2026-11-10):** a chat's browsers close when the agent answers, unless they
   wait on the user (an approval, a login card, a bot check, a page the user took over), for at most 30
   minutes. One the user is watching closes when they stop watching. A browser that closes takes its
@@ -1935,7 +1943,7 @@ Messages and container behaviour:
     `browser_wait` (approved 2026-11-09) waits up to 60 s for text to appear, or without text for the
     page to stop loading, then returns the snapshot, so the agent doesn't sleep in the shell.
   - **Browsers:** one persistent Chromium profile in KrewBot's data holds the cookies; each "browser" is
-    a page in it, tied to the chat that opened it; at most 5; idle pages close after 15 minutes, except ones waiting on the user (an approval, a login card, "show it to me"), which are kept for 3 days.
+    a page in it, tied to the chat that opened it; at most 5 (hosted: 2); idle pages close after 15 minutes, except ones waiting on the user (an approval, a login card, "show it to me"), which are kept for 3 days.
   - **First round:** the tools and approvals, the live view with take-over and hand-back (a screencast
     over our connection, the user's input forwarded), "show it to me", and login cards filled by the
     server with "Save for this site" (saved only once the login works). Cookie import is done (below).
@@ -2471,7 +2479,10 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
 
 - **Mac:**
   - The database, attachments and settings are in `~/Library/Application Support/KrewBot/`.
-  - The **wiki, workspace, skills and Spaces** are in the visible `~/KrewBot/`.
+  - The **wiki, workspace, skills and Spaces** are in the visible `~/KrewBot/`, and so is **`storage/`**, where the
+    agent puts large files (cloud D232: a plain folder on a Mac or a person's own server; hosted, the cloud storage
+    mounted there, D227). A move to the cloud carries it into the cloud storage, and stops before it starts when it's
+    over the plan's storage or the rest is over the volume's limit (the cloud's `limits`, else 9e9 bytes), saying which.
   - Time Machine covers both, and the database is backed up with SQLite's backup API.
 - **Container:** everything is in the `/data` volume, and backing it up is the user's job (the README
   explains how).

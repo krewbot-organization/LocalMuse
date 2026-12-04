@@ -58,6 +58,7 @@ links opened in a web view. Error bodies are `{"error": "<message>"}` (`HttpErro
 | `POST /attachments` | the file; `content-type` and `x-filename` (URI-encoded); max 25 MB | `UploadResponse` `{attachment}`; send its id in `messages.send.attachmentIds` |
 | `GET /attachments/<id>` | – | the file, inline |
 | `GET /library/<id>` | – | a Library file (`ws:<path>` or `att:<id>`, URI-encoded); add `?download` to get it as a download |
+| `GET /files/<path>` | – | a file in the assistant's folder (Library → System files on the Mac; its path, URI-encoded), any size, streamed; add `?download` to get it as a download. Through the relay: a file channel's `{op: "file", id: <path>}` |
 
 **WebSocket close codes** (`CloseCodes`): 4001 device removed (forget the pairing), 4003 unauthorized,
 4010 server stopping (reconnect with backoff).

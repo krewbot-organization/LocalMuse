@@ -68,7 +68,8 @@ describe.if(!!exe)("a running Chrome", () => {
   let owner: Engine;
   beforeAll(async () => {
     mkdirSync(data, { recursive: true });
-    owner = await launchChrome(data, { exe: exe!, viewport: { width: 1000, height: 700 } });
+    // The user's own Chrome: a debugging port and its DevToolsActivePort, never the server's pipe (Linux's default).
+    owner = await launchChrome(data, { exe: exe!, viewport: { width: 1000, height: 700 }, pipe: false });
   }, 30_000);
   afterAll(async () => {
     await owner?.close();

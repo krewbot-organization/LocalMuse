@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { logger } from "../core/log.ts";
 import type { Cookie } from "../protocol/models.ts";
+import { treeOf } from "../turns/process-tree.ts";
 import { Cdp, endpointFrom } from "./cdp.ts";
 import { Tab } from "./tab.ts";
 
@@ -209,14 +210,27 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
   if (child) child.on("exit", () => (exited = true));
   else if (!app) void proc!.exited.then(() => (exited = true));
   let pid = app ? undefined : (child?.pid ?? proc!.pid);
-  const kill = () => {
-    if (exited || !pid) return;
-    try {
-      process.kill(pid);
-    } catch {
-      exited = true;
-    }
-  };
+  // A frozen Chrome ignores SIGTERM, and on a 2 GB hosted machine its processes kept 1.3 GB (2026-12-04): 3 s
+  // later it's SIGKILLed with every process it started (renderers, GPU, zygote), read before they lose their parent.
+  let killing: Promise<void> | undefined;
+  const kill = () =>
+    (killing ??= (async () => {
+      if (exited || !pid) return;
+      const tree = treeOf([pid]);
+      try {
+        process.kill(pid);
+      } catch {
+        exited = true;
+      }
+      await Promise.race([gone(pid), Bun.sleep(3000)]);
+      for (const p of tree) {
+        try {
+          process.kill(p, "SIGKILL");
+        } catch {
+          // already gone
+        }
+      }
+    })());
   try {
     // Chrome writes DevToolsActivePort only for a port it picked (--remote-debugging-port=0; checked on Chromium
     // 156, 2026-11-26): on the server's pick it's asked on that port, and the file is written here, so the next
@@ -239,7 +253,7 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
     log.info("chrome started", { exe: o.exe });
     const closeHandlers = new Set<() => void>();
     cdp.onClose(() => {
-      kill();
+      void kill();
       for (const fn of closeHandlers) fn();
     });
     return {
@@ -260,13 +274,12 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
       async close() {
         await cdp.send("Browser.close").catch(() => {});
         cdp.close();
-        kill();
-        await Promise.race([gone(pid), Bun.sleep(3000)]);
+        await kill();
       },
       onClose: (fn) => void closeHandlers.add(fn),
     };
   } catch (err) {
-    kill();
+    void kill();
     throw err;
   }
 }

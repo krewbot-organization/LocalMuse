@@ -70,6 +70,43 @@ final class ChannelFilesTests: XCTestCase {
         XCTAssertThrowsError(try garbage.push(Data([0xFF, 0x00])))
     }
 
+    // D232: a System file of any size is written as it comes, never kept whole, with its progress; a failed one leaves
+    // no partial file behind.
+    func testADownloadToAFileIsWrittenAsItComesAndRemovedWhenItFails() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let body = Data((0..<(3 * ChannelFiles.chunkBytes + 7)).map { UInt8($0 % 251) })
+        let ch = StandInFileChannel()
+        ch.sent = { c in
+            DispatchQueue.global().async {
+                c.answer(#"{"ok":true,"size":\#(body.count),"mime":"application/octet-stream","name":"big.bin"}"#)
+                for r in ChannelFiles.chunks(body.count) { c.onMessage?(body.subdata(in: r)) }
+            }
+        }
+        let seen = Progressed()
+        let dest = dir.appendingPathComponent("big.bin")
+        try await ChannelFiles.download("file", id: "storage/big.bin", notFound: "File not found", to: dest, over: ch,
+                                        progress: { seen.add($0) })
+        XCTAssertEqual(try Data(contentsOf: dest), body)
+        XCTAssertTrue(ch.texts.first?.contains(#""op":"file""#) == true)
+        XCTAssertEqual(seen.values.last, 1)
+        XCTAssertGreaterThan(seen.values.count, 1)
+
+        var r = ChannelFiles.Receiver(sink: { _ in })
+        _ = try r.push(Data(#"{"ok":true,"size":3,"mime":"x/y","name":"s"}"#.utf8))
+        XCTAssertEqual(try r.push(Data("abc".utf8)), .downloaded(.init(data: Data(), mime: "x/y", name: "s")), "the bytes went to the sink")
+
+        let refused = StandInFileChannel()
+        refused.sent = { c in DispatchQueue.global().async { c.answer(#"{"error":"File not found","status":404}"#) } }
+        let gone = dir.appendingPathComponent("gone.bin")
+        do {
+            try await ChannelFiles.download("file", id: "nope", notFound: "File not found", to: gone, over: refused)
+            XCTFail("refused")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path))
+    }
+
     func testAnUploadWaitsWhileTheBufferIsFullAndGoesOnOnceItDrains() async throws {
         let ch = StandInFileChannel()
         let body = Data((0..<(4 * ChannelFiles.highWater + 100)).map { UInt8($0 % 251) })
@@ -166,4 +203,12 @@ final class ChannelFilesTests: XCTestCase {
             XCTFail("no error")
         } catch let e as ConnectionError { XCTAssertEqual(e, .closed) }
     }
+}
+
+/// Progress values as reported, from any thread.
+final class Progressed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var v: [Double] = []
+    func add(_ x: Double) { lock.withLock { v.append(x) } }
+    var values: [Double] { lock.withLock { v } }
 }

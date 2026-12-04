@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -63,4 +63,24 @@ export function resolvePaths(dataDir: string, userDir: string): Paths {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   return p;
+}
+
+/**
+ * The storage folder for large files (cloud D227, D232), as a list: empty when there's none to use. Hosted: the cloud
+ * storage, only when it's mounted (its own file system; never made here, so nothing spills onto the volume). On a Mac
+ * or the person's own server: a plain folder, made like the other user folders; when that can't be (a dangling link,
+ * a file in its place), it's left out and said, and the server still starts.
+ */
+export function storageFolders(paths: Paths, hosted: boolean, warn: (msg: string, data: Record<string, unknown>) => void): string[] {
+  if (!hosted) {
+    try {
+      mkdirSync(paths.storage, { recursive: true, mode: 0o700 });
+    } catch (err) {
+      warn("the storage folder can't be made: left out", { path: paths.storage, code: (err as NodeJS.ErrnoException).code });
+      return [];
+    }
+    return statSync(paths.storage, { throwIfNoEntry: false })?.isDirectory() ? [paths.storage] : [];
+  }
+  const mounted = statSync(paths.storage, { throwIfNoEntry: false })?.dev;
+  return mounted !== undefined && mounted !== statSync(paths.userDir).dev ? [paths.storage] : [];
 }

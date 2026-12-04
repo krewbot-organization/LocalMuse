@@ -1,13 +1,13 @@
 // Stopping a move to the cloud while its target boots (localmuse-cloud DESIGN.md §7.6): the attempt ends, the
 // approval stays, and the attempt that was stopped doesn't come back to fail the move afterwards, nor a new one.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { kvSet } from "../../src/db/database.ts";
 import { Migration } from "../../src/migration/migration.ts";
 import { fromPrivateJwk, IDENTITY_SECRET } from "../../src/relay/identity.ts";
 import type { MigrationStatus } from "../../src/protocol/models.ts";
-import { fakeMoveCloud, viaApp, type FakeMoveCloud } from "../support/fake-move-cloud.ts";
+import { fakeMoveCloud, GOOD_TOKEN, viaApp, type FakeMoveCloud } from "../support/fake-move-cloud.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 import { standInRelay } from "../support/stand-in-relay.ts";
 
@@ -113,5 +113,46 @@ describe("stopping a move to the cloud while its target boots", () => {
     await viaApp(cloud.url, await migration.cloudCancel(), (a) => migration.cloudAnswered(a));
     await Bun.sleep(2500);
     expect(migration.status().phase).toBe("approved");
+  }, 60_000);
+
+  // D232: the cloud sends the target's limits with `started` (and `approved`); they're the source of truth over the
+  // app's tier (a moved assistant is Base). Over them, the started attempt is aborted before anything is copied, and
+  // the next pre-check stops it before asking.
+  test("over the cloud's limits: the started attempt is aborted, and the next start is stopped by the pre-check", async () => {
+    const big = join(t.dirs.userDir, "storage", "huge.bin");
+    writeFileSync(big, "");
+    truncateSync(big, 2 * 1024 ** 3); // sparse: 2 GB as the move counts it
+    cloud.limits = { storageBytes: 1024 ** 3, volumeBytes: 9e9 };
+    try {
+      const before = placed.length;
+      const step = await migration.cloudStart(maxDevices, OH);
+      expect(step.send).toBeDefined(); // no limits known yet, and the app's quota isn't sent: asked
+      const res = await fetch(new URL("/v1/account/move", cloud.url), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: GOOD_TOKEN, move: step.send!.move, key: step.send!.key }),
+      });
+      const answered = await migration.cloudAnswered({ status: res.status, body: (await res.json()) as Record<string, unknown> });
+      expect(placed.length).toBe(before + 1);
+      expect(answered.status.phase).toBe("failed");
+      expect(answered.status.checks.find((c) => c.name === "Size")).toMatchObject({
+        ok: false,
+        detail: expect.stringContaining("your storage folder holds 2 GB and your plan's storage holds 1 GB"),
+      });
+      // Its signed abort, for the app to send.
+      expect(answered.send).toBeDefined();
+      await viaApp(cloud.url, answered, (a) => migration.cloudAnswered(a));
+      expect(cloud.requests.at(-1)).toMatchObject({ abort: true });
+
+      // Again, even with the app saying Pro's 250 GB: the cloud's limits win, nothing is asked.
+      const asked = cloud.requests.length;
+      const again = await migration.cloudStart(maxDevices, OH, 250 * 1024 ** 3);
+      expect(again.send).toBeUndefined();
+      expect(again.status.checks.find((c) => c.name === "Size")).toMatchObject({ ok: false });
+      expect(cloud.requests.length).toBe(asked);
+    } finally {
+      rmSync(big);
+      cloud.limits = undefined;
+    }
   }, 60_000);
 });

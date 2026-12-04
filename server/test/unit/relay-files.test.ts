@@ -79,6 +79,9 @@ const files = (over: Partial<ChannelFiles> = {}): ChannelFiles => ({
   library: () => {
     throw RpcError.notFound("Library item");
   },
+  file: () => {
+    throw RpcError.notFound("File");
+  },
   ...over,
 });
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -114,6 +117,28 @@ describe("file channel (server side)", () => {
     }
     expect(dc.bytes.every((b) => b.length <= FILE_CHUNK_BYTES)).toBe(true);
     expect(Buffer.concat(dc.bytes)).toEqual(Buffer.from(big));
+  });
+
+  test("a System files download (op file, cloud D232) asks for the path and streams the file", async () => {
+    writeFileSync(join(dir, "clip.mov"), "MOVIE");
+    const dc = new StandIn();
+    let asked: string | undefined;
+    serveFileChannel(dc, {
+      files: files({
+        file: (path) => {
+          asked = path;
+          return { path: join(dir, "clip.mov"), mime: "video/quicktime", name: "clip.mov" };
+        },
+      }),
+      deviceId: () => "d1",
+      heard: () => {},
+      ended: () => {},
+    });
+    dc.device(JSON.stringify({ op: "file", id: "storage/clip.mov" }));
+    for (let i = 0; i < 50 && !dc.bytes.length; i++) await tick();
+    expect(asked).toBe("storage/clip.mov");
+    expect(JSON.parse(dc.texts[0]!)).toEqual({ ok: true, size: 5, mime: "video/quicktime", name: "clip.mov" });
+    expect(Buffer.concat(dc.bytes).toString()).toBe("MOVIE");
   });
 
   test("an upload is saved once all its bytes are in, for the session's device", async () => {

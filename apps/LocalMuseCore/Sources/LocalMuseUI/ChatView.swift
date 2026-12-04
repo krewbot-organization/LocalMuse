@@ -33,6 +33,22 @@ private struct TracksDragging: ViewModifier {
     }
 }
 
+/// Whether the chat's end is on screen (new text follows it), and whether something came below it (the "New" pill).
+/// Its own object, read only by the tray and the pill: the end marker crossing the screen's edge re-ran the whole
+/// chat, whose new layout moved the marker back across, without end (F-10, the iPhone froze).
+@Observable
+final class ChatEnd {
+    var atBottom = true
+    var newBelow = false
+}
+
+/// Reads `ChatEnd` in its own body, so a change redraws only what's inside.
+private struct ChatEndReader<Content: View>: View {
+    let end: ChatEnd
+    @ViewBuilder let content: (ChatEnd) -> Content
+    var body: some View { content(end) }
+}
+
 struct ChatView: View {
     let session: Session
     let chat: Chat
@@ -40,9 +56,8 @@ struct ChatView: View {
     var readOnly = false
     @State private var loadError: String?
     /// The bottom of the chat is on screen: new text follows it; otherwise a "New" pill offers to jump.
-    @State private var atBottom = true
+    @State private var end = ChatEnd()
     @State private var chatWidth: CGFloat = 0
-    @State private var newBelow = false
     /// A card's field has the keyboard (the sign-in code, ChatFieldFocusKey): the message it's in. The chat holds
     /// still meanwhile, rather than following the end on each frame of the keyboard and each new message.
     @State private var focusedField: String?
@@ -124,7 +139,15 @@ struct ChatView: View {
         }
     }
 
+    #if DEBUG
+    /// How many times a chat's body has run: F-10's test (a layout loop ran it without end, the iPhone froze).
+    nonisolated(unsafe) static var bodyRuns = 0
+    #endif
+
     var body: some View {
+        #if DEBUG
+        let _ = Self.bodyRuns += 1
+        #endif
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -134,7 +157,8 @@ struct ChatView: View {
                                 .buttonStyle(MuseQuietButtonStyle())
                                 .frame(maxWidth: .infinity)
                         }
-                        let list = shown
+                        // Once per pass, not per row: each row re-checking the whole chat made a pass O(n²) (F-10).
+                        let list = shown, typing = self.typing, lastAgentId = self.lastAgentId, needsYou = !needs.isEmpty
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, message in
                             if let label = Self.timeLabel(list, i) {
                                 Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -143,7 +167,7 @@ struct ChatView: View {
                             MessageView(session: session, message: message,
                                         showsAvatar: Self.endsGroup(list, i),
                                         lively: message.id == lastAgentId,
-                                        mood: mood(for: message),
+                                        mood: mood(for: message, lastAgentId: lastAgentId, needsYou: needsYou),
                                         showsTyping: typing == .inMessage(message.id))
                                 .id(message.id)
                                 .padding(.top, Self.startsGroup(list, i) ? 10 : 0)
@@ -179,8 +203,8 @@ struct ChatView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomLeading)))
                         }
                         Color.clear.frame(height: 1).id("bottom")
-                            .onAppear { atBottom = true; newBelow = false }
-                            .onDisappear { atBottom = false }
+                            .onAppear { end.atBottom = true; end.newBelow = false }
+                            .onDisappear { end.atBottom = false }
                     }
                     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: messages.count)
                     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: outgoing.count)
@@ -198,7 +222,7 @@ struct ChatView: View {
                     .frame(maxWidth: .infinity)
                     .environment(\.chatWidth, chatWidth)
                     #endif
-                    .environment(\.chatDidExpand) { if atBottom { keepAtBottom(proxy) } }
+                    .environment(\.chatDidExpand) { if end.atBottom { keepAtBottom(proxy) } }
                 }
                 .overlay {
                     // Not over a browser the chat has open (its live card is in the transcript, 2026-12-03).
@@ -207,16 +231,18 @@ struct ChatView: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    if newBelow && !atBottom {
-                        Button { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } } label: {
-                            Label("New", systemImage: "arrow.down").font(.caption.weight(.semibold))
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .foregroundStyle(MuseTheme.accentInk).background(MuseTheme.accent, in: Capsule())
-                                .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+                    ChatEndReader(end: end) { end in
+                        if end.newBelow && !end.atBottom {
+                            Button { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } } label: {
+                                Label("New", systemImage: "arrow.down").font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .foregroundStyle(MuseTheme.accentInk).background(MuseTheme.accent, in: Capsule())
+                                    .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.bottom, 8)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-                        .buttonStyle(.plain)
-                        .padding(.bottom, 8)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
                 .defaultScrollAnchor(.bottom)
@@ -250,10 +276,10 @@ struct ChatView: View {
                 .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.width, height: $0.size.height + $0.safeAreaInsets.bottom) } action: { size in
                     if chatWidth == 0 { chatWidth = size.width }
                     guard Self.widthChanged(from: chatWidth, to: size.width) || resizeTask != nil else {
-                        if Self.followsEnd(atBottom: atBottom, focusedField: focusedField, dragging: dragging) { settleAtBottom(proxy) }
+                        if Self.followsEnd(atBottom: end.atBottom, focusedField: focusedField, dragging: dragging) { settleAtBottom(proxy) }
                         return
                     }
-                    if resizeTask == nil { resizeWasAtBottom = atBottom }
+                    if resizeTask == nil { resizeWasAtBottom = end.atBottom }
                     resizeTask?.cancel()
                     resizeTask = Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(Self.resizeSettleMs))
@@ -265,7 +291,7 @@ struct ChatView: View {
                 }
                 .onChange(of: messages.last?.id) { _, _ in
                     // What you just sent always shows; replies follow only while you're at the end.
-                    if messages.last?.author == .user { newBelow = false; settleAtBottom(proxy, animated: true) } else { follow(proxy, animated: true) }
+                    if messages.last?.author == .user { end.newBelow = false; settleAtBottom(proxy, animated: true) } else { follow(proxy, animated: true) }
                 }
                 .onChange(of: messages.last?.text.count) { _, _ in follow(proxy, animated: false) }
                 // Before any text, a reply grows by its parts (tool rows, then the thinking bubble): follow
@@ -274,7 +300,7 @@ struct ChatView: View {
                 // The typing dots aren't news: they never raise "New" (it sat on top of them, seen 2026-12-01).
                 .onChange(of: waiting) { _, _ in follow(proxy, animated: true, flagsNew: false) }
                 .onChange(of: outgoing.last?.id) { _, id in
-                    if id != nil { newBelow = false; settleAtBottom(proxy, animated: true) }
+                    if id != nil { end.newBelow = false; settleAtBottom(proxy, animated: true) }
                 }
                 .onChange(of: messages.last?.status) { old, new in
                     follow(proxy, animated: true)
@@ -288,7 +314,7 @@ struct ChatView: View {
                 // switcher's snapshot): rows get new heights while the scroll view keeps its offset from the top,
                 // so a chat left at the end of a long reply reopened in its middle (seen on the iPhone).
                 .onChange(of: scenePhase) { old, new in
-                    if old == .active { atBottomWhenLeft = atBottom } else if new == .active, atBottomWhenLeft { settleAtBottom(proxy) }
+                    if old == .active { atBottomWhenLeft = end.atBottom } else if new == .active, atBottomWhenLeft { settleAtBottom(proxy) }
                 }
                 .modifier(StaysAtEnd { if !dragging { settleAtBottom(proxy) } })
                 .modifier(TracksDragging { on in
@@ -307,12 +333,17 @@ struct ChatView: View {
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
                         }
-                        if let first = needs.first, Self.trayShows(first, lastShownId: shown.last?.id, atBottom: atBottom) {
-                            NeedsYouTray(session: session, first: first, count: needs.count) {
-                                if first.messageId.isEmpty { navigate?(.approvals) } else { withAnimation { proxy.scrollTo(first.messageId, anchor: .center) } }
+                        if let first = needs.first {
+                            let count = needs.count, lastShownId = shown.last?.id
+                            ChatEndReader(end: end) { end in
+                                if Self.trayShows(first, lastShownId: lastShownId, atBottom: end.atBottom) {
+                                    NeedsYouTray(session: session, first: first, count: count) {
+                                        if first.messageId.isEmpty { navigate?(.approvals) } else { withAnimation { proxy.scrollTo(first.messageId, anchor: .center) } }
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                                }
                             }
-                            .padding(.horizontal, 16)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         if let loadError { Text(loadError).font(.caption).foregroundStyle(MuseTheme.danger).padding(.horizontal) }
                         if !readOnly { Composer(session: session, chat: chat) }
@@ -438,19 +469,19 @@ struct ChatView: View {
     static let keyboardSettleSeconds = 0.35
 
     private func follow(_ proxy: ScrollViewProxy, animated: Bool, flagsNew: Bool = true) {
-        guard Self.followsEnd(atBottom: atBottom, focusedField: focusedField, dragging: dragging) else {
-            if flagsNew { newBelow = true }
+        guard Self.followsEnd(atBottom: end.atBottom, focusedField: focusedField, dragging: dragging) else {
+            if flagsNew { end.newBelow = true }
             return
         }
         if animated { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) } } else { proxy.scrollTo("bottom", anchor: .bottom) }
         correctAtBottom(proxy)
     }
 
-    private func mood(for message: Message) -> MuseAvatar.Mood {
+    private func mood(for message: Message, lastAgentId: String?, needsYou: Bool) -> MuseAvatar.Mood {
         if message.status == .streaming { return .thinking }
         if message.status == .error { return .oops }
         guard message.id == lastAgentId else { return .idle }
-        if !needs.isEmpty { return .waiting }
+        if needsYou { return .waiting }
         if justDone == message.id { return .done }
         return .idle
     }

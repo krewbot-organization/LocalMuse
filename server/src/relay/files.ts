@@ -4,7 +4,8 @@
 // (label "file") once it has its pass. On it:
 //   device → {op:"upload", name, mime, size} as text, then the file as binary messages (≤ 64 KiB each);
 //            the assistant answers {ok:true, attachment} (the HTTP route's UploadResponse);
-//   device → {op:"attachment"|"library", id} as text; the assistant answers {ok:true, size, mime, name}, then
+//   device → {op:"attachment"|"library"|"file", id} as text (`file`: a System files path, cloud D232); the assistant
+//            answers {ok:true, size, mime, name}, then
 //            the file as binary messages adding up to size;
 //   either may instead be answered {error, status}, the HTTP route's error body and status. The device
 //   closes the channel when it has what it asked for.
@@ -32,7 +33,8 @@ export const FILE_IDLE_MS = 120_000;
 /** The request is a small JSON text. */
 const MAX_REQUEST_BYTES = 16 * 1024;
 
-export type FileRequest = { op: "upload"; name?: string; mime?: string; size: number } | { op: "attachment" | "library"; id: string };
+export type FileRequest =
+  { op: "upload"; name?: string; mime?: string; size: number } | { op: "attachment" | "library" | "file"; id: string };
 export type FileReply =
   { ok: true; attachment: Attachment } | { ok: true; size: number; mime: string; name: string } | { error: string; status: number };
 
@@ -50,6 +52,8 @@ export interface ChannelFiles {
   attachment(id: string): FileSource;
   /** `GET /library/<id>`. */
   library(id: string): FileSource;
+  /** `GET /files/<path>` (Library → System files, cloud D232). */
+  file(path: string): FileSource;
 }
 
 /** The part of node-datachannel's DataChannel a transfer uses. */
@@ -87,7 +91,8 @@ export function parseFileRequest(text: string): FileRequest {
       ...(typeof r.name === "string" ? { name: r.name } : {}),
       ...(typeof r.mime === "string" ? { mime: r.mime } : {}),
     };
-  if (r && (r.op === "attachment" || r.op === "library") && typeof r.id === "string" && r.id) return { op: r.op, id: r.id };
+  if (r && (r.op === "attachment" || r.op === "library" || r.op === "file") && typeof r.id === "string" && r.id)
+    return { op: r.op, id: r.id };
   throw new RpcError(400, "Bad file request");
 }
 
@@ -157,7 +162,9 @@ export function serveFileChannel(
       if (req.size === 0) await save(deviceId); // the store says it's empty, as over HTTP
       return;
     }
-    await send(req.op === "attachment" ? o.files.attachment(req.id) : o.files.library(req.id));
+    await send(
+      req.op === "attachment" ? o.files.attachment(req.id) : req.op === "library" ? o.files.library(req.id) : o.files.file(req.id),
+    );
   };
 
   const save = async (deviceId: string) => {

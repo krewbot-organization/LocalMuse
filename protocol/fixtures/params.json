@@ -444,7 +444,8 @@
       "mac": 2,
       "mobile": 2
     },
-    "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A"
+    "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
+    "storageQuotaBytes": 10737418240
   },
   "migration.cloud.cancel": {},
   "migration.cloud.answer": {
@@ -485,6 +486,9 @@
     "path": "skills/notes.md",
     "text": "# Notes\n\n- Ask before booking.\n",
     "modifiedAt": 1794207200000
+  },
+  "files.delete": {
+    "path": "storage/trip-video.mov"
   },
   "tailscale.status": {},
   "tailscale.login": {

@@ -5,7 +5,7 @@
 // seconds, sends a fresh database snapshot and the files that changed, and moves the devices over through the
 // relay (decided 2026-11-12, no Tailscale needed): this server lets go of its relay link, the new one links
 // with the same key (it moved with the secrets), and the relay routes the devices' aid to it.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomToken } from "../core/ids.ts";
@@ -15,7 +15,7 @@ import { encodePairingLink, type PairingPayload } from "../protocol/http.ts";
 import type { MigrationStatus } from "../protocol/models.ts";
 import type { Services } from "../app.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
-import { AREAS, areaRoots, describe, snapshotDb, tableCounts, type Area, type FileEntry, type Manifest } from "./manifest.ts";
+import { AREAS, areaRoots, describe, folderBytes, snapshotDb, tableCounts, type Area, type FileEntry, type Manifest } from "./manifest.ts";
 import { Ssh, type Tunnel } from "./ssh.ts";
 import type { Check } from "./diagnostics.ts";
 import { DONE_MARKER, type ReceiverState } from "./receiver.ts";
@@ -27,7 +27,19 @@ export type CloudMoveStep = { status: MigrationStatus; send?: { move: string; ke
 import type { Identity } from "../relay/signed.ts";
 import type { JWK } from "jose";
 import { Channel, spliceUrl } from "../move/channel.ts";
-import { MoveRequests, REFUSALS, checkTicket, moveStatus, preChecks, type MoveAnswer, type Pending, type Ticket } from "../move/cloud.ts";
+import {
+  MoveRequests,
+  REFUSALS,
+  checkTicket,
+  moveStatus,
+  preChecks,
+  sizeCheck,
+  type MoveAnswer,
+  type MoveLimits,
+  type MoveSize,
+  type Pending,
+  type Ticket,
+} from "../move/cloud.ts";
 
 const log = logger("migration");
 export const DEFAULT_IMAGE = "ghcr.io/krewbot-organization/krewbot:edge";
@@ -121,6 +133,8 @@ export interface MigrationOptions {
   fetch?: typeof fetch;
   /** Tests: how often a waiting request is asked about. */
   pollMs?: number;
+  /** Tests: where the copy's temp folder goes (the system's temp folder otherwise). */
+  tmpDir?: string;
 }
 
 /** A transfer receiver reached some way: through the SSH tunnel, or end to end through the gateway's splice. */
@@ -129,7 +143,7 @@ interface Transport {
     method: string,
     path: string,
     headers: Record<string, string>,
-    body?: Uint8Array | Blob,
+    body?: Uint8Array | Blob | ReadableStream<Uint8Array>,
   ): Promise<{ status: number; text: string }>;
   close(): void;
 }
@@ -328,7 +342,7 @@ export class Migration {
    * token (D136: the token never comes here) and answer with cloudAnswered. The first waits for an admin; with the
    * approval kept, it starts an attempt at once.
    */
-  async cloudStart(maxDevices: MaxDevices, oh?: string): Promise<CloudMoveStep> {
+  async cloudStart(maxDevices: MaxDevices, oh?: string, storageQuotaBytes?: number): Promise<CloudMoveStep> {
     if (this.moved()) throw new Error("Your assistant has moved already.");
     this.moveOh = oh;
     // Without the move key's ID no ticket can be checked: said before an admin is asked, not after the approval.
@@ -348,6 +362,7 @@ export class Migration {
         schedules: s.schedules.list(),
         skills: s.skills.list(),
         capEnforced: this.o.relayCap?.() !== undefined,
+        size: this.moveSize(this.approvedLimits(), storageQuotaBytes),
       }),
     ];
     const approved = kvGet(s.db, CLOUD_KEY) !== undefined;
@@ -357,6 +372,44 @@ export class Migration {
     }
     this.set({ target: CLOUD_TARGET, checks, detail: approved ? "Starting the move" : "Asking for approval" });
     return { status: this.status(), send: await this.outgoingRequest(false) };
+  }
+
+  /**
+   * D232: what a move to the cloud carries: the storage folder (into the cloud storage) and the rest (the user
+   * folder, the attachments and the database, onto the volume).
+   */
+  private moveSize(limits: MoveLimits | undefined, appQuota?: number): MoveSize {
+    const p = this.o.services.paths;
+    const roots = areaRoots(p);
+    const rest =
+      folderBytes(roots.user, [p.storage]) +
+      folderBytes(roots.data) +
+      folderBytes(roots.history) +
+      (statSync(p.db, { throwIfNoEntry: false })?.size ?? 0);
+    // The cloud's limits are the source of truth (a moved assistant is Base until it's subscribed); the app's quota
+    // only stands in for an older cloud that sends none.
+    const quota = limits?.storageBytes ?? appQuota;
+    return {
+      storage: folderBytes(p.storage),
+      rest,
+      ...(quota !== undefined ? { quota } : {}),
+      ...(limits ? { volume: limits.volumeBytes } : {}),
+    };
+  }
+
+  /** The limits the cloud sent with the approval (kept with it), if any. */
+  private approvedLimits(): MoveLimits | undefined {
+    const raw = kvGet(this.o.services.db, CLOUD_KEY);
+    return raw ? (JSON.parse(raw) as { limits?: MoveLimits }).limits : undefined;
+  }
+
+  /** D232: the move checked against the cloud's limits; over them, failed with the Size check (the approval kept). */
+  private overLimits(limits: MoveLimits | undefined): boolean {
+    if (!limits) return false;
+    const check = sizeCheck(this.moveSize(limits));
+    if (check.ok) return false;
+    this.set({ phase: "failed", target: CLOUD_TARGET, checks: [check], detail: "Fix these first, then try again." });
+    return true;
   }
 
   /** A signed move request for the app to send; its one-time key kept to open the answer. */
@@ -370,7 +423,7 @@ export class Migration {
    * The accounts service's answer to the request the app sent (`status` 0, `{error: "network"}`: it couldn't reach
    * it), as before when this server sent it: a request still waiting is asked about from here (no token needed).
    */
-  async cloudAnswered(r: { status: number; body: Record<string, unknown> }): Promise<MigrationStatus> {
+  async cloudAnswered(r: { status: number; body: Record<string, unknown> }): Promise<CloudMoveStep> {
     const out = this.outgoing;
     if (!out) throw new Error("No move request is on its way. Try again.");
     this.outgoing = undefined;
@@ -378,8 +431,13 @@ export class Migration {
     if (out.abort) {
       if (a.state === "refused" && a.code !== "hosted")
         log.warn("the cloud didn't take the abort; it ends at its expiry", { code: a.code });
+    } else if (a.state === "started" && this.overLimits(a.limits)) {
+      // D232: an attempt started for a move bigger than the target holds ends before anything is copied: its
+      // signed abort is for the app to send (D136). The limits stay with the approval for the next pre-check.
+      kvSet(this.o.services.db, CLOUD_KEY, JSON.stringify({ phase: "approved", limits: a.limits }));
+      return { status: this.status(), send: await this.outgoingRequest(true) };
     } else await this.cloudAnswer(a);
-    return this.status();
+    return { status: this.status() };
   }
 
   /**
@@ -418,11 +476,14 @@ export class Migration {
       this.set({ phase: "requested", target: CLOUD_TARGET, detail: WAITING });
       this.schedulePoll();
     } else if (a.state === "approved") {
-      kvSet(s.db, CLOUD_KEY, JSON.stringify({ phase: "approved" }));
+      kvSet(s.db, CLOUD_KEY, JSON.stringify({ phase: "approved", ...(a.limits ? { limits: a.limits } : {}) }));
       await this.o.secrets.delete(CLOUD_SECRET);
+      // D232: an approved move bigger than the target holds says so now, before "Start the move".
+      if (this.overLimits(a.limits)) return;
       this.set({ phase: "approved", target: CLOUD_TARGET, detail: APPROVED });
     } else if (a.state === "started") {
-      kvSet(s.db, CLOUD_KEY, JSON.stringify({ phase: "approved" }));
+      const limits = a.limits ?? this.approvedLimits();
+      kvSet(s.db, CLOUD_KEY, JSON.stringify({ phase: "approved", ...(limits ? { limits } : {}) }));
       await this.cloudRunStart(a);
     } else if (a.state === "refused") {
       if (a.code === "try_later" && this.st.phase === "requested") return; // the same request is asked about again
@@ -644,7 +705,7 @@ export class Migration {
         ? new TextEncoder().encode(JSON.stringify(body))
         : typeof body === "string"
           ? new TextEncoder().encode(body)
-          : (body as Uint8Array | Blob | undefined),
+          : (body as Uint8Array | Blob | ReadableStream<Uint8Array> | undefined),
     );
     let out: unknown = {};
     try {
@@ -701,7 +762,7 @@ export class Migration {
     const { network: _network, ...settings } = s.settings.file.value;
     await this.call("PUT", "/transfer/settings", settings);
 
-    const tmp = mkdtempSync(join(tmpdir(), "krewbot-migration-"));
+    const tmp = mkdtempSync(join(this.o.tmpDir ?? tmpdir(), "krewbot-migration-"));
     try {
       const dbFile = join(tmp, "krewbot.sqlite");
       snapshotDb(s.db, dbFile);
@@ -733,16 +794,26 @@ export class Migration {
   private async sendTar(area: Area, root: string, paths: string[], tmp: string) {
     const list = join(tmp, `${area}.list`);
     await Bun.write(list, paths.join("\n") + "\n");
-    const tar = join(tmp, `${area}.tar`);
     // macOS tar: no extended attributes or AppleDouble files, which GNU tar on the target doesn't want.
     const mac = process.platform === "darwin" ? ["--no-xattrs", "--no-mac-metadata"] : [];
-    const p = Bun.spawn(["tar", "-cf", tar, ...mac, "-C", root, "-T", list], {
-      stdout: "ignore",
+    // Streamed as it's made (D232: the storage folder can be hundreds of GB): no copy of it in the temp folder.
+    const p = Bun.spawn(["tar", "-cf", "-", ...mac, "-C", root, "-T", list], {
+      stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, COPYFILE_DISABLE: "1" },
     });
-    if ((await p.exited) !== 0) throw new Error(`tar: ${(await new Response(p.stderr).text()).slice(0, 300)}`);
-    await this.call("PUT", `/transfer/files?area=${area}`, Bun.file(tar));
+    const sent = this.call("PUT", `/transfer/files?area=${area}`, p.stdout).then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+    const code = await p.exited;
+    // tar's own failure first: the target then only saw a cut-off archive.
+    if (code !== 0) {
+      await sent;
+      throw new Error(`tar: ${(await new Response(p.stderr).text()).slice(0, 300)}`);
+    }
+    const err = await sent;
+    if (err) throw err;
   }
 
   private manifest?: Manifest;
@@ -898,6 +969,8 @@ function tunnelTransport(t: Tunnel): Transport {
         signal: AbortSignal.timeout(path === "/transfer/status" ? 5_000 : 30 * 60_000),
         headers,
         body: body as BodyInit | undefined,
+        // A tar streamed as it's made (sendTar).
+        ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
       });
       return { status: res.status, text: await res.text() };
     },

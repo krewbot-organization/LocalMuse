@@ -14,14 +14,14 @@ import SwiftUI
 @Observable
 final class MacCheckout {
     static let shared = MacCheckout(backend: UITestServer.checkoutStandIn() ?? .account(.shared))
-    /// D207: the price (no tax collected for now, D221; the free week is on the button).
-    static let price = "$9.99/month"
+    /// D207: Base's price, from which the plans start (no tax collected for now, D221; the free week is on the button).
+    static let price = "From \(CloudTier.base.price)/month"
 
     enum Phase: Equatable { case idle, opening, creating, ready(aid: String), failed(String), alreadyHave }
 
     /// What it runs on: the account and Stripe's sheet (a stand-in in UI tests).
     struct Backend {
-        var link: @MainActor () async throws -> URL
+        var link: @MainActor (CloudTier) async throws -> URL
         var sheet: @MainActor (URL) async -> StripeReturn
         /// cloud/checkout/done: the server's aid once it's placed.
         var done: @MainActor (_ session: String) async throws -> String?
@@ -29,7 +29,7 @@ final class MacCheckout {
         var readStatus: @MainActor () async -> String?
 
         static func account(_ account: KrewBotAccount) -> Backend {
-            Backend(link: { try await account.checkoutURL() }, sheet: { await StripeSheet.open($0) }, done: { session in
+            Backend(link: { try await account.checkoutURL(tier: $0) }, sheet: { await StripeSheet.open($0) }, done: { session in
                 let aid = try await account.checkoutDone(session: session)
                 if aid != nil { try? await account.refresh() }
                 return aid
@@ -52,17 +52,22 @@ final class MacCheckout {
 
     init(backend: Backend) { self.backend = backend }
 
+    /// D236: whether Stripe sells `tier` here (the status's `sellable.stripe`; an older cloud: Base only).
+    nonisolated static func sold(_ tier: CloudTier, _ status: AccountStatus?) -> Bool {
+        (status?.sellable?.stripe ?? [CloudTier.base.rawValue]).contains(tier.rawValue)
+    }
+
     /// "Start your free trial now", or "Resubscribe" for an account that had a subscription (D207: one free week).
     nonisolated static func buyTitle(_ status: AccountStatus?) -> String { status?.subscription != nil ? "Resubscribe" : "Start your free trial now" }
 
     /// Checkout in its sheet; paid, the server. Closed without paying: back where it was. Paid already (Try again): the
     /// server only.
-    func buy() async {
+    func buy(_ tier: CloudTier = .base) async {
         guard phase != .opening, phase != .creating else { return }
         if let session { return await create(session) }
         phase = .opening
         do {
-            let url = try await backend.link()
+            let url = try await backend.link(tier)
             guard case .paid(let paid) = await backend.sheet(url) else { phase = .idle; return }
             session = paid
             await create(paid)
@@ -178,6 +183,8 @@ struct PrivateServerPage: View {
 
     enum Step: Equatable { case signIn, explain, alreadyHave }
     @State private var step: Step = .signIn
+    /// D231: the plan to buy (Base preselected).
+    @State private var tier: CloudTier = .base
     /// Set it up, on its way to this Mac (joined from the account): the ready page waits on it, then says why not.
     @State private var adding = false
 
@@ -301,8 +308,12 @@ struct PrivateServerPage: View {
                         detail: "Stop whenever you like. Nothing is deleted until you say so.")
             }
             VStack(spacing: 10) {
-                Text(MacCheckout.price).font(.title3.weight(.semibold))
-                Button { Task { await checkout.buy() } } label: {
+                // D231, D236: the plans; one Stripe doesn't sell here yet says so and can't be chosen.
+                PlanView(price: { "\($0.price)/month" }, selection: $tier,
+                         unavailable: { MacCheckout.sold($0, account.status) ? nil : "Not yet available on the Mac" })
+                    .frame(maxWidth: 460)
+                    .padding(.bottom, 6)
+                Button { Task { await checkout.buy(tier) } } label: {
                     HStack(spacing: 8) {
                         if checkout.phase == .opening { ProgressView().controlSize(.small) }
                         Text(MacCheckout.buyTitle(account.status))
