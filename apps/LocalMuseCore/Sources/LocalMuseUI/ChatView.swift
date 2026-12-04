@@ -8,11 +8,14 @@ import UniformTypeIdentifiers
 /// chat was at its end, it goes back there. The bottom marker can't tell: it has already scrolled out of view by then.
 private struct StaysAtEnd: ViewModifier {
     let settle: () -> Void
+    /// Whether the scroll position is at the end (its geometry, not whether the end marker was drawn).
+    var atEnd: (Bool) -> Void = { _ in }
 
     func body(content: Content) -> some View {
         if #available(iOS 18, macOS 15, *) {
             content.onScrollGeometryChange(for: [CGFloat].self) { [$0.contentSize.height, $0.visibleRect.maxY] } action: { old, new in
                 if old[0] != new[0], ChatView.atEnd(visibleMaxY: old[1], contentHeight: old[0]) { settle() }
+                atEnd(ChatView.atEnd(visibleMaxY: new[1], contentHeight: new[0]))
             }
         } else {
             content
@@ -40,6 +43,17 @@ private struct TracksDragging: ViewModifier {
 final class ChatEnd {
     var atBottom = true
     var newBelow = false
+    /// The end marker is drawn. Read by no view: it changes on every crossing.
+    @ObservationIgnored var markerShown = true
+    /// Whether the scroll position is at the end, from its geometry (iOS 18, macOS 15; nil before).
+    @ObservationIgnored var geometryAtEnd: Bool?
+    /// Redraws in the current burst, and when the last one was (see ChatView.redrawIfBlank).
+    @ObservationIgnored var redrawTries = 0
+    @ObservationIgnored var lastRedraw = Date.distantPast
+    @ObservationIgnored var redrawTask: Task<Void, Never>?
+
+    /// At the end by its scroll position, yet the marker there isn't drawn: the rows weren't (the blank chat).
+    var blankAtEnd: Bool { geometryAtEnd == true && !markerShown }
 }
 
 /// Reads `ChatEnd` in its own body, so a change redraws only what's inside.
@@ -57,6 +71,8 @@ struct ChatView: View {
     @State private var loadError: String?
     /// The bottom of the chat is on screen: new text follows it; otherwise a "New" pill offers to jump.
     @State private var end = ChatEnd()
+    /// Bumped to run the chat's body again once, which redraws its rows (see redrawIfBlank).
+    @State private var redraws = 0
     @State private var chatWidth: CGFloat = 0
     /// A card's field has the keyboard (the sign-in code, ChatFieldFocusKey): the message it's in. The chat holds
     /// still meanwhile, rather than following the end on each frame of the keyboard and each new message.
@@ -148,6 +164,7 @@ struct ChatView: View {
         #if DEBUG
         let _ = Self.bodyRuns += 1
         #endif
+        let _ = redraws // a bump from redrawIfBlank runs the body again
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -203,8 +220,12 @@ struct ChatView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomLeading)))
                         }
                         Color.clear.frame(height: 1).id("bottom")
-                            .onAppear { end.atBottom = true; end.newBelow = false }
-                            .onDisappear { end.atBottom = false }
+                            .onAppear { end.markerShown = true; end.atBottom = true; end.newBelow = false }
+                            .onDisappear {
+                                end.markerShown = false
+                                // Still at the end by its scroll position: the rows went undrawn, not off screen.
+                                if end.geometryAtEnd == true { redrawIfBlank() } else { end.atBottom = false }
+                            }
                     }
                     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: messages.count)
                     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: outgoing.count)
@@ -316,7 +337,11 @@ struct ChatView: View {
                 .onChange(of: scenePhase) { old, new in
                     if old == .active { atBottomWhenLeft = end.atBottom } else if new == .active, atBottomWhenLeft { settleAtBottom(proxy) }
                 }
-                .modifier(StaysAtEnd { if !dragging { settleAtBottom(proxy) } })
+                .modifier(StaysAtEnd(settle: { if !dragging { settleAtBottom(proxy) } }, atEnd: { atEnd in
+                    end.geometryAtEnd = atEnd
+                    if atEnd != end.atBottom { end.atBottom = atEnd }
+                    if atEnd { end.newBelow = false; redrawIfBlank() }
+                }))
                 .modifier(TracksDragging { on in
                     dragging = on
                     if on { settleTask?.cancel() }
@@ -443,8 +468,32 @@ struct ChatView: View {
                 if Task.isCancelled || dragging { return }
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
+            redrawIfBlank()
         }
     }
+
+    /// iOS 27 can leave a chat blank at its end until it's scrolled: its rows not drawn after the chat changed
+    /// (a message sent, the chat named), though the scroll position is right (owner, 2026-12-04). The whole body ran
+    /// again on each end-marker crossing before F-10, which redrew them; now it runs again only when the chat is at
+    /// its end by its geometry and the marker there isn't drawn: at most three times in two seconds, so it can't
+    /// become F-10's loop again.
+    private func redrawIfBlank() {
+        guard end.blankAtEnd else { return }
+        end.redrawTask?.cancel()
+        end.redrawTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, end.blankAtEnd else { return }
+            if Date().timeIntervalSince(end.lastRedraw) > Self.redrawBurstSeconds { end.redrawTries = 0 }
+            guard end.redrawTries < Self.redrawLimit else { return }
+            end.redrawTries += 1
+            end.lastRedraw = Date()
+            redraws += 1
+        }
+    }
+
+    /// At most this many redraws in one burst, a burst ending after `redrawBurstSeconds` without one.
+    static let redrawLimit = 3
+    static let redrawBurstSeconds = 2.0
 
     /// Follows the end while opened details grow, then once more after they've been laid out.
     private func keepAtBottom(_ proxy: ScrollViewProxy) {
