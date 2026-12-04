@@ -320,6 +320,7 @@ export class HttpServers {
         const file = Bun.file(src.path);
         return new Response(file, {
           headers: {
+            ...FILE_HEADERS,
             "content-type": src.mime,
             "content-length": String(file.size),
             "content-disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(src.name)}`,
