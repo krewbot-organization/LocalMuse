@@ -1496,6 +1496,9 @@
     "text": "# Notes\n\n- Ask before booking.\n",
     "editable": true
   },
+  "files.delete": {
+    "ok": true
+  },
   "tailscale.status": {
     "state": "running",
     "dnsName": "krewbot1.example.tailnet.ts.net",

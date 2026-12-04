@@ -161,3 +161,15 @@ test("hosted with storage mounted (cloud D227): large files go to the storage fo
   expect(text).toContain("resource_status shows how much of each limit is used");
   expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain("/data/files/storage");
 });
+
+test("on a Mac or the person's own server the storage folder gets the same instruction, without the plan's limit (D232)", async () => {
+  const { dir, wiki } = await memory();
+  for (const runsOn of ["mac", "server"] as const) {
+    const text = build(wiki, dir, { runsOn, storageDir: "/Users/a/KrewBot/storage" }).replace(/\s+/g, " ");
+    expect(text).toContain("anything over about 100 MB) go in /Users/a/KrewBot/storage instead, the user's storage folder.");
+    expect(text).not.toContain("the user's plan");
+  }
+  expect(build(wiki, dir, { runsOn: "hosted", storageDir: "/data/files/storage" }).replace(/\s+/g, " ")).toContain(
+    "the storage has the limit of the user's plan",
+  );
+});

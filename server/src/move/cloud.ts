@@ -139,10 +139,14 @@ export async function moveStatus(t: Pick<Ticket, "gateway" | "moveId">, f: typeo
 /** Words that name the Mac's own tools in a task or skill (Messages, Reminders, Calendar): a guess, to list them. */
 const MAC_TOOLS = /\b(i?Messages?|iMessage|texts?|Reminders?|Calendars?|mac_[a-z_]+)\b/i;
 
+/** The most a hosted assistant's volume holds (cloud D227: 1 GB growing to 10 GB): what moves besides `storage`. */
+export const VOLUME_MAX_BYTES = 10 * 1024 ** 3;
+
 /**
  * The pre-checks (§7.2): devices past the account's cap (the moving Mac counts as its one Mac, D55) and devices
- * that reach this Mac only directly (they must join the relay first, D46) stop the move; tasks and skills that
- * use the Mac's own tools are listed (after the move they run only while the Mac is awake).
+ * that reach this Mac only directly (they must join the relay first, D46) stop the move; so does a move bigger than
+ * the plan holds (D232): the storage folder past the plan's storage, or the rest past the volume. Tasks and skills
+ * that use the Mac's own tools are listed (after the move they run only while the Mac is awake).
  */
 export function preChecks(o: {
   devices: Device[];
@@ -154,6 +158,12 @@ export function preChecks(o: {
    * D132): no move stops for it, as no device would be refused for it.
    */
   capEnforced?: boolean;
+  /**
+   * What moves, in bytes (D232): the storage folder (into the cloud storage) and the rest (onto the volume); `quota`
+   * the plan's storage (the app's, from the subscription's tier; undefined from an app that doesn't send it: not
+   * checked).
+   */
+  size?: { storage: number; rest: number; quota?: number };
 }): Check[] {
   const macs = o.devices.filter((d) => d.platform === "mac");
   const mobiles = o.devices.filter((d) => d.platform === "iphone");
@@ -166,7 +176,24 @@ export function preChecks(o: {
   const tasks = o.schedules.filter((s) => s.kind === "task" && !s.paused && MAC_TOOLS.test(`${s.title} ${s.prompt ?? ""}`));
   const skills = o.skills.filter((s) => s.enabled && MAC_TOOLS.test(`${s.name} ${s.description}`));
   const macTools = [...tasks.map((t) => t.title), ...skills.map((s) => s.name)];
+  const size = o.size;
+  const overStorage = size?.quota !== undefined && size.storage > size.quota;
+  const tooBig: string[] = [];
+  if (overStorage) tooBig.push(`your storage folder holds ${gb(size!.storage)} and your plan's storage holds ${gb(size!.quota!)}`);
+  if (size && size.rest > VOLUME_MAX_BYTES)
+    tooBig.push(`everything outside the storage folder comes to ${gb(size.rest)} and the cloud holds ${gb(VOLUME_MAX_BYTES)} of it`);
   return [
+    ...(size
+      ? [
+          {
+            name: "Size",
+            ok: tooBig.length === 0,
+            detail: tooBig.length
+              ? `Too big for the cloud: ${tooBig.join(", and ")}. Delete some files first${overStorage ? ", or choose a bigger plan" : ""}.`
+              : `${gb(size.storage + size.rest)} to move, within your plan.`,
+          },
+        ]
+      : []),
     {
       name: "Devices",
       ok: over.length === 0,
@@ -189,6 +216,12 @@ export function preChecks(o: {
         : "Nothing depends on your Mac's own apps.",
     },
   ];
+}
+
+/** "0.4 GB", "140 GB" (GiB, as the plan's sizes are). */
+function gb(bytes: number): string {
+  const g = bytes / 1024 ** 3;
+  return `${g >= 10 ? Math.round(g) : Math.max(0.1, Math.round(g * 10) / 10)} GB`;
 }
 
 export { keyId };

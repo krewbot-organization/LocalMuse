@@ -46,6 +46,13 @@ export function listFiles(root: string, skip: string[] = []): string[] {
   return out.sort();
 }
 
+/** The bytes of the regular files under `root` (no symlinks), leaving out `skip`. */
+export function folderBytes(root: string, skip: string[] = []): number {
+  let n = 0;
+  for (const path of listFiles(root, skip)) n += lstatSync(join(root, path)).size;
+  return n;
+}
+
 export async function sha256File(path: string): Promise<string> {
   const h = createHash("sha256");
   for await (const chunk of createReadStream(path)) h.update(chunk as Buffer);

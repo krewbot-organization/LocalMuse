@@ -6,15 +6,22 @@ import { existsSync, readFileSync, statSync, statfsSync } from "node:fs";
 import type { MaxDevices } from "../protocol/models.ts";
 
 export interface Usage {
-  key: "storage" | "volume" | "scratch" | "memory" | "macs" | "mobiles";
+  key: "storage" | "volume" | "scratch" | "memory" | "hours" | "macs" | "mobiles";
   label: string;
   used: number;
   limit: number;
-  /** Bytes, or a count (devices). */
-  unit: "bytes" | "count";
+  /** Bytes, a count (devices), or hours (the month's running hours). */
+  unit: "bytes" | "count" | "hours";
   /** What the agent can do about it, said with a warning. */
   advice: string;
 }
+
+/**
+ * D235: what a quota the plan sets (storage, memory, running hours) adds to its warning. Only the account's owner can
+ * change the plan (a guest sees the tier).
+ */
+const BIGGER_PLAN =
+  "a bigger plan (Plus or Pro) has more: the account's owner can change it in the KrewBot app, Settings → Plan, and it applies at the next sleep or at once with Apply now";
 
 /** The two warning levels (fractions of the limit). */
 export const LEVELS = [0.8, 0.95] as const;
@@ -35,6 +42,11 @@ export interface QuotaDeps {
   scratch?: string;
   /** Linux's memory figures; undefined elsewhere (a Mac's "free" memory says little). */
   memory?: () => { total: number; available: number } | undefined;
+  /**
+   * Hosted: this month's running hours and the month's budget (D33, D82; the tier's, D233), as the gateway last told
+   * them (D235); undefined until it has.
+   */
+  hours?: () => { used: number; budget: number } | undefined;
   /** The relay's device cap and what counts against it; undefined: no cap. */
   devices?: () => { cap: MaxDevices; use: MaxDevices } | undefined;
   /** For the tests. */
@@ -110,7 +122,7 @@ export class Quotas {
         "storage",
         `Storage folder (${storage}, the plan's limit)`,
         storage,
-        "suggest large files to delete (deleting frees space at once) and ask before deleting any; a bigger plan has more",
+        `suggest large files to delete (deleting frees space at once) and ask before deleting any; ${BIGGER_PLAN}`,
       );
     if (hosted)
       disk(
@@ -134,7 +146,17 @@ export class Quotas {
         used: mem.total - mem.available,
         limit: mem.total,
         unit: "bytes",
-        advice: "stop or avoid heavy jobs (check free memory and file sizes before one); a bigger plan has more",
+        advice: `stop or avoid heavy jobs (check free memory and file sizes before one); ${BIGGER_PLAN}`,
+      });
+    const hours = hosted ? this.d.hours?.() : undefined;
+    if (hours && hours.budget > 0)
+      out.push({
+        key: "hours",
+        label: "Running hours this month (resets on the 1st, UTC)",
+        used: hours.used,
+        limit: hours.budget,
+        unit: "hours",
+        advice: `past them the check-ins stop and tasks run at most hourly; at 120% nothing wakes you, not even the user, until the 1st (UTC); running less (fewer or rarer tasks) saves hours; ${BIGGER_PLAN}`,
       });
     const dev = this.d.devices?.();
     if (dev) {
@@ -203,7 +225,12 @@ function pct(f: number): string {
 }
 
 function amount(u: Usage): string {
+  if (u.unit === "hours") return `${hoursText(u.used)} of ${hoursText(u.limit)} hours`;
   return u.unit === "count" ? `${u.used} of ${u.limit}` : `${bytes(u.used)} of ${bytes(u.limit)}`;
+}
+
+function hoursText(h: number): string {
+  return Number.isInteger(h) ? String(h) : h.toFixed(1);
 }
 
 function bytes(n: number): string {

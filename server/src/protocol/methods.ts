@@ -866,6 +866,13 @@ export const Methods = {
           description: "The Mac app's KrewBot account hash: the account the moved assistant goes on (D193); none when signed out",
         }),
       ),
+      storageQuotaBytes: Type.Optional(
+        Type.Integer({
+          minimum: 0,
+          description:
+            "The plan's storage, bytes (cloud D232: its tier's, from the account status; Base without a subscription): a storage folder past it stops the move. Absent (older apps): not checked",
+        }),
+      ),
     }),
     result: CloudMoveStep,
   },
@@ -1015,6 +1022,9 @@ export const Methods = {
     }),
     result: SystemFileContent,
   },
+  /** Deletes a file (cloud D232; not a folder, nor a memory page: those are the assistant's to forget). Any file
+   * downloads with `GET /files/<path>` (or a relay file channel's `file` op). */
+  "files.delete": { params: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }) }), result: Ok },
 
   "tailscale.status": { params: Empty, result: TailscaleState },
   "tailscale.login": { params: Type.Object({ authKey: Type.Optional(Type.String({ maxLength: 500 })) }), result: TailscaleState },

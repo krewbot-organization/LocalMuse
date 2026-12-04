@@ -1,13 +1,18 @@
 // Library → System files on the Mac (decided 2026-12-02, after Muse's Library): the assistant's whole folder
-// (~/KrewBot), one folder level at a time, and any text file in it to read and save. Hidden files (.git) and symlinks
+// (~/KrewBot), one folder level at a time, and any text file in it to read and save. Any file, big ones included, is
+// downloaded (Quick Look, Save) through the file routes, `GET /files/<path>` or a relay file channel (cloud D232), and
+// can be deleted; a memory page only through the assistant (memory_forget). Hidden files (.git) and symlinks
 // are left out. A memory page is saved through its MemoryPage, so the save is a commit the passes treat as the
 // user's (design §7); INDEX.md is rebuilt by code on every commit, so it's read-only.
-import { lstat, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstatSync, realpathSync } from "node:fs";
+import { lstat, readdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { RpcError } from "../core/errors.ts";
+import { ErrorCodes } from "../protocol/methods.ts";
 import type { MemoryPage } from "../memory/page.ts";
 import { INDEX, PAGES, SOUL } from "../memory/wiki.ts";
 import type { SystemFile, SystemFileContent } from "../protocol/models.ts";
+import type { FileSource } from "../relay/files.ts";
 
 /** Larger files are listed but not opened as text. */
 const MAX_TEXT = 1_000_000;
@@ -67,6 +72,23 @@ export class SystemFiles {
     return this.get(path);
   }
 
+  /** A file to download (`GET /files/<path>`, a relay file channel's `file` op): any size, streamed by the route. */
+  source(path: string): FileSource {
+    const file = this.resolveSync(path);
+    if (!lstatSync(file).isFile()) throw new RpcError(-32602, `${path} isn't a file`);
+    const name = file.slice(file.lastIndexOf(sep) + 1);
+    return { path: file, mime: Bun.file(file).type.split(";")[0] || "application/octet-stream", name };
+  }
+
+  /** Deletes a file (not a folder). The memory folder's pages are the assistant's to forget (memory_forget). */
+  async delete(path: string): Promise<void> {
+    if (path === MEMORY || path.startsWith(`${MEMORY}/`))
+      throw new RpcError(-32602, "Memory pages are removed by asking your assistant to forget what's on them");
+    const file = await this.resolve(path);
+    if (!(await lstat(file)).isFile()) throw new RpcError(-32602, `${path} isn't a file`);
+    await unlink(file);
+  }
+
   /** The memory page behind a file in memory/, if it is one. */
   private page(path: string): MemoryPage | undefined {
     const m = new RegExp(`^${MEMORY}/(.+)$`).exec(path);
@@ -79,13 +101,35 @@ export class SystemFiles {
 
   /** The real path of `path` (relative to the root), refused when it leaves the root or names a hidden file. */
   private async resolve(path: string): Promise<string> {
-    const parts = path ? path.split("/") : [];
-    if (parts.some((p) => !p || p === "." || p === ".." || p.startsWith(".") || p.includes("\\")))
-      throw new RpcError(-32602, `Not a path in the assistant's folder: ${path}`);
+    const parts = this.parts(path);
     const root = await realpath(this.d.root);
     const real = await realpath(join(root, ...parts)).catch(() => {
       throw new RpcError(-32602, `${path || "The assistant's folder"} doesn't exist`);
     });
+    return this.inside(root, real, path);
+  }
+
+  /** The same, for the file routes (synchronous, as they are). */
+  private resolveSync(path: string): string {
+    const parts = this.parts(path);
+    const root = realpathSync(this.d.root);
+    let real: string;
+    try {
+      real = realpathSync(join(root, ...parts));
+    } catch {
+      throw new RpcError(ErrorCodes.NotFound, `${path || "The assistant's folder"} doesn't exist`);
+    }
+    return this.inside(root, real, path);
+  }
+
+  private parts(path: string): string[] {
+    const parts = path ? path.split("/") : [];
+    if (parts.some((p) => !p || p === "." || p === ".." || p.startsWith(".") || p.includes("\\")))
+      throw new RpcError(-32602, `Not a path in the assistant's folder: ${path}`);
+    return parts;
+  }
+
+  private inside(root: string, real: string, path: string): string {
     if (real !== root && !real.startsWith(root + sep)) throw new RpcError(-32602, `Not a path in the assistant's folder: ${path}`);
     return real;
   }

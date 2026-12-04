@@ -43,6 +43,11 @@ export interface GatewayOptions {
    * tell every paired device, once. Then `lm-goodbye` reports it done, until the gateway takes it (D124).
    */
   onGoodbye?: () => Promise<void>;
+  /**
+   * D235: this month's running hours and the month's budget, when a heartbeat's or up report's answer carries them
+   * (`hours: {used, budget}`; older gateways don't send it).
+   */
+  onHours?: (hours: { used: number; budget: number }) => void;
   /** Seconds. */
   now?: () => number;
   fetch?: typeof fetch;
@@ -113,6 +118,8 @@ export class Gateway {
       if (freeLimit && !(status >= 200 && status < 300)) this.freeLimitSeen = true;
       if (status >= 200 && status < 300) {
         if ((kind === "lm-heartbeat" || kind === "lm-devices") && body.goodbye === true) void this.sayGoodbye();
+        const hours = (kind === "lm-heartbeat" || kind === "lm-devices") && hoursOf(body.hours);
+        if (hours) this.o.onHours?.(hours);
         return { ok: true, body };
       }
       const error = typeof body.error === "string" ? body.error : `http_${status}`;
@@ -150,4 +157,12 @@ export class Gateway {
       }
     })());
   }
+}
+
+/** The answer's `hours` (D235), when it's two finite, non-negative numbers. */
+export function hoursOf(v: unknown): { used: number; budget: number } | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const { used, budget } = v as Record<string, unknown>;
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  return ok(used) && ok(budget) ? { used, budget } : undefined;
 }

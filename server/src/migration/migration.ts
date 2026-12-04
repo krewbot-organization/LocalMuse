@@ -5,7 +5,7 @@
 // seconds, sends a fresh database snapshot and the files that changed, and moves the devices over through the
 // relay (decided 2026-11-12, no Tailscale needed): this server lets go of its relay link, the new one links
 // with the same key (it moved with the secrets), and the relay routes the devices' aid to it.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomToken } from "../core/ids.ts";
@@ -15,7 +15,7 @@ import { encodePairingLink, type PairingPayload } from "../protocol/http.ts";
 import type { MigrationStatus } from "../protocol/models.ts";
 import type { Services } from "../app.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
-import { areaRoots, describe, snapshotDb, tableCounts, type Area, type FileEntry, type Manifest } from "./manifest.ts";
+import { areaRoots, describe, folderBytes, snapshotDb, tableCounts, type Area, type FileEntry, type Manifest } from "./manifest.ts";
 import { Ssh, type Tunnel } from "./ssh.ts";
 import type { Check } from "./diagnostics.ts";
 import { DONE_MARKER, type ReceiverState } from "./receiver.ts";
@@ -328,7 +328,7 @@ export class Migration {
    * token (D136: the token never comes here) and answer with cloudAnswered. The first waits for an admin; with the
    * approval kept, it starts an attempt at once.
    */
-  async cloudStart(maxDevices: MaxDevices, oh?: string): Promise<CloudMoveStep> {
+  async cloudStart(maxDevices: MaxDevices, oh?: string, storageQuotaBytes?: number): Promise<CloudMoveStep> {
     if (this.moved()) throw new Error("Your assistant has moved already.");
     this.moveOh = oh;
     // Without the move key's ID no ticket can be checked: said before an admin is asked, not after the approval.
@@ -348,6 +348,7 @@ export class Migration {
         schedules: s.schedules.list(),
         skills: s.skills.list(),
         capEnforced: this.o.relayCap?.() !== undefined,
+        size: this.moveSize(storageQuotaBytes),
       }),
     ];
     const approved = kvGet(s.db, CLOUD_KEY) !== undefined;
@@ -357,6 +358,17 @@ export class Migration {
     }
     this.set({ target: CLOUD_TARGET, checks, detail: approved ? "Starting the move" : "Asking for approval" });
     return { status: this.status(), send: await this.outgoingRequest(false) };
+  }
+
+  /**
+   * D232: what a move to the cloud carries: the storage folder (into the cloud storage) and the rest (the user
+   * folder, the attachments and the database, onto the volume).
+   */
+  private moveSize(quota?: number): { storage: number; rest: number; quota?: number } {
+    const p = this.o.services.paths;
+    const roots = areaRoots(p);
+    const rest = folderBytes(roots.user, [p.storage]) + folderBytes(roots.data) + (statSync(p.db, { throwIfNoEntry: false })?.size ?? 0);
+    return { storage: folderBytes(p.storage), rest, ...(quota !== undefined ? { quota } : {}) };
   }
 
   /** A signed move request for the app to send; its one-time key kept to open the answer. */

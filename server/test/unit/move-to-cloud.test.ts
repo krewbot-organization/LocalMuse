@@ -214,6 +214,34 @@ describe("the pre-checks (§7.2)", () => {
     expect(checks.find((c) => c.name === "Devices")).toEqual({ name: "Devices", ok: true, detail: "5 devices." });
   });
 
+  test("D232: a storage folder past the plan's storage, or the rest past the volume, stops it, saying which", () => {
+    const GB = 1024 ** 3;
+    const check = (size: { storage: number; rest: number; quota?: number }) =>
+      preChecks({ devices: [host], maxDevices: { mac: 1, mobile: 2 }, schedules: [], skills: [], size }).find((c) => c.name === "Size")!;
+    expect(check({ storage: 4 * GB, rest: 0.5 * GB, quota: 10 * GB })).toEqual({
+      name: "Size",
+      ok: true,
+      detail: "4.5 GB to move, within your plan.",
+    });
+    expect(check({ storage: 140 * GB, rest: 2 * GB, quota: 100 * GB })).toEqual({
+      name: "Size",
+      ok: false,
+      detail:
+        "Too big for the cloud: your storage folder holds 140 GB and your plan's storage holds 100 GB. Delete some files first, or choose a bigger plan.",
+    });
+    expect(check({ storage: 0, rest: 12 * GB, quota: 10 * GB })).toEqual({
+      name: "Size",
+      ok: false,
+      detail:
+        "Too big for the cloud: everything outside the storage folder comes to 12 GB and the cloud holds 10 GB of it. Delete some files first.",
+    });
+    expect(check({ storage: 11 * GB, rest: 12 * GB, quota: 10 * GB }).detail).toContain(
+      "your plan's storage holds 10 GB, and everything outside",
+    );
+    // An app that doesn't send the plan's storage: only the volume is checked.
+    expect(check({ storage: 400 * GB, rest: 1 * GB }).ok).toBe(true);
+  });
+
   test("tasks and skills that use the Mac's own apps are listed, without stopping it", () => {
     const task = { kind: "task", title: "Morning texts", prompt: "Read my Messages", paused: false } as Schedule;
     const plain = { kind: "task", title: "News", prompt: "Summarize the news", paused: false } as Schedule;

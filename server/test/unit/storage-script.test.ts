@@ -31,3 +31,20 @@ test("what could break out of the shell or the bucket is refused", () => {
   expect(check({ ...FILE, endpoint: "http://plain.example" }).out).toContain("bad endpoint");
   expect(check({ ...FILE, quotaGb: "10; rm" }).out).toContain("bad quota");
 });
+
+// D234: the storage folder is encrypted with a key the cloud makes per assistant (base64 of its PEM).
+const PEM = (await import("node:crypto"))
+  .generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .privateKey.export({ type: "pkcs1", format: "pem" });
+
+test("with encryptKey the folder is formatted encrypted", () => {
+  expect(check({ ...FILE, encryptKey: Buffer.from(PEM).toString("base64") })).toEqual({
+    code: 0,
+    out: "storage: ok (krewbot-staging-0b9c, 10 GiB, encrypted)\n",
+  });
+});
+
+test("an encryptKey that isn't a base64 private key is refused, not ignored", () => {
+  expect(check({ ...FILE, encryptKey: "a$(id)" }).out).toContain("bad encryption key");
+  expect(check({ ...FILE, encryptKey: Buffer.from("not a key").toString("base64") }).out).toContain("bad encryption key");
+});

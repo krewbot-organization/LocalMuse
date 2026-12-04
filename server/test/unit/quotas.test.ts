@@ -90,3 +90,39 @@ test("D229: on a Mac or the person's own server only the devices are watched: a 
   expect(q.takeAgentNotes()).toEqual([]);
   expect(q.status()).toBe("- Paired Macs: 0 of 2 (0%)\n- Paired iPhones and iPads: 0 of 3 (0%)");
 });
+
+test("D235: the month's running hours are watched at 80% and 95%, shown in the status, and only hosted", () => {
+  let hosted = true;
+  const hours = { used: 100, budget: 232 };
+  const q = new Quotas({
+    hosted: () => hosted,
+    volume: "/data",
+    storage: () => undefined,
+    hours: () => hours,
+    statfs: () => ({ total: 0, free: 0 }),
+  });
+  q.check();
+  expect(q.takeAgentNotes()).toEqual([]);
+  expect(q.status()).toBe("- Running hours this month (resets on the 1st, UTC): 100 of 232 hours (43%)");
+  hours.used = 190.5; // 82%
+  q.check();
+  const [note] = q.takeAgentNotes();
+  expect(note).toContain("Running hours this month (resets on the 1st, UTC): 82% used (190.5 of 232 hours)");
+  expect(note).toContain("Settings → Plan");
+  hours.used = 221; // 95%
+  q.check();
+  expect(q.takeAgentNotes()[0]).toContain("95% used");
+  hosted = false;
+  expect(q.status()).toBe("Nothing measurable here.");
+});
+
+test("D235: a warning on a quota the plan sets says a bigger plan has more, and that only the owner can change it", () => {
+  const { q, disks } = setup();
+  disks["/data/files/storage"]!.free = 1 * GB;
+  q.check();
+  expect(q.takeAgentNotes()[0]).toContain("a bigger plan (Plus or Pro) has more: the account's owner can change it");
+  // The volume is the same size on every plan: no upgrade said for it.
+  disks["/data"]!.free = 1 * GB;
+  q.check();
+  expect(q.takeAgentNotes()[0]).not.toContain("bigger plan");
+});

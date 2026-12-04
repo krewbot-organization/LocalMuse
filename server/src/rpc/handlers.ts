@@ -8,7 +8,6 @@ import { macPermissions } from "../mac/mac-permissions.ts";
 import type { VaultInput } from "../vault/vault.ts";
 import type { Connector } from "../protocol/models.ts";
 import { PAGE_FILES } from "../memory/wiki.ts";
-import { SystemFiles } from "../files/system-files.ts";
 import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
 import { toConversation } from "../friends/friends.ts";
 import type { PublicJwk } from "../protocol/http.ts";
@@ -305,9 +304,9 @@ export function buildRouter(s: Services): RpcRouter {
     if (!device.isHost) throw RpcError.forbidden("A move to the cloud is started on the Mac that runs this assistant");
   };
   const moveError = (err: unknown) => RpcError.conflict(err instanceof Error ? err.message : String(err));
-  r.on("migration.cloud.start", async ({ maxDevices, oh }, { device }) => {
+  r.on("migration.cloud.start", async ({ maxDevices, oh, storageQuotaBytes }, { device }) => {
     hostOnly(device);
-    return s.migration.cloudStart(maxDevices, oh).catch((err) => {
+    return s.migration.cloudStart(maxDevices, oh, storageQuotaBytes).catch((err) => {
       throw moveError(err);
     });
   });
@@ -823,11 +822,16 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("memory.set", ({ page: name, text }) => page(name).set(text));
   r.on("memory.undo", ({ page: name }) => page(name).undo());
   r.on("memory.list", () => ({ pages: s.wiki.pages().map(({ page, title }) => ({ page, title })) }));
-  // Library → System files on the Mac: the assistant's folder (~/KrewBot), any text file read and saved.
-  const files = new SystemFiles({ root: s.paths.userDir, soul: s.soul, memoryPage: (name) => s.memoryPage(name) });
+  // Library → System files on the Mac: the assistant's folder (~/KrewBot), any text file read and saved, any file
+  // downloaded (GET /files/<path>) and deleted (cloud D232).
+  const files = s.systemFiles;
   r.on("files.list", async ({ path }) => ({ files: await files.list(path) }));
   r.on("files.get", ({ path }) => files.get(path));
   r.on("files.set", ({ path, text, modifiedAt }) => files.set(path, text, modifiedAt));
+  r.on("files.delete", async ({ path }) => {
+    await files.delete(path);
+    return { ok: true };
+  });
 
   r.on("tailscale.status", () => s.tailscale.state());
   // Signing in is asking for the built-in node: it's turned on first (settings.json tailscale.enabled).

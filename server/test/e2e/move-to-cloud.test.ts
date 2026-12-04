@@ -5,7 +5,7 @@
 // its KrewBot account (the target placed with the account's owner hash and root, D165) and is left with a
 // read-only local copy that goes after 7 days.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kvSet } from "../../src/db/database.ts";
@@ -163,6 +163,24 @@ describe("moving a Mac's assistant to the cloud", () => {
     expect(cloud.requests).toHaveLength(0);
   });
 
+  test("pre-checks (D232): a storage folder past the plan's storage stops it before anything is asked, saying so", async () => {
+    const big = join(t.dirs.userDir, "storage", "huge.bin");
+    writeFileSync(big, "");
+    truncateSync(big, 2 * 1024 ** 3); // sparse: 2 GB as the move counts it, nothing on disk
+    try {
+      const step = await t.host.call("migration.cloud.start", { maxDevices, oh: leeOh, storageQuotaBytes: 1024 ** 3 });
+      expect(step.send).toBeUndefined();
+      expect(step.status.phase).toBe("failed");
+      expect(step.status.checks.find((c) => c.name === "Size")).toMatchObject({
+        ok: false,
+        detail: expect.stringContaining("your storage folder holds 2 GB and your plan's storage holds 1 GB"),
+      });
+      expect(cloud.requests).toHaveLength(0);
+    } finally {
+      rmSync(big);
+    }
+  });
+
   test("without the move key's ID it doesn't ask the cloud at all: it couldn't check the ticket", async () => {
     const keyless = new Migration({
       services: t.app.services,
@@ -225,6 +243,8 @@ describe("moving a Mac's assistant to the cloud", () => {
     // The data the move takes along.
     const reply = await t.ask(t.mainChatId, "remember the milk");
     writeFileSync(join(t.dirs.userDir, "workspace", "plan.md"), "v1");
+    // D232: the Mac's storage folder goes into the cloud's storage folder (here a plain one: no bucket in tests).
+    writeFileSync(join(t.dirs.userDir, "storage", "trip.mov"), "MOVIE");
 
     await viaApp(cloud.url, await t.host.call("migration.cloud.start", { maxDevices, oh: leeOh }), (a) =>
       t.host.call("migration.cloud.answer", a),
@@ -247,6 +267,7 @@ describe("moving a Mac's assistant to the cloud", () => {
     expect((await fromPrivateJwk(theirs)).id).toBe((await fromPrivateJwk(mine)).id);
     expect(await moved.app.services.secrets.get(ATTEST_SECRET)).toBeString();
     expect(readFileSync(join(moved.dirs.userDir, "workspace", "plan.md"), "utf8")).toBe("v1");
+    expect(readFileSync(join(moved.dirs.userDir, "storage", "trip.mov"), "utf8")).toBe("MOVIE");
     const chat = moved.app.services.chats.listMessages(t.mainChatId).messages;
     expect(JSON.stringify(chat)).toContain(reply.id);
 

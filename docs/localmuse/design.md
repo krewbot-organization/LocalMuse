@@ -974,7 +974,9 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     as a table (Name, Type, Last modified, Size), folders first, a folder opening in place. Any text file opens
     to read and save (`files.list/get/set`); hidden files and symlinks are left out, and a save over a newer
     change is refused. A memory page saved there is the user's edit (`Edit X`, so the passes keep its lines);
-    `INDEX.md` is read-only, rebuilt by code.
+    `INDEX.md` is read-only, rebuilt by code. Any file, big ones included, gets Quick Look, Save (a download with
+    progress, `GET /files/<path>` or a relay file channel's `file` op, streamed) and Delete (`files.delete`; not a
+    memory page: the assistant forgets those) (cloud D232). The iPhone has no System files.
 
 ## 8. Agent tools: our MCP endpoint
 
@@ -2393,7 +2395,10 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
 
 - **Mac:**
   - The database, attachments and settings are in `~/Library/Application Support/KrewBot/`.
-  - The **wiki, workspace, skills and Spaces** are in the visible `~/KrewBot/`.
+  - The **wiki, workspace, skills and Spaces** are in the visible `~/KrewBot/`, and so is **`storage/`**, where the
+    agent puts large files (cloud D232: a plain folder on a Mac or a person's own server; hosted, the cloud storage
+    mounted there, D227). A move to the cloud carries it into the cloud storage, and stops before it starts when it's
+    over the plan's storage or the rest is over the volume's 10 GB, saying which.
   - Time Machine covers both, and the database is backed up with SQLite's backup API.
 - **Container:** everything is in the `/data` volume, and backing it up is the user's job (the README
   explains how).
