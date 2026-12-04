@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.2...v1.1.0) (2026-12-04)
+
+
+### Features
+
+* plan screen, storage everywhere, encrypted storage, system files download (cloud D231–D236) ([#103](https://github.com/krewbot-organization/LocalMuse/issues/103)) ([b602784](https://github.com/krewbot-organization/LocalMuse/commit/b60278484a97bc974b3e802af55b10871f2dca68))
+
+
+### Bug Fixes
+
+* **ci:** park the virtual screen's pointer, so a stray move can't end a test's drag ([#113](https://github.com/krewbot-organization/LocalMuse/issues/113)) ([6c06ef9](https://github.com/krewbot-organization/LocalMuse/commit/6c06ef9c4bf4c09f2d86a8845765026fa5573c8a))
+
 ## [1.0.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.1...v1.0.2) (2026-12-04)
 
 
