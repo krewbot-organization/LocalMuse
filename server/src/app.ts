@@ -942,6 +942,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const storage = existsSync(paths.storage) && statSync(paths.storage).dev !== statSync(paths.userDir).dev ? [paths.storage] : [];
   // D229: the quotas the agent should see coming.
   const quotas = new Quotas({
+    hosted: () => runsOn() === "hosted",
     volume: paths.dataDir,
     storage: () => storage[0],
     scratch: scratchDir(paths.dataDir),
