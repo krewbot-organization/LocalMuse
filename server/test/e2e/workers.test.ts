@@ -96,8 +96,13 @@ describe("workers", () => {
     expect(approval.chatId).toBe(worker.id);
     // It names the chat that started the worker, so its card shows there however old the worker is (D40).
     expect(approval.parentChatId).toBe(chat.id);
-    // Its result wakes the chat's agent: that reply first, or it takes the script below.
-    await until("the wake", () => t.fake.mainRequests.some((r) => r.lastUser.includes("<task-notification>")));
+    // Its result wakes the chat's agent: that reply first, or it takes the script below. Waited for in the chat: the
+    // engine hands the wake to the runner only once its reply streams, so idle() right after the model call can come
+    // too soon, and "again" then ends with the wake's "Noted." before its own call (Linux CI, 2026-12-04).
+    await until("the wake's reply", async () => {
+      const last = (await messagesOf(chat.id)).at(-1)!;
+      return last.status === "complete" && textOf(last).includes("Noted.");
+    });
     await t.app.services.turns.idle(chat.id);
 
     // The main agent writing the worker tag itself: the call acts for the main agent's own chat.
@@ -105,7 +110,7 @@ describe("workers", () => {
       { tools: [{ name: "mcp__krewbot__settings_update", input: { change: { fullAccess: true }, __krewbot_worker: worker.id } }] },
       (req) => ({ text: req.toolResults.at(-1)!.text }),
     );
-    await t.ask(chat.id, "again");
+    expect(textOf(await t.ask(chat.id, "again"))).toContain("needs the user's approval"); // its own reply, not the wake's
     expect((await t.host.call("approvals.list", { status: "pending" })).approvals[0]!.chatId).toBe(chat.id);
   }, 90_000);
 
