@@ -426,8 +426,8 @@ function toApproval(r: Row): Approval {
     const warning = asks.map((x) => alwaysWarning(x.kind, x.scope)).find(Boolean);
     if (warning) a.alwaysWarning = warning;
     // A vault secret's Always says what it covers (security audit 2026-12-03, #18): any command naming the host.
-    if (asks.length === 1 && asks[0]!.kind === "vault-send")
-      a.alwaysLabel = `Always ${describeKind("vault-send", asks[0]!.scope).replace(/^U/, "u")}`;
+    // With another ask on the same card (an upload, #35) the label names both, as the Always covers both.
+    if (asks.some((x) => x.kind === "vault-send")) a.alwaysLabel = `Always ${asks.map((x) => describeKind(x.kind, x.scope).replace(/^./, (c) => c.toLowerCase())).join(", and ")}`;
   }
   // The way through the sandbox (a command, or one file): its card can also turn full access on (approvals.decide).
   if (r.tool === OUTSIDE_SANDBOX_TOOL || r.tool === USE_FILE_TOOL) a.offersFullAccess = true;

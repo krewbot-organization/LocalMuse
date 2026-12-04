@@ -117,7 +117,9 @@ describe("vault", () => {
     // it covers any command naming the host (security audit 2026-12-03, #18).
     for (const c of cards) {
       expect(c.scope).toBe("gh-token → github.com");
-      expect(c.alwaysLabel).toBe("Always use “gh-token” in commands that mention github.com");
+      // -K reads a config file, which is also an upload (#35): that card names both, as its Always covers both.
+      const upload = c.action.includes(" -K ") ? "send data out to github.com, and " : "";
+      expect(c.alwaysLabel).toBe(`Always ${upload}use “gh-token” in commands that mention github.com`);
       await t.host.call("approvals.decide", { id: c.id, decision: "reject" });
     }
   }, 60_000);
