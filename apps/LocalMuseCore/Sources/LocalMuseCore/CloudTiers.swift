@@ -102,6 +102,9 @@ public struct PlanFacts: Equatable, Sendable {
     }
 
     public var tier: CloudTier
+    /// Whether `tier` is known: the account lists the assistant (an admin's is Base). A guest's account doesn't (D196),
+    /// so a guest's plan isn't shown rather than guessed.
+    public var tierKnown: Bool
     /// The size the Machine runs now (D226): differs from `tier` until the next sleep or Apply now.
     public var size: CloudTier?
     public var storage: AccountStatus.Storage?
@@ -113,7 +116,11 @@ public struct PlanFacts: Equatable, Sendable {
     public var owner: Bool
     public var platform: Platform
 
-    public init(status: AccountStatus?, aid: String?, owner: Bool, platform: Platform) {
+    /// On the iPhone, whether this device's Apple ID holds the App Store subscription (`holdsSubscription`): only then
+    /// does a purchase in the group switch it rather than buy a second one, billed twice.
+    public var thisAppleID: Bool
+
+    public init(status: AccountStatus?, aid: String?, owner: Bool, platform: Platform, thisAppleID: Bool = true) {
         let a = status?.hostedAssistants.first { $0.aid == aid } ?? (aid == nil ? status?.hostedAssistants.first : nil)
         subscription = a?.subscription
         tier = a?.subscription?.tier.flatMap(CloudTier.init(rawValue:)) ?? .base
@@ -125,13 +132,31 @@ public struct PlanFacts: Equatable, Sendable {
         sellable = status?.sellable
         // A guest's account doesn't hold the assistant (D196): only its owner's lists it with its subscription.
         self.owner = owner && a != nil
+        tierKnown = a != nil
         self.platform = platform
+        self.thisAppleID = thisAppleID
+    }
+
+    /// This device's App Store entitlement is the account's subscription: one in force, bought for this account (or
+    /// for none named, as before sign-in came first).
+    public static func holdsSubscription(entitlement: CloudTier?, entitlementAccount: UUID?, account: UUID?) -> Bool {
+        guard entitlement != nil else { return false }
+        return entitlementAccount == nil || entitlementAccount == account
+    }
+
+    /// At purchase on the iPhone (D236): a plan can be bought when its product loaded and the App Store sells it here;
+    /// what isn't known yet doesn't hold it back (the purchase says what's wrong).
+    public static func appStoreSells(_ t: CloudTier, loaded: Bool?, sellable: AccountStatus.Sellable?) -> Bool {
+        if loaded == false { return false }
+        if let sold = sellable?.appstore, !sold.contains(t.rawValue) { return false }
+        return true
     }
 
     /// Whether the owner may change the plan here at all.
     public var canChange: Bool { owner && subscription.map { !$0.ended } == true }
 
     public func action(_ t: CloudTier) -> Action {
+        guard tierKnown else { return .none }
         if t == tier { return .current }
         guard canChange, let sub = subscription else { return .none }
         switch platform {
@@ -142,6 +167,8 @@ public struct PlanFacts: Equatable, Sendable {
         case .iPhone:
             // App Review's 3.1.3: never a Stripe purchase on the iPhone.
             if sub.stripe { return .elsewhere("Paid on your Mac: change it in KrewBot on your Mac.") }
+            // Another Apple ID bought it: a purchase here would be a second subscription, billed twice.
+            if !thisAppleID { return .elsewhere("Change it on the Apple ID that bought it.") }
             if let sold = sellable?.appstore, !sold.contains(t.rawValue) { return .none }
         }
         return t > tier ? .upgrade : .downgrade
@@ -189,5 +216,22 @@ public struct PlanFacts: Equatable, Sendable {
 
     static func day(_ seconds: Double, locale: Locale) -> String {
         Date(timeIntervalSince1970: seconds).formatted(.dateTime.month(.abbreviated).day().locale(locale))
+    }
+}
+
+/// Apply now's "Restarting…" (D231): shown from the tap until the Machine runs the plan it was asked for, the plan
+/// changes again, or two minutes go by (the status then says how it is).
+public struct ApplyNowState: Equatable, Sendable {
+    public var asked: (tier: CloudTier, at: Date)?
+
+    public init() {}
+
+    public static func == (a: Self, b: Self) -> Bool { a.asked?.tier == b.asked?.tier && a.asked?.at == b.asked?.at }
+
+    public mutating func applied(_ tier: CloudTier, at: Date = Date()) { asked = (tier, at) }
+
+    public func restarting(_ f: PlanFacts, now: Date = Date()) -> Bool {
+        guard let asked, asked.tier == f.tier, f.size != f.tier else { return false }
+        return now.timeIntervalSince(asked.at) < 120
     }
 }

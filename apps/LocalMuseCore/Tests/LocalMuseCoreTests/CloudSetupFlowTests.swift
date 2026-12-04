@@ -518,6 +518,20 @@ final class CloudSetupFlowTests: XCTestCase {
         XCTAssertEqual(flow.phase, .idle)
     }
 
+    // D231: with no server yet, Get another opens the plan screen (not a spinner: nothing is under way by then).
+    func testGetAnotherWithNoServerOpensThePlanScreen() async {
+        let backend = Backend(), store = Store()
+        backend.hosted = false
+        store.backend = backend
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.getAnother()
+        await settle(flow)
+        XCTAssertTrue(flow.choosing)
+        XCTAssertTrue(flow.presented)
+        XCTAssertFalse(flow.busy)
+        XCTAssertEqual(store.purchases, [])
+    }
+
     // D197: the owner's devices are told the subscription ended for this assistant only, and only once it has.
     func testPausedOnlyOnceItsOwnSubscriptionEnded() throws {
         var s = try JSONDecoder().decode(AccountStatus.self, from: Data(try AccountTests().vectors().status.plain.utf8))

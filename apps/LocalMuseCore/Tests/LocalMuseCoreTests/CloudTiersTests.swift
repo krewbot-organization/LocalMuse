@@ -105,4 +105,53 @@ final class CloudTiersTests: XCTestCase {
                                subscription: #"{"state":"active","autoRenew":true,"tier":"pro"}"#)
         XCTAssertNil(PlanFacts(status: small, aid: "A", owner: true, platform: .iPhone).downgradeWarning(to: .base))
     }
+
+    // Review of #103: on an iPhone whose Apple ID didn't buy the subscription, a purchase would be a second one,
+    // billed twice: no Upgrade or Downgrade there, and why.
+    func testAnotherAppleIDCantChangeItHere() throws {
+        let apple = try status(subscription: #"{"store":"appstore","state":"active","autoRenew":true,"tier":"plus"}"#)
+        let me = UUID(), other = UUID()
+        let notMine = PlanFacts.holdsSubscription(entitlement: nil, entitlementAccount: nil, account: me)
+        XCTAssertFalse(notMine)
+        let f = PlanFacts(status: apple, aid: "A", owner: true, platform: .iPhone, thisAppleID: notMine)
+        XCTAssertEqual(f.action(.pro), .elsewhere("Change it on the Apple ID that bought it."))
+        XCTAssertEqual(f.action(.plus), .current)
+        XCTAssertFalse(PlanFacts.holdsSubscription(entitlement: .plus, entitlementAccount: other, account: me), "another account's")
+        XCTAssertTrue(PlanFacts.holdsSubscription(entitlement: .plus, entitlementAccount: me, account: me))
+        XCTAssertTrue(PlanFacts.holdsSubscription(entitlement: .plus, entitlementAccount: nil, account: me))
+        let mine = PlanFacts(status: apple, aid: "A", owner: true, platform: .iPhone, thisAppleID: true)
+        XCTAssertEqual(mine.action(.pro), .upgrade)
+    }
+
+    // Review of #103: at purchase, a plan whose product didn't load, or not sold in the App Store here, can't be chosen.
+    func testThePickerOffersOnlyWhatsForSale() {
+        XCTAssertTrue(PlanFacts.appStoreSells(.pro, loaded: nil, sellable: nil), "nothing known yet: the purchase says")
+        XCTAssertFalse(PlanFacts.appStoreSells(.pro, loaded: false, sellable: nil))
+        XCTAssertFalse(PlanFacts.appStoreSells(.pro, loaded: true, sellable: .init(appstore: ["base", "plus"], stripe: [])))
+        XCTAssertTrue(PlanFacts.appStoreSells(.plus, loaded: true, sellable: .init(appstore: ["base", "plus"], stripe: [])))
+    }
+
+    // Review of #103: a guest's account doesn't list the assistant: its plan isn't shown as Base, it isn't shown.
+    func testAGuestsPlanIsntGuessed() throws {
+        let theirs = try status(subscription: #"{"state":"active","autoRenew":true,"tier":"pro"}"#)
+        let guest = PlanFacts(status: theirs, aid: "not-on-this-account", owner: false, platform: .iPhone)
+        XCTAssertFalse(guest.tierKnown)
+        XCTAssertEqual(CloudTier.allCases.map(guest.action), [.none, .none, .none], "no plan marked current")
+        XCTAssertTrue(PlanFacts(status: theirs, aid: "A", owner: true, platform: .iPhone).tierKnown)
+    }
+
+    // Review of #103: Apply now's "Restarting…" ends once the Machine runs the plan, the plan changes, or after 2 min.
+    func testRestartingEnds() throws {
+        let waiting = try status(assistant: #","size":"base""#, subscription: #"{"state":"active","autoRenew":true,"tier":"plus"}"#)
+        let done = try status(assistant: #","size":"plus""#, subscription: #"{"state":"active","autoRenew":true,"tier":"plus"}"#)
+        let changed = try status(assistant: #","size":"base""#, subscription: #"{"state":"active","autoRenew":true,"tier":"pro"}"#)
+        let t0 = Date()
+        var a = ApplyNowState()
+        XCTAssertFalse(a.restarting(PlanFacts(status: waiting, aid: "A", owner: true, platform: .iPhone), now: t0))
+        a.applied(.plus, at: t0)
+        XCTAssertTrue(a.restarting(PlanFacts(status: waiting, aid: "A", owner: true, platform: .iPhone), now: t0.addingTimeInterval(30)))
+        XCTAssertFalse(a.restarting(PlanFacts(status: done, aid: "A", owner: true, platform: .iPhone), now: t0.addingTimeInterval(30)))
+        XCTAssertFalse(a.restarting(PlanFacts(status: changed, aid: "A", owner: true, platform: .iPhone), now: t0.addingTimeInterval(30)))
+        XCTAssertFalse(a.restarting(PlanFacts(status: waiting, aid: "A", owner: true, platform: .iPhone), now: t0.addingTimeInterval(121)))
+    }
 }

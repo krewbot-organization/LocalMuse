@@ -163,6 +163,7 @@ public final class CloudSetupFlow {
     /// Settings → Account's "Get another private server" (D200): one hosted server per account for now, so with one
     /// it says so and starts no purchase; with none (or only one whose subscription ended), the usual setup.
     public func getAnother() {
+        var none = false
         run {
             do {
                 if try await self.backend.hasHostedAssistant() {
@@ -173,8 +174,10 @@ public final class CloudSetupFlow {
                 self.notice = error.localizedDescription
                 return
             }
-            // D231: the plan screen first, as at any purchase.
-            self.choose()
+            none = true
+        } then: {
+            // D231: the plan screen first, as at any purchase (once the check is over: nothing is under way then).
+            if none { self.choose() }
         }
     }
 
@@ -244,11 +247,12 @@ public final class CloudSetupFlow {
     private func mine(_ account: UUID?) -> Bool { account == nil || account == backend.purchaseToken }
 
     /// One thing at a time: asking again while one is under way joins it.
-    private func run(_ body: @escaping () async -> Void) {
+    private func run(_ body: @escaping () async -> Void, then: @escaping () -> Void = {}) {
         guard work == nil else { return }
         work = Task {
             await body()
             self.work = nil
+            then()
             if self.approvalWhileBusy {
                 self.approvalWhileBusy = false
                 self.resume()

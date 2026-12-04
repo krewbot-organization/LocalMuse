@@ -22,6 +22,8 @@ public protocol CloudStore: AnyObject {
     var loadNote: String { get }
     /// "1 week free, then $19.99/month", in the person's currency (D231: each plan's).
     func priceText(_ tier: CloudTier) -> String
+    /// Whether the App Store's product for `tier` loaded (nil: none loaded yet, nothing known).
+    func loaded(_ tier: CloudTier) -> Bool?
     func start() async
     func purchase(_ tier: CloudTier, account: UUID?) async throws -> PurchaseOutcome
     func restore() async throws -> String?
@@ -29,6 +31,7 @@ public protocol CloudStore: AnyObject {
 
 public extension CloudStore {
     func purchase(account: UUID?) async throws -> PurchaseOutcome { try await purchase(.base, account: account) }
+    func loaded(_ tier: CloudTier) -> Bool? { nil }
 }
 
 @MainActor
@@ -42,6 +45,7 @@ public final class CloudSubscription: CloudStore {
     /// Base's product as the App Store has it (its price in the person's currency); nil until loaded or when the
     /// store can't be reached.
     public var product: Product? { products[.base] }
+    public func loaded(_ tier: CloudTier) -> Bool? { products.isEmpty ? nil : products[tier] != nil }
     /// Each plan's product, once loaded.
     public private(set) var products: [CloudTier: Product] = [:]
     /// The plan the subscription in force pays for (its product), if any.

@@ -90,7 +90,10 @@ struct PlanPicker: View {
             VStack(spacing: 18) {
                 Text("No Mac needed. We run your assistant for you, 24/7. Change plans any time.")
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                PlanView(price: { store.priceText($0) }, selection: $selection)
+                // D236: a plan whose product didn't load, or that the App Store doesn't sell here, can't be chosen.
+                PlanView(price: { store.priceText($0) }, selection: $selection,
+                         unavailable: { PlanFacts.appStoreSells($0, loaded: store.loaded($0), sellable: KrewBotAccount.shared.status?.sellable)
+                             ? nil : "Not available right now" })
                 Button(store.buyTitle, action: buy)
                     .buttonStyle(MusePrimaryButtonStyle())
                     .controlSize(.large)
@@ -113,7 +116,9 @@ struct PlanSection: View {
     @State private var busy = false
     @State private var error: String?
     @State private var confirming: CloudTier?
-    @State private var applied = false
+    @State private var apply = ApplyNowState()
+    /// Re-read now and then, so "Restarting…" ends on its own (ApplyNowState's two minutes).
+    @State private var now = Date()
 
     private var facts: PlanFacts {
         #if os(iOS)
@@ -121,13 +126,21 @@ struct PlanSection: View {
         #else
         let platform = PlanFacts.Platform.mac
         #endif
-        return PlanFacts(status: account.status, aid: session.credentials.relay?.aid, owner: !session.isGuestHere, platform: platform)
+        #if os(iOS)
+        let mine = PlanFacts.holdsSubscription(entitlement: store.entitlementTier, entitlementAccount: store.entitlementAccount,
+                                               account: account.purchaseToken)
+        #else
+        let mine = true
+        #endif
+        return PlanFacts(status: account.status, aid: session.credentials.relay?.aid, owner: !session.isGuestHere, platform: platform,
+                         thisAppleID: mine)
     }
 
     var body: some View {
         let f = facts
         Section {
-            LabeledContent("Plan", value: f.tier.name).accessibilityIdentifier("plan.tier")
+            // A guest's account doesn't list the assistant: its plan isn't known here, so it isn't guessed.
+            if f.tierKnown { LabeledContent("Plan", value: f.tier.name).accessibilityIdentifier("plan.tier") }
             if let storage = f.storageText { LabeledContent("Storage used", value: storage).accessibilityIdentifier("plan.storage") }
             if let hours = f.hoursText { LabeledContent("Hours this month", value: hours).accessibilityIdentifier("plan.hours") }
             if let pending = f.pendingText() { Text(pending).foregroundStyle(.secondary).accessibilityIdentifier("plan.pending") }
@@ -136,8 +149,9 @@ struct PlanSection: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Takes effect at the next sleep.").accessibilityIdentifier("plan.nextSleep")
                     if f.owner {
-                        Button(applied ? "Restarting…" : "Apply now") { applyNow() }
-                            .disabled(busy || applied)
+                        let restarting = apply.restarting(f, now: now)
+                        Button(restarting ? "Restarting…" : "Apply now") { applyNow(f.tier) }
+                            .disabled(busy || restarting)
                             .accessibilityIdentifier("plan.applyNow")
                         Text("Restarts your assistant now, in about 10 seconds. Anything it's working on stops.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -152,7 +166,7 @@ struct PlanSection: View {
         }
         Section {
             PlanView(price: { price($0) }, selection: nil, unavailable: { f.action($0) == .notOnMac ? "Not yet available on the Mac" : nil },
-                     current: f.tier) { tier in button(tier, f) }
+                     current: f.tierKnown ? f.tier : nil) { tier in button(tier, f) }
                 .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
         } header: {
             Text("Plans")
@@ -160,6 +174,14 @@ struct PlanSection: View {
             Text(footer(f))
         }
         .task { try? await account.refresh() }
+        .task(id: apply) {
+            // While "Restarting…" shows: the status re-read, and the label let go after its two minutes.
+            while apply.restarting(facts, now: now), !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                now = Date()
+                try? await account.refresh()
+            }
+        }
         #if os(iOS)
         .task { await store.start() }
         #endif
@@ -222,7 +244,7 @@ struct PlanSection: View {
         }
     }
 
-    private func applyNow() {
+    private func applyNow(_ tier: CloudTier) {
         guard let aid = session.credentials.relay?.aid else { return }
         busy = true
         error = nil
@@ -230,7 +252,8 @@ struct PlanSection: View {
             defer { busy = false }
             do {
                 try await account.applyTier(aid: aid)
-                applied = true
+                now = Date()
+                apply.applied(tier, at: now)
             } catch { self.error = error.localizedDescription }
         }
     }
