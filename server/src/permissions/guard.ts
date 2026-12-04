@@ -2,6 +2,7 @@ import { isAbsolute, normalize, resolve } from "node:path";
 import { expandHome, forbiddenGroup, matchRule, strictest, type CompiledPolicy, type Tier } from "./policy.ts";
 import { commandScope, folderOf, KINDS, type KindId } from "./kinds.ts";
 import { parseShell } from "./shell-parse.ts";
+import { sendsData } from "./uploads.ts";
 
 /**
  * An engine-neutral tool call. Engine adapters translate their native tool calls into this shape
@@ -47,6 +48,11 @@ export interface GuardContext {
    * the user chose "Always allow" for on a "Use this file" card.
    */
   readOnlyRoots?: string[];
+  /**
+   * Sandboxed: the apps the sandbox lets the agent's commands drive, the ones set to Always for "Control other apps"
+   * (sandbox.ts allows Apple Events to just those). Driving any other app goes through run_outside_sandbox.
+   */
+  sandboxApps?: string[];
 }
 
 export function evaluate(call: NeutralCall, ctx: GuardContext): Verdict {
@@ -99,7 +105,13 @@ function evaluateBash(command: string, ctx: GuardContext): Verdict {
   const asks = new Map<string, { kind: KindId; scope: string }>();
   for (const cmd of parsed.commands) {
     // Expand ~ and $HOME in the command too, so `rm -rf ~` and `rm -rf $HOME` match the same rules.
-    const rule = matchRule(ctx.policy.bash, expandHome(cmd, ctx.policy.home));
+    const expanded = expandHome(cmd, ctx.policy.home);
+    // The whole command, and its subcommand alone (security audit #40): an allow must hold for both, so `gh auth token
+    // > view` isn't a read and `git -C . push` is a push. curl and wget sending data ask (#35).
+    let rule = [matchRule(ctx.policy.bash, expanded), matchRule(ctx.policy.bash, subcommandForm(expanded))].reduce((a, b) =>
+      strictest(a.tier, b.tier) === b.tier && b.tier !== a.tier ? b : a,
+    );
+    if (rule.tier === "allow" && sendsData(expanded)) rule = { tier: "ask", kind: "upload" };
     if (strictest(tier, rule.tier) !== tier || (rule.tier === tier && !worst)) {
       worst = cmd;
       if (rule.forbidden) group = rule.forbidden;
@@ -111,6 +123,12 @@ function evaluateBash(command: string, ctx: GuardContext): Verdict {
     }
   }
   if (tier === "deny") return forbidden(group ?? "admin", worst || command, command);
+  // The sandbox refuses Apple Events (security audit 2026-12-03, #9): an app not set to Always is driven from outside it.
+  const app = ctx.sandboxRoots
+    ? [...asks.values()].find((a) => a.kind === "control-apps" && !ctx.sandboxApps?.includes(a.scope))
+    : undefined;
+  if (app)
+    return { tier: "deny", block: "sandbox", reason: `Driving ${app.scope || "another app"} is outside your sandbox`, action: command };
   if (parsed.opaque.length) {
     if (tier === "allow") worst = `contains ${parsed.opaque.join(", ")}`;
     tier = "ask";
@@ -120,6 +138,23 @@ function evaluateBash(command: string, ctx: GuardContext): Verdict {
   if (tier === "ask" && asks.size) v.asks = [...asks.values()];
   if (asks.size === 1) Object.assign(v, [...asks.values()][0]);
   return v;
+}
+
+/** Options git takes before its subcommand, with a value as the next word. */
+const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix"]);
+
+/**
+ * A command as its subcommand reads: git without its global options (`git -C x -c a=b push` is `git push`), gh with its
+ * command and subcommand only (`gh pr list`, never what follows: an argument or a redirect named `view`).
+ */
+export function subcommandForm(command: string): string {
+  const words = command.split(" ");
+  const program = words[0]?.split("/").pop();
+  if (program === "gh") return ["gh", ...words.slice(1, 3)].join(" ");
+  if (program !== "git") return command;
+  let i = 1;
+  while (i < words.length && words[i]!.startsWith("-")) i += GIT_VALUE_OPTIONS.has(words[i]!) ? 2 : 1;
+  return ["git", ...words.slice(i)].join(" ");
 }
 
 /** The scope of a file read or edit that asks: the folder it's in. */

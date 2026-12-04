@@ -17,6 +17,8 @@ export interface Paths {
   certs: string;
   engineState: string;
   run: string;
+  /** The memory's git history (security audit 2026-12-03, #5): private, the folder holds only the pages. */
+  memoryHistory: string;
   memory: string;
   workspace: string;
   skills: string;
@@ -50,6 +52,7 @@ export function resolvePaths(dataDir: string, userDir: string): Paths {
     certs: join(dataDir, "certs"),
     engineState: join(dataDir, "engines"),
     run: join(dataDir, "run"),
+    memoryHistory: join(dataDir, "memory.git"),
     memory: join(userDir, "memory"),
     workspace: join(userDir, "workspace"),
     skills: join(userDir, "skills"),

@@ -112,6 +112,8 @@ export function canAlways(id: string | undefined, scope = ""): boolean {
   }
   // One app's one tool, never a whole app.
   if (k.scope === "tool") return /^[^/]+\/[^/]+$/.test(scope);
+  // An app that runs whatever it's told (a shell, a script, a file it opens) always asks (security audit #9).
+  if (id === "control-apps") return !runsCode(scope);
   return true;
 }
 
@@ -250,6 +252,9 @@ const LINKS: Record<string, string> = {
 };
 /** Apps that run what they're given to open (a script, a workflow): opening a file with one has no Always. */
 const RUNNERS = /^(terminal|iterm2?|script editor|automator|shortcuts|python launcher|ghostty|warp|kitty|alacritty)(\.app)?$/i;
+/** And apps that run code when scripted (Finder opens a .command, System Events runs shells and clicks): no Always to drive them. */
+const SCRIPTED_RUNNERS = /^(finder|system events|shortcuts events|script debugger|keyboard maestro( engine)?|xcode|bbedit)(\.app)?$/i;
+export const runsCode = (app: string) => RUNNERS.test(app.trim()) || SCRIPTED_RUNNERS.test(app.trim());
 
 /**
  * The card for a command run outside the sandbox that only starts an app (security review 2026-11-25): the

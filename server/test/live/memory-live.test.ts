@@ -101,7 +101,9 @@ live(
     await t.host.call("approvals.decide", { id: card.id, decision: "approve" });
     await until("Giulia gone", () => !t.app.services.wiki.pages().some((p) => /giulia/i.test(p.title)), 180_000);
     await t.app.services.turns.idle(other.id);
-    const objects = Bun.spawnSync(["git", "cat-file", "--batch-all-objects", "--batch"], { cwd: memory }).stdout.toString();
+    const objects = Bun.spawnSync(["git", "--git-dir", join(t.dirs.dataDir, "memory.git"), "cat-file", "--batch-all-objects", "--batch"], {
+      cwd: memory,
+    }).stdout.toString();
     expect(objects.toLowerCase()).not.toContain("giulia");
     expect(facts().some((f) => /giulia/i.test(f.text + f.quote))).toBe(false);
     log("after forget: MEMORY.md + USER.md + INDEX.md", read("MEMORY.md") + read("USER.md") + read("INDEX.md"));

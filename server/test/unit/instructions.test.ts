@@ -6,8 +6,9 @@ import { buildSystemInstructions, jobSystemPrompt, setupStepsHere } from "../../
 import { Wiki } from "../../src/memory/wiki.ts";
 
 async function memory() {
-  const dir = mkdtempSync(join(tmpdir(), "lm-instructions-"));
-  const wiki = new Wiki(dir);
+  const root = mkdtempSync(join(tmpdir(), "lm-instructions-"));
+  const dir = join(root, "memory");
+  const wiki = new Wiki(dir, join(root, "memory.git"));
   await wiki.init();
   return { dir, wiki };
 }

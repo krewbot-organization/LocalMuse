@@ -73,7 +73,7 @@ import { ModelCatalog } from "./runtime/model-catalog.ts";
 import { Metrics } from "./telemetry/metrics.ts";
 import { Usage } from "./telemetry/usage.ts";
 import { SubscriptionSignIn } from "./runtime/sign-in.ts";
-import { friendSessionProfile, fullAccessProfile, sandboxedProfile, type SandboxPaths } from "./permissions/sandbox.ts";
+import { bundleIdOf, friendSessionProfile, fullAccessProfile, sandboxedProfile, type SandboxPaths } from "./permissions/sandbox.ts";
 import { HarnessGate } from "./browser/harness-gate.ts";
 import { outsideSandboxTools } from "./mcp/tools/outside-sandbox.ts";
 import type { Platform, ServerInfo } from "./protocol/models.ts";
@@ -98,7 +98,7 @@ import { GatewayClock, InProcessClock, isUserAction, type WakeClock } from "./co
 import { DirectReach, type DirectReachDeps } from "./net/direct-reach.ts";
 import type { Reachability } from "./net/reachability.ts";
 import { Push } from "./push/push.ts";
-import { engineHome, engineWrapper, engineWrapperDir, shareWithEngine } from "./core/engine-user.ts";
+import { engineHome, engineWrapper, engineWrapperDir, guardPluginDir, shareWithEngine } from "./core/engine-user.ts";
 import { FileSecretStore, KeychainSecretStore, secretKey, type SecretStore } from "./secrets/secret-store.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings/settings.ts";
@@ -913,7 +913,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     tellAgent: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
   });
   const attachments = new AttachmentStore(db, paths.attachments, paths.workspace);
-  const wiki = new Wiki(paths.memory);
+  const wiki = new Wiki(paths.memory, paths.memoryHistory);
   await wiki.init();
   // Gmail, Google Calendar/Drive and Outlook connect through Composio now (R4): old accounts go, once.
   await retireGoogleOutlook({ db, secrets, notify, ...(opts.googleRevokeUrl ? { revokeUrl: opts.googleRevokeUrl } : {}) });
@@ -964,11 +964,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
     paths.attachments,
     join(paths.dataDir, "tailscale"),
     join(paths.dataDir, "browser"),
+    // The memory's history (security audit #5): only the server's git touches it.
+    paths.memoryHistory,
   ].map(real);
   // The whole private data folder is off-limits to the agent's tools. In the container the user folder
   // (workspace, wiki, skills) sits inside it, so there each private entry is protected by name instead.
   const userInsideData = paths.userDir.startsWith(`${paths.dataDir}/`);
-  const privateEntries = [...protectedPaths, join(paths.dataDir, "secret.key"), paths.engineState, paths.run, engineWrapperDir(paths)];
+  const privateEntries = [
+    ...protectedPaths,
+    join(paths.dataDir, "secret.key"),
+    paths.engineState,
+    paths.run,
+    engineWrapperDir(paths),
+    guardPluginDir(paths),
+  ];
   const policy: CompiledPolicy = buildPolicy({
     home,
     protectedDirs: userInsideData
@@ -992,10 +1001,22 @@ export async function startApp(opts: AppOptions): Promise<App> {
       real(dirname(engineBinaries.opencode)),
       // browser-harness and its Python (uv), for the gate (proof of concept).
       ...(harnessGate.available ? [real(join(home, ".local/share/uv")), real(join(home, ".local/bin"))] : []),
+      real(guardPluginDir(paths)),
     ],
     protectedPaths,
+    // The sandbox wrappers and the guard plugin: read, never written, in every mode (security audit #8, #65).
+    readOnly: [real(paths.run), real(guardPluginDir(paths))],
     closedPorts,
   };
+  // The apps set to Always for "Control other apps" that the sandbox lets the agent drive (security audit #9, UX 5).
+  const sandboxApps = () =>
+    approvals
+      .alwaysList()
+      .filter((a) => a.kind === "control-apps")
+      .flatMap((a) => {
+        const id = bundleIdOf(a.scope);
+        return id ? [{ app: a.scope, id }] : [];
+      });
   const useSandbox = opts.sandbox ?? process.platform === "darwin";
 
   // ---- engine ----
@@ -1030,6 +1051,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const opencode = new OpenCodeEngine({
     stateDir: join(paths.engineState, "opencode"),
     runDir: paths.run,
+    pluginDir: guardPluginDir(paths),
     executable: opencodeExecutable,
     skillsPath: skills.exposedSkillsDir,
     provider: () => settings.model.provider,
@@ -1334,8 +1356,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
             ...storage,
           ],
       readOnlyRoots: claudeCodeSkillDirs(),
+      sandboxApps: sandboxApps().map((a) => a.app),
     }),
-    sandboxProfile: () => (useSandbox ? (fullAccess() ? fullAccessProfile(sandboxPaths) : sandboxedProfile(sandboxPaths)) : undefined),
+    sandboxProfile: () =>
+      useSandbox
+        ? fullAccess()
+          ? fullAccessProfile(sandboxPaths)
+          : sandboxedProfile({ ...sandboxPaths, appleEvents: sandboxApps().map((a) => a.id) })
+        : undefined,
     mcpUrl: `${internalBase}${MCP_PATH}`,
     keepOpenMs: () => opts.keepOpenMs ?? settings.keepOpenMinutes * 60_000,
     ...(opts.resultWindowMs !== undefined ? { resultWindowMs: () => opts.resultWindowMs! } : {}),
@@ -1534,6 +1562,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             folders: [real(friendRoot)],
             readable: [...sandboxPaths.readable, real(paths.run)],
             protectedPaths,
+            readOnly: sandboxPaths.readOnly,
             tmp: [],
             remote: remotePort(modelAccess.endpoint().baseUrl),
           })

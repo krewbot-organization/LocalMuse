@@ -1,7 +1,7 @@
 import { WORKER_NOTE } from "../../memory/instructions.ts";
 import { once } from "node:events";
 import { LIMIT_WAIT_MS, limitFromClaudeError, limitFromClaudeEvent, type ModelLimit } from "../model-limit.ts";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { maskDeep } from "../../vault/vault.ts";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -16,6 +16,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { spawn } from "node:child_process";
 import { logger } from "../../core/log.ts";
+import { writeInside } from "../../core/no-links.ts";
 import { sha256Hex } from "../../core/ids.ts";
 import type { NeutralCall } from "../../permissions/guard.ts";
 import type { SearchResult } from "../../search/web-search.ts";
@@ -220,19 +221,20 @@ export class ClaudeEngine implements ModelRuntime {
     };
   }
 
-  /** A tiny script that runs the engine under sandbox-exec with the given profile (design §9 layer C). */
+  /**
+   * A tiny script that runs the engine under sandbox-exec with the given profile (design §9 layer C). Both written
+   * again before every start (security audit 2026-12-03, #65): the run folder is closed to the agent's writes in every
+   * profile, and a file it changed while that wasn't so never survives into the next start.
+   */
   private async sandboxWrapper(profile: string): Promise<string> {
     const hash = (await sha256Hex(profile + this.executable)).slice(0, 16);
-    const profilePath = join(this.opts.runDir, `sandbox-${hash}.sb`);
-    const scriptPath = join(this.opts.runDir, `claude-sandboxed-${hash}`);
-    if (!existsSync(scriptPath)) {
-      writeFileSync(profilePath, profile, { mode: 0o600 });
-      writeFileSync(scriptPath, `#!/bin/sh\nexec /usr/bin/sandbox-exec -f '${profilePath}' '${this.executable}' "$@"\n`, {
-        mode: 0o700,
-      });
-      chmodSync(scriptPath, 0o700);
-    }
-    return scriptPath;
+    const profileName = `sandbox-${hash}.sb`;
+    const scriptName = `claude-sandboxed-${hash}`;
+    // In one step each: a process starting now never reads half a file.
+    writeInside(this.opts.runDir, profileName, profile, 0o600);
+    const script = `#!/bin/sh\nexec /usr/bin/sandbox-exec -f '${join(this.opts.runDir, profileName)}' '${this.executable}' "$@"\n`;
+    writeInside(this.opts.runDir, scriptName, script, 0o700);
+    return join(this.opts.runDir, scriptName);
   }
 }
 

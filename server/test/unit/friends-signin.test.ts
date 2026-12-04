@@ -24,6 +24,7 @@ test("a separate OpenCode gets the owner's ChatGPT sign-in without its refresh t
   const owner = new OpenCodeEngine({
     stateDir: join(root, "owner"),
     runDir: join(root, "owner-run"),
+    pluginDir: join(root, "plugin"),
     provider: () => "chatgpt-subscription",
     fastModel: () => undefined,
     mcpCatalogToken: "x",
@@ -58,6 +59,7 @@ test("API keys and the free models have nothing to hand over", async () => {
     const e = new OpenCodeEngine({
       stateDir: join(root, provider),
       runDir: join(root, `${provider}-run`),
+      pluginDir: join(root, "plugin"),
       provider: () => provider,
       fastModel: () => undefined,
       mcpCatalogToken: "x",

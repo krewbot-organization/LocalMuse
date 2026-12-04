@@ -71,12 +71,18 @@ struct ApprovalCard: View {
                     }
                     Text(approval.kind == "connection"
                          ? "Always allow sets this to Always in Settings → Connections, where you can put it back to Ask."
-                         : "Always allow stops asking for this. You can put it back to Ask in Settings → Privacy & Security.")
+                         : "\(alwaysLabel) stops asking for this. You can put it back to Ask in Settings → Privacy & Security.")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
         }
+    }
+
+    /// Driving an app (security audit #9, UX 5): Always for that app alone, which the sandbox then lets it drive.
+    private var alwaysLabel: String {
+        if approval.kind == "control-apps", let app = approval.scope, !app.isEmpty { return "Always for \(app)" }
+        return "Always allow"
     }
 
     @ViewBuilder private var buttons: some View {
@@ -93,7 +99,7 @@ struct ApprovalCard: View {
                 .accessibilityIdentifier("approval.fullAccess")
         }
         if approval.offersAlways == true {
-            Button("Always allow") { decide(true, always: true) }
+            Button(alwaysLabel) { decide(true, always: true) }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .accessibilityIdentifier("approval.always")
         }

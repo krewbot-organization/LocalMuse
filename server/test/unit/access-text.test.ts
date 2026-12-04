@@ -20,7 +20,7 @@ const dir = mkdtempSync(join(tmpdir(), "lm-access-"));
 const prompt = (sandboxed: boolean, runsOn: "mac" | "server" = "mac") =>
   buildSystemInstructions({
     assistantName: "Muse",
-    wiki: new Wiki(dir),
+    wiki: new Wiki(dir, `${dir}.git`),
     memoryDir: dir,
     workspaceDir: dir,
     skillsDir: dir,

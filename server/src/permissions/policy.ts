@@ -31,7 +31,9 @@ export const ASKS: RuleGroup[] = [
   { kind: "push-code", what: "pushing code (git push)", bash: [["git push*", "ask"]] },
   {
     kind: "upload",
-    what: "uploading or posting data (curl with -d, -F, -T or -X; wget --post)",
+    // These globs, and curl's and wget's arguments read as they read them (uploads.ts, security audit #35): a speed
+    // bump, not a boundary (a GET with data in its URL, or code in another language, still sends; permissions.md).
+    what: "uploading or posting data (curl with a body, form, file or method: -d, --data…, --json, -F, -T, -X, @file; wget --post…, --body…, --method)",
     bash: [
       ["curl *-d*", "ask"],
       ["curl *--data*", "ask"],
