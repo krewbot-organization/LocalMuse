@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.0...v1.2.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **security:** 2026-12-03 audit fixes ([#104](https://github.com/krewbot-organization/LocalMuse/issues/104)) ([a627199](https://github.com/krewbot-organization/LocalMuse/commit/a627199125cc0724665dd053827ff47e47cf75a4))
+
 ## [1.2.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.1...v1.2.0) (2026-12-04)
 
 
