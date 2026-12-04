@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.1...v1.2.0) (2026-12-04)
+
+
+### Features
+
+* guests see the assistant's plan from its server (D235) ([#115](https://github.com/krewbot-organization/LocalMuse/issues/115)) ([7e1418c](https://github.com/krewbot-organization/LocalMuse/commit/7e1418cde6638fe3f8733e716bf52c84af301bd6))
+* **ios:** System files on iPhone get Quick Look, Save/Share and Delete, like the Mac (D232) ([#116](https://github.com/krewbot-organization/LocalMuse/issues/116)) ([1ac7f78](https://github.com/krewbot-organization/LocalMuse/commit/1ac7f784f5b58fd2f8431d8b6556f6ebafe63ed2))
+
 ## [1.1.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.0...v1.1.1) (2026-12-04)
 
 
