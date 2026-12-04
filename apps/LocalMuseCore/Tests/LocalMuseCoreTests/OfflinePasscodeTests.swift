@@ -177,6 +177,33 @@ final class OfflinePasscodeTests: XCTestCase {
         XCTAssertNil(store.copies[server.info.serverId]?.retryAt)
     }
 
+    /// Audit #26: guesses typed while one is being checked are refused, and every checked one is counted, before
+    /// its check finishes (a burst used to count once).
+    func testOneTryAtATimeAndEachCountedBeforeItsCheck() async throws {
+        let s = Session(credentials: server.hostCredentials)
+        s.offlinePasscodes = store
+        store.save(OfflinePasscode.make("2468", version: nil, iterations: 300_000), serverId: server.info.serverId)
+        let first = Task { try await s.unlock(with: "0000") }
+        await Task.yield()
+        XCTAssertTrue(s.checkingPasscode)
+        XCTAssertEqual(store.copies[server.info.serverId]?.failures, 1, "counted before the check finishes")
+        var errors: [Error] = []
+        for code in ["0001", "0002", "0003", "2468"] {
+            do { try await s.unlock(with: code) } catch { errors.append(error) }
+        }
+        XCTAssertEqual(errors.count, 4)
+        XCTAssertTrue(errors.allSatisfy { $0 is PasscodeBusy }, "refused while one is checked: \(errors)")
+        do { try await first.value; XCTFail("a wrong passcode unlocked") } catch {
+            XCTAssertEqual(error as? OfflinePasscodeWrong, OfflinePasscodeWrong(triesLeft: 4))
+        }
+        XCTAssertFalse(s.checkingPasscode)
+        XCTAssertEqual(store.copies[server.info.serverId]?.totalFailures, 1)
+        // The right one resets the run but doesn't add to the total.
+        try await s.unlock(with: "2468")
+        XCTAssertEqual(store.copies[server.info.serverId]?.failures, 0)
+        XCTAssertEqual(store.copies[server.info.serverId]?.totalFailures, 1)
+    }
+
     func testTheCopyGoesWhenThePasscodeIsTurnedOffOrTheDeviceIsUnpaired() async throws {
         let gate = Gate()
         let s = try session(gate)

@@ -13,6 +13,8 @@ struct PasscodePad: View {
     var problem: String?
     let onDone: (String) -> Void
     var onCancel: (() -> Void)?
+    /// A try is being checked: the pad is dimmed and takes nothing until it's done (one try at a time).
+    var busy = false
     @State private var code = ""
     @FocusState private var focused: Bool
 
@@ -35,6 +37,7 @@ struct PasscodePad: View {
                 }
             }
             .padding(.vertical, 6)
+            .opacity(busy ? 0.4 : 1)
             .accessibilityElement()
             .accessibilityLabel("\(code.count) of 4 digits")
             // The dots are the display. The field that takes the keyboard sits behind them: on the Mac it's
@@ -49,7 +52,7 @@ struct PasscodePad: View {
             .animation(.default, value: problem)
             if let problem { Text(problem).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center) }
             #if os(iOS)
-            keys
+            keys.disabled(busy).opacity(busy ? 0.4 : 1)
             #endif
             if let onCancel { Button("Cancel", role: .cancel, action: onCancel).buttonStyle(MuseQuietButtonStyle()).keyboardShortcut(.cancelAction) }
         }
@@ -62,6 +65,9 @@ struct PasscodePad: View {
             focused = true
             #endif
         }
+        #if os(macOS)
+        .onChange(of: busy) { _, b in if !b { focused = true } }
+        #endif
     }
 
     @ViewBuilder private var input: some View {
@@ -74,6 +80,7 @@ struct PasscodePad: View {
             .focusEffectDisabled()
             .focused($focused)
             .accessibilityIdentifier("passcode-field")
+            .disabled(busy)
             .onChange(of: code) { _, new in accept(new) }
         #else
         // A hidden field takes a hardware keyboard; the pad is for touch.
@@ -83,6 +90,7 @@ struct PasscodePad: View {
             .focused($focused)
             .accessibilityIdentifier("passcode-field")
             .keyboardType(.numberPad)
+            .disabled(busy)
             .onChange(of: code) { _, new in accept(new) }
         #endif
     }
@@ -115,6 +123,7 @@ struct PasscodePad: View {
     #endif
 
     private func accept(_ new: String) {
+        guard !busy else { if !new.isEmpty { code = "" }; return }
         let digits = String(new.filter(\.isNumber).prefix(4))
         if digits != new { code = digits }
         if digits.count == 4 { submit() }
@@ -213,7 +222,7 @@ struct AppLock: ViewModifier {
                         Rectangle().fill(MuseTheme.canvas).ignoresSafeArea()
                         Rectangle().fill(MuseTheme.softGlow).opacity(0.5).ignoresSafeArea()
                         VStack(spacing: 8) {
-                            PasscodePad(title: "Enter your KrewBot passcode", problem: problem, onDone: unlock)
+                            PasscodePad(title: "Enter your KrewBot passcode", problem: problem, onDone: unlock, busy: session.checkingPasscode)
                             if session.checkingPasscodeOnline {
                                 HStack(spacing: 8) {
                                     ProgressView().controlSize(.small)
@@ -257,6 +266,7 @@ struct AppLock: ViewModifier {
                 try await session.unlock(with: code)
                 problem = nil
                 locked = false
+            } catch is PasscodeBusy {
             } catch {
                 problem = error.localizedDescription
             }

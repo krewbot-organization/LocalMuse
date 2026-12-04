@@ -185,6 +185,8 @@ public final class Session {
     public private(set) var passcodeRequest: PasscodeRequest?
     /// Unlocking waits for the connection to check the passcode with the server (no copy on this device yet).
     public internal(set) var checkingPasscodeOnline = false
+    /// A passcode is being checked (here or with the server): the keypad takes no other try meanwhile.
+    public internal(set) var checkingPasscode = false
     /// This device's copies of the passcode (OfflinePasscode.swift); tests use their own.
     var offlinePasscodes: OfflinePasscodeStore = KeychainPasscodeStore()
     /// Tests: fewer rounds than a real copy has.
