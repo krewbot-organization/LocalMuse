@@ -16,6 +16,13 @@ permissions: {}
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    # One at a time: two pushes to main seconds apart (a release PR merged, then another PR) ran release-please
+    # together on 2026-12-04; both created v1.0.1, one failed on "already_exists" and the other on the label it
+    # had just lost, so neither run built the DMG. Queued, the second run sees the PR tagged and does nothing; a
+    # run whose pending job is replaced by a newer push loses nothing, as that newer run releases a pending PR.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: write
