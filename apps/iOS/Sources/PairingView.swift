@@ -80,7 +80,7 @@ struct PairingView: View {
                 }
                 if let link = inviteLink {
                     Section {
-                        InviteSignIn(onGrant: { proof in
+                        InviteSignIn(aid: link.aid ?? "", onGrant: { proof in
                             inviteLink = nil
                             pair(link, grant: proof)
                         }, onCancel: { inviteLink = nil })
@@ -163,7 +163,7 @@ struct PairingView: View {
             defer { if !Task.isCancelled { progress = nil } }
             do {
                 // A hosted assistant's invite needs this device's Apple sign-in (D196): a fresh one goes with it.
-                let grant = given ?? (parsed.carriesRelayRoute ? Pairing.inviteGrant() : nil)
+                let grant = given ?? (parsed.carriesRelayRoute ? Pairing.inviteGrant(aid: parsed.aid) : nil)
                 let creds = try await Pairing.pair(parsed, deviceName: DeviceNames.thisDevice, platform: .iphone, grant: grant) { p in
                     // Steps only go forward (they're reported from other threads); a cancelled run says nothing more.
                     Task { @MainActor in if let now = progress, p.step >= now.step { progress = p } }

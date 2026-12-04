@@ -154,7 +154,7 @@ struct AccountSection: View {
                         get: { s.autoJoin }, set: { on in run { try await account.setAutoJoin(on) } }))
                         .accessibilityIdentifier("account.autoJoin")
                 } footer: {
-                    Text(s.autoJoin ? "A device that signs in with your Apple ID joins your assistants without asking. You're told each time."
+                    Text(s.autoJoin ? "A device that signs in with your Apple ID joins your assistants without asking. You're told each time. A device you removed still waits until you allow it."
                          : "A device that signs in with your Apple ID waits until you allow it on one of your devices.")
                 }
             }

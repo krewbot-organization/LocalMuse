@@ -17,20 +17,25 @@ export interface ChainCheck {
   removedAt: (did: string) => number | undefined;
   /** Hosted only (D183): the policy's admin key ID, whose lm-approve may start a chain. */
   adminKey?: string;
+  /** D237: a removed signer voids the chain whatever its link's iat (the tokenless join, D202). */
+  strict?: boolean;
   nowSeconds: number;
 }
 
 /**
  * Whether `chain` approves `want.did` on `want.oh`: every link verifies and is signed by the key it names (`by`),
  * the first by the root (or, hosted, the admin key), each next by the device the one before approved, all for
- * the same account, the last naming the device, and no signer removed at or before its link's iat. The root itself
- * needs no link (an empty chain).
+ * the same account, the last naming the device, and no signer removed at or before its link's iat (`strict`: removed
+ * at all, D237). The root itself needs no link (an empty chain). D238: a removed device counts only when its last
+ * link approved it again after its removal; a removed root, never (it needs an approval).
  */
 export async function chainApproves(chain: unknown, want: ChainCheck): Promise<boolean> {
   const isRoot = (k: string) => k === want.root || (!!want.otherRoot && k === want.otherRoot);
-  if (isRoot(want.did) && Array.isArray(chain) && chain.length === 0) return true;
+  const didRemoved = want.removedAt(want.did);
+  if (isRoot(want.did) && Array.isArray(chain) && chain.length === 0) return didRemoved === undefined;
   if (!Array.isArray(chain) || chain.length === 0 || chain.length > MAX_CHAIN_LINKS) return false;
   let approved: string | undefined;
+  let lastIat = 0;
   for (const [i, link] of chain.entries()) {
     let claims: Record<string, unknown>;
     let signer: string;
@@ -45,8 +50,9 @@ export async function chainApproves(chain: unknown, want: ChainCheck): Promise<b
     const first = isRoot(signer) || (!!want.adminKey && signer === want.adminKey);
     if (i === 0 ? !first : signer !== approved) return false;
     const removed = want.removedAt(signer);
-    if (removed !== undefined && removed <= iat) return false;
+    if (removed !== undefined && (want.strict || removed <= iat)) return false;
     approved = did;
+    lastIat = iat;
   }
-  return approved === want.did;
+  return approved === want.did && (didRemoved === undefined || lastIat > didRemoved);
 }

@@ -107,6 +107,9 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("approvals.list", ({ status }) => ({ approvals: s.approvals.list(status === "pending") }));
   r.on("approvals.decide", async ({ id, decision, fullAccess, always, text }, { device }) => {
     const a = s.approvals.get(id);
+    // D196 (audit 37): on a hosted assistant a guest decides no owner-only card: removing a device (but its own).
+    if (s.account.roleOf(device) === "guest" && a.kind === "devices" && s.approvals.argsOf(id)?.id !== device.id)
+      throw RpcError.forbidden(GUEST_REMOVE_DEVICE);
     if (fullAccess && (decision !== "approve" || !a.offersFullAccess))
       throw RpcError.invalidParams("Only an approval that offers it can turn full access on");
     // Ask-only: one tap, from any device (decision 12); announced like the same change made in Settings.
@@ -296,6 +299,10 @@ export function buildRouter(s: Services): RpcRouter {
     // Any paired device removes devices (self-hosted, D193; hosted, an owner device); a guest only leaves (D196).
     if (s.account.roleOf(device) === "guest" && deviceId !== device.id) throw RpcError.forbidden(GUEST_REMOVE_DEVICE);
     s.critical.announce(device, deviceId === device.id ? "Leaving this assistant" : "Removing a device");
+    // D240 (audit 13): an owner device that came in through the account is removed from it here too (the app files
+    // the account's signed removal), so it can't join back on its key alone.
+    const removed = s.devices.list().find((d) => d.id === deviceId);
+    if (removed) s.account.removedHere(removed);
     s.devices.remove(deviceId);
     return { ok: true as const };
   });
@@ -446,7 +453,10 @@ export function buildRouter(s: Services): RpcRouter {
     });
     return { info: s.info() };
   });
-  r.on("settings.setShareConversations", ({ enabled }) => {
+  r.on("settings.setShareConversations", ({ enabled }, { device }) => {
+    // Audit 39: the owner's consent (a guest can't give it on a hosted assistant), announced like any critical change.
+    if (enabled && s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY);
+    if (enabled) s.critical.announce(device, "Sharing conversations with the KrewBot team");
     s.settings.setShareConversations(enabled);
     return { info: s.info() };
   });
@@ -472,16 +482,20 @@ export function buildRouter(s: Services): RpcRouter {
     s.settings.setFullAccess(enabled);
     return { info: s.info() };
   });
+  // Audit 38: the passcode locks the owner's apps: on a hosted assistant only an owner device sets or clears it, and a
+  // guest's wrong tries count for that guest alone.
   r.on("passcode.set", async ({ code, current }, { device }) => {
+    if (s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY);
     await s.passcode.set(code, current, device.name);
     return { info: s.info() };
   });
   r.on("passcode.clear", async ({ current }, { device }) => {
+    if (s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY);
     await s.passcode.clear(current, device.name);
     return { info: s.info() };
   });
   r.on("passcode.verify", async ({ code }, { device }) => {
-    await s.passcode.verify(code, device.name);
+    await s.passcode.verify(code, device.name, s.account.roleOf(device) === "guest" ? device.id : undefined);
     return { ok: true as const };
   });
   r.on("passcode.reset", (_p, { device }) => {

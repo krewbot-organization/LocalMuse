@@ -71,24 +71,29 @@ export class Passcode {
     this.changed();
   }
 
-  /** Throws unless `code` is the passcode; counts misses and enforces the waits. */
-  async verify(code: string | undefined, device: string): Promise<void> {
+  /**
+   * Throws unless `code` is the passcode; counts misses and enforces the waits. `guest` (a hosted assistant's guest
+   * device, audit 38): its misses and waits are its own, so they never lock the owner's devices out.
+   */
+  async verify(code: string | undefined, device: string, guest?: string): Promise<void> {
     const hash = kvGet(this.db, "passcode.hash");
     if (!hash)
       throw new RpcError(ErrorCodes.PasscodeNotSet, "Set a passcode in Settings first: it protects changes made from your other devices.");
     if (code === undefined) throw new RpcError(ErrorCodes.PasscodeRequired, "This needs your passcode");
-    const { lockedUntil } = this.status();
-    if (lockedUntil) throw locked(lockedUntil, this.now());
+    const of = guest ? `:${guest}` : "";
+    const lockedUntil = Number(kvGet(this.db, `passcode.lockedUntil${of}`) ?? 0);
+    if (lockedUntil > this.now()) throw locked(lockedUntil, this.now());
     if (PASSCODE.test(code) && (await Bun.password.verify(code, hash))) {
-      this.clearFailures();
+      if (guest) this.db.query("DELETE FROM kv WHERE key IN (?, ?)").run(`passcode.failures${of}`, `passcode.lockedUntil${of}`);
+      else this.clearFailures();
       return;
     }
-    const failures = Number(kvGet(this.db, "passcode.failures") ?? 0) + 1;
-    kvSet(this.db, "passcode.failures", String(failures));
+    const failures = Number(kvGet(this.db, `passcode.failures${of}`) ?? 0) + 1;
+    kvSet(this.db, `passcode.failures${of}`, String(failures));
     let until: number | undefined;
     if (failures >= FREE_TRIES) {
       until = this.now() + WAITS_MIN[Math.min(failures - FREE_TRIES, WAITS_MIN.length - 1)]! * 60_000;
-      kvSet(this.db, "passcode.lockedUntil", String(until));
+      kvSet(this.db, `passcode.lockedUntil${of}`, String(until));
     }
     for (const l of this.misses) l({ failures, lockedUntil: until, device });
     if (until) throw locked(until, this.now());
@@ -114,7 +119,7 @@ export class Passcode {
   }
 
   private clearFailures() {
-    this.db.query("DELETE FROM kv WHERE key IN ('passcode.failures', 'passcode.lockedUntil')").run();
+    this.db.query("DELETE FROM kv WHERE key LIKE 'passcode.failures%' OR key LIKE 'passcode.lockedUntil%'").run();
   }
 }
 

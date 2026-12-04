@@ -1023,6 +1023,8 @@ export const Device = Type.Object({
    */
   account: Type.Optional(Type.String({ minLength: 43, maxLength: 43 })),
   joinedVia: Type.Optional(Type.Union([Type.Literal("account"), Type.Literal("invite"), Type.Literal("code-grant"), Type.Literal("host")])),
+  /** A device that came in through an account: its key ID there (D240: Remove files the account's signed removal of it). */
+  did: Type.Optional(Type.String({ minLength: 43, maxLength: 43 })),
   /**
    * A hosted assistant's device: the owner's or a guest's (D195, D196). None on a self-hosted assistant, where every
    * paired device is equal (D193). A guest uses everything, but can't add or remove devices (it can leave), rename or

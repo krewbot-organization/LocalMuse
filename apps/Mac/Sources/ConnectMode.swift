@@ -191,7 +191,7 @@ struct ConnectView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         if needsApple {
-            InviteSignIn(onGrant: { proof in
+            InviteSignIn(aid: (try? PairingLink(link: link))?.aid ?? "", onGrant: { proof in
                 needsApple = false
                 pair(grant: proof)
             }, onCancel: { needsApple = false })
@@ -228,7 +228,7 @@ struct ConnectView: View {
                     .frame(maxWidth: 520, alignment: .leading)
             }
             if needsApple {
-                InviteSignIn(onGrant: { proof in
+                InviteSignIn(aid: (try? PairingLink(link: link))?.aid ?? "", onGrant: { proof in
                     needsApple = false
                     pair(grant: proof)
                 }, onCancel: { needsApple = false })
@@ -278,7 +278,7 @@ struct ConnectView: View {
             do {
                 let name = DeviceNames.thisDevice
                 // A hosted assistant's invite needs this Mac's Apple sign-in (D196): a fresh one goes with it.
-                let grant = given ?? (parsed.carriesRelayRoute ? Pairing.inviteGrant() : nil)
+                let grant = given ?? (parsed.carriesRelayRoute ? Pairing.inviteGrant(aid: parsed.aid) : nil)
                 let creds = try await Pairing.pair(parsed, deviceName: name, platform: .mac, grant: grant) { p in
                     // Steps only go forward (they're reported from other threads).
                     Task { @MainActor in if let now = progress, p.step >= now.step { progress = p } }

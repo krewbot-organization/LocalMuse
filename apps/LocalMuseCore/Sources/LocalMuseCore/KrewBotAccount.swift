@@ -17,13 +17,22 @@ import AppKit
 /// The account's hashes and nonces (spec §1): what binds an Apple sign-in to a key, and the only form of Apple's user
 /// ID anything keeps.
 public enum AccountKeys {
-    /// JOIN_NONCE(key): base64url(SHA-256("krewbot-join" || SPKI-DER(key))), this device's Sign in with Apple nonce.
+    /// JOIN_NONCE(key): base64url(SHA-256("krewbot-join" || SPKI-DER(key))): the account sign-in's nonce, only ever sent
+    /// to the accounts service (D239).
     public static func joinNonce(_ key: PublicJWK) throws -> String { try nonce("krewbot-join", key) }
+    /// ASSISTANT_NONCE(key, aid): base64url(SHA-256("krewbot-assistant" || SPKI-DER(key) || aid)), the nonce of a token
+    /// sent to the assistant `aid` (a join, an invite; D239): no use at the accounts service, nor at another assistant.
+    public static func assistantNonce(_ key: PublicJWK, aid: String) throws -> String { try nonce("krewbot-assistant", key, Data(aid.utf8)) }
+    /// D239: this device key's lm-devproof over `identityToken` for `purpose` ("sign-in", "delete").
+    static func deviceProof(_ purpose: String, identityToken: String, signer: RelaySigner, now: Date = Date()) throws -> String {
+        try Signed.sign(.devproof, ["purpose": .string(purpose), "token": .string(Data(SHA256.hash(data: Data(identityToken.utf8))).base64URL),
+                                    "iat": .number(now.timeIntervalSince1970.rounded(.down))], with: signer)
+    }
     /// oh: base64url(SHA-256("krewbot-owner:" || sub)), the account hash.
     public static func accountHash(sub: String) -> String { Data(SHA256.hash(data: Data("krewbot-owner:\(sub)".utf8))).base64URL }
 
-    private static func nonce(_ label: String, _ key: PublicJWK) throws -> String {
-        Data(SHA256.hash(data: Data(label.utf8) + (try key.publicKey().derRepresentation))).base64URL
+    private static func nonce(_ label: String, _ key: PublicJWK, _ suffix: Data = Data()) throws -> String {
+        Data(SHA256.hash(data: Data(label.utf8) + (try key.publicKey().derRepresentation) + suffix)).base64URL
     }
 }
 
@@ -367,9 +376,9 @@ public final class KrewBotAccount {
     public private(set) var signedOutElsewhere = false
     /// Waiting for an approved device to approve this one (D172).
     public private(set) var waitingForApproval = false
-    /// The last Apple identity token for this device's key, and when it was given: an assistant takes it for 10 minutes
-    /// after its iat (D184), so joins in that window cost no second Face ID (D169).
-    private var lastJoinToken: (token: String, at: Date)?
+    /// The last Apple identity token for this device's key made for each assistant (D239, by aid), and when it was
+    /// given: the assistant takes it for 10 minutes after its iat (D184), so joins in that window cost no second Face ID.
+    private var joinTokens: [String: (token: String, at: Date)] = [:]
     var service: AccountService
     private let keychainAccount: String
     /// Whether an accounts service may be used (PublishedBuild.allowsAccounts; tests decide for themselves).
@@ -425,7 +434,7 @@ public final class KrewBotAccount {
     /// Approved on the account (D172): it may approve others, and joins with its chain.
     public var approved: Bool { saved?.chain != nil }
     /// Joins need no approval: approved, or the account lets new devices join by themselves (D172's Always option).
-    public var mayJoin: Bool { approved || (status?.autoJoin ?? saved?.autoJoin ?? false) }
+    public var mayJoin: Bool { approved || (status?.autoJoin ?? saved?.autoJoin ?? true) }
     public var chain: [String] { saved?.chain ?? [] }
     /// The account hash (`oh`, spec §1).
     public var accountHash: String? { saved?.oh }
@@ -438,6 +447,13 @@ public final class KrewBotAccount {
     public var did: String? { try? identity().did }
     /// This device's public key (its sign-in token's JOIN_NONCE is of it).
     public var publicKey: PublicJWK? { try? identity().signer.publicJWK }
+    /// D242 (audit 30): the ID (`jti`) of this device's account token, in its lm-join so the gateway can check the
+    /// device is still on the account before waking the assistant. The ID alone lets no one in anywhere.
+    public var tokenId: String? {
+        guard let part = saved?.token.split(separator: ".").dropFirst().first, let payload = Data(base64URL: String(part)),
+              let claims = try? JSONDecoder().decode(Claims.self, from: payload) else { return nil }
+        return claims["jti"]?.stringValue
+    }
 
     // MARK: - signing in
 
@@ -455,11 +471,11 @@ public final class KrewBotAccount {
     public func complete(_ credential: AppleCredential) async throws { try await complete(credential, identity: identity()) }
 
     private func complete(_ c: AppleCredential, identity me: DeviceIdentity) async throws {
-        lastJoinToken = (c.identityToken, Date())
         let jwk = me.signer.publicJWK
         let device: JSONValue = .object(["jwk": .object(["kty": .string(jwk.kty), "crv": .string(jwk.crv), "x": .string(jwk.x), "y": .string(jwk.y)]),
                                          "name": .string(String(deviceName().prefix(64))), "platform": .string(platform)])
-        let plain = try await service.secret("v1/account/apple", ["identityToken": .string(c.identityToken),
+        let proof = try AccountKeys.deviceProof("sign-in", identityToken: c.identityToken, signer: me.signer)
+        let plain = try await service.secret("v1/account/apple", ["identityToken": .string(c.identityToken), "deviceProof": .string(proof),
                                                                   "authorizationCode": .string(c.authorizationCode), "device": device], key: OneTimeKey())
         let r = try JSONDecoder().decode(SignInResult.self, from: plain)
         let isRoot = r.root == me.did
@@ -484,34 +500,34 @@ public final class KrewBotAccount {
         var root: String
     }
 
-    /// An Apple identity token for this device's key that an assistant still takes (D184: 10 minutes after its iat, so
-    /// at most 9 here): the last one, or a new one from Apple's sheet (one Face ID, D171).
-    public func joinToken(now: Date = Date()) async throws -> String {
-        if let t = freshJoinToken(now: now) { return t }
+    /// An Apple identity token for this device's key made for the assistant `aid` (D239) that it still takes (D184: 10
+    /// minutes after its iat, so at most 9 here): the last one, or a new one from Apple's sheet (one Face ID, D171).
+    public func joinToken(aid: String, now: Date = Date()) async throws -> String {
+        if let t = freshJoinToken(aid: aid, now: now) { return t }
         let me = try identity()
-        let c = try await apple(AccountKeys.joinNonce(me.signer.publicJWK))
-        lastJoinToken = (c.identityToken, now)
+        let c = try await apple(AccountKeys.assistantNonce(me.signer.publicJWK, aid: aid))
+        joinTokens[aid] = (c.identityToken, now)
         return c.identityToken
     }
 
-    /// What a join through the account carries: the last token while it's fresh; else nothing for an approved device,
-    /// which joins on its key and chain alone (D202); else a new token from Apple's sheet (one Face ID).
-    public func joinProof() async throws -> AccountProof {
-        if let t = freshJoinToken() { return AccountProof(apple: t, chain: chain) }
+    /// What a join through the account carries: the last token for that assistant while it's fresh; else nothing for an
+    /// approved device, which joins on its key and chain alone (D202); else a new token from Apple's sheet (one Face ID).
+    public func joinProof(aid: String) async throws -> AccountProof {
+        if let t = freshJoinToken(aid: aid) { return AccountProof(apple: t, chain: chain) }
         if approved { return AccountProof(apple: nil, chain: chain) }
-        return AccountProof(apple: try await joinToken(), chain: chain)
+        return AccountProof(apple: try await joinToken(aid: aid), chain: chain)
     }
 
-    /// The last token, while it's fresh (no sheet).
-    public func freshJoinToken(now: Date = Date()) -> String? {
-        guard let t = lastJoinToken, now.timeIntervalSince(t.at) < 540 else { return nil }
+    /// The last token for the assistant `aid`, while it's fresh (no sheet).
+    public func freshJoinToken(aid: String, now: Date = Date()) -> String? {
+        guard let t = joinTokens[aid], now.timeIntervalSince(t.at) < 540 else { return nil }
         return t.token
     }
 
     /// An assistant refused `token` (bad_token, not_fresh, removed_key): it isn't offered again, so the next join asks
     /// Apple for a new one (one Face ID) instead of retrying with it until it ages out.
     public func dropJoinToken(_ token: String) {
-        if lastJoinToken?.token == token { lastJoinToken = nil }
+        joinTokens = joinTokens.filter { $0.value.token != token }
     }
 
 
@@ -586,7 +602,7 @@ public final class KrewBotAccount {
         status?.assistants.first { $0.aid == aid }?.displayName ?? "Your assistant"
     }
 
-    /// "New devices on my Apple ID join automatically" (D172, off by default).
+    /// "New devices on my Apple ID join automatically" (D172; on by default, D241).
     public func setAutoJoin(_ on: Bool) async throws {
         try await file("v1/account/settings", entry("setting", ["value": .object(["autoJoin": .bool(on)])]))
         status?.autoJoin = on
@@ -611,10 +627,12 @@ public final class KrewBotAccount {
     /// Hosted assistants go with it after their goodbye (D113), so this waits until it's answered (UX-08).
     public func delete() async throws {
         guard let s = saved else { return }
-        // Always a new sheet: it confirms the deletion.
-        let identityToken = try await apple(AccountKeys.joinNonce(identity().signer.publicJWK)).identityToken
+        // Always a new sheet: it confirms the deletion. D239: with this device key's proof over it.
+        let me = try identity()
+        let identityToken = try await apple(AccountKeys.joinNonce(me.signer.publicJWK)).identityToken
+        let proof = try AccountKeys.deviceProof("delete", identityToken: identityToken, signer: me.signer)
         _ = try await service.call("v1/account/delete", ["token": .string(s.token), "identityToken": .string(identityToken),
-                                                        "key": OneTimeKey().publicJWK], patience: .infinity)
+                                                        "deviceProof": .string(proof), "key": OneTimeKey().publicJWK], patience: .infinity)
         forget(deleted: true)
     }
 
@@ -813,7 +831,7 @@ public final class KrewBotAccount {
         RelayKeychain.delete(account: keychainAccount, service: Self.keychainService)
         saved = nil
         status = nil
-        lastJoinToken = nil
+        joinTokens = [:]
         lastRead = nil
         self.deleted = deleted
         signedOutElsewhere = false
