@@ -171,9 +171,8 @@ describe.skipIf(!haveRelay)("invites through the relay (D193, D196)", () => {
         (e: { code?: string }) => e.code ?? String(e),
       );
     expect(await tryWith()).toBe("sign_in_needed");
-    // A token for another key (D239: or the account's own sign-in, JOIN_NONCE): refused bad_token, and the log says which
-    // check (never the token).
-    const other = await joinNonce(keyOf(ipad).publicJwk);
+    // A token for another key: refused bad_token, and the log says which check (never the token).
+    const other = await assistantNonce(keyOf(await RelayDevice.create()).publicJwk, aid);
     expect(await tryWith({ apple: await apple.token({ sub: LEE, nonce: other }) })).toBe("bad_token");
     expect(recentProblems().some((l) => l.includes("relay session refused") && l.includes('"detail":"nonce"'))).toBe(true);
     const owned = await tryWith({ apple: await apple.token({ sub: LEE, nonce: await assistantNonce(keyOf(ipad).publicJwk, aid) }) });

@@ -61,6 +61,18 @@ export async function assistantNonce(deviceKey: JWK, aid: string): Promise<strin
   return b64url(await sha256(Buffer.from("krewbot-assistant"), await spki(deviceKey), Buffer.from(aid)));
 }
 
+/**
+ * D239 transition: until the beta and prod channels run app 1.2.1, an older app's join or invite token (made with
+ * JOIN_NONCE) still passes, so those apps keep joining. TODO(remove-pre-1.2.1): once no pre-1.2.1 app is left, set
+ * false and delete the fallback (grep PRE_1_2_1_APPS; the cloud has the same switch).
+ */
+export const PRE_1_2_1_APPS = true;
+
+/** The nonces a token a device sends this assistant may carry: ASSISTANT_NONCE (and JOIN_NONCE while PRE_1_2_1_APPS). */
+export async function assistantNonces(deviceKey: JWK, aid: string): Promise<string[]> {
+  return [await assistantNonce(deviceKey, aid), ...(PRE_1_2_1_APPS ? [await joinNonce(deviceKey)] : [])];
+}
+
 /** oh: base64url(SHA-256("krewbot-owner:" || sub)), the only form of Apple's user ID kept anywhere. */
 export async function accountHash(sub: string): Promise<string> {
   return b64url(await sha256(Buffer.from(`krewbot-owner:${sub}`)));
@@ -172,7 +184,7 @@ export class AppleTokens {
    */
   async check(
     token: unknown,
-    want: { nonce: string; oh?: string; purpose: string; maxAgeSeconds?: number; spender?: string },
+    want: { nonce: string | readonly string[]; oh?: string; purpose: string; maxAgeSeconds?: number; spender?: string },
   ): Promise<CheckedToken> {
     if (typeof token !== "string" || token.length > 8192) throw new AccountRefusal("bad_token", "no token");
     const claims = await this.verified(token, want.maxAgeSeconds ?? SKEW_SECONDS);
@@ -180,7 +192,8 @@ export class AppleTokens {
     const { iat, sub, nonce } = claims;
     if (typeof iat !== "number" || typeof sub !== "string" || !sub) throw new AccountRefusal("bad_token", "no iat or sub");
     if (iat > now + SKEW_SECONDS || now - iat > (want.maxAgeSeconds ?? this.o.maxAgeSeconds())) throw new AccountRefusal("not_fresh");
-    if (typeof nonce !== "string" || nonce !== want.nonce) throw new AccountRefusal("bad_token", "nonce");
+    if (typeof nonce !== "string" || !(typeof want.nonce === "string" ? [want.nonce] : want.nonce).includes(nonce))
+      throw new AccountRefusal("bad_token", "nonce");
     const oh = await accountHash(sub);
     if (want.oh !== undefined && oh !== want.oh) throw new AccountRefusal("wrong_account");
     const hash = b64url(await sha256(Buffer.from(token)));

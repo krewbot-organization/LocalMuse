@@ -4,7 +4,7 @@
 // cloud's vectors (protocol/fixtures/cloud/apple-join.json, its vectors/apple-join.json byte for byte).
 import { beforeEach, describe, expect, test } from "bun:test";
 import { Account } from "../../src/account/account.ts";
-import { AccountRefusal, accountHash, AppleTokens, assistantNonce, joinNonce } from "../../src/account/apple.ts";
+import { AccountRefusal, accountHash, AppleTokens, assistantNonce, joinNonce, PRE_1_2_1_APPS } from "../../src/account/apple.ts";
 import { chainApproves } from "../../src/account/chain.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
@@ -547,9 +547,11 @@ describe("the account at an assistant", () => {
     // same goes for a join.
     const signIn = await apple.token({ sub: SUB, nonce: await joinNonce(ipad.publicJwk) });
     const elsewhere = await apple.token({ sub: SUB, nonce: await assistantNonce(ipad.publicJwk, mac.id) });
-    expect(await refusal(account.checkInvite(ipad.publicJwk, { apple: signIn }))).toBe("bad_token");
+    // (While PRE_1_2_1_APPS an older app's token, made with JOIN_NONCE, still passes.)
+    if (PRE_1_2_1_APPS) expect((await account.checkInvite(ipad.publicJwk, { apple: signIn })).role).toBe("owner");
+    else expect(await refusal(account.checkInvite(ipad.publicJwk, { apple: signIn }))).toBe("bad_token");
     expect(await refusal(account.checkInvite(ipad.publicJwk, { apple: elsewhere }))).toBe("bad_token");
-    expect(await refusal(join(ipad, [await approve(mac, ipad.id, oh)], { apple: signIn }))).toBe("bad_token");
+    if (!PRE_1_2_1_APPS) expect(await refusal(join(ipad, [await approve(mac, ipad.id, oh)], { apple: signIn }))).toBe("bad_token");
     const owned = await redeem(ipad);
     expect(owned).toMatchObject({ account: oh, joinedVia: "invite" });
     expect(owned.email).toBeUndefined();
