@@ -2,8 +2,8 @@
 // with sizes and hashes, a database snapshot and its row counts.
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, lstatSync, readdirSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { accessSync, constants, createReadStream, existsSync, lstatSync, readdirSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import type { Db } from "../db/database.ts";
 import type { Paths } from "../core/paths.ts";
 
@@ -29,27 +29,59 @@ export function areaRoots(paths: Paths): Record<Area, string> {
   return { data: paths.attachments, user: paths.userDir };
 }
 
-/** Files under `root`, relative, regular files only (no symlinks); skips the server's own dirs nested in a container's userDir. */
+/** JuiceFS's own entries at a mount's root (the hosted storage folder, cloud D227): virtual, never the person's files. */
+const JUICEFS_VIRTUAL = new Set([".accesslog", ".stats", ".config", ".trash", ".control"]);
+
+/** `name` in `dir` is one of a mount's own virtual entries (JuiceFS's, at the root of a file system of its own). */
+export function mountVirtual(dir: string, name: string): boolean {
+  if (!JUICEFS_VIRTUAL.has(name)) return false;
+  try {
+    return lstatSync(dir).dev !== lstatSync(dirname(dir)).dev;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Files under `root`, relative, regular files only (no symlinks); skips the server's own dirs nested in a container's
+ * userDir, a mount's virtual entries (the storage folder's .accesslog), and what can't be read.
+ */
 export function listFiles(root: string, skip: string[] = []): string[] {
   if (!existsSync(root)) return [];
   const out: string[] = [];
   const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return; // unreadable: left out, not a failed move
+    }
+    for (const name of names) {
       const full = join(dir, name);
-      if (skip.includes(full)) continue;
-      const st = lstatSync(full);
+      if (skip.includes(full) || mountVirtual(dir, name)) continue;
+      const st = lstatSync(full, { throwIfNoEntry: false });
+      if (!st) continue;
       if (st.isDirectory()) walk(full);
-      else if (st.isFile()) out.push(relative(root, full).split(sep).join("/"));
+      else if (st.isFile() && readable(full)) out.push(relative(root, full).split(sep).join("/"));
     }
   };
   walk(root);
   return out.sort();
 }
 
+function readable(path: string): boolean {
+  try {
+    accessSync(path, constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The bytes of the regular files under `root` (no symlinks), leaving out `skip`. */
 export function folderBytes(root: string, skip: string[] = []): number {
   let n = 0;
-  for (const path of listFiles(root, skip)) n += lstatSync(join(root, path)).size;
+  for (const path of listFiles(root, skip)) n += lstatSync(join(root, path), { throwIfNoEntry: false })?.size ?? 0;
   return n;
 }
 
@@ -67,9 +99,15 @@ export async function describe(root: string, previous: FileEntry[] = [], skip: s
   const before = new Map(previous.map((e) => [e.path, e]));
   const out: FileEntry[] = [];
   for (const path of listFiles(root, skip)) {
-    const st = lstatSync(join(root, path));
+    const st = lstatSync(join(root, path), { throwIfNoEntry: false });
+    if (!st) continue; // gone meanwhile
     const old = before.get(path);
-    const sha256 = old && old.size === st.size && old.mtimeMs === st.mtimeMs ? old.sha256 : await sha256File(join(root, path));
+    let sha256: string;
+    try {
+      sha256 = old && old.size === st.size && old.mtimeMs === st.mtimeMs ? old.sha256 : await sha256File(join(root, path));
+    } catch {
+      continue; // unreadable after all (or gone): left out rather than failing the move
+    }
     out.push({ path, size: st.size, mtimeMs: st.mtimeMs, sha256 });
   }
   return out;

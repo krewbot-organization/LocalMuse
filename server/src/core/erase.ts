@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { logger } from "./log.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
 import type { Paths } from "./paths.ts";
+import { mountVirtual } from "../migration/manifest.ts";
 
 const log = logger("erase");
 
@@ -53,6 +54,7 @@ function emptyOwn(dir: string): void {
     return;
   }
   for (const entry of readdirSync(dir)) {
+    if (mountVirtual(dir, entry)) continue; // the storage mount's own (JuiceFS's .accesslog, .trash)
     try {
       rmSync(join(dir, entry), { recursive: true, force: true });
     } catch (err) {

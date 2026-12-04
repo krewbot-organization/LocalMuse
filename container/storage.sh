@@ -16,6 +16,9 @@ DIR=/data/files/storage
 META_DIR=/data/.storage
 META="sqlite3://$META_DIR/meta.db"
 KEY_DIR=/run/krewbot-storage
+# JuiceFS's own output (format prints its settings with the bucket's access key ID) goes to its root-only log, never to
+# stdout or stderr, which reach the Machine's logs (privacy, P1–P14).
+LOG=/var/log/juicefs.log
 [ -s "$FILE" ] || exit 0
 # --check: only check the file (the tests).
 [ "${1:-}" = --check ] || { chown root:root "$FILE" && chmod 0400 "$FILE"; }
@@ -38,6 +41,11 @@ if [ -n "$enc" ]; then
 fi
 [ "${1:-}" = --check ] && { echo "storage: ok ($bucket, ${quota} GiB${pem:+, encrypted})"; exit 0; }
 
+# juicefs, its output to $LOG only; a failure says which step, nothing of its output.
+jfs() {
+  (umask 077 && juicefs "$@" >>"$LOG" 2>&1) || { echo "storage: juicefs $1 failed (see $LOG)" >&2; return 1; }
+}
+
 # The user folder is the server's (it may not exist yet on a fresh volume); the mount point is root's, mode 0, until mounted.
 [ -d /data/files ] || install -d -o krewbot -g krewbot -m 0700 /data/files
 [ -d "$DIR" ] || install -d -o root -g root -m 0000 "$DIR"
@@ -52,18 +60,20 @@ if [ ! -e "$META_DIR/meta.db" ]; then
     encrypt="--encrypt-rsa-key $KEY_DIR/storage-key.pem"
   fi
   # Deleted files are gone at once (no trash): space the agent frees counts right away.
-  # shellcheck disable=SC2086 # $encrypt is empty or two words
-  ACCESS_KEY="$key" SECRET_KEY="$secret" juicefs format --storage s3 --bucket "$endpoint/$bucket" \
-    --trash-days 0 --capacity "$quota" $encrypt "$META" krewbot-storage
+  (
+    ACCESS_KEY="$key" SECRET_KEY="$secret" && export ACCESS_KEY SECRET_KEY
+    # shellcheck disable=SC2086 # $encrypt is empty or two words
+    jfs format --storage s3 --bucket "$endpoint/$bucket" --trash-days 0 --capacity "$quota" $encrypt "$META" krewbot-storage
+  )
 else
-  juicefs config "$META" --access-key "$key" --secret-key "$secret" --capacity "$quota" --yes >/dev/null
+  jfs config "$META" --access-key "$key" --secret-key "$secret" --capacity "$quota" --yes
 fi
 
 # No usage reports to JuiceFS's makers (privacy, P1–P14).
 # Buffers scaled to the Machine (JuiceFS took ~430 MB on 8 GB with its default 300 MiB): a twentieth, 64–300 MiB.
 mem=$(awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
 buf=$((mem / 20)); [ "$buf" -lt 64 ] && buf=64; [ "$buf" -gt 300 ] && buf=300
-juicefs mount -d --no-usage-report --log /var/log/juicefs.log --cache-dir /var/cache/juicefs --cache-size 2048 \
+jfs mount -d --no-usage-report --log "$LOG" --cache-dir /var/cache/juicefs --cache-size 2048 \
   --buffer-size "$buf" -o allow_other "$META" "$DIR"
 # Shared with the agent as the rest of the user folder (setgid: new files stay in the group).
 chown krewbot:lmshare "$DIR" && chmod 2770 "$DIR"
