@@ -218,7 +218,8 @@ This document records every decision from the two design interviews (2026-11-05 
   sent back to back on the ordered channel, and the other end joins them (at most 16 MiB; pieces out of
   order or too big end the channel). A whole frame is JSON, so it never starts with `~`. Only the two ends
   do this: the relay never carries data. The Mac build
-  embeds the native addon (`server/scripts/compile.ts`). `test/e2e/relay-e2e.test.ts` runs the whole path
+  ships the native addon next to the server, signed by the app's team, and loads it from there with library
+  validation on (`server/scripts/compile.ts`, audit #28). `test/e2e/relay-e2e.test.ts` runs the whole path
   against the real relay (sibling checkout, or `RELAY_URL` for the Cloudflare build under `wrangler dev`)
   with a simulated phone. Registration codes are bound to the assistant: `relay.registerStart` sends the
   same signed `lm-register` as the confirm, so someone else's wrong codes for that address can't use up
