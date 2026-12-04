@@ -5,7 +5,7 @@
 // its KrewBot account (the target placed with the account's owner hash and root, D165) and is left with a
 // read-only local copy that goes after 7 days.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kvSet } from "../../src/db/database.ts";
@@ -43,6 +43,8 @@ describe("moving a Mac's assistant to the cloud", () => {
   let target: Promise<TestServer> | undefined;
   let targetServer: TestServer | undefined;
   let targetHome: string;
+  /** The move's own temp folder in the streaming test (D232). */
+  let ownTmp: string | undefined;
   const seen: MigrationStatus[] = [];
   const maxDevices = { mac: 1, mobile: 2 };
   let apple: Awaited<ReturnType<typeof fakeAppleId>>;
@@ -139,6 +141,7 @@ describe("moving a Mac's assistant to the cloud", () => {
     relay?.stop();
     appleKeys?.stop(true);
     if (targetHome) rmSync(targetHome, { recursive: true, force: true });
+    if (ownTmp) rmSync(ownTmp, { recursive: true, force: true });
   }, 30_000);
 
   test("pre-checks: off a KrewBot account it can't move (the Mac couldn't join it in the cloud); signed in, it can", async () => {
@@ -246,11 +249,26 @@ describe("moving a Mac's assistant to the cloud", () => {
     // D232: the Mac's storage folder goes into the cloud's storage folder (here a plain one: no bucket in tests).
     writeFileSync(join(t.dirs.userDir, "storage", "trip.mov"), "MOVIE");
 
-    // D232: the copy is streamed: no archive of it (storage included) is written to the temp folder first.
+    // D232: the copy is streamed: no archive of it (storage included) is written to the temp folder first. The move's
+    // temp folder is pointed at one of the test's own, and only that is watched (all of /tmp isn't readable on Linux).
+    ownTmp = mkdtempSync(join(tmpdir(), "move-tmp-"));
+    const moveTmp = ownTmp;
+    const tmpBefore = process.env.TMPDIR;
+    process.env.TMPDIR = moveTmp;
     const tars: string[] = [];
-    const watcher = watch(tmpdir(), { recursive: true }, (_e, name) => {
-      if (name && /krewbot-migration-.*\.tar$/.test(String(name))) tars.push(String(name));
+    const watcher = watch(moveTmp, { recursive: true }, (_e, name) => {
+      if (name && /\.tar$/.test(String(name))) tars.push(String(name));
     });
+    const tmpEntries = new Set<string>();
+    const sampler = setInterval(() => {
+      // Also seen by listing (a watcher can miss a file made and removed between its events on some systems).
+      try {
+        for (const d of readdirSync(moveTmp).filter((n) => n.startsWith("krewbot-migration-")))
+          for (const f of readdirSync(join(moveTmp, d), { recursive: true }) as string[]) tmpEntries.add(`${d}/${f}`);
+      } catch {
+        // removed while listed: the next tick lists again
+      }
+    }, 20);
     await viaApp(cloud.url, await t.host.call("migration.cloud.start", { maxDevices, oh: leeOh }), (a) =>
       t.host.call("migration.cloud.answer", a),
     );
@@ -260,7 +278,13 @@ describe("moving a Mac's assistant to the cloud", () => {
       },
     );
     watcher.close();
+    clearInterval(sampler);
+    if (tmpBefore === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = tmpBefore;
     expect(tars).toEqual([]);
+    expect([...tmpEntries].filter((f) => f.endsWith(".tar"))).toEqual([]);
+    // The move did use the test's temp folder (its file lists): the watch was looking in the right place.
+    expect([...tmpEntries].some((f) => f.startsWith("krewbot-migration-"))).toBe(true);
     expect(done.movedAt).toBeNumber();
     expect(seen.map((s) => s.phase)).toEqual(
       expect.arrayContaining(["setting_up", "copying", "checking", "ready", "handing_off", "moved"]),
