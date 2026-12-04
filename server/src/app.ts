@@ -1291,6 +1291,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     token: () => settings.metricsToken(),
     ...opts.metrics,
   });
+  // Friends' answers and side chats' results: posted as quoted notes that start no turn, and handed to the
+  // agent on its next turn in that chat as untrusted information. Made before the turns: a worker the last run cut
+  // off is rerun while the server starts, and that turn reads them (a TDZ crash on a hosted boot, 2026-12-04).
+  const friendNotes = new Map<string, string[]>();
   services.turns = new TurnRunner(chats, events, approvals, attachments, mcp, {
     runtime,
     usage,
@@ -1493,9 +1497,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // owner", never "the owner" (decision of 2026-11-26).
   const userName = () => settingsFile.value.user?.name?.trim() ?? "";
   const ownerName = () => userName() || `${settings.assistantName}'s owner`;
-  // Friends' answers and side chats' results: posted as quoted notes that start no turn, and handed to the
-  // agent on its next turn in that chat as untrusted information.
-  const friendNotes = new Map<string, string[]>();
   const postFriendNote = (chatId: string, text: string, friend?: FriendNotePieces) => {
     const where = chats.exists(chatId) ? chatId : chats.mainChatId();
     const m = chats.addMessage(where, "system", [{ type: "text", text, from: "friend", ...(friend ? { friend } : {}) }]);
