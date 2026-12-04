@@ -20,12 +20,13 @@ RUN go build -trimpath -ldflags="-s -w" -o /juicefs \
  && /juicefs version
 
 FROM oven/bun:1.4.5
-# Xvfb: a virtual screen, so the browser runs with a real window (headless Chrome is what bot checks flag).
+# Xvfb: a virtual screen, so the browser runs with a real window (headless Chrome is what bot checks flag);
+# xauth: its cookie, so only the server user can use it.
 # curl: the vault's plain sends run /usr/bin/curl (server/src/vault/plain-send.ts).
 # Docs, man pages and translations are never read (no LANG is set; copyright files stay): removed in the
 # same layer as the install, or they stay in the image. The same for the Chromium deps below.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb nftables fuse3 fonts-liberation fonts-noto-color-emoji \
+ && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb xauth nftables fuse3 fonts-liberation fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/* /usr/share/man/* /usr/share/info/* \
  && find /usr/share/doc -type f ! -name copyright -delete \
  && find /usr/share/locale -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
@@ -50,6 +51,12 @@ RUN bun node_modules/playwright-core/cli.js install --with-deps --no-shell chrom
  && rm -rf /opt/ms-playwright/ffmpeg-* /var/lib/apt/lists/* /usr/share/man/* /usr/share/info/* \
  && find /usr/share/doc -type f ! -name copyright -delete \
  && find /usr/share/locale -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+# KrewBot's browser never opens local files (security audit 2026-12-03, #10): it runs as the server user, which
+# can read the secrets. Chrome for Testing (what Playwright installs on x86_64), Chromium (arm64) and Chrome each
+# read their own policy folder.
+RUN for d in /etc/opt/chrome_for_testing /etc/chromium /etc/opt/chrome; do \
+      mkdir -p "$d/policies/managed" && printf '{"URLBlocklist": ["file://*"]}\n' > "$d/policies/managed/krewbot.json"; \
+    done
 COPY server/tsconfig.json ./
 COPY server/src ./src
 # The release's version (src/core/version.ts): image.yml passes the tag.
@@ -99,8 +106,11 @@ RUN groupadd -g 2000 lmshare \
     'fi' \
     '# serve: start a virtual screen for the browser, big enough for its 1280x832 page and toolbar (a stale lock survives a container restart).' \
     'if [ "${1:-serve}" = serve ] && [ -z "$DISPLAY" ] && command -v Xvfb >/dev/null; then' \
-    '  rm -f /tmp/.X99-lock' \
-    '  Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp >/dev/null 2>&1 &' \
+    '  # Only the server user may use it (an X client can watch and drive the browser window): a fresh cookie in its own Xauthority, 0600.' \
+    '  export XAUTHORITY="$HOME/.Xauthority"' \
+    '  rm -f /tmp/.X99-lock "$XAUTHORITY"' \
+    '  (umask 077 && xauth -q -f "$XAUTHORITY" add :99 . "$(od -An -N16 -tx1 /dev/urandom | tr -d " \n")") || exit 1' \
+    '  Xvfb :99 -auth "$XAUTHORITY" -screen 0 1280x1024x24 -nolisten tcp >/dev/null 2>&1 &' \
     '  export DISPLAY=:99' \
     'fi' \
     'exec bun /opt/krewbot/src/main.ts "$@"' > /usr/local/bin/krewbot && chmod 755 /usr/local/bin/krewbot \

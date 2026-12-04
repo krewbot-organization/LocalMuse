@@ -1149,8 +1149,20 @@ Full detail is in [permissions.md](permissions.md).
   `open` still starts apps freely (blocking it would break full access), and an app it starts (Terminal
   running a `.command`) runs outside every profile, so it can reach the port and drive the browser without
   the browser's cards. Sandboxed, `open` is closed and the gap isn't there.
-- **The browser-harness gate** refuses taps, touch events, touch emulation and `Page.reload` with a script,
-  and checks every press, whatever its button (`"none"` included: pointerdown still fires).
+  On Linux (the container, hosted machines), where the agent has no sandbox, KrewBot's Chromium has no port at
+  all: it's driven over `--remote-debugging-pipe` (security audit 2026-12-03, #10). Its policy blocks `file://`
+  (`URLBlocklist`: it runs as the server user, which can read the secrets), and the container's Xvfb takes
+  only the server user's cookie (`-auth`, a 0600 Xauthority), so the agent can't watch or drive its window.
+- **The browser-harness gate** lets through only what browser-harness itself sends (security audit
+  2026-12-03, #11: an allowlist built from browser-harness 0.1.13's source, checked by `harness-gate.test.ts`):
+  navigate, reload, history, screenshots, layout, side-effect-free `Runtime.evaluate` (only its expression,
+  `returnByValue` and `awaitPromise` are passed), read-only DOM, a fixed `*.enable` list, and mouse and keys
+  on the page's own session only (a frame's session would skip the hit test). Anything else is refused and
+  logged. Network events carry no Cookie or Set-Cookie header and no `*ExtraInfo` event goes through. Enter
+  and Space count by key code too (13, 32). Once a password or vault secret was typed into a page (the
+  login card, `{{vault:…}}`), its `js()` answers only the harness's own reads (`page_info`, `wait_for_load`)
+  until it goes to another page (#19): an expression could read the field and hand it back in a form masking
+  doesn't catch. It checks every press, whatever its button (`"none"` included: pointerdown still fires).
 - **Accepted:** the Mac app trusts whatever answers on 127.0.0.1:47110 in host mode (only another macOS user
   on the same Mac could exploit it). **Skipped:** checking the App Attest assertion counter at the relay.
 
@@ -1616,7 +1628,8 @@ Messages and container behaviour:
     borrowed from the profiles the user allowed once for every site (`browser.borrowFrom`, one
     `site_login` card with `borrow` listing every profile, those with the site's cookies first; Not now
     is no profile), from the allowed one that used the site last, never one signed in to it (that's the
-    login card's). Before a site opens where such a profile passed its bot check (`PASSED_CHECK`), or
+    login card's). Only the bot-check vendors' cookies (`BOT_COOKIE`) come over (security audit 2026-12-03,
+    #20): the signed-in check misses short or oddly named sessions, which would come over with no card. Before a site opens where such a profile passed its bot check (`PASSED_CHECK`), or
     after a captcha in KrewBot's browser on any site (the harness gate looks once the page loads; the
     page tools at their bot-check step), then the page loads again and the site is remembered
     (`browser.challenged.<site>`) so it's borrowed before it opens next time. Again only once the user
@@ -1644,7 +1657,10 @@ Messages and container behaviour:
     a one-line field it's dropped, since even as text it would submit the form.
   - Page dialogs (alert, confirm, prompt, "leave this page?") are answered at once, the cautious way
     (cancelled; leaving allowed), and the agent is told. Every call to the browser times out after 60 s.
-  - Pages, their iframes and workers, and the popups they open never reach this server's own ports. To
+  - Pages, their iframes and workers, and the popups they open never reach this server's own ports (Chrome's
+    DevTools ports and 9222 included). The internal listener also answers only requests naming 127.0.0.1 or
+    localhost, so a name resolving to loopback (DNS rebinding) or 127.0.0.2 gets nowhere either (security
+    audit 2026-12-03, #42). To
     guard popups, KrewBot catches each new tab paused, adopts those the assistant's pages opened (they
     close with their tab), and lets any other go at once, unread: in the user's own Chrome, their tabs.
 - **Live sessions list:** up to **5 browsers at once**. Idle browsers close after 15 minutes; this timing is

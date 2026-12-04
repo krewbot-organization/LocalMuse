@@ -34,6 +34,11 @@ export { CloseCodes };
  */
 type Listener = "internal" | "lan" | "tailnet";
 
+/** Whether a request's Host is one the internal listener answers (it listens on 127.0.0.1 only). */
+export function internalHost(hostname: string): boolean {
+  return hostname === "127.0.0.1" || hostname === "localhost";
+}
+
 interface SocketData {
   device: Device;
   unsubscribe?: () => void;
@@ -245,6 +250,10 @@ export class HttpServers {
     const path = url.pathname;
     try {
       if (kind === "internal") {
+        // This machine's own clients name 127.0.0.1 or localhost. A page in KrewBot's browser that reached it some
+        // other way (a name resolving to loopback, DNS rebinding, 127.0.0.2) names something else, which the
+        // browser's loopback guard can't see (security audit 2026-12-03, #42).
+        if (!internalHost(url.hostname)) return new Response("Forbidden", { status: 403 });
         if (path === MCP_PATH) return await this.s.mcp.handle(req);
         if (path.startsWith(MODEL_PROXY_PREFIX + "/") || path === MODEL_PROXY_PREFIX)
           return (await this.s.modelAccess.handle?.(req, url)) ?? new Response("Not found", { status: 404 });

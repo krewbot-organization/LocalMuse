@@ -263,7 +263,10 @@ export function browserTools(
       }
       out = out.split(whole).join(value);
     }
-    if (out !== text) masks = undefined;
+    if (out !== text) {
+      masks = undefined;
+      p.secretTyped = true;
+    }
     return { text: out };
   };
   if (gate)

@@ -808,7 +808,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     now: opts.clock,
     blockedPorts: () => {
       const p = late.http?.ports;
-      return (p ? [p.internal, p.lan, p.tailnet] : []).filter((n): n is number => !!n);
+      // Chrome's DevTools ports and your-chrome's switch too (closedPorts).
+      return [...closedPorts, ...(p ? [p.internal, p.lan, p.tailnet] : [])].filter((n): n is number => !!n);
     },
     // An approval for a page that's gone can't apply to it any more: it expires, and the card says why.
     onClosed: (id, chatId) => void approvals.expire("the page was closed", (tool, key) => browserApprovalOf(tool, key) === id, chatId),

@@ -1,10 +1,12 @@
 // How long the server waits for Chrome to listen: a cloud Machine's first start, nothing cached, took 14 s, and the
 // 15 s that was allowed failed a move's browser check on staging.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHROME_START_MS, debugPorts, leftoverDebugPort, waitForEndpoint, waitForPort } from "../../src/browser/chrome.ts";
+import { PassThrough } from "node:stream";
+import { Cdp } from "../../src/browser/cdp.ts";
+import { CHROME_START_MS, debugPorts, launchChrome, leftoverDebugPort, waitForEndpoint, waitForPort } from "../../src/browser/chrome.ts";
 
 test("a slow first start gets a minute, well past the 14 s a cold cloud Machine took", () => {
   expect(CHROME_START_MS).toBeGreaterThanOrEqual(60_000);
@@ -91,6 +93,54 @@ describe("a Chrome on the server's port", () => {
       await expect(waitForPort(s.port!, () => false, 500)).rejects.toThrow("didn't start");
     } finally {
       s.stop(true);
+    }
+  });
+});
+
+// Security audit 2026-12-03 (#10): in the container the agent has no sandbox, so KrewBot's Chromium's DevTools port
+// on 127.0.0.1 was the agent's too (cookies, every card skipped, file:// reading the secrets). On Linux it's driven
+// over --remote-debugging-pipe: no port at all.
+describe("the pipe", () => {
+  test("NUL-ended JSON both ways, a message split across reads and two in one", async () => {
+    const toBrowser = new PassThrough();
+    const fromBrowser = new PassThrough();
+    const cdp = Cdp.overPipe(toBrowser, fromBrowser);
+    const written: string[] = [];
+    toBrowser.on("data", (d: Buffer) => written.push(d.toString()));
+    const events: unknown[] = [];
+    cdp.on("Page.loadEventFired", (p) => events.push(p), "S1");
+    const answer = cdp.send("Browser.getVersion");
+    await Bun.sleep(10);
+    expect(written.join("")).toBe(`${JSON.stringify({ id: 1, method: "Browser.getVersion", params: {} })}\0`);
+    fromBrowser.write('{"id":1,"result":{"product":"Chr');
+    fromBrowser.write('ome/1"}}\0{"method":"Page.loadEventFired","params":{"t":1},"sessionId":"S1"}\0');
+    expect(await answer).toEqual({ product: "Chrome/1" });
+    expect(events).toEqual([{ t: 1 }]);
+    const pending = cdp.send("Page.navigate", { url: "https://a.example/" });
+    fromBrowser.end();
+    await expect(pending).rejects.toThrow("closed");
+    expect(cdp.closed).toBe(true);
+  });
+
+  test("on Linux Chromium starts with a pipe and no port", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chrome-pipe-"));
+    try {
+      // A stand-in Chromium: notes its arguments, answers every command on fd 4.
+      const exe = join(dir, "chromium");
+      writeFileSync(
+        exe,
+        `#!/bin/bash\necho "$@" > "${dir}/args"\nwhile IFS= read -r -d '' line <&3; do id=$(echo "$line" | sed -E 's/^\\{"id":([0-9]+).*/\\1/'); printf '{"id":%s,"result":{}}\\0' "$id" >&4; done\n`,
+      );
+      chmodSync(exe, 0o755);
+      const engine = await launchChrome(join(dir, "profile"), { exe, viewport: { width: 800, height: 600 }, pipe: true, port: 9333 });
+      expect(await engine.cdp.send("Target.getTargets")).toEqual({});
+      const args = readFileSync(join(dir, "args"), "utf8");
+      expect(args).toContain("--remote-debugging-pipe");
+      expect(args).not.toContain("--remote-debugging-port");
+      expect(args).not.toContain("9333");
+      await engine.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

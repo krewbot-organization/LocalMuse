@@ -237,8 +237,9 @@ export class SiteLogins {
   /**
    * No profile signed in to the site: its cookies are borrowed from the allowed profile that used it last,
    * where one passed its bot check (or the site challenged KrewBot's browser before). The first time, one card
-   * asks which profiles may be borrowed from, for every site. All the site's cookies: the bot-check ones alone
-   * passed Skyscanner 1 time in 3, all of them every time (measured on 2026-11-22). Again only once the user
+   * asks which profiles may be borrowed from, for every site. Only the bot-check vendors' cookies (security audit
+   * 2026-12-03, #20): all of a site's would bring a login the heuristic missed (a short session, a cookie named
+   * otherwise) with no card, and logins come over only through the login card. Again only once the user
    * has used the site since: a bot check's token is good for one visit (HUMAN's is), after which KrewBot's
    * browser keeps its own, and the spent copy would spoil it.
    */
@@ -269,7 +270,7 @@ export class SiteLogins {
       log.info("the user hasn't used the site since its cookies came over: KrewBot's browser keeps its own", { site });
       return {};
     }
-    const imported = await this.importFrom(site, { browser: best.browser, profile: best.dir });
+    const imported = await this.importFrom(site, { browser: best.browser, profile: best.dir }, (c) => BOT_COOKIE.test(c.name));
     this.d.carried?.set(site, this.now());
     log.info("borrowed a site's cookies", { site, browser: best.browser, cookies: imported });
     if (imported && !this.told.has(`${chatId} ${site}`)) {

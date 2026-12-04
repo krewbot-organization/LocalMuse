@@ -442,6 +442,8 @@ async function focusField(page: Tab, which: "user" | "password"): Promise<boolea
 
 /** Types into the focused field, replacing its selected contents. */
 async function typeOver(page: Tab, text: string): Promise<void> {
+  // Logins and new passwords only (the username too: it's on the card, not the agent's).
+  page.secretTyped = true;
   await page.press("Backspace");
   await page.type(text);
 }

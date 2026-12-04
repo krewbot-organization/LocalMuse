@@ -1,8 +1,9 @@
 // A minimal Chrome DevTools Protocol client (design §14), in the spirit of browser-harness: one WebSocket
-// to the browser, flattened sessions for the tabs we attach to, and nothing else. New tabs are caught
+// (or, for KrewBot's own Chromium on Linux, a pipe) to the browser, flattened sessions for the tabs we attach to, and nothing else. New tabs are caught
 // only to guard the popups the assistant's pages open (tab.ts); any other tab is let go at once, never
 // read or changed, so a user's own Chrome stays untouched apart from the assistant's windows.
 import { readFileSync } from "node:fs";
+import type { Readable, Writable } from "node:stream";
 import { logger } from "../core/log.ts";
 
 const log = logger("cdp");
@@ -26,9 +27,8 @@ export class CdpError extends Error {
   }
 }
 
-/** One WebSocket connection to a browser's DevTools endpoint. */
+/** One connection to a browser's DevTools endpoint: a WebSocket, or the pipe of a browser started here. */
 export class Cdp {
-  private ws: WebSocket;
   private next = 0;
   private pending = new Map<
     number,
@@ -39,11 +39,36 @@ export class Cdp {
   private taps = new Set<(method: string, params: unknown, sessionId?: string) => void>();
   closed = false;
 
-  private constructor(ws: WebSocket) {
-    this.ws = ws;
-    ws.onmessage = (e) => this.receive(String(e.data));
-    ws.onclose = () => this.shutdown();
-    ws.onerror = () => this.shutdown();
+  private constructor(private readonly out: { send(text: string): void; close(): void }) {}
+
+  private static overWebSocket(ws: WebSocket): Cdp {
+    const cdp = new Cdp(ws);
+    ws.onmessage = (e) => cdp.receive(String(e.data));
+    ws.onclose = () => cdp.shutdown();
+    ws.onerror = () => cdp.shutdown();
+    return cdp;
+  }
+
+  /**
+   * A browser started with --remote-debugging-pipe: commands go in on its fd 3, answers and events come out on
+   * its fd 4, each message a JSON text ended by a NUL. No port, so nothing else on the machine can reach it.
+   */
+  static overPipe(toBrowser: Writable, fromBrowser: Readable): Cdp {
+    const cdp = new Cdp({ send: (text) => void toBrowser.write(`${text}\0`), close: () => toBrowser.end() });
+    let partial = "";
+    fromBrowser.setEncoding("utf8");
+    fromBrowser.on("data", (chunk: string) => {
+      const parts = chunk.split("\0");
+      partial += parts[0];
+      for (const part of parts.slice(1)) {
+        cdp.receive(partial);
+        partial = part;
+      }
+    });
+    fromBrowser.on("close", () => cdp.shutdown());
+    fromBrowser.on("error", () => cdp.shutdown());
+    toBrowser.on("error", () => cdp.shutdown());
+    return cdp;
   }
 
   /**
@@ -59,7 +84,7 @@ export class Cdp {
       }, timeoutMs);
       ws.onopen = () => {
         clearTimeout(timer);
-        resolve(new Cdp(ws));
+        resolve(Cdp.overWebSocket(ws));
       };
       ws.onerror = () => {
         clearTimeout(timer);
@@ -81,7 +106,7 @@ export class Cdp {
         reject(new CdpError(method, -2, `the browser didn't answer within ${CALL_TIMEOUT_MS / 1000} s`));
       }, CALL_TIMEOUT_MS);
       this.pending.set(id, { resolve, reject, method, timer });
-      this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      this.out.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   }
 
@@ -106,7 +131,7 @@ export class Cdp {
   }
 
   close(): void {
-    this.ws.close();
+    this.out.close();
     this.shutdown();
   }
 

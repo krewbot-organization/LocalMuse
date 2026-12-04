@@ -132,7 +132,8 @@ test("bot-check cookies are recognised; a site's own aren't", () => {
   for (const n of ["at-main", "session-id", "li_at", "SID", "user_session", "bm"]) expect(BOT_COOKIE.test(n)).toBe(false);
 });
 
-const ALL = ["at-main", "session-id", "_px3", "_abck", "cf_clearance", "datadome"];
+/** What borrowing brings over of the profile's jar: the bot-check vendors' cookies, never the site's own (#20). */
+const BORROWED = ["_px3", "_abck", "cf_clearance", "datadome"];
 
 test("passed-check cookies recognised; a visit's own aren't", () => {
   for (const n of ["_px3", "_pxhd", "pxcts", "datadome", "cf_clearance", "_abck", "reese84"]) expect(PASSED_CHECK.test(n)).toBe(true);
@@ -157,7 +158,7 @@ test("borrowing, first time: one card asks which profiles, all listed with the s
   expect(s.card()!.p).toMatchObject({ done: true, siteLogin: { borrowed: ["Profile 2"] } });
   // Profile 1 used it last but wasn't ticked: Profile 2's.
   expect(s.reads).toEqual([{ site: "skyscanner.com", browser: "chrome", profile: "Profile 2" }]);
-  expect(s.added[0]!.map((c) => c.name)).toEqual(ALL);
+  expect(s.added[0]!.map((c) => c.name)).toEqual(BORROWED);
   expect(s.notices()).toEqual(["Used skyscanner.com cookies from Profile 2."]);
   expect(s.told.at(-1)).toContain("Open skyscanner.com again");
 });
@@ -178,7 +179,7 @@ test("borrowing allowed: silent, from the allowed profile that used the site las
   expect(await s.logins.before(s.chat.id, "https://www.skyscanner.com/flights")).toBeUndefined();
   expect(s.card()).toBeUndefined();
   expect(s.reads).toEqual([{ site: "skyscanner.com", browser: "chrome", profile: "Profile 2" }]);
-  expect(s.added[0]!.map((c) => c.name)).toEqual(ALL);
+  expect(s.added[0]!.map((c) => c.name)).toEqual(BORROWED);
   // The user uses the site again: borrowed again, no second notice.
   s.profiles.splice(1, 1, profile("Profile 2", [name("_px3", { lastDays: -1 })]));
   await s.logins.before(s.chat.id, "https://www.skyscanner.com/");
