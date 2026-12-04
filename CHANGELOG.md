@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.13.0...v0.14.0) (2026-12-04)
+
+
+### Features
+
+* **mac:** double-click the top bar to zoom the window (Muse's) ([#98](https://github.com/krewbot-organization/LocalMuse/issues/98)) ([2f02f1c](https://github.com/krewbot-organization/LocalMuse/commit/2f02f1c07706ba500d3d42274fa9b4f5605d6a7f))
+
 ## [0.13.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.12.0...v0.13.0) (2026-12-03)
 
 
