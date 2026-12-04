@@ -5,19 +5,24 @@ import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { logger } from "../core/log.ts";
 import { MacPermission } from "../protocol/models.ts";
-import type { MacBridge } from "./mac-bridge.ts";
+import { type MacBridge, OWNER } from "./mac-bridge.ts";
 
 const log = logger("mac");
 export const PERMISSIONS_TOOL = "mac_permissions";
 const List = Type.Array(MacPermission, { maxItems: 50 });
 
 /** connected false: no Mac app that can tell is connected now. `ids`: only these (the access cards' checks). */
-export async function macPermissions(bridge: MacBridge, ids?: string[]): Promise<{ connected: boolean; permissions: MacPermission[] }> {
-  if (!bridge.has(PERMISSIONS_TOOL)) return { connected: false, permissions: [] };
-  const r = await bridge.call(PERMISSIONS_TOOL, ids ? { ids } : {});
+/** `account`: whose Mac (MacBridge OWNER, or a guest's own: security #15). */
+export async function macPermissions(
+  bridge: MacBridge,
+  ids?: string[],
+  account = OWNER,
+): Promise<{ connected: boolean; permissions: MacPermission[] }> {
+  if (!bridge.has(PERMISSIONS_TOOL, account)) return { connected: false, permissions: [] };
+  const r = await bridge.call(PERMISSIONS_TOOL, ids ? { ids } : {}, false, undefined, account);
   if (r.isError) {
     log.warn("the Mac couldn't list its permissions", { error: r.text.slice(0, 200) });
-    return { connected: bridge.connected, permissions: [] };
+    return { connected: bridge.connectedFor(account), permissions: [] };
   }
   let parsed: unknown;
   try {

@@ -185,6 +185,8 @@ public final class Session {
     public private(set) var passcodeRequest: PasscodeRequest?
     /// Unlocking waits for the connection to check the passcode with the server (no copy on this device yet).
     public internal(set) var checkingPasscodeOnline = false
+    /// A passcode is being checked (here or with the server): the keypad takes no other try meanwhile.
+    public internal(set) var checkingPasscode = false
     /// This device's copies of the passcode (OfflinePasscode.swift); tests use their own.
     var offlinePasscodes: OfflinePasscodeStore = KeychainPasscodeStore()
     /// Tests: fewer rounds than a real copy has.
@@ -1004,8 +1006,8 @@ public final class Session {
                     try await renewExpiredPass(over: c, relay: credentials.relay!)
                     try await synchronize(c)
                 }
-                if let macHost {
-                    try await c.macRegister(tools: macHost.availableTools)
+                if macHost != nil, registersMac {
+                    try await c.macRegister(tools: macTools)
                     if screenLocked { try? await c.macSetLocked(true) } // locked while it was away (D137)
                 }
                 if let params = pushParams() { try? await c.setPushToken(params) }
@@ -1508,8 +1510,11 @@ public final class Session {
             if let jpeg = Data(base64Encoded: data) { browserFrames[id] = BrowserFrame(jpeg: jpeg, width: width, height: height) }
         case .macCall(let callId, let tool, let args):
             guard let macHost, let conn = connection else { return }
+            // Only what this assistant may use here (security #27), whatever the server asks.
+            let allowed = macTools.contains(tool)
+            let refused = MacToolResult.error("This Mac hasn't allowed \(assistantName) to use it.")
             Task {
-                let result = await macHost.run(tool: tool, args: args)
+                let result = allowed ? await macHost.run(tool: tool, args: args) : refused
                 try? await conn.macResult(result, callId: callId)
             }
         case .connectorUpserted(let c):
@@ -1634,6 +1639,24 @@ public final class Session {
     /// This device is a guest on a hosted assistant (D196): it uses everything, but adds no devices, removes no one,
     /// doesn't rename or erase the assistant; it can leave.
     public var isGuestHere: Bool { devices.first(where: isThisDevice)?.isGuest == true }
+    /// You own this assistant (security #27): this Mac's own, or a hosted one this device is the owner on.
+    public var ownsAssistant: Bool {
+        thisDeviceIsHost || (isHosted && devices.first(where: isThisDevice).map { !$0.isGuest } == true)
+    }
+    /// What this Mac lets this assistant use (MacUse); `macUseChanged` makes views read it again.
+    public var macUse: MacUse {
+        _ = macUseChanged
+        return MacUse(serverId: credentials.serverId, owned: ownsAssistant)
+    }
+    private var macUseChanged = 0
+    /// The Mac tools this assistant gets from this Mac.
+    var macTools: [String] { macHost.map { macUse.tools($0.availableTools) } ?? [] }
+    /// A guest's Mac registers only once it's let the assistant use it (UX review item 15); any other registers, with
+    /// no tools while it isn't allowed, so the chat can say so.
+    private var registersMac: Bool { !isGuestHere || macUse.allowed }
+    /// Messages is on for this assistant here.
+    public var messagesOn: Bool { macHost?.messagesReadable == true && macUse.messages && macUse.allowed }
+    var assistantName: String { info?.assistantName ?? credentials.name }
 
     // MARK: - actions (need a connection)
 
@@ -2250,12 +2273,24 @@ public final class Session {
     /// Turns Messages on in answer to an access card (or from Settings), then tells the server.
     public func turnOnMessages(answering messageId: String? = nil) async throws {
         guard let macHost else { throw ConnectionError.rpc(code: 0, message: "Turn Messages on in KrewBot on your Mac.") }
+        guard macUse.allowed else { throw ConnectionError.rpc(code: 0, message: "First let \(assistantName) use this Mac.") }
         try await macHost.enableMessages()
-        try await conn().macRegister(tools: macHost.availableTools, messageId: messageId)
+        macUse.messages = true
+        macUseChanged += 1
+        try await conn().macRegister(tools: macTools, messageId: messageId)
     }
     public func turnOffMessages() async {
-        macHost?.disableMessages()
-        if let macHost { try? await conn().macRegister(tools: macHost.availableTools) }
+        macUse.messages = false
+        macUseChanged += 1
+        if macHost != nil { try? await conn().macRegister(tools: macTools) }
+    }
+    /// "Let <name> use this Mac" (security #27), from Settings → This Mac or the chat's card (`messageId`).
+    public func setMacAllowed(_ on: Bool, answering messageId: String? = nil) async throws {
+        guard macHost != nil else { return }
+        macUse.allowed = on
+        macUseChanged += 1
+        // Off: no tools from here on (a guest's Mac too, though it only registers once allowed). Offline: on connecting.
+        if isConnected { try await conn().macRegister(tools: macTools, messageId: messageId) }
     }
     /// Reads the cookies on this Mac and sends them to the server's browser. Returns how many it took.
     @discardableResult

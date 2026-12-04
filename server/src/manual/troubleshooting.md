@@ -33,5 +33,5 @@ Start with **krewbot_status**.
   settings_update: that writes a valid file and replaces their broken edit, so say so first.
 - **The user says a message showed "Not delivered" (hosted: "Not sent"):** it reached you only if you see it
   here (see `devices`).
-- **A Mac tool says the Mac is offline:** the Mac app isn't running or connected.
+- **A Mac tool says "Your Mac isn't connected":** the Mac app of the person asking isn't running or connected (a Mac tool runs only on the asker's own Mac, never on another person's). "This Mac hasn't allowed <name> to use it": turn on "Let <name> use this Mac" in that Mac's KrewBot, Settings → This Mac.
 - **Mail tools say no account:** connect one (offer_setup `connection`).

@@ -181,6 +181,11 @@ export class Account {
     return device.account && owner && device.account !== owner.oh ? "guest" : "owner";
   }
 
+  /** Whose Mac a device's turns use (security #15): a guest's own account, else the owner's (MacBridge OWNER, ""). */
+  macAccount(device: { account?: string }): string {
+    return this.roleOf(device) === "guest" ? device.account! : "";
+  }
+
   private trusted(): Trust[] {
     const owner = this.owner();
     if (!this.hosted) return [];

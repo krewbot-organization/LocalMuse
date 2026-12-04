@@ -116,7 +116,8 @@ public final class KeychainPasscodeStore: OfflinePasscodeStore {
     public init() {}
 
     private func query(_ serverId: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service, kSecAttrAccount as String: serverId]
+        DataProtectionKeychain.scoped([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
+                                       kSecAttrAccount as String: serverId])
     }
 
     public func load(_ serverId: String) -> OfflinePasscode? {
@@ -179,6 +180,11 @@ public struct OfflinePasscodeNeedsServer: Error, LocalizedError, Equatable {
     }
 }
 
+/// A passcode is being checked already: one try at a time.
+public struct PasscodeBusy: Error, LocalizedError, Equatable {
+    public var errorDescription: String? { "Checking your passcode…" }
+}
+
 /// A wrong passcode, checked on this device.
 public struct OfflinePasscodeWrong: Error, LocalizedError, Equatable {
     public let triesLeft: Int
@@ -192,6 +198,10 @@ extension Session {
     /// up-to-date one, so it works while the assistant sleeps or the device is offline; otherwise with the
     /// server, waiting for the connection (`checkingPasscodeOnline` meanwhile) rather than failing.
     public func unlock(with code: String, within: TimeInterval = Session.unlockOnlineTimeout) async throws {
+        // One try at a time: guesses typed while one is checked would all read the same counters (audit #26).
+        guard !checkingPasscode else { throw PasscodeBusy() }
+        checkingPasscode = true
+        defer { checkingPasscode = false }
         let serverId = credentials.serverId
         var copy = offlinePasscodes.load(serverId)
         // Connected, the server's version is known for sure: a copy for another one is stale.
@@ -204,20 +214,23 @@ extension Session {
                 offlinePasscodes.save(c, serverId: serverId)
                 throw OfflinePasscodeWait(retryAt: at, now: c.lastSeen ?? clock())
             }
+            // Counted as a wrong try before it's checked, undone only on a match: a try cut short still counts.
+            let total = c.totalFailures
+            c.missed(now: clock(), uptime: uptime())
+            offlinePasscodes.save(c, serverId: serverId)
             let ok = await Task.detached { [c] in c.matches(code) }.value
             guard ok else {
-                c.missed(now: clock(), uptime: uptime())
                 if c.exhausted {
                     // 20 wrong tries in all: only the server checks it from now on (S5).
                     offlinePasscodes.delete(serverId)
                     throw OfflinePasscodeNeedsServer()
                 }
-                offlinePasscodes.save(c, serverId: serverId)
                 if let at = c.retryAt { throw OfflinePasscodeWait(retryAt: at, now: c.lastSeen ?? clock()) }
                 throw OfflinePasscodeWrong(triesLeft: OfflinePasscode.freeTries - c.failures)
             }
             c.failures = 0
             c.retryAt = nil
+            c.totalFailures = total
             offlinePasscodes.save(c, serverId: serverId) // keeps lastSeen, and the total
             return
         }

@@ -171,8 +171,8 @@ export class Schedules {
     const id = newId();
     this.db
       .query(
-        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, creator)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
       )
       .run(
         id,
@@ -184,6 +184,8 @@ export class Schedules {
         JSON.stringify(s.when),
         next,
         this.now(),
+        // Its runs use the Mac of whoever asked for it (security #15).
+        this.chats.exists(s.chatId) ? this.chats.askerOf(s.chatId) : "",
       );
     return this.publish(id);
   }

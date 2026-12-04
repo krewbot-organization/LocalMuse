@@ -88,7 +88,16 @@ export function buildRouter(s: Services): RpcRouter {
     s.browsers.handBackForMessage(chatId);
     // A call's message only while calls are on (off is dormant: no prompt text about them).
     const call = via === "call" && alphaOn(s.settings.file.value, "voiceCalls") ? ("call" as const) : undefined;
-    const message = s.turns.send(chatId, text, attachmentIds ?? [], timeZone, clientMsgId, device.platform, call);
+    const message = s.turns.send(
+      chatId,
+      text,
+      attachmentIds ?? [],
+      timeZone,
+      clientMsgId,
+      device.platform,
+      call,
+      s.account.macAccount(device),
+    );
     // After the user's 15th message, Start at login is offered once.
     s.macAccess.userMessageSent(chatId);
     return { message };
@@ -750,13 +759,15 @@ export function buildRouter(s: Services): RpcRouter {
     if (ctx.device.platform !== "mac") throw RpcError.forbidden("Only the Mac app runs Mac tools");
     if (!ctx.notify || !ctx.connectionId) throw RpcError.conflict("Registering needs a live connection");
     const connectionId = ctx.connectionId;
-    s.mac.register(connectionId, tools, ctx.notify, ctx.device.isHost);
+    s.mac.register(connectionId, tools, ctx.notify, ctx.device.isHost, s.account.macAccount(ctx.device), ctx.device.name);
     // The host Mac back after a sleep whose didWake didn't arrive (the app quit meanwhile): carry on now.
     if (ctx.device.isHost) s.macSleep.didWake();
     ctx.onClose?.(() => s.mac.unregister(connectionId));
     // In answer to a "turn on Messages" card: done once Messages is really on.
     const card = messageId ? findCard(s.chats, messageId, "mac_access") : undefined;
-    if (card && !card.card.done && MESSAGES_ON.every((t) => tools.includes(t))) {
+    if (card && !card.card.done && card.card.access?.kind === "this-mac" && tools.length) {
+      tellAgent(completeCard(s.chats, card).chatId, "The user let their Mac be used. Carry on.");
+    } else if (card && !card.card.done && MESSAGES_ON.every((t) => tools.includes(t))) {
       tellAgent(completeCard(s.chats, card).chatId, "The user turned on Messages. Carry on.");
     }
     return { ok: true as const };
@@ -769,7 +780,7 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
   // Any paired device reads them (the iPhone shows the Mac's list); only the Mac app can change them.
-  r.on("mac.permissions", () => macPermissions(s.mac));
+  r.on("mac.permissions", (_p, { device }) => macPermissions(s.mac, undefined, s.account.macAccount(device)));
   // A mac_access card's Check again (any device) and Remind me on my Mac (the iPhone).
   r.on("mac.access", async ({ messageId, action }) => ({
     message: action === "check" ? await s.macAccess.check(messageId) : await s.macAccess.remind(messageId),

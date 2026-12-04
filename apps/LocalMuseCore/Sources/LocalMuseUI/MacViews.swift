@@ -16,6 +16,8 @@ struct MacAccessCard: View {
     var body: some View {
         if card.access?.kind == "messages" {
             MessagesAccessCard(session: session, messageId: messageId, card: card)
+        } else if card.access?.kind == "this-mac" {
+            ThisMacAccessCard(session: session, messageId: messageId, card: card)
         } else {
             MacPermissionCard(session: session, messageId: messageId, card: card)
         }
@@ -36,7 +38,7 @@ struct MessagesAccessCard: View {
     @State private var granted = false
 
     private var dismissed: Bool { card.declined == true }
-    private var isOn: Bool { (card.done == true && !dismissed) || session.macHost?.messagesEnabled == true }
+    private var isOn: Bool { (card.done == true && !dismissed) || session.messagesOn }
 
     var body: some View {
         if let access = card.access {
@@ -80,7 +82,7 @@ struct MessagesAccessCard: View {
             .onAppear { if !isOn { granted = Self.fullDiskAccess } }
             // Turned on elsewhere (Settings → This Mac): mark the card done through the usual path.
             .task(id: session.isConnected) {
-                if card.done != true, session.isConnected, session.macHost?.messagesEnabled == true {
+                if card.done != true, session.isConnected, session.messagesOn {
                     try? await session.turnOnMessages(answering: messageId)
                 }
             }
@@ -126,6 +128,58 @@ struct MessagesAccessCard: View {
         Task {
             defer { busy = false }
             do { try await session.turnOnMessages(answering: messageId) } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+/// An assistant called a Mac tool on a Mac that hasn't let it (security #27): "This Mac hasn't allowed <name> to use
+/// it", with its switch ("Let <name> use this Mac", also in Settings → This Mac). On another device it can only be
+/// turned on at that Mac.
+struct ThisMacAccessCard: View {
+    let session: Session
+    let messageId: String
+    let card: CardPart
+    @State private var busy = false
+    @State private var error: String?
+
+    private var name: String { session.info?.assistantName ?? session.credentials.name }
+    private var isOn: Bool { (card.done == true && card.declined != true) || (session.macHost != nil && session.macUse.allowed) }
+
+    var body: some View {
+        MuseChatCard(title: session.macHost != nil ? "This Mac hasn't allowed \(name) to use it" : "Your Mac hasn't allowed \(name) to use it",
+                     symbol: "laptopcomputer", done: isOn || card.declined == true,
+                     receipt: isOn ? "\(name) can use this Mac" : "Not now",
+                     receiptSymbol: isOn ? "checkmark.circle.fill" : "minus.circle") {
+            if session.macHost != nil {
+                Text("Its Mac tools (Calendar, Contacts, Notes, Messages…) run on this Mac only if you let it. You can change this in Settings → This Mac.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Let \(name) use this Mac") { allow() }.buttonStyle(MusePrimaryButtonStyle()).disabled(busy || !session.isConnected)
+                    Button("Not now") {
+                        Task { do { try await session.declineCard(messageId) } catch { self.error = error.localizedDescription } }
+                    }
+                    .buttonStyle(MuseQuietButtonStyle())
+                    if busy { ProgressView().controlSize(.small) }
+                }
+            } else {
+                Text("This can only be allowed at your Mac, in KrewBot's Settings → This Mac.").font(.caption).foregroundStyle(.secondary)
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+        }
+        // Allowed elsewhere (Settings → This Mac): mark the card done through the usual path.
+        .task(id: session.isConnected) {
+            if card.done != true, session.isConnected, session.macHost != nil, session.macUse.allowed {
+                try? await session.setMacAllowed(true, answering: messageId)
+            }
+        }
+    }
+
+    private func allow() {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do { try await session.setMacAllowed(true, answering: messageId) } catch { self.error = error.localizedDescription }
         }
     }
 }
@@ -192,9 +246,10 @@ struct CookieImportCard: View {
     }
 }
 
-/// Settings → This Mac: Messages on/off, and importing cookies by hand.
+/// Settings → This Mac: whether this assistant may use this Mac (security #27), its Messages, and importing cookies by hand.
 struct MacSettingsCard: View {
     let session: Session
+    @State private var allowed = false
     @State private var messages = false
     @State private var browser: CookieBrowser = .chrome
     @State private var site = ""
@@ -204,7 +259,11 @@ struct MacSettingsCard: View {
 
     var body: some View {
         Group {
-            Toggle("Messages", isOn: .init(get: { messages }, set: { on in setMessages(on) }))
+            Toggle("Let \(session.info?.assistantName ?? session.credentials.name) use this Mac", isOn: .init(get: { allowed }, set: { on in setAllowed(on) }))
+            Text(session.ownsAssistant ? "Its Mac tools (Calendar, Contacts, Notes, Messages…) run on this Mac."
+                 : "Off until you turn it on: this assistant isn't yours, so its Mac tools don't run on this Mac unless you let it.")
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle("Messages", isOn: .init(get: { messages }, set: { on in setMessages(on) })).disabled(!allowed)
             if session.info?.browser?.engine == "your-chrome" {
                 // The assistant browses in the user's own Chrome: it's signed in where they are, nothing to import.
                 Text("Cookies: the assistant browses in your own Chrome, so it's already signed in wherever you are in Chrome. Nothing to import.")
@@ -223,7 +282,19 @@ struct MacSettingsCard: View {
             if let status { Text(status).font(.caption).foregroundStyle(.secondary) }
             if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
         }
-        .onAppear { messages = session.macHost?.messagesEnabled ?? false }
+        .onAppear {
+            allowed = session.macUse.allowed
+            messages = session.messagesOn
+        }
+    }
+
+    private func setAllowed(_ on: Bool) {
+        error = nil
+        allowed = on
+        Task {
+            do { try await session.setMacAllowed(on) } catch { self.error = error.localizedDescription }
+            messages = session.messagesOn
+        }
     }
 
     private func setMessages(_ on: Bool) {

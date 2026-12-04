@@ -258,7 +258,7 @@ struct FeedCard: View {
 
     var body: some View {
         Button {
-            if let onOpen { onOpen() } else if let s = post.sourceUrl, let url = URL(string: s) { openURL(url) }
+            if let onOpen { onOpen() } else if let url = post.openableSource { openURL(url) }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -403,7 +403,7 @@ struct FeedPostDetail: View {
     }
 
     @ViewBuilder private var mainActions: some View {
-        if let s = post.sourceUrl, let url = URL(string: s) {
+        if let url = post.openableSource {
             Button { openURL(url) } label: {
                 Label(openTitle, systemImage: "arrow.up.right.square").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
             }
@@ -465,5 +465,13 @@ struct ActionTileLabel: View {
         .padding(.vertical, 10)
         .background(MuseTheme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+extension FeedPost {
+    /// The source a tap opens: a website (AgentLink), or the server's own ask-a-friend suggestion (krewbot://friend-ask,
+    /// built by the server's check-in, never by the agent).
+    var openableSource: URL? {
+        AgentLink.url(sourceUrl) ?? sourceUrl.flatMap { FriendAskLink($0) != nil ? URL(string: $0) : nil }
     }
 }

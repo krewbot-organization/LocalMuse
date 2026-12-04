@@ -1726,16 +1726,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
       profileChoice,
       siteLogins,
       // A server's own browser takes the user's logins from their Mac's Chrome, site by site.
-      (url) =>
+      (url, chatId) =>
         !onMac && settingsFile.value.browser?.syncFromMac !== false && browserEngine() !== "your-chrome"
-          ? loginsFromMac(mac, browsers, url)
+          ? loginsFromMac(mac, browsers, url, chats.askerOf(chatId))
           : Promise.resolve(0),
       chromeSetup,
       () => (browserEngine() === "your-chrome" ? chromePicker : undefined),
       harnessGate,
       macAround,
     ),
-    ...macTools(mac, approvals, chats, services.connections, macAccess, macAround),
+    ...macTools(mac, approvals, chats, services.connections, macAccess, macAround, () => settings.assistantName),
     ...setupTools(chats, () => setupDone(services), services),
     ...configureTools(services, { restart: opts.restart }),
     // Only a sandboxed Mac has anything to step outside of.

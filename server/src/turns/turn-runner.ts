@@ -182,7 +182,8 @@ export interface HiddenTurnResult {
 }
 
 /** `via: "call"`: said on a voice call (design §16), so the reply is spoken. */
-type MessageItem = { kind: "user"; message: Message; timeZone?: string; via?: "call" } | { kind: "system"; message: Message };
+type MessageItem =
+  { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string } | { kind: "system"; message: Message };
 
 /** Told in a turn whose message was said on a voice call (alpha voiceCalls); the voice-call skill has the rest. */
 export const VOICE_CALL_NOTE =
@@ -259,6 +260,8 @@ export class TurnRunner {
     clientMsgId?: string,
     platform?: Platform,
     via?: "call",
+    /** The sending device's account (Account.macAccount): its turn's Mac tools run on that account's Mac (security #15). */
+    asker = "",
   ): Message {
     if (this.frozen) throw RpcError.conflict(this.frozen);
     const parts: Part[] = [];
@@ -271,7 +274,7 @@ export class TurnRunner {
     const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId);
     if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
     if (platform) this.env.sawPlatform?.(platform);
-    this.enqueue(chatId, { kind: "user", message, timeZone, ...(via ? { via } : {}) });
+    this.enqueue(chatId, { kind: "user", message, timeZone, asker, ...(via ? { via } : {}) });
     return message;
   }
 
@@ -1044,6 +1047,9 @@ export class TurnRunner {
     // friend_ask runs only in a turn the owner started (friends.md); a process's token can't say so per turn.
     if (items.some((i) => i.kind === "user")) this.ownerTurns.add(chatId);
     else this.ownerTurns.delete(chatId);
+    // The turn's Mac tools run on the Mac of whoever wrote its last message; system turns keep the chat's (security #15).
+    const asker = items.findLast((i) => i.kind === "user");
+    if (asker?.kind === "user") this.chats.setAsker(chatId, asker.asker ?? "");
     // A process that outlives the turn keeps its token (its MCP header can't change): one per open process.
     const turnToken = runtime.live ? undefined : this.mcp.issueToken({ chatId, timeZone });
     const mcpFor = () => ({

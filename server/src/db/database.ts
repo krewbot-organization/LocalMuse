@@ -529,6 +529,12 @@ const MIGRATIONS: string[] = [
   CREATE INDEX facts_page ON facts(page, status);
   CREATE VIRTUAL TABLE facts_fts USING fts5(text, fact_id UNINDEXED, tokenize = 'porter unicode61');
   `,
+  // Whose Mac a chat's Mac tools run on (security #15): the account of the device that last wrote in it ("": the
+  // owner's), and the account that made a scheduled task (its runs use that one's Mac).
+  `
+  ALTER TABLE chats ADD COLUMN asker TEXT;
+  ALTER TABLE schedules ADD COLUMN creator TEXT;
+  `,
 ];
 
 export type Db = Database;

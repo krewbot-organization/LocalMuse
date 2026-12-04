@@ -22,6 +22,18 @@ enum SpaceDocument {
         return meta + html
     }
 
+    /// WebRTC off in every frame before any page script runs: the content policy doesn't cover ICE/STUN, so a
+    /// page could otherwise send its data out through a peer connection's lookups (audit #47).
+    static let noWebRTC = """
+        (() => {
+          for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceCandidate", "RTCSessionDescription", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver"]) {
+            try { delete window[name]; } catch (e) {}
+            try { Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false }); } catch (e) {}
+          }
+          try { if (navigator.mediaDevices) Object.defineProperty(navigator, "mediaDevices", { value: undefined, writable: false, configurable: false }); } catch (e) {}
+        })();
+        """
+
     /// window.krewbot, installed before the page's scripts. `state` is the saved JSON text (or nil).
     static func bridge(state: String?) -> String {
         let initial = state.flatMap { s in (try? JSONSerialization.jsonObject(with: Data(s.utf8), options: .fragmentsAllowed)) != nil ? s : nil } ?? "null"
@@ -73,6 +85,7 @@ final class SpaceWebController: NSObject, WKNavigationDelegate, WKScriptMessageH
         flush()
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source: SpaceDocument.noWebRTC, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         controller.addUserScript(WKUserScript(source: SpaceDocument.bridge(state: state), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.loadHTMLString(SpaceDocument.wrap(html), baseURL: nil)
     }
@@ -108,9 +121,7 @@ final class SpaceWebController: NSObject, WKNavigationDelegate, WKScriptMessageH
             if action.navigationType == .other, url?.absoluteString == "about:blank" || url == nil {
                 return decisionHandler(.allow)
             }
-            if action.navigationType == .linkActivated, let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
-                onOpenLink(url)
-            }
+            if action.navigationType == .linkActivated, let url = AgentLink.url(url) { onOpenLink(url) }
             decisionHandler(.cancel)
         }
     }

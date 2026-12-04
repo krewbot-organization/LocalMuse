@@ -1,4 +1,5 @@
 // KrewBot's visual vocabulary: palette, type, spacing, and the shared components every screen uses.
+import LocalMuseCore
 import SwiftUI
 
 // MARK: - Tokens
@@ -501,6 +502,8 @@ struct MuseMarkdown: View {
             }
         }
         .textSelection(.enabled)
+        // The agent's links open only to websites and mail (audit #48).
+        .environment(\.openURL, OpenURLAction { AgentLink.url($0) != nil ? .systemAction : .discarded })
     }
 
     enum Block {

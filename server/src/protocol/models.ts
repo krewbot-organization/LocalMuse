@@ -232,7 +232,8 @@ export type SiteLoginProfile = Static<typeof SiteLoginProfile>;
 /**
  * What a mac_access card asks for (design §13, decisions of 2026-11-15): messages (Full Disk Access, then
  * Messages turned on); a macOS permission a Mac tool needs, by its id in the Privacy & Security list; or
- * login-item (Start at login, offered once after the user's 15th message).
+ * login-item (Start at login, offered once after the user's 15th message); this-mac (the asker's Mac hasn't let
+ * this assistant use it: its "Let <name> use this Mac" switch, security #27).
  */
 export const MAC_ACCESS_KINDS = [
   "messages",
@@ -245,6 +246,7 @@ export const MAC_ACCESS_KINDS = [
   "calendars",
   "reminders",
   "login-item",
+  "this-mac",
 ] as const;
 export const MacAccessKind = Type.Union(MAC_ACCESS_KINDS.map((k) => Type.Literal(k)));
 export type MacAccessKind = Static<typeof MacAccessKind>;
