@@ -977,7 +977,9 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     `INDEX.md` is read-only, rebuilt by code. Any file, big ones included, gets Quick Look, Save (a download with
     progress, `GET /files/<path>` or a relay file channel's `file` op, streamed) and Delete (`files.delete`; not a
     memory page: the assistant forgets those) (cloud D232). The iPhone's System files (Muse's, 2026-12-02) get
-    none of these: there the person asks the assistant for a file.
+    them too (owner, 2026-12-04): Quick Look, Save or Share (the download, then the share sheet: Save to Files or
+    send it on) and Delete in the file's menu, Delete on a swipe in the list. Quick Look's and Share's copies are
+    temp files, removed when closed.
 
 ## 8. Agent tools: our MCP endpoint
 
