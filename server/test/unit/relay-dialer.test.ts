@@ -25,7 +25,7 @@ test("R5: a relay offering its own certificate beside the friend's signed finger
     port: 0,
     fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no", { status: 400 })),
     websocket: {
-      open: (ws) => ws.send(JSON.stringify({ t: "challenge", nonce: "n" })),
+      open: (ws) => void ws.send(JSON.stringify({ t: "challenge", nonce: "n" })),
       message(ws, raw) {
         const m = JSON.parse(String(raw));
         if (m.t === "connect") {
