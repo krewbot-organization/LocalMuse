@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.2...v1.3.0) (2026-12-04)
+
+
+### Features
+
+* **server:** a silent model call waits 90 s and is tried again twice ([#125](https://github.com/krewbot-organization/LocalMuse/issues/125)) ([cddf054](https://github.com/krewbot-organization/LocalMuse/commit/cddf054ca862781ba945251bb3bdcb71e4fd7604))
+
 ## [1.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.1...v1.2.2) (2026-12-04)
 
 
