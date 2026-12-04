@@ -529,6 +529,12 @@ const MIGRATIONS: string[] = [
   CREATE INDEX facts_page ON facts(page, status);
   CREATE VIRTUAL TABLE facts_fts USING fts5(text, fact_id UNINDEXED, tokenize = 'porter unicode61');
   `,
+  // 2026-12-04 (security review #21): a task the agent created or changed is highlighted in Schedules until the user
+  // opens it, and its first run always reaches the chat (tasks already there have run before).
+  `
+  ALTER TABLE schedules ADD COLUMN agent_change TEXT;
+  ALTER TABLE schedules ADD COLUMN first_run INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export type Db = Database;

@@ -84,6 +84,9 @@
   "schedules.runNow": {
     "id": "0mh8x2k1d0abcdefghijkl"
   },
+  "schedules.markSeen": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
   "tracking.list": {},
   "tracking.setDone": {
     "id": "0mh8x2k1d0abcdefghijkl",

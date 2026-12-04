@@ -2070,6 +2070,11 @@ public final class Session {
         schedules.removeAll { $0.id == id }
     }
     public func runScheduleNow(_ id: String) async throws { try await conn().runScheduleNow(id) }
+    /// Opened in Schedules: a task the agent made or changed is no longer highlighted (#21).
+    public func markScheduleSeen(_ id: String) async throws {
+        let s = try await conn().markScheduleSeen(id)
+        if let i = schedules.firstIndex(where: { $0.id == s.id }) { schedules[i] = s }
+    }
 
     // Library (design §16).
     public func library() async throws -> [LibraryItem] { try await conn().library() }

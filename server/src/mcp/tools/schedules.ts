@@ -13,6 +13,7 @@ const timing = {
 
 /** Schedules and reminders for the agent (design §12): created by asking; the agent confirms in one line. */
 export function scheduleTools(schedules: Schedules) {
+  // A task the agent made or changed shows whole in this chat, with Delete (#21): `announce`.
   return [
     defineTool({
       name: "create_schedule",
@@ -40,6 +41,7 @@ export function scheduleTools(schedules: Schedules) {
           timeZone: ctx.timeZone,
           when: when.when,
         });
+        schedules.announce(s.id, "created", ctx.chatId);
         return { text: `Created ${describe(s)}` };
       },
     }),
@@ -79,6 +81,9 @@ export function scheduleTools(schedules: Schedules) {
           paused: args.paused,
           ...(when ? { when, timeZone: ctx.timeZone } : {}),
         });
+        // Pausing only makes it do less; anything else is shown.
+        if (args.title !== undefined || args.prompt !== undefined || when || args.paused === false)
+          schedules.announce(s.id, "changed", ctx.chatId);
         return { text: `Updated ${describe(s)}` };
       },
     }),

@@ -18,7 +18,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(chat.preview, "Booked the 9:40 flight; hotel next.")
 
         let message = try JSONDecoder().decode(Message.self, from: load("message.json"))
-        XCTAssertEqual(message.parts.count, 25)
+        XCTAssertEqual(message.parts.count, 26)
         // A friend's answer (2026-11-27): the whole note as text, and its pieces for the message from their assistant.
         guard case .text(let friendNote) = message.parts[24] else { return XCTFail("expected a friend's note") }
         XCTAssertEqual(friendNote.from, "friend")
@@ -74,6 +74,10 @@ final class FixtureTests: XCTestCase {
         guard case .card(let free) = message.parts[22], free.card == .freeLimit else { return XCTFail("expected a free-limit card (D148)") }
         guard case .card(let limit) = message.parts[23], limit.card == .modelLimit else { return XCTFail("expected a model-limit card") }
         XCTAssertEqual(limit.limit, ModelLimitInfo(provider: "ChatGPT plan", kind: "usage", resetsAt: 1796011200000))
+        guard case .card(let task) = message.parts.last, task.card == .scheduleChanged else { return XCTFail("expected a schedule card (#21)") }
+        XCTAssertEqual(task.schedule?.prompt, "Summarize unread email and today's calendar.")
+        XCTAssertEqual(task.schedule?.runs.count, 3)
+        XCTAssertEqual(task.schedule?.change, .created)
         let mail = try JSONDecoder().decode(SetupCardInfo.self, from: Data(#"{"what":"connection","connections":["imap"],"provider":"icloud","reason":"r"}"#.utf8))
         XCTAssertEqual(mail, SetupCardInfo(what: .connection, reason: "r", connections: ["imap"], provider: "icloud"))
         let laterNotice = try JSONDecoder().decode(NoticeInfo.self, from: Data(#"{"text":"t","level":"info","action":{"kind":"later"}}"#.utf8))
@@ -146,6 +150,8 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(schedules.map(\.when), [.at("2026-11-08T09:30"), .cron("0 8 * * 1-5")])
         XCTAssertEqual(schedules[1].kind, .task)
         XCTAssertEqual(schedules[1].lastResult, "no change")
+        XCTAssertEqual(schedules[1].agentChange, .changed)
+        XCTAssertNil(schedules[0].agentChange)
         XCTAssertEqual(try JSONDecoder().decode(TrackingItem.self, from: load("tracking-item.json")).state, .open)
         XCTAssertEqual(try JSONDecoder().decode(Account.self, from: load("account.json")).status, .needsReconnect)
         let library = try JSONDecoder().decode([LocalMuseCore.LibraryItem].self, from: load("library-items.json"))
@@ -280,6 +286,7 @@ final class FixtureTests: XCTestCase {
             "schedules.setPaused": decode(ScheduleResult.self),
             "schedules.delete": decode(OkResult.self),
             "schedules.runNow": decode(OkResult.self),
+            "schedules.markSeen": decode(ScheduleResult.self),
             "tracking.list": decode(TrackingItemsResult.self),
             "tracking.setDone": decode(TrackingItemResult.self),
             "tracking.snooze": decode(TrackingItemResult.self),

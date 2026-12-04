@@ -129,6 +129,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.schedules.delete(id);
     return { ok: true as const };
   });
+  r.on("schedules.markSeen", ({ id }) => ({ schedule: s.schedules.markSeen(id) }));
   r.on("schedules.runNow", ({ id }) => {
     s.schedules.runNow(id);
     return { ok: true as const };

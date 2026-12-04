@@ -1396,6 +1396,11 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **Reminders** are notifications only, scheduled locally on the iPhone so they fire exactly.
 - **Scheduled tasks** run a prompt, post the result in the chat they were created from, and alert.
 - **Schedules screen** on the Mac and iPhone: next run, pause, delete, "run now". Edits go through the agent.
+- **No card, but shown (security review 2026-12-03 #21):** a task the agent creates or changes (title,
+  instructions, timing, or resuming it) is posted in the chat it came from as a "schedule_changed" card: its
+  title, its next runs, its full instructions and Delete. Schedules highlights it ("New" / "Changed", the
+  instructions open) until the user opens it there (`schedules.markSeen`). Its first run since it was made or its
+  instructions or timing changed is never quiet: the result always reaches the chat's agent.
 - **Catch-up:** a recurring task missed several times runs once.
 - **Cut off:** a task run that the server stopping cut off runs again at the next start. The agent is told so and checks what the cut-off run already did, so it doesn't send anything twice. A one-time task is removed only once its run has finished.
 - **Time zone:** the time zone of the device it was created from, stored with the schedule. Where no device

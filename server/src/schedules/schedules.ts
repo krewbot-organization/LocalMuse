@@ -52,6 +52,9 @@ interface Row {
   last_result: string | null;
   created_at: number;
   owed_at: number | null;
+  agent_change: "created" | "changed" | null;
+  /** A task not run since it was made or its instructions or timing changed: that run is never quiet (#21). */
+  first_run: number;
 }
 
 /** The part of the turn runner a scheduled task needs. */
@@ -60,7 +63,14 @@ export interface TaskTurns {
    * A task's run as its own worker session (D31). Resolves when it ends, with its result in a few words and
    * `told`: settled once the chat's agent has answered it (at once for a quiet run, D28).
    */
-  runScheduled(chatId: string, scheduleId: string, title: string, brief: string): Promise<{ result: string; told: Promise<void> }>;
+  runScheduled(
+    chatId: string,
+    scheduleId: string,
+    title: string,
+    brief: string,
+    /** Its first run (since it was made or changed): the result always reaches the chat, never quiet. */
+    first?: boolean,
+  ): Promise<{ result: string; told: Promise<void> }>;
 }
 
 export interface NewSchedule {
@@ -171,8 +181,8 @@ export class Schedules {
     const id = newId();
     this.db
       .query(
-        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, first_run)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
       )
       .run(
         id,
@@ -184,6 +194,7 @@ export class Schedules {
         JSON.stringify(s.when),
         next,
         this.now(),
+        s.kind === "task" ? 1 : 0,
       );
     return this.publish(id);
   }
@@ -199,20 +210,45 @@ export class Schedules {
     let next = current.nextRunAt ?? null;
     if (change.when || change.timeZone || (current.paused && !paused)) next = nextRun(when, timeZone, this.now()) ?? null;
     if (next === null && !paused) throw new RpcError(ErrorCodes.InvalidParams, "That time has already passed");
+    const prompt = current.kind === "task" ? (change.prompt ?? current.prompt ?? null) : null;
+    // New instructions or timing: its next run is a first run again (never quiet, #21).
+    const rerun = current.kind === "task" && (prompt !== (current.prompt ?? null) || !!change.when || !!change.timeZone);
+    if (rerun) this.db.query("UPDATE schedules SET first_run = 1 WHERE id = ?").run(id);
     this.db
       .query("UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ? WHERE id = ?")
-      .run(
-        change.title ?? current.title,
-        current.kind === "task" ? (change.prompt ?? current.prompt ?? null) : null,
-        JSON.stringify(when),
-        timeZone,
-        paused ? 1 : 0,
-        next,
-        id,
-      );
+      .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, id);
     const s = this.publish(id);
     this.reschedule();
     return s;
+  }
+
+  /**
+   * The agent created or changed a task (security review 2026-12-03 #21): the chat it came from shows it whole, with
+   * Delete, and Schedules highlights it until the user opens it there.
+   */
+  announce(id: string, change: "created" | "changed", chatId: string): void {
+    const r = this.row(id);
+    if (r.kind !== "task") return;
+    // Still unopened since it was created: it stays "new".
+    this.db.query("UPDATE schedules SET agent_change = ? WHERE id = ?").run(r.agent_change === "created" ? "created" : change, id);
+    const s = this.publish(id);
+    const runs = s.nextRunAt === undefined ? [] : [s.nextRunAt, ...("cron" in s.when ? upcoming(s.when, s.timeZone, s.nextRunAt, 2) : [])];
+    // A worker's schedule shows in the chat the worker belongs to, where the user is.
+    const chat = this.chats.exists(chatId) ? (this.chats.parentOf(chatId) ?? chatId) : this.chats.mainChatId();
+    this.chats.addMessage(chat, "system", [
+      {
+        type: "card",
+        card: "schedule_changed",
+        schedule: { id, title: s.title, prompt: s.prompt ?? "", repeats: "cron" in s.when, runs, timeZone: s.timeZone, change },
+      },
+    ]);
+  }
+
+  /** The user opened the task in Schedules: no longer highlighted. */
+  markSeen(id: string): Schedule {
+    this.row(id);
+    this.db.query("UPDATE schedules SET agent_change = NULL WHERE id = ?").run(id);
+    return this.publish(id);
   }
 
   delete(id: string): void {
@@ -310,8 +346,17 @@ export class Schedules {
       const resumed = opts.resumed
         ? " Its last run was cut off before it finished (the server stopped). First check its chat and anything it may have sent or changed, and don't repeat what's already done."
         : "";
-      const run = await this.turns.runScheduled(chatId, s.id, s.title, `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}`);
+      const first =
+        (this.db.query("SELECT first_run FROM schedules WHERE id = ?").get(s.id) as { first_run: number } | null)?.first_run === 1;
+      const run = await this.turns.runScheduled(
+        chatId,
+        s.id,
+        s.title,
+        `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}`,
+        first,
+      );
       told = run.told;
+      if (first) this.db.query("UPDATE schedules SET first_run = 0 WHERE id = ?").run(s.id);
       // Its Schedules row says how it went (D27).
       if (this.db.query("UPDATE schedules SET last_result = ? WHERE id = ? RETURNING id").get(run.result, s.id)) this.publish(s.id);
     } catch (err) {
@@ -368,6 +413,7 @@ export class Schedules {
           ? [r.next_run_at, ...upcoming(when, r.time_zone, r.next_run_at, UPCOMING - 1)]
           : [],
       createdAt: r.created_at,
+      ...(r.agent_change ? { agentChange: r.agent_change } : {}),
     };
   }
 }
