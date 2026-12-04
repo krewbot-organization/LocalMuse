@@ -149,8 +149,11 @@ export async function moveStatus(t: Pick<Ticket, "gateway" | "moveId">, f: typeo
 /** Words that name the Mac's own tools in a task or skill (Messages, Reminders, Calendar): a guess, to list them. */
 const MAC_TOOLS = /\b(i?Messages?|iMessage|texts?|Reminders?|Calendars?|mac_[a-z_]+)\b/i;
 
-/** The most a hosted assistant's volume holds (cloud D227: 1 GB growing to 10 GB): what moves besides `storage`. */
-export const VOLUME_MAX_BYTES = 10 * 1024 ** 3;
+/**
+ * What a hosted assistant's volume takes besides `storage` when an older cloud sends no `limits` (D232: the cloud's
+ * `limits.volumeBytes`, its volumes' auto-extend limit, is the source of truth).
+ */
+export const VOLUME_MAX_BYTES = 9e9;
 
 /**
  * The pre-checks (§7.2): devices past the account's cap (the moving Mac counts as its one Mac, D55) and devices
@@ -181,7 +184,7 @@ export function preChecks(o: {
 /**
  * What moves, in bytes (D232): the storage folder (into the cloud storage) and the rest (onto the volume), with the
  * target's limits: `quota` its storage (the cloud's `limits.storageBytes`; else the app's, from the subscription's
- * tier; undefined: not checked) and `volume` its volume (the cloud's `limits.volumeBytes`, else 10 GB).
+ * tier; undefined: not checked) and `volume` its volume (the cloud's `limits.volumeBytes`, else VOLUME_MAX_BYTES).
  */
 export interface MoveSize {
   storage: number;

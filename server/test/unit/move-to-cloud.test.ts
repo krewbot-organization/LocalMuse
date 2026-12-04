@@ -233,14 +233,18 @@ describe("the pre-checks (§7.2)", () => {
       name: "Size",
       ok: false,
       detail:
-        "Too big for the cloud: everything outside the storage folder comes to 12 GB and the cloud holds 10 GB of it. Delete some files first.",
+        "Too big for the cloud: everything outside the storage folder comes to 12 GB and the cloud holds 8.4 GB of it. Delete some files first.",
     });
     expect(check({ storage: 11 * GB, rest: 12 * GB, quota: 10 * GB }).detail).toContain(
       "your plan's storage holds 10 GB, and everything outside",
     );
     // An app that doesn't send the plan's storage: only the volume is checked.
     expect(check({ storage: 400 * GB, rest: 1 * GB }).ok).toBe(true);
-    // The cloud's volume limit, when it sends one, replaces the 10 GB.
+    // An older cloud (no limits): the volume holds 9e9 bytes; just under fits, just over doesn't.
+    expect(sizeCheck({ storage: 0, rest: 9e9 }).ok).toBe(true);
+    expect(sizeCheck({ storage: 0, rest: 9e9 + 1 }).ok).toBe(false);
+    // The cloud's volume limit, when it sends one, replaces the fallback, larger or smaller.
+    expect(sizeCheck({ storage: 0, rest: 9.5e9, volume: 20e9 }).ok).toBe(true);
     expect(sizeCheck({ storage: 0, rest: 6 * GB, volume: 5 * GB }).detail).toContain("comes to 6 GB and the cloud holds 5 GB of it");
   });
 

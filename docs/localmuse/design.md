@@ -2399,7 +2399,7 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - The **wiki, workspace, skills and Spaces** are in the visible `~/KrewBot/`, and so is **`storage/`**, where the
     agent puts large files (cloud D232: a plain folder on a Mac or a person's own server; hosted, the cloud storage
     mounted there, D227). A move to the cloud carries it into the cloud storage, and stops before it starts when it's
-    over the plan's storage or the rest is over the volume's 10 GB, saying which.
+    over the plan's storage or the rest is over the volume's limit (the cloud's `limits`, else 9e9 bytes), saying which.
   - Time Machine covers both, and the database is backed up with SQLite's backup API.
 - **Container:** everything is in the `/data` volume, and backing it up is the user's job (the README
   explains how).

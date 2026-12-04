@@ -122,7 +122,7 @@ describe("stopping a move to the cloud while its target boots", () => {
     const big = join(t.dirs.userDir, "storage", "huge.bin");
     writeFileSync(big, "");
     truncateSync(big, 2 * 1024 ** 3); // sparse: 2 GB as the move counts it
-    cloud.limits = { storageBytes: 1024 ** 3, volumeBytes: 10 * 1024 ** 3 };
+    cloud.limits = { storageBytes: 1024 ** 3, volumeBytes: 9e9 };
     try {
       const before = placed.length;
       const step = await migration.cloudStart(maxDevices, OH);
