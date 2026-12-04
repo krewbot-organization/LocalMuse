@@ -43,8 +43,6 @@ public struct OutgoingMessage: Identifiable, Equatable, Sendable {
     var attempt = 0
     /// A send call is under way.
     var inFlight = false
-    /// Its deadline passed while a send was under way: it fails if that send doesn't get through (U6).
-    var overdue = false
     /// It failed because this device needs pairing again: the app offers Pair, not Retry (U6).
     public internal(set) var needsPairing = false
     /// Sent to a hosted assistant: while sending, it's kept whole across a relaunch (D122).
@@ -112,7 +110,6 @@ extension Session {
         guard let i = outbox[chatId]?.firstIndex(where: { $0.id == id }), outbox[chatId]![i].status != .sending else { return }
         outbox[chatId]![i].status = .sending
         outbox[chatId]![i].attempt += 1
-        outbox[chatId]![i].overdue = false
         outbox[chatId]![i].needsPairing = false
         let item = outbox[chatId]![i]
         outboxChanged()
@@ -154,17 +151,16 @@ extension Session {
                 setInFlight(item.id, chatId, true)
                 do {
                     let m = try await c.send(chatId, text: item.text, attachmentIds: item.attachments.map(\.id), clientMsgId: item.id)
-                    discard(item.id, in: chatId) // delivered, even if its deadline passed meanwhile
+                    discard(item.id, in: chatId) // delivered, even if it failed at its deadline meanwhile
                     upsert(m)
                 } catch ConnectionError.rpc(_, let message) {
                     // The server said no: sending it again as it is won't help.
                     setInFlight(item.id, chatId, false)
                     fail(item.id, chatId, reason: message)
                 } catch {
-                    // The connection went: the next connection sends it again (with the same id, so once), unless its
-                    // deadline passed while this send was under way.
+                    // The connection went: the next connection sends it again (with the same id, so once), unless it
+                    // failed at its deadline meanwhile.
                     setInFlight(item.id, chatId, false)
-                    if outbox[chatId]?.first(where: { $0.id == item.id })?.overdue == true { failUnreachable(item.id, chatId) }
                     return
                 }
             }
@@ -184,11 +180,14 @@ extension Session {
     }
 
     private func failUnreachable(_ id: String, _ chatId: String) {
-        fail(id, chatId, reason: isHosted ? Self.couldntStartText : "\(info?.assistantName ?? credentials.name) couldn't be reached.")
+        let name = info?.assistantName ?? credentials.name
+        // Connected, yet no answer: a frozen assistant keeps its connection open (QA F-11).
+        fail(id, chatId, reason: state == .connected ? "\(name) isn't responding. Try again."
+             : isHosted ? Self.couldntStartText : "\(name) couldn't be reached.")
     }
 
-    /// After `outboxTimeout` it's "Not delivered", but not while a send is under way: that one may still get
-    /// through (it's failed if it doesn't).
+    /// After `outboxTimeout` it's "Not delivered", even while a send is under way (it stayed "Sending…" forever when
+    /// the assistant never answered, F-11): if that send gets through after all, it's delivered then, shown once.
     private func armDeadline(_ item: OutgoingMessage, hosted: Bool? = nil) {
         // A hosted assistant's message waits as long as its wake may (D70: until the gateway answers).
         let (id, chatId, attempt) = (item.id, item.chatId, item.attempt)
@@ -199,10 +198,6 @@ extension Session {
                   self.outbox[chatId]![i].attempt == attempt, self.outbox[chatId]![i].isSending else { return }
             // The Mac is asleep: it waits for it to wake (sleep Q4), with a fresh deadline from then.
             if self.macAsleep { return self.armDeadline(self.outbox[chatId]![i]) }
-            if self.outbox[chatId]![i].inFlight {
-                self.outbox[chatId]![i].overdue = true
-                return
-            }
             self.failUnreachable(id, chatId)
         }
     }
@@ -214,19 +209,12 @@ extension Session {
         }
     }
 
-    /// Nothing waiting will go out by itself (a wake that failed): each says why, with Retry. A send under way may
-    /// still get through: it's failed only if it doesn't (as a deadline does).
+    /// Nothing waiting will go out by itself (a wake that failed): each says why, with Retry. A send under way that
+    /// gets through after all is delivered then (as after a deadline).
     func failSending(_ reason: String) {
         for (chatId, items) in outbox {
-            for item in items where item.isSending {
-                if item.inFlight { overdue(item.id, chatId) } else { fail(item.id, chatId, reason: reason) }
-            }
+            for item in items where item.isSending { fail(item.id, chatId, reason: reason) }
         }
-    }
-
-    private func overdue(_ id: String, _ chatId: String) {
-        guard let i = outbox[chatId]?.firstIndex(where: { $0.id == id }) else { return }
-        outbox[chatId]![i].overdue = true
     }
 
     /// The server has a user message of ours: it's delivered, so it leaves the outbox now rather than showing
