@@ -108,9 +108,19 @@ export class Quotas {
         storage,
         "suggest large files to delete (deleting frees space at once) and ask before deleting any; a bigger plan has more",
       );
-    disk("volume", "Assistant's disk (memory, workspace, settings)", this.d.volume, "move large files to the storage folder if there is one, or suggest what to delete and ask first");
+    disk(
+      "volume",
+      "Assistant's disk (memory, workspace, settings)",
+      this.d.volume,
+      "move large files to the storage folder if there is one, or suggest what to delete and ask first",
+    );
     if (this.d.scratch)
-      disk("scratch", `Scratch disk (${this.d.scratch}, emptied on restart)`, this.d.scratch, "delete temporary files you made there; work on large files in the storage folder instead");
+      disk(
+        "scratch",
+        `Scratch disk (${this.d.scratch}, emptied on restart)`,
+        this.d.scratch,
+        "delete temporary files you made there; work on large files in the storage folder instead",
+      );
     const mem = this.d.memory?.();
     if (mem)
       out.push({
@@ -124,7 +134,14 @@ export class Quotas {
     const dev = this.d.devices?.();
     if (dev) {
       if (dev.cap.mac > 0)
-        out.push({ key: "macs", label: "Paired Macs", used: dev.use.mac, limit: dev.cap.mac, unit: "count", advice: "a new Mac needs one removed first (Settings → Devices)" });
+        out.push({
+          key: "macs",
+          label: "Paired Macs",
+          used: dev.use.mac,
+          limit: dev.cap.mac,
+          unit: "count",
+          advice: "a new Mac needs one removed first (Settings → Devices)",
+        });
       if (dev.cap.mobile > 0)
         out.push({
           key: "mobiles",

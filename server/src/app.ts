@@ -1322,7 +1322,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
       cwd: paths.workspace,
       sandboxRoots: fullAccess()
         ? undefined
-        : [paths.workspace, paths.memory, paths.skills, real(paths.workspace), real(paths.memory), real(paths.skills), skills.exposedDir, ...storage],
+        : [
+            paths.workspace,
+            paths.memory,
+            paths.skills,
+            real(paths.workspace),
+            real(paths.memory),
+            real(paths.skills),
+            skills.exposedDir,
+            ...storage,
+          ],
       readOnlyRoots: claudeCodeSkillDirs(),
     }),
     sandboxProfile: () => (useSandbox ? (fullAccess() ? fullAccessProfile(sandboxPaths) : sandboxedProfile(sandboxPaths)) : undefined),
