@@ -22,16 +22,34 @@ RUN go build -trimpath -ldflags="-s -w" -o /juicefs \
 FROM oven/bun:1.4.5
 # Xvfb: a virtual screen, so the browser runs with a real window (headless Chrome is what bot checks flag).
 # curl: the vault's plain sends run /usr/bin/curl (server/src/vault/plain-send.ts).
+# Docs, man pages and translations are never read (no LANG is set; copyright files stay): removed in the
+# same layer as the install, or they stay in the image. The same for the Chromium deps below.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb nftables fuse3 fonts-liberation fonts-noto-color-emoji \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /usr/share/man/* /usr/share/info/* \
+ && find /usr/share/doc -type f ! -name copyright -delete \
+ && find /usr/share/locale -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 
 WORKDIR /opt/krewbot
 COPY server/package.json server/bun.lock ./
-RUN bun install --frozen-lockfile --production
+# Fixed paths for the engine binaries, so sudo can allow exactly these two. Only the variants they point at
+# stay: the others (musl, baseline) are never run, and are about 1 GB. bun's install cache is hard links to
+# node_modules: it goes in the same layer, or the removed variants stay in the image.
+RUN set -e; bun install --frozen-lockfile --production; rm -rf /root/.bun/install/cache; mkdir bin; \
+    arch="$(uname -m)"; [ "$arch" = x86_64 ] && arch=x64; [ "$arch" = aarch64 ] && arch=arm64; \
+    ln -s "/opt/krewbot/node_modules/@anthropic-ai/claude-agent-sdk-linux-$arch/claude" bin/claude; \
+    oc="node_modules/@opencode/cli-linux-$arch/bin/opencode"; [ -e "$oc" ] || oc="node_modules/@opencode/cli-linux-$arch-baseline/bin/opencode"; \
+    ln -s "/opt/krewbot/$oc" bin/opencode; \
+    for d in node_modules/@anthropic-ai/claude-agent-sdk-linux-* node_modules/@opencode/cli-linux-*; do \
+      case "$(readlink bin/claude) $(readlink bin/opencode)" in *"/opt/krewbot/$d/"*) ;; *) rm -rf "$d" ;; esac; \
+    done; test -x bin/claude && test -x bin/opencode
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-# The full Chromium (not the headless shell): it runs with a window on the virtual screen.
-RUN bun node_modules/playwright-core/cli.js install --with-deps chromium
+# The full Chromium only: it runs with a window on the virtual screen, so the headless shell is never used,
+# and nothing records video, so neither is ffmpeg.
+RUN bun node_modules/playwright-core/cli.js install --with-deps --no-shell chromium \
+ && rm -rf /opt/ms-playwright/ffmpeg-* /var/lib/apt/lists/* /usr/share/man/* /usr/share/info/* \
+ && find /usr/share/doc -type f ! -name copyright -delete \
+ && find /usr/share/locale -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 COPY server/tsconfig.json ./
 COPY server/src ./src
 # The release's version (src/core/version.ts): image.yml passes the tag.
@@ -41,12 +59,6 @@ COPY --from=helper /krewbot-tailscale bin/krewbot-tailscale
 COPY container/firewall.sh bin/firewall.sh
 COPY container/storage.sh bin/storage.sh
 COPY --from=juicefs /juicefs /usr/local/bin/juicefs
-
-# Fixed paths for the engine binaries, so sudo can allow exactly these two.
-RUN set -e; arch="$(uname -m)"; [ "$arch" = x86_64 ] && arch=x64; [ "$arch" = aarch64 ] && arch=arm64; \
-    ln -s "/opt/krewbot/node_modules/@anthropic-ai/claude-agent-sdk-linux-$arch/claude" bin/claude; \
-    oc="node_modules/@opencode/cli-linux-$arch/bin/opencode"; [ -e "$oc" ] || oc="node_modules/@opencode/cli-linux-$arch-baseline/bin/opencode"; \
-    ln -s "/opt/krewbot/$oc" bin/opencode; test -x bin/claude && test -x bin/opencode
 
 # The server runs as `krewbot`; the engines (and so the agent's commands) as `agent`. They share only
 # the folders the agent works in, through `lmshare` (design §9: the container has no sandbox). The agent's
