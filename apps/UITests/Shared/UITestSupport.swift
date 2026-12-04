@@ -62,11 +62,12 @@ extension XCTestCase {
 
 extension XCUIElement {
     /// The first element whose label contains the text (SwiftUI often merges a row's texts into one label).
-    /// On macOS a Text exposes its string as the value and a menu item as the title, not the label.
+    /// On macOS a Text exposes its string as the value and a menu item as the title, not the label. A value can be a
+    /// number (a switch's 1, a web heading's level), which CONTAINS can't read: it's compared as text.
     func element(containing text: String) -> XCUIElement {
         #if os(macOS)
         let predicate = NSPredicate(
-            format: "label CONTAINS[c] %@ OR placeholderValue == %@ OR (elementType == %d AND value CONTAINS[c] %@) OR (elementType == %d AND title CONTAINS[c] %@)",
+            format: "label CONTAINS[c] %@ OR placeholderValue == %@ OR (elementType == %d AND CAST(value, 'NSString') CONTAINS[c] %@) OR (elementType == %d AND title CONTAINS[c] %@)",
             text, text, XCUIElement.ElementType.staticText.rawValue, text, XCUIElement.ElementType.menuItem.rawValue, text)
         #else
         let predicate = NSPredicate(format: "label CONTAINS[c] %@ OR placeholderValue == %@", text, text)

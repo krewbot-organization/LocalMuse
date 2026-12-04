@@ -11,8 +11,6 @@ final class PairingUITests: XCTestCase {
     var app: XCUIApplication!
 
     override func setUpWithError() throws {
-        // Off for now (owner, 2026-12-03): the code shows before the Mac has joined. To fix.
-        try XCTSkipIf(name.contains("testTheCodeWaitsForTheMacToJoinThenAppears"), "Off for now: the code shows too early")
         continueAfterFailure = false
         app = try launchApp()
     }

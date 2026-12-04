@@ -6,17 +6,14 @@ import XCTest
 final class MacUITests: XCTestCase {
     var app: XCUIApplication!
 
-    /// Off for now (owner, 2026-12-03), to fix: the search and memory fields don't take the keyboard on a click (as
-    /// the message box didn't before its bar grew to 62 pt), a worker's Stop never shows, the app's main thread is
-    /// busy for 30 s, a wrong check here, and one failing since before #77 (a click with no hit point).
-    static let offForNow: Set<String> = [
-        "testSearchGroupsResults", "testSoulAndMemoryCards", "testARunningWorkerShowsInItsChatWithStop",
-        "testAWorkersApprovalShowsInItsChat", "testSpacesAreInTheLibraryAndTheRailCreatesOne",
-        "testToDoLibrarySchedulesAndSettings",
+    /// Tests that fail because the app is wrong (2026-12-04), skipped until it's fixed: why.
+    static let appBugs = [
+        "testSearchGroupsResults": "App bug: a click on Search's field (MacSearchField, MacNavigation.swift) doesn't give it the keyboard",
+        "testSoulAndMemoryCards": "App bug: a click in the SOUL.md editor (the TextEditor in MemoryCards.swift) doesn't give it the keyboard",
     ]
 
     override func setUpWithError() throws {
-        try XCTSkipIf(Self.offForNow.contains { name.contains($0) }, "Off for now (see offForNow)")
+        if let bug = Self.appBugs.first(where: { name.contains($0.key) })?.value { throw XCTSkip(bug) }
         continueAfterFailure = false
         app = try launchApp()
     }
@@ -160,10 +157,12 @@ final class MacUITests: XCTestCase {
         field.click()
         field.typeText("worker:Compare lamp prices\r")
         app.waitFor("I've handed it to a worker.", timeout: 60)
-        app.waitFor("Running", timeout: 30)
+        // Its status, not any text mentioning running (an earlier test's sleep note: "…running on battery").
+        let running = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Running' OR value == 'Running'")).firstMatch
+        XCTAssertTrue(running.waitForExistence(timeout: 30), "the worker isn't Running")
         attachSettled(app.windows.firstMatch, "Mac, a running worker in its chat")
         app.buttons["worker.stop"].click()
-        app.waitUntilGone("Running", timeout: 30)
+        XCTAssertTrue(running.waitForNonExistence(timeout: 30), "still Running after Stop")
 
         // Background (the assistant's panel, owner 2026-12-02) still lists it, stopped; its transcript opens in the
         // panel and takes no messages.
@@ -171,9 +170,10 @@ final class MacUITests: XCTestCase {
         app.waitFor("Compare lamp prices", timeout: 15)
         app.waitFor("Stopped")
         attachSettled(app.windows.firstMatch, "Mac, Workers")
-        app.element(containing: "Compare lamp prices").click()
-        app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
+        // The panel's row, not the worker's chat of the same name in the chats column.
         let panel = app.descendants(matching: .any)["assistant.panel"]
+        panel.element(containing: "Compare lamp prices").click()
+        app.waitFor("workerbrief:Compare lamp prices", timeout: 30)
         XCTAssertEqual(panel.textViews.count + panel.textFields.count, 0, "a worker's transcript takes no messages")
         XCTAssertTrue(panel.buttons["panel.back"].exists, "no Back in the panel")
     }
@@ -255,9 +255,10 @@ final class MacUITests: XCTestCase {
         XCTAssertEqual(vendors.label, "Vendors, context 71 percent full")
         XCTAssertFalse(app.descendants(matching: .any)["usage.metrics"].exists, "metrics are off: nothing about them")
         settingsCategory("connections")
-        app.scrollTo("weekly-report")
-        app.scrollTo("Add connector")
+        // In the page's order: Apps (Add an app…, as on the iPhone), the vault, then skills.
+        app.scrollTo("Add an app…")
         app.scrollTo("Nothing saved yet.")
+        app.scrollTo("weekly-report")
         settingsCategory("advanced")
         app.scrollTo("Background check-in")
     }
@@ -642,11 +643,14 @@ final class MacUITests: XCTestCase {
         open("Library")
         app.waitFor("Reading list")
         XCTAssertTrue(app.buttons["library.createSpace"].firstMatch.exists, "no Create a space in the Library")
-        app.element(containing: "Reading list").click()
+        // The Library's card, not the rail's pinned Space of the same name.
+        let card = app.buttons.matching(NSPredicate(format: "label == 'Reading list' AND identifier != 'rail.space'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "no Reading list card in the Library")
+        card.click()
         app.waitFor("Dune", timeout: 20)
         attachSettled(app.windows.firstMatch, "Mac, Space")
         app.buttons["Close"].firstMatch.click()
-        app.waitFor("Reading list")
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "Close didn't go back to the Library")
         // + starts the request in the main chat, the caret after it (not the text selected).
         app.buttons["rail.createSpace"].firstMatch.click()
         XCTAssertTrue(app.composer.waitForExistence(timeout: 10))
