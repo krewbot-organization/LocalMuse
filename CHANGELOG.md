@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.1...v1.3.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **apps:** a chat no longer stays blank until it's scrolled (iOS 27) ([#133](https://github.com/krewbot-organization/LocalMuse/issues/133)) ([39c1a03](https://github.com/krewbot-organization/LocalMuse/commit/39c1a0304d4ec4bbe65c158a26d067c5ef9816b5))
+* QA round 2: approvals lapse, bad pairing links, invite order, test Keychain, UI tests back on ([#128](https://github.com/krewbot-organization/LocalMuse/issues/128)) ([b02dacf](https://github.com/krewbot-organization/LocalMuse/commit/b02dacfff194dec66f616172b5b4572ef2f9ba4f))
+
 ## [1.3.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.0...v1.3.1) (2026-12-04)
 
 
