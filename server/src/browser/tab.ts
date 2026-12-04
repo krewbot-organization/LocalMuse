@@ -1,7 +1,7 @@
 // One browser tab driven over raw CDP (design §14), the browser-harness way: the accessibility tree for
 // reading, coordinates and real input events for acting, and only this tab (plus its own cross-site
 // iframes) attached. No Playwright, nothing injected into the page's own JavaScript world.
-import type { Cdp } from "./cdp.ts";
+import { type Cdp, CdpError } from "./cdp.ts";
 import { logger } from "../core/log.ts";
 
 const log = logger("browser");
@@ -1184,7 +1184,10 @@ export class Tab {
 
   async close(): Promise<void> {
     if (this.closed) return;
-    await this.cdp.send("Target.closeTarget", { targetId: this.targetId }).catch(() => {});
+    await this.cdp.send("Target.closeTarget", { targetId: this.targetId }).catch((err) => {
+      // No answer at all: Chrome itself is frozen, for the caller to end (Browsers.close).
+      if (err instanceof CdpError && err.code === -2) throw err;
+    });
     this.gone();
   }
 }
