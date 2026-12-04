@@ -6,6 +6,11 @@ import XCTest
 @testable import LocalMuseCore
 
 final class CloudSetupTests: XCTestCase {
+    override func tearDown() {
+        Self.removeAccountItems()
+        super.tearDown()
+    }
+
     final class Create: @unchecked Sendable {
         var body: [String: JSONValue]?
         var refuse: String?

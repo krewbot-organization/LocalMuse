@@ -150,6 +150,20 @@ describe("the user's Always choices", () => {
     expect(approvals.isAlways([{ kind: "delete-files", scope: "~/Downloads/x" }])).toBe(false);
   });
 
+  test("Back to Ask also takes back approvals of that kind given but not used yet (F-17)", () => {
+    const { approvals, chat } = setup();
+    const a = approvals.queue(chat.id, "Bash", "k1", "rm -r ~/Downloads/old", { kind: "delete-files", scope: "~/Downloads" });
+    approvals.decide(a.id, "approve", { always: true });
+    const other = approvals.queue(chat.id, "Bash", "k2", "rm -r ~/Documents/old", { kind: "delete-files", scope: "~/Documents" });
+    approvals.decide(other.id, "approve");
+    approvals.backToAsk("delete-files", "~/Downloads");
+    expect(approvals.consumeApproved(chat.id, "k1")).toBeUndefined();
+    expect(approvals.get(a.id)).toMatchObject({ status: "expired", expiredReason: "Back to Ask" });
+    expect(approvals.takeAgentNotes(chat.id)).toEqual([]);
+    // Another scope's Allow once stays.
+    expect(approvals.consumeApproved(chat.id, "k2")?.status).toBe("used");
+  });
+
   test("several asks: Always covers them all at once, and a line runs freely only if all are covered", () => {
     const { approvals, chat } = setup();
     const asks = [

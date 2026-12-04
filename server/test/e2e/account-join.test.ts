@@ -242,9 +242,14 @@ describe.skipIf(!relayJoins)("joining through the relay (§5)", () => {
     const { startRelay } = await import(join(RELAY_DIR, "src/bun.ts"));
     const { FakeTurn } = await import(join(RELAY_DIR, "src/turn.ts"));
     relay = startRelay({ port: 0, turn: new FakeTurn() });
+    // The link is still "ready" to the previous block's relay: wait for a ready after it left that one (F-4).
+    let left = false;
+    let linked = false;
+    const off = t.app.services.relayLink.onChange((s) => (s.state === "ready" ? (linked = left) : (left = true)));
     const file = join(t.dirs.dataDir, "settings.json");
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), relay: { url: relay.url } }, null, 2));
-    await until("the link", async () => (await t.host.call("relay.status", {})).link === "ready");
+    await until("the link to this relay", async () => linked);
+    off();
     aid = (await t.host.call("relay.status", {})).aid;
   }, 30_000);
   afterAll(() => relay?.stop());

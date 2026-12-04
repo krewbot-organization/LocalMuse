@@ -255,9 +255,9 @@ final class PhoneUITests: XCTestCase {
         app.webViews.buttons["Mark read"].tap()
         app.waitFor("1 done")
         // Back to the Library and in again at once: the page loads what it saved.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        // The Space's row (a button), not the title of the page going away.
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Reading list")).firstMatch
+        app.phoneBack()
+        // The Space's row (a button holding its name), not its ⋮ ("Reading list options") nor the page going away.
+        let row = app.buttons.containing(NSPredicate(format: "label == %@", "Reading list")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         app.waitFor("1 done", timeout: 20)
@@ -271,7 +271,7 @@ final class PhoneUITests: XCTestCase {
         app.phoneDrawerRow("Reading list").tap()
         app.waitFor("Dune", timeout: 20)
         // A pushed page has no tab bar: back to the Library first.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.phoneBack()
 
         // Schedules are in the assistant's panel.
         tab("Chat")
@@ -294,12 +294,13 @@ final class PhoneUITests: XCTestCase {
         settingsCategory("model")
         app.scrollTo("Searches go to")
         app.waitFor("Anthropic web search")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.phoneBack()
         settingsCategory("connections")
-        app.scrollTo("weekly-report")
+        // In the page's order (Apps, then the vault, then skills): the list drops rows scrolled past.
         app.scrollTo("Add an app…")
         app.scrollTo("Nothing saved yet.")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.scrollTo("weekly-report")
+        app.phoneBack()
         settingsCategory("advanced")
         app.scrollTo("Background check-in")
     }
@@ -316,8 +317,9 @@ final class PhoneUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Your instructions"].exists)
         let soul = app.descendants(matching: .any)["memory.card.soul"]
         _ = app.scrollTo("Soul and memory")
-        for _ in 0..<3 where !soul.isHittable { app.swipeUp() }
         XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
+        // Whole on screen: hittable only says its top shows, and a tap at its centre would land under the screen's foot.
+        for _ in 0..<4 where soul.frame.maxY > app.windows.firstMatch.frame.maxY - 40 { app.swipeUp() }
         XCTAssertTrue(app.descendants(matching: .any)["memory.card.memory"].exists, "no MEMORY.md card")
         for gone in ["user", "now", "people"] {
             XCTAssertFalse(app.descendants(matching: .any)["memory.card.\(gone)"].exists, "a \(gone) card: only SOUL.md and MEMORY.md have one")
@@ -358,16 +360,16 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(notes.waitForExistence(timeout: 10))
         notes.tap()
         app.waitFor("Remove app")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.phoneBack()
         app.waitFor("Apps")
         app.descendants(matching: .any)["connections.seeAll"].tap()
         app.waitFor("Your apps")
         XCTAssertTrue(notes.waitForExistence(timeout: 10))
         notes.tap()
         app.waitFor("Remove app")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.phoneBack()
         app.waitFor("Your apps")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.phoneBack()
         app.waitFor("Apps")
     }
 
@@ -416,7 +418,7 @@ final class PhoneUITests: XCTestCase {
         _ = app.scrollTo("Send emails", swipes: 12)
         app.swipeUp()
         attachSettled(app, "connection-mail-permissions")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.phoneBack()
 
         app.descendants(matching: .any)["connections.seeAll"].tap()
         app.waitFor("Your apps")

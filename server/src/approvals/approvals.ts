@@ -22,6 +22,10 @@ export interface Asks {
 
 export const APPROVAL_TTL_MS = 3 * 24 * 3600_000;
 const FOUR_HOURS_MS = 4 * 3600_000;
+/** An approval the agent hasn't used lapses this long after it was given (F-17). */
+export const GRANT_TTL_MS = 10 * 60_000;
+/** A given approval still usable: `decided_at > ?` takes now - GRANT_TTL_MS. */
+const GRANTED = "status = 'approved' AND decided_at > ?";
 
 interface Row {
   id: number;
@@ -110,8 +114,8 @@ export class Approvals {
   /** If this exact call was approved and not yet used, mark it used and return true. */
   consumeApproved(chatId: string, inputKey: string): Approval | undefined {
     const row = this.db
-      .query(`SELECT * FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND status = 'approved' ORDER BY id LIMIT 1`)
-      .get(chatId, chatId, inputKey) as Row | null;
+      .query(`SELECT * FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND ${GRANTED} ORDER BY id LIMIT 1`)
+      .get(chatId, chatId, inputKey, this.now() - GRANT_TTL_MS) as Row | null;
     if (!row) return undefined;
     return this.publish(this.db.query("UPDATE approvals SET status = 'used' WHERE id = ? RETURNING *").get(row.id) as Row);
   }
@@ -119,8 +123,8 @@ export class Approvals {
   /** An approved call that hasn't run yet (consumeApproved without using it). */
   hasApproved(chatId: string, inputKey: string): boolean {
     return !!this.db
-      .query(`SELECT 1 FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND status = 'approved' LIMIT 1`)
-      .get(chatId, chatId, inputKey);
+      .query(`SELECT 1 FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND ${GRANTED} LIMIT 1`)
+      .get(chatId, chatId, inputKey, this.now() - GRANT_TTL_MS);
   }
 
   /**
@@ -188,17 +192,28 @@ export class Approvals {
       }));
   }
 
-  /** "Back to Ask": the user takes an Always choice back. Only the user can (an RPC, never a tool). */
+  /**
+   * "Back to Ask": the user takes an Always choice back. Only the user can (an RPC, never a tool). Approvals of
+   * that kind given but not used yet go too (F-17): the next call asks.
+   */
   backToAsk(kind: string, scope: string): void {
     const own = this.ownAlways.get(kind);
     if (own) {
       if (!own.list().some((x) => x.scope === scope)) throw RpcError.notFound("Always choice");
-      own.back(scope);
-      return; // its owner's change calls refreshAlways
+      own.back(scope); // its owner's change calls refreshAlways
+    } else {
+      const res = this.db.query("DELETE FROM always_allowed WHERE kind = ? AND scope = ?").run(kind, scope);
+      if (!res.changes) throw RpcError.notFound("Always choice");
+      this.alwaysChanged();
     }
-    const res = this.db.query("DELETE FROM always_allowed WHERE kind = ? AND scope = ?").run(kind, scope);
-    if (!res.changes) throw RpcError.notFound("Always choice");
-    this.alwaysChanged();
+    const granted = this.db.query("SELECT * FROM approvals WHERE status = 'approved'").all() as Row[];
+    for (const r of granted.filter((r) => asksOf(r).some((a) => a.kind === kind && scopeCovers(kind, scope, a.scope))))
+      // told_agent: the agent isn't sent an expiry note for a call it was already allowed.
+      this.publish(
+        this.db
+          .query("UPDATE approvals SET status = 'expired', expired_reason = 'Back to Ask', told_agent = 1 WHERE id = ? RETURNING *")
+          .get(r.id) as Row,
+      );
   }
 
   /** The Always list changed elsewhere (an app tool's level): devices get it again. */
@@ -379,9 +394,9 @@ export class Approvals {
     const rows = this.db
       .query(
         `SELECT a.* FROM approvals a JOIN chats c ON c.id = a.chat_id
-         WHERE c.parent_chat_id = ? AND c.ended_at IS NOT NULL AND a.status = 'approved' AND a.kind = 'purchase' ORDER BY a.id`,
+         WHERE c.parent_chat_id = ? AND c.ended_at IS NOT NULL AND a.status = 'approved' AND a.decided_at > ? AND a.kind = 'purchase' ORDER BY a.id`,
       )
-      .all(chatId) as Row[];
+      .all(chatId, this.now() - GRANT_TTL_MS) as Row[];
     const row = rows.find((r) => {
       const at = (JSON.parse(r.input_key) as { args?: { url?: string } }).args?.url;
       return !!at && hostOf(at) === hostOf(url);

@@ -31,6 +31,8 @@ final class AppModel {
     /// A clicked or pasted pairing link with assistants here, waiting for the person to say to add it (A7): the
     /// others stay, and so does this Mac's own (decided 2026-11-24, instead of switching modes).
     var addingLink: (text: String, link: PairingLink)?
+    /// A clicked pairing link that doesn't parse: why, until the person dismisses it.
+    var linkError: String?
     private var started = false
     /// Opens the main window (set once SwiftUI can, from the window's first appearance).
     var openMain: (() -> Void)?
@@ -169,8 +171,10 @@ final class AppModel {
     /// link, and a paired assistant gets this Mac's tools). With assistants here: add this one beside them?
     /// Otherwise: pair?
     func offer(_ text: String) {
-        guard let link = try? PairingLink(link: text) else { return }
-        if assistants.isEmpty { openedLink = (text, link) } else { addingLink = (text, link) }
+        do {
+            let link = try PairingLink(link: text)
+            if assistants.isEmpty { openedLink = (text, link) } else { addingLink = (text, link) }
+        } catch { linkError = error.localizedDescription }
     }
 
     /// Forget the assistant in front (this Mac was removed from it, or the person said so). Not this Mac's own.
@@ -461,6 +465,10 @@ struct LocalMuseMacApp: App {
                 Text(((model.openedLink?.link.confirmation.details ?? []) +
                     ["Only pair with an assistant you set up or someone shared with you: it can use this Mac's tools."])
                     .joined(separator: "\n"))
+            }
+            .alert(model.linkError ?? "", isPresented: Binding(
+                get: { model.linkError != nil }, set: { if !$0 { model.linkError = nil } })) {
+                Button("OK") {}
             }
             #if DEBUG
             .background(UITestWindow().frame(width: 0, height: 0))

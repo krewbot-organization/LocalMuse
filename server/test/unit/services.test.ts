@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Approvals } from "../../src/approvals/approvals.ts";
+import { Approvals, GRANT_TTL_MS } from "../../src/approvals/approvals.ts";
 import { ChatStore, toFtsQuery } from "../../src/chats/chat-store.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
@@ -85,6 +85,19 @@ describe("approvals over time", () => {
     approvals.decide(a.id, "approve");
     expect(approvals.consumeApproved(chat.id, "other")).toBeUndefined();
     expect(approvals.consumeApproved(chat.id, "k")?.status).toBe("used");
+    expect(approvals.consumeApproved(chat.id, "k")).toBeUndefined();
+  });
+
+  test("an approval the agent hasn't used lapses 10 minutes after it was given (F-17)", () => {
+    const { db, events, chats } = setup();
+    let now = 1_000_000;
+    const approvals = new Approvals(db, events, () => now);
+    const chat = chats.create("x");
+    approvals.decide(approvals.queue(chat.id, "Bash", "k", "x").id, "approve");
+    now += GRANT_TTL_MS - 1;
+    expect(approvals.hasApproved(chat.id, "k")).toBe(true);
+    now += 1;
+    expect(approvals.hasApproved(chat.id, "k")).toBe(false);
     expect(approvals.consumeApproved(chat.id, "k")).toBeUndefined();
   });
 });

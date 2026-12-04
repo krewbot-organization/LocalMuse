@@ -258,7 +258,8 @@ final class RoutingTests: XCTestCase {
         XCTAssertNil(bad.relay)
         XCTAssertEqual(bad.code, "C")
 
-        for bad in ["krewbot://pair", "krewbot://pair?x=1", "krewbot://oauth/callback?d=abc", "https://example.com/pair?d=abc", "hello"] {
+        // Including a d= that isn't our JSON (F-12: once the decoder's own words, not ours).
+        for bad in ["krewbot://pair", "krewbot://pair?x=1", "krewbot://pair?d=AAAA", "krewbot://pair?d=e30", "krewbot://oauth/callback?d=abc", "https://example.com/pair?d=abc", "hello"] {
             XCTAssertThrowsError(try PairingLink(link: bad), bad) { XCTAssertEqual($0 as? PairingError, .notAPairingLink, bad) }
         }
     }

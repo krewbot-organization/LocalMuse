@@ -33,6 +33,8 @@ final class PhoneModel {
     var adding = false
     /// An opened or pasted pairing link while paired, waiting for the person to say to add it (A7).
     var addingLink: (text: String, link: PairingLink)?
+    /// An opened pairing link that doesn't parse, while paired: why, until the person dismisses it.
+    var linkError: String?
     /// A link to pair with as soon as the pairing screen is up (the person already said yes to it).
     var linkToPair: String?
     /// The published app's first run chose "Pair with a code instead" (D156).
@@ -289,8 +291,14 @@ struct LocalMuseIOSApp: App {
                 // Paired already, or on the first run's Sign in with Apple: an opened pairing link asks whether to add
                 // that assistant (A7). (On the pairing screen, it asks about it itself.)
                 let welcome = model.session == nil && PublishedBuild.isPublished && !model.pairingByCode
-                guard model.session != nil || welcome, let link = try? PairingLink(link: url.absoluteString) else { return }
-                model.addingLink = (url.absoluteString, link)
+                guard model.session != nil || welcome, url.scheme == "krewbot", url.host == "pair" else { return }
+                do { model.addingLink = (url.absoluteString, try PairingLink(link: url.absoluteString)) } catch {
+                    model.linkError = error.localizedDescription
+                }
+            }
+            .alert(model.linkError ?? "", isPresented: Binding(
+                get: { model.linkError != nil }, set: { if !$0 { model.linkError = nil } })) {
+                Button("OK") {}
             }
             .alert("Add this assistant?", isPresented: Binding(
                 get: { model.addingLink != nil }, set: { if !$0 { model.addingLink = nil } })) {

@@ -4,6 +4,11 @@ import XCTest
 
 @MainActor
 final class UXReviewTests: XCTestCase {
+    override func tearDown() {
+        Self.removeAccountItems()
+        super.tearDown()
+    }
+
     private func event(_ json: [String: Any]) throws -> EventEnvelope {
         try JSONDecoder().decode(EventEnvelope.self, from: JSONSerialization.data(withJSONObject: json))
     }

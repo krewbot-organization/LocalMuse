@@ -149,7 +149,9 @@ public struct PairingPayload: Codable, Equatable, Sendable {
               let d = comps.queryItems?.first(where: { $0.name == "d" })?.value,
               let data = Data(base64URL: d)
         else { throw PairingError.notAPairingLink }
-        self = try JSONDecoder().decode(PairingPayload.self, from: data)
+        // A `d` that isn't our JSON is no KrewBot code either (F-12): not the decoder's own words.
+        guard let decoded = try? JSONDecoder().decode(PairingPayload.self, from: data) else { throw PairingError.notAPairingLink }
+        self = decoded
         // A relay half that doesn't parse (or names another key) is left out: the direct route still pairs.
         if comps.queryItems?.contains(where: { $0.name == "a" }) == true { relay = try? RelayPairingLink(link: trimmed) }
     }
