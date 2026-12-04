@@ -122,7 +122,7 @@ export async function challengeOn(page: Tab): Promise<Challenge | undefined> {
     .catch(() => undefined)
     .then(async (c) => {
       if (c?.vendor !== "Cloudflare Turnstile?") return c;
-      const shown = await page.frameBoxes(/challenges\.cloudflare\.com/).catch(() => []);
+      const shown = await page.frameBoxes((url) => url.includes("challenges.cloudflare.com")).catch(() => []);
       return shown.length ? { vendor: "Cloudflare Turnstile", kind: "user" as const } : undefined;
     });
 }
@@ -143,9 +143,18 @@ export async function widgetLoading(page: Tab): Promise<boolean> {
     .catch(() => false);
 }
 
-/** Captcha widgets with an "I'm human" checkbox: Turnstile, reCAPTCHA's and hCaptcha's checkbox frames. */
-const CHECKBOX_FRAME =
-  /^(?!.*size=invisible).*(challenges\.cloudflare\.com|\/recaptcha\/(api2|enterprise)\/anchor|hcaptcha\.com\/.*frame=checkbox)/;
+/**
+ * Captcha widgets with an "I'm human" checkbox: Turnstile, reCAPTCHA's and hCaptcha's checkbox frames. Parsed, not
+ * one regex over the whole address: a page's frame address is up to 2 MB, and the regex was quadratic on it
+ * (security audit 2026-12-03, #24). A real widget's address is short.
+ */
+export function checkboxFrame(url: string): boolean {
+  if (url.length > 8192 || url.includes("size=invisible") || !URL.canParse(url)) return false;
+  const u = new URL(url);
+  if (u.hostname === "challenges.cloudflare.com") return true;
+  if (/^\/recaptcha\/(api2|enterprise)\/anchor/.test(u.pathname)) return true;
+  return /(^|\.)hcaptcha\.com$/.test(u.hostname) && (u.search + u.hash).includes("frame=checkbox");
+}
 
 /**
  * Where to click a captcha's "I'm human" checkbox, when that's all it shows: one normal-size widget, in
@@ -171,7 +180,7 @@ export async function checkboxOf(page: Tab): Promise<{ x: number; y: number } | 
     })
     .catch(() => undefined);
   if (!state || state.puzzle || state.passed) return undefined;
-  const boxes = await page.frameBoxes(CHECKBOX_FRAME).catch(() => []);
+  const boxes = await page.frameBoxes(checkboxFrame).catch(() => []);
   for (const b of boxes) {
     if (b.width < 200 || b.width > 420 || b.height < 50 || b.height > 100) continue;
     if (b.left < 0 || b.top < 0 || b.left + b.width > state.width || b.top + b.height > state.height) continue;

@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { logger } from "../core/log.ts";
 import type { Cookie } from "../protocol/models.ts";
 import { Cdp, endpointFrom } from "./cdp.ts";
@@ -79,6 +81,13 @@ export interface ChromeOptions {
   sandbox?: boolean;
   /** The DevTools port (default: one Chrome picks). The server picks it so the agent's sandbox can close it. */
   port?: number;
+  /**
+   * Driven over a pipe instead of a port (default on Linux; security audit 2026-12-03, #10): nothing else on the
+   * machine can reach it. There's no sandbox for the agent there (a container), so a port would be the agent's
+   * too. A Mac's Chrome starts through `open`, which can't hand it a pipe: it keeps its port, which the agent's
+   * sandbox closes.
+   */
+  pipe?: boolean;
 }
 
 /** A port on 127.0.0.1 that's free right now. */
@@ -150,8 +159,9 @@ export function noScreen(env: Record<string, string | undefined> = process.env, 
  * Starts a real Chrome on the dedicated KrewBot profile and connects to it over CDP (design §14).
  *
  * The profile is never the user's default one, so Chrome allows remote debugging without the
- * chrome://inspect switch and its Allow prompt. The port is bound to 127.0.0.1 only, and it's the server's
- * pick (freeLoopbackPort) when given, so the agent's sandbox can close it.
+ * chrome://inspect switch and its Allow prompt. On Linux it's driven over a pipe (no port at all); elsewhere the
+ * port is bound to 127.0.0.1 only, and it's the server's pick (freeLoopbackPort) when given, so the agent's
+ * sandbox can close it.
  *
  * On a Mac it runs with a real window, started hidden so it never takes focus: headless Chrome says
  * "HeadlessChrome" in its user agent and has a 0x0 window, and bot checks (Skyscanner's, Cloudflare's)
@@ -163,10 +173,10 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
   // Always a real window: a Mac, or a server with a virtual screen (Xvfb sets DISPLAY).
   const why = noScreen();
   if (why) throw new Error(why);
+  const pipe = o.pipe ?? process.platform === "linux";
   const args = [
     `--user-data-dir=${profileDir}`,
-    `--remote-debugging-port=${o.port ?? 0}`,
-    "--remote-debugging-address=127.0.0.1",
+    ...(pipe ? ["--remote-debugging-pipe"] : [`--remote-debugging-port=${o.port ?? 0}`, "--remote-debugging-address=127.0.0.1"]),
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-features=Translate",
@@ -186,14 +196,19 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
     "about:blank",
   ];
   // Started through `open -g -j` (in the background, hidden), a windowed Chrome doesn't take focus.
-  const app = process.platform === "darwin" ? o.exe.match(/^(.*?\.app)\/Contents\/MacOS\//)?.[1] : undefined;
-  const proc = app
-    ? Bun.spawn(["open", "-n", "-g", "-j", "-a", app, "--args", ...args], { stdout: "ignore", stderr: "ignore" })
-    : Bun.spawn([o.exe, ...args], { stdout: "ignore", stderr: "ignore" });
+  const app = !pipe && process.platform === "darwin" ? o.exe.match(/^(.*?\.app)\/Contents\/MacOS\//)?.[1] : undefined;
+  // The pipe: Chrome reads commands on its fd 3 and writes on its fd 4.
+  const child = pipe ? spawn(o.exe, args, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }) : undefined;
+  const proc = child
+    ? undefined
+    : app
+      ? Bun.spawn(["open", "-n", "-g", "-j", "-a", app, "--args", ...args], { stdout: "ignore", stderr: "ignore" })
+      : Bun.spawn([o.exe, ...args], { stdout: "ignore", stderr: "ignore" });
   let exited = false;
   // Through `open`, Chrome isn't our child: its pid comes from Chrome once connected.
-  if (!app) void proc.exited.then(() => (exited = true));
-  let pid = app ? undefined : proc.pid;
+  if (child) child.on("exit", () => (exited = true));
+  else if (!app) void proc!.exited.then(() => (exited = true));
+  let pid = app ? undefined : (child?.pid ?? proc!.pid);
   const kill = () => {
     if (exited || !pid) return;
     try {
@@ -206,11 +221,20 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
     // Chrome writes DevToolsActivePort only for a port it picked (--remote-debugging-port=0; checked on Chromium
     // 156, 2026-11-26): on the server's pick it's asked on that port, and the file is written here, so the next
     // run's leftoverDebugPort still finds a Chrome left behind.
-    const endpoint = o.port
-      ? await waitForPort(o.port, () => exited)
-      : await waitForEndpoint(join(profileDir, "DevToolsActivePort"), () => exited);
-    if (o.port) writeFileSync(join(profileDir, "DevToolsActivePort"), `${o.port}\n${new URL(endpoint).pathname}\n`);
-    const cdp = await Cdp.connect(endpoint, 15_000);
+    let cdp: Cdp;
+    if (child) {
+      cdp = Cdp.overPipe(child.stdio[3] as Writable, child.stdio[4] as Readable);
+      // Answered once Chrome is up; the pipe closes if it exits first.
+      await cdp.send("Browser.getVersion").catch((err: Error) => {
+        throw exited ? new Error("Chrome exited before it was ready") : err;
+      });
+    } else {
+      const endpoint = o.port
+        ? await waitForPort(o.port, () => exited)
+        : await waitForEndpoint(join(profileDir, "DevToolsActivePort"), () => exited);
+      if (o.port) writeFileSync(join(profileDir, "DevToolsActivePort"), `${o.port}\n${new URL(endpoint).pathname}\n`);
+      cdp = await Cdp.connect(endpoint, 15_000);
+    }
     pid ??= await browserPid(cdp);
     log.info("chrome started", { exe: o.exe });
     const closeHandlers = new Set<() => void>();
