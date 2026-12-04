@@ -1,12 +1,12 @@
 // The hosted memory incident (2026-12-04): a 2 GB machine, Chrome frozen, the idle sweep logging "closing idle
 // browser" again and again for the same ids while 1.3 GB stayed held. Now: one sweep at a time, a page whose close
 // times out ends its Chrome, and a hosted assistant opens at most 2 browsers; an open finding all of them taken by
-// other chats waits for one (up to 3 minutes), in order.
+// other chats is told at once that they're busy (no wait: an engine cuts a tool call off after a minute).
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BROWSER_WAIT_MS, Browsers } from "../../src/browser/browsers.ts";
+import { Browsers } from "../../src/browser/browsers.ts";
 import { CdpError } from "../../src/browser/cdp.ts";
 import { type Engine, freeLoopbackPort, launchChrome } from "../../src/browser/chrome.ts";
 import type { Tab } from "../../src/browser/tab.ts";
@@ -30,83 +30,51 @@ function fakeTab(cdp: Engine["cdp"], close: () => Promise<void> = async () => {}
   return { cdp, close, on() {}, goto: async () => {}, title: async () => "", url: () => "about:blank" } as unknown as Tab;
 }
 
-/** Pages with nothing behind them; `failNext` makes the next one fail to open. */
-function fakeEngine(): Engine & { failNext: boolean } {
+/** Pages with nothing behind them. */
+function fakeEngine(): Engine {
   const cdp = { close() {} } as unknown as Engine["cdp"];
-  const engine = {
-    cdp,
-    failNext: false,
-    newTab: async () => {
-      if (engine.failNext) {
-        engine.failNext = false;
-        throw new Error("Chrome said no");
-      }
-      return fakeTab(cdp);
-    },
-    setCookies: async () => {},
-    close: async () => {},
-    onClose() {},
-  };
-  return engine;
+  return { cdp, newTab: async () => fakeTab(cdp), setCookies: async () => {}, close: async () => {}, onClose() {} };
 }
 
-const engine = fakeEngine();
-const hosted = new Browsers({ profileDir: join(dir, "hosted"), events, hosted: () => true, waitMs: 300, launch: async () => engine });
-const open = (chatId: string) => hosted.openPage(chatId, "about:blank").then((b) => b.id);
-const chatsWithBrowsers = () => hosted.list().map((b) => b.chatId);
+const BUSY =
+  "The assistant's browsers are all busy with other tasks right now. Tell the user, and ask what they'd like: try again later, carry on without a browser, or, if they agree, schedule a retry (create_schedule).";
 
-test("hosted: at most 2 browsers across chats; the Mac keeps 5; the wait is 3 minutes", () => {
-  expect(hosted.max).toBe(2);
-  expect(new Browsers({ profileDir: dir, events, hosted: () => false }).max).toBe(5);
+function browsersFor(hosted: boolean) {
+  const b = new Browsers({ profileDir: join(dir, String(hosted)), events, hosted: () => hosted, launch: async () => fakeEngine() });
+  return { b, open: (chatId: string) => b.openPage(chatId, "about:blank").then((x) => x.id) };
+}
+
+test("hosted: at most 2 browsers across chats; the Mac keeps 5", async () => {
+  const hosted = browsersFor(true);
+  expect(hosted.b.max).toBe(2);
+  await hosted.open("a");
+  await hosted.open("b");
+  await expect(hosted.open("c")).rejects.toThrow(BUSY);
+  const mac = browsersFor(false);
+  expect(mac.b.max).toBe(5);
   expect(new Browsers({ profileDir: dir, events }).max).toBe(5);
-  expect(BROWSER_WAIT_MS).toBe(3 * 60_000);
+  for (const chat of ["a", "b", "c", "d", "e"]) await mac.open(chat);
+  await expect(mac.open("f")).rejects.toThrow(BUSY);
   // Workers D29 on 2: one for a worker, one kept for the chats' own agents.
   expect(workerMayOpen([], 2)).toBe(true);
   expect(workerMayOpen([false], 2)).toBe(true);
   expect(workerMayOpen([true], 2)).toBe(false);
 });
 
-test("all taken: a chat with one of its own is told to close one; others wait, and get the freed ones in order", async () => {
+test("all held by other chats: busy at once, nothing closed; a chat with one of its own is told to close one", async () => {
+  const { b, open } = browsersFor(true);
   const a = await open("a");
-  const b = await open("b");
-  await expect(open("a")).rejects.toThrow("2 browsers are open already; close one first (browser_close)");
-  const got: string[] = [];
-  const c = open("c").then((id) => (got.push("c"), id));
-  const d = open("d").then((id) => (got.push("d"), id));
-  await Bun.sleep(50);
-  expect(got).toEqual([]);
-  // An open meanwhile from a chat with none queues behind them, it doesn't take the next free one.
-  const e = open("e").catch((err: Error) => err.message);
-  await hosted.close(b);
-  await c;
-  expect(got).toEqual(["c"]);
-  await hosted.close(a);
-  await d;
-  expect(got).toEqual(["c", "d"]);
-  expect(await e).toBe("The assistant's browsers are busy with other tasks right now. Tell the user to try again later.");
-  expect(chatsWithBrowsers().sort()).toEqual(["c", "d"]);
-});
-
-test("nothing frees within the wait: the agent is told, and no other chat's browser is closed or reachable", async () => {
-  const before = hosted.list().map((b) => b.id);
-  await expect(open("f")).rejects.toThrow("The assistant's browsers are busy with other tasks right now");
-  expect(hosted.list().map((b) => b.id)).toEqual(before);
-  expect(() => hosted.forAgent(before[0]!, "f")).toThrow(`There's no browser ${before[0]} in this chat`);
-});
-
-test("a waiting open whose turn ended leaves the queue; one that fails to open passes its slot on", async () => {
-  const g = open("g").catch((err: Error) => err.message);
-  const h = open("h").then(() => "opened");
-  hosted.stopWaiting("g");
-  expect(await g).toBe("Stopped");
-  await hosted.close(hosted.list("c")[0]!.id); // to h, the first still waiting
-  expect(await h).toBe("opened");
-  engine.failNext = true;
-  const i = open("i").catch((err: Error) => err.message);
-  await hosted.close(hosted.list("d")[0]!.id); // to i, whose open fails: the slot is free again
-  expect(await i).toBe("Chrome said no");
-  expect(await open("j")).toBeDefined();
-  expect(chatsWithBrowsers().sort()).toEqual(["h", "j"]);
+  await open("b");
+  const before = b.list();
+  const started = Date.now();
+  await expect(open("c")).rejects.toThrow(BUSY);
+  expect(Date.now() - started).toBeLessThan(100); // no waiting
+  expect(b.list()).toEqual(before);
+  // The chat can't reach another chat's browser (browser_close goes through forAgent).
+  expect(() => b.forAgent(a, "c")).toThrow(`There's no browser ${a} in this chat`);
+  await expect(open("a")).rejects.toThrow("2 browsers are open already; close one first (browser_close), or ask the user to.");
+  await b.close(a);
+  expect(await open("c")).toBeDefined();
 });
 
 test("a page whose close hangs: overlapping sweeps close it once, and its frozen Chrome ends with all its processes", async () => {

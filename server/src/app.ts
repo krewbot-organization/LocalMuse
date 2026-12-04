@@ -1409,7 +1409,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     // The task is done for now: its browsers close (those waiting on the user stay, see closeFinished).
     chatIdle: async (chatId) => {
-      browsers.stopWaiting(chatId);
       // A login card still open in the chat (e.g. the first try didn't log in): its browser waits on the user.
       const close = (idleMs?: number) => {
         const waiting = new Set(

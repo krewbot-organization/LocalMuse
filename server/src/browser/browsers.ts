@@ -16,8 +16,6 @@ const log = logger("browser");
 export const MAX_BROWSERS = 5;
 /** A hosted assistant's machine has 2 GB: Chrome with 5 pages filled it (2026-12-04). */
 export const HOSTED_MAX_BROWSERS = 2;
-/** How long an open waits for one of the other chats' browsers to close when all are taken. */
-export const BROWSER_WAIT_MS = 3 * 60_000;
 export const IDLE_MS = 15 * 60_000;
 /**
  * How long a page waiting on the user (an approval, a login card, a bot check) is kept: no browser is
@@ -90,8 +88,6 @@ export interface BrowsersOptions {
   idleMs?: number;
   /** A hosted assistant: at most HOSTED_MAX_BROWSERS at once. */
   hosted?: () => boolean;
-  /** How long an open waits for a free browser (default BROWSER_WAIT_MS). */
-  waitMs?: number;
   /** A bot check the user solved is gone: the agent is told and carries on. */
   onChallengeCleared?: (b: BrowserInfo) => void;
   /** The user gave the browser back: its "I need you in the browser" cards (message ids) are done. */
@@ -129,10 +125,8 @@ export class Browsers {
   private checkboxClicked = new WeakMap<Tab, Set<string>>();
   /** Notes for the agent's next turn in a chat (browsers handed back with a message). */
   private notes = new Map<string, string[]>();
-  /** Opens in progress (they count against the limit), and a free slot handed to a waiting one. */
+  /** Opens in progress (they count against the limit). */
   private opening = 0;
-  /** Opens waiting for one of the other chats' browsers to close, in order. */
-  private waiting: { chatId: string; go: () => void; fail: (err: Error) => void }[] = [];
   /** An idle sweep is running: the next one is skipped (a page's close can take a minute). */
   private sweeping = false;
   /** The engine shutting down after the last page closed; a new launch waits for it. */
@@ -254,16 +248,21 @@ export class Browsers {
   }
 
   async openPage(chatId: string, url: string): Promise<{ id: string; page: Tab }> {
-    await this.slot(chatId);
+    if (this.open.size + this.opening >= this.max) {
+      // All taken by other chats: no waiting (an engine cuts a tool call off after a minute), the person decides.
+      throw new Error(
+        this.list(chatId).length
+          ? `${this.max} browsers are open already; close one first (browser_close), or ask the user to.`
+          : "The assistant's browsers are all busy with other tasks right now. Tell the user, and ask what they'd like: try again later, carry on without a browser, or, if they agree, schedule a retry (create_schedule).",
+      );
+    }
+    this.opening++;
     let page: Tab;
     try {
       page = await (await this.ctx(chatId)).newTab(() => this.o.blockedPorts?.() ?? [], url);
-    } catch (err) {
+    } finally {
       this.opening--;
-      this.handOn();
-      throw err;
     }
-    this.opening--;
     const id = `b${++this.counter}`;
     const b: Open = { id, chatId, page, lastUsedAt: this.now(), takenOver: false, title: "", watchers: new Map() };
     this.open.set(id, b);
@@ -286,44 +285,6 @@ export class Browsers {
     b.title = await page.title().catch(() => "");
     this.publish(b);
     return { id, page };
-  }
-
-  /**
-   * Takes a free browser (counted in `opening`). All taken: a chat with one of its own closes one first, as before;
-   * one with none waits, in order, until another chat's browser closes, for up to waitMs.
-   */
-  private async slot(chatId: string): Promise<void> {
-    if (this.open.size + this.opening < this.max) return void this.opening++;
-    if (this.list(chatId).length)
-      throw new Error(`${this.max} browsers are open already; close one first (browser_close), or ask the user to.`);
-    await new Promise<void>((resolve, reject) => {
-      const w = {
-        chatId,
-        go: () => (clearTimeout(timer), resolve()),
-        fail: (err: Error) => (clearTimeout(timer), reject(err)),
-      };
-      const timer = setTimeout(() => {
-        this.waiting.splice(this.waiting.indexOf(w), 1);
-        reject(new Error("The assistant's browsers are busy with other tasks right now. Tell the user to try again later."));
-      }, this.o.waitMs ?? BROWSER_WAIT_MS);
-      this.waiting.push(w);
-    });
-  }
-
-  /** A browser closed (or an open failed): its slot goes to the open waiting longest. */
-  private handOn() {
-    const w = this.waiting.shift();
-    if (!w) return;
-    this.opening++;
-    w.go();
-  }
-
-  /** The chat's turn ended (finished or stopped): its opens still waiting for a browser give up. */
-  stopWaiting(chatId: string): void {
-    for (const w of this.waiting.filter((x) => x.chatId === chatId)) {
-      this.waiting.splice(this.waiting.indexOf(w), 1);
-      w.fail(new Error("Stopped"));
-    }
   }
 
   /** The page behind a browser id, for the agent in that chat. Throws with a message for the agent. */
@@ -807,7 +768,6 @@ export class Browsers {
     const b = this.open.get(id);
     if (!b) return;
     this.open.delete(id);
-    this.handOn();
     b.watchers.clear();
     this.o.events.publish({ type: "browser.closed", browserId: id });
     this.o.onClosed?.(id, b.chatId);

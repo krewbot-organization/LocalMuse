@@ -1649,8 +1649,8 @@ Messages and container behaviour:
     close with their tab), and lets any other go at once, unread: in the user's own Chrome, their tabs.
 - **Live sessions list:** up to **5 browsers at once**, **2** on a hosted assistant (its machine has 2 GB;
   2026-12-04), counted across all chats and workers. When all are taken, a chat with one of its own is told
-  to close one; a chat with none waits for another chat's to close (in order, up to 3 minutes; a stopped
-  turn stops waiting), then is told the assistant's browsers are busy with other tasks. Idle browsers close
+  to close one; a chat with none is told at once that the assistant's browsers are busy with other tasks,
+  and asks the person: later, without a browser, or a scheduled retry. Idle browsers close
   after 15 minutes (one sweep at a time); this timing is proposed and not yet confirmed. Chrome is stopped
   for good: still there 3 s after SIGTERM (frozen), it's SIGKILLed with every process it started, and a
   page whose close gets no answer ends its Chrome that way.
