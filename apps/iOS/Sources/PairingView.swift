@@ -80,7 +80,7 @@ struct PairingView: View {
                 }
                 if let link = inviteLink {
                     Section {
-                        InviteSignIn(aid: link.aid ?? "", onGrant: { proof in
+                        InviteSignIn(aid: (try? PairingLink(link: link))?.aid ?? "", onGrant: { proof in
                             inviteLink = nil
                             pair(link, grant: proof)
                         }, onCancel: { inviteLink = nil })
