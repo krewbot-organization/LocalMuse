@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.2...v1.3.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **mac:** Search field and SOUL.md editor take a click; a rail Space has no X ([#135](https://github.com/krewbot-organization/LocalMuse/issues/135)) ([ebf96d7](https://github.com/krewbot-organization/LocalMuse/commit/ebf96d77a8ba5eea0e48ac045e229b9dd8501fcf))
+* **server:** System files are served with nosniff and CSP sandbox too ([#132](https://github.com/krewbot-organization/LocalMuse/issues/132)) ([d3bd718](https://github.com/krewbot-organization/LocalMuse/commit/d3bd718b3c8c394af3a62638954142a361375a82))
+
 ## [1.3.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.1...v1.3.2) (2026-12-04)
 
 
