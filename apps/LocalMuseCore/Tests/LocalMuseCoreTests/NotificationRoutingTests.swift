@@ -22,12 +22,12 @@ final class NotificationRoutingTests: XCTestCase {
 
     /// The router's tap on the main actor: what it left pending, and whether it brought the app forward.
     @MainActor
-    private func tap(_ info: [AnyHashable: Any]) async -> (pending: AppAction?, opened: Bool) {
+    private func tap(_ info: [AnyHashable: Any], isPush: Bool = false) async -> (pending: AppAction?, opened: Bool) {
         AppActions.shared.pending = nil
         var opened = false
         NotificationRouter.shared.onOpen = { opened = true }
         defer { NotificationRouter.shared.onOpen = nil }
-        await NotificationRouter.shared.tapped(info)
+        await NotificationRouter.shared.tapped(info, isPush: isPush)
         return (AppActions.shared.pending, opened)
     }
 
@@ -130,6 +130,28 @@ final class NotificationRoutingTests: XCTestCase {
         t = await tap(refused.userInfo)
         XCTAssertNil(t.pending)
         XCTAssertTrue(t.opened)
+
+        // The relay's own plain fields never choose a tap: only what the opened, signed alert says.
+        let relaySet: [AnyHashable: Any] = ["chatId": "c666", "browserId": "b666", "friendId": "f666", "unsent": true,
+                                            NotificationKeys.assistant: "aid-666"]
+        let notOpened = SignedAlert.content(relaySet.merging(["sealed": (sender.encapsulatedKey + ct).base64URL]) { a, _ in a }, store: store, now: now)
+        for key in relaySet.keys { XCTAssertNil(notOpened.userInfo[key], "\(key) the relay set reached the tap") }
+        t = await tap(notOpened.userInfo)
+        XCTAssertNil(t.pending)
+        let opened = SignedAlert.content(relaySet.merging(["sealed": try sealed(["chatId": .string("c1")])]) { a, _ in a }, store: store, now: now)
+        XCTAssertNil(opened.userInfo["browserId"])
+        XCTAssertNil(opened.userInfo["unsent"])
+        XCTAssertEqual(opened.userInfo[NotificationKeys.assistant] as? String, assistant.did)
+        t = await tap(opened.userInfo)
+        XCTAssertEqual(t.pending, .openChat("c1"))
+
+        // Also when the extension didn't run (no mutable-content, or out of time): the app checks the alert again.
+        NotificationRouter.shared.pushStore = store
+        defer { NotificationRouter.shared.pushStore = nil }
+        t = await tap(["aps": ["alert": "New activity in KrewBot"], "chatId": "c1", "unsent": true, "browserId": "b2"], isPush: true)
+        XCTAssertNil(t.pending)
+        t = await tap(["sealed": try sealed(["chatId": .string("c1")]), "chatId": "c666", "unsent": true], isPush: true)
+        XCTAssertEqual(t.pending, .openChat("c1"))
     }
 
     /// A tap that launched the app (iPhone or Mac, killed before): the action waits, pending, until the session

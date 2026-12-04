@@ -95,6 +95,30 @@ describe("library", () => {
     expect((await t.host.call("library.list", {})).items.map((i) => i.name)).not.toContain(".secret");
   });
 
+  test("files are served as files: the token only in the header, never run as a page", async () => {
+    const token = readFileSync(t.app.hostTokenPath, "utf8");
+    const ws = join(t.dirs.userDir, "workspace");
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(join(ws, "page.html"), "<script>alert(1)</script>");
+    // A token in the address isn't accepted: it ends up in histories, logs and the page's own location.
+    expect((await fetch(`${t.baseUrl}/library/${encodeURIComponent("ws:page.html")}?token=${token}`)).status).toBe(401);
+    const upload = await fetch(`${t.baseUrl}/attachments`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "x-filename": "page.svg", "content-type": "image/svg+xml" },
+      body: "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>",
+    });
+    const { attachment } = (await upload.json()) as { attachment: { id: string } };
+    expect((await fetch(`${t.baseUrl}/attachments/${attachment.id}?token=${token}`)).status).toBe(401);
+    for (const r of [
+      await get("ws:page.html"),
+      await fetch(`${t.baseUrl}/attachments/${attachment.id}`, { headers: { authorization: `Bearer ${token}` } }),
+    ]) {
+      expect(r.status).toBe(200);
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(r.headers.get("content-security-policy")).toBe("sandbox");
+    }
+  });
+
   test("Tracking items show up in search too", async () => {
     t.fake.enqueue(
       { tools: [{ name: "mcp__krewbot__track", input: { title: "Renew car insurance", status: "Quote expires Friday" } }] },

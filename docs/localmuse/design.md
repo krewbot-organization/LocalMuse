@@ -198,8 +198,13 @@ This document records every decision from the two design interviews (2026-11-05 
   link always asks first (approved 2026-11-12): any web page can open one, and a paired assistant gets the
   Mac's tools, so the app names who and where (server name and ID, or assistant ID and relay host) and
   pairs only on Pair; it never switches the Mac's mode by itself, and does nothing while already paired.
-  Pasted and scanned links pair at once (the person put them there). **Files through the relay
-  (approved 2026-11-12):** attachments and Library files are plain HTTP on the direct route; the relay route
+  Pasted and scanned links pair at once (the person put them there). A plain `ws://`/`http://` address is used
+  only for this device itself (127.0.0.0/8, ::1, localhost) or a tailnet name (inside Tailscale's tunnel); any other
+  address must be `wss://`/`https://`, pinned to the pairing's certificate (`Endpoint.usable`): servers advertise
+  only `wss://`, so a plain address elsewhere could only come from a hand-made link. **Files through the relay
+  (approved 2026-11-12):** attachments and Library files are plain HTTP on the direct route (the token only in the `Authorization`
+  header, never in the address; files served `nosniff` with `Content-Security-Policy: sandbox`, so an HTML or
+  SVG file opened from there can't script the server's origin); the relay route
   has no HTTP, so each upload or download gets a data channel of its own (label `file`) that the device opens
   on the session's peer connection once it has its pass (`server/src/relay/files.ts`, `Relay/ChannelFiles.swift`).
   The device sends one JSON request as text: `{op:"upload", name, mime, size}` followed by the file as binary
@@ -2330,8 +2335,10 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     `space_list` and `space_read` (HTML and state); deleting is the user's (Library or the page's toolbar).
     The server refuses pages that load anything from elsewhere (scripts, styles, fonts, pictures, frames,
     fetch/WebSocket), with the reason; pages up to 2 MB, state up to 256 KB. The apps show the page with
-    the content policy put first, a web view that keeps no data, and every navigation cancelled; a tapped
-    link to a website opens in the browser. Saves are batched (0.4 s). Pinned Spaces are in the sidebar
+    the content policy put first, a web view that keeps no data, and every navigation cancelled; a
+    link to a website opens in the browser only when the user clicked it (a watcher in a content world the page
+    can't reach sees the click as `isTrusted`), never on a script's `a.click()`, which could carry the page's data out
+    in the address. Saves are batched (0.4 s). Pinned Spaces are in the sidebar
     and side menu; all of them are under Library → Spaces. Refreshing on a schedule is a normal scheduled
     task that calls `space_save`.
 
@@ -2472,7 +2479,9 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     and sends the grant with its token on every connect, when the token changes, and once it gets a relay
     route. Its notification service extension (`LocalMuseNotificationService`) reads the key from a
     Keychain group it shares with the app, opens `sealed` and shows the title and body; a tap opens the
-    chat. The group and the extension's entitlements are Release-only, like the push capability, so a
+    chat. Only the opened, signed alert chooses what a tap does: the relay's own fields (`chatId`, `browserId`,
+    `friendId`, `unsent`, the assistant) are dropped, and the app opens `sealed` again on a push's tap, since the
+    relay can leave out `mutable-content` or the extension can run out of time and show the push as it came. The group and the extension's entitlements are Release-only, like the push capability, so a
     free Personal Team still builds Debug. Self-built apps send no grant and are pushed directly.
 - **Pushed:** urgent Tracking items, approvals waiting (once each) and their reminders, finished
   scheduled tasks and take-over requests (everything sent as an alert). Never the Feed.

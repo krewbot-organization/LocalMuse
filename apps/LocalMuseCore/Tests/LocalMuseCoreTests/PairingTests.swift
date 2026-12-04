@@ -133,4 +133,20 @@ final class PairingTests: XCTestCase {
         XCTAssertFalse(try status(#"{"url":"wss://r","aid":"a","link":"off","byDevice":true}"#).joinCanBeTriedNow) // under way
         XCTAssertFalse(try status(#"{"url":"wss://r","aid":"a","link":"ready","registeredBy":"device","retry":{"at":1,"error":"unavailable"}}"#).joinCanBeTriedNow) // joined
     }
+
+    /// A plain ws:// or http:// address is used only on this device (or inside the tailnet): a hand-made link's LAN or
+    /// internet address would send the code and the token in the clear, unpinned. Everything else is TLS, pinned.
+    func testPlainAddressesOnlyOnThisDevice() throws {
+        let c = ServerCredentials(serverId: "s", name: "KrewBot", token: "t", addresses: [
+            "ws://192.168.1.20:7777", "http://mac.local:7777", "ws://203.0.113.5:7777", "ws://127.evil.com:7777", "ws://localhost.evil.com",
+            "ws://127.0.0.1:7777", "ws://127.3.4.5:7777", "http://localhost:7777", "ws://[::1]:7777", "ws://krewbot1.tail1234.ts.net:7777",
+            "wss://192.168.1.20:7777", "ftp://192.168.1.20",
+        ], fingerprint: "f")
+        XCTAssertEqual(c.endpoints.map(\.url.absoluteString), [
+            "ws://127.0.0.1:7777", "ws://127.3.4.5:7777", "http://localhost:7777", "ws://[::1]:7777", "ws://krewbot1.tail1234.ts.net:7777",
+            "wss://192.168.1.20:7777",
+        ])
+        XCTAssertEqual(c.endpoints.last?.pinnedFingerprint, "f", "the LAN address is pinned")
+        XCTAssertFalse(Endpoint.usable(try XCTUnwrap(URL(string: "ws://192.168.1.20:7777"))))
+    }
 }

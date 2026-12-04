@@ -22,7 +22,10 @@ final class NotificationService: UNNotificationServiceExtension {
             if let subtitle = opened.subtitle { content.subtitle = subtitle }
             if let thread = opened.thread { content.threadIdentifier = thread }
         }
-        content.userInfo = opened.userInfo
+        // `sealed` stays: the app checks it again when it's tapped (this extension may not have run).
+        var info = opened.userInfo
+        if let sealed = request.content.userInfo["sealed"] { info["sealed"] = sealed }
+        content.userInfo = info
         handler = nil
         contentHandler(content)
     }

@@ -246,11 +246,34 @@ public struct ServerCredentials: Codable, Equatable, Sendable {
     /// Endpoints to try, LAN first (pinned certificate), then Tailscale (system trust). None without a token.
     public var endpoints: [Endpoint] {
         guard !token.isEmpty else { return [] }
-        return addresses.compactMap { URL(string: $0) }.map { url in
+        return addresses.compactMap { URL(string: $0) }.filter(Endpoint.usable).map { url in
             let isTailnet = url.host?.hasSuffix(".ts.net") ?? false
-            let isLoopback = url.scheme == "ws" || url.scheme == "http"
-            return Endpoint(url: url, token: token, pinnedFingerprint: isTailnet || isLoopback ? nil : fingerprint)
+            let isPlain = url.scheme == "ws" || url.scheme == "http" // this device itself (`usable`)
+            return Endpoint(url: url, token: token, pinnedFingerprint: isTailnet || isPlain ? nil : fingerprint)
         }
+    }
+}
+
+extension Endpoint {
+    /// Encrypted (TLS, pinned to the pairing's certificate off the tailnet), or this device itself. A plain ws:// or
+    /// http:// address elsewhere would carry the code and the token in the clear, unpinned: servers advertise only
+    /// wss://, so only a hand-made link has one. A tailnet name (ts.net) is reached only inside Tailscale's encrypted
+    /// tunnel (Connect mode's built-in Tailscale, or the phone's).
+    static func usable(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "wss", "https": return true
+        case "ws", "http":
+            let host = (url.host ?? "").lowercased()
+            return isLoopback(host) || host.hasSuffix(".ts.net")
+        default: return false
+        }
+    }
+
+    /// 127.0.0.0/8, ::1 or localhost.
+    static func isLoopback(_ host: String) -> Bool {
+        if ["localhost", "::1", "[::1]"].contains(host) { return true }
+        let octets = host.split(separator: ".", omittingEmptySubsequences: false)
+        return octets.count == 4 && octets[0] == "127" && octets.allSatisfy { UInt8($0) != nil }
     }
 }
 
@@ -333,7 +356,7 @@ public enum Pairing {
         var lastError: Error = PairingError.unreachable
         let link = identity == nil ? nil : payload.relay
         for address in payload.addresses {
-            guard let url = URL(string: address) else { continue }
+            guard let url = URL(string: address), Endpoint.usable(url) else { continue }
             try Task.checkCancellation()
             progress?(PairingProgress(.reaching, viaRelay: false))
             let isTailnet = url.host?.hasSuffix(".ts.net") ?? false

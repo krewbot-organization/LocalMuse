@@ -42,6 +42,9 @@ final class PhoneModel {
 
     init() {
         NotificationRouter.shared.install()
+        if Bundle.main.bundleIdentifier == PushGrant.publishedTopic {
+            NotificationRouter.shared.pushStore = KeychainRelayPushStore(accessGroup: PushKey.sharedAccessGroup())
+        }
         // A private server's assistant in a UI test is paired straight away (otherwise it's joined through the account).
         CloudSetupFlow.shared.onPaired = { [unowned self] creds in self.paired(creds) }
         // A fresh install starts unpaired: iOS kept the Keychain items of an install deleted before (FreshInstall).
