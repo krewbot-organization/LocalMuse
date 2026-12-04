@@ -1468,11 +1468,14 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   never stopped when that can't be read) for 30 minutes is stopped: the reply's error says "Stopped:
   nothing happened for 30 minutes (stuck on …)" and a `stuck` card (`stuck: {on}`) offers Retry
   (`cards.retry {messageId}`), which tells the agent to try again another way if the same step hangs.
-- **Silent turns (every machine and engine, 2026-11-28):** a turn, wake reply, hidden run or worker with nothing
-  from the engine for 30 seconds while no tool is running is stopped (both engines stream every token, so only a
+- **Silent turns (every machine and engine, 2026-11-28; 90 s and retries: engines D18, 2026-12-04):** a turn,
+  wake reply, hidden run or worker with nothing from the engine for 90 seconds while no tool is running is stopped (both engines stream every token, so only a
   hung model call or engine is that quiet; a free model's once held a chat 30 minutes, past Stop). Not silence:
   a running tool, waiting for another chat, compacting, or waiting for a model call's retry (the engine says
-  until when). The reply's error says "This stopped responding, so I ended it. Send your message again to
+  until when). A chat turn's model call is first tried again up to 2 times: the engine's session continues (its
+  tool results kept) or, with none yet, the turn starts over; meanwhile the reply's last line reads "The model's
+  response is taking longer than expected. Trying again (1 of 2)…", taken out once the model sends anything.
+  After the last try the reply's error says "This stopped responding, so I ended it. Send your message again to
   retry." (no card), and the next queued message runs. Stop ends an OpenCode turn within 5 seconds even when
   OpenCode never says it stopped.
 - **Free models refused (D148, 2026-11-23):** when OpenCode Zen refuses the free models (its free usage limit,

@@ -282,7 +282,7 @@ export interface AppOptions {
   /** Tests: how often a hosted machine sends its heartbeat (default 60 s). */
   heartbeatMs?: number;
   /** Tests: stuck-task detection's times and CPU reading (default turns/stuck.ts, /proc). */
-  stuck?: { afterMs?: number; checkEveryMs?: number; silentAfterMs?: number; cpu?: CpuReader };
+  stuck?: { afterMs?: number; checkEveryMs?: number; silentAfterMs?: number; silentRetries?: number; cpu?: CpuReader };
   /** The gateway's policy file (design S15); default /run/krewbot/policy.json. */
   policyFile?: string;
   /** The identity key a gateway delivered (R24); default /run/secrets/krewbot_identity. */
@@ -1426,11 +1426,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
       // A side chat still called "New chat" gets a title from its first exchange (F2), in the background.
       void services.chatTitles?.maybeTitle(chatId);
     },
-    // Every turn silent for 30 seconds is stopped (stuck.ts SILENT_AFTER_MS). Hosted awake limits too: a hung task
-    // would hold the machine awake, so one stuck for 30 minutes is stopped.
+    // Every model call silent for 90 seconds is stopped, a chat turn's tried again first (stuck.ts SILENT_AFTER_MS,
+    // SILENT_RETRIES). Hosted awake limits too: a hung task would hold the machine awake, so one stuck for 30 minutes
+    // is stopped.
     stuck: {
       on: () => !!settingsFile.value.gateway?.url,
       silentAfterMs: opts.stuck?.silentAfterMs,
+      silentRetries: opts.stuck?.silentRetries,
       cpu: opts.stuck?.cpu ?? procCpuSeconds,
       afterMs: opts.stuck?.afterMs,
       checkEveryMs: opts.stuck?.checkEveryMs,

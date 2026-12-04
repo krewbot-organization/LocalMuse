@@ -27,7 +27,7 @@ import type {
 } from "../runtime/types.ts";
 import { isValidTimeZone } from "../schedules/recurrence.ts";
 import { buildSeed } from "./seed.ts";
-import { SILENT_AFTER_MS, SILENT_CHECK_MS, SILENT_NOTE, STUCK_AFTER_MS, STUCK_CHECK_MS, TaskWatch, type CpuReader } from "./stuck.ts";
+import { SILENT_AFTER_MS, SILENT_CHECK_MS, SILENT_CONTINUE, SILENT_NOTE, SILENT_RETRIES, STUCK_AFTER_MS, STUCK_CHECK_MS, TaskWatch, retryLine, type CpuReader } from "./stuck.ts";
 import { friendlyToolName, toolSummary, truncate } from "./tool-display.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
 import { limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
@@ -95,7 +95,7 @@ export interface TurnEnvironment {
    * Stuck-task detection (turns/stuck.ts): on when `on()` says so (hosted). Tests shorten the times and stand
    * in for the CPU reading.
    */
-  stuck?: { on(): boolean; cpu: CpuReader; afterMs?: number; checkEveryMs?: number; silentAfterMs?: number };
+  stuck?: { on(): boolean; cpu: CpuReader; afterMs?: number; checkEveryMs?: number; silentAfterMs?: number; silentRetries?: number };
   /** Conversation telemetry (design §21): each turn becomes a trace while the user hasn't turned it off. */
   telemetry?: Telemetry;
   /** What a trace says about the setup (its tags and metadata): the model provider and the version. */
@@ -1065,7 +1065,12 @@ export class TurnRunner {
       listed: this.mcp.listedNames(chatId),
     });
     const stream = new ReplyStream(reply, this.chats, this.events, (n) => this.mcp.title(n));
-    const watched = this.watch(stop);
+    // Each model call runs under its own stop, so the silence rule can end one and try it again (SILENT_RETRIES);
+    // Stop and the stuck rule end the turn as before.
+    let attemptCtl = new AbortController();
+    const onTurnStop = () => attemptCtl.abort();
+    signal.addEventListener("abort", onTurnStop);
+    const watched = this.watch(() => attemptCtl.abort());
     const sink: TurnSink = this.watchedSink(watched, {
       textDelta: (key, text) => stream.text(key, text),
       toolStarted: (t) => stream.toolStarted(t.toolCallId, t.rawName, t.input),
@@ -1101,7 +1106,6 @@ export class TurnRunner {
         sandboxProfile: this.env.sandboxProfile(),
         afterShell: this.afterShell(),
         guard,
-        signal,
         onProcess: (pid: number, exited: Promise<unknown>) => this.process(pid, exited, watched),
       };
       const firstId = items[0]!.message.id;
@@ -1125,9 +1129,10 @@ export class TurnRunner {
             closed: () => this.closed(runtime.engine, chatId, token),
             ...(worker ? {} : { workers: this.workerHost(chatId, runtime.engine) }),
           });
-          const attempt = (sessionId: string | undefined, seed: string | undefined) => {
+          const attempt = (sessionId: string | undefined, seed: string | undefined, prompt = base.prompt, images = base.images) => {
             const mcp = mcpFor();
-            return runtime.runTurn({ ...base, mcp, sessionId, seed, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
+            const req = { ...base, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
+            return runtime.runTurn({ ...req, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
           };
           let o = await attempt(sessionId, seed);
           if (!o.ok && !o.cancelled && sessionId && SESSION_MISSING.test(o.error)) {
@@ -1135,6 +1140,21 @@ export class TurnRunner {
             this.chats.clearEngineSession(chatId, runtime.engine);
             o = await attempt(undefined, buildSeed(this.chats, chatId, runtime.engine, firstId));
           }
+          // Stopped for silence: the model call is tried again, the reply saying so (owner, 2026-12-04). A session
+          // the engine already has continues where it was (its tool results kept); none yet, the turn starts over.
+          const retries = this.env.stuck?.silentRetries ?? SILENT_RETRIES;
+          for (let n = 1; watched?.silent && n <= retries && !signal.aborted; n++) {
+            log.warn("retrying a silent model call", { chatId, n });
+            watched.silent = false;
+            watched.watch.sign(Date.now());
+            attemptCtl = new AbortController();
+            stream.retrying(retryLine(n, retries));
+            const now = this.chats.engineSession(chatId, runtime.engine);
+            o = now
+              ? await attempt(now, undefined, SILENT_CONTINUE, [])
+              : await attempt(undefined, buildSeed(this.chats, chatId, runtime.engine, firstId));
+          }
+          stream.retrying(undefined);
           return o;
         },
         // The reply as streamed (ReplyStream builds it on `reply`; the copy on disk lags a little).
@@ -1174,6 +1194,7 @@ export class TurnRunner {
       if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000);
       stream.finish("error", err instanceof Error ? err.message : String(err));
     } finally {
+      signal.removeEventListener("abort", onTurnStop);
       this.ownerTurns.delete(chatId);
       this.unwatch(watched);
       if (turnToken) this.mcp.revokeToken(turnToken);
@@ -1408,6 +1429,9 @@ export class TurnRunner {
   }
 }
 
+/** The retry line's key among a reply's text parts (never an engine's block key). */
+const RETRY_KEY = "\u0000retry";
+
 /** Accumulates one streaming agent reply into message parts and publishes it. */
 class ReplyStream {
   private textParts = new Map<string, number>();
@@ -1425,6 +1449,7 @@ class ReplyStream {
   ) {}
 
   text(key: string, text: string) {
+    if (key !== RETRY_KEY && this.textParts.has(RETRY_KEY)) this.retrying(undefined);
     let index = this.textParts.get(key);
     if (index === undefined) {
       index = this.message.parts.push({ type: "text", text: "" }) - 1;
@@ -1453,7 +1478,23 @@ class ReplyStream {
     }
   }
 
+  /**
+   * While a silent model call is tried again (stuck.ts SILENT_RETRIES): a line at the end of the reply, taken out
+   * once the model sends anything (or the turn ends), so it's never stored as the agent's words. `undefined` takes
+   * it out.
+   */
+  retrying(line: string | undefined) {
+    const index = this.textParts.get(RETRY_KEY);
+    if (index !== undefined) {
+      this.message.parts.splice(index, 1);
+      this.textParts.delete(RETRY_KEY);
+      if (line === undefined) this.persist(true);
+    }
+    if (line !== undefined) this.text(RETRY_KEY, line);
+  }
+
   toolStarted(id: string, rawName: string, input: unknown) {
+    this.retrying(undefined);
     if (this.toolParts.has(id)) return;
     const pending = this.pendingStatus.get(id);
     const part: ToolPart = {
@@ -1499,6 +1540,7 @@ class ReplyStream {
   }
 
   finish(status: "complete" | "error", note?: string) {
+    this.retrying(undefined);
     clearTimeout(this.persistTimer);
     for (const p of this.message.parts) if (p.type === "tool" && p.status === "running") p.status = status === "error" ? "error" : "done";
     this.message.status = status;

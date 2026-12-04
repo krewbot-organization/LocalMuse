@@ -17,11 +17,24 @@ export const STUCK_AFTER_MS = 30 * 60_000;
 /** How often the running tasks are looked at. */
 export const STUCK_CHECK_MS = 60_000;
 /**
- * The silence rule (decided 2026-11-28, on every machine and engine): a turn with no tool running and nothing from
- * the engine for this long is stopped. Both engines stream every token, so only a hung model call or engine is this
- * quiet; a free model's call once hung a chat for 30 minutes.
+ * The silence rule (decided 2026-11-28, on every machine and engine): a model call with no tool running and nothing
+ * from the engine for this long is stopped. Both engines stream every token, so only a hung or very slow model call
+ * or engine is this quiet; a free model's call once hung a chat for 30 minutes. 90 seconds, not 30 (owner,
+ * 2026-12-04): a free model with a long research turn's context (16 pages and an image) took longer than 30 to
+ * start its answer.
  */
-export const SILENT_AFTER_MS = 30_000;
+export const SILENT_AFTER_MS = 90_000;
+/**
+ * A chat turn's model call stopped for silence is tried again this many times (owner, 2026-12-04; engines D18), the reply
+ * saying so (`retryLine`), before the turn ends with SILENT_NOTE.
+ */
+export const SILENT_RETRIES = 2;
+/** The line a reply shows while its model call is tried again; gone once the model answers. */
+export const retryLine = (n: number, of: number) =>
+  `The model's response is taking longer than expected. Trying again (${n} of ${of})…`;
+/** What the engine is told on a retry that continues its session: its last answer never came. */
+export const SILENT_CONTINUE =
+  "Your last answer didn't arrive: the model call timed out. Continue where you left off, without repeating the tool calls already done.";
 /** How often the running tasks are looked at for silence. */
 export const SILENT_CHECK_MS = 5_000;
 /** What a turn stopped for silence says. */
