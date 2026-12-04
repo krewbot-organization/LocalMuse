@@ -1464,6 +1464,16 @@ public struct FriendConversation: Codable, Identifiable, Hashable, Sendable {
     public var updatedAt: Int64
 }
 
+/// A link the agent (or outside content it read) supplied: opened only for http, https and mailto, never the app's
+/// own `krewbot:` links, files or other apps' schemes (audit #48).
+public enum AgentLink {
+    public static func url(_ s: String?) -> URL? { url(s.flatMap { URL(string: $0) }) }
+    public static func url(_ u: URL?) -> URL? {
+        guard let u, ["http", "https", "mailto"].contains(u.scheme?.lowercased() ?? "") else { return nil }
+        return u
+    }
+}
+
 /// A Feed suggestion to ask a friend, `krewbot://friend-ask?f=<friend id>&m=<message>` (friends.md: the
 /// check-in only suggests; the user edits the message and sends it with friends.ask).
 public struct FriendAskLink: Hashable, Sendable {

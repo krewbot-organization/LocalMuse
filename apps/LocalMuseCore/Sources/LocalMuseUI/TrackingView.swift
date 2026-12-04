@@ -221,7 +221,7 @@ struct TrackingDetail: View {
                             Label("Snoozed until \(until.date.formatted(date: .abbreviated, time: .shortened))", systemImage: "moon.zzz")
                         }
                         if let source = source {
-                            if let s = item.sourceUrl, let url = URL(string: s) {
+                            if let url = AgentLink.url(item.sourceUrl) {
                                 Button { openURL(url) } label: { Label(source, systemImage: "arrow.up.right.square") }
                                     .buttonStyle(.borderless).foregroundStyle(MuseTheme.accent)
                             } else {
@@ -352,7 +352,7 @@ struct TrackingRow: View {
                     if snoozed, let until = item.snoozedUntil { Label(until.date.formatted(date: .abbreviated, time: .shortened), systemImage: "moon.zzz") }
                     if item.state == .dismissed { Text("Dismissed") }
                     if let label = sourceText {
-                        if let s = item.sourceUrl, let url = URL(string: s) {
+                        if let url = AgentLink.url(item.sourceUrl) {
                             Button { openURL(url) } label: { Label(label, systemImage: "arrow.up.right.square") }
                                 .buttonStyle(.borderless)
                                 .foregroundStyle(MuseTheme.accent)

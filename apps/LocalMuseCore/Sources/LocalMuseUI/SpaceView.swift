@@ -121,9 +121,7 @@ final class SpaceWebController: NSObject, WKNavigationDelegate, WKScriptMessageH
             if action.navigationType == .other, url?.absoluteString == "about:blank" || url == nil {
                 return decisionHandler(.allow)
             }
-            if action.navigationType == .linkActivated, let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
-                onOpenLink(url)
-            }
+            if action.navigationType == .linkActivated, let url = AgentLink.url(url) { onOpenLink(url) }
             decisionHandler(.cancel)
         }
     }
