@@ -106,7 +106,7 @@ struct LibraryView: View {
         }
         .navigationDestination(isPresented: $showingSystemFiles) { PhoneSystemFolder(session: session) }
         #endif
-        .navigationDestination(for: Space.self) { SpaceView(session: session, name: $0.name) }
+        .navigationDestination(for: Space.self) { SpaceView(session: session, name: $0.name, closable: true) }
         #if os(iOS)
         .fullScreenCover(item: $previewing) { item in previewSheet(item) }
         #else

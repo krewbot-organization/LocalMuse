@@ -353,6 +353,10 @@ public struct RootView: View {
         case .browser(let id): session.browsers.contains { $0.id == id }
         case .spaces: !session.spaces.isEmpty
         case .schedules: !session.schedules.isEmpty
+        #if os(macOS)
+        // The rail's Space, deleted: back to the chat (it has no X).
+        case .space(let name): session.spaces.contains { $0.name == name }
+        #endif
         default: true
         }
     }
