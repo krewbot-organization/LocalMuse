@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.14.0...v1.0.0) (2026-12-04)
+
+
+### Features
+
+* **container:** hosted storage folder with JuiceFS (cloud D227) ([#97](https://github.com/krewbot-organization/LocalMuse/issues/97)) ([6e5fa3b](https://github.com/krewbot-organization/LocalMuse/commit/6e5fa3b7c6629fb0d4d3f114008bb550ce8cb611))
+
+
+### Bug Fixes
+
+* **server:** heartbeat says busy while work holds the machine (cloud D224) ([#93](https://github.com/krewbot-organization/LocalMuse/issues/93)) ([e74379b](https://github.com/krewbot-organization/LocalMuse/commit/e74379b24f9900be71485ffdc731ecb33a539f12))
+* **server:** quota warnings watch disks and memory only when hosted (cloud D229) ([#102](https://github.com/krewbot-organization/LocalMuse/issues/102)) ([0d06c98](https://github.com/krewbot-organization/LocalMuse/commit/0d06c9828fe8f255911dc152849a68015aad4432))
+
+
+### Miscellaneous Chores
+
+* release 1.0.0 ([#105](https://github.com/krewbot-organization/LocalMuse/issues/105)) ([ea9be5b](https://github.com/krewbot-organization/LocalMuse/commit/ea9be5b0074a2596fe80477342cd2a3a210010cd))
+
 ## [0.14.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.13.0...v0.14.0) (2026-12-04)
 
 
