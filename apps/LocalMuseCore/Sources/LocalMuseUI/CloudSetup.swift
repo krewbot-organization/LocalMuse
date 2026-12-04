@@ -90,6 +90,10 @@ public final class CloudSetupFlow {
     public static let onlyOne = "At the moment you can only have one hosted server."
     /// The setup screen is showing (the app presents CloudSetupView over everything while it is).
     public var presented = false
+    /// D231: the plan to buy, chosen on the plan screen the setup opens on (Base preselected).
+    public var tier: CloudTier = .base
+    /// The plan screen is up, nothing started yet (`choose`).
+    public private(set) var choosing = false
     /// A UI test's assistant, paired straight away (the app's PhoneModel.paired).
     public var onPaired: (ServerCredentials) -> Void = { _ in }
 
@@ -118,9 +122,21 @@ public final class CloudSetupFlow {
     /// Something is under way (signing in, buying, creating).
     public var busy: Bool { work != nil }
 
-    /// "Get a private, secure server": the setup over the screen, started at once (signing in, Apple's purchase
-    /// sheet); or, when it's under way, waiting for approval or stopped on an error, showing that.
-    public func open() {
+    /// "Get a private, secure server" (D231): the plan screen over the screen, Base preselected; or, when the setup is
+    /// under way, waiting for approval or stopped on an error, that.
+    public func choose() {
+        presented = true
+        if phase == .idle && !busy {
+            tier = .base
+            choosing = true
+        }
+    }
+
+    /// The plan screen's button: the setup started with `tier` (signing in, Apple's purchase sheet); or, when it's
+    /// under way, waiting for approval or stopped on an error, showing that.
+    public func open(tier: CloudTier? = nil) {
+        if let tier { self.tier = tier }
+        choosing = false
         presented = true
         if phase == .idle { subscribe() }
     }
@@ -129,6 +145,7 @@ public final class CloudSetupFlow {
     /// it's left.
     public func close() {
         presented = false
+        choosing = false
         if !busy, isFailed { phase = .idle }
     }
 
@@ -146,6 +163,7 @@ public final class CloudSetupFlow {
     /// Settings → Account's "Get another private server" (D200): one hosted server per account for now, so with one
     /// it says so and starts no purchase; with none (or only one whose subscription ended), the usual setup.
     public func getAnother() {
+        var none = false
         run {
             do {
                 if try await self.backend.hasHostedAssistant() {
@@ -156,8 +174,10 @@ public final class CloudSetupFlow {
                 self.notice = error.localizedDescription
                 return
             }
-            self.presented = true
-            await self.begin(checked: true)
+            none = true
+        } then: {
+            // D231: the plan screen first, as at any purchase (once the check is over: nothing is under way then).
+            if none { self.choose() }
         }
     }
 
@@ -227,11 +247,12 @@ public final class CloudSetupFlow {
     private func mine(_ account: UUID?) -> Bool { account == nil || account == backend.purchaseToken }
 
     /// One thing at a time: asking again while one is under way joins it.
-    private func run(_ body: @escaping () async -> Void) {
+    private func run(_ body: @escaping () async -> Void, then: @escaping () -> Void = {}) {
         guard work == nil else { return }
         work = Task {
             await body()
             self.work = nil
+            then()
             if self.approvalWhileBusy {
                 self.approvalWhileBusy = false
                 self.resume()
@@ -269,7 +290,7 @@ public final class CloudSetupFlow {
         }
         sheetOpened = true
         do {
-            switch try await store.purchase(account: backend.purchaseToken) {
+            switch try await store.purchase(tier, account: backend.purchaseToken) {
             case .purchased(let signed):
                 boughtNoServer = true
                 await create(signed)
@@ -366,10 +387,17 @@ public struct CloudSetupView: View {
 
     public var body: some View {
         NavigationStack {
-            Form { progress }
+            Group {
+                if flow.choosing && flow.phase == .idle {
+                    // D231: Base, Plus and Pro side by side, Base preselected; the button buys the one chosen.
+                    PlanPicker(store: flow.store, selection: $flow.tier) { flow.open(tier: flow.tier) }
+                } else {
+                    Form { progress }
+                }
+            }
             .musePage(width: 560)
             .museAppearance()
-            .navigationTitle("Private server")
+            .navigationTitle(flow.choosing ? "Choose your plan" : "Private server")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -444,8 +472,8 @@ public struct CloudSetupView: View {
 /// "Get a private, secure server" (iPhone): the first run's second choice, and "No assistant yet"'s. Its price line
 /// (with the free week, when there is one) is all it says of the terms: Apple's sheet says the rest, and the screen's
 /// PrivateServerTerms carries Restore purchases, the Terms of Use and the Privacy Policy (App Review, Guideline 3.1.2;
-/// the owner's call of 2026-12-01: no paragraph on the card). A tap goes straight to Apple's purchase sheet
-/// (CloudSetupFlow); with the setup closed, it says how it's going.
+/// the owner's call of 2026-12-01: no paragraph on the card). A tap opens the plan screen (D231: Base, Plus, Pro; Base
+/// preselected), whose button opens Apple's purchase sheet (CloudSetupFlow); with the setup closed, it says how it's going.
 public struct PrivateServerCard: View {
     var flow: CloudSetupFlow = .shared
 
@@ -456,7 +484,8 @@ public struct PrivateServerCard: View {
         if !(toBuy && KrewBotAccount.shared.status?.hasHostedAssistant == true) {
             WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server", detail: detail, id: "welcome.cloud",
                           note: toBuy ? flow.store.priceText : nil) {
-                flow.open()
+                // D231: the plan screen first (Base preselected); under way, what it's doing.
+                flow.choose()
             }
             .task { await flow.store.start() }
         }

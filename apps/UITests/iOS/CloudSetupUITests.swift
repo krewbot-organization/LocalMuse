@@ -52,10 +52,11 @@ final class CloudSetupUITests: XCTestCase {
         attachSettled(app, "welcome-sign-in")
         app.buttons["Back"].tap()
 
-        // A private server: one tap, then Sign in with Apple and Apple's purchase sheet (D192: signed in first; stand-ins
-        // here); then creating, then the chat.
+        // A private server: the plan screen (D231: Base, Plus and Pro, Base preselected), then Sign in with Apple and
+        // Apple's purchase sheet for the plan chosen (D192: signed in first; stand-ins here); then creating, then the chat.
         XCTAssertTrue(cloud.waitForExistence(timeout: 5))
         cloud.tap()
+        choosePlan("plus")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Creating your private server'")).firstMatch
             .waitForExistence(timeout: 10))
         attachSettled(app, "cloud-creating", timeout: 0.5)
@@ -73,6 +74,7 @@ final class CloudSetupUITests: XCTestCase {
         let cloud = app.buttons["welcome.cloud"]
         XCTAssertTrue(cloud.waitForExistence(timeout: 15))
         cloud.tap()
+        choosePlan(nil)
         let field = app.textFields["firstrun.name"]
         let reached = NSPredicate { _, _ in self.app.composer.exists || field.exists }
         XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: reached, evaluatedWith: nil)], timeout: 30), .completed, "never created")
@@ -102,5 +104,21 @@ final class CloudSetupUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Scan QR code"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["account.signInWithApple"].exists)
         attachSettled(app, "welcome-mac")
+    }
+
+    /// The plan screen (D231): the three plans with their prices, then (a plan tapped, or Base as preselected) its
+    /// button, which goes on to signing in and Apple's sheet.
+    private func choosePlan(_ tier: String?) {
+        let buy = app.buttons["plan.buy"]
+        XCTAssertTrue(buy.waitForExistence(timeout: 10), "no plan screen")
+        for t in ["base", "plus", "pro"] {
+            XCTAssertTrue(app.descendants(matching: .any)["plan.row.\(t)"].firstMatch.exists, "no \(t)")
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["plan.row.plus"].firstMatch.label.contains("100 GB storage"))
+        if let tier {
+            app.descendants(matching: .any)["plan.row.\(tier)"].firstMatch.tap()
+            attachSettled(app, "cloud-plans")
+        }
+        buy.tap()
     }
 }

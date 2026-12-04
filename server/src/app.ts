@@ -6,7 +6,7 @@ import { LogoCache, type Resolver } from "./apps/logos.ts";
 import { McpRegistry } from "./apps/registry.ts";
 import { ComposioClient } from "./apps/composio.ts";
 import { DEFAULT_PORTS, encodePairingLink, type PublicJwk } from "./protocol/http.ts";
-import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Approvals } from "./approvals/approvals.ts";
@@ -15,7 +15,7 @@ import { ChatStore } from "./chats/chat-store.ts";
 import { completeCard, findCard, takeSkippedNotes } from "./chats/cards.ts";
 import { EventHub } from "./core/events.ts";
 import { logger } from "./core/log.ts";
-import { resolvePaths, type Paths } from "./core/paths.ts";
+import { resolvePaths, storageFolders, type Paths } from "./core/paths.ts";
 import { eraseData } from "./core/erase.ts";
 import { kvGet, kvSet, openDatabase, type Db } from "./db/database.ts";
 import { isValidTimeZone } from "./schedules/recurrence.ts";
@@ -105,6 +105,7 @@ import { Settings } from "./settings/settings.ts";
 import type { TailscaleControl } from "./tailscale/tailscale.ts";
 import { mailCalendarTools } from "./mcp/tools/mail-calendar.ts";
 import { Library } from "./library/library.ts";
+import { SystemFiles } from "./files/system-files.ts";
 import { Tracking } from "./tracking/tracking.ts";
 import { TurnRunner } from "./turns/turn-runner.ts";
 import { procCpuSeconds, type CpuReader } from "./turns/stuck.ts";
@@ -424,6 +425,8 @@ export interface Services {
   macAccess: MacAccess;
   webSearch: WebSearch;
   library: Library;
+  /** Library → System files on the Mac: the assistant's folder (~/KrewBot). */
+  systemFiles: SystemFiles;
   /** Spaces (design §16). */
   spaces: Spaces;
   mailAccounts: MailAccounts;
@@ -668,8 +671,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
   devices.onRemoved(() => void relayLink.forgetRemoved().catch((err) => log.warn("forget note failed", { error: String(err) })));
   // Each device let in gets a WebRTC data channel serving the same RPC as a WebSocket.
   // Hosted (a gateway's policy sets gateway.url): everything sent to the gateway goes in its envelope.
+  // D235: the month's running hours, as the gateway last told them (a D229 quota).
+  let monthHours: { used: number; budget: number } | undefined;
   const gateway = new Gateway({
     identity,
+    onHours: (h) => (monthHours = h),
     url: () => settingsFile.value.gateway?.url,
     generation: readGeneration(opts.generationFile),
     // D113: in the main chat, and an alert: a notification on the apps that are open, pushed to the others.
@@ -938,8 +944,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // The agent's `~`: its own home in the data folder when the engines run as their own user.
   const home = opts.home ?? (opts.engineUser ? engineHome(paths) : homedir());
   const real = (p: string) => (existsSync(p) ? realpathSync(p) : p);
-  // Hosted: the storage folder, when it's mounted (its own file system; a folder of that name on a Mac isn't it).
-  const storage = existsSync(paths.storage) && statSync(paths.storage).dev !== statSync(paths.userDir).dev ? [paths.storage] : [];
+  // The storage folder for large files (D227, D232): hosted, the mounted cloud storage; elsewhere a plain folder.
+  const hostedHere = !onMac && !!settingsFile.value.gateway?.url;
+  const storage = storageFolders(paths, hostedHere, (msg, data) => log.warn(msg, data));
   // D229: the quotas the agent should see coming.
   const quotas = new Quotas({
     hosted: () => runsOn() === "hosted",
@@ -947,6 +954,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     storage: () => storage[0],
     scratch: scratchDir(paths.dataDir),
     memory: procMemory,
+    hours: () => monthHours,
     devices: () => {
       const cap = devices.relayCap();
       return cap ? { cap, use: devices.relayUse() } : undefined;
@@ -985,7 +993,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const opencodeExecutable = engineUser ? engineWrapper(paths, engineBinaries.opencode, engineUser.name) : engineBinaries.opencode;
   const sandboxPaths: SandboxPaths = {
     home: real(home),
-    writable: [real(paths.workspace), real(paths.memory), real(paths.skills), ...storage],
+    writable: [real(paths.workspace), real(paths.memory), real(paths.skills), ...storage.map(real)],
     engineState: real(paths.engineState),
     readable: [
       real(dirname(engineBinaries.claude)),
@@ -1078,6 +1086,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const facts = new Facts(db, opts.clock);
   let nightTimer: ReturnType<typeof setInterval> | undefined;
   // A page the user edits or undoes: the facts of the lines taken out are retracted (design §7).
+  const soulPage = new MemoryPage(wiki, SOUL);
   const memoryPage = (name: string) =>
     new MemoryPage(wiki, name, (page, lines) =>
       facts.setStatus(
@@ -1150,9 +1159,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       }),
       now: opts.clock,
     }),
-    soul: new MemoryPage(wiki, SOUL),
+    soul: soulPage,
     memory: memoryPage(MEMORY),
     memoryPage,
+    systemFiles: new SystemFiles({ root: paths.userDir, soul: soulPage, memoryPage }),
     facts,
     setupSteps: () => setupStepsHere({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform), writingFrom: lastPlatform() }),
     library: new Library(db, paths.workspace, attachments),
@@ -1300,7 +1310,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         wiki,
         memoryDir: paths.memory,
         workspaceDir: paths.workspace,
-        ...(storage.length ? { storageDir: paths.storage } : {}),
+        ...(storage.length ? { storageDir: storage[0] } : {}),
         skillsDir: paths.skills,
         sandboxed: !fullAccess(),
         runsOn: runsOn(),
@@ -1332,6 +1342,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
             real(paths.skills),
             skills.exposedDir,
             ...storage,
+            ...storage.map(real),
           ],
       readOnlyRoots: claudeCodeSkillDirs(),
     }),

@@ -90,6 +90,14 @@ final class StripeCheckoutTests: XCTestCase {
         XCTAssertEqual(checkout.host, "checkout.stripe.com")
         XCTAssertNotNil(cloud.bodies["cloud/checkout"]?["key"])
         XCTAssertEqual(cloud.bodies["cloud/checkout"]?["token"]?.stringValue, "tok")
+        XCTAssertNil(cloud.bodies["cloud/checkout"]?["tier"], "Base: no tier sent (an older cloud takes it)")
+        // D231: another plan is asked for by name.
+        _ = try await account.checkoutURL(tier: .plus)
+        XCTAssertEqual(cloud.bodies["cloud/checkout"]?["tier"]?.stringValue, "plus")
+        // Apply now: the owner's token and the assistant.
+        try await account.applyTier(aid: "A1")
+        XCTAssertEqual(cloud.bodies["cloud/apply-tier"]?["aid"]?.stringValue, "A1")
+        XCTAssertEqual(cloud.bodies["cloud/apply-tier"]?["token"]?.stringValue, "tok")
         let portal = try await account.portalURL()
         XCTAssertEqual(portal.host, "billing.stripe.com")
         let notYet = try await account.checkoutDone(session: "cs_test_a1")
@@ -110,9 +118,11 @@ final class StripeCheckoutTests: XCTestCase {
         var nudges: [Result<String?, AccountError>] = []
         var placedInStatus: String?
         var sheets = 0, nudged = 0, statusReads = 0
+        /// The plan each checkout was asked for (D231).
+        var tiers: [CloudTier] = []
 
         func checkout() -> MacCheckout {
-            let c = MacCheckout(backend: .init(link: { try self.link.get() }, sheet: { _ in
+            let c = MacCheckout(backend: .init(link: { self.tiers.append($0); return try self.link.get() }, sheet: { _ in
                 self.sheets += 1
                 return self.sheet
             }, done: { _ in
@@ -164,6 +174,29 @@ final class StripeCheckoutTests: XCTestCase {
         XCTAssertEqual(s.sheets, 1, "paid once: no second Checkout")
         c.reset()
         XCTAssertEqual(c.phase, .idle)
+    }
+
+    // D231: the plan chosen on the Mac's page is the one Checkout is opened for; Base by default.
+    @MainActor
+    func testTheChosenPlanIsTheOneCheckedOut() async {
+        let s = Stand()
+        s.nudges = [.success("A1")]
+        await s.checkout().buy(.pro)
+        let base = Stand()
+        base.nudges = [.success("A1")]
+        await base.checkout().buy()
+        XCTAssertEqual(s.tiers, [.pro])
+        XCTAssertEqual(base.tiers, [.base])
+    }
+
+    // D236: the Mac sells only what Stripe has a price for; an older cloud that doesn't say: Base only.
+    func testOnlyWhatStripeSellsCanBeChosenOnTheMac() throws {
+        XCTAssertTrue(MacCheckout.sold(.base, nil))
+        XCTAssertFalse(MacCheckout.sold(.plus, nil))
+        var st = try status(nil)
+        st.sellable = .init(appstore: ["base", "plus", "pro"], stripe: ["base", "plus"])
+        XCTAssertTrue(MacCheckout.sold(.plus, st))
+        XCTAssertFalse(MacCheckout.sold(.pro, st))
     }
 
     // one_per_account (the account has its server: bought elsewhere meanwhile) is the "You have a private server" step,

@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import type { JWK } from "jose";
 import { Value } from "@sinclair/typebox/value";
 import { Channel, spliceUrl } from "../../src/move/channel.ts";
-import { checkTicket, preChecks } from "../../src/move/cloud.ts";
+import { checkTicket, limitsOf, preChecks, sizeCheck } from "../../src/move/cloud.ts";
 import {
   channelKeys,
   decryptResult,
@@ -212,6 +212,54 @@ describe("the pre-checks (§7.2)", () => {
     const devices = [host, device("Other Mac", "mac"), device("Phone", "iphone"), device("iPad", "iphone"), device("Phone 2", "iphone")];
     const checks = preChecks({ devices, maxDevices: { mac: 1, mobile: 2 }, schedules: [], skills: [], capEnforced: false });
     expect(checks.find((c) => c.name === "Devices")).toEqual({ name: "Devices", ok: true, detail: "5 devices." });
+  });
+
+  test("D232: a storage folder past the plan's storage, or the rest past the volume, stops it, saying which", () => {
+    const GB = 1024 ** 3;
+    const check = (size: { storage: number; rest: number; quota?: number }) =>
+      preChecks({ devices: [host], maxDevices: { mac: 1, mobile: 2 }, schedules: [], skills: [], size }).find((c) => c.name === "Size")!;
+    expect(check({ storage: 4 * GB, rest: 0.5 * GB, quota: 10 * GB })).toEqual({
+      name: "Size",
+      ok: true,
+      detail: "4.5 GB to move, within your plan.",
+    });
+    expect(check({ storage: 140 * GB, rest: 2 * GB, quota: 100 * GB })).toEqual({
+      name: "Size",
+      ok: false,
+      detail:
+        "Too big for the cloud: your storage folder holds 140 GB and your plan's storage holds 100 GB. Delete some files first, or choose a bigger plan.",
+    });
+    expect(check({ storage: 0, rest: 12 * GB, quota: 10 * GB })).toEqual({
+      name: "Size",
+      ok: false,
+      detail:
+        "Too big for the cloud: everything outside the storage folder comes to 12 GB and the cloud holds 8.4 GB of it. Delete some files first.",
+    });
+    expect(check({ storage: 11 * GB, rest: 12 * GB, quota: 10 * GB }).detail).toContain(
+      "your plan's storage holds 10 GB, and everything outside",
+    );
+    // An app that doesn't send the plan's storage: only the volume is checked.
+    expect(check({ storage: 400 * GB, rest: 1 * GB }).ok).toBe(true);
+    // An older cloud (no limits): the volume holds 9e9 bytes; just under fits, just over doesn't.
+    expect(sizeCheck({ storage: 0, rest: 9e9 }).ok).toBe(true);
+    expect(sizeCheck({ storage: 0, rest: 9e9 + 1 }).ok).toBe(false);
+    // The cloud's volume limit, when it sends one, replaces the fallback, larger or smaller.
+    expect(sizeCheck({ storage: 0, rest: 9.5e9, volume: 20e9 }).ok).toBe(true);
+    expect(sizeCheck({ storage: 0, rest: 6 * GB, volume: 5 * GB }).detail).toContain("comes to 6 GB and the cloud holds 5 GB of it");
+  });
+
+  test("D232: the cloud's limits are read from its answer only when both are whole byte counts", () => {
+    expect(limitsOf({ storageBytes: 10, volumeBytes: 20 })).toEqual({ storageBytes: 10, volumeBytes: 20 });
+    for (const bad of [
+      undefined,
+      null,
+      {},
+      { storageBytes: 10 },
+      { storageBytes: -1, volumeBytes: 1 },
+      { storageBytes: "1", volumeBytes: 1 },
+      { storageBytes: 1.5, volumeBytes: 1 },
+    ])
+      expect(limitsOf(bad)).toBeUndefined();
   });
 
   test("tasks and skills that use the Mac's own apps are listed, without stopping it", () => {

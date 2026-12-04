@@ -328,7 +328,7 @@ struct PhoneAddAssistant: View {
                 way("lock.shield", "Get a private server", "We run it for you, 24/7. No Mac needed.",
                     note: CloudSetupFlow.shared.store.priceText, id: "addAssistant.buy") {
                     close()
-                    CloudSetupFlow.shared.open()
+                    CloudSetupFlow.shared.choose()
                 }
                 way("link", "Connect your own", "A Mac or server you run yourself: scan its code or paste its link.",
                     note: nil, id: "addAssistant.connect") {

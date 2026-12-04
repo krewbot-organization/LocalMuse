@@ -35,6 +35,8 @@ test("erasing everything needs the typed word (or an older app's passcode), then
   await t.host.call("settings.setSearchKey", { service: "tavily", key: "tvly-secret-to-erase" });
   await t.host.call("settings.setUserName", { name: "Alex" });
   writeFileSync(join(userDir, "workspace", "notes.md"), "keep me?");
+  // D232: on a Mac the storage folder is a plain folder in ~/KrewBot, erased with the rest.
+  writeFileSync(join(userDir, "storage", "video.mp4"), "big");
   expect(readSecrets(dataDir)).toContain("tvly-secret-to-erase");
   expect(existsSync(join(dataDir, "settings.json"))).toBe(true);
 

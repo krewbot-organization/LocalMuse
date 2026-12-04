@@ -50,7 +50,7 @@ public enum UITestServer {
         #if DEBUG
         guard let mode = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_CHECKOUT"] else { return nil }
         var asked = 0
-        return MacCheckout.Backend(link: {
+        return MacCheckout.Backend(link: { _ in
             if mode == "taken" { throw AccountError.refused("one_per_account") }
             return URL(string: "https://checkout.stripe.com/c/pay/cs_test_standin")!
         }, sheet: { _ in
@@ -145,12 +145,17 @@ final class OnboardingStoreStandIn: CloudStore {
     private(set) var signedEntitlement: String?
     private(set) var entitlementAccount: UUID?
     var loadNote: String { "stand-in" }
-    var priceText: String { trialEligible ? "1 week free, then $9.99/month" : "$9.99/month" }
+    var priceText: String { priceText(.base) }
     var buyTitle: String { trialEligible ? "Start your free week" : "Subscribe" }
+    /// The plan bought (the plan screen's choice, D231).
+    private(set) var boughtTier: CloudTier?
+
+    func priceText(_ tier: CloudTier) -> String { trialEligible ? "1 week free, then \(tier.price)/month" : "\(tier.price)/month" }
 
     func start() async {}
 
-    func purchase(account: UUID?) async throws -> PurchaseOutcome {
+    func purchase(_ tier: CloudTier, account: UUID?) async throws -> PurchaseOutcome {
+        boughtTier = tier
         try await Task.sleep(for: .milliseconds(300))
         let signed = "stand-in.\(account?.uuidString ?? "no-account").signature"
         signedEntitlement = signed

@@ -5,7 +5,7 @@
 // its KrewBot account (the target placed with the account's owner hash and root, D165) and is left with a
 // read-only local copy that goes after 7 days.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kvSet } from "../../src/db/database.ts";
@@ -43,6 +43,8 @@ describe("moving a Mac's assistant to the cloud", () => {
   let target: Promise<TestServer> | undefined;
   let targetServer: TestServer | undefined;
   let targetHome: string;
+  /** The move's own temp folder in the streaming test (D232). */
+  let ownTmp: string | undefined;
   const seen: MigrationStatus[] = [];
   const maxDevices = { mac: 1, mobile: 2 };
   let apple: Awaited<ReturnType<typeof fakeAppleId>>;
@@ -115,6 +117,8 @@ describe("moving a Mac's assistant to the cloud", () => {
       // A relay that enforces the device cap tells it on the link (D59; paused, the cloud's D132, it tells none).
       relayCap: () => ({ mac: 1, mobile: 1 }),
       pollMs: 100,
+      // The streaming test watches the copy's temp folder: one of the test's own (all of /tmp isn't readable on Linux).
+      tmpDir: (ownTmp = mkdtempSync(join(tmpdir(), "move-tmp-"))),
       checked: () => {},
     });
     t.app.services.migration = migration;
@@ -139,6 +143,7 @@ describe("moving a Mac's assistant to the cloud", () => {
     relay?.stop();
     appleKeys?.stop(true);
     if (targetHome) rmSync(targetHome, { recursive: true, force: true });
+    if (ownTmp) rmSync(ownTmp, { recursive: true, force: true });
   }, 30_000);
 
   test("pre-checks: off a KrewBot account it can't move (the Mac couldn't join it in the cloud); signed in, it can", async () => {
@@ -161,6 +166,24 @@ describe("moving a Mac's assistant to the cloud", () => {
     expect(st.phase).toBe("failed");
     expect(st.checks.find((c) => c.name === "Devices")).toMatchObject({ ok: false });
     expect(cloud.requests).toHaveLength(0);
+  });
+
+  test("pre-checks (D232): a storage folder past the plan's storage stops it before anything is asked, saying so", async () => {
+    const big = join(t.dirs.userDir, "storage", "huge.bin");
+    writeFileSync(big, "");
+    truncateSync(big, 2 * 1024 ** 3); // sparse: 2 GB as the move counts it, nothing on disk
+    try {
+      const step = await t.host.call("migration.cloud.start", { maxDevices, oh: leeOh, storageQuotaBytes: 1024 ** 3 });
+      expect(step.send).toBeUndefined();
+      expect(step.status.phase).toBe("failed");
+      expect(step.status.checks.find((c) => c.name === "Size")).toMatchObject({
+        ok: false,
+        detail: expect.stringContaining("your storage folder holds 2 GB and your plan's storage holds 1 GB"),
+      });
+      expect(cloud.requests).toHaveLength(0);
+    } finally {
+      rmSync(big);
+    }
   });
 
   test("without the move key's ID it doesn't ask the cloud at all: it couldn't check the ticket", async () => {
@@ -225,7 +248,27 @@ describe("moving a Mac's assistant to the cloud", () => {
     // The data the move takes along.
     const reply = await t.ask(t.mainChatId, "remember the milk");
     writeFileSync(join(t.dirs.userDir, "workspace", "plan.md"), "v1");
+    // D232: the Mac's storage folder goes into the cloud's storage folder (here a plain one: no bucket in tests).
+    writeFileSync(join(t.dirs.userDir, "storage", "trip.mov"), "MOVIE");
 
+    // D232: the copy is streamed: no archive of it (storage included) is written to the temp folder first. The move's
+    // temp folder is one of the test's own (`tmpDir`), and only that is watched; nothing process-wide changes (other
+    // test files run alongside in this process).
+    const moveTmp = ownTmp!;
+    const tars: string[] = [];
+    const watcher = watch(moveTmp, { recursive: true }, (_e, name) => {
+      if (name && /\.tar$/.test(String(name))) tars.push(String(name));
+    });
+    const tmpEntries = new Set<string>();
+    const sampler = setInterval(() => {
+      // Also seen by listing (a watcher can miss a file made and removed between its events on some systems).
+      try {
+        for (const d of readdirSync(moveTmp).filter((n) => n.startsWith("krewbot-migration-")))
+          for (const f of readdirSync(join(moveTmp, d), { recursive: true }) as string[]) tmpEntries.add(`${d}/${f}`);
+      } catch {
+        // removed while listed: the next tick lists again
+      }
+    }, 20);
     await viaApp(cloud.url, await t.host.call("migration.cloud.start", { maxDevices, oh: leeOh }), (a) =>
       t.host.call("migration.cloud.answer", a),
     );
@@ -234,6 +277,12 @@ describe("moving a Mac's assistant to the cloud", () => {
         throw new Error(`${err.message}: ${JSON.stringify(migration.status())}; seen ${seen.map((s) => s.phase).join(",")}`);
       },
     );
+    watcher.close();
+    clearInterval(sampler);
+    expect(tars).toEqual([]);
+    expect([...tmpEntries].filter((f) => f.endsWith(".tar"))).toEqual([]);
+    // The move did use the test's temp folder (its file lists): the watch was looking in the right place.
+    expect([...tmpEntries].some((f) => f.startsWith("krewbot-migration-"))).toBe(true);
     expect(done.movedAt).toBeNumber();
     expect(seen.map((s) => s.phase)).toEqual(
       expect.arrayContaining(["setting_up", "copying", "checking", "ready", "handing_off", "moved"]),
@@ -247,6 +296,7 @@ describe("moving a Mac's assistant to the cloud", () => {
     expect((await fromPrivateJwk(theirs)).id).toBe((await fromPrivateJwk(mine)).id);
     expect(await moved.app.services.secrets.get(ATTEST_SECRET)).toBeString();
     expect(readFileSync(join(moved.dirs.userDir, "workspace", "plan.md"), "utf8")).toBe("v1");
+    expect(readFileSync(join(moved.dirs.userDir, "storage", "trip.mov"), "utf8")).toBe("MOVIE");
     const chat = moved.app.services.chats.listMessages(t.mainChatId).messages;
     expect(JSON.stringify(chat)).toContain(reply.id);
 

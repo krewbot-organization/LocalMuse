@@ -59,8 +59,12 @@ final class CloudSetupFlowTests: XCTestCase {
         /// While Apple's sheet is up (Transaction.updates handing over a purchase meanwhile).
         var whileSheet: (() -> Void)?
 
+        /// The plan each purchase was for (D231).
+        var tiers: [CloudTier] = []
+        func priceText(_ tier: CloudTier) -> String { "\(tier.price)/month" }
         func start() async {}
-        func purchase(account: UUID?) async throws -> PurchaseOutcome {
+        func purchase(_ tier: CloudTier, account: UUID?) async throws -> PurchaseOutcome {
+            tiers.append(tier)
             purchases.append(backend?.signedIn == true)
             whileSheet?()
             if case .purchased(let s) = outcome {
@@ -92,6 +96,32 @@ final class CloudSetupFlowTests: XCTestCase {
         XCTAssertEqual(backend.creates, ["bought"])
         XCTAssertEqual(flow.phase, .idle)
         XCTAssertFalse(flow.presented)
+    }
+
+    // D231: "Get a private server" opens the plan screen first, Base preselected, nothing started; the button buys the
+    // plan chosen there. Opened again under way, it shows the setup, not the plans.
+    func testThePlanScreenComesFirstAndBuysThePlanChosen() async {
+        let backend = Backend(), store = Store()
+        store.backend = backend
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.tier = .pro
+        flow.choose()
+        XCTAssertTrue(flow.presented)
+        XCTAssertTrue(flow.choosing)
+        XCTAssertEqual(flow.tier, .base, "Base preselected")
+        XCTAssertFalse(flow.busy)
+        XCTAssertEqual(store.tiers, [])
+        flow.open(tier: .plus)
+        XCTAssertFalse(flow.choosing)
+        await settle(flow)
+        XCTAssertEqual(store.tiers, [.plus])
+        XCTAssertEqual(backend.creates, ["bought"])
+
+        // A plain open (a launch's handed-over purchase, an older path) buys Base.
+        let other = CloudSetupFlow(backend: Backend(), store: Store(), defaults: defaults)
+        other.open()
+        await settle(other)
+        XCTAssertEqual((other.store as? Store)?.tiers, [.base])
     }
 
     func testClosingDoesNotStopItAndOpeningAgainDoesNotStartASecond() async {
@@ -486,6 +516,20 @@ final class CloudSetupFlowTests: XCTestCase {
         XCTAssertEqual(backend.creates, [])
         XCTAssertFalse(flow.presented)
         XCTAssertEqual(flow.phase, .idle)
+    }
+
+    // D231: with no server yet, Get another opens the plan screen (not a spinner: nothing is under way by then).
+    func testGetAnotherWithNoServerOpensThePlanScreen() async {
+        let backend = Backend(), store = Store()
+        backend.hosted = false
+        store.backend = backend
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.getAnother()
+        await settle(flow)
+        XCTAssertTrue(flow.choosing)
+        XCTAssertTrue(flow.presented)
+        XCTAssertFalse(flow.busy)
+        XCTAssertEqual(store.purchases, [])
     }
 
     // D197: the owner's devices are told the subscription ended for this assistant only, and only once it has.

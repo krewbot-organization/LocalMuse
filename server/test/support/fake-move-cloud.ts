@@ -25,6 +25,8 @@ export interface FakeMoveCloud {
   /** The move IDs the Mac's end dialed a splice for, in order. */
   macDials: string[];
   handoffs: Array<{ moveId: string; identityOk: boolean }>;
+  /** D232: the target's limits sent with `approved` and `started` (none: an older cloud). */
+  limits?: { storageBytes: number; volumeBytes: number };
   stop(): void;
 }
 
@@ -106,7 +108,8 @@ export async function fakeMoveCloud(o: {
           moveKey,
         );
         o.place({ moveId, code, key, sealTo: sealing.publicJwk }, `http://127.0.0.1:${server.port}`);
-        return json(200, { request: id, result: await sealed({ state: "started", ticket, code }, b.key, id) });
+        const lim = cloud.limits ? { limits: cloud.limits } : {};
+        return json(200, { request: id, result: await sealed({ state: "started", ticket, code, ...lim }, b.key, id) });
       }
       if (p === "/v1/account/result") {
         const w = pending.get(String(b.request));
@@ -114,7 +117,8 @@ export async function fakeMoveCloud(o: {
         if (!approved) return json(202, { request: b.request, secret: b.secret });
         pending.delete(String(b.request));
         kept = true;
-        return json(200, { request: b.request, result: await sealed({ state: "approved" }, w.key, String(b.request)) });
+        const lim = cloud.limits ? { limits: cloud.limits } : {};
+        return json(200, { request: b.request, result: await sealed({ state: "approved", ...lim }, w.key, String(b.request)) });
       }
       if (p === "/v1/vm/move-handoff") {
         const header = JSON.parse(Buffer.from(String(b.jws).split(".")[0]!, "base64url").toString()) as { jwk: JWK };
@@ -173,7 +177,7 @@ export async function fakeMoveCloud(o: {
     },
   });
 
-  return {
+  const cloud: FakeMoveCloud = {
     url: `http://127.0.0.1:${server.port}`,
     moveKey,
     approve: () => (approved = true),
@@ -183,6 +187,7 @@ export async function fakeMoveCloud(o: {
     handoffs,
     stop: () => void server.stop(true),
   };
+  return cloud;
 }
 
 /**
@@ -192,7 +197,7 @@ export async function fakeMoveCloud(o: {
 export async function viaApp<T>(
   cloudUrl: string,
   step: { status: T; send?: { move: string; key: unknown } },
-  answer: (r: { status: number; body: Record<string, unknown> }) => Promise<T>,
+  answer: (r: { status: number; body: Record<string, unknown> }) => Promise<{ status: T }>,
   token = GOOD_TOKEN,
 ): Promise<T> {
   if (!step.send) return step.status;
@@ -207,5 +212,5 @@ export async function viaApp<T>(
   } catch {
     r = { status: 0, body: { error: "network" } };
   }
-  return answer(r);
+  return (await answer(r)).status;
 }

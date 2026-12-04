@@ -98,12 +98,11 @@ export function receiveTransfer(o: ReceiverOptions): Promise<RunningApp> {
           case "PUT /transfer/files": {
             const area = url.searchParams.get("area") as Area;
             if (area !== "data" && area !== "user") return json({ error: "bad area" }, 400);
-            const tar = join(paths.dataDir, `incoming-${area}.tar`);
-            await Bun.write(tar, req);
+            // Extracted as it comes in, never kept whole first: a Mac's storage folder (cloud D232) goes straight
+            // into the cloud storage folder, and can be bigger than the volume.
             mkdirSync(roots[area], { recursive: true });
-            const x = Bun.spawn(["tar", "-xf", tar, "-C", roots[area]], { stdout: "ignore", stderr: "pipe" });
+            const x = Bun.spawn(["tar", "-xf", "-", "-C", roots[area]], { stdin: req, stdout: "ignore", stderr: "pipe" });
             const code = await x.exited;
-            rmSync(tar, { force: true });
             if (code !== 0) throw new Error(`tar: ${(await new Response(x.stderr).text()).slice(0, 300)}`);
             return json({ ok: true });
           }

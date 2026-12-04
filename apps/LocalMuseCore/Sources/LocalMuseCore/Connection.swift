@@ -285,6 +285,14 @@ public final class Connection: NSObject, @unchecked Sendable, URLSessionWebSocke
         }
     }
 
+    /// The same, written to `destination` as it comes (D232: a System file of any size).
+    func relayDownload(_ op: String, id: String, notFound: String, to destination: URL, progress: TransferProgress?) async throws {
+        guard let relay else { throw ConnectionError.closed }
+        try await relay.withFileChannel { dc in
+            try await ChannelFiles.download(op, id: id, notFound: notFound, to: destination, over: dc, heard: { relay.heard() }, progress: progress)
+        }
+    }
+
     /// Whether it has ended.
     public var isClosed: Bool { lock.withLock { finished } }
 

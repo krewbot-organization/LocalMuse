@@ -63,6 +63,15 @@ enum ChannelFiles {
 
         private var head: Head?
         private var data = Data()
+        /// A download written as it comes (a file of any size, D232) instead of kept: the bytes so far, and how far.
+        var sink: ((Data) throws -> Void)?
+        var progress: TransferProgress?
+        private var got = 0
+
+        init(sink: ((Data) throws -> Void)? = nil, progress: TransferProgress? = nil) {
+            self.sink = sink
+            self.progress = progress
+        }
 
         mutating func push(_ message: Data) throws -> Outcome {
             guard let head else {
@@ -71,13 +80,15 @@ enum ChannelFiles {
                 if let error = h.error { return .failed(status: h.status ?? 500, message: error) }
                 if let a = h.attachment { return .uploaded(a) }
                 guard let size = h.size, size >= 0 else { throw Transfers.badAnswer(upload: false) }
-                data.reserveCapacity(min(size, 32 * 1024 * 1024))
+                if sink == nil { data.reserveCapacity(min(size, 32 * 1024 * 1024)) }
                 return size == 0 ? .downloaded(Download(data: data, mime: h.mime ?? "application/octet-stream", name: h.name ?? "file")) : .pending
             }
             guard let size = head.size, head.error == nil, head.attachment == nil else { throw Transfers.badAnswer(upload: false) }
-            data.append(message)
-            if data.count > size { throw Transfers.badAnswer(upload: false) }
-            if data.count < size { return .pending }
+            got += message.count
+            if got > size { throw Transfers.badAnswer(upload: false) }
+            if let sink { try sink(message) } else { data.append(message) }
+            progress?(Double(got) / Double(max(size, 1)))
+            if got < size { return .pending }
             return .downloaded(Download(data: data, mime: head.mime ?? "application/octet-stream", name: head.name ?? "file"))
         }
     }
@@ -127,7 +138,9 @@ enum ChannelFiles {
     /// One transfer, start to end: the outcome once the answer (and its bytes) are in.
     final class Exchange: @unchecked Sendable {
         private let lock = NSLock()
-        private var receiver = Receiver()
+        private var receiver: Receiver
+
+        init(receiver: Receiver = Receiver()) { self.receiver = receiver }
         private var result: Result<Outcome, Error>?
         private var waiter: CheckedContinuation<Outcome, Error>?
 
@@ -169,8 +182,8 @@ enum ChannelFiles {
     /// answer. `heard` is told whenever something comes (the relay channel's silence check), `progress` as the
     /// body's bytes go out. Closes the channel.
     static func run(_ channel: FileChannel, request: [String: JSONValue], body: Data? = nil, heard: @escaping @Sendable () -> Void = {},
-                    progress: TransferProgress? = nil) async throws -> Outcome {
-        let exchange = Exchange()
+                    progress: TransferProgress? = nil, receiver: Receiver = Receiver()) async throws -> Outcome {
+        let exchange = Exchange(receiver: receiver)
         let window = SendWindow()
         defer {
             window.close()
@@ -216,6 +229,26 @@ enum ChannelFiles {
         async throws -> Download {
         switch try await run(channel, request: ["op": .string(op), "id": .string(id)], heard: heard) {
         case .downloaded(let d): return d
+        case .failed(let status, let message):
+            throw Transfers.error(status: status, message: status == 404 ? nil : message, upload: false, notFound: notFound)
+        default: throw Transfers.badAnswer(upload: false)
+        }
+    }
+
+    /// A download written to `destination` as it comes (D232: System files of any size): created afresh, removed again
+    /// when the transfer fails.
+    static func download(_ op: String, id: String, notFound: String, to destination: URL, over channel: FileChannel,
+                         heard: @escaping @Sendable () -> Void = {}, progress: TransferProgress? = nil) async throws {
+        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: destination)
+        var done = false
+        defer {
+            try? handle.close()
+            if !done { try? FileManager.default.removeItem(at: destination) }
+        }
+        let receiver = Receiver(sink: { try handle.write(contentsOf: $0) }, progress: progress)
+        switch try await run(channel, request: ["op": .string(op), "id": .string(id)], heard: heard, receiver: receiver) {
+        case .downloaded: done = true
         case .failed(let status, let message):
             throw Transfers.error(status: status, message: status == 404 ? nil : message, upload: false, notFound: notFound)
         default: throw Transfers.badAnswer(upload: false)

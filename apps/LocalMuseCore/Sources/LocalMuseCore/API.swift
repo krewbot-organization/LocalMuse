@@ -617,13 +617,18 @@ public extension Connection {
     /// Move to the cloud (the cloud's §7), on the Mac running the assistant: request it, or start it once approved.
     /// The server signs the request (`send`); the app sends it with its token (D136) and hands the answer back.
     /// `oh`: the Mac app's account the moved assistant goes on (D193: the Mac's assistant isn't bound to it).
-    func cloudMoveStart(maxDevices: MaxDevices, oh: String?) async throws -> CloudMoveStep {
-        try await call("migration.cloud.start", CloudMoveStartParams(maxDevices: maxDevices, oh: oh), as: CloudMoveStep.self)
+    /// `storageQuotaBytes`: the plan's storage (D232), checked only when the cloud hasn't sent its own limits yet.
+    func cloudMoveStart(maxDevices: MaxDevices, oh: String?, storageQuotaBytes: Int64? = nil) async throws -> CloudMoveStep {
+        try await call("migration.cloud.start", CloudMoveStartParams(maxDevices: maxDevices, oh: oh, storageQuotaBytes: storageQuotaBytes),
+                       as: CloudMoveStep.self)
     }
     func cloudMoveCancel() async throws -> CloudMoveStep { try await call("migration.cloud.cancel", as: CloudMoveStep.self) }
-    func cloudMoveAnswer(_ answer: AccountAnswer) async throws -> MigrationStatus {
-        try await call("migration.cloud.answer", answer, as: MigrationStatus.self)
+    /// The answer handed back; a move over the cloud's limits (D232) comes back with a signed abort to send.
+    func cloudMoveAnswer(_ answer: AccountAnswer) async throws -> CloudMoveStep {
+        try await call("migration.cloud.answer", answer, as: CloudMoveStep.self)
     }
+    /// Deletes a file in the assistant's folder (Library → System files, D232).
+    func deleteSystemFile(_ path: String) async throws { _ = try await call("files.delete", ["path": path], as: OkResult.self) }
     func memoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await call("memory.get", ["page": page.rawValue]) }
     func setMemoryPage(_ page: MemoryPageName, text: String) async throws -> MemoryPageInfo {
         try await call("memory.set", ["page": page.rawValue, "text": text])
@@ -984,9 +989,10 @@ public extension ModelProvider {
 struct CloudMoveStartParams: Encodable {
     var maxDevices: MaxDevices
     var oh: String?
+    var storageQuotaBytes: Int64?
 }
 
-/// What migration.cloud.start and .cancel answer: the status, and the server-signed request to send (D136).
+/// What migration.cloud.start, .cancel and .answer answer: the status, and the server-signed request to send (D136).
 public struct CloudMoveStep: Decodable, Sendable {
     public struct Send: Decodable, Sendable {
         public let move: String

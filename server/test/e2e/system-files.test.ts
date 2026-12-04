@@ -23,7 +23,7 @@ describe("Library → System files (Mac, after Muse's Library)", () => {
     symlinkSync(outside, join(root, "workspace", "elsewhere"));
 
     const { files } = await t.host.call("files.list", { path: "" });
-    expect(files.map((f) => f.name)).toEqual(["memory", "skills", "spaces", "workspace"]);
+    expect(files.map((f) => f.name)).toEqual(["memory", "skills", "spaces", "storage", "workspace"]);
     expect(files.every((f) => f.folder)).toBe(true);
 
     const memory = (await t.host.call("files.list", { path: "memory" })).files;
@@ -74,5 +74,58 @@ describe("Library → System files (Mac, after Muse's Library)", () => {
     await t.host.call("files.set", { path: "memory/USER.md", text: `${before}\n- Prefers window seats\n` });
     expect(gitLog(memory)[0]).toBe("Edit USER.md");
     expect((await t.host.call("memory.get", { page: "user" })).text).toContain("- Prefers window seats");
+  });
+
+  test("any file, big ones included, downloads streamed (Quick Look, Save) and can be deleted (cloud D232)", async () => {
+    const token = readFileSync(t.app.hostTokenPath, "utf8");
+    const get = (path: string, q = "") =>
+      fetch(`${t.baseUrl}/files/${encodeURIComponent(path)}${q}`, { headers: { authorization: `Bearer ${token}` } });
+    // A file bigger than files.get opens as text (1 MB), in the storage folder.
+    const big = Buffer.alloc(3_000_000, 7);
+    writeFileSync(join(t.dirs.userDir, "storage", "clip.mov"), big);
+    const r = await get("storage/clip.mov", "?download");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("video/quicktime");
+    expect(r.headers.get("content-length")).toBe(String(big.length));
+    expect(r.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''clip.mov");
+    expect(Buffer.from(await r.arrayBuffer()).equals(big)).toBe(true);
+    expect((await get("storage/clip.mov")).headers.get("content-disposition")).toStartWith("inline;");
+
+    // Nothing outside the folder, no hidden files, no folders, no token.
+    expect((await get("../krewbot.sqlite")).status).toBe(400);
+    expect((await get("memory/.git/HEAD")).status).toBe(400);
+    expect((await get("storage/missing.mov")).status).toBe(404);
+    expect((await get("storage")).status).toBe(400);
+    expect((await fetch(`${t.baseUrl}/files/storage%2Fclip.mov`)).status).toBe(401);
+
+    expect(await t.host.call("files.delete", { path: "storage/clip.mov" })).toEqual({ ok: true });
+    expect((await t.host.call("files.list", { path: "storage" })).files).toEqual([]);
+    await refused(t.host.call("files.delete", { path: "storage/clip.mov" }));
+    await refused(t.host.call("files.delete", { path: "storage" }));
+    // A memory page is the assistant's to forget, not deleted from here.
+    await refused(t.host.call("files.delete", { path: "memory/USER.md" }));
+    expect((await t.host.call("files.get", { path: "memory/USER.md" })).size).toBeGreaterThan(0);
+  });
+
+  test("delete and download never go through a symlink, and memory/ is judged as resolved", async () => {
+    const token = readFileSync(t.app.hostTokenPath, "utf8");
+    const root = t.dirs.userDir;
+    // A link to a memory page, and one to a file elsewhere in the folder.
+    writeFileSync(join(root, "workspace", "target.txt"), "keep");
+    symlinkSync(join(root, "memory", "USER.md"), join(root, "storage", "user-link.md"));
+    symlinkSync(join(root, "workspace", "target.txt"), join(root, "storage", "target-link.txt"));
+    symlinkSync(join(root, "memory"), join(root, "storage", "mem"));
+    for (const path of ["storage/user-link.md", "storage/target-link.txt", "storage/mem/USER.md"])
+      await refused(t.host.call("files.delete", { path }));
+    expect(readFileSync(join(root, "workspace", "target.txt"), "utf8")).toBe("keep");
+    expect((await t.host.call("files.get", { path: "memory/USER.md" })).size).toBeGreaterThan(0);
+    // Case-insensitive on the Mac: Memory/USER.md is the memory page.
+    if (process.platform === "darwin") await refused(t.host.call("files.delete", { path: "Memory/USER.md" }));
+    expect((await t.host.call("files.get", { path: "memory/USER.md" })).size).toBeGreaterThan(0);
+    // The download refuses links too.
+    const r = await fetch(`${t.baseUrl}/files/${encodeURIComponent("storage/target-link.txt")}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(r.status).toBe(400);
   });
 });

@@ -866,6 +866,13 @@ export const Methods = {
           description: "The Mac app's KrewBot account hash: the account the moved assistant goes on (D193); none when signed out",
         }),
       ),
+      storageQuotaBytes: Type.Optional(
+        Type.Integer({
+          minimum: 0,
+          description:
+            "The plan's storage, bytes (cloud D232: its tier's, from the account status; Base without a subscription): a storage folder past it stops the move. Absent (older apps): not checked",
+        }),
+      ),
     }),
     result: CloudMoveStep,
   },
@@ -878,7 +885,7 @@ export const Methods = {
    * The accounts service's answer to the request migration.cloud.start or .cancel gave to send, as the app got it
    * (`status` 0 and `{error: "network"}` when it couldn't reach it): opened with this server's one-time key.
    */
-  "migration.cloud.answer": { params: AccountAnswer, result: MigrationStatus },
+  "migration.cloud.answer": { params: AccountAnswer, result: CloudMoveStep },
   /**
    * The host Mac after a handoff: a pairing link (krewbot://pair, with the relay half) for its own device on
    * the new server, which it pairs with through the relay and then uses in Connect mode. While the move's SSH
@@ -1015,6 +1022,9 @@ export const Methods = {
     }),
     result: SystemFileContent,
   },
+  /** Deletes a file (cloud D232; not a folder, nor a memory page: those are the assistant's to forget). Any file
+   * downloads with `GET /files/<path>` (or a relay file channel's `file` op). */
+  "files.delete": { params: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }) }), result: Ok },
 
   "tailscale.status": { params: Empty, result: TailscaleState },
   "tailscale.login": { params: Type.Object({ authKey: Type.Optional(Type.String({ maxLength: 500 })) }), result: TailscaleState },

@@ -1,6 +1,7 @@
 // KrewBot Cloud's subscription (2026-11-27): an assistant hosted for someone with only an iPhone, sold in the app
-// with StoreKit 2. One auto-renewing product, $9.99 a month, with a week free as its introductory offer (App Store
-// Connect: the "KrewBot Cloud" group; one free week per Apple ID, which Apple enforces). The cloud knows a
+// with StoreKit 2. Three auto-renewing products in one group (D225, D231: Base $9.99, Plus $19.99, Pro $39.99 a month,
+// ranked Pro > Plus > Base, so buying another is Apple's upgrade or downgrade), with a week free as the introductory
+// offer (App Store Connect: the "KrewBot Cloud" group; one free week per Apple ID, which Apple enforces). The cloud knows a
 // subscription by its original transaction (the same after a restore on another iPhone), and by the KrewBot account
 // (`appAccountToken`) when the person signed in first. Apple's signed transaction (a JWS) goes to the cloud, which checks it before creating the
 // assistant (KrewBotAccount.createCloudAssistant). Money and payment details never reach this code.
@@ -19,20 +20,36 @@ public protocol CloudStore: AnyObject {
     /// The KrewBot account the subscription in force was bought for (its `appAccountToken`), if any.
     var entitlementAccount: UUID? { get }
     var loadNote: String { get }
+    /// "1 week free, then $19.99/month", in the person's currency (D231: each plan's).
+    func priceText(_ tier: CloudTier) -> String
+    /// Whether the App Store's product for `tier` loaded (nil: none loaded yet, nothing known).
+    func loaded(_ tier: CloudTier) -> Bool?
     func start() async
-    func purchase(account: UUID?) async throws -> PurchaseOutcome
+    func purchase(_ tier: CloudTier, account: UUID?) async throws -> PurchaseOutcome
     func restore() async throws -> String?
+}
+
+public extension CloudStore {
+    func purchase(account: UUID?) async throws -> PurchaseOutcome { try await purchase(.base, account: account) }
+    func loaded(_ tier: CloudTier) -> Bool? { nil }
 }
 
 @MainActor
 @Observable
 public final class CloudSubscription: CloudStore {
-    public nonisolated static let productID = "com.krewbot.ios.cloud.monthly"
+    public nonisolated static let productID = CloudTier.base.productID
+    /// Every plan's product (D231).
+    public nonisolated static let productIDs = CloudTier.allCases.map(\.productID)
     public static let shared = CloudSubscription()
 
-    /// The product as the App Store has it (its price in the person's currency); nil until loaded or when the
+    /// Base's product as the App Store has it (its price in the person's currency); nil until loaded or when the
     /// store can't be reached.
-    public private(set) var product: Product?
+    public var product: Product? { products[.base] }
+    public func loaded(_ tier: CloudTier) -> Bool? { products.isEmpty ? nil : products[tier] != nil }
+    /// Each plan's product, once loaded.
+    public private(set) var products: [CloudTier: Product] = [:]
+    /// The plan the subscription in force pays for (its product), if any.
+    public var entitlementTier: CloudTier? { entitlement.flatMap { CloudTier(productID: $0.productID) } }
     /// This Apple ID can still get the free week (Apple says; one per subscription group).
     public private(set) var trialEligible = true
     /// The subscription in force on this Apple ID (in its free week, paid, or in billing retry), if any.
@@ -75,7 +92,7 @@ public final class CloudSubscription: CloudStore {
                     await t.finish()
                     await self?.readEntitlement()
                     self?.onChange?()
-                    if t.productID == Self.productID, t.revocationDate == nil, (t.expirationDate ?? .distantFuture) > Date(),
+                    if Self.productIDs.contains(t.productID), t.revocationDate == nil, (t.expirationDate ?? .distantFuture) > Date(),
                        let onApproved = self?.onApproved {
                         // Not awaited here: a creation takes minutes, and refunds or renewals keep being read meanwhile.
                         let signed = result.jwsRepresentation, account = t.appAccountToken
@@ -94,8 +111,8 @@ public final class CloudSubscription: CloudStore {
             }
         }
         do {
-            let found = try await Product.products(for: [Self.productID])
-            product = found.first
+            let found = try await Product.products(for: Self.productIDs)
+            products = Dictionary(found.compactMap { p in CloudTier(productID: p.id).map { ($0, p) } }) { a, _ in a }
             unavailable = product == nil
             loadNote = "products: \(found.count)"
         } catch {
@@ -109,8 +126,8 @@ public final class CloudSubscription: CloudStore {
     /// Buys the subscription, for `account` when there is one (the KrewBot account's purchase token; the cloud
     /// otherwise knows it by its original transaction). Cancelled, or waiting for approval (Ask to Buy, a bank's
     /// check): the outcome says which.
-    public func purchase(account: UUID?) async throws -> PurchaseOutcome {
-        guard let product else { throw SubscriptionError.unavailable }
+    public func purchase(_ tier: CloudTier, account: UUID?) async throws -> PurchaseOutcome {
+        guard let product = products[tier] else { throw SubscriptionError.unavailable }
         switch try await product.purchase(options: account.map { [.appAccountToken($0)] } ?? []) {
         case .success(let result):
             guard case .verified(let t) = result else { throw SubscriptionError.unverified }
@@ -142,8 +159,11 @@ public final class CloudSubscription: CloudStore {
     public func reload() async { await readEntitlement() }
 
     /// "1 week free, then $9.99/month" (or "$9.99/month" once the week is used), in the person's currency.
-    public var priceText: String {
-        guard let product else { return "$9.99/month" }
+    public var priceText: String { priceText(.base) }
+
+    /// A plan's price, as `priceText` says Base's.
+    public func priceText(_ tier: CloudTier) -> String {
+        guard let product = products[tier] else { return "\(tier.price)/month" }
         let price = "\(product.displayPrice)/\(Self.unit(product.subscription?.subscriptionPeriod))"
         guard trialEligible, let offer = product.subscription?.introductoryOffer, offer.paymentMode == .freeTrial else { return price }
         return "\(Self.length(offer.period)) free, then \(price)"
@@ -158,7 +178,7 @@ public final class CloudSubscription: CloudStore {
     private func readEntitlement() async {
         var all: [(Transaction, String)] = []
         for await result in Transaction.currentEntitlements {
-            guard case .verified(let t) = result, t.productID == Self.productID, t.revocationDate == nil else { continue }
+            guard case .verified(let t) = result, Self.productIDs.contains(t.productID), t.revocationDate == nil else { continue }
             all.append((t, result.jwsRepresentation))
         }
         let found = Self.current(all, originalID: { $0.0.originalID }, expires: { $0.0.expirationDate },
