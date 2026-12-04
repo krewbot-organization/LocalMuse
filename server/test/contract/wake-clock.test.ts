@@ -427,6 +427,21 @@ describe("the gateway clock", () => {
     clock.stop();
   });
 
+  test("a heartbeat says busy while work holds the machine, and nothing once it's released", async () => {
+    heartbeats.length = 0;
+    const { clock } = gatewayClock(60_000, { heartbeatMs: 30 });
+    const release = clock.hold("a turn");
+    clock.start();
+    await Bun.sleep(80);
+    expect(heartbeats.at(-1)).toMatchObject({ busy: true });
+    release();
+    heartbeats.length = 0;
+    await Bun.sleep(80);
+    expect(heartbeats.length).toBeGreaterThan(0);
+    expect(heartbeats.every((h) => h.busy === undefined)).toBe(true);
+    clock.stop();
+  });
+
   test("the short window is for one sleep: after a resume the usual window applies again", async () => {
     received.length = 0;
     answer = 202;
