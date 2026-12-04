@@ -50,8 +50,12 @@ final class AppModel {
 
     init() {
         let test = UITestServer.credentials() != nil
-        // Before anything reads the Keychain (a no-op while DataProtectionKeychain is off, audit #46).
-        if !test { DataProtectionKeychain.migrate() }
+        // Before anything reads the Keychain: the data-protection keychain only when the hidden preference turned it
+        // on (audit #46; off by default), then the move there (a no-op while off).
+        if !test {
+            DataProtectionKeychain.configure()
+            DataProtectionKeychain.migrate()
+        }
         assistants = AssistantList(keepsAllConnected: true, defaults: test ? nil : .standard) { [unowned self] creds in
             self.makeSession(creds, test: test)
         }
@@ -204,6 +208,8 @@ final class AppModel {
         guard assistants.isEmpty else { return }
         SecItemDelete(DataProtectionKeychain.scoped([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "KrewBot"]) as CFDictionary)
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
+        // Other services' items (the device key, the passcode copy) may still be in the data-protection keychain.
+        if DataProtectionKeychain.on { UserDefaults.standard.set(true, forKey: DataProtectionKeychain.usedKey) }
         AppMode.saved = .host
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("KrewBot")
         try? FileManager.default.removeItem(at: cache)

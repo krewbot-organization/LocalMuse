@@ -56,12 +56,58 @@ public enum CredentialStore {
 /// macOS keeps items in its file-based login keychain unless asked for the data-protection one, and the file one
 /// ignores ThisDeviceOnly: Time Machine and Migration Assistant copy it (audit #46). With `on`, every KrewBot item on
 /// the Mac goes to the data-protection keychain, and `migrate()` moves the existing ones there once. Off until it's
-/// tested that an updated app moves them without a macOS keychain dialog (UX review item 17). It needs the app's
-/// application-identifier entitlement (the release signing adds it with the Developer ID profile): a build without
-/// one gets errSecMissingEntitlement there, so ad hoc builds must keep it off. The iPhone has only that keychain.
+/// tested that an updated app moves them without a macOS keychain dialog (UX review item 17): a hidden Mac app
+/// preference (`settingKey`, SETUP.md) turns it on for that test, and `configure` reads it at launch. It needs the
+/// app's application-identifier entitlement (the release signing adds it with the Developer ID profile): a build
+/// without one gets errSecMissingEntitlement there, so `configure` keeps it off on one (ad hoc builds). The iPhone
+/// has only that keychain.
 public enum DataProtectionKeychain {
     public static var on = false
     static let movedKey = "keychainDataProtectionMoved"
+    /// The hidden preference (`defaults write com.krewbot.mac KrewBot.dataProtectionKeychain -bool true`); unset: off.
+    public static let settingKey = "KrewBot.dataProtectionKeychain"
+    /// Set the first time it's on: from then items may be in the data-protection keychain, which reads with it off
+    /// don't see, so it stays on even if the preference is turned off again (nothing moves them back).
+    public static let usedKey = "keychainDataProtectionUsed"
+
+    /// At launch, before any Keychain access (macOS): `on` from the preference, or from having been on before.
+    /// `probe` asks the data-protection keychain for an item; errSecMissingEntitlement (an ad hoc build) keeps it
+    /// off, logged.
+    @discardableResult
+    public static func configure(defaults: UserDefaults = .standard, probe: () -> OSStatus = probeDataProtection,
+                                 log: (String) -> Void = { NSLog("%@", $0) }) -> Bool {
+        #if os(macOS)
+        let wanted = defaults.bool(forKey: settingKey), used = defaults.bool(forKey: usedKey)
+        guard wanted || used else { on = false; return false }
+        if probe() == errSecMissingEntitlement {
+            log("KrewBot: the data-protection keychain needs the app's entitlement (an ad hoc build?); staying on the login keychain")
+            on = false
+            return false
+        }
+        if !wanted { log("KrewBot: \(settingKey) is off, but items may already be in the data-protection keychain; it stays on") }
+        defaults.set(true, forKey: usedKey)
+        on = true
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// A lookup in the data-protection keychain for an item that isn't there: its status says whether the app may use it.
+    public static func probeDataProtection() -> OSStatus {
+        #if os(macOS)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "KrewBot.probe",
+            kSecAttrAccount as String: "probe",
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseDataProtectionKeychain as String: true,
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil)
+        #else
+        return errSecSuccess
+        #endif
+    }
 
     /// `query` for the data-protection keychain when `dataProtection` (macOS; unchanged elsewhere and when off).
     public static func scoped(_ query: [String: Any], _ dataProtection: Bool = on) -> [String: Any] {
