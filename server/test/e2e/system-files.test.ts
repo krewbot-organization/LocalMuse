@@ -92,6 +92,9 @@ describe("Library → System files (Mac, after Muse's Library)", () => {
     expect(r.headers.get("content-type")).toBe("video/quicktime");
     expect(r.headers.get("content-length")).toBe(String(big.length));
     expect(r.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''clip.mov");
+    // Shown, never run: an HTML or SVG file here can't script the server's origin (as attachments and Library files).
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("content-security-policy")).toBe("sandbox");
     expect(Buffer.from(await r.arrayBuffer()).equals(big)).toBe(true);
     expect((await get("storage/clip.mov")).headers.get("content-disposition")).toStartWith("inline;");
 
