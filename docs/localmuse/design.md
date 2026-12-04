@@ -976,7 +976,8 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     change is refused. A memory page saved there is the user's edit (`Edit X`, so the passes keep its lines);
     `INDEX.md` is read-only, rebuilt by code. Any file, big ones included, gets Quick Look, Save (a download with
     progress, `GET /files/<path>` or a relay file channel's `file` op, streamed) and Delete (`files.delete`; not a
-    memory page: the assistant forgets those) (cloud D232). The iPhone has no System files.
+    memory page: the assistant forgets those) (cloud D232). The iPhone's System files (Muse's, 2026-12-02) get
+    none of these: there the person asks the assistant for a file.
 
 ## 8. Agent tools: our MCP endpoint
 
