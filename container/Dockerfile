@@ -21,7 +21,8 @@ RUN go build -trimpath -ldflags="-s -w" -o /juicefs \
 
 # ffmpeg for a hosted assistant's live browser as video (server/src/browser/screen-video.ts): only what it uses (the
 # screen through XCB, libx264, the mpdecimate and scale filters, FLV out to a pipe), v7.1.2 pinned by commit, built on
-# the runtime's base so its libraries match. Its one library the runtime lacks, libx264, is copied next to it.
+# the runtime's base so its libraries match. The libraries the runtime lacks (libx264, libxcb-shm) go in their own folder
+# (make install fills lib/ with static libraries the image doesn't need).
 FROM oven/bun:1.4.5 AS ffmpeg
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential nasm pkg-config git ca-certificates libx264-dev libxcb1-dev libxcb-shm0-dev
@@ -33,7 +34,7 @@ RUN ./configure --prefix=/opt/ffmpeg --disable-everything --disable-autodetect -
       --enable-decoder=rawvideo --enable-encoder=libx264 --enable-muxer=flv --enable-protocol=pipe \
       --enable-filter=buffer,buffersink,format,null,scale,mpdecimate \
  && make -j"$(nproc)" && make install \
- && mkdir /opt/ffmpeg/lib && ldd /opt/ffmpeg/bin/ffmpeg | awk '/libx264|libxcb-shm/ {print $3}' | xargs -I{} cp -L {} /opt/ffmpeg/lib/ \
+ && mkdir /opt/ffmpeg/runtime-lib && ldd /opt/ffmpeg/bin/ffmpeg | awk '/libx264|libxcb-shm/ {print $3}' | xargs -I{} cp -L {} /opt/ffmpeg/runtime-lib/ \
  && /opt/ffmpeg/bin/ffmpeg -hide_banner -buildconf >/dev/null
 # Their licenses go with them (NOTICE.md): FFmpeg's GPL-2.0 text from this checkout, and the Debian copyright files
 # of the libraries copied next to it (x264, GPL-2.0; libxcb-shm), as the image's own packages keep theirs.
@@ -90,7 +91,7 @@ COPY container/firewall.sh bin/firewall.sh
 COPY container/storage.sh bin/storage.sh
 COPY --from=juicefs /juicefs /usr/local/bin/juicefs
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
-COPY --from=ffmpeg /opt/ffmpeg/lib/ /usr/local/lib/
+COPY --from=ffmpeg /opt/ffmpeg/runtime-lib/ /usr/local/lib/
 COPY --from=ffmpeg /opt/ffmpeg/COPYING /opt/ffmpeg/COPYING
 COPY --from=ffmpeg /opt/ffmpeg/doc/ /usr/share/doc/
 RUN ldconfig && ffmpeg -hide_banner -version >/dev/null && test -s /opt/ffmpeg/COPYING && ls /usr/share/doc/libx264-*/copyright
