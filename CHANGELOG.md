@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.1...v1.0.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ci:** release-please runs one at a time, so two quick pushes to main can't both release ([#111](https://github.com/krewbot-organization/LocalMuse/issues/111)) ([ce6498f](https://github.com/krewbot-organization/LocalMuse/commit/ce6498fd7edf1d062d17f430f67e8268cfaacf8d))
+
 ## [1.0.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.0...v1.0.1) (2026-12-04)
 
 
