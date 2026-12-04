@@ -24,6 +24,9 @@ const REARM = 0.05;
 const MEMORY_CHECKS = 3;
 
 export interface QuotaDeps {
+  /** Hosted (KrewBot's cloud): the disks and memory are the plan's. Elsewhere they're the person's own machine's, not
+   * a KrewBot limit, so only the devices are watched. */
+  hosted: () => boolean;
   /** The volume (the server's private state; on a Mac, its disk). */
   volume: string;
   /** The person's storage folder (hosted, D227), when it's mounted. */
@@ -100,7 +103,8 @@ export class Quotas {
         // Not there right now (an unmounted folder): nothing to say about it.
       }
     };
-    const storage = this.d.storage();
+    const hosted = this.d.hosted();
+    const storage = hosted ? this.d.storage() : undefined;
     if (storage)
       disk(
         "storage",
@@ -108,20 +112,21 @@ export class Quotas {
         storage,
         "suggest large files to delete (deleting frees space at once) and ask before deleting any; a bigger plan has more",
       );
-    disk(
-      "volume",
-      "Assistant's disk (memory, workspace, settings)",
-      this.d.volume,
-      "move large files to the storage folder if there is one, or suggest what to delete and ask first",
-    );
-    if (this.d.scratch)
+    if (hosted)
+      disk(
+        "volume",
+        "Assistant's disk (memory, workspace, settings)",
+        this.d.volume,
+        "move large files to the storage folder if there is one, or suggest what to delete and ask first",
+      );
+    if (hosted && this.d.scratch)
       disk(
         "scratch",
         `Scratch disk (${this.d.scratch}, emptied on restart)`,
         this.d.scratch,
         "delete temporary files you made there; work on large files in the storage folder instead",
       );
-    const mem = this.d.memory?.();
+    const mem = hosted ? this.d.memory?.() : undefined;
     if (mem)
       out.push({
         key: "memory",

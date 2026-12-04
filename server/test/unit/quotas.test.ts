@@ -11,7 +11,9 @@ function setup() {
   const mem = { total: 2 * GB, available: 2 * GB };
   const dev = { cap: { mac: 2, mobile: 3 }, use: { mac: 0, mobile: 0 } };
   let mounted = true;
+  let hosted = true;
   const q = new Quotas({
+    hosted: () => hosted,
     volume: "/data",
     storage: () => (mounted ? "/data/files/storage" : undefined),
     memory: () => mem,
@@ -22,7 +24,7 @@ function setup() {
       return d;
     },
   });
-  return { q, disks, mem, dev, unmount: () => (mounted = false) };
+  return { q, disks, mem, dev, unmount: () => (mounted = false), selfHosted: () => (hosted = false) };
 }
 
 test("D229: the agent is told once at 80% and once at 95%, again only after use drops back", () => {
@@ -77,4 +79,14 @@ test("D229: devices at the cap warn; the status lists every quota; an unmounted 
   for (const label of ["Storage folder", "Assistant's disk", "Memory", "Paired Macs: 0 of 2"]) expect(status).toContain(label);
   unmount();
   expect(q.status()).not.toContain("Storage folder");
+});
+
+test("D229: on a Mac or the person's own server only the devices are watched: a full disk there isn't a KrewBot limit", () => {
+  const { q, disks, mem, selfHosted } = setup();
+  selfHosted();
+  disks["/data"]!.free = 0.1 * GB;
+  mem.available = 0.1 * GB;
+  for (let i = 0; i < 4; i++) q.check();
+  expect(q.takeAgentNotes()).toEqual([]);
+  expect(q.status()).toBe("- Paired Macs: 0 of 2 (0%)\n- Paired iPhones and iPads: 0 of 3 (0%)");
 });
