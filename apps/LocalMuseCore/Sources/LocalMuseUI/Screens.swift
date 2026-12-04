@@ -93,7 +93,7 @@ struct ApprovalCard: View {
                 .accessibilityIdentifier("approval.fullAccess")
         }
         if approval.offersAlways == true {
-            Button("Always allow") { decide(true, always: true) }
+            Button(approval.alwaysLabel ?? "Always allow") { decide(true, always: true) }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .accessibilityIdentifier("approval.always")
         }

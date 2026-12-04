@@ -531,6 +531,16 @@ export const CardPart = Type.Object({
             caldav: Type.Optional(Type.String()),
           }),
         ),
+        previousServers: Type.Optional(
+          Type.Object(
+            {
+              imap: Type.Object({ host: Type.String(), port: Type.Integer(), secure: Type.Boolean() }),
+              smtp: Type.Object({ host: Type.String(), port: Type.Integer(), secure: Type.Boolean() }),
+              caldav: Type.Optional(Type.String()),
+            },
+            { description: "mail-password: the account's servers now, when the card would change them (secrets.submit confirmServers)" },
+          ),
+        ),
         critical: Type.Boolean({ description: "Submitting needs the passcode" }),
         error: Type.Optional(Type.String({ description: "The last try failed (e.g. the provider refused the token)" })),
       },
@@ -693,6 +703,9 @@ export const Approval = Type.Object({
   ),
   alwaysWarning: Type.Optional(
     Type.String({ description: "Always is offered but not recommended: why (sending mail or messages in the user's name)" }),
+  ),
+  alwaysLabel: Type.Optional(
+    Type.String({ description: "The Always button's own words, when “Always allow” would undersell what it covers" }),
   ),
   offersFullAccess: Type.Optional(
     Type.Boolean({ description: "The card can approve it by turning full access on (approvals.decide fullAccess), not just once" }),

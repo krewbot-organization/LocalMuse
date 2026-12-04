@@ -9,7 +9,7 @@ import type { Account } from "../protocol/models.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
 import { CalDavCalendar } from "./caldav-calendar.ts";
 import { ImapMail } from "./imap-mail.ts";
-import { PRESETS, type PresetId, type ServerConfig } from "./presets.ts";
+import { presetFor, PRESETS, unencryptedServers, type PresetId, type ServerConfig } from "./presets.ts";
 import type { AccountProvider, CalendarEvent } from "./types.ts";
 
 interface Row {
@@ -63,8 +63,10 @@ export class MailAccounts {
 
   async connect(input: ConnectMail): Promise<Account> {
     const email = input.email.trim().toLowerCase();
-    const servers = input.preset ? stripLabel(PRESETS[input.preset]) : input.servers;
+    const servers = this.serversFor(email, input);
     if (!servers) throw RpcError.invalidParams("Pick a provider or give the servers");
+    const unencrypted = unencryptedServers(servers);
+    if (unencrypted) throw RpcError.invalidParams(unencrypted);
     const stored: Stored = { username: input.username?.trim() || email, servers };
     const login = { email, username: stored.username, password: input.password, servers };
     try {
@@ -93,6 +95,21 @@ export class MailAccounts {
     const account = this.list().find((a) => a.id === id)!;
     this.events.publish({ type: "account.upserted", account });
     return account;
+  }
+
+  /** The servers an account would use: an iCloud or Yahoo address always its preset's (security audit 2026-12-03, #13). */
+  serversFor(email: string, input: { preset?: PresetId; servers?: ServerConfig }): ServerConfig | undefined {
+    const preset = presetFor(email) ?? input.preset;
+    return preset ? stripLabel(PRESETS[preset]) : input.servers;
+  }
+
+  /** The servers an address's account uses now; undefined when there's no such account. */
+  savedServers(email: string): ServerConfig | undefined {
+    const row = this.db.query("SELECT id FROM accounts WHERE provider = 'imap' AND email = ?").get(email.trim().toLowerCase()) as {
+      id: string;
+    } | null;
+    const raw = row && kvGet(this.db, serversKey(row.id));
+    return raw ? (JSON.parse(raw) as Stored).servers : undefined;
   }
 
   async remove(id: string): Promise<void> {

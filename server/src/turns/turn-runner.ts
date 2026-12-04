@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
-import { commandHosts, PLACEHOLDER, sendHosts, Vault } from "../vault/vault.ts";
+import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
 import type { Approvals } from "../approvals/approvals.ts";
 import { STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
@@ -1225,8 +1225,27 @@ export class TurnRunner {
       return { decision: "deny", reason: problem };
     }
     const sends = vault.sendsTo(command);
+    // http:// or -k never goes silently (security audit 2026-12-03, #41): a card, with an Always for that one
+    // site (scheme://host:port); none when it reaches several.
+    const sites = unencrypted(command);
+    const clear = sites.length ? [{ kind: "vault-unencrypted" as const, scope: sites.length === 1 ? sites[0]! : "" }] : [];
+    const askedBefore =
+      verdict.tier === "ask" ? (verdict.asks ?? (verdict.kind ? [{ kind: verdict.kind, scope: verdict.scope ?? "" }] : [])) : [];
     if (sends.ok) {
-      const d = await this.decide(g, verdict, stream);
+      const d = clear.length
+        ? await this.decide(
+            g,
+            {
+              ...verdict,
+              tier: "ask",
+              action: `Send ${describeSecrets(command)} without encryption to ${sites.join(", ")}: ${command}`,
+              kind: clear[0]!.kind,
+              scope: clear[0]!.scope,
+              asks: [...askedBefore, ...clear],
+            },
+            stream,
+          )
+        : await this.decide(g, verdict, stream);
       return d.decision === "allow" ? this.fill(g, command, stream) : d;
     }
     // Asks first: the card names the secret and where it would go. Always covers those secrets to those hosts
@@ -1243,10 +1262,7 @@ export class TurnRunner {
       action: `${sends.question}: ${command}`,
       kind: "vault-send",
       scope,
-      asks: [
-        ...(verdict.tier === "ask" ? (verdict.asks ?? (verdict.kind ? [{ kind: verdict.kind, scope: verdict.scope ?? "" }] : [])) : []),
-        ...(legacy ? [] : [{ kind: "vault-send" as const, scope }]),
-      ],
+      asks: [...askedBefore, ...(legacy ? [] : [{ kind: "vault-send" as const, scope }]), ...clear],
     };
     if (!asked.asks!.length) {
       vault.remember(command);
@@ -1528,4 +1544,10 @@ function textOf(m: Message): string {
 /** How a turn ended, for the metrics: stopped by the user or as stuck counts as stopped. */
 function resultOf(o: TurnOutcome, stuck: boolean): TurnResult {
   return stuck ? "stopped" : o.ok ? "complete" : o.cancelled ? "stopped" : "failed";
+}
+
+/** “the vault secret “gh””, or “the vault secrets “a”, “b””: a command's secrets, for its card. */
+function describeSecrets(command: string): string {
+  const names = [...new Set([...command.matchAll(PLACEHOLDER)].map((m) => m[1]!.toLowerCase()))].sort();
+  return `the vault secret${names.length > 1 ? "s" : ""} ${names.map((n) => `“${n}”`).join(", ")}`;
 }

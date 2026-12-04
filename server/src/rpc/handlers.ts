@@ -497,8 +497,8 @@ export function buildRouter(s: Services): RpcRouter {
   });
   // Request cards tell the agent when the user finishes them, so it can carry on (never with the values).
   const tellAgent = (chatId: string, text: string) => void s.turns.sendSystem(chatId, text, { hidden: true });
-  r.on("secrets.submit", async ({ messageId, value }, { device }) => {
-    const message = await submitSecret(s, device, messageId, value);
+  r.on("secrets.submit", async ({ messageId, value, confirmServers }, { device }) => {
+    const message = await submitSecret(s, device, messageId, value, confirmServers);
     const secret = message.parts.find((p) => p.type === "card" && p.card === "secret_request");
     const what = secret?.type === "card" ? secretLabel(secret.secret) : "the secret";
     tellAgent(message.chatId, `The user entered ${what}; it's saved. Carry on.`);

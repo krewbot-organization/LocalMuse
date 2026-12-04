@@ -4,6 +4,7 @@
 import type { Services } from "../app.ts";
 import { actOnCard, completeCard, findCard } from "../chats/cards.ts";
 import { RpcError } from "../core/errors.ts";
+import { sameServers } from "../mail/presets.ts";
 import type { Device, Message } from "../protocol/models.ts";
 import { checkSettings, CHECK_IN_DEFAULTS, DEFAULT_TELEMETRY_URL, type SettingsData } from "./settings-file.ts";
 
@@ -123,7 +124,13 @@ export function undoChange(s: Services, messageId: string): void {
 }
 
 /** What the user typed into a secret_request card, taken to where it belongs. */
-export async function submitSecret(s: Services, device: Device, messageId: string, value: string): Promise<Message> {
+export async function submitSecret(
+  s: Services,
+  device: Device,
+  messageId: string,
+  value: string,
+  confirmServers = false,
+): Promise<Message> {
   const found = findCard(s.chats, messageId, "secret_request", { open: true });
   const secret = found.card.secret;
   if (!secret) throw RpcError.conflict("That card has no secret");
@@ -144,6 +151,16 @@ export async function submitSecret(s: Services, device: Device, messageId: strin
           break;
         case "mail-password":
           if (!secret.email) throw RpcError.invalidParams("The card has no email address");
+          {
+            // Never repoints an account without the user's say (security audit 2026-12-03, #13): the card then
+            // shows "Servers changed" and its button confirms.
+            const next = s.mailAccounts.serversFor(secret.email, secret);
+            const saved = s.mailAccounts.savedServers(secret.email);
+            if (saved && next && !sameServers(saved, next) && !confirmServers) {
+              secret.previousServers = saved;
+              throw RpcError.conflict("This changes the account's servers: check them on the card and confirm");
+            }
+          }
           await s.mailAccounts.connect({
             email: secret.email,
             password: v,

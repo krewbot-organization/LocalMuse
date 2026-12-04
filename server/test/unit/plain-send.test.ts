@@ -2,7 +2,7 @@
 // the way the shell reads it, and what runs is rebuilt from the same words with the system's program.
 import { describe, expect, test } from "bun:test";
 import { homedir } from "node:os";
-import { plainCommand, plainSendHosts, readPlainSend, shellWords } from "../../src/vault/plain-send.ts";
+import { plainCommand, plainSendHosts, readPlainSend, shellWords, unencryptedSites } from "../../src/vault/plain-send.ts";
 import { commandHosts, encodings } from "../../src/vault/vault.ts";
 
 const both = () => true;
@@ -170,12 +170,11 @@ Host: attacker.example' http://api.site.com/`,
   });
 });
 
-// The UX pass (2026-11-26): common shapes from API docs and uploads are plain; -v is masked (vault.ts).
-test("plain too: --url, -v, uploads, a header dump", () => {
+// The UX pass (2026-11-26): common shapes from API docs and uploads are plain.
+test("plain too: --url, uploads, a header dump", () => {
   expect(hosts(`curl --request GET --url https://api.example.com/x --header 'Authorization: Bearer {{vault:k}}'`)).toEqual([
     "api.example.com",
   ]);
-  expect(hosts(`curl -sv -u {{vault:l.username}}:{{vault:l.password}} https://bank.example.com/`)).toEqual(["bank.example.com"]);
   expect(hosts(`curl -s -F file=@a.png -F 'token={{vault:k}}' https://slack.example.com/upload`)).toEqual(["slack.example.com"]);
   expect(hosts(`curl -s -T a.bin -D - -H 'X: {{vault:k}}' https://s.example.com/up`)).toEqual(["s.example.com"]);
   expect(hosts(`curl --oauth2-bearer {{vault:k}} -L https://api.example.com/`)).toEqual(["api.example.com"]);
@@ -186,4 +185,42 @@ test("plain too: --url, -v, uploads, a header dump", () => {
 test("a redirect's file isn't a host", () => {
   expect(commandHosts(`curl -s -H 'X: {{vault:k}}' https://api.x.com/y > out.json`)).toEqual(["api.x.com"]);
   expect(commandHosts(`curl -s https://api.x.com/y 2>/dev/null >>log.txt`)).toEqual(["api.x.com"]);
+});
+
+// Security audit 2026-12-03, #12: -v prints a Basic header (the secret in base64) the model can decode; with a
+// secret in the command it isn't plain, and asks. --trace never was.
+test("-v, --verbose and --trace with a secret aren't plain", () => {
+  for (const c of [
+    `curl -sv -u {{vault:l.username}}:{{vault:l.password}} https://bank.example.com/`,
+    `curl -svuX:{{vault:k}} https://api.github.com/`,
+    `curl -s --verbose -H 'Authorization: Bearer {{vault:k}}' https://api.github.com/`,
+    `curl -s --trace out -H 'Authorization: Bearer {{vault:k}}' https://api.github.com/`,
+    `curl -s --trace-ascii out -H 'Authorization: Bearer {{vault:k}}' https://api.github.com/`,
+  ])
+    expect(hosts(c)).toBeUndefined();
+  expect(hosts(`curl -sv https://api.github.com/`)).toEqual(["api.github.com"]); // no secret: nothing to hide
+});
+
+// Security audit 2026-12-03, #41: http:// and -k reach the site without checked encryption.
+test("the sites a plain send reaches unencrypted: http://, or anything with -k", () => {
+  const sites = (c: string) => unencryptedSites(readPlainSend(c, both)!);
+  expect(sites(`curl -s -H 'X: {{vault:k}}' https://api.example.com/x`)).toEqual([]);
+  expect(sites(`curl -s -H 'X: {{vault:k}}' http://API.example.com/x`)).toEqual(["http://api.example.com:80"]);
+  expect(sites(`curl -s -H 'X: {{vault:k}}' http://127.0.0.1:8080/x`)).toEqual(["http://127.0.0.1:8080"]);
+  expect(sites(`curl -sk -H 'X: {{vault:k}}' https://api.example.com/x`)).toEqual(["https://api.example.com:443"]);
+  expect(sites(`curl --insecure -H 'X: {{vault:k}}' --url https://a.example:8443/`)).toEqual(["https://a.example:8443"]);
+});
+
+// Security audit 2026-12-03, #18: a command's own base64 or hex of the value is masked too.
+test("a value is masked in base64 at any alignment and in hex", () => {
+  const secret = "SuperSecretToken123";
+  const forms = encodings(secret);
+  const masked = (text: string) => forms.reduce((t, f) => t.split(f).join("•"), text);
+  for (const prefix of ["", "X:", "ab:"]) {
+    const b64 = Buffer.from(prefix + secret).toString("base64");
+    // Only the prefix's own characters and one either side survive (a few bits of the first and last byte).
+    expect(masked(b64)).toMatch(/^[A-Za-z0-9+/]{0,5}•[A-Za-z0-9+/]?=*$/);
+  }
+  expect(forms).toContain(Buffer.from(secret).toString("hex"));
+  expect(forms).toContain(Buffer.from(secret).toString("hex").toUpperCase());
 });

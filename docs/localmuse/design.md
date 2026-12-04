@@ -1107,14 +1107,21 @@ Full detail is in [permissions.md](permissions.md).
   Every word that isn't a flag or its value must start with `http://` or `https://`, and its host is read
   from there (userinfo can't hold `/`, `?`, `#` or `\`). What runs is rebuilt from the checked words, each
   single-quoted, the placeholders filled inside them; it never runs in the background (refused with the
-  reason: that output would come back unmasked), and values are masked percent-encoded too, and every word
-  holding a secret base64-encoded (what `-v` shows for `-u`). The container image has `/usr/bin/curl` for it. Anything else, git included (a clone keeps the
+  reason: that output would come back unmasked), and values are masked percent-encoded, in hex, and in base64
+  at each of the 3 byte alignments (a command's own `| base64`), and `-u`'s value as curl sends it in a Basic
+  header (attached or not, with the `:` curl adds when it has none). Security audit of 2026-12-03: `-v`,
+  `--verbose` (and `--trace*`, never listed) with a secret make a send not plain, so it asks (#12); an
+  `http://` target or `-k` never goes silently either (#41): a `vault-unencrypted` card ("Send a vault
+  secret without encryption to http://host:port") whose Always is for that exact site (scheme, host and
+  port), none when several; https without `-k` stays silent. The container image has `/usr/bin/curl` for it. Anything else, git included (a clone keeps the
   token in `.git/config`), asks; the agent's instructions say how to write a plain one (save the reply with
   `-o`, read it in a second command). Every such card has an Always (the owner, 2026-11-26: the risk is
   small, and the card shows the command): its scope is `<secrets> → <hosts>`, the hosts as the command names
   them (a redirect's file isn't a host), or `<secrets> → any command` when it names none, so an Always for
-  one secret never covers another. Its kind is `vault-send` ("Send “gh” to api.github.com", "Use “gh” in any
-  command"); a card for the secret's own site in a command KrewBot can't check says so ("Use … with
+  one secret never covers another. Its kind is `vault-send` ("Use “gh” in commands that mention
+  api.github.com", "Use “gh” in any command": the Always covers any command naming the host, and its button
+  says so, "Always use “gh” in commands that mention api.github.com", the approval's `alwaysLabel`; audit
+  2026-12-03, #18); a card for the secret's own site in a command KrewBot can't check says so ("Use … with
   api.github.com in this command"). An Always given before, `vault-other-host` for a host (any secret),
   still counts; that kind stays the browser's (typing a secret into another site, subdomains covered). A
   secret with no site remembers the hosts of any approved command, not only a plain one.
@@ -2010,6 +2017,14 @@ Messages and container behaviour:
     sent mail goes over SMTP and is copied to Sent. Calendar times without an offset are the user's time
     zone and are written in UTC. The check-in and Feed use the inbox's UIDNEXT and a CalDAV ETag map as
     cursors. In the "Other" form, ports 993 and 465 mean TLS from the start; other ports use STARTTLS.
+  - **Security audit of 2026-12-03 (#13, #23):** always encrypted: without TLS from the start, STARTTLS is
+    required (ImapFlow `doSTARTTLS`, nodemailer `requireTLS`), so a server that doesn't offer it (or one an
+    attacker stripped it from) fails before any login; an `http://` CalDAV URL is refused, saved accounts
+    included. request_secret `mail-password`: an iCloud or Yahoo address (icloud.com, me.com, mac.com;
+    yahoo.*, ymail.com, rocketmail.com) always gets its preset, whatever servers the agent gives; other
+    servers are on the card ("Your password goes to IMAP …, SMTP …"), and a card that would change an existing
+    account's servers shows "Servers changed: from X to Y" with "Change servers and save", which submits
+    `confirmServers` (without it, `secrets.submit` refuses).
 - **Microsoft 365 and Outlook.com (approved 2026-11-08):**
   - One free multi-tenant Entra app registered by the project owner (work, school and personal accounts;
     public client, no secret). Its client ID ships in KrewBot; anyone can paste their own instead. Some

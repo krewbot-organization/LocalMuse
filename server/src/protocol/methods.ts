@@ -57,7 +57,7 @@ import {
 const MailServer = Type.Object({
   host: Type.String({ minLength: 1, maxLength: 253 }),
   port: Type.Integer({ minimum: 1, maximum: 65535 }),
-  secure: Type.Boolean({ description: "TLS from the start (993/465); false: STARTTLS when offered" }),
+  secure: Type.Boolean({ description: "TLS from the start (993/465); false: STARTTLS, required (no login in the clear)" }),
 });
 const Empty = Type.Object({});
 const JoinedVia = Type.Union([Type.Literal("account"), Type.Literal("invite"), Type.Literal("code-grant"), Type.Literal("host")]);
@@ -842,6 +842,11 @@ export const Methods = {
     params: Type.Object({
       messageId: Id,
       value: Type.String({ minLength: 1, maxLength: 20_000, description: "The token, key or app password" }),
+      confirmServers: Type.Optional(
+        Type.Boolean({
+          description: "mail-password: the user confirmed the card's “Servers changed” (from previousServers to the new ones)",
+        }),
+      ),
       passcode: Pass,
     }),
     result: Type.Object({ message: Message }),

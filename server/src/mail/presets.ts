@@ -26,3 +26,31 @@ export const PRESETS: Record<PresetId, ServerConfig & { label: string; appPasswo
     appPasswordUrl: "https://login.yahoo.com/account/security",
   },
 };
+
+/**
+ * The preset an address belongs to, by its domain (security audit 2026-12-03, #13): such an account always uses
+ * the built-in servers, whatever the agent asks for.
+ */
+export function presetFor(email: string): PresetId | undefined {
+  const domain = email.trim().toLowerCase().split("@").pop() ?? "";
+  if (["icloud.com", "me.com", "mac.com"].includes(domain)) return "icloud";
+  if (/^yahoo\.[a-z.]+$/.test(domain) || ["ymail.com", "rocketmail.com"].includes(domain)) return "yahoo";
+  return undefined;
+}
+
+/** Why servers would send a password unencrypted (a CalDAV URL that isn't https://); undefined when they don't. */
+export function unencryptedServers(servers: ServerConfig): string | undefined {
+  return servers.caldav && !/^https:\/\//i.test(servers.caldav.trim()) ? "The calendar server must use https://" : undefined;
+}
+
+/** Whether two server settings are the same (an account's servers changing needs the user's say). */
+export function sameServers(a: ServerConfig, b: ServerConfig): boolean {
+  const key = (s: ServerConfig) =>
+    JSON.stringify([s.imap.host, s.imap.port, s.imap.secure, s.smtp.host, s.smtp.port, s.smtp.secure, s.caldav ?? ""]);
+  return key(a) === key(b);
+}
+
+/** "IMAP imap.example.com:993, SMTP smtp.example.com:465, calendar https://…": servers in words. */
+export function describeServers(s: ServerConfig): string {
+  return `IMAP ${s.imap.host}:${s.imap.port}, SMTP ${s.smtp.host}:${s.smtp.port}${s.caldav ? `, calendar ${s.caldav}` : ""}`;
+}
