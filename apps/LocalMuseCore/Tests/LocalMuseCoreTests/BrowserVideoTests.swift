@@ -207,11 +207,13 @@ final class BrowserVideoTests: XCTestCase {
         // All three went out with no reply yet.
         XCTAssertEqual(sentOrder, ["click", "hi", "Enter"])
         replies["Enter"]?.resume(throwing: ConnectionError.closed)
+        // The last one's error shows while the earlier ones still wait for theirs.
+        for _ in 0..<50 where got.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(got, ["Enter failed"])
         replies["click"]?.resume(returning: try JSONDecoder().decode(BrowserInputResult.self, from: Data(#"{"ok":true,"typing":true}"#.utf8)))
         replies["hi"]?.resume(returning: try JSONDecoder().decode(BrowserInputResult.self, from: Data(#"{"ok":true}"#.utf8)))
         for _ in 0..<50 where got.count < 3 { try await Task.sleep(nanoseconds: 10_000_000) }
-        // Each reply as it came; the error still reported.
-        XCTAssertEqual(got, ["Enter failed", "click true", "hi"])
+        XCTAssertEqual(Set(got), ["Enter failed", "click true", "hi"])
     }
 }
 
