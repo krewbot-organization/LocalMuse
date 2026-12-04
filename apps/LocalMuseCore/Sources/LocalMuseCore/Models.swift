@@ -697,6 +697,8 @@ public struct Device: Codable, Identifiable, Hashable, Sendable {
     /// (a hosted assistant's invite redeemed signed in with Apple, D196); "code-grant"/"host" on older records.
     public var account: String?
     public var joinedVia: String?
+    /// A device that came in through an account: its key ID there (D240: Remove files the account's removal of it).
+    public var did: String?
     /// A hosted assistant's device: "owner" or "guest" (D195, D196). None on a self-hosted assistant, where every paired
     /// device is equal (D193).
     public var role: String?

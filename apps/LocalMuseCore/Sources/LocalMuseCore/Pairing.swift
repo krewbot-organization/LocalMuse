@@ -61,6 +61,14 @@ public enum PairingLink: Equatable, Sendable {
         }
     }
 
+    /// The assistant the link's relay route reaches (its aid), when it carries one.
+    public var aid: String? {
+        switch self {
+        case .relay(let r): r.aid
+        case .direct(let p): p.relay?.aid
+        }
+    }
+
     /// The relay the link names, when it carries the relay route.
     public var relayURL: URL? {
         switch self {
@@ -254,10 +262,11 @@ public enum Pairing {
     }
 
     /// A code pairing's Apple proof (D195, D196): a hosted assistant's invite is redeemed signed in with Apple, its token
-    /// for this device's key (JOIN_NONCE). Only a token still fresh: no Apple sheet for a code that may not need it (a
-    /// self-hosted assistant ignores it, D193); a hosted one answers `sign_in_needed` and the app asks then.
-    @MainActor public static func inviteGrant(_ account: KrewBotAccount = .shared) -> AccountProof? {
-        guard account.signedIn, let token = account.freshJoinToken() else { return nil }
+    /// for this device's key made for that assistant (ASSISTANT_NONCE, D239). Only a token still fresh: no Apple sheet
+    /// for a code that may not need it (a self-hosted assistant ignores it, D193); a hosted one answers `sign_in_needed`
+    /// and the app asks then.
+    @MainActor public static func inviteGrant(_ account: KrewBotAccount = .shared, aid: String?) -> AccountProof? {
+        guard account.signedIn, let aid, let token = account.freshJoinToken(aid: aid) else { return nil }
         return AccountProof(apple: token, chain: [])
     }
 

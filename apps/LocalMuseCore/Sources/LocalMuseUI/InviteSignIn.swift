@@ -6,14 +6,17 @@ import SwiftUI
 
 public struct InviteSignIn: View {
     var account: KrewBotAccount
+    /// The assistant the invite is for (D239: the token is made for it).
+    let aid: String
     /// Signed in, with a fresh token: pair again with it.
     let onGrant: (AccountProof) -> Void
     let onCancel: () -> Void
     @State private var busy = false
     @State private var error: String?
 
-    public init(account: KrewBotAccount? = nil, onGrant: @escaping (AccountProof) -> Void, onCancel: @escaping () -> Void) {
+    public init(account: KrewBotAccount? = nil, aid: String, onGrant: @escaping (AccountProof) -> Void, onCancel: @escaping () -> Void) {
         self.account = account ?? .shared
+        self.aid = aid
         self.onGrant = onGrant
         self.onCancel = onCancel
     }
@@ -41,18 +44,19 @@ public struct InviteSignIn: View {
         .frame(maxWidth: 360)
     }
 
-    /// Just signed in: its token is fresh.
+    /// Just signed in: a fresh token for this assistant if there is one, else one Apple sheet for it (D239: the sign-in's
+    /// own token is the account's, never sent to an assistant).
     private func grant() {
-        if let proof = Pairing.inviteGrant(account) { onGrant(proof) } else { continueSignedIn() }
+        if let proof = Pairing.inviteGrant(account, aid: aid) { onGrant(proof) } else { continueSignedIn() }
     }
 
-    /// Signed in earlier: one Apple sheet for a fresh token for this device's key.
+    /// Signed in earlier: one Apple sheet for a fresh token for this device's key and this assistant.
     private func continueSignedIn() {
         busy = true
         error = nil
         Task {
             defer { busy = false }
-            do { onGrant(AccountProof(apple: try await account.joinToken(), chain: [])) } catch let e as AccountError where e == .cancelled {} catch {
+            do { onGrant(AccountProof(apple: try await account.joinToken(aid: aid), chain: [])) } catch let e as AccountError where e == .cancelled {} catch {
                 self.error = error.localizedDescription
             }
         }

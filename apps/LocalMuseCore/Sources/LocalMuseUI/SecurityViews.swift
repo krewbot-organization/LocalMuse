@@ -428,7 +428,8 @@ struct NoticeCard: View {
     /// the new device sees its own notice too.
     private var removable: Device? {
         guard let a = card.notice?.action, a.kind == .removeDevice,
-              let d = session.devices.first(where: { $0.id == a.deviceId }), !d.isHost, !session.isThisDevice(d) else { return nil }
+              let d = session.devices.first(where: { $0.id == a.deviceId }), !d.isHost, !session.isThisDevice(d), !session.isGuestHere
+        else { return nil }
         return d
     }
 
@@ -474,7 +475,7 @@ struct NoticeCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(tint.opacity(0.2)))
-            .confirmationDialog(confirmRemove.map { "Remove \($0.name)?" } ?? "",
+            .confirmationDialog(confirmRemove.map { session.removeTitle($0) } ?? "",
                                 isPresented: .init(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }),
                                 titleVisibility: .visible) {
                 Button("Remove", role: .destructive) {
@@ -506,7 +507,7 @@ struct NoticeCard: View {
         Task {
             defer { busy = false }
             do {
-                try await session.removeDevice(d.id)
+                try await session.removeDevice(d)
             } catch is PasscodeCancelled {
             } catch {
                 // Already removed elsewhere, or a wrong passcode: said as the server says it.

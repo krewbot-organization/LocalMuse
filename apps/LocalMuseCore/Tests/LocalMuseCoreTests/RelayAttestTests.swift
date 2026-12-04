@@ -425,8 +425,8 @@ final class RelayAttestTests: XCTestCase {
         let h = try hosted()
         let account = try await signIn(i)
         var creds = try await AccountJoin.relayJoin(relayURL: relayURL, aid: h.aid, key: h.key, oh: h.oh,
-                                                    proof: AccountProof(apple: account.joinToken(), chain: account.chain),
-                                                    hello: RelayHello(name: "Hosted iPhone", platform: .iphone), client: i.client,
+                                                    proof: AccountProof(apple: account.joinToken(aid: h.aid), chain: account.chain),
+                                                    hello: RelayHello(name: "Hosted iPhone", platform: .iphone), tok: account.tokenId, client: i.client,
                                                     voucher: { did in try await account.voucher(did: did) })
         // As AccountJoin keeps it: the gateway from the account's status (D185), for vouchers later.
         let listed = try XCTUnwrap(account.status?.assistants.first { $0.aid == h.aid }, "the hosted assistant is on the account")

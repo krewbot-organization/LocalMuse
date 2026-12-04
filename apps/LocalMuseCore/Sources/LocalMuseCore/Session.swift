@@ -1283,9 +1283,9 @@ public final class Session {
                     if let j = c.join, let url = URL(string: j.relayUrl) {
                         // Moved to the cloud: joined through the owner's KrewBot account, this Mac's Apple sign-in and chain.
                         let account = KrewBotAccount.shared
-                        let proof = try await account.joinProof()
+                        let proof = try await account.joinProof(aid: j.aid)
                         creds = try await AccountJoin.relayJoin(relayURL: url, aid: j.aid, key: j.key, oh: j.oh, proof: proof, hello: hello,
-                                                                voucher: { did in try await account.voucher(did: did) })
+                                                                tok: account.tokenId, voucher: { did in try await account.voucher(did: did) })
                     } else {
                         let link = try PairingLink(link: c.link ?? "")
                         until = until ?? link.ticketExpiry ?? Date().addingTimeInterval(self.handoffWindow)
@@ -1785,6 +1785,23 @@ public final class Session {
     }
     public func removeDevice(_ id: String) async throws {
         try await conn().removeDevice(id, passcode: nil)
+    }
+    /// D240 (audit 13): on a hosted assistant, Remove of another owner device that came in through this device's account
+    /// removes it from the account (every assistant), as Settings → Account does; a guest's, or one paired another way,
+    /// only from this assistant.
+    public func removesFromAccount(_ d: Device, account: KrewBotAccount = .shared) -> Bool {
+        onHostedAssistant && !d.isGuest && !isThisDevice(d) && d.joinedVia == "account" && d.did != nil && account.approved
+            && d.account != nil && d.account == account.accountHash
+    }
+    public func removeDevice(_ d: Device, account: KrewBotAccount = .shared) async throws {
+        if removesFromAccount(d, account: account), let did = d.did { try await account.removeDevice(did: did) }
+        try await removeDevice(d.id)
+    }
+    /// The Remove confirmation's words (D240: an account-wide removal says so).
+    public func removeTitle(_ d: Device, account: KrewBotAccount = .shared) -> String {
+        if isThisDevice(d) { return "Remove this device? You'll need to pair it again to use it." }
+        if removesFromAccount(d, account: account) { return "Remove \(deviceLabel(d)) from your KrewBot account? It leaves all your assistants." }
+        return "Remove \(deviceLabel(d))?"
     }
     /// "Leave this assistant" (D196): a guest removes its own device; its channel may close before the answer.
     public func leave() async throws {

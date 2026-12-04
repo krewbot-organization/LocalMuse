@@ -54,7 +54,7 @@ public final class AccountJoin {
         join = { a, oh, proof in
             guard let url = URL(string: a.relayUrl) else { throw RelayError.badRelayURL }
             var creds = try await Self.relayJoin(relayURL: url, aid: a.aid, key: a.publicJwk, oh: oh, proof: proof, hello: await RelayHello.thisDevice,
-                                                 voucher: { did in try await account.voucher(did: did) })
+                                                 tok: await account.tokenId, voucher: { did in try await account.voucher(did: did) })
             // Hosted: its gateway, asked for a voucher past the relay's monthly limit later, by the pass (D185).
             creds.relay?.gatewayURL = a.gatewayUrl.flatMap(URL.init(string:)).flatMap(RelayPairingLink.gatewayURL)
             return creds
@@ -104,28 +104,30 @@ public final class AccountJoin {
         }
     }
 
-    /// Joins every assistant on the account not here yet, with `apple` (a fresh token for this device's key), or the
-    /// last one while it's fresh; without one, an approved device joins on its key alone (D202: a server bought or added
-    /// long after the sign-in joins with no sheet), and any other's wait as "Sign in again to add it" rows (D200). Asks for approval when one
-    /// says it's needed (D172), then tries those again with the same token (the assistant keeps it an hour, D184).
-    /// Then the most recently used comes to the front (D157).
-    public func joinAll(apple: String? = nil) async {
+    /// Joins every assistant on the account not here yet, each with the fresh token this device has for it (D239: made
+    /// for that assistant); without one, an approved device joins on its key alone (D202: a server bought or added long
+    /// after the sign-in joins with no sheet), and any other's wait as "Add your assistant" rows (D200). Asks for approval
+    /// when one says it's needed (D172), then tries those again with the same tokens (the assistant keeps them an hour,
+    /// D184). Then the most recently used comes to the front (D157).
+    public func joinAll() async {
         guard let status = account.status, let oh = account.accountHash, !connecting else { return }
         let todo = Self.missing(status.assistants, have: have()).filter { states[$0.aid] != .gone && $0.aid != ownAid }
-        let token = apple ?? account.freshJoinToken()
-        guard token != nil || account.approved else {
+        var tokens: [String: String] = [:]
+        for a in todo { tokens[a.aid] = account.freshJoinToken(aid: a.aid) }
+        let ready = todo.filter { tokens[$0.aid] != nil || account.approved }
+        for a in todo where tokens[a.aid] == nil && !account.approved && states[a.aid] == nil { states[a.aid] = .needsApple }
+        guard !ready.isEmpty else {
             if !todo.isEmpty { Self.log.info("no fresh Apple token and not approved: \(todo.count) wait for a sign-in") }
-            for a in todo where states[a.aid] == nil { states[a.aid] = .needsApple }
             return
         }
         connecting = true
         defer { connecting = false }
-        await run(todo, oh: oh, token: token)
-        let waiting = todo.filter { states[$0.aid] == .approval }
+        await run(ready, oh: oh, tokens: tokens)
+        let waiting = ready.filter { states[$0.aid] == .approval }
         if !waiting.isEmpty, !account.approved {
             do {
                 try await account.askForApproval()
-                await run(waiting, oh: oh, token: token)
+                await run(waiting, oh: oh, tokens: tokens)
             } catch {}
         }
         openMostRecent(status.assistants)
@@ -137,26 +139,27 @@ public final class AccountJoin {
         guard !busy else { return }
         adding = true
         defer { adding = false }
-        let token: String
-        do { token = try await account.joinToken() } catch {
+        do { _ = try await account.joinToken(aid: aid) } catch {
             Self.log.error("add \(aid, privacy: .public): no Apple token: \(String(describing: error), privacy: .public)")
             throw error
         }
-        if states[aid] == .gone { states[aid] = nil }
-        await joinAll(apple: token)
+        if states[aid] == .gone || states[aid] == .needsApple { states[aid] = nil }
+        await joinAll()
     }
 
     /// Signed out: nothing waits any more.
     public func reset() { states = [:] }
 
-    private func run(_ todo: [AccountStatus.Assistant], oh: String, token: String?) async {
-        let proof = AccountProof(apple: token, chain: account.chain)
+    private func run(_ todo: [AccountStatus.Assistant], oh: String, tokens: [String: String]) async {
+        let chain = account.chain
         for a in todo { states[a.aid] = .joining }
         let join = self.join
         await withTaskGroup(of: (String, Result<ServerCredentials, Error>).self) { group in
             for a in todo {
                 group.addTask {
-                    do { return (a.aid, .success(try await join(a, oh, proof))) } catch { return (a.aid, .failure(error)) }
+                    do { return (a.aid, .success(try await join(a, oh, AccountProof(apple: tokens[a.aid], chain: chain)))) } catch {
+                        return (a.aid, .failure(error))
+                    }
                 }
             }
             for await (aid, result) in group {
@@ -168,7 +171,7 @@ public final class AccountJoin {
                     states[aid] = Self.state(after: error)
                     Self.log.error("join \(aid, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                     // Refused (2026-12-02: bad_token seven times in a row): a new token next, not this one again.
-                    if let token, error is RelayError, states[aid] == .needsApple { account.dropJoinToken(token) }
+                    if let token = tokens[aid], error is RelayError, states[aid] == .needsApple { account.dropJoinToken(token) }
                 }
             }
         }
@@ -184,11 +187,11 @@ public final class AccountJoin {
     /// Joins one assistant through the relay (spec §5), then asks it who it is: the credentials to keep.
     /// Past the relay's monthly limit, `voucher` (the account's, D115) lets the device in.
     public nonisolated static func relayJoin(relayURL: URL, aid: String, key: PublicJWK, oh: String, proof: AccountProof,
-                                             hello: RelayHello, client: RelayClient? = nil,
+                                             hello: RelayHello, tok: String? = nil, client: RelayClient? = nil,
                                              voucher: (@Sendable (String) async throws -> String)? = nil) async throws -> ServerCredentials {
         let client = try client ?? RelayClient(identity: DeviceIdentity.load())
         let (relay, conn) = try await Pairing.whileWaking {
-            try await client.join(relayURL: relayURL, aid: aid, assistantKey: key, oh: oh, proof: proof, hello: hello, voucher: voucher)
+            try await client.join(relayURL: relayURL, aid: aid, assistantKey: key, oh: oh, proof: proof, hello: hello, tok: tok, voucher: voucher)
         }
         defer { conn.close() }
         let info = try await conn.serverInfo()

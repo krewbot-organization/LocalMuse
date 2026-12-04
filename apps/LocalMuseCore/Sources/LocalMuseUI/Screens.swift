@@ -167,7 +167,7 @@ struct DevicesView: View {
     private var account: KrewBotAccount { .shared }
 
     /// This device is a guest on a hosted assistant (D196): no Add device, no Remove; it can leave (Settings).
-    private var thisIsGuest: Bool { session.devices.first(where: session.isThisDevice)?.isGuest == true }
+    private var thisIsGuest: Bool { session.isGuestHere }
     /// A hosted assistant's owner device sees its devices in two parts, the owner's and the guests' (D196).
     private var owners: [Device] { session.devices.filter { !$0.isGuest } }
     private var guests: [Device] { session.devices.filter(\.isGuest) }
@@ -240,7 +240,7 @@ struct DevicesView: View {
                 guard let d = confirmRemove else { return }
                 Task {
                     do {
-                        try await session.removeDevice(d.id)
+                        try await session.removeDevice(d)
                         if session.isThisDevice(d) { onUnpair?() }
                     } catch { self.error = error.localizedDescription }
                 }
@@ -329,7 +329,7 @@ struct DevicesView: View {
 
     private var confirmTitle: String {
         guard let d = confirmRemove else { return "" }
-        return session.isThisDevice(d) ? "Remove this device? You'll need to pair it again to use it." : "Remove \(session.deviceLabel(d))?"
+        return session.removeTitle(d)
     }
 
     /// The list is the assistant's last word: while this device can't reach it, no row says "connected".

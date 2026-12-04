@@ -566,15 +566,18 @@ struct SettingsPageView: View {
                 Text("Their assistants can read your calendar at that level without asking you each time. Change it in Friends.")
             }
         }
-        PasscodeSettings(session: session)
+        // Audit 38, 39: the passcode and sharing are the owner's to set (a guest's device doesn't offer them).
+        if !session.isGuestHere { PasscodeSettings(session: session) }
         PowerSection(session: session)
         Section("Improve KrewBot") {
-            Toggle("Share conversations with the KrewBot team", isOn: .init(
-                get: { session.info?.shareConversations ?? false },
-                set: { on in run { try await session.setShareConversations(on) } }))
-                .disabled(session.info?.shareConversations == nil)
-            Text("Your conversations with the assistant go to the KrewBot team, so they can see what people ask and where it falls short. Passwords, keys and card numbers are removed first. Your name and email aren't added (this assistant is an anonymous ID), but what you write can mention people and things. Off: nothing is shared.")
-                .font(.caption).foregroundStyle(.secondary)
+            if !session.isGuestHere {
+                Toggle("Share conversations with the KrewBot team", isOn: .init(
+                    get: { session.info?.shareConversations ?? false },
+                    set: { on in run { try await session.setShareConversations(on) } }))
+                    .disabled(session.info?.shareConversations == nil)
+                Text("Your conversations with the assistant go to the KrewBot team, so they can see what people ask and where it falls short. Passwords, keys and card numbers are removed first. Your name and email aren't added (this assistant is an anonymous ID), but what you write can mention people and things. Off: nothing is shared.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             // Absent when this server can't send reports (or is older): nothing to switch.
             if let offers = session.info?.bugReports {
                 Toggle("Offer to send bug reports", isOn: .init(

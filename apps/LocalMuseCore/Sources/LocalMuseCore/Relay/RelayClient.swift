@@ -262,14 +262,15 @@ public final class RelayClient: Sendable {
                 Connection(relay: c))
     }
 
-    /// Joins the assistant `aid` through this device's KrewBot account (spec §5): an lm-join {aid, did, oh, iat, jti}
-    /// on the relay connect, the Apple token and chain in the hello. Refused with the assistant's codes
+    /// Joins the assistant `aid` through this device's KrewBot account (spec §5): an lm-join {aid, did, oh, iat, jti, tok}
+    /// on the relay connect (`tok`: its account token's ID, which the gateway checks before a wake, D242), the Apple
+    /// token and chain in the hello. Refused with the assistant's codes
     /// (`approval_needed`, `not_fresh`, `removed_key`, `account_off`, …) as RelayError.refused.
     /// `voucher`: past the relay's monthly limit, the account's voucher for this device (D115, `KrewBotAccount.voucher`).
     public func join(relayURL: URL, aid: String, assistantKey: PublicJWK, oh: String, proof: AccountProof, hello: RelayHello,
-                     timeout: TimeInterval = 30,
+                     tok: String? = nil, timeout: TimeInterval = 30,
                      voucher: (@Sendable (_ did: String) async throws -> String)? = nil) async throws -> (RelayCredentials, Connection) {
-        let join = try lmJoin(aid: aid, oh: oh)
+        let join = try lmJoin(aid: aid, oh: oh, tok: tok)
         var hello = hello
         hello.join = proof
         let c = try await connect(relayURL: relayURL, aid: aid, assistantKey: assistantKey, admission: .join(join), hello: hello, timeout: timeout,
@@ -278,9 +279,11 @@ public final class RelayClient: Sendable {
     }
 
     /// The relay-visible credential (spec §5.1), signed by this device's key.
-    func lmJoin(aid: String, oh: String) throws -> String {
-        try Signed.sign(.join, ["aid": .string(aid), "did": .string(identity.did), "oh": .string(oh), "iat": .number(now().rounded(.down)),
-                                "jti": .string(UUID().uuidString.lowercased())], with: identity.signer)
+    func lmJoin(aid: String, oh: String, tok: String? = nil) throws -> String {
+        var claims: Claims = ["aid": .string(aid), "did": .string(identity.did), "oh": .string(oh), "iat": .number(now().rounded(.down)),
+                              "jti": .string(UUID().uuidString.lowercased())]
+        if let tok { claims["tok"] = .string(tok) }
+        return try Signed.sign(.join, claims, with: identity.signer)
     }
 
     /// Reconnects with a stored pass. `automatic` (a reconnect nobody asked for: the watch heard the assistant
