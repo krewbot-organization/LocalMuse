@@ -74,17 +74,27 @@ final class SpaceWebTests: XCTestCase {
         """
         let controller = SpaceWebController(saveDelay: .milliseconds(50))
         let saved = expectation(description: "saved")
-        let linked = expectation(description: "link")
         var savedText: String?
-        var opened: URL?
+        var opened: [URL] = []
         controller.onSave = { savedText = $0; saved.fulfill() }
-        controller.onOpenLink = { opened = $0; linked.fulfill() }
+        controller.onOpenLink = { opened.append($0) }
         controller.load(html: page, state: #"{"n":1}"#)
-        await fulfillment(of: [saved, linked], timeout: 10)
+        await fulfillment(of: [saved], timeout: 10)
         try await Task.sleep(for: .seconds(1.5))
 
         XCTAssertEqual(savedText, #"{"n":2,"seen":true}"#)
-        XCTAssertEqual(opened?.absoluteString, "https://example.com/book")
+        // The page's own click opened nothing: a script could put the page's data in the link's address.
+        XCTAssertEqual(opened, [])
+        // The page can't pose as the user's click: the watcher's handler isn't in its world.
+        let seen = try await controller.webView.evaluateJavaScript("typeof window.webkit.messageHandlers.krewbotTap") as? String
+        XCTAssertEqual(seen, "undefined")
+        // The user's click (as the watcher reports it) opens that link in the browser.
+        _ = try await controller.webView.callAsyncJavaScript(
+            "window.webkit.messageHandlers.krewbotTap.postMessage(document.getElementById('l').href)",
+            arguments: [:], in: nil, contentWorld: controller.tapWorld)
+        _ = try await controller.webView.evaluateJavaScript("document.getElementById('l').click(); 1")
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(opened.map(\.absoluteString), ["https://example.com/book"])
         XCTAssertEqual(wire.count, 0, "the page reached the network")
         // Still the page itself: nothing navigated away.
         let href = try await controller.webView.evaluateJavaScript("location.href") as? String

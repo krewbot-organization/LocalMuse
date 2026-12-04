@@ -155,14 +155,21 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
 
     public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                        withCompletionHandler completionHandler: @escaping () -> Void) {
-        tapped(response.notification.request.content.userInfo, then: completionHandler)
+        let request = response.notification.request
+        tapped(request.content.userInfo, isPush: request.trigger is UNPushNotificationTrigger, then: completionHandler)
     }
+
+    /// The push keys, to check a push's signed alert again when it's tapped: set where the relay delivers pushes
+    /// (the published iPhone app); a self-built app's pushes come straight from its own server.
+    public var pushStore: RelayPushStore?
 
     /// A tap on a notification with this `userInfo` (from `LocalNotifications`, the Mac's reminders or the
     /// notification service extension): its action for RootView, which carries it out once the main chat is known
     /// (also when the tap launched the app), then `done`, both on the main thread. A notification without a chat
     /// opens the app as it is.
-    func tapped(_ info: [AnyHashable: Any], then done: @escaping () -> Void) {
+    func tapped(_ info: [AnyHashable: Any], isPush: Bool = false, then done: @escaping () -> Void) {
+        // A push acts only on what its signed alert says: the relay can skip the extension (or it ran out of time).
+        let info = isPush ? pushStore.map { SignedAlert.content(info, store: $0).userInfo } ?? info : info
         let action = AppAction(notification: info)
         let assistant = (info[NotificationKeys.assistant] as? String).flatMap { $0.isEmpty ? nil : $0 }
         DispatchQueue.main.async {
@@ -177,7 +184,7 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     }
 
     /// `tapped(_:then:)`, awaited.
-    func tapped(_ info: [AnyHashable: Any]) async {
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in tapped(info) { c.resume() } }
+    func tapped(_ info: [AnyHashable: Any], isPush: Bool = false) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in tapped(info, isPush: isPush) { c.resume() } }
     }
 }
