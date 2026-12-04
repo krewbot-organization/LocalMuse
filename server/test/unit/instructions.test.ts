@@ -153,3 +153,11 @@ test("a user who won't approve is told the card has Always allow (seen 2026-12-0
     "never suggest the card's Always allow unless the user says they don't want to approve (then say once, plainly, that the card has it)",
   );
 });
+
+test("hosted with storage mounted (cloud D227): large files go to the storage folder; without it, no mention", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { runsOn: "hosted", storageDir: "/data/files/storage" });
+  expect(text).toContain("anything over about 100 MB) go in /data/files/storage");
+  expect(text).toContain("resource_status shows how much of each limit is used");
+  expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain("/data/files/storage");
+});

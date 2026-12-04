@@ -1,0 +1,80 @@
+import { expect, test } from "bun:test";
+import { Quotas } from "../../src/core/quotas.ts";
+
+const GB = 1024 ** 3;
+
+function setup() {
+  const disks: Record<string, { total: number; free: number }> = {
+    "/data": { total: 10 * GB, free: 9 * GB },
+    "/data/files/storage": { total: 10 * GB, free: 10 * GB },
+  };
+  const mem = { total: 2 * GB, available: 2 * GB };
+  const dev = { cap: { mac: 2, mobile: 3 }, use: { mac: 0, mobile: 0 } };
+  let mounted = true;
+  const q = new Quotas({
+    volume: "/data",
+    storage: () => (mounted ? "/data/files/storage" : undefined),
+    memory: () => mem,
+    devices: () => dev,
+    statfs: (p) => {
+      const d = disks[p];
+      if (!d) throw new Error("ENOENT");
+      return d;
+    },
+  });
+  return { q, disks, mem, dev, unmount: () => (mounted = false) };
+}
+
+test("D229: the agent is told once at 80% and once at 95%, again only after use drops back", () => {
+  const { q, disks } = setup();
+  q.check();
+  expect(q.takeAgentNotes()).toEqual([]);
+  disks["/data/files/storage"]!.free = 1.5 * GB; // 85%
+  q.check();
+  const [note] = q.takeAgentNotes();
+  expect(note).toContain("Storage folder (/data/files/storage, the plan's limit): 85% used (8.5 GB of 10 GB)");
+  expect(note).toContain("ask before deleting");
+  q.check();
+  expect(q.takeAgentNotes()).toEqual([]);
+  disks["/data/files/storage"]!.free = 0.3 * GB; // 97%
+  q.check();
+  expect(q.takeAgentNotes()[0]).toContain(": 97% used");
+  // A small swing doesn't warn again; going back well under does.
+  disks["/data/files/storage"]!.free = 0.6 * GB; // 94%
+  q.check();
+  disks["/data/files/storage"]!.free = 0.3 * GB;
+  q.check();
+  expect(q.takeAgentNotes()).toEqual([]);
+  disks["/data/files/storage"]!.free = 5 * GB;
+  q.check();
+  disks["/data/files/storage"]!.free = 1.5 * GB;
+  q.check();
+  expect(q.takeAgentNotes()).toHaveLength(1);
+});
+
+test("D229: memory warns only when it stays high (three checks in a row)", () => {
+  const { q, mem } = setup();
+  mem.available = 0.2 * GB; // 90%
+  q.check();
+  q.check();
+  expect(q.takeAgentNotes()).toEqual([]);
+  mem.available = 2 * GB;
+  q.check();
+  mem.available = 0.2 * GB;
+  q.check();
+  q.check();
+  expect(q.takeAgentNotes()).toEqual([]);
+  q.check();
+  expect(q.takeAgentNotes()[0]).toContain("Memory: 90% used");
+});
+
+test("D229: devices at the cap warn; the status lists every quota; an unmounted folder is left out", () => {
+  const { q, dev, unmount } = setup();
+  dev.use.mobile = 3;
+  q.check();
+  expect(q.takeAgentNotes()[0]).toContain("Paired iPhones and iPads: 100% used (3 of 3)");
+  const status = q.status();
+  for (const label of ["Storage folder", "Assistant's disk", "Memory", "Paired Macs: 0 of 2"]) expect(status).toContain(label);
+  unmount();
+  expect(q.status()).not.toContain("Storage folder");
+});

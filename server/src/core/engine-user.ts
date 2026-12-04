@@ -53,16 +53,19 @@ export function shareWithEngine(paths: Paths, gid: number): void {
   for (const dir of [paths.userDir, paths.engineState, paths.run, engineHome(paths)]) shareTree(dir, gid);
 }
 
-/** Shares what the server user owns; what the engine user made (OpenCode's own folders) is already its. */
-function shareTree(dir: string, gid: number) {
-  if (statSync(dir).uid !== process.getuid!()) return;
+/**
+ * Shares what the server user owns; what the engine user made (OpenCode's own folders) is already its. Another file
+ * system inside (the hosted storage folder, set up shared at boot) is left as it is: walking it would touch every file.
+ */
+function shareTree(dir: string, gid: number, dev = statSync(dir).dev) {
+  if (statSync(dir).uid !== process.getuid!() || statSync(dir).dev !== dev) return;
   chownSync(dir, process.getuid!(), gid);
   // Bun's chmod drops the setgid bit, which keeps new files in the shared group: use chmod itself.
   if (Bun.spawnSync(["chmod", "2770", dir]).exitCode !== 0) throw new Error(`Couldn't share ${dir} with the engine user`);
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isSymbolicLink()) continue;
-    if (e.isDirectory()) shareTree(p, gid);
+    if (e.isDirectory()) shareTree(p, gid, dev);
     else if (statSync(p).uid === process.getuid!()) {
       chownSync(p, process.getuid!(), gid);
       chmodSync(p, (statSync(p).mode & 0o700) | ((statSync(p).mode & 0o700) >> 3));

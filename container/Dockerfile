@@ -8,11 +8,22 @@ WORKDIR /src
 COPY tailscale-helper/ .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /krewbot-tailscale .
 
+# JuiceFS for the hosted storage folder (container/storage.sh): v1.4.2 (pinned by commit), with only what it uses
+# (S3 and SQLite; the release's lite build tags but SQLite). 43 MB instead of the release's 120: a cold boot reads it
+# from disk, at ~17 MB/s on Base (measured 2026-12-04: the storage step 5.9 s with the release's binary).
+FROM golang:1.27.4-bookworm AS juicefs
+RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/juicedata/juicefs 46af7afa9f819b8c9ddafd475fb828d22fe9dd17 \
+ && git checkout -q FETCH_HEAD
+WORKDIR /src
+RUN go build -trimpath -ldflags="-s -w" -o /juicefs \
+    -tags nogateway,nowebdav,nocos,nobos,nohdfs,noibmcos,noobs,nooss,noqingstor,nosftp,noswift,noazure,nogs,noufile,nob2,nonfs,nodragonfly,nomysql,nopg,notikv,nobadger,noetcd,nocifs,nostorj,noqiniu,notos,noks3 . \
+ && /juicefs version
+
 FROM oven/bun:1.4.5
 # Xvfb: a virtual screen, so the browser runs with a real window (headless Chrome is what bot checks flag).
 # curl: the vault's plain sends run /usr/bin/curl (server/src/vault/plain-send.ts).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb nftables fonts-liberation fonts-noto-color-emoji \
+ && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb nftables fuse3 fonts-liberation fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/krewbot
@@ -28,6 +39,8 @@ ARG KREWBOT_VERSION=dev
 ENV KREWBOT_VERSION=$KREWBOT_VERSION
 COPY --from=helper /krewbot-tailscale bin/krewbot-tailscale
 COPY container/firewall.sh bin/firewall.sh
+COPY container/storage.sh bin/storage.sh
+COPY --from=juicefs /juicefs /usr/local/bin/juicefs
 
 # Fixed paths for the engine binaries, so sudo can allow exactly these two.
 RUN set -e; arch="$(uname -m)"; [ "$arch" = x86_64 ] && arch=x64; [ "$arch" = aarch64 ] && arch=arm64; \
@@ -64,6 +77,8 @@ RUN groupadd -g 2000 lmshare \
     '      echo "warning: can'"'"'t make $f private (a read-only mount?): make sure only its owner can read it" >&2' \
     '    fi' \
     '  done' \
+    '  # Hosted: the storage folder (cloud D227). Without it the server still starts; the folder stays unwritable.' \
+    '  if [ -e /run/secrets/krewbot_files ] && ! sh /opt/krewbot/bin/storage.sh; then echo "warning: no storage folder" >&2; fi' \
     '  for f in /run/krewbot/policy.json /run/krewbot/generation; do' \
     '    if [ -e "$f" ] && ! { chown root:root "$f" && chmod 0444 "$f"; } && [ "${KREWBOT_HOSTED:-}" = 1 ]; then exit 1; fi' \
     '  done' \

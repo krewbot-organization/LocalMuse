@@ -1,0 +1,33 @@
+// The hosted storage folder's boot step (container/storage.sh; cloud D227): what it accepts from the cloud's file.
+import { expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const SCRIPT = resolve(import.meta.dir, "../../../container/storage.sh");
+const check = (file: Record<string, unknown>) => {
+  const path = join(mkdtempSync(join(tmpdir(), "storage-")), "krewbot_files");
+  writeFileSync(path, JSON.stringify(file));
+  const r = Bun.spawnSync(["sh", SCRIPT, "--check"], { env: { KREWBOT_FILES_FILE: path, PATH: process.env.PATH! } });
+  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+};
+const FILE = {
+  endpoint: "https://fly.storage.tigris.dev",
+  bucket: "krewbot-staging-0b9c",
+  accessKeyId: "tid_eWgFsjELpIyQSuHOORFDySGJXWReXZybjQkrwHeGujprnGysVN",
+  // Tigris's secrets are base64-ish: a + in one disabled the storage folder (found on staging, 2026-12-03).
+  secretAccessKey: "tsec_ab+cd/ef-gh_ij=",
+  quotaGb: 10,
+};
+
+test("a Tigris key with + / = is accepted", () => {
+  expect(check(FILE)).toEqual({ code: 0, out: "storage: ok (krewbot-staging-0b9c, 10 GiB)\n" });
+});
+
+test("what could break out of the shell or the bucket is refused", () => {
+  expect(check({ ...FILE, secretAccessKey: "tsec_a'b" }).out).toContain("bad key");
+  expect(check({ ...FILE, accessKeyId: "tid_$(id)" }).out).toContain("bad key");
+  expect(check({ ...FILE, bucket: "../other" }).out).toContain("bad bucket");
+  expect(check({ ...FILE, endpoint: "http://plain.example" }).out).toContain("bad endpoint");
+  expect(check({ ...FILE, quotaGb: "10; rm" }).out).toContain("bad quota");
+});
