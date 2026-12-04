@@ -8,9 +8,12 @@ set -eu
 brew install xcodegen cmake ninja
 cd "$CI_PRIMARY_REPOSITORY_PATH/apps"
 scripts/build-libdatachannel.sh
-# The iPhone stays at 1.0, what TestFlight already has (a lower version never shows as an update on testers'
-# phones); Xcode Cloud's build number keeps going up, so every build is a new 1.0 (N). Owner's choice 2026-11-28.
-sed -i '' -e "s/^\( *MARKETING_VERSION:\).*/\1 \"1.0\"/" -e "s/^\( *CURRENT_PROJECT_VERSION:\).*/\1 \"${CI_BUILD_NUMBER:-1}\"/" project.yml
+# The iPhone's version is the release's (tag v1.0.1 → 1.0.1), so each App Store version can take its build: 1.0
+# is on the App Store (2026-12-04) and a new version must be higher. A build without a tag stays 1.0. Xcode
+# Cloud's build number keeps going up, so every build is a new X.Y.Z (N).
+version="${CI_TAG:-}"; version="${version#v}"
+case "$version" in [0-9]*.[0-9]*.[0-9]*) ;; *) version=1.0 ;; esac
+sed -i '' -e "s/^\( *MARKETING_VERSION:\).*/\1 \"$version\"/" -e "s/^\( *CURRENT_PROJECT_VERSION:\).*/\1 \"${CI_BUILD_NUMBER:-1}\"/" project.yml
 xcodegen
 # Xcode Cloud doesn't resolve packages by itself: it needs the project's Package.resolved, which a generated
 # project doesn't have. Ours is committed at apps/Package.resolved (Sparkle and FluidAudio, the packages from the internet).
