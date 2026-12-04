@@ -7,6 +7,15 @@ import XCTest
 @testable import LocalMuseCore
 
 final class AccountTests: XCTestCase {
+    override func tearDown() {
+        Self.removeAccountItems()
+        super.tearDown()
+    }
+
+    func testAccountTestsKeepTheirItemsOutOfTheAppsKeychain() {
+        XCTAssertEqual(KrewBotAccount.keychainService, "KrewBot.account.tests")
+    }
+
     struct Vectors: Decodable {
         struct Result: Decodable {
             let privateJwk: [String: String]
@@ -795,4 +804,14 @@ func XCTAssertThrowsErrorAsync(_ expr: @autoclosure () async throws -> some Any,
         _ = try await expr()
         XCTFail("no error thrown", file: file, line: line)
     } catch {}
+}
+
+extension XCTestCase {
+    /// Removes what account tests kept in the Keychain (F-7): everything under the tests' own service.
+    static func removeAccountItems() {
+        // Never the app's own service (a build where it isn't the tests' would sweep the person's items).
+        guard KrewBotAccount.keychainService.hasSuffix(".tests") else { return }
+        SecItemDelete(DataProtectionKeychain.scoped([kSecClass as String: kSecClassGenericPassword,
+                                                     kSecAttrService as String: KrewBotAccount.keychainService]) as CFDictionary)
+    }
 }

@@ -469,7 +469,8 @@ public final class KrewBotAccount {
         service = AccountService(base: cloud, post: service.post, patience: service.patience)
     }
 
-    static let keychainService = "KrewBot.account"
+    /// A test process gets its own (F-7), as RelayKeychain.service: tests never write the app's account items.
+    static let keychainService = "KrewBot.account" + (NSClassFromString("XCTestCase") == nil ? "" : ".tests")
     public var signedIn: Bool { saved != nil }
     /// Approved on the account (D172): it may approve others, and joins with its chain.
     public var approved: Bool { saved?.chain != nil }

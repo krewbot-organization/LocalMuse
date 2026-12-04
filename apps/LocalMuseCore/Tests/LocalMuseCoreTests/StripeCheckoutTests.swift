@@ -7,6 +7,11 @@ import XCTest
 @testable import LocalMuseUI
 
 final class StripeCheckoutTests: XCTestCase {
+    override func tearDown() {
+        Self.removeAccountItems()
+        super.tearDown()
+    }
+
     private func status(_ subscription: String?) throws -> AccountStatus {
         let sub = subscription.map { #","subscription":\#($0)"# } ?? ""
         let plain = #"{"code":"7Q4M-2XRT","emailPrivate":true,"autoJoin":false,"plan":"free","status":"active","features":{"moveToCloud":false,"cloudVouchers":false},"maxDevices":{"mac":2,"mobile":2},"hosted":[],"devices":[],"assistants":[{"aid":"A","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"relayUrl":"wss://relay.example","place":"hosted"\#(sub)}],"approvals":[]}"#
