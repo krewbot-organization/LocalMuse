@@ -260,25 +260,54 @@ final class OutboxTests: XCTestCase {
         XCTAssertTrue(Session(credentials: server.hostCredentials, draftStore: store).outbox.isEmpty, "nothing left to send")
     }
 
-    /// U6: the deadline doesn't fail a message while its send is under way (it may still get through); a message
-    /// that failed because the device needs pairing again says so (Pair, not Retry).
-    func testTheDeadlineWaitsForASendUnderWayAndPairingFailuresAreMarked() async throws {
+    /// U6: the deadline fails a message even while its send is under way (F-11); a message that failed because the
+    /// device needs pairing again says so (Pair, not Retry).
+    func testTheDeadlineFailsASendUnderWayAndPairingFailuresAreMarked() async throws {
         let s = Session(credentials: server.hostCredentials)
         s.outboxTimeout = 0.2
         s.enqueue("hello", in: "c1")
         s.outbox["c1"]![0].inFlight = true
-        try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertTrue(s.outbox["c1"]![0].isSending, "not failed while the send is under way")
-        XCTAssertTrue(s.outbox["c1"]![0].overdue)
+        try await eventually(5, "failed while the send is under way") { !s.outbox["c1"]![0].isSending }
+        XCTAssertEqual(s.outbox["c1"]![0].status, .failed(reason: "Test couldn't be reached."))
 
         s.outbox["c1"]![0].inFlight = false
         s.enqueue("second", in: "c1")
         try await eventually(5, "the second fails at its deadline") { !(s.outbox["c1"]![1].isSending) }
         XCTAssertFalse(s.outbox["c1"]![1].needsPairing)
 
+        s.enqueue("third", in: "c1")
         s.failOutbox("This device was removed.")
-        XCTAssertTrue(s.outbox["c1"]![0].needsPairing)
-        XCTAssertEqual(s.outbox["c1"]![0].status, .failed(reason: "This device was removed."))
+        XCTAssertTrue(s.outbox["c1"]![2].needsPairing)
+        XCTAssertEqual(s.outbox["c1"]![2].status, .failed(reason: "This device was removed."))
+    }
+
+    /// F-11: an assistant that's connected but never answers (a frozen server keeps its connection open) left the
+    /// message "Sending…" forever. At its deadline it's "Not delivered" with why; the late answer still delivers it,
+    /// shown once.
+    func testAMessageAnAssistantNeverAnswersFailsAtItsDeadlineAndALateAnswerDeliversItOnce() async throws {
+        let gate = Gate()
+        gate.reachable = true
+        let s = try session(gate)
+        let chat = server.info.mainChatId
+        s.start()
+        try await eventually(15, "connected") { s.state == .connected }
+        try await s.loadMessages(chat)
+        s.outboxTimeout = 1
+        let pid = server.process.processIdentifier
+        kill(pid, SIGSTOP) // the connection stays open, nothing answers
+        defer { kill(pid, SIGCONT) } // never left frozen: tearDown stops it
+
+        s.enqueue("anyone there?", in: chat)
+        try await eventually(5, "Not delivered at the deadline") { s.outbox[chat]?.first?.isSending == false }
+        XCTAssertEqual(s.state, .connected)
+        XCTAssertEqual(s.outbox[chat]?.first?.status, .failed(reason: "\(s.info?.assistantName ?? "Test") isn't responding. Try again."))
+
+        kill(pid, SIGCONT) // it answers after all
+        try await eventually(15, "delivered") { s.outbox[chat] == nil }
+        XCTAssertEqual(s.messages[chat]?.filter { $0.author == .user && $0.text == "anyone there?" }.count, 1, "shown once")
+        let texts = try await sentTexts(s)
+        XCTAssertEqual(texts.filter { $0 == "anyone there?" }.count, 1, "sent once")
+        s.stop()
     }
 
     /// U6: attachments of unsent messages don't survive a relaunch, and the chat is told how many went.

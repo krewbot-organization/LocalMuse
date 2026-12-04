@@ -146,6 +146,9 @@ final class StripeCheckoutTests: XCTestCase {
         let s = Stand()
         s.nudges = [.success(nil), .failure(.refused("try_later")), .failure(.unreachable), .success("A1")]
         let c = s.checkout()
+        // Four nudges must fit in the window even on a slow CI runner (60 ms didn't); it ends at the fourth anyway.
+        c.nudgeFor = .seconds(5)
+        c.giveUpAfter = .seconds(10)
         await c.buy()
         XCTAssertEqual(c.phase, .ready(aid: "A1"))
         XCTAssertEqual(s.nudged, 4, "try_later and no answer are asked again")
