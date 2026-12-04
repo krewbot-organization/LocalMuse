@@ -359,9 +359,19 @@ struct SecretRequestCard: View {
                 if card.done == true {
                     Label("Saved", systemImage: "checkmark.circle").foregroundStyle(MuseTheme.sage)
                 } else {
+                    // Where an app password goes (security audit 2026-12-03, #13): the servers, and a change to them.
+                    if let previous = s.previousServers {
+                        let next = s.servers?.summary ?? "\(s.preset == "yahoo" ? "Yahoo" : "iCloud")'s own servers"
+                        Label("Servers changed: from \(previous.summary) to \(next)", systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(MuseTheme.danger).fixedSize(horizontal: false, vertical: true)
+                    } else if let servers = s.servers {
+                        Label("Your password goes to \(servers.summary). Check these are your provider's.", systemImage: "server.rack")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     museSecureField(placeholder(s), text: $value).textFieldStyle(MuseFieldStyle())
                     HStack {
-                        Button("Save") { save(s) }.buttonStyle(MusePrimaryButtonStyle()).disabled(value.isEmpty || busy || !session.isConnected)
+                        Button(s.previousServers == nil ? "Save" : "Change servers and save") { save(s) }
+                            .buttonStyle(MusePrimaryButtonStyle()).disabled(value.isEmpty || busy || !session.isConnected)
                         if busy { ProgressView().controlSize(.small) }
                     }
                     Label("I'll never see what you type here.", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary)
@@ -390,7 +400,7 @@ struct SecretRequestCard: View {
         Task {
             defer { busy = false }
             do {
-                try await session.submitSecret(messageId, value: value)
+                try await session.submitSecret(messageId, value: value, confirmServers: s.previousServers != nil)
                 value = ""
             } catch is PasscodeCancelled {
             } catch {

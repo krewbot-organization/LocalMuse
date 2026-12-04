@@ -19,6 +19,13 @@ const TOKEN = `ghp_it's-"secret"\\x`; // quotes and a backslash on purpose
 const bash = (command: string) => ({ name: "Bash", input: { command } });
 const tools = (m: { parts: unknown[] }) => m.parts.filter((p): p is ToolPart => (p as ToolPart).type === "tool");
 const everything = () => JSON.stringify(t.fake.mainRequests.map((r) => r.body));
+/** As a card's Always saves it. */
+const always = (kind: string, scope: string) =>
+  (t.app.services.approvals as unknown as { db: { query: (q: string) => { run: (...a: unknown[]) => void } } }).db
+    .query("INSERT INTO always_allowed (kind, scope, created_at) VALUES (?, ?, ?)")
+    .run(kind, scope, Date.now());
+const pending = async (kind: string) =>
+  (await t.host.call("approvals.list", { status: "pending" })).approvals.filter((a) => a.kind === kind);
 
 describe("vault", () => {
   test("Settings saves entries; the list never has values", async () => {
@@ -51,6 +58,7 @@ describe("vault", () => {
     });
     try {
       const site = `http://127.0.0.1:${echo.port}`;
+      always("vault-unencrypted", site); // http:// asks (audit #41): the user said Always for it
       await t.host.call("vault.set", { name: "local-token", kind: "secret", site: "127.0.0.1", value: TOKEN });
       await t.host.call("vault.set", { name: "local-login", kind: "login", site: "127.0.0.1", username: "alex", password: "hunter2-pass" });
       t.fake.enqueue(
@@ -105,9 +113,11 @@ describe("vault", () => {
     expect(existsSync(leaked)).toBe(false);
     const cards = (await t.host.call("approvals.list", { status: "pending" })).approvals.filter((a) => a.kind === "vault-send");
     expect(cards.map((c) => c.action.split(": ").slice(1).join(": ")).sort()).toEqual([...sneaky].sort());
-    // Each card has an Always, for that secret to the host the command names (the owner, 2026-11-26).
+    // Each card has an Always, for that secret to the host the command names (the owner, 2026-11-26), and says
+    // it covers any command naming the host (security audit 2026-12-03, #18).
     for (const c of cards) {
       expect(c.scope).toBe("gh-token → github.com");
+      expect(c.alwaysLabel).toBe("Always use “gh-token” in commands that mention github.com");
       await t.host.call("approvals.decide", { id: c.id, decision: "reject" });
     }
   }, 60_000);
@@ -117,6 +127,7 @@ describe("vault", () => {
     const echo = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(`token is ${req.headers.get("x-token")}\n`) });
     try {
       await t.host.call("vault.set", { name: "local-token", kind: "secret", site: "127.0.0.1", value: TOKEN });
+      always("vault-unencrypted", `http://127.0.0.1:${echo.port}`);
       const command = `curl -s -H X-Token:{{vault:local-token}} http://127.0.0.1:${echo.port}/say`;
       t.fake.enqueue({ tools: [{ name: "Bash", input: { command, run_in_background: true } }] }, (req) => ({
         text: req.toolResults[0]!.text,
@@ -176,6 +187,61 @@ describe("vault", () => {
       expect(text).not.toMatch(/queued as/);
       expect(text).toContain("Authorization: Basic ••••");
       expect(text).not.toContain(Buffer.from("alex:hunter2-pass").toString("base64"));
+    } finally {
+      echo.stop(true);
+    }
+  }, 60_000);
+
+  // Security audit 2026-12-03, #41: a secret over http:// or -k never goes silently, even to its own site; the
+  // card's Always is for that exact site.
+  test("http:// and -k ask first, with an Always for that one site", async () => {
+    const echo = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok\n") });
+    try {
+      const site = `http://127.0.0.1:${echo.port}`;
+      const plain = `curl -s -H X-Token:{{vault:local-token}} ${site}/`;
+      const insecure = `curl -sk -m 2 -H X-Token:{{vault:local-token}} https://127.0.0.1:9/`;
+      t.fake.enqueue({ tools: [bash(plain), bash(insecure)] }, (req) => ({ text: req.toolResults.map((r) => r.text).join("\n---\n") }));
+      expect(textOf(await t.ask(t.mainChatId, "send it"))).toMatch(/queued as[\s\S]*queued as/);
+      const cards = (await pending("vault-unencrypted")).sort((a, b) => a.scope!.localeCompare(b.scope!));
+      expect(cards.map((c) => [c.scope, c.offersAlways])).toEqual([
+        [site, true],
+        ["https://127.0.0.1:9", true],
+      ]);
+      expect(cards[0]!.action).toBe(`Send the vault secret “local-token” without encryption to ${site}: ${plain}`);
+      for (const c of cards) await t.host.call("approvals.decide", { id: c.id, decision: "reject" });
+      // Always for the site: it runs with no card; https without -k never asked.
+      always("vault-unencrypted", site);
+      t.fake.enqueue({ tools: [bash(plain)] }, (req) => ({ text: req.toolResults[0]!.text }));
+      expect(textOf(await t.ask(t.mainChatId, "again"))).toContain("ok");
+      expect(await pending("vault-unencrypted")).toEqual([]);
+    } finally {
+      echo.stop(true);
+    }
+  }, 60_000);
+
+  // Security audit 2026-12-03, #12 and #18: -v with a secret isn't a plain send (it asks); once allowed, the Basic
+  // header curl prints is masked as curl encodes it (-u's value attached, or with no colon), and so is a
+  // command's own base64 of a value.
+  test("-v asks; the Basic header and a command's base64 of the value come back masked", async () => {
+    const echo = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok\n") });
+    try {
+      // localhost: 127.0.0.1 has an Always from before (the test above).
+      const url = `http://localhost:${echo.port}/`;
+      const commands = [`curl -svuX:{{vault:local-token}} ${url}`, `curl -sv -u {{vault:local-token}} ${url}`];
+      t.fake.enqueue({ tools: commands.map(bash) }, (req) => ({ text: req.toolResults.map((r) => r.text).join("\n---\n") }));
+      await t.ask(t.mainChatId, "verbose");
+      expect((await pending("vault-send")).map((c) => c.action.split(": ").slice(1).join(": ")).sort()).toEqual([...commands].sort());
+      for (const c of await pending("vault-send")) await t.host.call("approvals.decide", { id: c.id, decision: "reject" });
+      always("vault-send", "local-token → localhost");
+      t.fake.enqueue({ tools: [...commands, `printf %s {{vault:local-token}} | base64; : ${url}`].map(bash) }, (req) => ({
+        text: req.toolResults.map((r) => r.text).join("\n---\n"),
+      }));
+      const text = textOf(await t.ask(t.mainChatId, "verbose, allowed"));
+      expect(text).not.toMatch(/queued as/);
+      expect(text).toContain("Authorization: Basic ••••");
+      expect(text).not.toContain(Buffer.from(`X:${TOKEN}`).toString("base64"));
+      expect(text).not.toContain(Buffer.from(`${TOKEN}:`).toString("base64"));
+      expect(text).not.toContain(Buffer.from(TOKEN).toString("base64").slice(0, 12));
     } finally {
       echo.stop(true);
     }

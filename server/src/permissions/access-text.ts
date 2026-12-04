@@ -205,13 +205,15 @@ A server in a container has no sandbox: it always works with full access, under 
 - **A secret with no site** asks the first time it goes to a host; once approved, that host is remembered
   for it.
 - **Only a plain \`curl\` goes without asking** (not wget): one command, full \`https://\` URLs, no pipe,
-  redirect, \`&&\`, \`;\` or \`$VAR\` outside quotes, and only these options: \`-s -S -f -L -i -I -k -G -4
-  -6\`, \`--fail-with-body\`, \`--compressed\`, \`-H\` (not \`Host:\`), \`-d\`/\`--data*\`, \`--json\`, \`-X
+  redirect, \`&&\`, \`;\` or \`$VAR\` outside quotes, and only these options: \`-s -S -f -L -i -I -G -4
+  -6\` (an \`http://\` URL or \`-k\` asks: it goes without encryption; \`-v\` asks: it prints the request
+  headers), \`--fail-with-body\`, \`--compressed\`, \`-H\` (not \`Host:\`), \`-d\`/\`--data*\`, \`--json\`, \`-X
   METHOD\`, \`-u\`, \`-A\`, \`-e\`, \`-o file\` (the file name never holds the secret), \`-m\`/\`--max-time\`,
   \`--retry\`, \`--url-query\`, \`-w '%{http_code}'\` (and the reply's other numbers). To process the reply,
   save it (\`-o reply.json\`) and read it with a second command. With \`-L\`, put the secret only in \`-u\` or
   an \`Authorization\`/\`Cookie\` header (curl drops those on a redirect to another host). Anything else
-  asks; its card's Always covers that secret to that host (or, naming no host, in any command).
+  asks; its card's Always covers that secret in any command that mentions that host (or, naming no host, in
+  any command).
 
 ## Ask-only
 

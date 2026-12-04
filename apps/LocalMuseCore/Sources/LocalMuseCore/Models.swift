@@ -179,6 +179,10 @@ public struct SecretRequestInfo: Codable, Hashable, Sendable {
     public var model: String?
     public var email: String?
     public var preset: String?
+    /// mail-password with no preset: where the password goes, shown on the card for the user to confirm.
+    public var servers: MailServers?
+    /// The account's servers now, when the card would change them: "Servers changed", confirmed by its button.
+    public var previousServers: MailServers?
     /// Submitting needs the passcode.
     public var critical: Bool
     /// The last try failed (e.g. the provider refused the token).
@@ -670,6 +674,8 @@ public struct Approval: Codable, Identifiable, Hashable, Sendable {
     public var expiredReason: String?
     /// An editable card (a drafted answer to a friend): what approving sends; the user may change it.
     public var draft: String?
+    /// The Always button's own words ("Always use “gh” in commands that mention api.github.com"); nil: "Always allow".
+    public var alwaysLabel: String?
 }
 
 /// A kind the user set to Always (Settings → Privacy & Security, with "Back to Ask").
@@ -1502,7 +1508,7 @@ public struct MailServers: Codable, Hashable, Sendable {
     public struct Server: Codable, Hashable, Sendable {
         public var host: String
         public var port: Int
-        /// TLS from the start; false means STARTTLS (the server upgrades when it can).
+        /// TLS from the start; false means STARTTLS, required (no login in the clear).
         public var secure: Bool
         public init(host: String, port: Int, secure: Bool) { self.host = host; self.port = port; self.secure = secure }
     }
@@ -1510,6 +1516,10 @@ public struct MailServers: Codable, Hashable, Sendable {
     public var smtp: Server
     public var caldav: String?
     public init(imap: Server, smtp: Server, caldav: String?) { self.imap = imap; self.smtp = smtp; self.caldav = caldav }
+    /// "IMAP imap.example.com:993, SMTP smtp.example.com:465, calendar https://…" (a mail-password card).
+    public var summary: String {
+        "IMAP \(imap.host):\(imap.port), SMTP \(smtp.host):\(smtp.port)" + (caldav.map { ", calendar \($0)" } ?? "")
+    }
 }
 
 /// Providers with known servers (mirrors server/src/mail/presets.ts): the user only pastes an app password.

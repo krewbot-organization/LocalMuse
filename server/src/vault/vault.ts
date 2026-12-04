@@ -3,7 +3,7 @@ import type { EventHub } from "../core/events.ts";
 import type { Db } from "../db/database.ts";
 import type { VaultEntry, VaultKind } from "../protocol/models.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
-import { plainCommand, plainSendHosts, readPlainSend } from "./plain-send.ts";
+import { plainCommand, plainSendHosts, readPlainSend, shellWords, unencryptedSites } from "./plain-send.ts";
 
 export const VAULT_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 /** `{{vault:name}}`, `{{vault:name.username}}` or `{{vault:name.password}}` in a command. */
@@ -234,10 +234,13 @@ export class Vault {
     };
     // A plain send runs as it was checked: rebuilt from its words, with the system's program (plain-send.ts).
     const send = readPlainSend(command);
-    // -v shows -u's value as Basic base64: masked too (any word with a secret in it, as curl encodes it).
-    for (const w of send?.args ?? [])
-      if (new RegExp(PLACEHOLDER.source, "i").test(w))
-        mask.add(Buffer.from(w.replace(PLACEHOLDER, (_m, n: string, f?: string) => value(n, f))).toString("base64"));
+    // -v shows -u's value as Basic base64: masked as curl sends it (security audit 2026-12-03, #12), the value
+    // attached (-uX:…, -svuX:…) or the next word, and with the ":" curl adds when it has none.
+    const fill = (w: string) => w.replace(PLACEHOLDER, (_m, n: string, f?: string) => value(n, f));
+    for (const user of userValues(send?.args ?? shellWords(command) ?? command.split(/\s+/)))
+      if (new RegExp(PLACEHOLDER.source, "i").test(user))
+        for (const cred of user.includes(":") ? [fill(user)] : [fill(user), `${fill(user)}:`])
+          mask.add(Buffer.from(cred).toString("base64"));
     const out = send ? plainCommand(send, inline) : command.replace(PLACEHOLDER, (_m, n: string, f?: string) => inline(n, f));
     const envCommand = send ? plainCommand(send, variable) : command.replace(PLACEHOLDER, (_m, n: string, f?: string) => variable(n, f));
     const now = this.now();
@@ -319,6 +322,27 @@ export function plainSend(command: string): boolean {
   return readPlainSend(command) !== undefined;
 }
 
+/** The sites a plain send reaches without checked encryption (http://, -k); empty for any other command. */
+export function unencrypted(command: string): string[] {
+  const send = readPlainSend(command);
+  return send ? unencryptedSites(send) : [];
+}
+
+/** The values a curl command gives -u / --user: the next word, or attached in a cluster (-u…, -svu…). */
+function userValues(words: string[]): string[] {
+  const out: string[] = [];
+  words.forEach((w, i) => {
+    const next = words[i + 1];
+    if (w === "--user" || /^-[a-zA-Z0-9]*u$/.test(w)) {
+      if (next !== undefined) out.push(next);
+    } else {
+      const attached = /^-[a-zA-Z0-9]*?u(.+)$/.exec(w);
+      if (attached && !w.startsWith("--")) out.push(attached[1]!);
+    }
+  });
+  return out;
+}
+
 /** Where a plain send goes; undefined for any other command, or when it can't be told. */
 export function sendHosts(command: string): string[] | undefined {
   const send = readPlainSend(command);
@@ -364,11 +388,24 @@ export function maskDeep<T>(value: T, mask: string[]): T {
   return value;
 }
 
-/** A value as itself and percent-encoded (upper and lower case hex, a space as %20 or +). */
+/**
+ * A value as itself, percent-encoded (upper and lower case hex, a space as %20 or +), in hex, and in base64
+ * wherever it sits in what's encoded (security audit 2026-12-03, #18): at each of the 3 byte alignments, the
+ * characters that come from the value alone (`printf %s … | base64`, a Basic header, `xxd -p`).
+ */
 export function encodings(v: string): string[] {
   const enc = encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   const lower = enc.replace(/%[0-9A-F]{2}/g, (h) => h.toLowerCase());
-  return [...new Set([v, enc, lower, enc.replace(/%20/g, "+"), lower.replace(/%20/g, "+")])];
+  const bytes = Buffer.from(v);
+  const hex = bytes.toString("hex");
+  const base64 = [0, 1, 2]
+    .map((k) =>
+      Buffer.concat([Buffer.alloc(k), bytes])
+        .toString("base64")
+        .slice(Math.ceil((8 * k) / 6), Math.floor((8 * (k + bytes.length)) / 6)),
+    )
+    .filter((b) => b.length >= 4);
+  return [...new Set([v, enc, lower, enc.replace(/%20/g, "+"), lower.replace(/%20/g, "+"), hex, hex.toUpperCase(), ...base64])];
 }
 
 function shellQuote(s: string): string {

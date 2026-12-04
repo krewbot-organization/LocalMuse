@@ -164,8 +164,9 @@ Connections**:
   - They need an **app-specific password**, not the account password. iCloud: account.apple.com → Sign-In
     and Security → App-Specific Passwords. Yahoo: Account security → Generate app password.
   - Connecting: request_secret (kind `mail-password`) with the address and the preset `icloud` or `yahoo`; for
-    any other provider, the IMAP and SMTP servers (port 993 or 465 for TLS, others for STARTTLS), plus a CalDAV
-    URL if there are calendars. Or offer_setup `connection` `["imap"]` with the `provider`, where the user
+    any other provider, the IMAP and SMTP servers (port 993 or 465 for TLS, others for STARTTLS, which is
+    required), plus an https:// CalDAV URL if there are calendars. An iCloud or Yahoo address always uses its
+    preset; other servers show on the card for the user to confirm. Or offer_setup `connection` `["imap"]` with the `provider`, where the user
     enters everything. If you don't know which service they use, ask that. Connecting tests the login, and the
     CalDAV server when one is given.
   - "needs_reconnect" in krewbot_status: the sign-in expired or the password changed; the user re-adds the

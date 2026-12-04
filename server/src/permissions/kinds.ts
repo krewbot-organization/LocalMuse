@@ -68,6 +68,9 @@ export const KINDS = {
   // "<secrets> → any command" when the command names no host: an Always for one secret never covers another
   // (security review 2026-11-25; every card has an Always, the owner, 2026-11-26).
   "vault-send": { name: "Use a vault secret in a command", scope: "name" },
+  // A plain curl sending a vault secret over http:// or with -k (security audit 2026-12-03, #41). Scope: the
+  // exact site, "http://host:port".
+  "vault-unencrypted": { name: "Send a vault secret without encryption", scope: "name" },
   "install-skill": { name: "Install a skill", scope: "none" },
   // The person's attachments: each deletion is asked, never Always (decided 2026-11-25).
   "delete-attachments": { name: "Delete attachments", noAlways: true, scope: "none" },
@@ -196,15 +199,17 @@ export function describeKind(kind: string, scope: string): string {
   }
   if (k.scope === "tool") return appTools.describe(scope) ?? k.name;
   if (!scope) return k.name;
-  // "Send “gh” to api.github.com", "Use “gh” in any command"; "Open Notes", "Open .pdf files".
+  // "Use “gh” in commands that mention api.github.com" (the Always covers any command naming the host: said so,
+  // security audit 2026-12-03, #18), "Use “gh” in any command"; "Open Notes", "Open .pdf files".
   if (kind === "vault-send") {
     const [names = "", hosts = ""] = scope.split(" → ");
     const quoted = names
       .split(", ")
       .map((n) => `“${n}”`)
       .join(", ");
-    return hosts === "any command" ? `Use ${quoted} in any command` : `Send ${quoted} to ${hosts}`;
+    return hosts === "any command" ? `Use ${quoted} in any command` : `Use ${quoted} in commands that mention ${hosts}`;
   }
+  if (kind === "vault-unencrypted") return `${k.name} to ${scope}`;
   if (kind === "open-apps") return `Open ${scope}`;
   const preposition: Record<Scope, string> = {
     none: "",

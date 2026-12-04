@@ -506,7 +506,8 @@
   },
   "secrets.submit": {
     "messageId": "0mh8x2k1f0abcdefghijkl",
-    "value": "abcd-efgh-ijkl-mnop"
+    "value": "abcd-efgh-ijkl-mnop",
+    "confirmServers": true
   },
   "usage.get": {},
   "settings.setMetricsToken": { "token": "prom-example-token" }

@@ -1886,8 +1886,9 @@ public final class Session {
         keepOfflinePasscode(code)
     }
     public func undoSettings(_ messageId: String) async throws { info = try await conn().undoSettings(messageId) }
-    public func submitSecret(_ messageId: String, value: String) async throws {
-        _ = try await conn().submitSecret(messageId, value: value, passcode: nil)
+    /// `confirmServers`: the user confirmed a mail card's "Servers changed".
+    public func submitSecret(_ messageId: String, value: String, confirmServers: Bool = false) async throws {
+        _ = try await conn().submitSecret(messageId, value: value, confirmServers: confirmServers ? true : nil, passcode: nil)
     }
     public func setAssistantName(_ name: String) async throws { info = try await conn().setAssistantName(name) }
     public func setUserName(_ name: String) async throws { info = try await conn().setUserName(name) }

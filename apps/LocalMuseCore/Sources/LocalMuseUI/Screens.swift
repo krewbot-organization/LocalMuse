@@ -81,6 +81,7 @@ struct ApprovalCard: View {
 
     /// Driving an app (security audit #9, UX 5): Always for that app alone, which the sandbox then lets it drive.
     private var alwaysLabel: String {
+        if let label = approval.alwaysLabel { return label }
         if approval.kind == "control-apps", let app = approval.scope, !app.isEmpty { return "Always for \(app)" }
         return "Always allow"
     }

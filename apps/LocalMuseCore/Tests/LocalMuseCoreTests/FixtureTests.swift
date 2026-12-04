@@ -231,7 +231,7 @@ final class FixtureTests: XCTestCase {
             ("server.erase", EraseParams(confirm: "erase")),
             ("passcode.set", PasscodeSetParams(code: "2468", current: "1357")),
             ("settings.undo", ["messageId": M]),
-            ("secrets.submit", SecretParams(messageId: M, value: "abcd-efgh-ijkl-mnop", passcode: nil)),
+            ("secrets.submit", SecretParams(messageId: M, value: "abcd-efgh-ijkl-mnop", confirmServers: true, passcode: nil)),
             ("settings.setSearchKey", SearchKeyParams(service: "tavily", key: "tvly-example")),
             ("settings.setCheckIn", CheckInParams(enabled: true, startHour: 7, endHour: 22, everyHours: 2)),
             ("tailscale.login", AuthKeyParams(authKey: "tskey-auth-example")),
@@ -443,6 +443,21 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(a.devices.map(\.joinedVia), ["account", "invite"])
         XCTAssertEqual(a.owner?.hosted, true)
         XCTAssertEqual(a.publicJwk.x, "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU") // D185: the assistant's key
+    }
+
+    /// Security audit 2026-12-03: a vault card's Always says what it covers (#18); a mail card shows where the
+    /// password goes, and a change to an account's servers (#13).
+    func testAlwaysLabelAndMailServers() throws {
+        let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
+        let approvals = try JSONDecoder().decode(ApprovalsResult.self, from: JSONSerialization.data(withJSONObject: raw["approvals.list"]!))
+        XCTAssertEqual(approvals.approvals.last?.alwaysLabel, "Always use “gh” in commands that mention api.github.com")
+        let message = try JSONDecoder().decode(MessageResult.self, from: JSONSerialization.data(withJSONObject: raw["secrets.submit"]!)).message
+        let secret = message.parts.compactMap { part -> SecretRequestInfo? in
+            if case .card(let c) = part { return c.secret }
+            return nil
+        }.last
+        XCTAssertEqual(secret?.servers?.summary, "IMAP imap.example.org:993, SMTP smtp.example.org:587")
+        XCTAssertEqual(secret?.previousServers?.summary, "IMAP mail.example.org:993, SMTP mail.example.org:465, calendar https://dav.example.org")
     }
 
     /// relay.status carries the relay's device cap (D59) for "Add device".

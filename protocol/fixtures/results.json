@@ -371,6 +371,20 @@
         "kind": "friend-answer",
         "kindLabel": "Answer a friend's assistant",
         "draft": "Thursday works, after 7."
+      },
+      {
+        "id": 7,
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "tool": "Bash",
+        "action": "Use the vault secret “gh” with api.github.com in this command: curl -s -H \"Authorization: Bearer {{vault:gh}}\" https://api.github.com/user | jq .login",
+        "status": "pending",
+        "createdAt": 1762534800000,
+        "expiresAt": 1762794000000,
+        "kind": "vault-send",
+        "scope": "gh → api.github.com",
+        "kindLabel": "Use “gh” in commands that mention api.github.com",
+        "offersAlways": true,
+        "alwaysLabel": "Always use “gh” in commands that mention api.github.com"
       }
     ]
   },
@@ -2780,6 +2794,25 @@
             "critical": false
           },
           "done": true
+        },
+        {
+          "type": "card",
+          "card": "secret_request",
+          "secret": {
+            "kind": "mail-password",
+            "reason": "So I can read your work mail",
+            "email": "alex@example.org",
+            "servers": {
+              "imap": { "host": "imap.example.org", "port": 993, "secure": true },
+              "smtp": { "host": "smtp.example.org", "port": 587, "secure": false }
+            },
+            "previousServers": {
+              "imap": { "host": "mail.example.org", "port": 993, "secure": true },
+              "smtp": { "host": "mail.example.org", "port": 465, "secure": true },
+              "caldav": "https://dav.example.org"
+            },
+            "critical": false
+          }
         }
       ]
     }

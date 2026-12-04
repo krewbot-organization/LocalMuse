@@ -432,7 +432,11 @@ test("open and osascript: the everyday forms have an Always too", () => {
 });
 
 test("labels read as sentences", () => {
-  expect(describeKind("vault-send", "gh → api.github.com")).toBe("Send “gh” to api.github.com");
+  // Security audit 2026-12-03, #18: the Always covers any command naming the host, and says so.
+  expect(describeKind("vault-send", "gh → api.github.com")).toBe("Use “gh” in commands that mention api.github.com");
+  expect(describeKind("vault-unencrypted", "http://127.0.0.1:8080")).toBe(
+    "Send a vault secret without encryption to http://127.0.0.1:8080",
+  );
   expect(describeKind("vault-send", "a, b → any command")).toBe("Use “a”, “b” in any command");
   expect(describeKind("open-apps", ".pdf files")).toBe("Open .pdf files");
   expect(describeKind("open-apps", "Notes")).toBe("Open Notes");

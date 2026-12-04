@@ -8,6 +8,7 @@ import { checkSettings, SettingsSchema } from "../../settings/settings-file.ts";
 import { withApproval } from "../approval.ts";
 import { defineTool } from "../endpoint.ts";
 import { deviceLabel, deviceLabels } from "../../devices/names.ts";
+import { presetFor, sameServers, unencryptedServers } from "../../mail/presets.ts";
 
 /** Removes a mail and calendar account. */
 export async function removeAccount(s: Services, id: string): Promise<void> {
@@ -128,7 +129,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
       name: "request_secret",
       title: "Ask the user for a secret",
       description:
-        "Show a card with a field for a secret KrewBot needs: model-token (for provider, optionally model), tavily-key (web search fallback), mail-password (an app-specific password for an email account: iCloud/Yahoo preset or the servers). The value goes straight to the server; you never see it. Check the result later with krewbot_status. Never ask for a secret in the chat itself.",
+        "Show a card with a field for a secret KrewBot needs: model-token (for provider, optionally model), tavily-key (web search fallback), mail-password (an app-specific password for an email account: iCloud/Yahoo preset or the servers; an iCloud or Yahoo address always uses its preset; other servers are shown on the card for the user to confirm, always encrypted: TLS, or STARTTLS when secure is false, and an https:// CalDAV URL). The value goes straight to the server; you never see it. Check the result later with krewbot_status. Never ask for a secret in the chat itself.",
       input: {
         kind: z.enum(["model-token", "tavily-key", "mail-password"]),
         reason: z.string().min(3).max(300).describe("One line shown on the card"),
@@ -150,8 +151,17 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
       },
       handler: (ctx, a) => {
         if (a.kind === "model-token" && !a.provider) return { text: "Say which provider the token is for.", isError: true };
-        if (a.kind === "mail-password" && (!a.email || (!a.preset && !a.servers)))
+        if (a.kind === "mail-password" && (!a.email || (!a.preset && !a.servers && !presetFor(a.email))))
           return { text: "Give the email address and a preset or the servers.", isError: true };
+        // Where an app password goes is the user's to see (security audit 2026-12-03, #13): an iCloud or Yahoo
+        // address gets its preset; other servers go on the card, and a change to an account's servers says so.
+        const preset = a.email ? (presetFor(a.email) ?? a.preset) : undefined;
+        const servers =
+          a.kind === "mail-password" && a.email ? s.mailAccounts.serversFor(a.email, { preset, servers: a.servers }) : undefined;
+        const unencrypted = servers && unencryptedServers(servers);
+        if (unencrypted) return { text: `${unencrypted}.`, isError: true };
+        const saved = servers && s.mailAccounts.savedServers(a.email!);
+        const previousServers = saved && !sameServers(saved, servers) ? saved : undefined;
         s.chats.addMessage(ctx.chatId, "system", [
           {
             type: "card",
@@ -164,8 +174,9 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
               ...(a.provider ? { provider: a.provider } : {}),
               ...(a.model ? { model: a.model } : {}),
               ...(a.email ? { email: a.email.trim().toLowerCase() } : {}),
-              ...(a.preset ? { preset: a.preset } : {}),
-              ...(a.servers ? { servers: a.servers } : {}),
+              ...(a.kind === "mail-password" && preset ? { preset } : {}),
+              ...(a.kind === "mail-password" && !preset && servers ? { servers } : {}),
+              ...(previousServers ? { previousServers } : {}),
             },
           },
         ]);

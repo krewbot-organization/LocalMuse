@@ -99,7 +99,8 @@ const VALUES = new Set(
     " ",
   ),
 );
-// -v writes the request's headers to the output: masked like any output, and -u's base64 too (vault.ts).
+// -v writes the request's headers (a Basic header is the secret in base64): with a secret in it, a send isn't
+// plain and asks (security audit 2026-12-03, #12). --trace and --trace-ascii aren't listed at all.
 const FILE_VALUES = new Set(["output", "upload-file", "dump-header"]);
 const SHORT = new Set("sSfLiIkG46v");
 const SHORT_VALUE = new Set("HdXuoAemwFTD");
@@ -137,6 +138,8 @@ export interface PlainSend {
   args: string[];
   /** The words that are where the request goes (not flags or their values). */
   targets: string[];
+  /** -k / --insecure: TLS without checking the certificate. */
+  insecure: boolean;
 }
 
 const HAS_PLACEHOLDER = () => new RegExp(PLACEHOLDER.source, "i");
@@ -155,6 +158,8 @@ export function readPlainSend(command: string, binExists: (path: string) => bool
   // which curl drops there (since 7.83).
   let carried = false;
   let redirects = false;
+  let verbose = false;
+  let insecure = false;
   let pending: string | undefined; // the option whose value is the next word
   const valueOf = (short: string, v: string): boolean => {
     const option = LONG_OF[short] ?? short;
@@ -194,6 +199,8 @@ export function readPlainSend(command: string, binExists: (path: string) => bool
       const name = w.slice(2);
       if (FLAGS.has(name)) {
         if (name === "location") redirects = true;
+        if (name === "verbose") verbose = true;
+        if (name === "insecure") insecure = true;
         continue;
       }
       if (!VALUES.has(name)) return undefined;
@@ -210,11 +217,14 @@ export function readPlainSend(command: string, binExists: (path: string) => bool
       }
       if (!SHORT.has(letter)) return undefined;
       if (letter === "L") redirects = true;
+      if (letter === "v") verbose = true;
+      if (letter === "k") insecure = true;
     }
   }
   if (pending !== undefined) return undefined;
   if (redirects && carried) return undefined;
-  return { program: "curl", args, targets };
+  if (verbose && args.some((w) => HAS_PLACEHOLDER().test(w))) return undefined;
+  return { program: "curl", args, targets, insecure };
 }
 
 /** A -w format with only the reply's own numbers: no %{url}, %{json}, %output{file}, @file or %header{…}. */
@@ -249,6 +259,21 @@ export function plainSendHosts(send: PlainSend): string[] | undefined {
   }
   for (const w of send.args) for (const m of w.matchAll(URL_HOST)) hosts.push(m[1]!);
   return [...new Set(hosts.map((h) => h.toLowerCase().replace(/\.$/, "")))];
+}
+
+/**
+ * The sites a plain send reaches without checked encryption (security audit 2026-12-03, #41): each http://
+ * target, and every target with -k, as scheme://host:port. Empty when all of it goes over checked https.
+ */
+export function unencryptedSites(send: PlainSend): string[] {
+  const sites = send.targets.flatMap((t) => {
+    const m = /^(https?):\/\/(?:[^\s/?#@\\]*@)?(\[[^\]\s]+\]|[^\s/:?#@\\]+)(?::(\d+))?/i.exec(t);
+    if (!m) return [];
+    const scheme = m[1]!.toLowerCase();
+    if (scheme === "https" && !send.insecure) return [];
+    return [`${scheme}://${m[2]!.toLowerCase().replace(/\.$/, "")}:${m[3] ?? (scheme === "https" ? "443" : "80")}`];
+  });
+  return [...new Set(sites)];
 }
 
 /**
