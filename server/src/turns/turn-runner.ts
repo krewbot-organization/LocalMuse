@@ -684,7 +684,7 @@ export class TurnRunner {
       this.running.set(chatId, ctl);
       this.chats.setBusy(chatId, true);
       try {
-        if (items.length) await this.runTurn(chatId, items, ctl.signal, () => ctl.abort());
+        if (items.length) await this.runTurn(chatId, items, ctl.signal);
         else await this.runWake(chatId, ctl.signal, () => ctl.abort());
       } catch (err) {
         log.error("turn crashed", { chatId, error: String(err) });
@@ -1037,7 +1037,7 @@ export class TurnRunner {
     }
   }
 
-  private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal, stop: () => void) {
+  private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal) {
     const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
     const runtime = this.env.runtime();
     if (!runtime) {
