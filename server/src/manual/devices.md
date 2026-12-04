@@ -74,7 +74,7 @@
   something: opens the app or a window, sends, opens a chat. While it sleeps the Mac app watches the relay
   and connects as soon as the assistant wakes, so a scheduled task usually has the Mac tools: the task
   waits up to 5 seconds for a Mac that was connected in the last week. If the Mac is off, asleep without
-  network or hasn't been used for a week, the Mac tools say "Your Mac is offline": say so in the task's
+  network or hasn't been used for a week, the Mac tools say "Your Mac isn't connected": say so in the task's
   result instead of retrying. The iPhone doesn't do this; it reconnects when the user opens it.
 - **When a device stops connecting.** A device asks to pair again only when its pairing can't work any
   more: its pass doesn't check out, it was removed, or (pairing) the link's secret was wrong. A slow wake,

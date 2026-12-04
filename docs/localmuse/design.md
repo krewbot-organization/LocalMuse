@@ -1883,10 +1883,22 @@ Messages and container behaviour:
     server with "Save for this site" (saved only once the login works). Cookie import is done (below).
 - **Mac tools (approved 2026-11-07):** the Mac app registers the tools it can run over its own socket
   (`mac.register`); the server forwards each call as a `mac.call` event and waits up to 30 s for
-  `mac.result`. The server owns the definitions and rules; with no Mac connected the tools say "your Mac
-  is offline". Reads, and creating events (no guests), reminders and notes, just run; sending a message
+  `mac.result`. The server owns the definitions and rules; with no Mac connected the tools say "Your Mac
+  isn't connected". Reads, and creating events (no guests), reminders and notes, just run; sending a message
   asks. Messages turns on from an access card (`mac_request_access`) or Settings, once Full Disk Access is
   granted.
+- **Whose Mac (security #15, #27; UX review items 14–15, 2026-12-03):** the server keeps one Mac per Apple
+  account (the device's `account`; the owner's devices, and every device of an assistant on no account, share
+  one). A Mac tool runs only on the Mac of the person asking: the account of the device whose message started
+  the turn (`chats.asker`; a worker keeps its chat's as it was made, a scheduled task's runs its maker's,
+  `schedules.creator`; background work the owner's). No one's call reaches another person's Mac; with none
+  connected for them the tool says "Your Mac isn't connected", and each result says which Mac ran it. On the
+  Mac, an assistant gets its tools by default only if you own it (this Mac's own, or a hosted one you're the
+  owner of); any other, one you're a guest on too, needs "Let <name> use this Mac" (Settings → This Mac,
+  off by default). A Mac that isn't letting an assistant use it registers no tools (a guest's doesn't register
+  at all), and a call there posts a `mac_access` card of kind `this-mac`: "This Mac hasn't allowed <name> to use
+  it", with that switch. Messages is per assistant (the old one switch carried over as on for your own only).
+  `mac_cookies_read` names one site; an empty one is refused.
 - **Cookie import (approved 2026-11-07):** `browser_import_cookies(from, site, reason)` posts a card; on
   Import (with an "All sites" option and a warning) the Mac app reads and decrypts the cookies (Keychain
   prompt for Chrome, Arc, Brave and Edge; Full Disk Access for Safari) and sends them to the server

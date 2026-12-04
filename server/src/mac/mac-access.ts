@@ -12,7 +12,7 @@ import type { EventHub } from "../core/events.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import type { MacAccessKind, MacPermissionState, Message } from "../protocol/models.ts";
-import type { MacBridge } from "./mac-bridge.ts";
+import { type MacBridge, OWNER } from "./mac-bridge.ts";
 import { macPermissions } from "./mac-permissions.ts";
 
 const log = logger("mac");
@@ -46,6 +46,10 @@ export const ACCESS: Record<MacAccessKind, { title: string; what: string }> = {
   calendars: { title: "Let KrewBot use Calendar?", what: "access to Calendar (to read and add events)" },
   reminders: { title: "Let KrewBot use Reminders?", what: "access to Reminders (to read and add reminders)" },
   "login-item": { title: "Start KrewBot at login?", what: "Start at login" },
+  "this-mac": {
+    title: "This Mac hasn't allowed your assistant to use it",
+    what: "the user's OK on their Mac to use it (Settings → This Mac)",
+  },
 };
 
 export interface MacAccessDeps {
@@ -74,7 +78,8 @@ export class MacAccess {
   ask(chatId: string, kind: MacAccessKind, reason: string): string {
     const open = this.openCard(chatId, kind);
     const id = open?.message.id ?? this.post(chatId, kind, reason).id;
-    if (kind !== "messages") {
+    // Messages and this Mac are done by the Mac's own register (mac.register), not by polling.
+    if (kind !== "messages" && kind !== "this-mac") {
       this.asked.add(id);
       this.watch(id);
     }
@@ -99,10 +104,11 @@ export class MacAccess {
     return undefined;
   }
 
-  /** What the Mac says now; undefined when no Mac can tell. */
-  async state(kind: MacAccessKind): Promise<MacPermissionState | undefined> {
-    if (kind === "messages") return this.d.bridge.has("mac_messages_search") ? "on" : undefined;
-    const r = await macPermissions(this.d.bridge, [kind]);
+  /** What the Mac of `account` (the chat's asker, security #15) says now; undefined when no Mac can tell. */
+  async state(kind: MacAccessKind, account = OWNER): Promise<MacPermissionState | undefined> {
+    if (kind === "messages") return this.d.bridge.has("mac_messages_search", account) ? "on" : undefined;
+    if (kind === "this-mac") return this.d.bridge.connectedFor(account) && !this.d.bridge.notAllowed(account) ? "on" : undefined;
+    const r = await macPermissions(this.d.bridge, [kind], account);
     return r.permissions.find((p) => p.id === kind)?.state;
   }
 
@@ -110,13 +116,13 @@ export class MacAccess {
   async check(messageId: string): Promise<Message> {
     const found = findCard(this.d.chats, messageId, "mac_access", { open: true });
     const kind = found.card.access!.kind;
-    const state = await this.state(kind);
+    const state = await this.state(kind, this.d.chats.askerOf(found.message.chatId));
     if (state === "on") return this.done(found);
     if (state && state !== found.card.access!.state) {
       found.card.access = { ...found.card.access!, state };
       this.d.chats.updateMessage(found.message);
     }
-    if (kind !== "messages") this.watch(messageId);
+    if (kind !== "messages" && kind !== "this-mac") this.watch(messageId);
     return found.message;
   }
 
@@ -124,8 +130,16 @@ export class MacAccess {
   async remind(messageId: string): Promise<Message> {
     const kind = this.d.chats.getMessage(messageId).parts.find((p) => p.type === "card" && p.card in REMIND);
     const found = findCard(this.d.chats, messageId, kind?.type === "card" ? kind.card : "mac_access", { open: true });
-    if (!this.d.bridge.has(NOTIFY_TOOL)) throw RpcError.conflict("Your Mac isn't connected: open KrewBot on it.");
-    const r = await this.d.bridge.call(NOTIFY_TOOL, { ...REMIND[found.card.card]!(found.card), chatId: found.message.chatId });
+    const account = this.d.chats.askerOf(found.message.chatId);
+    // A Mac that hasn't let this assistant use it lists no tools, so it can't be reminded: it's done there, in Settings.
+    if (!this.d.bridge.has(NOTIFY_TOOL, account)) throw RpcError.conflict("Your Mac isn't connected: open KrewBot on it.");
+    const r = await this.d.bridge.call(
+      NOTIFY_TOOL,
+      { ...REMIND[found.card.card]!(found.card), chatId: found.message.chatId },
+      false,
+      undefined,
+      account,
+    );
     if (r.isError) throw RpcError.conflict(r.text);
     return found.message;
   }
@@ -183,7 +197,7 @@ export class MacAccess {
         const message = this.d.chats.getMessage(id);
         const card = message.parts.find((p): p is CardPart => p.type === "card" && p.card === "mac_access");
         if (!card || card.done) return this.stopWatching(id);
-        if ((await this.state(card.access!.kind)) === "on") {
+        if ((await this.state(card.access!.kind, this.d.chats.askerOf(message.chatId))) === "on") {
           const now = this.d.chats.getMessage(id);
           const current = now.parts.find((p): p is CardPart => p.type === "card");
           if (current && !current.done) this.done({ message: now, card: current });

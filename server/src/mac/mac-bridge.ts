@@ -10,6 +10,11 @@ export const MAC_CALL_TIMEOUT_MS = 30_000;
  * vouches for the server's assistant at the relay (design §4, "Assistant attestation"). Only that app lists it.
  */
 export const DEVICECHECK_TOOL = "mac_devicecheck_token";
+/**
+ * Whose Mac (security #15, UX item 15): the Apple account a device is on, as `Account.macAccount` names it. The
+ * owner's devices (and every device of an assistant on no account) share OWNER; a guest's are its own account.
+ */
+export const OWNER = "";
 
 interface Provider {
   connectionId: string;
@@ -17,6 +22,8 @@ interface Provider {
   send: (e: EventEnvelope) => void;
   /** The Mac app running this server (not a Mac paired to it): only it may vouch for the server (DeviceCheck). */
   isHost: boolean;
+  /** The Mac's name, said with each tool result. */
+  name: string;
 }
 
 interface Pending {
@@ -28,11 +35,13 @@ interface Pending {
 /**
  * The Mac tools' bridge (design §13, decisions of 2026-11-07). The Mac app registers the tools it can run
  * over its own socket; each call goes to it as a `mac.call` event and comes back as `mac.result`. The
- * server owns the tools' definitions and permission rules; the Mac only runs them. With no Mac connected
- * (a container whose Mac is away), calls say so.
+ * server owns the tools' definitions and permission rules; the Mac only runs them. One Mac per Apple account
+ * (security #15): a call runs only on the Mac of the account asking, never another person's. With no Mac
+ * connected for that account (a container whose Mac is away), calls say so. A Mac that registers no tools is
+ * there but hasn't let this assistant use it (security #27).
  */
 export class MacBridge {
-  private provider: Provider | undefined;
+  private providers = new Map<string, Provider>();
   private pending = new Map<string, Pending>();
   private registeredListeners = new Set<() => void>();
   /** Connections whose Mac said its screen is locked (D137): kept apart, as the lock can come before the register. */
@@ -41,12 +50,26 @@ export class MacBridge {
 
   constructor(private readonly timeoutMs = MAC_CALL_TIMEOUT_MS) {}
 
-  /** The latest Mac to register wins; a re-register from the same connection replaces its list. */
-  register(connectionId: string, tools: string[], send: (e: EventEnvelope) => void, isHost = false): void {
-    if (this.provider && this.provider.connectionId !== connectionId)
-      this.failPending(this.provider.connectionId, "Your Mac reconnected; try again.");
+  /**
+   * The account's latest Mac to register wins; a re-register from the same connection replaces its list. A Mac
+   * that registers no tools (not allowed here) never displaces one of the same account that runs them.
+   */
+  register(
+    connectionId: string,
+    tools: string[],
+    send: (e: EventEnvelope) => void,
+    isHost = false,
+    account = OWNER,
+    name = "your Mac",
+  ): void {
+    const current = this.providers.get(account);
+    if (current && current.connectionId !== connectionId) {
+      if (!tools.length && current.tools.size) return;
+      this.failPending(current.connectionId, "Your Mac reconnected; try again.");
+    }
+    for (const [a, p] of this.providers) if (p.connectionId === connectionId && a !== account) this.providers.delete(a);
     const before = this.locked;
-    this.provider = { connectionId, tools: new Set(tools), send, isHost };
+    this.providers.set(account, { connectionId, tools: new Set(tools), send, isHost, name });
     log.info("mac tools registered", { tools: tools.length });
     if (this.locked !== before) for (const l of this.lockListeners) l(this.locked);
     for (const l of this.registeredListeners) l();
@@ -69,9 +92,10 @@ export class MacBridge {
     if (this.locked !== before) for (const l of this.lockListeners) l(this.locked);
   }
 
-  /** The Mac that runs the tools has its screen locked: someone has to unlock it for what only it can do. */
+  /** The owner's Mac that runs the tools has its screen locked: someone has to unlock it for what only it can do. */
   get locked(): boolean {
-    return !!this.provider && this.lockedConnections.has(this.provider.connectionId);
+    const p = this.providers.get(OWNER);
+    return !!p && this.lockedConnections.has(p.connectionId);
   }
 
   onLockChanged(listener: (locked: boolean) => void): () => void {
@@ -82,29 +106,56 @@ export class MacBridge {
   unregister(connectionId: string): void {
     const before = this.locked;
     this.lockedConnections.delete(connectionId);
-    if (this.provider?.connectionId !== connectionId) return;
-    this.provider = undefined;
+    const account = [...this.providers].find(([, p]) => p.connectionId === connectionId)?.[0];
+    if (account === undefined) return;
+    this.providers.delete(account);
     this.failPending(connectionId, "Your Mac disconnected before answering.");
     if (before) for (const l of this.lockListeners) l(false);
   }
 
+  /** Some Mac is connected (anyone's). */
   get connected(): boolean {
-    return !!this.provider;
+    return this.providers.size > 0;
   }
 
-  has(tool: string): boolean {
-    return !!this.provider?.tools.has(tool);
+  /** The account's Mac is connected (allowed here or not). */
+  connectedFor(account = OWNER): boolean {
+    return this.providers.has(account);
+  }
+
+  /** The account's Mac is connected but hasn't let this assistant use it (it registered no tools). */
+  notAllowed(account = OWNER): boolean {
+    return this.providers.get(account)?.tools.size === 0;
+  }
+
+  /** The account's Mac's name (said with each tool result). */
+  nameOf(account = OWNER): string | undefined {
+    return this.providers.get(account)?.name;
+  }
+
+  has(tool: string, account = OWNER): boolean {
+    return !!this.providers.get(account)?.tools.has(tool);
   }
 
   /** The Mac app running this server can run `tool` now. */
   hostHas(tool: string): boolean {
-    return !!this.provider?.isHost && this.provider.tools.has(tool);
+    const p = this.providers.get(OWNER);
+    return !!p?.isHost && p.tools.has(tool);
   }
 
-  /** `changes`: the tool does something (a message, an event); a timeout must not invite a blind retry. */
-  async call(tool: string, args: Record<string, unknown>, changes = false, timeoutMs = this.timeoutMs): Promise<ToolResult> {
-    const p = this.provider;
-    if (!p) return { text: "Your Mac is offline: Mac tools work only while KrewBot is open on your Mac.", isError: true };
+  /**
+   * Runs `tool` on the Mac of `account` (the person asking), never on another account's. `changes`: the tool does
+   * something (a message, an event); a timeout must not invite a blind retry.
+   */
+  async call(
+    tool: string,
+    args: Record<string, unknown>,
+    changes = false,
+    timeoutMs = this.timeoutMs,
+    account = OWNER,
+  ): Promise<ToolResult> {
+    const p = this.providers.get(account);
+    if (!p) return { text: "Your Mac isn't connected: Mac tools work only while KrewBot is open on your own Mac.", isError: true };
     if (!p.tools.has(tool)) return { text: `Your Mac can't run ${tool} right now.`, isError: true };
     const callId = randomToken(12);
     return new Promise<ToolResult>((resolve) => {

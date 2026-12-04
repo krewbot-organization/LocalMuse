@@ -2,7 +2,7 @@
 // a site, the connected Mac app reads that site's cookies from the user's Chrome and they go into the
 // server's browser. Fresh each time, so logins and bot-check clearance follow the user's own browsing.
 import { logger } from "../core/log.ts";
-import type { MacBridge } from "../mac/mac-bridge.ts";
+import { type MacBridge, OWNER } from "../mac/mac-bridge.ts";
 import type { Cookie } from "../protocol/models.ts";
 import type { Browsers } from "./browsers.ts";
 
@@ -22,10 +22,11 @@ export function siteOf(url: string): string | undefined {
  * Brings the site's cookies over from the Mac, when one is connected. Best effort: without a Mac, or if
  * it doesn't answer, the page opens anyway. Returns how many cookies came over.
  */
-export async function loginsFromMac(mac: MacBridge, browsers: Browsers, url: string): Promise<number> {
+export async function loginsFromMac(mac: MacBridge, browsers: Browsers, url: string, account = OWNER): Promise<number> {
   const site = siteOf(url);
-  if (!site || !mac.has("mac_cookies_read")) return 0;
-  const r = await mac.call("mac_cookies_read", { site });
+  // Only the asker's own Mac (security #15): never another person's logins.
+  if (!site || !mac.has("mac_cookies_read", account)) return 0;
+  const r = await mac.call("mac_cookies_read", { site }, false, undefined, account);
   if (r.isError) {
     log.info("logins from the Mac: not available", { site, why: r.text.slice(0, 200) });
     return 0;

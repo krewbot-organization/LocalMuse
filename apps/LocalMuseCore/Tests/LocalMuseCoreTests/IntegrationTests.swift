@@ -547,9 +547,8 @@ final class StepLog: @unchecked Sendable {
 @MainActor
 final class LockTestMacHost: MacHost {
     var availableTools: [String] { [] }
-    var messagesEnabled: Bool { false }
+    var messagesReadable: Bool { false }
     func run(tool: String, args: [String: JSONValue]) async -> MacToolResult { MacToolResult(text: "no", isError: true) }
     func enableMessages() async throws {}
-    func disableMessages() {}
     func readCookies(from browser: CookieBrowser, site: String?) async throws -> [Cookie] { [] }
 }

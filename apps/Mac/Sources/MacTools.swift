@@ -15,7 +15,6 @@ import SQLite3
 final class MacToolsHost: MacHost {
     private let events = EKEventStore()
     private let contacts = CNContactStore()
-    private static let messagesKey = "macMessages"
 
     static let baseTools = [
         "mac_calendar_events", "mac_calendar_create", "mac_reminders_list", "mac_reminder_create", "mac_reminder_complete",
@@ -51,10 +50,11 @@ final class MacToolsHost: MacHost {
         "mac_window_screenshot": "screen-recording",
         "mac_message_send": "automation-messages",
     ]
-    static let messagesTools = ["mac_messages_search", "mac_messages_chats", "mac_messages_read", "mac_messages_attachment", "mac_message_send"]
+    static let messagesTools = MacUse.messagesTools
     static let maxText = 40_000
 
-    var messagesEnabled: Bool { UserDefaults.standard.bool(forKey: Self.messagesKey) && Messages.readable }
+    /// Each assistant gets Messages only with its own switch (MacUse, security #27); this is what Full Disk Access allows.
+    var messagesReadable: Bool { Messages.readable }
     /// Not an agent tool: a fresh DeviceCheck token, so the server this app runs can attest its assistant with the
     /// relay without asking anyone (design §4, "Assistant attestation"). Only the published build lists it (a
     /// self-built app's tokens never check out), and only where DeviceCheck works; the server takes it only from
@@ -62,17 +62,14 @@ final class MacToolsHost: MacHost {
     static let deviceCheckTool = "mac_devicecheck_token"
     var deviceCheckTools: [String] { PublishedBuild.isPublished && DCDevice.current.isSupported ? [Self.deviceCheckTool] : [] }
 
-    var availableTools: [String] { Self.baseTools + (messagesEnabled ? Self.messagesTools : []) + deviceCheckTools }
+    var availableTools: [String] { Self.baseTools + (messagesReadable ? Self.messagesTools : []) + deviceCheckTools }
 
     func enableMessages() async throws {
         guard Messages.readable else {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
             throw ToolError("Turn on Full Disk Access for KrewBot in System Settings (it just opened), then press Turn on again.")
         }
-        UserDefaults.standard.set(true, forKey: Self.messagesKey)
     }
-
-    func disableMessages() { UserDefaults.standard.set(false, forKey: Self.messagesKey) }
 
     func appleAccess(_ connection: String) -> AppleAccess {
         switch connection {
@@ -157,7 +154,11 @@ final class MacToolsHost: MacHost {
             // One site's cookies from the user's Chrome (or the browser and profile named), as JSON (the
             // server's browser takes them as is).
             let browser = a.optional("browser").flatMap(CookieBrowser.init(rawValue:)) ?? .chrome
-            let cookies = try await readCookies(from: browser, site: try a.string("site"), profile: a.optional("profile"))
+            // One specific site, never every site's (security #27). shortcut: any dotted name passes, a public suffix
+            // ("co.uk") too; the server's own callers already ask for registrable sites only.
+            let site = try a.string("site").trimmingCharacters(in: .whitespaces).lowercased()
+            guard site.contains("."), !site.hasPrefix("."), !site.hasSuffix(".") else { throw ToolError("Name one site, e.g. example.com.") }
+            let cookies = try await readCookies(from: browser, site: site, profile: a.optional("profile"))
             let json = try JSONEncoder().encode(cookies)
             return MacToolResult(text: String(decoding: json, as: UTF8.self))
         case "mac_cookie_profiles":

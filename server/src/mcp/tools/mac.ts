@@ -65,13 +65,27 @@ export function macTools(
   access: MacAccess,
   /** Whether the user has a Mac (this one, or a paired one): without one, no mac_* tool is offered. */
   hasMac: () => boolean = () => true,
+  /** The assistant's name, for "This Mac hasn't allowed <name> to use it". */
+  name: () => string = () => "KrewBot",
 ) {
-  /** Runs it on the Mac; one that needs a permission macOS hasn't granted asks with a card and stops (design §13). */
+  /** Whose Mac: the one on the asker's Apple account, never anyone else's (security #15). */
+  const asker = (ctx: McpCallContext) => chats.askerOf(ctx.chatId);
+  /**
+   * Runs it on the asker's Mac, saying which Mac it ran on; one that needs a permission macOS hasn't granted asks
+   * with a card and stops (design §13).
+   */
   const call = async (ctx: McpCallContext, tool: string, title: string, args: Record<string, unknown>) => {
-    const r = await bridge.call(tool, args, CHANGES.has(tool));
-    if (!r.needs) return r;
-    return { text: access.ask(ctx.chatId, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true };
+    const account = asker(ctx);
+    const r = await bridge.call(tool, args, CHANGES.has(tool), undefined, account);
+    if (r.needs) return { text: access.ask(ctx.chatId, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true };
+    const mac = bridge.nameOf(account);
+    return mac ? { ...r, text: `${r.text}\n(Ran on ${mac}.)` } : r;
   };
+  /** The asker's Mac is there but hasn't let this assistant use it (security #27): a card asks for its switch. */
+  const notAllowed = (ctx: McpCallContext): ToolResult | undefined =>
+    bridge.notAllowed(asker(ctx))
+      ? { text: access.ask(ctx.chatId, "this-mac", `This Mac hasn't allowed ${name()} to use it.`), isError: true }
+      : undefined;
   /**
    * System permissions first, then the action: when the Mac says macOS hasn't granted what the tool needs,
    * its card asks for that and nothing is queued, so "Don't allow" there leaves no action card behind.
@@ -79,13 +93,16 @@ export function macTools(
   const first = async (ctx: McpCallContext, tool: string, title: string): Promise<ToolResult | undefined> => {
     const kind = NEEDS[tool];
     if (!kind) return undefined;
-    const state = await access.state(kind);
+    const state = await access.state(kind, asker(ctx));
     if (state !== "off" && state !== "not-asked") return undefined;
     return { text: access.ask(ctx.chatId, kind, `${title}: macOS needs your OK on your Mac first.`), isError: true };
   };
   const run = (tool: string, title: string) => async (ctx: McpCallContext, args: Record<string, unknown>) => {
-    if (MESSAGES_TOOLS.includes(tool) && bridge.connected && !bridge.has(tool)) {
-      if (bridge.has("mac_messages_search"))
+    const blocked = notAllowed(ctx);
+    if (blocked) return blocked;
+    const account = asker(ctx);
+    if (MESSAGES_TOOLS.includes(tool) && bridge.connectedFor(account) && !bridge.has(tool, account)) {
+      if (bridge.has("mac_messages_search", account))
         return { text: "KrewBot on the user's Mac is too old for this: ask them to update it.", isError: true };
       return { text: "Messages is off. Ask the user to turn it on with mac_request_access.", isError: true };
     }
@@ -275,14 +292,17 @@ export function macTools(
       handler: async (ctx, args) => {
         if (!args.to === !args.chat) return { text: "Give exactly one of `to` (a person) or `chat` (a chat id).", isError: true };
         if (!args.text && !args.file) return { text: "Nothing to send: give `text`, `file` or both.", isError: true };
-        if (bridge.connected && !bridge.has("mac_message_send"))
+        const blocked = notAllowed(ctx);
+        if (blocked) return blocked;
+        const account = asker(ctx);
+        if (bridge.connectedFor(account) && !bridge.has("mac_message_send", account))
           return { text: "Messages is off. Ask the user to turn it on with mac_request_access.", isError: true };
         const missing = await first(ctx, "mac_message_send", "Sending a message");
         if (missing) return missing;
         // A chat's card names it and every member; Always covers that chat with those members only (messages D4).
         let recipient = args.to ?? "";
         if (args.chat) {
-          const found = await bridge.call("mac_messages_chats", { chat: args.chat, limit: 1 }, false);
+          const found = await bridge.call("mac_messages_chats", { chat: args.chat, limit: 1 }, false, undefined, account);
           const line = found.isError ? "" : found.text.split("\n")[0]!;
           if (!line.includes(`[${args.chat}]`))
             return { text: `No chat ${args.chat} on the Mac: find it with mac_messages_chats.`, isError: true };
@@ -321,8 +341,10 @@ export function macTools(
         reason: z.string().min(3).max(300).describe("One line on why, shown on the card"),
       },
       handler: (ctx, { kind, reason }) => {
+        const blocked = notAllowed(ctx);
+        if (blocked) return blocked;
         if (kind === "messages") {
-          if (bridge.has("mac_messages_search")) return { text: "Messages is already on." };
+          if (bridge.has("mac_messages_search", asker(ctx))) return { text: "Messages is already on." };
           chats.addMessage(ctx.chatId, "system", [{ type: "card", card: "mac_access", access: { kind, reason } }]);
           return { text: "A card asking to turn on Messages is showing in the chat. Stop here; you'll be told when it's on." };
         }

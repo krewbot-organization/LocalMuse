@@ -63,8 +63,8 @@ export function browserTools(
   profiles?: ProfileChoice,
   /** KrewBot's own browser on a Mac: signed in to each site from the user's profiles, asked with a card. */
   siteLogins?: SiteLogins,
-  /** Before opening a site: bring its logins over (a server's browser, from the user's Mac). */
-  logins?: (url: string) => Promise<unknown>,
+  /** Before opening a site: bring its logins over (a server's browser, from the asking user's Mac). */
+  logins?: (url: string, chatId: string) => Promise<unknown>,
   /** The user's own Chrome: asks for everything it still needs before the first browser opens. */
   setup?: ChromeSetup,
   /** The user's own Chrome: which of their profiles a page opens in. */
@@ -222,7 +222,7 @@ export function browserTools(
     if (url !== "about:blank") {
       const ask = await siteLogins?.before(chatId, url);
       if (ask) return ask;
-      await logins?.(url).catch(() => {});
+      await logins?.(url, chatId).catch(() => {});
     }
     try {
       return await browsers.openPage(chatId, url === "about:blank" ? url : checkUrl(url));
@@ -269,7 +269,8 @@ export function browserTools(
   if (gate)
     gate.hooks = {
       open: openFor,
-      beforeNavigate: async (chatId, url) => (await siteLogins?.before(chatId, url)) ?? (await logins?.(url).catch(() => {}), undefined),
+      beforeNavigate: async (chatId, url) =>
+        (await siteLogins?.before(chatId, url)) ?? (await logins?.(url, chatId).catch(() => {}), undefined),
       // The harness has no bot-check step of its own: a captcha after its navigation borrows the site's
       // cookies and loads the page again; the agent sees the page as it is when it looks.
       afterNavigate: async (chatId, p, url) => {
@@ -362,7 +363,7 @@ export function browserTools(
           const p = page(ctx, args.browser);
           if (args.url === "back") await p.goBack(15_000);
           else {
-            await logins?.(args.url).catch(() => {});
+            await logins?.(args.url, ctx.chatId).catch(() => {});
             await p.goto(checkUrl(args.url), 30_000);
           }
           return after(ctx, args.browser, p, args.url === "back" ? "Went back." : "Loaded.");
