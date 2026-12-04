@@ -167,6 +167,15 @@ extension XCUIApplication {
         button.tap()
     }
 
+    /// Back from a pushed page: the ‹ of the frontmost page's bar. Under the Settings sheet the chat's bar (its ≡)
+    /// is still in the tree, first.
+    func phoneBack() {
+        let bar = navigationBars.allElementsBoundByIndex.last
+        let back = bar?.buttons.element(boundBy: 0)
+        XCTAssertTrue(back?.waitForExistence(timeout: 10) == true, "no Back")
+        back?.tap()
+    }
+
     func phoneClosePanel() {
         let close = buttons["panel.close"]
         if close.waitForExistence(timeout: 5) { close.tap() }
