@@ -30,8 +30,7 @@ export const SILENT_AFTER_MS = 90_000;
  */
 export const SILENT_RETRIES = 2;
 /** The line a reply shows while its model call is tried again; gone once the model answers. */
-export const retryLine = (n: number, of: number) =>
-  `The model's response is taking longer than expected. Trying again (${n} of ${of})…`;
+export const retryLine = (n: number, of: number) => `The model's response is taking longer than expected. Trying again (${n} of ${of})…`;
 /** What the engine is told on a retry that continues its session: its last answer never came. */
 export const SILENT_CONTINUE =
   "Your last answer didn't arrive: the model call timed out. Continue where you left off, without repeating the tool calls already done.";
