@@ -72,6 +72,18 @@ final class CloudTiersTests: XCTestCase {
         XCTAssertEqual(ended.action(.base), .none)
     }
 
+    // Settings → Plan on an invited assistant showed no buttons and said nothing, so tapping a plan did nothing: the
+    // footer says why there's nothing to change.
+    func testNoButtonsSaysWhy() throws {
+        let invited = PlanFacts(status: try status(), aid: "A", owner: true, platform: .iPhone)
+        XCTAssertEqual(invited.noChange, "This assistant came with an invite and has no subscription, so its plan can't be changed.")
+        let ended = PlanFacts(status: try status(subscription: #"{"state":"ended","autoRenew":false,"tier":"pro"}"#), aid: "A", owner: true, platform: .iPhone)
+        XCTAssertEqual(ended.noChange, "Your subscription has ended, so the plan can't be changed.")
+        let active = try status(subscription: #"{"store":"appstore","state":"active","autoRenew":true,"tier":"plus"}"#)
+        XCTAssertNil(PlanFacts(status: active, aid: "A", owner: true, platform: .iPhone).noChange)
+        XCTAssertNil(PlanFacts(status: active, aid: "A", owner: false, platform: .iPhone).noChange, "a guest has their own line")
+    }
+
     // D226: a changed tier waits for the next sleep (Apply now); D235: storage and hours as the screen says them; a
     // scheduled downgrade with its date.
     func testTheNextSleepStorageHoursAndAScheduledChange() throws {

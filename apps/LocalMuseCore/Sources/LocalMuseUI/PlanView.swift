@@ -36,11 +36,30 @@ struct PlanView<Trailing: View>: View {
     }
 
     private func row(_ tier: CloudTier, selected: Bool) -> some View {
+        PlanRow(tier: tier, price: price(tier), current: tier == current, unavailable: unavailable(tier)) { trailing(tier) }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MuseTheme.surface))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(selected ? MuseTheme.accent : MuseTheme.line, lineWidth: selected ? 2 : 1))
+            .contentShape(Rectangle())
+    }
+}
+
+/// One plan's facts (name, Current, CPUs, memory, storage, hours, price) and what it offers: a card at purchase, a plain
+/// list row in Settings → Plan (a card inside a list row has its corners cut by the row's).
+struct PlanRow<Trailing: View>: View {
+    let tier: CloudTier
+    let price: String
+    var current = false
+    var unavailable: String?
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(tier.name).font(MuseTheme.headline)
-                    if tier == current {
+                    if current {
                         Text("Current").font(.caption.weight(.semibold)).foregroundStyle(MuseTheme.accentInk)
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(MuseTheme.accent, in: Capsule())
@@ -49,23 +68,18 @@ struct PlanView<Trailing: View>: View {
                 }
                 Text("\(tier.cpus) CPUs · \(tier.memoryGB) GB memory").font(.callout).foregroundStyle(.secondary)
                 Text("\(tier.storageGB) GB storage · \(tier.hoursPerMonth) hours a month").font(.callout).foregroundStyle(.secondary)
-                if let why = unavailable(tier) {
-                    Text(why).font(.caption).foregroundStyle(.secondary).italic().accessibilityIdentifier("plan.notOnMac.\(tier.rawValue)")
+                if let unavailable {
+                    Text(unavailable).font(.caption).foregroundStyle(.secondary).italic().accessibilityIdentifier("plan.notOnMac.\(tier.rawValue)")
                 }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 6) {
-                Text(price(tier)).font(.callout.weight(.semibold)).multilineTextAlignment(.trailing)
+                Text(price).font(.callout.weight(.semibold)).multilineTextAlignment(.trailing)
                     .accessibilityIdentifier("plan.price.\(tier.rawValue)")
-                trailing(tier)
+                trailing()
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MuseTheme.surface))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(selected ? MuseTheme.accent : MuseTheme.line, lineWidth: selected ? 2 : 1))
-        .opacity(unavailable(tier) == nil ? 1 : 0.6)
-        .contentShape(Rectangle())
+        .opacity(unavailable == nil ? 1 : 0.6)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("plan.row.\(tier.rawValue)")
     }
@@ -166,9 +180,11 @@ struct PlanSection: View {
             if !f.owner { Text("Only the account that pays for this assistant can change its plan.") }
         }
         Section {
-            PlanView(price: { price($0) }, selection: nil, unavailable: { f.action($0) == .notOnMac ? "Not yet available on the Mac" : nil },
-                     current: f.tierKnown ? f.tier : nil) { tier in button(tier, f) }
-                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            ForEach(CloudTier.allCases, id: \.self) { tier in
+                PlanRow(tier: tier, price: price(tier), current: f.tierKnown && tier == f.tier,
+                        unavailable: f.action(tier) == .notOnMac ? "Not yet available on the Mac" : nil) { button(tier, f) }
+                    .padding(.vertical, 4)
+            }
         } header: {
             Text("Plans")
         } footer: {
@@ -211,6 +227,7 @@ struct PlanSection: View {
     }
 
     private func footer(_ f: PlanFacts) -> String {
+        if let why = f.noChange { return why }
         for t in CloudTier.allCases { if case .elsewhere(let words) = f.action(t) { return words } }
         return "Upgrades start now, prorated; downgrades at the end of the period. Either reaches your assistant at its next sleep."
     }
