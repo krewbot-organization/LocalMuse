@@ -1,7 +1,7 @@
-// End to end through the relay: a real relay and a real server linked to it
-// (server/test/support/serve-for-relay-clients.ts), and this package's RelayClient over a real WebRTC data
-// channel, then a Session paired from a link and running over it. Skipped without bun or the localmuse-relay
-// checkout (RELAY_DIR).
+// End to end through the relay: a real relay and a real server from this repo linked to it (the harness
+// serve-for-relay-clients.ts, kept with the relay's end-to-end tests outside this repo: CLOUD_DIR, default a
+// checkout next to this one, which also needs the relay's, RELAY_DIR), and this package's RelayClient over a real
+// WebRTC data channel, then a Session paired from a link and running over it. Skipped without bun or those checkouts.
 import XCTest
 @testable import LocalMuseCore
 
@@ -44,9 +44,17 @@ final class RelayServer {
         let bun = ["\(NSHomeDirectory())/.bun/bin/bun", "/opt/homebrew/bin/bun", "/usr/local/bin/bun"]
             .first { FileManager.default.isExecutableFile(atPath: $0) }
         guard let bun else { throw XCTSkip("bun not installed") }
+        let env = ProcessInfo.processInfo.environment
+        let harnessDir = URL(fileURLWithPath: env["CLOUD_DIR"]
+            ?? repo.deletingLastPathComponent().appendingPathComponent("localmuse-cloud").path)
+        let harness = harnessDir.appendingPathComponent("product-e2e/serve-for-relay-clients.ts")
+        guard FileManager.default.fileExists(atPath: harness.path) else {
+            throw XCTSkip("no relay test harness at \(harness.path) (CLOUD_DIR)")
+        }
         process.executableURL = URL(fileURLWithPath: bun)
-        process.arguments = ["test/support/serve-for-relay-clients.ts"] + arguments
-        process.currentDirectoryURL = repo.appendingPathComponent("server")
+        process.arguments = [harness.path] + arguments
+        process.currentDirectoryURL = harnessDir
+        process.environment = env.merging(["LOCALMUSE_DIR": repo.path]) { _, new in new }
         process.standardOutput = out
         process.standardInput = stdin
         process.standardError = FileHandle.nullDevice
@@ -61,7 +69,7 @@ final class RelayServer {
         var line = jsonLine()
         while line == nil {
             if !process.isRunning {
-                if process.terminationStatus == 3 { throw XCTSkip("no localmuse-relay checkout (RELAY_DIR)") }
+                if process.terminationStatus == 3 { throw XCTSkip("no relay checkout (RELAY_DIR) for the harness") }
                 throw NSError(domain: "RelayServer", code: 1, userInfo: [NSLocalizedDescriptionKey: "server exited"])
             }
             guard Date() < deadline else { throw NSError(domain: "RelayServer", code: 1, userInfo: [NSLocalizedDescriptionKey: "server didn't start"]) }

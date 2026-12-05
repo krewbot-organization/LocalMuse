@@ -1,22 +1,14 @@
-// Push through the relay for the published app (design §16, localmuse-relay PROTOCOL.md "Push"): the phone's
-// grant is checked and kept with its push address; an alert for a phone that isn't connected is sealed to its
-// push key and handed to the relay, which (a stand-in for APNs behind it) delivers bytes only the phone opens:
-// an lm-alert the assistant signed (C3). A grant that doesn't check out is logged and left out; the address
-// itself is still kept (B6).
-// The relay part runs against the relay checkout (RELAY_DIR, default ../localmuse-relay) when it has push.
+// Push through the relay for the published app (design §16, the relay's PROTOCOL.md "Push"): the phone's grant is
+// checked and kept with its push address. A grant that doesn't check out is logged and left out; the address itself
+// is still kept (B6).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { pairDevice, type LocalMuseClient } from "../../src/client/client.ts";
 import { decodePairingLink } from "../../src/protocol/http.ts";
-import { generatePushKey, openPushText } from "../../src/push/hpke.ts";
+import { generatePushKey } from "../../src/push/hpke.ts";
 import { PUBLISHED_TOPIC } from "../../src/push/relay-push.ts";
-import { generateIdentity, sign, verify, type Identity } from "../../src/relay/signed.ts";
+import { generateIdentity, sign, type Identity } from "../../src/relay/signed.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
-import { until } from "../support/wait.ts";
 
-const RELAY_DIR = process.env.RELAY_DIR ?? resolve(import.meta.dir, "../../../../localmuse-relay");
-const relayHasPush = existsSync(join(RELAY_DIR, "src/push.ts"));
 const token = "ab".repeat(32);
 
 describe("push through the relay", () => {
@@ -95,38 +87,5 @@ describe("push through the relay", () => {
     expect(targets()[0]!.address.relay).toBeUndefined();
     await phone.call("devices.setPushToken", { token, environment: "production", topic: PUBLISHED_TOPIC, grant: await grant() });
     expect(targets()[0]!.address.relay).toBeDefined();
-  });
-
-  test.skipIf(!relayHasPush)("an alert for the phone, away, goes through the relay sealed; only its push key opens it", async () => {
-    const { startRelay } = await import(join(RELAY_DIR, "src/bun.ts"));
-    const { FakeTurn } = await import(join(RELAY_DIR, "src/turn.ts"));
-    const { FakePusher } = await import(join(RELAY_DIR, "src/push.ts"));
-    const apns = new FakePusher();
-    const relay = startRelay({ port: 0, turn: new FakeTurn(), push: apns });
-    try {
-      t.app.services.settings.file.update((d) => void (d.relay = { url: relay.url }));
-      await until("linked to the relay", () => t.app.services.relayLink.state().state === "ready" || undefined);
-      phone.close();
-      await until("the phone away", () => !targets()[0]!.connected || undefined);
-      t.app.services.events.publish({ type: "alert", chatId: t.mainChatId, title: "Daily summary", body: "Your summary is ready." });
-      const sent = await until("pushed through the relay", () => apns.sent[0]);
-      expect(sent.to).toEqual({ token, env: "production" });
-      const alert = await openPushText(pushKey.privateKey, sent.sealed);
-      const { claims } = await verify("lm-alert", alert, { now: nowSec(), id: t.app.services.relayGate.aid });
-      expect(claims).toEqual({
-        aid: t.app.services.relayGate.aid,
-        did: device.id,
-        title: "Daily summary",
-        body: "Your summary is ready.",
-        chatId: t.mainChatId,
-        iat: expect.any(Number),
-      });
-      // APNs says the token is dead: the address (and its grant) is forgotten.
-      apns.outcome = "gone";
-      t.app.services.events.publish({ type: "alert", chatId: t.mainChatId, title: "Again", body: "b" });
-      await until("the dead address forgotten", () => targets().length === 0 || undefined);
-    } finally {
-      relay.stop();
-    }
   });
 });

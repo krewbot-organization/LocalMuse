@@ -18,9 +18,7 @@ The Mac app and the iPhone app. The Mac app either runs the server (Host) or con
 apps/scripts/build-libdatachannel.sh # once (cached): LocalMuseCore/Frameworks/LibDataChannel.xcframework; needs cmake and ninja
 cd apps && xcodegen                  # regenerate the project after changing project.yml or adding files
 scripts/swift-test.sh                # swift test (args passed on), stopped after QUIET=300 s of silence; package tests: fixtures, cookie reader, a real server (needs bun; go for the tailnet proxy test;
-                                     # the relay tests also need the localmuse-relay checkout next to this repo, or RELAY_DIR;
-                                     # RelayAttestTests need one with device attestation, and use its stand-ins for Apple;
-                                     # their hosted ones also the cloud's checkout, CLOUD_DIR)
+                                     # the relay tests skip without the private relay harness checkouts, see RelayIntegrationTests.swift)
 apps/scripts/ui-tests.sh ios         # UI tests (ios, mac or all); needs bun, Xcode and an iPhone 16 simulator
 ```
 
