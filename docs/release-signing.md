@@ -71,16 +71,13 @@ The APNs and DeviceCheck keys go to the relay Worker (`APNS_*`, `DEVICECHECK_*`)
 the accounts service (`APPLE_TEAM_ID`, `APPLE_SIWA_KEY_ID`, `APPLE_SIWA_KEY_P8`), whose notifications URL is set
 on `com.krewbot.ios`'s Sign in with Apple configuration (`https://krewbot-accounts.fly.dev/v1/apple/notifications`).
 
-### Release task: the Mac's keychain (decided 2026-11-12)
+### The Mac's keychain: stays on the login keychain (scrapped 2026-12-04)
 
 The Mac app keeps its relay device key and saved server credentials in the login keychain, where
-`…ThisDeviceOnly` is ignored (items can move with backups, and apps the user approves can read them). Before
-release, move it to the data-protection keychain, as on iOS: `kSecUseDataProtectionKeychain` in
-`RelayKeychain` and `CredentialStore`, a `keychain-access-groups` entitlement, and so a provisioning profile
-in every build that runs. That needs a Developer ID provisioning profile for `com.krewbot.mac`, from the
-account that owns the Developer ID certificate, embedded by CI (ad-hoc builds can't use that keychain), and
-team-signed dev builds. No migration of old items: there are no users yet. Test it in a signed Mac test
-target against the real keychain, not only in `swift test`.
+`…ThisDeviceOnly` is ignored (items can move with backups, and apps the user approves can read them). A move to
+the data-protection keychain (audit #46) was built behind a hidden setting (#137) and tested with a release-signed
+build on a Mac that had items from earlier builds: the move showed macOS's login-keychain password dialog. The
+owner scrapped it as not worth the hassle, and the code is removed. Don't bring it back without the owner.
 
 ## Testers
 
