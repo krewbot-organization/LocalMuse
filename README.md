@@ -175,9 +175,9 @@ Keep that secret key somewhere safe; [container/README.md](container/README.md) 
 
 Three services Krewbot talks to aren't in this repository: the relay (`localmuse-relay`, for reaching
 your assistant away from home), the hosted gateway (for the hosted version of Krewbot) and the telemetry
-ingestor (`localmuse-telemetry`). They're run privately. The tests that need the relay skip when it isn't
-checked out next to this one (`RELAY_DIR`); the server's messages to the gateway are tested against the
-gateway's own signed vectors (`protocol/fixtures/cloud`).
+ingestor (`localmuse-telemetry`). They're run privately, and the end-to-end tests through the real relay
+live with them; the server's messages to the gateway are tested against the gateway's own signed vectors
+(`protocol/fixtures/cloud`).
 
 ## Contributing
 

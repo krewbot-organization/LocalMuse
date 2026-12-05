@@ -6,8 +6,7 @@
 // lm-attest, and the fields a connect and a watch carry. Through Session, as the apps run it: attesting right
 // after pairing at home, the account's voucher past the monthly limit (D115, from the cloud run locally), a hosted
 // assistant's real gateway vouching for its customer's devices, and home only when banned or unsupported. Skipped
-// without bun or the localmuse-relay checkout (RELAY_DIR); the account and hosted ones without a checkout of the cloud
-// (CLOUD_DIR).
+// without bun or the checkouts RelayServer needs (RelayIntegrationTests.swift).
 import XCTest
 @testable import LocalMuseCore
 

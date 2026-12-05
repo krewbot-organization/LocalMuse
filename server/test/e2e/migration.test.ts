@@ -2,14 +2,12 @@
 // and a fake remote machine (test/support/fake-host: ssh runs locally, `docker run` starts the real server
 // as a transfer target). Copy, check, a change after the first copy, handoff; then the devices and this Mac
 // reach the new server through the relay (decided 2026-11-12: no Tailscale), with their own tokens and passes.
-// The relay is the real one (localmuse-relay's Bun build, from the sibling checkout or RELAY_DIR) when it's
-// there, so a phone on a relay session with the old server is seen to carry on with the new one; otherwise
-// the stand-in (registration and the assistant link only).
+// The relay is the stand-in (registration and the assistant link only).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { LocalMuseClient } from "../../src/client/client.ts";
 import { kvGet, kvSet } from "../../src/db/database.ts";
 import { Migration } from "../../src/migration/migration.ts";
@@ -21,8 +19,6 @@ import { keyProof, RelayDevice } from "../support/relay-device.ts";
 import { standInRelay } from "../support/stand-in-relay.ts";
 
 const FAKE_HOST = join(import.meta.dir, "../support/fake-host");
-const RELAY_DIR = process.env.RELAY_DIR ?? resolve(import.meta.dir, "../../../../localmuse-relay");
-const realRelay = existsSync(join(RELAY_DIR, "src/bun.ts"));
 
 async function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -53,12 +49,7 @@ describe("live migration to a container", () => {
 
   beforeAll(async () => {
     t = await startTestServer();
-    if (realRelay) {
-      const { startRelay } = await import(join(RELAY_DIR, "src/bun.ts"));
-      const { FakeTurn } = await import(join(RELAY_DIR, "src/turn.ts"));
-      // No accounts: nothing gets TURN, so the peers connect directly (host candidates), as on one network.
-      relay = startRelay({ port: 0, turn: new FakeTurn(), idleTimeoutMs: 1000 });
-    } else relay = await standInRelay();
+    relay = await standInRelay();
     root = mkdtempSync(join(tmpdir(), "krewbot-fakehost-"));
     process.env.FAKE_HOST_ROOT = root;
     process.env.FAKE_MODEL_URL = t.fake.url;
@@ -154,14 +145,11 @@ describe("live migration to a container", () => {
     };
     const phone = await pair("Test iPhone");
     const phoneKey = await RelayDevice.create();
-    const route = await phone.client.call("relay.enroll", {
+    await phone.client.call("relay.enroll", {
       publicJwk: phoneKey.identity.publicJwk as PublicJwk,
       proof: await keyProof(phoneKey.identity, aid, `enroll:${phone.paired.device.id}`),
     });
     const tablet = await pair("Test iPad");
-    // With the real relay: the phone is also on a relay session with this server.
-    const onRelay = realRelay ? await phoneKey.connect(relay.url, aid, { pass: route.pass }) : undefined;
-    if (onRelay) expect(onRelay.deviceId).toBe(phone.paired.device.id);
 
     migration.start("root@vps.example");
     const ready = await until("the check", () => checked.at(-1), 240_000);
@@ -187,12 +175,10 @@ describe("live migration to a container", () => {
     writeFileSync(join(ws, "new", "idea.txt"), "fresh");
 
     const moved = phone.client.waitFor((e) => e.type === "server.moved", 120_000);
-    const movedOnRelay = onRelay?.client.waitFor((e) => e.type === "server.moved", 120_000);
     const done = await migration.handoff();
     expect(done.phase).toBe("moved");
     // No direct address to go to: the devices reconnect through the relay.
     expect(await moved).toMatchObject({ addresses: [] });
-    if (movedOnRelay) expect(await movedOnRelay).toMatchObject({ addresses: [] });
     void tablet;
 
     // The old server let go of the relay, and doesn't link again (not even when relay.url changes).
@@ -200,8 +186,6 @@ describe("live migration to a container", () => {
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), relay: { url: `${relay.url}/` } }, null, 2));
     await Bun.sleep(1500);
     expect(t.app.services.relayLink.state().state).toBe("off");
-    // The relay session with the old server ends, so the phone reconnects (to the new one).
-    if (onRelay) await onRelay.closed;
 
     // The old server is frozen: nothing new starts there.
     await expect(t.host.call("messages.send", { chatId: t.mainChatId, text: "still here?" })).rejects.toThrow(/moving/);
@@ -244,16 +228,6 @@ describe("live migration to a container", () => {
     expect(there).toMatchObject({ aid, registeredBy: "device" });
     if (relay.linked) expect(relay.linked.filter((a) => a === aid).length).toBeGreaterThanOrEqual(2);
 
-    // The phone comes back through the relay with the pass it had: the same device, on the new server.
-    if (realRelay) {
-      const back = await phoneKey.connect(relay.url, aid, { pass: route.pass });
-      expect(back.deviceId).toBe(phone.paired.device.id);
-      expect((await back.client.call("server.info", {})).headless).toBe(true);
-      const chats = (await back.client.call("chats.list", {})).chats;
-      expect(chats.some((c) => c.id === main.id)).toBe(true);
-      back.close();
-    }
-
     // This Mac takes its own device there (Connect mode): a pairing link through the relay. While the move's
     // SSH access lasts, each ask (the app's Retry) gets a fresh one from the new server itself (`krewbot pair`
     // in its container), relay only (S6). Its secret is never kept in this server's database.
@@ -267,19 +241,10 @@ describe("live migration to a container", () => {
     expect(q.get("a")).toBe(aid);
     expect(q.get("r")).toBe(relay.url);
     expect(kvGet(t.app.services.db, "migration.moved")).not.toContain(q.get("s")!);
-    let mac: LocalMuseClient;
-    let macDeviceId: string;
-    if (realRelay) {
-      const macKey = await RelayDevice.create();
-      const c = await macKey.connect(relay.url, aid, { ticket: q.get("t")!, secret: q.get("s")! }, { name: "Test Mac", platform: "mac" });
-      mac = c.client;
-      macDeviceId = c.deviceId;
-    } else {
-      // The link's pairing code (spent with the ticket) works at the new server too.
-      const paired = await pairDevice(target, decodePairingLink(creds.link!).code, "Test Mac", "mac");
-      mac = await t.connect(target, paired.token);
-      macDeviceId = paired.device.id;
-    }
+    // The link's pairing code (spent with the ticket) works at the new server too.
+    const paired = await pairDevice(target, decodePairingLink(creds.link!).code, "Test Mac", "mac");
+    const mac = await t.connect(target, paired.token);
+    const macDeviceId = paired.device.id;
     const devices = (await mac.call("devices.list", {})).devices;
     expect(devices.find((d) => d.id === macDeviceId)).toMatchObject({ name: "Test Mac", platform: "mac", isHost: false });
     expect(devices.find((d) => d.isHost)).toMatchObject({ name: "This server", platform: "cli" });
