@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.4.0...v1.5.0) (2026-12-05)
+
+
+### Features
+
+* **browser:** cloud live view as H.264 video, take-over drop fixed, input without waiting ([#136](https://github.com/krewbot-organization/LocalMuse/issues/136)) ([872f12d](https://github.com/krewbot-organization/LocalMuse/commit/872f12d45c510e5bec7cbab6679394212ab55264))
+
 ## [1.4.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.3...v1.4.0) (2026-12-05)
 
 
