@@ -160,6 +160,15 @@ public struct PlanFacts: Equatable, Sendable {
     /// Whether the owner may change the plan here at all.
     public var canChange: Bool { owner && subscription.map { !$0.ended } == true }
 
+    /// Why the owner sees no Upgrade or Downgrade, said in the footer rather than buttons that do nothing: an assistant
+    /// that came with an invite (no subscription), or one whose subscription ended. Nil when the plan can change, or
+    /// for a guest (who has their own line).
+    public var noChange: String? {
+        guard owner, tierKnown else { return nil }
+        guard let sub = subscription else { return "This assistant came with an invite and has no subscription, so its plan can't be changed." }
+        return sub.ended ? "Your subscription has ended, so the plan can't be changed." : nil
+    }
+
     public func action(_ t: CloudTier) -> Action {
         guard tierKnown else { return .none }
         if t == tier { return .current }
