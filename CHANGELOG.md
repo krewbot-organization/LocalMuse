@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.5.1...v1.5.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **apps:** a plan's Upgrade/Downgrade fires only when tapped itself ([#144](https://github.com/krewbot-organization/LocalMuse/issues/144)) ([ebdc46e](https://github.com/krewbot-organization/LocalMuse/commit/ebdc46e170a98b0a3e7ffea4c1c7a7b9d229fd5b))
+
 ## [1.5.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.5.0...v1.5.1) (2026-12-05)
 
 
