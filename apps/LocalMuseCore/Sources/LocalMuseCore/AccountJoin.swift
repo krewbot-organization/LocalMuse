@@ -110,6 +110,9 @@ public final class AccountJoin {
     /// when one says it's needed, then tries those again with the same tokens (the assistant keeps them an hour).
     /// Then the most recently used comes to the front.
     public func joinAll() async {
+        // Right after a sign-in the account's status may not be read yet: read it, rather than join nothing (seen
+        // 2026-12-05: signed in on the Mac, Settings listed the hosted assistant, the switcher never showed it).
+        if account.status == nil, account.signedIn { try? await account.refresh() }
         guard let status = account.status, let oh = account.accountHash, !connecting else { return }
         let todo = Self.missing(status.assistants, have: have()).filter { states[$0.aid] != .gone && $0.aid != ownAid }
         var tokens: [String: String] = [:]

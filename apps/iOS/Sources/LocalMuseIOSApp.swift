@@ -99,6 +99,9 @@ final class PhoneModel {
     private func watchAccount() {
         let join = AccountJoin.shared, account = KrewBotAccount.shared
         join.have = { [unowned self] in assistants.sessions.map(\.credentials) }
+        // Signed in already: the account's assistants not here join, or wait in the switcher as "Add your assistant"
+        // (they were joined only right after a sign-in, so one missed then never showed, 2026-12-05).
+        if account.signedIn { Task { await join.joinAll() } }
         join.onJoined = { [weak self] creds in
             try? CredentialStore.save(creds)
             self?.assistants.add(creds, activate: false)
