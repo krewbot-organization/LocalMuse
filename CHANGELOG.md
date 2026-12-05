@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.3...v1.4.0) (2026-12-05)
+
+
+### Features
+
+* **mac:** hidden preference to turn on the data-protection keychain ([#137](https://github.com/krewbot-organization/LocalMuse/issues/137)) ([03cbb46](https://github.com/krewbot-organization/LocalMuse/commit/03cbb46e507a65b6d1f7b895704c854755d2f739))
+
 ## [1.3.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.2...v1.3.3) (2026-12-04)
 
 
