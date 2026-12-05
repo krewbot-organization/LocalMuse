@@ -99,6 +99,14 @@ const NAMED_BY_CONTENT = new Set([
 /** Only a Mac hides KrewBot's windows (or minimizes the user's Chrome's); elsewhere they're on a screen and paint. */
 export const HIDDEN_WINDOWS = process.platform === "darwin";
 
+/**
+ * Pages are told the user prefers reduced motion (as a real setting in the OS would), on Linux only: there the
+ * screen is a server's virtual one, painted by the CPU, and many sites then stop their animations. On a
+ * performance-2x Machine (2026-12-05) it took pch.com from 30 to 13 CPU-seconds a minute, and with software
+ * compositing (chrome.ts) from 8 to under 4. A Mac's Chrome paints on its GPU and keeps the pages as they are.
+ */
+export const REDUCE_MOTION = process.platform === "linux";
+
 /** Thrown for things the agent should hear about plainly (a stale ref, an element that isn't visible). */
 export class TabError extends Error {}
 
@@ -143,16 +151,17 @@ export class Tab {
     readonly session: string,
     url: string,
     private readonly guard: () => number[],
+    private readonly reduceMotion: boolean,
   ) {
     this._url = url;
   }
 
   /** Attaches to an existing target (one we created) and sets it up. */
-  static async attach(cdp: Cdp, targetId: string, guard: () => number[] = () => []): Promise<Tab> {
+  static async attach(cdp: Cdp, targetId: string, guard: () => number[] = () => [], reduceMotion = REDUCE_MOTION): Promise<Tab> {
     await watchForPopups(cdp);
     const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
     const info = await cdp.send<{ targetInfo: { url: string } }>("Target.getTargetInfo", { targetId });
-    const tab = new Tab(cdp, targetId, sessionId, info.targetInfo.url, guard);
+    const tab = new Tab(cdp, targetId, sessionId, info.targetInfo.url, guard, reduceMotion);
     ownersOf(cdp).set(targetId, tab);
     await tab.setUp();
     return tab;
@@ -304,6 +313,10 @@ export class Tab {
     await Promise.all([
       c.send("Page.enable", {}, session),
       c.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session),
+      // Each frame in its own process (cross-site iframes, ads mostly) and each popup is told too.
+      ...(this.reduceMotion
+        ? [c.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] }, session)]
+        : []),
       // Pages can never reach this server's own ports (design §14): only loopback requests are looked at.
       c.send(
         "Fetch.enable",

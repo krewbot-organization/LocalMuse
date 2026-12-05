@@ -156,6 +156,35 @@ export function noScreen(env: Record<string, string | undefined> = process.env, 
   return "The browser needs a screen and this machine has none (DISPLAY isn't set). Run KrewBot in its container, which starts a virtual screen, or start one yourself (e.g. `Xvfb :99 &` and DISPLAY=:99).";
 }
 
+/** Chrome's command line (launchChrome). */
+export function chromeArgs(profileDir: string, o: ChromeOptions, pipe: boolean, platform: NodeJS.Platform = process.platform): string[] {
+  return [
+    `--user-data-dir=${profileDir}`,
+    ...(pipe ? ["--remote-debugging-pipe"] : [`--remote-debugging-port=${o.port ?? 0}`, "--remote-debugging-address=127.0.0.1"]),
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-features=Translate",
+    // A hidden or covered window keeps rendering and running timers at full speed.
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--disable-background-timer-throttling",
+    `--window-size=${o.viewport.width},${o.viewport.height}`,
+    // Remote debugging sets navigator.webdriver, the first thing bot checks read (PerimeterX and
+    // DataDome showed their captchas for it, measured on a Mac with Chrome 158): on every platform.
+    "--disable-blink-features=AutomationControlled",
+    // On Linux (a server's virtual screen, no GPU), without SwiftShader there's no WebGL at all, which
+    // gives the browser away too. A Mac has a real GPU.
+    ...(platform === "linux" ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
+    // On Linux SwiftShader is the CPU, and compositing every frame through it cost more than the page itself: on a
+    // performance-2x Machine (2026-12-05) pch.com idle took 30 CPU-seconds a minute, 24 of them the GPU process;
+    // with compositing in software, 8 (WebGL still on SwiftShader). A Mac composites on its real GPU.
+    ...(platform === "linux" ? ["--disable-gpu-compositing"] : []),
+    // Where the sandbox can't work (chromeSandboxWorks), the server turns it off.
+    ...(platform === "linux" && o.sandbox === false ? ["--no-sandbox"] : []),
+    "about:blank",
+  ];
+}
+
 /**
  * Starts a real Chrome on the dedicated KrewBot profile and connects to it over CDP (design §14).
  *
@@ -175,27 +204,7 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
   const why = noScreen();
   if (why) throw new Error(why);
   const pipe = o.pipe ?? process.platform === "linux";
-  const args = [
-    `--user-data-dir=${profileDir}`,
-    ...(pipe ? ["--remote-debugging-pipe"] : [`--remote-debugging-port=${o.port ?? 0}`, "--remote-debugging-address=127.0.0.1"]),
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-features=Translate",
-    // A hidden or covered window keeps rendering and running timers at full speed.
-    "--disable-backgrounding-occluded-windows",
-    "--disable-renderer-backgrounding",
-    "--disable-background-timer-throttling",
-    `--window-size=${o.viewport.width},${o.viewport.height}`,
-    // Remote debugging sets navigator.webdriver, the first thing bot checks read (PerimeterX and
-    // DataDome showed their captchas for it, measured on a Mac with Chrome 158): on every platform.
-    "--disable-blink-features=AutomationControlled",
-    // On Linux (a server's virtual screen, no GPU), without SwiftShader there's no WebGL at all, which
-    // gives the browser away too. A Mac has a real GPU.
-    ...(process.platform === "linux" ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
-    // Where the sandbox can't work (chromeSandboxWorks), the server turns it off.
-    ...(process.platform === "linux" && o.sandbox === false ? ["--no-sandbox"] : []),
-    "about:blank",
-  ];
+  const args = chromeArgs(profileDir, o, pipe);
   // Started through `open -g -j` (in the background, hidden), a windowed Chrome doesn't take focus.
   const app = !pipe && process.platform === "darwin" ? o.exe.match(/^(.*?\.app)\/Contents\/MacOS\//)?.[1] : undefined;
   // The pipe: Chrome reads commands on its fd 3 and writes on its fd 4.
