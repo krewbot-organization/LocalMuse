@@ -1608,8 +1608,8 @@ public final class Session {
     /// A gateway hosts the assistant (server.info `hosted`, contract C5): no Tailscale or setup cards (UX 5); its
     /// first device joins with Sign in with Apple (the cloud's D184), later ones too or with Add device.
     public var isHosted: Bool { hostedForTests ?? (info?.hosted == true) }
-    /// Tests: hosted or not, whatever the test server says.
-    var hostedForTests: Bool?
+    /// Tests: hosted or not, whatever the test server says (UI tests: UITestServer.isPlan).
+    public var hostedForTests: Bool?
     /// Where the assistant runs, for errors worded by route.
     public var place: AssistantPlace {
         if thisDeviceIsHost { return .thisMac }

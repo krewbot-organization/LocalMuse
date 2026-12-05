@@ -283,7 +283,11 @@ struct SettingsPageView: View {
                     Text("The assistant can use Notes, Spotlight and the clipboard on this Mac (Calendar, Reminders and Contacts are in Connections). Messages is off until you turn it on; sending always asks.")
                 }
             case .account: AccountSection(session: session, openLocalCopy: modeSwitch?.openLocalCopy)
+            #if os(iOS)
+            case .plan: PlanSection(session: session, account: UITestServer.planAccount ?? .shared, store: UITestServer.planStore ?? CloudSubscription.shared)
+            #else
             case .plan: PlanSection(session: session)
+            #endif
             case .advanced: advanced
             case .alpha: AlphaFeaturesSection(session: session)
             case .voice: VoiceSettingsSection(session: session)

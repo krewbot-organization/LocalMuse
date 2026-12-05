@@ -208,6 +208,8 @@ final class PhoneModel {
         // UI tests (their own cache) keep no unsent text between runs.
         let drafts: UserDefaults? = cache == nil ? .standard : nil
         let s = Session(credentials: creds, cacheDirectory: cache ?? Self.cacheDirectory, draftStore: drafts)
+        // A UI test of Settings → Plan: the test server stands in for a hosted assistant.
+        if UITestServer.isPlan { s.hostedForTests = true }
         s.onReminder = { [weak self, weak s] a, reason in
             guard let self, let s else { return }
             LocalNotifications.approval(a, reminder: reason, from: self.assistants.source(for: s))

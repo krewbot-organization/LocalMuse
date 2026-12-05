@@ -19,6 +19,8 @@ public protocol CloudStore: AnyObject {
     var signedEntitlement: String? { get }
     /// The KrewBot account the subscription in force was bought for (its `appAccountToken`), if any.
     var entitlementAccount: UUID? { get }
+    /// The plan the subscription in force pays for, if any (Settings → Plan).
+    var entitlementTier: CloudTier? { get }
     var loadNote: String { get }
     /// "1 week free, then $19.99/month", in the person's currency (D231: each plan's).
     func priceText(_ tier: CloudTier) -> String
@@ -32,6 +34,7 @@ public protocol CloudStore: AnyObject {
 public extension CloudStore {
     func purchase(account: UUID?) async throws -> PurchaseOutcome { try await purchase(.base, account: account) }
     func loaded(_ tier: CloudTier) -> Bool? { nil }
+    var entitlementTier: CloudTier? { nil }
 }
 
 @MainActor

@@ -125,7 +125,7 @@ struct PlanSection: View {
     let session: Session
     var account: KrewBotAccount = .shared
     #if os(iOS)
-    var store: CloudSubscription = .shared
+    var store: any CloudStore = CloudSubscription.shared
     #endif
     @State private var busy = false
     @State private var error: String?
