@@ -97,6 +97,24 @@ const NAMED_BY_CONTENT = new Set([
 ]);
 
 /** Only a Mac hides KrewBot's windows (or minimizes the user's Chrome's); elsewhere they're on a screen and paint. */
+/** The element that has focus in this frame's document, through open shadow roots. */
+function focusedElement() {
+  let el = document.activeElement as any;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return el ?? null;
+}
+
+/** What has focus in this frame: a field that takes typing, a frame (look inside it), or neither. */
+const FOCUS_KIND = `() => {
+  const el = (${focusedElement.toString()})();
+  if (document.designMode === "on") return "field";
+  if (!el || el.disabled || el.readOnly) return "none";
+  if (el.tagName === "IFRAME" || el.tagName === "FRAME") return "frame";
+  if (el.isContentEditable || el.tagName === "TEXTAREA") return "field";
+  const untyped = ["button", "checkbox", "radio", "submit", "reset", "file", "image", "range", "color", "hidden"];
+  return el.tagName === "INPUT" && !untyped.includes(String(el.type).toLowerCase()) ? "field" : "none";
+}`;
+
 export const HIDDEN_WINDOWS = process.platform === "darwin";
 
 /**
@@ -920,16 +938,38 @@ export class Tab {
     return { width: Math.round(m.cssVisualViewport.clientWidth), height: Math.round(m.cssVisualViewport.clientHeight) };
   }
 
-  /** Whether what has focus takes typing (a frame counts: its field can't be seen from here). */
+  /**
+   * Whether what has focus takes typing (the iPhone shows its keyboard only then). A focused frame is looked
+   * into, same-site or cross-site (its own session), down to the element that has focus there: a frame
+   * holding only text, a captcha or an ad doesn't count. A frame whose focus can't be read doesn't either:
+   * the user can tap a field again.
+   */
   async typing(): Promise<boolean> {
-    return this.evaluate(() => {
-      let el = document.activeElement as any;
-      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-      if (!el || el.disabled || el.readOnly) return false;
-      if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "IFRAME") return true;
-      const untyped = ["button", "checkbox", "radio", "submit", "reset", "file", "image", "range", "color", "hidden"];
-      return el.tagName === "INPUT" && !untyped.includes(String(el.type).toLowerCase());
-    });
+    return this.focusTakesTyping(this.session, this.targetId, 0).catch(() => false);
+  }
+
+  private async focusTakesTyping(session: string, frameId: string, depth: number): Promise<boolean> {
+    if (depth > 10) return false;
+    const kind = await this.evaluateIn(session, frameId, FOCUS_KIND);
+    if (kind !== "frame") return kind === "field";
+    // The focused frame element, to learn which frame it holds.
+    const { result } = await this.cdp.send<{ result: { objectId?: string } }>(
+      "Runtime.evaluate",
+      { expression: `(${focusedElement.toString()})()`, contextId: await this.world(session, frameId) },
+      session,
+    );
+    if (!result.objectId) return false;
+    const { node } = await this.cdp
+      .send<{ node: { frameId?: string; contentDocument?: { frameId?: string } } }>(
+        "DOM.describeNode",
+        { objectId: result.objectId },
+        session,
+      )
+      .finally(() => void this.cdp.send("Runtime.releaseObject", { objectId: result.objectId }, session).catch(() => {}));
+    const inner = node.contentDocument?.frameId ?? node.frameId;
+    if (!inner) return false;
+    const child = [...this.children.values()].find((c) => c.frameId === inner);
+    return this.focusTakesTyping(child ? child.session : session, inner, depth + 1);
   }
 
   // ---- The user's clipboard (copy, cut, paste, as in a browser window) ----------------------------
