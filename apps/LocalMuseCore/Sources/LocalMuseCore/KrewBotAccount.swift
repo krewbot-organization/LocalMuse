@@ -462,6 +462,16 @@ public final class KrewBotAccount {
         }
     }
 
+    #if DEBUG
+    /// UI tests (UITestServer's plan stand-in): an account that only reports `status` (signed out, its own Keychain
+    /// item, so refresh() reads nothing and the app's account is never touched).
+    public static func standIn(status: AccountStatus) -> KrewBotAccount {
+        let a = KrewBotAccount(keychainAccount: "krewbot-account-uitest-standin")
+        a.status = status
+        return a
+    }
+    #endif
+
     /// The accounts service of the server this app is paired with (its cloud.url, in relay.status). Signed in,
     /// the account stays where it signed in. A published app follows only the publisher's (security review L-1).
     public func use(cloud: URL) {

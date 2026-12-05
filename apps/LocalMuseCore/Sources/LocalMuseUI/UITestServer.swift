@@ -43,6 +43,35 @@ public enum UITestServer {
         #endif
     }
 
+    /// Launched by a UI test of Settings → Plan (KREWBOT_UI_TEST_PLAN): the test server's assistant counts as hosted,
+    /// and the account and the App Store are stand-ins (planAccount, planStore).
+    public static var isPlan: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_PLAN"] == "1"
+        #else
+        false
+        #endif
+    }
+
+    /// The account in a plan UI test: its owner's one hosted assistant, on Base with a live App Store subscription,
+    /// all three plans sold; nil otherwise.
+    @MainActor public static var planAccount: KrewBotAccount? {
+        #if DEBUG
+        isPlan ? PlanStandIns.account : nil
+        #else
+        nil
+        #endif
+    }
+
+    /// The App Store in a plan UI test (PlanStoreStandIn); nil otherwise.
+    @MainActor public static var planStore: CloudStore? {
+        #if DEBUG
+        isPlan ? PlanStandIns.store : nil
+        #else
+        nil
+        #endif
+    }
+
     #if os(macOS)
     /// Stripe stood in for on the Mac's private server page (KREWBOT_UI_TEST_CHECKOUT): `paid` pays at once and the
     /// server is placed on the second ask, `cancelled` closes the sheet unpaid, `taken` is refused one_per_account.
@@ -162,6 +191,58 @@ final class OnboardingStoreStandIn: CloudStore {
         entitlementAccount = account
         trialEligible = false
         return .purchased(signedTransaction: signed)
+    }
+
+    func restore() async throws -> String? { signedEntitlement }
+}
+
+/// Settings → Plan's stand-ins, made once (the view is rebuilt often; the purchases must add up).
+@MainActor
+enum PlanStandIns {
+    static let account: KrewBotAccount? = {
+        let json = """
+        {"code":"UITS-PLAN","emailPrivate":true,"autoJoin":false,"plan":"hosted","status":"active",
+         "features":{"moveToCloud":false,"cloudVouchers":false},"maxDevices":{"mac":2,"mobile":2},
+         "hosted":[{"aid":"ui-test-aid","devices":1,"uptimeHours":12,"uptimeBudgetHours":232}],
+         "devices":[],"approvals":[],"sellable":{"appstore":["base","plus","pro"],"stripe":["base"]},
+         "assistants":[{"aid":"ui-test-aid","name":"UI test","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},
+           "relayUrl":"wss://relay.invalid","place":"hosted","size":"base",
+           "storage":{"usedBytes":1073741824,"quotaBytes":10737418240},
+           "subscription":{"store":"appstore","state":"active","autoRenew":true,"tier":"base"}}]}
+        """
+        return (try? JSONDecoder().decode(AccountStatus.self, from: Data(json.utf8))).map(KrewBotAccount.standIn(status:))
+    }()
+    static let store = PlanStoreStandIn()
+}
+
+/// The App Store in a plan UI test: this Apple ID holds Base (bought for no account named, so it's the signed-out
+/// stand-in account's). A purchase opens no sheet: it's recorded, and fails with every purchase so far ("UI test
+/// purchases: plus"), which Settings → Plan shows as its error line, for the test to read.
+@MainActor
+@Observable
+final class PlanStoreStandIn: CloudStore {
+    private(set) var purchases: [CloudTier] = []
+    let trialEligible = false
+    let signedEntitlement: String? = "stand-in.base.signature"
+    let entitlementAccount: UUID? = nil
+    let entitlementTier: CloudTier? = .base
+    var loadNote: String { "stand-in" }
+    var priceText: String { priceText(.base) }
+    var buyTitle: String { "Subscribe" }
+    func priceText(_ tier: CloudTier) -> String { "\(tier.price)/month" }
+    func loaded(_ tier: CloudTier) -> Bool? { true }
+    func start() async {}
+
+    struct Recorded: LocalizedError {
+        let tiers: [CloudTier]
+        var errorDescription: String? { "UI test purchases: " + tiers.map(\.rawValue).joined(separator: ", ") }
+    }
+
+    func purchase(_ tier: CloudTier, account: UUID?) async throws -> PurchaseOutcome {
+        purchases.append(tier)
+        // A moment, as Apple's sheet takes: every purchase one tap started is recorded before any says so.
+        try await Task.sleep(for: .milliseconds(300))
+        throw Recorded(tiers: purchases)
     }
 
     func restore() async throws -> String? { signedEntitlement }
