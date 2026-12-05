@@ -12,6 +12,8 @@ final class RelayChannel: @unchecked Sendable {
     let deviceId: String
     /// The hosted assistant's monthly hours, when the relay said them (from 80%, cloud D82).
     let budget: HostedBudget?
+    /// The cloud browser's video, when the assistant offered its track (design §14).
+    let video: BrowserVideo?
     private let channel: DataChannel
     private let peer: PeerConnection
     private let socket: URLSessionWebSocketTask
@@ -43,10 +45,11 @@ final class RelayChannel: @unchecked Sendable {
     private var pinger: DispatchSourceTimer?
 
     init(pass: String, deviceId: String, channel: DataChannel, peer: PeerConnection, socket: URLSessionWebSocketTask, urlSession: URLSession,
-         budget: HostedBudget? = nil, lostPeerAfter: TimeInterval = RelayChannel.lostPeerAfter) {
+         budget: HostedBudget? = nil, video: BrowserVideo? = nil, lostPeerAfter: TimeInterval = RelayChannel.lostPeerAfter) {
         self.pass = pass
         self.deviceId = deviceId
         self.budget = budget
+        self.video = video
         self.channel = channel
         self.peer = peer
         self.socket = socket
@@ -168,6 +171,7 @@ final class RelayChannel: @unchecked Sendable {
         guard first else { return }
         transfers.close()
         pinger?.cancel()
+        video?.close()
         for dc in files { dc.onClosed?() }
         channel.close()
         peer.close()

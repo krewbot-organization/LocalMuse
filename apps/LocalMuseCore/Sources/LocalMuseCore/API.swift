@@ -433,11 +433,16 @@ public extension Connection {
         try await call("skills.setEnabled", SkillToggle(name: name, enabled: enabled), as: SkillsResult.self).skills
     }
     func browsers() async throws -> [BrowserInfo] { try await call("browsers.list", as: BrowsersResult.self).browsers }
-    func watchBrowser(_ id: String) async throws { _ = try await call("browser.watch", ["id": id], as: OkResult.self) }
+    /// `videoWidth`: this app plays the connection's video track, at most this wide; the page's size when it comes there.
+    @discardableResult func watchBrowser(_ id: String, videoWidth: Int? = nil) async throws -> PageSize? {
+        try await call("browser.watch", WatchBrowser(id: id, video: videoWidth.map { .init(width: $0) }), as: WatchBrowserResult.self).video
+    }
     func unwatchBrowser(_ id: String) async throws { _ = try await call("browser.unwatch", ["id": id], as: OkResult.self) }
     func takeOverBrowser(_ id: String) async throws -> BrowserInfo { try await call("browser.takeOver", ["id": id], as: BrowserResult.self).browser }
     func handBackBrowser(_ id: String) async throws -> BrowserInfo { try await call("browser.handBack", ["id": id], as: BrowserResult.self).browser }
-    func browserInput(_ p: BrowserInput) async throws -> BrowserInputResult { try await call("browser.input", p, as: BrowserInputResult.self) }
+    func browserInput(_ p: BrowserInput, sent: (@Sendable () -> Void)? = nil) async throws -> BrowserInputResult {
+        try await call("browser.input", p, as: BrowserInputResult.self, sent: sent)
+    }
     func closeBrowser(_ id: String) async throws { _ = try await call("browser.close", ["id": id], as: OkResult.self) }
     func declineCard(_ messageId: String) async throws -> Message {
         try await call("cards.decline", ["messageId": messageId], as: MessageResult.self).message
@@ -849,6 +854,25 @@ struct ConnectorPermissionParams: Encodable {
         try c.encodeIfPresent(tool, forKey: .tool)
         try c.encode(permission, forKey: .permission) // null is meaningful
     }
+}
+
+/// `browser.watch`: `video` when this app plays the connection's video track (the cloud browser, design §14).
+public struct WatchBrowser: Encodable, Sendable {
+    public struct Video: Encodable, Sendable { public var width: Int }
+    public var id: String
+    public var video: Video?
+}
+
+/// A page's size in CSS pixels: what `browser.input` coordinates are in.
+public struct PageSize: Codable, Sendable, Equatable {
+    public let width: Int
+    public let height: Int
+}
+
+/// `browser.watch`'s answer: `video` when the page comes on the video track (absent: as browser.frame events).
+public struct WatchBrowserResult: Decodable, Sendable {
+    public let ok: Bool
+    public let video: PageSize?
 }
 
 /// `browser.input`: the user's own input while they've taken a browser over.

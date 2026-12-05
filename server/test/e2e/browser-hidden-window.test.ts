@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Browsers } from "../../src/browser/browsers.ts";
 import { HarnessGate } from "../../src/browser/harness-gate.ts";
-import type { Tab } from "../../src/browser/tab.ts";
+import { HIDDEN_WINDOWS, type Tab } from "../../src/browser/tab.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
 
@@ -128,9 +128,13 @@ test("taking over: the live view keeps coming; scroll, click, typing, hold and d
   let frames = 0;
   const stop = await browsers.watch(id, "w", () => (frames++, true));
   try {
-    frames = 0;
+    if (HIDDEN_WINDOWS) frames = 0;
     await Bun.sleep(2000);
-    expect(frames).toBeGreaterThanOrEqual(3);
+    // A hidden window (the Mac) paints nothing: screenshots keep the still page coming. A window that paints
+    // (Linux) sends its first picture (counted from the watch) and then a frame per change, nothing while the
+    // page is still (2026-12-04: screenshots of a still page throttled a hosted machine); the scroll below
+    // checks the changes come.
+    expect(frames).toBeGreaterThanOrEqual(HIDDEN_WINDOWS ? 3 : 1);
     browsers.setTakenOver(id, true);
 
     expect(await timed(() => browsers.input(id, { kind: "scroll", x: 640, y: 450, deltaY: 800 }))).toBeLessThan(2000);

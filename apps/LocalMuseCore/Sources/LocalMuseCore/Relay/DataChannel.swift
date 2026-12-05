@@ -48,6 +48,7 @@ public final class PeerConnection: @unchecked Sendable {
     private var _onLocalCandidate: ((_ candidate: String, _ mid: String) -> Void)?
     private var _onStateChange: ((PeerState) -> Void)?
     private var _onDataChannel: ((DataChannel) -> Void)?
+    private var _onTrack: ((DataChannel) -> Void)?
     private var closed = false
 
     public var onLocalDescription: ((_ sdp: String, _ type: String) -> Void)? {
@@ -66,6 +67,12 @@ public final class PeerConnection: @unchecked Sendable {
     public var onDataChannel: ((DataChannel) -> Void)? {
         get { lock.withLock { _onDataChannel } }
         set { lock.withLock { _onDataChannel = newValue } }
+    }
+
+    /// A media track the remote side offered (the cloud browser's video, BrowserVideo); set before the offer.
+    public var onTrack: ((DataChannel) -> Void)? {
+        get { lock.withLock { _onTrack } }
+        set { lock.withLock { _onTrack = newValue } }
     }
 
     /// `iceServers` in libdatachannel's URL form: "stun:host:port", "turn:user:pass@host:port?transport=udp".
@@ -98,6 +105,10 @@ public final class PeerConnection: @unchecked Sendable {
             guard let peer = peers.get(pc) else { return }
             peer.onDataChannel?(DataChannel(id: dc))
         }
+        rtcSetTrackCallback(id) { pc, tr, _ in
+            guard let peer = peers.get(pc) else { return }
+            peer.onTrack?(DataChannel(id: tr, track: true))
+        }
     }
 
     deinit { close() }
@@ -123,8 +134,10 @@ public final class PeerConnection: @unchecked Sendable {
     }
 }
 
+/// A data channel, or a media track (the same C calls carry both: messages, open, closed).
 public final class DataChannel: @unchecked Sendable {
     public let id: Int32
+    private let track: Bool
     private let lock = NSLock()
     private var _onMessage: ((Data) -> Void)?
     private var _onClosed: (() -> Void)?
@@ -159,6 +172,8 @@ public final class DataChannel: @unchecked Sendable {
         set { lock.withLock { _onBufferedAmountLow = newValue } }
     }
 
+    public var isOpen: Bool { rtcIsOpen(id) }
+
     /// Bytes given to `send` that haven't gone out yet.
     public var bufferedAmount: Int { max(0, Int(rtcGetBufferedAmount(id))) }
 
@@ -190,8 +205,9 @@ public final class DataChannel: @unchecked Sendable {
         }
     }
 
-    init(id: Int32) {
+    init(id: Int32, track: Bool = false) {
         self.id = id
+        self.track = track
         channels.put(id, self)
         rtcSetMessageCallback(id) { dc, message, size, _ in
             guard let channel = channels.get(dc), let message else { return }
@@ -257,6 +273,6 @@ public final class DataChannel: @unchecked Sendable {
         guard first else { return }
         rtcClose(id)
         channels.remove(id)
-        rtcDeleteDataChannel(id)
+        if track { rtcDeleteTrack(id) } else { rtcDeleteDataChannel(id) }
     }
 }

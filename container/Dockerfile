@@ -19,6 +19,30 @@ RUN go build -trimpath -ldflags="-s -w" -o /juicefs \
     -tags nogateway,nowebdav,nocos,nobos,nohdfs,noibmcos,noobs,nooss,noqingstor,nosftp,noswift,noazure,nogs,noufile,nob2,nonfs,nodragonfly,nomysql,nopg,notikv,nobadger,noetcd,nocifs,nostorj,noqiniu,notos,noks3 . \
  && /juicefs version
 
+# ffmpeg for a hosted assistant's live browser as video (server/src/browser/screen-video.ts): only what it uses (the
+# screen through XCB, libx264, the mpdecimate and scale filters, FLV out to a pipe), v7.1.2 pinned by commit, built on
+# the runtime's base so its libraries match. The libraries the runtime lacks (libx264, libxcb-shm) go in their own folder
+# (make install fills lib/ with static libraries the image doesn't need).
+FROM oven/bun:1.4.5 AS ffmpeg
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential nasm pkg-config git ca-certificates libx264-dev libxcb1-dev libxcb-shm0-dev
+RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/FFmpeg/FFmpeg f893221c8d89cb798b829bebe71d55e1a3f242fd \
+ && git checkout -q FETCH_HEAD
+WORKDIR /src
+RUN ./configure --prefix=/opt/ffmpeg --disable-everything --disable-autodetect --disable-doc --disable-network --disable-ffplay \
+      --disable-ffprobe --enable-gpl --enable-libx264 --enable-libxcb --enable-libxcb-shm --enable-indev=xcbgrab \
+      --enable-decoder=rawvideo --enable-encoder=libx264 --enable-muxer=flv --enable-protocol=pipe \
+      --enable-filter=buffer,buffersink,format,null,scale,mpdecimate \
+ && make -j"$(nproc)" && make install \
+ && mkdir /opt/ffmpeg/runtime-lib && ldd /opt/ffmpeg/bin/ffmpeg | awk '/libx264|libxcb-shm/ {print $3}' | xargs -I{} cp -L {} /opt/ffmpeg/runtime-lib/ \
+ && /opt/ffmpeg/bin/ffmpeg -hide_banner -buildconf >/dev/null
+# Their licenses go with them (NOTICE.md): FFmpeg's GPL-2.0 text from this checkout, and the Debian copyright files
+# of the libraries copied next to it (x264, GPL-2.0; libxcb-shm), as the image's own packages keep theirs.
+RUN cp COPYING.GPLv2 /opt/ffmpeg/COPYING \
+ && for d in /usr/share/doc/libx264-[0-9]* /usr/share/doc/libxcb-shm0; do \
+      mkdir -p "/opt/ffmpeg/doc/${d##*/}" && cp -L "$d/copyright" "/opt/ffmpeg/doc/${d##*/}/copyright"; done \
+ && ls /opt/ffmpeg/doc/libx264-*/copyright
+
 FROM oven/bun:1.4.5
 # Xvfb: a virtual screen, so the browser runs with a real window (headless Chrome is what bot checks flag);
 # xauth: its cookie, so only the server user can use it.
@@ -46,7 +70,7 @@ RUN set -e; bun install --frozen-lockfile --production; rm -rf /root/.bun/instal
     done; test -x bin/claude && test -x bin/opencode
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 # The full Chromium only: it runs with a window on the virtual screen, so the headless shell is never used,
-# and nothing records video, so neither is ffmpeg.
+# and Playwright's ffmpeg (VP8, for its recordings) is never used either: the live view's is built above.
 RUN bun node_modules/playwright-core/cli.js install --with-deps --no-shell chromium \
  && rm -rf /opt/ms-playwright/ffmpeg-* /var/lib/apt/lists/* /usr/share/man/* /usr/share/info/* \
  && find /usr/share/doc -type f ! -name copyright -delete \
@@ -66,6 +90,11 @@ COPY --from=helper /krewbot-tailscale bin/krewbot-tailscale
 COPY container/firewall.sh bin/firewall.sh
 COPY container/storage.sh bin/storage.sh
 COPY --from=juicefs /juicefs /usr/local/bin/juicefs
+COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
+COPY --from=ffmpeg /opt/ffmpeg/runtime-lib/ /usr/local/lib/
+COPY --from=ffmpeg /opt/ffmpeg/COPYING /opt/ffmpeg/COPYING
+COPY --from=ffmpeg /opt/ffmpeg/doc/ /usr/share/doc/
+RUN ldconfig && ffmpeg -hide_banner -version >/dev/null && test -s /opt/ffmpeg/COPYING && ls /usr/share/doc/libx264-*/copyright
 
 # The server runs as `krewbot`; the engines (and so the agent's commands) as `agent`. They share only
 # the folders the agent works in, through `lmshare` (design §9: the container has no sandbox). The agent's

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds LibDataChannel.xcframework (macOS arm64+x86_64, iOS device, iOS simulator) for LocalMuseCore's relay
 # client: libdatachannel (the same WebRTC library the server uses through node-datachannel) with data channels
-# only (NO_MEDIA, NO_WEBSOCKET), on mbedTLS, both built from pinned source tags checked against their commits
+# and media (the cloud browser's live video track; libSRTP on mbedTLS too), no WebSocket (NO_WEBSOCKET), on mbedTLS, both built from pinned source tags checked against their commits
 # (a tag can be moved; the commit pins the submodules too). No binary is committed: the
 # output goes to a cache keyed by the versions, and apps/LocalMuseCore/Frameworks/LibDataChannel.xcframework is
 # a copy of it (git-ignored). The release job builds it fresh: it restores no cache.
@@ -23,7 +23,7 @@ IOS_MIN=17.0
 
 here=$(cd "$(dirname "$0")" && pwd)
 dest="$here/../LocalMuseCore/Frameworks/LibDataChannel.xcframework"
-cache=${LDC_CACHE:-$HOME/Library/Caches/krewbot/libdatachannel-$LDC_VERSION-$MBEDTLS_VERSION}
+cache=${LDC_CACHE:-$HOME/Library/Caches/krewbot/libdatachannel-$LDC_VERSION-$MBEDTLS_VERSION-media}
 export PATH="$HOME/.local/bin:$PATH"
 
 if [ -d "$cache/LibDataChannel.xcframework" ] && [ -z "${FORCE:-}" ]; then
@@ -57,12 +57,12 @@ else
     cmake -S "$cache/src/mbedtls" -B "$b/mbedtls" "${common[@]}" -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF \
       -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DUSE_STATIC_MBEDTLS_LIBRARY=ON >/dev/null
     cmake --build "$b/mbedtls" --target install >/dev/null
-    cmake -S "$cache/src/libdatachannel" -B "$b/ldc" "${common[@]}" -DUSE_MBEDTLS=ON -DNO_MEDIA=ON -DNO_WEBSOCKET=ON \
+    cmake -S "$cache/src/libdatachannel" -B "$b/ldc" "${common[@]}" -DUSE_MBEDTLS=ON -DNO_MEDIA=OFF -DNO_WEBSOCKET=ON \
       -DNO_EXAMPLES=ON -DNO_TESTS=ON -DBUILD_SHARED_LIBS=OFF -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH >/dev/null
     cmake --build "$b/ldc" --target datachannel-static | grep -E "error|FAILED" || true
     [ -n "$(find "$b/ldc" -name libdatachannel-static.a)" ] || { echo "libdatachannel: $name build failed" >&2; exit 1; }
     local libs
-    libs=$(find "$b/ldc" -name 'libdatachannel-static.a' -o -name 'libjuice-static.a' -o -name 'libusrsctp.a' | sort)
+    libs=$(find "$b/ldc" -name 'libdatachannel-static.a' -o -name 'libjuice-static.a' -o -name 'libusrsctp.a' -o -name 'libsrtp2.a' | sort)
     mkdir -p "$cache/lib/$name"
     # shellcheck disable=SC2086
     libtool -static -no_warning_for_no_symbols -o "$cache/lib/$name/libLibDataChannel.a" $libs \

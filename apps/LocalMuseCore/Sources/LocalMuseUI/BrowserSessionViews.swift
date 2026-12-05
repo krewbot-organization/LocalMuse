@@ -14,8 +14,8 @@ struct BrowserThumbnail: View {
         Color.clear
             .aspectRatio(16 / 10, contentMode: .fit)
             .overlay(alignment: .top) {
-                if let frame = session.browserFrames[browserId], let image = platformImage(frame.jpeg) {
-                    image.resizable().scaledToFill()
+                if let frame = session.browserFrames[browserId], let image = platformImage(frame) {
+                    image.resizable().scaledToFill().opacity(frame.live ? 1 : 0.5)
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }

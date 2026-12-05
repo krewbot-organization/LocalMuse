@@ -129,6 +129,7 @@ import { vaultTools } from "./mcp/tools/vault.ts";
 import { Vault } from "./vault/vault.ts";
 import { Connectors } from "./connectors/connectors.ts";
 import { Browsers } from "./browser/browsers.ts";
+import { FfmpegScreenVideo } from "./browser/screen-video.ts";
 import { chromeSandboxWorks, debugPorts, leftoverDebugPort } from "./browser/chrome.ts";
 import { ChromeSetup, openAccessibilitySettings } from "./browser/chrome-access.ts";
 import { chromeAccess, ProfilePicker } from "./browser/profile-pick.ts";
@@ -713,6 +714,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
   settingsFile.onChange((next, prev) => {
     if (next.assistantName !== prev.assistantName) gatewayMirror.nameChanged();
   });
+  // A hosted assistant streams its live browser as video (design §14, 2026-12-04): its virtual screen, through
+  // ffmpeg. Elsewhere (a Mac, a self-hosted server) the live view stays JPEG frames.
+  const ffmpeg = !onMac && process.env.DISPLAY ? Bun.which("ffmpeg") : null;
+  const screenVideo = ffmpeg ? new FfmpegScreenVideo({ ffmpeg, display: process.env.DISPLAY! }) : undefined;
   const relaySessions: RelaySessions = new RelaySessions({
     identity,
     link: relayLink,
@@ -724,6 +729,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       return late.http.attachPeer(peer, opts);
     },
     files: () => late.http?.files,
+    video: () => !!screenVideo && !!settingsFile.value.gateway?.url,
     friends: {
       // Friends off: their assistants are refused as if we were unreachable (they try again later).
       dormant: () => !friendsOn(),
@@ -814,6 +820,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
     now: opts.clock,
     hosted: () => !!settingsFile.value.gateway?.url,
+    screenVideo,
     blockedPorts: () => {
       const p = late.http?.ports;
       // Chrome's DevTools ports and your-chrome's switch too (closedPorts).
