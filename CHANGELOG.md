@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.5.2...v1.5.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* **browser:** iPhone keyboard only for a real field, and a Done to lower it ([#145](https://github.com/krewbot-organization/LocalMuse/issues/145)) ([34f0d39](https://github.com/krewbot-organization/LocalMuse/commit/34f0d39e5be6fbc56e20c67f8f04425718c0d961))
+
+
+### Performance Improvements
+
+* **browser:** hosted Chrome composites in software and asks pages for reduced motion ([#147](https://github.com/krewbot-organization/LocalMuse/issues/147)) ([1fd8af8](https://github.com/krewbot-organization/LocalMuse/commit/1fd8af8af60af270f3b16bc05a1be50d75f8d63b))
+
 ## [1.5.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.5.1...v1.5.2) (2026-12-05)
 
 
