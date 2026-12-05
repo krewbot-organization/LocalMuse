@@ -166,6 +166,7 @@ struct PlanSection: View {
                     if f.owner {
                         let restarting = apply.restarting(f, now: now)
                         Button(restarting ? "Restarting…" : "Apply now") { applyNow(f.tier) }
+                            .buttonStyle(.borderless)
                             .disabled(busy || restarting)
                             .accessibilityIdentifier("plan.applyNow")
                         Text("Restarts your assistant now, in about 10 seconds. Anything it's working on stops.")
@@ -211,7 +212,13 @@ struct PlanSection: View {
         }
     }
 
+    /// Borderless: in a List row a plain Button takes a tap anywhere on the row, and every button in the row fires
+    /// (one tap opened Apple's sheet for Plus and Pro both). Only the button itself answers now.
     @ViewBuilder private func button(_ tier: CloudTier, _ f: PlanFacts) -> some View {
+        actionButton(tier, f).buttonStyle(.borderless)
+    }
+
+    @ViewBuilder private func actionButton(_ tier: CloudTier, _ f: PlanFacts) -> some View {
         switch f.action(tier) {
         case .upgrade:
             Button("Upgrade") { change(to: tier) }.disabled(busy).accessibilityIdentifier("plan.upgrade.\(tier.rawValue)")
