@@ -420,7 +420,8 @@ export async function connectUserChrome(o: UserChromeOptions): Promise<Engine> {
             () => undefined,
           );
       const targetId = fromAnchor ?? (minimizedAtCreate ?? (await create(false))).targetId;
-      const tab = await Tab.attach(cdp, targetId, guard);
+      // The user's own Chrome: its pages keep their motion (REDUCE_MOTION is for KrewBot's Chrome on a server).
+      const tab = await Tab.attach(cdp, targetId, guard, false);
       if (!minimizedAtCreate) await tab.minimizeWindow();
       // Opened from the anchor: sites shouldn't see a page that opened them.
       if (fromAnchor) await tab.send("Runtime.evaluate", { expression: "window.opener = null" }).catch(() => {});
