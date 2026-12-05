@@ -33,7 +33,22 @@ addEventListener('mousemove',(e)=>{if(dragging) knob.style.left=Math.max(0,Math.
 addEventListener('mouseup',()=>{if(dragging){dragging=false; log.drag=parseInt(knob.style.left)}});
 </script>`;
 
-const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
+// A frame with a line of text and a field, shown twice: same-site, and cross-site ("localhost", its own process).
+const INNER = `<!doctype html><style>body{margin:0}</style>
+<p style="position:absolute;left:10px;top:10px;margin:0;width:200px;height:40px">Just text</p>
+<input style="position:absolute;left:10px;top:100px;width:200px;height:30px">`;
+const FRAMES = (port: number) => `<!doctype html><title>Frames</title>
+<style>body{margin:0} iframe{position:fixed;left:0;border:0;width:400px;height:200px}</style>
+<iframe src="/inner" style="top:0"></iframe><iframe src="http://localhost:${port}/inner" style="top:250px"></iframe>`;
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: (req): Response => {
+    const path = new URL(req.url).pathname;
+    const body: string = path === "/inner" ? INNER : path === "/frames" ? FRAMES(server.port!) : PAGE;
+    return new Response(body, { headers: { "content-type": "text/html" } });
+  },
+});
 const dir = mkdtempSync(join(tmpdir(), "browser-hidden-"));
 const db = openDatabase(join(dir, "db.sqlite"));
 const browsers = new Browsers({ profileDir: join(dir, "profile"), events: new EventHub(db), engine: () => "chromium" });
@@ -201,4 +216,24 @@ test("a drag selects text", async () => {
   await Bun.sleep(200);
   expect(await drag("#flow", (r) => r.right + 100)).toBe("Flowing");
   browsers.handBack(id, "button");
+}, 30_000);
+
+// The iPhone shows its keyboard after a tap only when the page takes typing: a tap in a frame (a captcha, an
+// embedded form, an ad) on anything but a field doesn't raise it, same-site or cross-site (2026-12-05: every
+// tap on a sweepstakes page raised a keyboard that couldn't be dismissed).
+test("a tap takes typing only on a field, inside frames too", async () => {
+  const { id: framed, page: tab } = await browsers.openPage("chat", `http://127.0.0.1:${server.port}/frames`);
+  try {
+    const hosts = async () => (await tab.evaluateAll(() => location.host)).join(" ");
+    for (let i = 0; i < 100 && !(await hosts()).includes("localhost"); i++) await Bun.sleep(100);
+    browsers.setTakenOver(framed, true);
+    const tap = async (x: number, y: number) => (await browsers.input(framed, { kind: "click", x, y })).typing;
+    expect(await tap(50, 30)).toBe(false);
+    expect(await tap(50, 115)).toBe(true);
+    expect(await tap(50, 280)).toBe(false);
+    expect(await tap(50, 365)).toBe(true);
+    expect(await tap(600, 500)).toBe(false);
+  } finally {
+    await browsers.close(framed);
+  }
 }, 30_000);

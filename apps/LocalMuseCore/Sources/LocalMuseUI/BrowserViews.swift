@@ -28,8 +28,9 @@ struct BrowserView: View {
     @State private var hover: (at: CGPoint, scale: Double)?
     @State private var wheel: Any?
     #endif
-    /// iPhone: the keyboard is up for the page (a tap landed on something that takes typing).
-    @State private var keyboardUp = false
+    /// iPhone: the keyboard is up for the page (the newest tap landed on something that takes typing, and the
+    /// user hasn't lowered it since).
+    @State private var keyboard = PageKeyboardState()
     /// iPhone: the keyboard's top and the last tap, in the window, to keep the tapped spot above the keyboard.
     @State private var keyboardTop = CGFloat.infinity
     @State private var tapY: CGFloat = 0
@@ -67,12 +68,12 @@ struct BrowserView: View {
                 }
                 #if os(iOS)
                 .ignoresSafeArea(.keyboard)
-                .background(PageKeyboard(up: keyboardUp, browserId: b.id, selected: selected, menu: menu, down: { keyboardUp = false }) { enqueue($0) })
+                .background(PageKeyboard(up: keyboard.up, browserId: b.id, selected: selected, menu: menu, down: { if keyboard.up { keyboard.lowered() } }) { enqueue($0) })
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
                     let end = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .null
                     keyboardTop = end.isNull || end.minY >= UIScreen.main.bounds.height ? .infinity : end.minY
                 }
-                .onChange(of: b.takenOver) { _, mine in if !mine { keyboardUp = false } }
+                .onChange(of: b.takenOver) { _, mine in if !mine { keyboard.lowered() } }
                 #endif
             }
             .navigationTitle(b.title.isEmpty ? "Browser" : b.title)
@@ -375,7 +376,7 @@ struct BrowserView: View {
                     // A second tap: a double click (selects a word); in a field with the keyboard up, on the cursor.
                     let start = page(g.start)
                     enqueue(BrowserInput(id: b.id, kind: .click, x: start.x, y: start.y, clicks: double ? 2 : 1),
-                            menuAt: double || (near && keyboardUp) ? at : nil)
+                            menuAt: double || (near && keyboard.up) ? at : nil)
                 }
             }
     }
@@ -410,14 +411,16 @@ struct BrowserView: View {
     #endif
 
     /// Sends the user's input at once, in order, without waiting for the reply to the last (BrowserInputQueue).
-    /// After a tap the iPhone keyboard follows the page: up on a field, down elsewhere.
+    /// After a tap the iPhone keyboard follows the page: up on a field, down elsewhere (PageKeyboardState).
     private func enqueue(_ input: BrowserInput, menuAt: CGPoint? = nil) {
         let q = inputs ?? BrowserInputQueue { [session] input, sent in try await session.browserInput(input, sent: sent) }
         inputs = q
+        // A click, or a press let go: its reply says whether the page now takes typing.
+        let tap = input.kind == .click || input.kind == .up ? keyboard.tapped() : nil
         q.enqueue(input) { result in
             switch result {
             case .success(let r):
-                if let typing = r.typing { keyboardUp = typing }
+                if let typing = r.typing, let tap { keyboard.replied(tap: tap, typing: typing) }
                 // What the page copied goes on this device's clipboard, as in a browser here.
                 if let copied = r.copied { copyToClipboard(copied) }
                 if let s = r.selected { selected = s }
@@ -484,7 +487,7 @@ private struct PageKeyboard: UIViewRepresentable {
     let selected: Bool
     /// The edit menu to show, where (in the window).
     let menu: PageMenu?
-    /// The keyboard went down on its own (swiped away).
+    /// The keyboard went down (Done, or swiped away; also when lowered because `up` turned false).
     let down: () -> Void
     let send: (BrowserInput) -> Void
 
@@ -520,6 +523,15 @@ private struct PageKeyboard: UIViewRepresentable {
             return m
         }()
         override var canBecomeFirstResponder: Bool { true }
+        /// A Done button over the keyboard: it lowers it (a new tap on a field brings it back).
+        private lazy var doneBar: UIToolbar = {
+            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+            let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in _ = self?.resignFirstResponder() })
+            bar.items = [UIBarButtonItem(systemItem: .flexibleSpace), done]
+            bar.sizeToFit()
+            return bar
+        }()
+        override var inputAccessoryView: UIView? { doneBar }
         // The keyboard can't see the page's text: no autocorrect or automatic capitals on top of it.
         var autocorrectionType = UITextAutocorrectionType.no
         var autocapitalizationType = UITextAutocapitalizationType.none
