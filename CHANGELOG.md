@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.5.0...v1.5.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **apps:** plan rows no longer clipped; say why there's no Upgrade ([#142](https://github.com/krewbot-organization/LocalMuse/issues/142)) ([ced7123](https://github.com/krewbot-organization/LocalMuse/commit/ced712356d08b3234a320504767fb99c83abe616))
+
 ## [1.5.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.4.0...v1.5.0) (2026-12-05)
 
 
