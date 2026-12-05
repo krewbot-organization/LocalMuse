@@ -811,7 +811,7 @@ extension XCTestCase {
     static func removeAccountItems() {
         // Never the app's own service (a build where it isn't the tests' would sweep the person's items).
         guard KrewBotAccount.keychainService.hasSuffix(".tests") else { return }
-        SecItemDelete(DataProtectionKeychain.scoped([kSecClass as String: kSecClassGenericPassword,
-                                                     kSecAttrService as String: KrewBotAccount.keychainService]) as CFDictionary)
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: KrewBotAccount.keychainService] as CFDictionary)
     }
 }

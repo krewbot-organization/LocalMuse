@@ -375,7 +375,6 @@ What is **not** in `settings.json`:
   | Key | Default | What |
   | --- | --- | --- |
   | `KrewBot.updateChannel` | decided at the first update check | `dev`, `beta` or `prod`: the feed this Mac updates from ([releasing.md](docs/releasing.md)) |
-  | `KrewBot.dataProtectionKeychain` | off | Hidden, for testing only (audit #46): `-bool true` keeps KrewBot's Keychain items in the data-protection keychain, and moves the existing ones there at the next launch. Needs a release-signed app; an ad hoc build ignores it (logged). Once on, turning it off does nothing: items already moved stay readable only with it on, so it stays on (logged). `defaults read com.krewbot.mac keychainDataProtectionUsed` says whether it has been on |
 
 ## Command reference
 
