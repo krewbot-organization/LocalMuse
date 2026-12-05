@@ -368,6 +368,14 @@ What is **not** in `settings.json`:
 - Accounts and paired devices. They are records: connect them with the commands above, and list or remove
   them with `krewbot accounts` and `krewbot devices`.
 - The server's own state (its id, when check-ins last ran). That stays in the database.
+- The Mac app's own preferences, which belong to the Mac rather than to an assistant. They're in its
+  preferences domain `com.krewbot.mac`, set with `defaults write com.krewbot.mac <key> <value>` while
+  KrewBot is quit (read again at the next launch):
+
+  | Key | Default | What |
+  | --- | --- | --- |
+  | `KrewBot.updateChannel` | decided at the first update check | `dev`, `beta` or `prod`: the feed this Mac updates from ([releasing.md](docs/releasing.md)) |
+  | `KrewBot.dataProtectionKeychain` | off | Hidden, for testing only (audit #46): `-bool true` keeps KrewBot's Keychain items in the data-protection keychain, and moves the existing ones there at the next launch. Needs a release-signed app; an ad hoc build ignores it (logged). Once on, turning it off does nothing: items already moved stay readable only with it on, so it stays on (logged). `defaults read com.krewbot.mac keychainDataProtectionUsed` says whether it has been on |
 
 ## Command reference
 
