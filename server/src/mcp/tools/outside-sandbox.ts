@@ -57,7 +57,7 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
       name: OUTSIDE_SANDBOX_TOOL,
       title: "Run a command outside the sandbox",
       description:
-        'Ask the user to run one shell command outside your sandbox: for anything the sandbox blocked ("outside your sandbox", or "Operation not permitted" on a path in the home folder), such as installing a tool outside the workspace (brew install …), writing a file in ~/Documents or deleting a folder there. The card lets the user allow this command once or turn full access on, with one tap on the Mac or the iPhone. To read a single file, use use_file instead. The forbidden list still applies. When it\'s approved, call this again with exactly the same arguments: it runs the command and returns its output.',
+        'Ask the user to run one shell command outside your sandbox: for anything the sandbox blocked ("outside your sandbox", or "Operation not permitted" on a path in the home folder), such as installing a tool (brew install …, npm install -g …, an app into /Applications), writing a file in ~/Documents or deleting a folder there. The card lets the user allow this command once or turn full access on, with one tap on the Mac or the iPhone. To read a single file, use use_file instead. The forbidden list still applies. When it\'s approved, call this again with exactly the same arguments: it runs the command and returns its output.',
       input: {
         command: z.string().min(1).max(2000).describe("The exact command, e.g. brew install whisper-cpp"),
         reason: z.string().min(1).max(300).describe("One line for the card: what it does and why"),

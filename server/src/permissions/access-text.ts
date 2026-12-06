@@ -67,7 +67,7 @@ export const TOOL_ASKS = [
  * the security review of 2026-11-25). */
 export const SIDE_DOORS = [
   "app preferences: `defaults` reads and writes go through macOS's cfprefsd, outside the sandbox (`defaults write` asks first)",
-  "writing outside the home folder where the user's account can: /opt/homebrew, /usr/local, /Users/Shared, /tmp",
+  "writing outside the home folder where the user's account can (/tmp), except the install folders (/opt/homebrew, /usr/local, /Users/Shared, /Applications): installing goes through the card",
 ];
 
 function verdictWord(call: NeutralCall, ctx: GuardContext): string {
@@ -237,8 +237,8 @@ export function accessSummary(o: { sandboxed: boolean; onMac: boolean }): string
   const items =
     o.onMac && o.sandboxed
       ? [
-          `You're sandboxed: in the home folder you can use only your workspace, memory and skills folders; the network and the disk outside the home folder are open. When a file or command is blocked, ${USE_FILE_TOOL} or ${OUTSIDE_SANDBOX_TOOL} gets through with one tap from the user.`,
-          "Installing a tool: check with plain commands, pick the right build for this Mac, and ask in a line. Keep caches in the workspace (HF_HOME, PIP_CACHE_DIR, XDG_CACHE_HOME).",
+          `You're sandboxed: in the home folder you can use only your workspace, memory and skills folders; the network and the disk outside the home folder are open, except the install folders (/opt/homebrew, /usr/local, /Users/Shared, /Applications). When a file or command is blocked, ${USE_FILE_TOOL} or ${OUTSIDE_SANDBOX_TOOL} gets through with one tap from the user.`,
+          `Installing a tool (brew install, npm install -g, an app into /Applications): check with plain commands, pick the right build for this Mac, and run the install with ${OUTSIDE_SANDBOX_TOOL}. Keep caches in the workspace (HF_HOME, PIP_CACHE_DIR, XDG_CACHE_HOME).`,
         ]
       : [
           o.onMac
