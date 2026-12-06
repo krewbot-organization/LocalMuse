@@ -1,6 +1,6 @@
 /** The CPU niceness of the work the server starts on Linux (the server itself stays at 0). */
 export const WORK_NICE = 10;
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 /**
  * How far above the server's own oom_score_adj the work's is on Linux, so the kernel kills it before the server
@@ -24,6 +24,25 @@ function serverOomScoreAdj(): number {
     }
   }
   return ownOomScoreAdj;
+}
+
+/**
+ * Raises these processes' oom_score_adj to the work's where it's lower (Linux). Chrome sets its own: its browser
+ * process and zygotes back to 0 (the server's in the container), its renderers to 300 and utilities to 200 (measured
+ * on the image's Chromium, 2026-12-05), so what it inherited from lowPriority doesn't hold for it. Never lowers one;
+ * a process that's gone or can't be written is left as it is.
+ */
+export function raiseToWork(pids: number[], platform: NodeJS.Platform = process.platform): void {
+  if (platform !== "linux") return;
+  const work = workOomScoreAdj();
+  for (const pid of pids) {
+    try {
+      const path = `/proc/${pid}/oom_score_adj`;
+      if (Number(readFileSync(path, "utf8").trim()) < work) writeFileSync(path, String(work));
+    } catch {
+      // gone, or not ours
+    }
+  }
 }
 
 /**

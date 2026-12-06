@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { logger } from "../core/log.ts";
-import { lowPriority } from "../core/low-priority.ts";
+import { lowPriority, raiseToWork } from "../core/low-priority.ts";
 import type { Cookie } from "../protocol/models.ts";
 import { treeOf } from "../turns/process-tree.ts";
 import { Cdp, endpointFrom } from "./cdp.ts";
@@ -262,6 +262,9 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
       cdp = await Cdp.connect(endpoint, 15_000);
     }
     pid ??= await browserPid(cdp);
+    // Chrome puts its browser process and zygotes back at the server's oom_score_adj (and its renderers at 300): up
+    // again, so out of memory the kernel still kills the browser before the server.
+    if (!app && pid) raiseToWork(treeOf([pid]));
     log.info("chrome started", { exe: o.exe });
     const closeHandlers = new Set<() => void>();
     cdp.onClose(() => {

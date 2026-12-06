@@ -56,12 +56,14 @@ describe.skipIf(!linux)("on Linux", () => {
       const exe = join(dir, "chromium");
       writeFileSync(
         exe,
-        `#!/bin/bash\n{ nice; cat /proc/self/oom_score_adj; } > "${dir}/priority"\nwhile IFS= read -r -d '' line <&3; do id=$(echo "$line" | sed -E 's/^\\{"id":([0-9]+).*/\\1/'); printf '{"id":%s,"result":{}}\\0' "$id" >&4; done\n`,
+        `#!/bin/bash\n{ nice; cat /proc/self/oom_score_adj; } > "${dir}/priority"\n# As Chromium does (measured in the image): its browser process puts itself back at 0.\necho 0 > /proc/self/oom_score_adj\nwhile IFS= read -r -d '' line <&3; do id=$(echo "$line" | sed -E 's/^\\{"id":([0-9]+).*/\\1/'); printf '{"id":%s,"result":{}}\\0' "$id" >&4; done\n`,
       );
       chmodSync(exe, 0o755);
       const engine = await launchChrome(join(dir, "profile"), { exe, viewport: { width: 800, height: 600 }, pipe: true });
       expect(await engine.cdp.send("Target.getTargets")).toEqual({});
       expect(readFileSync(join(dir, "priority"), "utf8").trim().split("\n")).toEqual([String(WORK_NICE), String(workOomScoreAdj())]);
+      // It lowered itself back to the server's: raised again once it's up.
+      expect(readFileSync(`/proc/${engine.pid}/oom_score_adj`, "utf8").trim()).toBe(String(workOomScoreAdj()));
       await engine.close();
     } finally {
       if (display === undefined) delete process.env.DISPLAY;
