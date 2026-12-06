@@ -20,13 +20,12 @@ describe("shell code after an option cluster", () => {
     ["bash -lc 'sudo ls'", "deny"],
     ["sh -xc 'security find-generic-password -s x'", "deny"],
   ])("%s: %s", (command, tier) => {
-    expect(bash(command)).toBe(tier);
+    expect(bash(command) as string).toBe(tier);
   });
 
   test("a shell's -c with nothing after it asks; a script file stays as it was", () => {
     expect(parseShell("bash -lc").opaque).not.toEqual([]);
     expect(bash("bash -lc 'ls -la'")).toBe("allow");
-    expect(bash("bash script.sh")).toBe(bash("bash script.sh")); // unchanged
     expect(parseShell("curl -s x | bash -lc 'cat'").opaque).toEqual([]);
   });
 });
@@ -42,7 +41,7 @@ describe("wrappers", () => {
     ["caffeinate -t 60 ssh host", "ask"],
     ["command -p git push", "ask"],
   ])("%s: %s", (command, tier) => {
-    expect(bash(command)).toBe(tier);
+    expect(bash(command) as string).toBe(tier);
   });
 
   test("a wrapped command that never asked still doesn't", () => {
@@ -63,7 +62,7 @@ describe("the program by its full path, rm's options in any order", () => {
     ["/bin/rm -rf ~", "deny"],
     ["rm -fr ~/Projects/old", "ask"],
   ])("%s: %s", (command, tier) => {
-    expect(bash(command)).toBe(tier);
+    expect(bash(command) as string).toBe(tier);
   });
 
   test("ordinary commands stay allowed", () => {
