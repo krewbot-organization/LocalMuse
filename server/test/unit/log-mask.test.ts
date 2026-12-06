@@ -38,3 +38,33 @@ test("the printed log is masked until logs.mask is turned off", () => {
     out.mockRestore();
   }
 });
+
+test("a mask that fails (its app stopped, database closed) never fails the line: the default mask prints it", () => {
+  const out = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    setPrintMask(() => {
+      throw new RangeError("Cannot use a closed database");
+    });
+    logger("test").error("send to bob@example.com failed");
+    expect(String(out.mock.calls.at(-1)?.[0])).toContain("send to [EMAIL] failed");
+  } finally {
+    out.mockRestore();
+  }
+});
+
+test("an app's mask is undone when it stops, but not one set after it", () => {
+  const out = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const unset = setPrintMask((t) => t);
+    unset();
+    logger("test").error("bob@example.com");
+    expect(String(out.mock.calls.at(-1)?.[0])).toContain("[EMAIL]");
+    const unsetFirst = setPrintMask((t) => t);
+    setPrintMask((t) => `second ${t}`);
+    unsetFirst();
+    logger("test").error("x");
+    expect(String(out.mock.calls.at(-1)?.[0])).toStartWith("second ");
+  } finally {
+    out.mockRestore();
+  }
+});

@@ -17,9 +17,23 @@ export function redact(text: string): string {
 }
 
 /** What the printed log goes through (design §21): masked from the start; the app then follows `logs.mask`. */
-let printMask = (text: string) => maskSecrets(text);
-export function setPrintMask(mask: (text: string) => string) {
+const defaultMask = (text: string) => maskSecrets(text);
+let printMask = defaultMask;
+/** Sets the printed log's mask; the function returned puts the default back, unless another mask replaced it since. */
+export function setPrintMask(mask: (text: string) => string): () => void {
   printMask = mask;
+  return () => {
+    if (printMask === mask) printMask = defaultMask;
+  };
+}
+
+/** The line masked; a mask that fails (an app stopping, its database closed) falls back to the default: never unmasked. */
+function masked(text: string): string {
+  try {
+    return printMask(text);
+  } catch {
+    return defaultMask(text);
+  }
 }
 
 export function recentProblems(limit = 50): string[] {
@@ -34,7 +48,7 @@ function emit(level: Level, scope: string, msg: string, extra?: Record<string, u
     if (recent.length > KEEP) recent.shift();
   }
   if (order[level] < order[threshold]) return;
-  (level === "error" || level === "warn" ? console.error : console.log)(printMask(line + rest));
+  (level === "error" || level === "warn" ? console.error : console.log)(masked(line + rest));
 }
 
 export function logger(scope: string) {

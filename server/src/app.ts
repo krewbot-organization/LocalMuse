@@ -586,7 +586,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...opts.telemetry,
   });
   telemetry.start();
-  setPrintMask((text) => (settings.maskLogs ? telemetry.mask(text) : text));
+  const unsetPrintMask = setPrintMask((text) => (settings.maskLogs ? telemetry.mask(text) : text));
   const relay = new RelayRegistration({
     identity,
     db,
@@ -2203,6 +2203,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("http", () => servers.stop());
       await step("settings file", () => settingsFile.stop());
       await step("scripted model", () => scriptedModel?.stop());
+      // The mask reads friends from the database: the next server in this process starts with the default one.
+      unsetPrintMask();
       await step("database", () => db.close());
       // Last: everything written above (and before) on disk before the process goes (flushAll).
       await step("flush", () => flushAll());
