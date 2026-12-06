@@ -1765,8 +1765,8 @@ Messages and container behaviour:
     WebRTC video track of the same peer connection as the data channel, offered with it, so it's ready when
     the connection is. ffmpeg (in the image, built with only screen capture, scaling, still-frame dropping and
     libx264) captures the page's part of Chrome's Xvfb screen, sized to the device's view (at most 1280 px
-    wide), up to 15 fps (owner, 2026-12-05: was 30; the JPEG screencast too), nothing while the page is
-    still, low-latency settings (no B-frames, no lookahead).
+    wide), up to 15 fps (owner, 2026-12-05: was 30; the JPEG screencast too, by pacing its frames' acks),
+    nothing while the page is still, low-latency settings (no B-frames, no lookahead).
     A lost packet is asked for at once (NACK) and resent (RTX); the rate steps down on loss (15 → 12 → 8 → 6
     → 3 fps) or a starved CPU, and back up after a clean while. One page streams at a time; another watched
     at once gets JPEG frames. Opening the live view asks for a fresh key frame; the app shows the last picture,

@@ -30,6 +30,8 @@ export const HOLD_MS = 30 * 60_000;
  * watching it never pauses.
  */
 export const PAUSE_MS = 10 * 60_000;
+/** Between two screencast frames' acks: with two in flight, at most 15 frames a second, as the cloud's video. */
+const FRAME_GAP_MS = 2000 / 15;
 /** The page size: a MacBook Pro screen's shape (1512×982), at a lower resolution. */
 export const VIEWPORT = { width: 1280, height: 832 };
 
@@ -744,6 +746,7 @@ export class Browsers {
     // paints (Linux) sends a frame on each change: a quiet screencast there is a still page, and screenshots of it
     // only cost CPU (a hosted machine throttled by them dropped the phone, 2026-12-04).
     let lastFrame = 0;
+    let ackAt = 0;
     const quiet = setInterval(() => {
       if ((this.o.hiddenWindows ?? HIDDEN_WINDOWS) && b.watchers.size && Date.now() - lastFrame > 400) void shoot();
     }, 200);
@@ -764,9 +767,12 @@ export class Browsers {
           void shoot().finally(ack);
           return;
         }
-        // Backed up everywhere: wait before asking for the next frame.
-        if (send(frame)) ack();
-        else setTimeout(ack, 250);
+        // Backed up everywhere: wait before asking for the next frame. Otherwise the next is asked for no sooner than
+        // FRAME_GAP_MS after the last: Chrome keeps two frames in flight, so at most 15 a second (owner, 2026-12-05),
+        // and the next frame it sends is the page as it is then (none of the changes is skipped, as everyNthFrame does).
+        if (!send(frame)) return void setTimeout(ack, 250);
+        ackAt = Math.max(Date.now(), ackAt + FRAME_GAP_MS);
+        setTimeout(ack, ackAt - Date.now());
       },
       tab.session,
     );
@@ -776,8 +782,7 @@ export class Browsers {
         quality: 50,
         maxWidth: VIEWPORT.width,
         maxHeight: VIEWPORT.height,
-        // At most 15 frames a second (Chrome paints at 60), as the cloud's video.
-        everyNthFrame: 4,
+        everyNthFrame: 2,
       });
     } catch (err) {
       off();

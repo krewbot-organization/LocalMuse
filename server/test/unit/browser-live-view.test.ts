@@ -166,7 +166,6 @@ function pausing() {
   let clock = 1_000_000;
   let emit: ((f: unknown) => void) | undefined;
   const sent: string[] = [];
-  const params: { m: string; p?: unknown }[] = [];
   const cdp = {
     close() {},
     on(event: string, cb: (f: unknown) => void) {
@@ -181,7 +180,7 @@ function pausing() {
     goto: async () => {},
     title: async () => "",
     url: () => "about:blank",
-    send: async (m: string, p?: unknown) => (sent.push(m), params.push({ m, p }), {}),
+    send: async (m: string) => (sent.push(m), {}),
     viewport: async () => ({ width: 1280, height: 832 }),
     screenshot: async () => Buffer.from("jpeg"),
     wheel: async () => {},
@@ -206,18 +205,22 @@ function pausing() {
   const frame = (data: string) => emit?.({ data, sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 832 } });
   const sweep = () => (b as unknown as { sweep(): Promise<void> }).sweep();
   const paused = () => published.filter((e) => e.type === "browser.paused").map((e) => e.browserId);
-  return { b, sent, params, frame, sweep, paused, later: (ms: number) => (clock += ms) };
+  return { b, sent, frame, sweep, paused, later: (ms: number) => (clock += ms) };
 }
 
 // At most 15 frames a second everywhere (owner, 2026-12-05; was 30): the cloud's video and Chrome's screencast.
 test("the live view runs at 15 fps at most", async () => {
   expect(TIERS[0]).toEqual({ fps: 15, kbps: 1500 });
   for (const t of TIERS) expect(t.fps).toBeLessThanOrEqual(15);
-  const { b, params } = pausing();
+  // Chrome's screencast keeps two frames in flight: its acks are paced, so a busy page gets at most 15 a second.
+  const { b, sent, frame } = pausing();
   const { id } = await b.openPage("chat", "about:blank");
   await b.watch(id, "conn", () => true);
-  // Chrome paints at 60 a second: every 4th.
-  expect(params.find((x) => x.m === "Page.startScreencast")?.p).toMatchObject({ everyNthFrame: 4 });
+  for (let i = 0; i < 30; i++) frame(`picture ${i}`);
+  await Bun.sleep(1000);
+  const acks = sent.filter((m) => m === "Page.screencastFrameAck").length;
+  expect(acks).toBeGreaterThanOrEqual(6);
+  expect(acks).toBeLessThanOrEqual(9);
   await b.stop();
 });
 
