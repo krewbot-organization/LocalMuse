@@ -347,10 +347,9 @@ export function expandHome(s: string, home: string): string {
  */
 export function globToRegExp(glob: string): RegExp {
   const escaped = glob
-    .replace(/[.+^${}()|[\]\\?]/g, "\\$&")
-    .replace(/\/\*\//g, "/\u0000/")
-    .replace(/\*/g, "[\\s\\S]*")
-    .replace(/\u0000/g, "[^/\\s]+");
+    .split("/*/")
+    .map((part) => part.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*/g, "[\\s\\S]*"))
+    .join("/[^/\\s]+/");
   return new RegExp(`^${escaped}$`);
 }
 
