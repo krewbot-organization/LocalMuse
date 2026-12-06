@@ -1380,7 +1380,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const friendNotes = new Map<string, string[]>();
   // A model the person runs reads memory as a snapshot, and per-turn facts at the end of the message (memory/snapshot.ts).
   const local = () => isLocal(settings.model.provider);
-  const memorySnapshot = new MemorySnapshot(wiki, () => memorySection(wiki), () => [USER, MEMORY, NOW, INDEX]);
+  const memorySnapshot = new MemorySnapshot(
+    wiki,
+    () => memorySection(wiki),
+    () => [USER, MEMORY, NOW, INDEX],
+  );
   services.turns = new TurnRunner(chats, events, approvals, attachments, mcp, {
     runtime,
     usage,
@@ -2045,7 +2049,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
       webSearch: { ...(services.webSearch?.service() ? { service: services.webSearch.service() } : {}), tavilyKey: settings.hasTavilyKey },
       localModel: {
         ...localModel.info(),
-        ...(settingsFile.value.localModel?.url ? { server: { url: settingsFile.value.localModel.url, hasKey: settings.hasModelServerKey } } : {}),
+        ...(settingsFile.value.localModel?.url
+          ? { server: { url: settingsFile.value.localModel.url, hasKey: settings.hasModelServerKey } }
+          : {}),
       },
       apps: { composioKey: settings.hasComposioKey, ...(connectors.composioSignedIn() ? { composioSignedIn: true } : {}) },
     };

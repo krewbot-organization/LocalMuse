@@ -1256,7 +1256,13 @@ export const LocalModelInfo = Type.Object({
   memoryGB: Type.Integer(),
   recommended: Type.Optional(Type.String({ description: "The model id picked for this Mac" })),
   models: Type.Array(LocalModelEntry),
-  state: Type.Union([Type.Literal("idle"), Type.Literal("downloading"), Type.Literal("loading"), Type.Literal("ready"), Type.Literal("error")]),
+  state: Type.Union([
+    Type.Literal("idle"),
+    Type.Literal("downloading"),
+    Type.Literal("loading"),
+    Type.Literal("ready"),
+    Type.Literal("error"),
+  ]),
   download: Type.Optional(
     Type.Object({
       modelId: Type.String(),

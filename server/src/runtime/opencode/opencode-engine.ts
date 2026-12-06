@@ -212,7 +212,11 @@ export const GUARD_OFF_ERROR = "KrewBot couldn't turn on its safety checks, so i
  * OpenCode's `providers` setting. The engine only ever holds the dummy credential; our proxy swaps in the real
  * key (design §6). A keyless provider (OpenCode's free models) is reached by OpenCode itself.
  */
-export function opencodeProviderConfig(provider: ProviderSpec, endpoint: { baseUrl: string; token: string }, models: string[] = []): object {
+export function opencodeProviderConfig(
+  provider: ProviderSpec,
+  endpoint: { baseUrl: string; token: string },
+  models: string[] = [],
+): object {
   if (provider.keyless) return {};
   const settings = { baseURL: `${endpoint.baseUrl}${provider.basePath}`, apiKey: endpoint.token };
   if (!provider.local) return { [provider.opencodeProvider!]: { settings } };

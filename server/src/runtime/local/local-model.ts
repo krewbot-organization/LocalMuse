@@ -183,7 +183,13 @@ export class LocalModel {
         rmSync(this.file(m), { force: true });
         throw new Error("The model file was damaged, so it was deleted. Choose the model again to download it.");
       }
-      const llama = await startLlama({ binary: this.d.binary!, model: m, file: this.file(m), slotsDir: join(this.dir, "slots"), runDir: this.d.runDir });
+      const llama = await startLlama({
+        binary: this.d.binary!,
+        model: m,
+        file: this.file(m),
+        slotsDir: join(this.dir, "slots"),
+        runDir: this.d.runDir,
+      });
       const target = { url: llama.url, key: llama.key, slots: m.slots };
       this.loaded = { spec: m, llama, target };
       this.lastUsed = this.now();
@@ -198,7 +204,7 @@ export class LocalModel {
     } catch (err) {
       this.error = err instanceof LowDiskError ? NO_ROOM : err instanceof Error ? err.message : String(err);
       this.set("error");
-      throw new Error(this.error);
+      throw new Error(this.error, { cause: err });
     }
   }
 
@@ -302,7 +308,11 @@ export class LocalModel {
 }
 
 /** Your model server's models, from its OpenAI-compatible /v1/models; none when it doesn't answer. */
-export async function serverModels(url: string, key: string | undefined, fetchFn: typeof fetch = fetch): Promise<Array<{ id: string; name: string; free: boolean }>> {
+export async function serverModels(
+  url: string,
+  key: string | undefined,
+  fetchFn: typeof fetch = fetch,
+): Promise<Array<{ id: string; name: string; free: boolean }>> {
   try {
     const res = await fetchFn(`${url.replace(/\/+$/, "")}/v1/models`, {
       headers: key ? { authorization: `Bearer ${key}` } : {},
@@ -331,7 +341,10 @@ export function modelServerUrlProblem(url: string): string | undefined {
   if (u.protocol === "https:") return undefined;
   if (u.protocol !== "http:") return "The address starts with http:// or https://.";
   const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  const v4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number);
+  const v4 = host
+    .match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
+    ?.slice(1)
+    .map(Number);
   const privateV4 =
     !!v4 &&
     (v4[0] === 127 ||

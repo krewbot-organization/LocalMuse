@@ -51,11 +51,6 @@ const FORBIDDEN: SettingsRule[] = [
     what: "cloud",
     changes: (p, n) => when(!same(p.cloud, n.cloud), () => `the KrewBot cloud changed to ${JSON.stringify(n.cloud ?? {})}`),
   },
-  // Where model calls go: a server of the agent's choosing would read every conversation.
-  {
-    what: "localModel",
-    changes: (p, n) => when(!same(p.localModel, n.localModel), () => `the local model settings changed to ${JSON.stringify(n.localModel ?? {})}`),
-  },
   // Codes that work on the home network only (2026-11-21): for development and tests, never the agent's call.
   { what: "pairing", changes: (p, n) => when(!same(p.pairing, n.pairing), () => `pairing changed to ${JSON.stringify(n.pairing ?? {})}`) },
   {
@@ -64,6 +59,12 @@ const FORBIDDEN: SettingsRule[] = [
   },
   // How devices joining through the KrewBot account are checked (whose keys, which apps, how old a token).
   { what: "account", changes: (p, n) => when(!same(p.account, n.account), () => "the KrewBot account settings changed") },
+  // Where model calls go: a server of the agent's choosing would read every conversation.
+  {
+    what: "localModel",
+    changes: (p, n) =>
+      when(!same(p.localModel, n.localModel), () => `the local model settings changed to ${JSON.stringify(n.localModel ?? {})}`),
+  },
   {
     what: "telemetry.url",
     changes: (p, n) =>

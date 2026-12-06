@@ -46,7 +46,8 @@ export class ModelProxy implements ModelAccess {
     // Your model server: its address from settings.json, its key (if any) from the secret store.
     const server = provider ? PROVIDERS[provider].local === "server" : false;
     const token = server ? await this.settings.modelServerKey() : await this.settings.modelToken();
-    if (!provider || (!token && !server)) return jsonError(401, "authentication_error", "KrewBot has no model token. Add one in Settings → Model.");
+    if (!provider || (!token && !server))
+      return jsonError(401, "authentication_error", "KrewBot has no model token. Add one in Settings → Model.");
     const spec = PROVIDERS[provider];
 
     const headers = new Headers(req.headers);
@@ -54,7 +55,9 @@ export class ModelProxy implements ModelAccess {
     headers.delete("content-length");
     for (const h of CREDENTIAL_HEADERS) headers.delete(h);
     if (token) headers.set(...spec.authHeader(token));
-    const upstream = server ? (this.settings.file.value.localModel?.url ?? "").replace(/\/+$/, "") : (this.upstreamOverride ?? spec.upstream);
+    const upstream = server
+      ? (this.settings.file.value.localModel?.url ?? "").replace(/\/+$/, "")
+      : (this.upstreamOverride ?? spec.upstream);
     if (server && !upstream) return jsonError(503, "api_error", "Your model server isn't set: add its address in Settings → Model.");
 
     let res: Response;

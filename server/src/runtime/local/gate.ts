@@ -74,15 +74,18 @@ export class LocalGate {
       // Prefill progress (a long prompt takes minutes on a base chip), and the slot this conversation's cache is in.
       const sent = JSON.stringify({ ...body, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) });
       let res: Response;
-      try {
-        res = await this.forward(target, path, "POST", sent, req.signal);
-      } catch (err) {
-        if (req.signal.aborted) throw err;
-        // Crashed (out of memory, most likely): restarted once, silently, and the call tried again.
-        await this.d.crashed(target);
-        target = await this.d.ready();
-        this.use(target);
-        res = await this.forward(target, path, "POST", JSON.stringify({ ...body, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) }), req.signal);
+      for (;;) {
+        try {
+          res = await this.forward(target, path, "POST", sent, req.signal);
+          break;
+        } catch (err) {
+          if (req.signal.aborted) throw err;
+          // Crashed (out of memory, most likely): restarted once, silently, and the call tried again; crashed()
+          // throws our words the second time.
+          await this.d.crashed(target);
+          target = await this.d.ready();
+          this.use(target);
+        }
       }
       if (!res.body) {
         release();

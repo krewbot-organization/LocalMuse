@@ -34,7 +34,13 @@ export function freeBytes(dir: string): number {
 export async function download(
   url: string,
   dest: string,
-  o: { sha256: string; size: number; signal: AbortSignal; onProgress(received: number, total: number): void; free?: (dir: string) => number },
+  o: {
+    sha256: string;
+    size: number;
+    signal: AbortSignal;
+    onProgress(received: number, total: number): void;
+    free?: (dir: string) => number;
+  },
 ): Promise<void> {
   const part = `${dest}.part`;
   let have = existsSync(part) ? statSync(part).size : 0;

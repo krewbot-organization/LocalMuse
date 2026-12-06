@@ -57,5 +57,7 @@ export function lineDiff(before: string, after: string): string {
     ...[...is].filter((l) => l.trim() && !was.has(l)).map((l) => `+ ${l}`),
     ...[...was].filter((l) => l.trim() && !is.has(l)).map((l) => `- ${l}`),
   ];
-  return lines.length > NOTE_LINES ? [...lines.slice(0, NOTE_LINES), `(and ${lines.length - NOTE_LINES} more lines)`].join("\n") : lines.join("\n");
+  return lines.length > NOTE_LINES
+    ? [...lines.slice(0, NOTE_LINES), `(and ${lines.length - NOTE_LINES} more lines)`].join("\n")
+    : lines.join("\n");
 }

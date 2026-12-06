@@ -13,7 +13,7 @@ export interface LocalModelSpec {
   sizeBytes: number;
   /** The smallest Mac (GB of memory) it's this tier's pick for. */
   minMemoryGB: number;
-  /** Tokens per conversation (each slot); KrewBot's own start is ~27k. */
+  /** Tokens per conversation (each slot). KrewBot's own start is ~27k and OpenCode compacts 16k before the end: 64k at least. */
   context: number;
   /** Conversations llama-server keeps at once (its slots). */
   slots: number;
@@ -36,7 +36,7 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     sha256: "TODO",
     sizeBytes: 5_900_000_000,
     minMemoryGB: 16,
-    context: 49_152,
+    context: 65_536,
     slots: 1,
   },
   {
@@ -77,7 +77,7 @@ export function localModels(env = process.env): LocalModelSpec[] {
       sha256: (env.KREWBOT_LOCAL_MODEL_SHA256 ?? "").toLowerCase(),
       sizeBytes: Number(env.KREWBOT_LOCAL_MODEL_SIZE ?? 0),
       minMemoryGB: MIN_MEMORY_GB,
-      context: Number(env.KREWBOT_LOCAL_MODEL_CONTEXT ?? 32_768),
+      context: Number(env.KREWBOT_LOCAL_MODEL_CONTEXT ?? 65_536),
       slots: 1,
     },
   ];
@@ -87,11 +87,11 @@ export function localModels(env = process.env): LocalModelSpec[] {
 const OUTPUT_TOKENS = 8192;
 /**
  * The limits OpenCode is told for a model the person runs: a listed one's context; a model server's is unknown
- * (shortcut: 32k for every model server's model; read it from the server when one reports it).
+ * (shortcut: 64k for every model server's model; read it from the server when one reports it).
  */
 export function localModelLimits(provider: string, model: string): { context: number; output: number } {
   const listed = provider === "mac-local" ? localModels().find((m) => m.id === model) : undefined;
-  return { context: listed?.context ?? 32_768, output: OUTPUT_TOKENS };
+  return { context: listed?.context ?? 65_536, output: OUTPUT_TOKENS };
 }
 
 /** Where a model's file is downloaded from. */

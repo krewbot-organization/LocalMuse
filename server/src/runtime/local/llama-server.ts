@@ -65,7 +65,7 @@ export async function startLlama(o: {
     cmd = ["/usr/bin/sandbox-exec", "-f", profile, ...cmd];
   }
   // The key goes in its environment, not its arguments (which `ps` shows every user).
-  const proc = Bun.spawn(cmd, { env: { PATH: "/usr/bin:/bin", LLAMA_API_KEY: key }, stdout: "ignore", stderr: "pipe" });
+  const proc = Bun.spawn(cmd, { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LLAMA_API_KEY: key }, stdout: "ignore", stderr: "pipe" });
   const tail: string[] = [];
   void (async () => {
     const decoder = new TextDecoder();
@@ -85,7 +85,13 @@ export async function startLlama(o: {
       throw new Error(`llama-server exited (${proc.exitCode})`);
     }
     // /health answers 503 while the model loads, and needs no key.
-    if (await fetch(`${url}/health`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false)) break;
+    if (
+      await fetch(`${url}/health`, { signal: AbortSignal.timeout(1000) }).then(
+        (r) => r.ok,
+        () => false,
+      )
+    )
+      break;
     if (Date.now() > deadline) {
       proc.kill();
       throw new Error("llama-server didn't load the model in time");
