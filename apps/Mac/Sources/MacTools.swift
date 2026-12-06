@@ -864,7 +864,7 @@ enum Script {
     /// Runs an AppleScript with arguments (osascript, off the main thread).
     @discardableResult
     static func run(_ source: String, _ args: [String]) async throws -> String {
-        try await Process.output("/usr/bin/osascript", ["-e", source] + args)
+        try await Process.output("/usr/bin/osascript", AppleScriptCommand.arguments(source, args))
     }
 }
 
