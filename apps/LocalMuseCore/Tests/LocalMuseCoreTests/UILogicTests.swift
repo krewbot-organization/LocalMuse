@@ -205,6 +205,20 @@ final class UILogicTests: XCTestCase {
         guard case .paragraph("Prices from last night.") = blocks[2] else { return XCTFail("expected the closing paragraph, got \(blocks[2])") }
     }
 
+    /// Models like gpt-oss break lines in a cell with `<br>`: a line break, not the tag as text.
+    func testBrInATableCellIsALineBreak() {
+        guard case .table(let header, _, let rows) = MuseMarkdown.blocks("""
+        | Plan | Notes |
+        |---|---|
+        | Base | Fast<br>Cheap <br/> Open |
+        | Pro | One<BR />two |
+        """).first else { return XCTFail("expected a table") }
+        XCTAssertEqual(header, ["Plan", "Notes"])
+        XCTAssertEqual(rows, [["Base", "Fast\nCheap\nOpen"], ["Pro", "One\ntwo"]])
+        // Outside a table, a paragraph is left as written.
+        guard case .paragraph("a<br>b") = MuseMarkdown.blocks("a<br>b").first else { return XCTFail("expected a paragraph") }
+    }
+
     func testPipesWithoutADelimiterRowStayText() {
         let blocks = MuseMarkdown.blocks("Choose red | green | blue\nthen tell me.\n\n---")
         guard case .paragraph("Choose red | green | blue\nthen tell me.") = blocks[0] else { return XCTFail("expected a paragraph, got \(blocks[0])") }
