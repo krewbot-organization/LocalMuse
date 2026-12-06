@@ -157,7 +157,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 10).padding(.top, 12)
                 // Never nothing selected: the List can clear its selection while a page is pushed over it.
                 List(pages, selection: Binding(get: { page }, set: { if let p = $0 { page = p } })) { p in
-                    Label(p.title, systemImage: p.symbol)
+                    Label { Text(p.title) } icon: { SettingsIcon(symbol: p.symbol) }
                         .tag(p)
                         .accessibilityIdentifier("settings.\(p.rawValue)")
                 }
@@ -206,7 +206,7 @@ struct SettingsView: View {
                     Section {
                         ForEach(rows) { p in
                             NavigationLink(value: p) {
-                                Label { Text(p.title) } icon: { Image(systemName: p.symbol).foregroundStyle(MuseTheme.ink) }
+                                Label { Text(p.title) } icon: { SettingsIcon(symbol: p.symbol).foregroundStyle(MuseTheme.ink) }
                             }
                             .accessibilityIdentifier("settings.\(p.rawValue)")
                         }
@@ -1035,5 +1035,15 @@ struct ProviderSheet: View {
         .frame(minWidth: 560, idealWidth: 620, minHeight: 560, idealHeight: 640)
         #endif
         .accessibilityIdentifier("provider.sheet")
+    }
+}
+
+/// A settings row's icon in a column of one width, so the names line up whatever the symbol's own width (owner,
+/// 2026-12-05: "Usage" and "This Mac" sat further right than "Privacy & Security").
+struct SettingsIcon: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol).frame(width: 22, alignment: .center)
     }
 }
