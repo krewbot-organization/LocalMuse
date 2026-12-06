@@ -217,7 +217,7 @@ final class FixtureTests: XCTestCase {
             ("friends.list", EmptyParams()),
             ("friends.createInvite", FriendLabelParams(label: "Marco")),
             ("browser.input", BrowserInput(id: "b1", kind: .click, x: 640, y: 400)),
-            ("browser.watch", WatchBrowser(id: "b1", video: .init(width: 1170))),
+            ("browser.watch", WatchBrowser(id: "b1", video: .init(width: 1170), pausable: true)),
             ("browser.login", BrowserLogin(messageId: M, username: "lee", password: "hunter2-pass", saveAs: "shop-example-com")),
             ("browser.chooseProfile", ChooseBrowserProfile(messageId: M, profiles: ["Profile 2", "Default"])),
             ("browser.answerSiteLogin", AnswerSiteLogin(messageId: M, browser: .chrome, profile: "Profile 4", always: true)),

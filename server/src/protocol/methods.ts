@@ -556,6 +556,12 @@ export const Methods = {
           },
         ),
       ),
+      pausable: Type.Optional(
+        Type.Boolean({
+          description:
+            "This app shows a paused live view (browser.paused, BrowserInfo.paused): a quiet view pauses only when every app watching it can (absent: it keeps streaming)",
+        }),
+      ),
     }),
     result: Type.Object({
       ok: Type.Literal(true),

@@ -868,6 +868,8 @@ public struct WatchBrowser: Encodable, Sendable {
     public struct Video: Encodable, Sendable { public var width: Int }
     public var id: String
     public var video: Video?
+    /// This app shows a paused live view: the server pauses a quiet one only when every app watching it does.
+    public var pausable: Bool? = true
 }
 
 /// A page's size in CSS pixels: what `browser.input` coordinates are in.

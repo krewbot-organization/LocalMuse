@@ -83,6 +83,7 @@ public final class Session {
     public private(set) var browserFrames: [String: BrowserFrame] = [:]
     /// Browsers whose live view paused (nobody used it on a still page for 10 minutes): the views say "Paused, tap
     /// to resume" until resumeBrowser. A paused view stays paused when it's opened again or the connection comes back.
+    /// The server's browser list says which are paused: it's read again on every connect (adoptBrowsers).
     public private(set) var pausedBrowsers: Set<String> = []
     /// Each Space's latest save (saveSpaceState), which reads wait for.
     private var spaceSaves: [String: Task<Void, Error>] = [:]
@@ -1130,7 +1131,7 @@ public final class Session {
         migration = try? await conn.migrationStatus()
         // Live browsers too: their opened/closed events aren't replayed, so one that closed while this device was
         // away (a worker's, once it finished) stayed in the list, showing its last frame.
-        if let open = try? await conn.browsers() { browsers = open }
+        if let open = try? await conn.browsers() { adoptBrowsers(open) }
         if let watchedWorker { try? await conn.watchWorker(watchedWorker) }
 
         if lastSeq > 0 {
@@ -1515,16 +1516,13 @@ public final class Session {
         case .vaultChanged:
             vaultRevision += 1
         case .browserUpserted(let b):
-            if let i = browsers.firstIndex(where: { $0.id == b.id }) { browsers[i] = b } else { browsers.append(b) }
+            upsertBrowser(b)
         case .browserClosed(let id):
             browsers.removeAll { $0.id == id }
             browserFrames[id] = nil
             pausedBrowsers.remove(id)
         case .browserPaused(let id):
-            // The stream stopped: its last picture stays, dimmed, under "Paused".
-            pausedBrowsers.insert(id)
-            browserFrames[id]?.live = false
-            if videoBrowser == id { videoBrowser = nil }
+            markPaused(id)
         case .browserFrame(let id, let data, let width, let height):
             if let jpeg = Data(base64Encoded: data) { browserFrames[id] = BrowserFrame(jpeg: jpeg, width: width, height: height) }
         case .macCall(let callId, let tool, let args):
@@ -2405,14 +2403,31 @@ public final class Session {
 
     /// A new connection has no watches: the live views open now watch again (after dozing, say). Not a paused one.
     private func rewatchBrowsers(_ c: Connection) {
-        for id in browserWatches.keys where !pausedBrowsers.contains(id) {
-            let before = browserWatchCalls[id]
-            browserWatchCalls[id] = Task {
-                _ = await before?.value
-                guard browserWatches[id] != nil, !pausedBrowsers.contains(id), connection === c else { return }
-                try? await watch(id, on: c)
-            }
+        for id in browserWatches.keys where !pausedBrowsers.contains(id) { rewatch(id, on: c) }
+    }
+
+    private func rewatch(_ id: String, on c: Connection) {
+        let before = browserWatchCalls[id]
+        browserWatchCalls[id] = Task {
+            _ = await before?.value
+            guard browserWatches[id] != nil, !pausedBrowsers.contains(id), connection === c else { return }
+            try? await watch(id, on: c)
         }
+    }
+
+    /// The stream stopped: its last picture stays, dimmed, under "Paused".
+    private func markPaused(_ id: String) {
+        pausedBrowsers.insert(id)
+        browserFrames[id]?.live = false
+        if videoBrowser == id { videoBrowser = nil }
+    }
+
+    /// The server's browsers, read on every connect: which are paused comes from them too, so a pause from before a
+    /// server restart (its browser ids start again at b1) or one lifted while this device was away isn't kept.
+    func adoptBrowsers(_ open: [BrowserInfo]) {
+        browsers = open
+        for id in pausedBrowsers where open.first(where: { $0.id == id })?.paused != true { pausedBrowsers.remove(id) }
+        for b in open where b.paused == true { markPaused(b.id) }
     }
 
     /// The browser the connection's video track shows now (its pictures go to browserFrames[id]).
@@ -2482,6 +2497,11 @@ public final class Session {
     public func retryCard(_ messageId: String) async throws { _ = try await conn().retryCard(messageId) }
     private func upsertBrowser(_ b: BrowserInfo) {
         if let i = browsers.firstIndex(where: { $0.id == b.id }) { browsers[i] = b } else { browsers.append(b) }
+        // The server says whether it's paused (nil: a server without pauses). Resumed on another device: the live
+        // views open here stream again too.
+        guard let paused = b.paused else { return }
+        if paused { markPaused(b.id) }
+        else if pausedBrowsers.remove(b.id) != nil, browserWatches[b.id] != nil, let c = connection, state == .connected { rewatch(b.id, on: c) }
     }
 
     // Connectors (design §15).

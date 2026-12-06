@@ -363,6 +363,8 @@ public struct BrowserInfo: Codable, Identifiable, Hashable, Sendable {
     public var title: String
     public var takenOver: Bool
     public var lastUsedAt: Int64
+    /// Its live view paused until someone watches it again (nil: a server without pauses).
+    public var paused: Bool?
 }
 
 /// `browser` card: the agent needs the user in this browser.

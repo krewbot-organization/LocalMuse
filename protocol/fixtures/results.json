@@ -2367,7 +2367,8 @@
         "url": "https://shop.example.com/cart",
         "title": "Cart",
         "takenOver": false,
-        "lastUsedAt": 1762534800000
+        "lastUsedAt": 1762534800000,
+        "paused": false
       }
     ]
   },

@@ -217,6 +217,38 @@ final class BrowserVideoTests: XCTestCase {
         XCTAssertEqual(s.pausedBrowsers, [])
     }
 
+    /// Whether a view is paused is the server's to say: a pause from before a server restart (whose browser ids start
+    /// again at b1) or one lifted on another device isn't kept by the app.
+    @MainActor
+    func testTheServerSaysWhichLiveViewsArePaused() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = Session(credentials: ServerCredentials(serverId: "s1", name: "Muse", token: "t", addresses: [], fingerprint: "f", deviceId: "d1"),
+                        cacheDirectory: dir)
+        s.stop()
+        func browser(_ id: String, paused: Bool?) -> BrowserInfo {
+            BrowserInfo(id: id, chatId: "c1", url: "https://example.com", title: "", takenOver: false, lastUsedAt: 0, paused: paused)
+        }
+        s.apply(try JSONDecoder().decode(EventEnvelope.self, from: Data(#"{"type": "browser.paused", "browserId": "b1"}"#.utf8)))
+        XCTAssertEqual(s.pausedBrowsers, ["b1"])
+        // The server restarted: its new b1 streams; b2 is paused there.
+        s.adoptBrowsers([browser("b1", paused: false), browser("b2", paused: true)])
+        XCTAssertEqual(s.pausedBrowsers, ["b2"])
+        // An older server (no paused field) never pauses.
+        s.adoptBrowsers([browser("b1", paused: nil)])
+        XCTAssertEqual(s.pausedBrowsers, [])
+        // Pauses and resumes come with the browser's upserts too.
+        let upsert = { (paused: Bool) in
+            try JSONDecoder().decode(EventEnvelope.self, from: Data("""
+                {"type": "browser.upserted", "browser": {"id": "b1", "chatId": "c1", "url": "https://example.com", "title": "", "takenOver": false, "lastUsedAt": 0, "paused": \(paused)}}
+                """.utf8))
+        }
+        s.apply(try upsert(true))
+        XCTAssertEqual(s.pausedBrowsers, ["b1"])
+        s.apply(try upsert(false))
+        XCTAssertEqual(s.pausedBrowsers, [])
+    }
+
     /// Input goes out without waiting for the last reply, in order, each reply to its own callback.
     @MainActor
     func testInputIsSentWithoutWaitingInOrder() async throws {

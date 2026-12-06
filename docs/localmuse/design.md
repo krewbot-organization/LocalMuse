@@ -1778,6 +1778,9 @@ Messages and container behaviour:
     minutes stops its stream (video or JPEG, every watcher's), so the machine can rest; the server sends
     `browser.paused`, and the apps show "Paused, tap to resume" until a tap watches it again. An agent at work
     changes the page, so watching it never pauses. Paused counts as not watched: a finished task's page closes.
+    Only when every app watching says it can show a pause (`browser.watch` `pausable`): an older app's view keeps
+    streaming rather than freezing. The browser list says which are paused (`BrowserInfo.paused`), and the apps
+    take it from there on every connect.
   - **Input doesn't wait** (2026-12-04): taps, keys and scrolls go out at once, in order, without waiting
     for the reply to the one before; the server lands them in that order; replies (keyboard, selection,
     copied text) and errors are handled as they come. iPhone and Mac, cloud and Mac host.

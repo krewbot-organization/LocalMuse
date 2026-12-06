@@ -166,6 +166,8 @@ function pausing() {
   let clock = 1_000_000;
   let emit: ((f: unknown) => void) | undefined;
   const sent: string[] = [];
+  /** While set, Chrome's answer to Page.stopScreencast waits for it. */
+  const hold: { stop?: Promise<void> } = {};
   const cdp = {
     close() {},
     on(event: string, cb: (f: unknown) => void) {
@@ -180,7 +182,11 @@ function pausing() {
     goto: async () => {},
     title: async () => "",
     url: () => "about:blank",
-    send: async (m: string) => (sent.push(m), {}),
+    send: async (m: string) => {
+      sent.push(m);
+      if (m === "Page.stopScreencast") await hold.stop;
+      return {};
+    },
     viewport: async () => ({ width: 1280, height: 832 }),
     screenshot: async () => Buffer.from("jpeg"),
     wheel: async () => {},
@@ -205,7 +211,7 @@ function pausing() {
   const frame = (data: string) => emit?.({ data, sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 832 } });
   const sweep = () => (b as unknown as { sweep(): Promise<void> }).sweep();
   const paused = () => published.filter((e) => e.type === "browser.paused").map((e) => e.browserId);
-  return { b, sent, frame, sweep, paused, later: (ms: number) => (clock += ms) };
+  return { b, sent, frame, sweep, paused, published, hold, later: (ms: number) => (clock += ms) };
 }
 
 // At most 15 frames a second everywhere (owner, 2026-12-05; was 30): the cloud's video and Chrome's screencast.
@@ -262,7 +268,7 @@ describe("a quiet live view pauses", () => {
     const { b, sent, frame, sweep, paused, later } = pausing();
     const { id } = await b.openPage("chat", "about:blank");
     let frames = 0;
-    await b.watch(id, "conn", () => ++frames > 0);
+    await b.watch(id, "conn", () => ++frames > 0, { pausable: true });
     frame("still");
     later(9 * 60_000);
     frame("still"); // the same picture: not a change
@@ -276,7 +282,7 @@ describe("a quiet live view pauses", () => {
     frame("still");
     expect(frames).toBe(before);
     // The user taps to resume: watched again, streaming, and a fresh 10 minutes.
-    await b.watch(id, "conn", () => ++frames > 0);
+    await b.watch(id, "conn", () => ++frames > 0, { pausable: true });
     frame("still");
     expect(frames).toBeGreaterThan(before);
     later(9 * 60_000);
@@ -288,7 +294,7 @@ describe("a quiet live view pauses", () => {
   test("a page that keeps changing (an agent at work) never pauses", async () => {
     const { b, frame, sweep, paused, later } = pausing();
     const { id } = await b.openPage("chat", "about:blank");
-    await b.watch(id, "conn", () => true);
+    await b.watch(id, "conn", () => true, { pausable: true });
     for (let i = 0; i < 30; i++) {
       frame(`picture ${i}`);
       later(60_000);
@@ -301,7 +307,7 @@ describe("a quiet live view pauses", () => {
   test("the user's input keeps it going", async () => {
     const { b, frame, sweep, paused, later } = pausing();
     const { id } = await b.openPage("chat", "about:blank");
-    await b.watch(id, "conn", () => true);
+    await b.watch(id, "conn", () => true, { pausable: true });
     frame("still");
     b.setTakenOver(id, true);
     for (let i = 0; i < 30; i++) {
@@ -330,7 +336,7 @@ describe("a quiet live view pauses", () => {
       moveWindowToCorner: async () => {},
       evaluate: async () => ({ x: 0, y: 87, width: 1280, height: 832, screenWidth: 1280, screenHeight: 1024 }),
     });
-    await b.watchVideo(id, "conn", { open: true, packets: 0, sendFrame() {} }, 1170);
+    await b.watchVideo(id, "conn", { open: true, packets: 0, sendFrame() {} }, 1170, { pausable: true });
     for (let i = 0; i < 15; i++) {
       changed!();
       later(60_000);
@@ -341,6 +347,73 @@ describe("a quiet live view pauses", () => {
     await sweep();
     expect(paused()).toEqual([id]);
     expect(stopped.n).toBe(1);
+    await b.stop();
+  });
+
+  test("the browser list says it's paused, so an app that reconnects (or a restarted server's b1) isn't stale", async () => {
+    const { b, frame, sweep, later, published } = pausing();
+    const { id } = await b.openPage("chat", "about:blank");
+    await b.watch(id, "conn", () => true, { pausable: true });
+    expect(b.list()[0]!.paused).toBe(false);
+    frame("still");
+    later(10 * 60_000);
+    await sweep();
+    expect(b.list()[0]!.paused).toBe(true);
+    const upserts = () => published.filter((e) => e.type === "browser.upserted") as unknown as { browser: { paused?: boolean } }[];
+    expect(upserts().at(-1)!.browser.paused).toBe(true);
+    // Watched again (a tap, on any device): no longer paused, and the apps are told.
+    await b.watch(id, "conn", () => true, { pausable: true });
+    expect(b.list()[0]!.paused).toBe(false);
+    expect(upserts().at(-1)!.browser.paused).toBe(false);
+    await b.stop();
+  });
+
+  test("an older app that can't show a pause keeps its stream, alone or with a newer app", async () => {
+    const { b, frame, sweep, paused, later } = pausing();
+    const { id } = await b.openPage("chat", "about:blank");
+    let frames = 0;
+    await b.watch(id, "old", () => ++frames > 0);
+    frame("still");
+    later(10 * 60_000);
+    await sweep();
+    expect(paused()).toEqual([]);
+    await b.watch(id, "new", () => true, { pausable: true });
+    later(10 * 60_000);
+    await sweep();
+    expect(paused()).toEqual([]);
+    const before = frames;
+    frame("still");
+    expect(frames).toBeGreaterThan(before);
+    // The old app leaves: the new one alone pauses.
+    await b.unwatchConnection(id, "old");
+    later(10 * 60_000);
+    await sweep();
+    expect(paused()).toEqual([id]);
+    await b.stop();
+  });
+
+  test("a watch that comes while the stream stops isn't told it paused: it streams", async () => {
+    const { b, frame, sweep, paused, later, hold } = pausing();
+    const { id } = await b.openPage("chat", "about:blank");
+    await b.watch(id, "conn", () => true, { pausable: true });
+    frame("still");
+    later(10 * 60_000);
+    let release!: () => void;
+    hold.stop = new Promise<void>((r) => (release = r));
+    const pausing_ = sweep();
+    await Bun.sleep(10);
+    // The user opens the view on another device while Chrome stops the screencast.
+    let frames = 0;
+    const watching = b.watch(id, "phone", () => ++frames > 0, { pausable: true });
+    release();
+    hold.stop = undefined;
+    await pausing_;
+    await watching;
+    expect(paused()).toEqual([]);
+    expect(b.list()[0]!.paused).toBe(false);
+    const before = frames;
+    frame("moving");
+    expect(frames).toBeGreaterThan(before);
     await b.stop();
   });
 });

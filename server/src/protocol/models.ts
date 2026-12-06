@@ -67,6 +67,11 @@ export const BrowserInfo = Type.Object({
   title: Type.String(),
   takenOver: Type.Boolean({ description: "The user is controlling it; the agent waits" }),
   lastUsedAt: Type.Integer(),
+  paused: Type.Optional(
+    Type.Boolean({
+      description: 'Its live view paused (browser.paused) until someone watches it again: the apps say "Paused, tap to resume"',
+    }),
+  ),
 });
 export type BrowserInfo = Static<typeof BrowserInfo>;
 
