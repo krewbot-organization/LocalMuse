@@ -548,16 +548,27 @@ struct MuseMarkdown: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(MuseTheme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
         case .table(let header, let alignments, let rows):
-            // Cells keep their natural width: a table that fits hugs its content, a wide one scrolls sideways.
+            // Cells keep their natural width: a table that fits hugs its content, a wide one scrolls sideways,
+            // its scroller shown and its trailing edge faded so it reads as more to the right.
             ViewThatFits(in: .horizontal) {
                 table(header, alignments, rows)
-                ScrollView(.horizontal, showsIndicators: false) { table(header, alignments, rows) }
+                ScrollView(.horizontal) { table(header, alignments, rows).padding(.trailing, Self.tableFade) }
+                    .scrollIndicators(.visible)
+                    .mask {
+                        HStack(spacing: 0) {
+                            Rectangle()
+                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Self.tableFade)
+                        }
+                    }
             }
             .overlay(RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous).strokeBorder(MuseTheme.line))
         case .rule:
             Divider().padding(.vertical, 4)
         }
     }
+
+    /// The faded strip at a wide table's trailing edge; scrolled to the end, the last column clears it.
+    static let tableFade: CGFloat = 28
 
     private func table(_ header: [String], _ alignments: [HorizontalAlignment], _ rows: [[String]]) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
