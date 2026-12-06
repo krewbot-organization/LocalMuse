@@ -128,6 +128,9 @@ export class McpEndpoint {
   >();
   /** Every external tool, worked out once per change of the sources (reviews 2026-11-15). */
   private externalCache?: Array<ExternalTool & { source: ExternalToolSource; hidden: boolean }>;
+  /** Every app's tools wait behind find_tools (a model the person runs: a shorter start to read). */
+  private appsOnDemand?: () => boolean;
+  private cachedOnDemand = false;
   private notifyTimer?: ReturnType<typeof setTimeout>;
 
   /** At shutdown: a pending tool-list notice would read the closed database (seen in CI after a test). */
@@ -236,6 +239,11 @@ export class McpEndpoint {
     this.parentOf = parentOf;
   }
 
+  /** Every app goes behind find_tools while this says so (its description names them; a found tool stays listed). */
+  useAppsOnDemand(on: () => boolean): void {
+    this.appsOnDemand = on;
+  }
+
   useReveals(reveals: Reveals): void {
     this.reveals = reveals;
     reveals.onChange((chatId) => this.notifyChanged(chatId));
@@ -265,7 +273,9 @@ export class McpEndpoint {
    * the biggest apps until what's listed fits LISTED_MAX tools and LISTED_TOKENS_MAX tokens.
    */
   private external(): Array<ExternalTool & { source: ExternalToolSource; hidden: boolean }> {
-    if (this.externalCache) return this.externalCache;
+    const onDemand = this.appsOnDemand?.() ?? false;
+    if (this.externalCache && this.cachedOnDemand === onDemand) return this.externalCache;
+    this.cachedOnDemand = onDemand;
     const all = this.sources.flatMap((s) => s.list().map((t) => ({ ...t, source: s })));
     const groups = new Map<string, { count: number; tokens: number }>();
     for (const t of all) {
@@ -277,7 +287,7 @@ export class McpEndpoint {
     }
     const hiddenGroups = new Set<string>();
     if (this.reveals) {
-      for (const [name, g] of groups) if (g.count > HIDE_OVER) hiddenGroups.add(name);
+      for (const [name, g] of groups) if (g.count > HIDE_OVER || onDemand) hiddenGroups.add(name);
       const listed = () => [...groups].filter(([n]) => !hiddenGroups.has(n));
       const total = (key: "count" | "tokens") => listed().reduce((n, [, g]) => n + g[key], 0);
       // Ungrouped tools (not an app's) always list, and count toward neither limit.

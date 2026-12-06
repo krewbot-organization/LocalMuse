@@ -84,6 +84,13 @@ export interface TurnEnvironment {
   /** Other things the agent should hear at the start of its next turn in a chat, by heading. */
   agentNotes?(chatId: string): Array<{ heading: string; notes: string[] }>;
   /**
+   * The model is one the person runs: the turn's notes go after the message, not before it, so everything before
+   * them (the instructions, the conversation) stays the same from turn to turn and the model doesn't re-read it.
+   */
+  notesLast?(): boolean;
+  /** A chat's conversation was compacted (the local model's memory snapshot is taken again then). */
+  compacted?(chatId: string): void;
+  /**
    * Fills {{vault:…}} placeholders in allowed commands (design §15); `sendsTo` says whether the secrets may go
    * to the command's hosts without asking, and `remember` keeps an approved host for a secret with no site.
    */
@@ -1113,6 +1120,7 @@ export class TurnRunner {
         this.chats.addCheckpoint(chatId, runtime.engine, summary);
         this.mcp.compacted(chatId);
         this.env.usage?.compacted(chatId, runtime.engine);
+        this.env.compacted?.(chatId);
       },
       generation: (g) => this.env.usage?.generation(runtime.engine, g, chatId),
       compactsAt: (n) => this.env.usage?.compactsAt(chatId, n),
@@ -1453,7 +1461,8 @@ export class TurnRunner {
       }
       body.push(item.kind === "system" ? `[KrewBot] ${lines.join("\n")}` : lines.join("\n"));
     }
-    return { prompt: `<context>\n${context.join("\n\n")}\n</context>\n\n${body.join("\n\n")}`, images };
+    const note = `<context>\n${context.join("\n\n")}\n</context>`;
+    return { prompt: this.env.notesLast?.() ? `${body.join("\n\n")}\n\n${note}` : `${note}\n\n${body.join("\n\n")}`, images };
   }
 
   private attachmentLine(p: AttachmentPart, images: ImageInput[]): string {

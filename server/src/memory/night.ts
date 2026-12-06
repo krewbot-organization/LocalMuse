@@ -33,6 +33,8 @@ export interface NightPassDeps {
   parked?(): boolean;
   /** The chat a hidden run is filed under (any chat: the run is hidden). */
   chatId(): string | undefined;
+  /** It ran: memory may have changed (a model the person runs takes its memory snapshot again: memory/snapshot.ts). */
+  ran?(): void;
   now?: () => number;
 }
 
@@ -79,7 +81,12 @@ export class NightPass {
   }
 
   run(): Promise<boolean> {
-    this.running ??= this.night().finally(() => (this.running = undefined));
+    this.running ??= this.night()
+      .then((ran) => {
+        if (ran) this.d.ran?.();
+        return ran;
+      })
+      .finally(() => (this.running = undefined));
     return this.running;
   }
 

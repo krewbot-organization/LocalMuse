@@ -31,6 +31,8 @@ export function buildSystemInstructions(opts: {
   friends?: string[];
   /** The first run isn't finished: the next message is the greeting. */
   firstRun?: boolean;
+  /** The memory section to carry instead of reading it now (a snapshot, for a model the person runs: memory/snapshot.ts). */
+  memory?: string;
 }): string {
   const { assistantName: name, wiki } = opts;
   const facts: SetupFacts = {
@@ -117,12 +119,12 @@ worker with your subagent tool (the worker type) and keep talking with the user;
 parts into several. When the user changes their mind, worker_correct or worker_stop it, never start a second
 one. workers_list and worker_read show what a worker or a scheduled run did: read it before answering about one.
 ${friendsSection(opts.friends ?? [])}${opts.firstRun ? FIRST_RUN : ""}`,
-    memory(wiki),
+    opts.memory ?? memory(wiki),
   ].join("\n\n");
 }
 
 /** USER.md, MEMORY.md and the top 30 lines of the wiki index (design §7). */
-function memory(wiki: Wiki): string {
+export function memory(wiki: Wiki): string {
   const index = wiki.indexLines().slice(0, 30);
   return [
     wiki.read(USER).trim() || `# ${USER}\n(empty)`,
