@@ -92,11 +92,15 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(local.downloadLine, "Paused on a metered network · Gemma 4 26B · 6.2 of 14.4 GB")
         XCTAssertEqual(LocalModelInfo.about(30), "less than a minute")
         XCTAssertEqual(LocalModelInfo.about(3900), "about 1 h 5 min")
+        XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, the free models, or a model on your Mac or your own server.")
+        XCTAssertEqual(LocalModelInfo.privacyNote, "Private and free: the model runs on this Mac.", "the card's words: search and apps go online")
         info.headless = true
         XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: info), "a container has no Mac")
         XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: info))
+        XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, the free models, or your own model server.")
         info.hosted = true
         XCTAssertFalse(LocalModelInfo.offers(.modelServer, in: info), "never on a hosted assistant")
+        XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, or the free models.")
         info.localModel = nil
         info.hosted = false
         XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: info), "a server from before it")

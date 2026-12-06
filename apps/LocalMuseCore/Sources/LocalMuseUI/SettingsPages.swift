@@ -999,6 +999,17 @@ struct ProviderSheet: View {
     @State private var error: String?
     @State private var saving = false
 
+    /// The choices this assistant offers: a model on the Mac and your own model server only where they can run.
+    static func heading(_ info: ServerInfo?) -> String {
+        if LocalModelInfo.offers(.macLocal, in: info) {
+            return "Your Claude or ChatGPT plan, an API key, the free models, or a model on your Mac or your own server."
+        }
+        if LocalModelInfo.offers(.modelServer, in: info) {
+            return "Your Claude or ChatGPT plan, an API key, the free models, or your own model server."
+        }
+        return "Your Claude or ChatGPT plan, an API key, or the free models."
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -1007,7 +1018,7 @@ struct ProviderSheet: View {
                     ModelFields(choice: $choice, storage: session.keyStorageNote, session: session,
                                 onSignedIn: { done("Signed in. The assistant now uses your plan.") }, menusAbove: true)
                 } header: {
-                    Text("Your Claude or ChatGPT plan, an API key, or the free models.").textCase(nil)
+                    Text(Self.heading(session.info)).textCase(nil)
                 }
                 if let error { Text(error).foregroundStyle(MuseTheme.danger) }
             }

@@ -12,7 +12,8 @@ extension LocalModelInfo {
         return provider != .macLocal || !info.headless
     }
 
-    static let privacyNote = "Private and free: the model runs on the Mac, and what you say never leaves it."
+    /// The first-run card's words: web search, browsing and apps still reach the internet.
+    static let privacyNote = "Private and free: the model runs on this Mac."
 
     /// The first run's line: what it costs to start, or why this Mac can't.
     var pitch: String {
