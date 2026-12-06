@@ -18,28 +18,34 @@ export async function ensureLanCertificate(certDir: string): Promise<LanCertific
   const certPath = join(certDir, "lan.crt");
   const keyPath = join(certDir, "lan.key");
   if (!existsSync(certPath) || !existsSync(keyPath)) {
-    const p = Bun.spawn(
+    // The key on its own first, on its named curve, then the certificate, as OpenSSL 3 makes it by default: with
+    // the system's LibreSSL, one step writes a key Bun's TLS can't read and a v1 certificate Apple's TLS refuses.
+    const openssl = systemBin("openssl");
+    const steps = [
+      [openssl, "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", keyPath],
       [
-        systemBin("openssl"),
+        openssl,
         "req",
+        "-new",
         "-x509",
-        "-newkey",
-        "ec",
-        "-pkeyopt",
-        "ec_paramgen_curve:prime256v1",
-        "-nodes",
+        "-key",
+        keyPath,
         "-days",
         "36500",
         "-subj",
         "/CN=KrewBot",
-        "-keyout",
-        keyPath,
+        "-addext",
+        "basicConstraints=critical,CA:TRUE",
+        "-addext",
+        "subjectKeyIdentifier=hash",
         "-out",
         certPath,
       ],
-      { stdout: "ignore", stderr: "pipe" },
-    );
-    if ((await p.exited) !== 0) throw new Error(`openssl failed: ${await new Response(p.stderr).text()}`);
+    ];
+    for (const cmd of steps) {
+      const p = Bun.spawn(cmd, { stdout: "ignore", stderr: "pipe" });
+      if ((await p.exited) !== 0) throw new Error(`openssl failed: ${await new Response(p.stderr).text()}`);
+    }
   }
   const cert = readFileSync(certPath, "utf8");
   return { cert, key: readFileSync(keyPath, "utf8"), fingerprint: await pemFingerprint(cert) };

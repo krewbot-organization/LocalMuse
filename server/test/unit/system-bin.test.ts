@@ -1,7 +1,7 @@
 // The programs the server runs itself, outside any sandbox, are the system's own: never one found on a PATH whose
 // Homebrew folders the agent can write (a `git` put there would run as the server after every turn).
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { systemBin } from "../../src/core/system-bin.ts";
@@ -24,7 +24,7 @@ describe("systemBin", () => {
     process.env.PATH = `${planted}:${path}`;
     try {
       expect(Bun.which("ls", { PATH: process.env.PATH })).toBe(join(planted, "ls"));
-      expect(systemBin("ls")).toBe("/bin/ls");
+      expect(["/bin/ls", "/usr/bin/ls"]).toContain(systemBin("ls")); // /usr/bin/ls where /bin is a link to /usr/bin
     } finally {
       process.env.PATH = path;
     }
@@ -54,4 +54,28 @@ test("the Tailscale command line is never one found on PATH", () => {
     { env: { ...process.env, PATH: `${planted}:${process.env.PATH}` }, stdout: "pipe" },
   );
   expect(p.stdout.toString().trim()).not.toBe(join(planted, "tailscale"));
+});
+
+test("the LAN certificate made with the system's openssl is a v3 CA certificate, as Apple's TLS needs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "krewbot-lan-cert-"));
+  try {
+    const { ensureLanCertificate } = await import("../../src/net/tls.ts");
+    const { X509Certificate } = await import("node:crypto");
+    const cert = new X509Certificate((await ensureLanCertificate(dir)).cert);
+    expect(cert.ca).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the LAN listener can serve the certificate and key the system's openssl made", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "krewbot-lan-cert-"));
+  try {
+    const { ensureLanCertificate } = await import("../../src/net/tls.ts");
+    const { cert, key } = await ensureLanCertificate(dir);
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", tls: { cert, key }, fetch: () => new Response("ok") });
+    await server.stop(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
