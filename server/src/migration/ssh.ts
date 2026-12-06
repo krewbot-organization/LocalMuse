@@ -2,6 +2,7 @@
 // and a tunnel the data goes through. BatchMode: never a password prompt the server can't answer.
 import { createServer } from "node:net";
 import type { Subprocess } from "bun";
+import { systemBin } from "../core/system-bin.ts";
 
 export interface SshResult {
   code: number;
@@ -18,7 +19,7 @@ export class Ssh {
   /** ssh itself; tests point this at a fake. */
   constructor(
     readonly target: string,
-    private readonly bin = "ssh",
+    private readonly bin = systemBin("ssh"),
   ) {
     if (!validSshTarget(target)) throw new Error(`Not an SSH address: ${target}`);
   }

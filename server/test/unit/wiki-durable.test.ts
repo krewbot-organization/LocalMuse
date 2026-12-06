@@ -55,10 +55,9 @@ test("a broken ref (a lost write): the repo set aside as memory.git.broken-<time
 
 test("a repo that can't be mended: memory history off, the server's start goes on, the pages still read and written", async () => {
   const { root, dir, gitDir } = folders("wiki-off-");
-  const path = process.env.PATH;
   try {
-    process.env.PATH = "/nonexistent"; // no git at all: neither the set-up nor the recovery can work
-    const wiki = new Wiki(dir, gitDir);
+    // No git at all: neither the set-up nor the recovery can work.
+    const wiki = new Wiki(dir, gitDir, { git: "/nonexistent/git" });
     await wiki.init(); // doesn't throw
     expect(wiki.historyOff).toBe(true);
     expect(await wiki.write("about-me.md", "# About me\n\nx\n", "m")).toBeUndefined();
@@ -66,7 +65,6 @@ test("a repo that can't be mended: memory history off, the server's start goes o
     expect(await wiki.log()).toEqual([]);
     expect(await wiki.pageHistory("about-me.md")).toEqual([]);
   } finally {
-    process.env.PATH = path;
     rmSync(root, { recursive: true, force: true });
   }
 });

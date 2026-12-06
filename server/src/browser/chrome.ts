@@ -7,6 +7,7 @@ import type { Cookie } from "../protocol/models.ts";
 import { treeOf } from "../turns/process-tree.ts";
 import { Cdp, endpointFrom } from "./cdp.ts";
 import { Tab } from "./tab.ts";
+import { systemBin } from "../core/system-bin.ts";
 
 const log = logger("browser");
 
@@ -41,7 +42,7 @@ function canMakeUserNamespace(): boolean {
   try {
     // Mapping a user too: Ubuntu 24.04's AppArmor rule lets the namespace be made but not used, and that's
     // what stops Chromium's sandbox (checked in CI against Chromium itself, test/support/chrome-sandbox-check.ts).
-    return Bun.spawnSync(["unshare", "--user", "--map-root-user", "true"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+    return Bun.spawnSync([systemBin("unshare"), "--user", "--map-root-user", "true"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
   } catch {
     return false; // no unshare: assume none
   }
@@ -212,7 +213,7 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
   const proc = child
     ? undefined
     : app
-      ? Bun.spawn(["open", "-n", "-g", "-j", "-a", app, "--args", ...args], { stdout: "ignore", stderr: "ignore" })
+      ? Bun.spawn([systemBin("open"), "-n", "-g", "-j", "-a", app, "--args", ...args], { stdout: "ignore", stderr: "ignore" })
       : Bun.spawn([o.exe, ...args], { stdout: "ignore", stderr: "ignore" });
   let exited = false;
   // Through `open`, Chrome isn't our child: its pid comes from Chrome once connected.
@@ -384,7 +385,7 @@ export async function conceal(pid: number | undefined): Promise<void> {
 async function appKit(pid: number | undefined, js: string): Promise<void> {
   if (!pid || process.platform !== "darwin") return;
   const script = `ObjC.import("AppKit"); const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}); if (a.processIdentifier > 0) { ${js} }`;
-  const p = Bun.spawn(["osascript", "-l", "JavaScript", "-e", script], { stdout: "ignore", stderr: "pipe" });
+  const p = Bun.spawn([systemBin("osascript"), "-l", "JavaScript", "-e", script], { stdout: "ignore", stderr: "pipe" });
   if ((await p.exited) !== 0)
     log.warn("couldn't move the Chrome window", { error: (await new Response(p.stderr).text()).trim().slice(0, 200) });
 }

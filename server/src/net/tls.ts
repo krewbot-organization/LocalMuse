@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
+import { systemBin } from "../core/system-bin.ts";
 
 export interface LanCertificate {
   cert: string;
@@ -19,7 +20,7 @@ export async function ensureLanCertificate(certDir: string): Promise<LanCertific
   if (!existsSync(certPath) || !existsSync(keyPath)) {
     const p = Bun.spawn(
       [
-        "openssl",
+        systemBin("openssl"),
         "req",
         "-x509",
         "-newkey",

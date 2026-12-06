@@ -169,6 +169,7 @@ import { bugReportTools } from "./mcp/tools/bug-report.ts";
 import { BugReports } from "./telemetry/bug-reports.ts";
 import { Telemetry } from "./telemetry/telemetry.ts";
 import { VERSION } from "./core/version.ts";
+import { systemBin } from "./core/system-bin.ts";
 
 /** How long a task's browser stays open after the assistant last used it, once its reply ended. */
 const KEEP_AFTER_REPLY_MS = 10 * 60_000;
@@ -2184,7 +2185,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
 /** This Mac's Bonjour host name (System Settings → Sharing → Local hostname), or undefined elsewhere. */
 function bonjourName(): string | undefined {
   if (process.platform !== "darwin") return undefined;
-  const r = Bun.spawnSync(["scutil", "--get", "LocalHostName"], { stdout: "pipe", stderr: "ignore" });
+  const r = Bun.spawnSync([systemBin("scutil"), "--get", "LocalHostName"], { stdout: "pipe", stderr: "ignore" });
   const name = r.stdout.toString().trim();
   return r.exitCode === 0 && /^[A-Za-z0-9-]+$/.test(name) ? name : undefined;
 }

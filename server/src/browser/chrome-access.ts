@@ -10,6 +10,7 @@ import { logger } from "../core/log.ts";
 import type { Message } from "../protocol/models.ts";
 import type { SettingsFile } from "../settings/settings-file.ts";
 import type { ChromeAccessError } from "./user-chrome.ts";
+import { systemBin } from "../core/system-bin.ts";
 
 const log = logger("browser");
 
@@ -37,7 +38,7 @@ export function askForChromeAccess(d: { chats: ChatStore; events: EventHub }, ch
 export async function openChromeInspect(): Promise<void> {
   const p = Bun.spawn(
     [
-      "osascript",
+      systemBin("osascript"),
       "-e",
       'tell application "Google Chrome" to activate',
       "-e",
@@ -54,7 +55,7 @@ export async function openChromeInspect(): Promise<void> {
 
 /** Opens System Settings at a Privacy & Security pane. */
 async function openPrivacyPane(pane: "Privacy_AllFiles" | "Privacy_Accessibility", what: string): Promise<void> {
-  const p = Bun.spawn(["open", `x-apple.systempreferences:com.apple.preference.security?${pane}`], { stdout: "ignore", stderr: "pipe" });
+  const p = Bun.spawn([systemBin("open"), `x-apple.systempreferences:com.apple.preference.security?${pane}`], { stdout: "ignore", stderr: "pipe" });
   if ((await p.exited) !== 0) {
     log.warn("couldn't open System Settings", { pane, error: (await new Response(p.stderr).text()).trim().slice(0, 200) });
     throw new Error(`Couldn't open System Settings. Open it, go to Privacy & Security → ${what} and turn on KrewBot.`);
