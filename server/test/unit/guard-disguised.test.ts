@@ -65,6 +65,14 @@ describe("the program by its full path, rm's options in any order", () => {
     expect(bash(command) as string).toBe(tier);
   });
 
+  test("rm -r of a folder ending in / is forbidden only at the top of the disk", () => {
+    for (const flags of ["-rf", "-fr", "-R", "--recursive"]) {
+      expect(bash(`rm ${flags} /opt/`)).toBe("deny");
+      expect(bash(`rm ${flags} ${HOME}/KrewBot/workspace/proj/node_modules/`)).toBe("ask");
+      expect(bash(`rm ${flags} ${HOME}/KrewBot/workspace/dist/`)).toBe(bash(`rm ${flags} ${HOME}/KrewBot/workspace/dist`));
+    }
+  });
+
   test("ordinary commands stay allowed", () => {
     expect(bash("/bin/ls -la")).toBe("allow");
     expect(bash("rm -f notes.txt")).toBe("allow");
