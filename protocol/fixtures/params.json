@@ -531,5 +531,16 @@
     "confirmServers": true
   },
   "usage.get": {},
-  "settings.setMetricsToken": { "token": "prom-example-token" }
+  "settings.setMetricsToken": { "token": "prom-example-token" },
+  "localModel.delete": {
+    "id": "qwen-3.5-9b"
+  },
+  "localModel.setKeepLoaded": {
+    "on": false
+  },
+  "localModel.setServer": {
+    "url": "http://ollama:11434",
+    "key": "sk-local-example"
+  },
+  "localModel.resumeDownload": {}
 }

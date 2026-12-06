@@ -203,6 +203,16 @@ struct ChatView: View {
                                 .padding(.top, messages.last?.author == .user ? 0 : 10)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
+                        // The model on the Mac downloading or loading: what's sent meanwhile waits for it.
+                        if !readOnly, session.info?.model.provider == ModelProvider.macLocal.rawValue,
+                           let local = session.info?.localModel, local.isPreparing {
+                            LocalModelCard(session: session, info: local)
+                                .frame(maxWidth: 420, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 10)
+                                .id("local-model")
+                                .transition(.opacity)
+                        }
                         // The browsers this chat has open, live, as Muse's card (owner, 2026-12-03): at the end while
                         // they're open; every one is in the panel's Browser tab too.
                         ForEach(session.browsers.filter { $0.chatId == chat.id }) { browser in

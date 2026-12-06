@@ -974,6 +974,81 @@ public struct ServerInfo: Codable, Hashable, Sendable {
     /// Every alpha feature and whether it's on for this assistant (docs/localmuse/alpha-features.md). Absent from
     /// older servers, which have no alpha features: everything they have is shown.
     public var alpha: [AlphaFeature]?
+    /// The model on the Mac itself ("Run on this Mac") and the person's own model server. Absent from older servers.
+    public var localModel: LocalModelInfo?
+}
+
+/// `ServerInfo.localModel`: whether this server's Mac can run a model, the tested models, the download.
+public struct LocalModelInfo: Codable, Hashable, Sendable {
+    public struct Model: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+        public var sizeBytes: Int64
+        public var minMemoryGB: Double
+        public var downloaded: Bool
+        /// Its weights fit the Mac's GPU memory: one that doesn't can't be picked (it would freeze the Mac).
+        public var fits: Bool
+        /// The Mac's own pick or smaller: a bigger one that fits gets a warning.
+        public var advised: Bool
+        public var note: String?
+    }
+    public struct Download: Codable, Hashable, Sendable {
+        public var modelId: String
+        public var received: Int64
+        public var total: Int64
+        public var etaSeconds: Double?
+        /// "expensive_network" (it asks before going on) or "low_disk"; a string so newer reasons decode.
+        public var paused: String?
+    }
+    /// The person's own OpenAI-compatible model server (settings.json `localModel.url`).
+    public struct Server: Codable, Hashable, Sendable {
+        public var url: String
+        public var hasKey: Bool
+    }
+    /// This server's Mac can run the model.
+    public var available: Bool
+    /// Why it can't ("Needs an Apple Silicon Mac with 16 GB of memory or more").
+    public var reason: String?
+    public var memoryGB: Double
+    /// The model picked for this Mac.
+    public var recommended: String?
+    public var models: [Model]
+    /// "idle", "downloading", "loading", "ready" or "error"; a string so newer states decode.
+    public var state: String
+    public var download: Download?
+    public var keepLoaded: Bool
+    public var error: String?
+    public var server: Server?
+
+    /// The listed model `id`, or the recommended one when none is chosen.
+    public func model(_ id: String?) -> Model? {
+        let id = id.flatMap { $0.isEmpty ? nil : $0 } ?? recommended
+        return models.first { $0.id == id }
+    }
+
+    /// Getting the model ready: downloading (or paused) or loading. The chat shows a card meanwhile.
+    public var isPreparing: Bool { state == "downloading" || state == "loading" || download != nil }
+
+    /// The download in one line: "Downloading Gemma 4 26B · 6.2 of 14.4 GB · about 12 min".
+    public var downloadLine: String? {
+        guard let d = download else { return nil }
+        let name = models.first { $0.id == d.modelId }?.name ?? d.modelId
+        let amount = String(format: "%.1f of %.1f GB", Double(d.received) / 1e9, Double(d.total) / 1e9)
+        switch d.paused {
+        case "expensive_network": return "Paused on a metered network · \(name) · \(amount)"
+        case "low_disk": return "Paused: not enough free space on the Mac · \(name) · \(amount)"
+        case _?: return "Paused · \(name) · \(amount)"
+        case nil: return "Downloading \(name) · \(amount)" + (d.etaSeconds.map { " · \(Self.about($0))" } ?? "")
+        }
+    }
+
+    /// "about 12 min", "about 1 h 5 min", "less than a minute".
+    static func about(_ seconds: Double) -> String {
+        if seconds < 60 { return "less than a minute" }
+        let minutes = Int((seconds / 60).rounded())
+        if minutes < 60 { return "about \(minutes) min" }
+        return minutes % 60 == 0 ? "about \(minutes / 60) h" : "about \(minutes / 60) h \(minutes % 60) min"
+    }
 }
 
 /// An alpha feature (docs/localmuse/alpha-features.md): off, and nowhere in the apps, until the owner turns it on

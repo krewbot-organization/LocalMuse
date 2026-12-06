@@ -74,6 +74,39 @@ final class UILogicTests: XCTestCase {
         XCTAssertNil(choice.voiceModelToSend)
     }
 
+    /// "Run on this Mac": offered only where a Mac runs the assistant, never hosted; greyed with the reason when
+    /// the Mac can't; the first run says the download's size; a model server needs its address.
+    func testLocalModelChoices() throws {
+        var info = try JSONDecoder().decode(ServerInfo.self, from: Data(contentsOf: FixtureTests.dir.appendingPathComponent("server-info.json")))
+        XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: info))
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: info))
+        var local = try XCTUnwrap(info.localModel)
+        XCTAssertTrue(local.pitch.hasPrefix("Private and free. Needs a "), local.pitch)
+        local.models[1].downloaded = true
+        XCTAssertEqual(local.pitch, "Private and free. Runs on this Mac.")
+        local.available = false
+        local.reason = "Needs an Apple Silicon Mac with 16 GB of memory or more"
+        XCTAssertEqual(local.pitch, local.reason)
+        local.download?.paused = "expensive_network"
+        XCTAssertEqual(local.downloadLine, "Paused on a metered network · Gemma 4 26B · 6.2 of 14.4 GB")
+        XCTAssertEqual(LocalModelInfo.about(30), "less than a minute")
+        XCTAssertEqual(LocalModelInfo.about(3900), "about 1 h 5 min")
+        info.headless = true
+        XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: info), "a container has no Mac")
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: info))
+        info.hosted = true
+        XCTAssertFalse(LocalModelInfo.offers(.modelServer, in: info), "never on a hosted assistant")
+        info.localModel = nil
+        info.hosted = false
+        XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: info), "a server from before it")
+
+        XCTAssertTrue(ModelChoice(provider: .macLocal).isComplete, "no key; no model: the recommended one")
+        var server = ModelChoice(provider: .modelServer, model: "qwen3:8b")
+        XCTAssertFalse(server.isComplete, "needs the server's address")
+        server.serverURL = "http://ollama:11434"
+        XCTAssertTrue(server.isComplete)
+    }
+
     /// Seen live: a reply that said "I'll re-save it now:" and then wrote a long tool call kept its last words
     /// faded for minutes. The fade is for words arriving, not for a message that's merely still going.
     /// Seen on the iPhone: every photo was "Photo.jpeg", and Ask about this sent only that name, so the agent couldn't
