@@ -82,6 +82,9 @@ import { buildRouter } from "./rpc/handlers.ts";
 import type { Engine } from "./browser/chrome.ts";
 import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-engine.ts";
 import { ModelProxy } from "./runtime/model-proxy.ts";
+import { LocalModel } from "./runtime/local/local-model.ts";
+import { findLlamaServer } from "./runtime/local/llama-server.ts";
+import type { Hardware } from "./runtime/local/models.ts";
 import type { ModelAccess } from "./runtime/model-access.ts";
 import { findOpenCodeBinary, OpenCodeEngine } from "./runtime/opencode/opencode-engine.ts";
 import { PROVIDERS } from "./runtime/providers.ts";
@@ -186,7 +189,13 @@ export interface Interfaces {
   /** Who is calling. Default: the device tokens from pairing. */
   authenticator(d: { devices: DeviceRegistry }): Authenticator;
   /** How the agent reaches a model. Default: the local key proxy with the person's own token or key. */
-  modelAccess(d: { settings: Settings; internalBase: () => string; upstream?: string }): ModelAccess;
+  modelAccess(d: {
+    settings: Settings;
+    internalBase: () => string;
+    upstream?: string;
+    /** Run on this Mac's model calls (its queue), for a server that can run a model itself. */
+    local?: (req: Request, path: string) => Promise<Response>;
+  }): ModelAccess;
   /** How alerts reach devices that aren't connected. Default: APNs with the owner's own key. */
   notifier(d: { settings: Settings; apnsHosts?: { sandbox: string; production: string }; relay: RelayPushDeps }): Notifier;
   /**
@@ -213,7 +222,7 @@ export interface Interfaces {
 
 export const DEFAULT_INTERFACES: Interfaces = {
   authenticator: ({ devices }) => new DeviceTokens(devices),
-  modelAccess: ({ settings, internalBase, upstream }) => new ModelProxy(settings, internalBase, upstream),
+  modelAccess: ({ settings, internalBase, upstream, local }) => new ModelProxy(settings, internalBase, upstream, local),
   // The owner's own APNs key for a self-built app; the relay, sealed end to end, for the published app (design §16).
   notifier: ({ settings, apnsHosts, relay }) => {
     const key = () => settings.apnsKey();
@@ -320,6 +329,8 @@ export interface AppOptions {
   /** Stops this process so its supervisor (the Mac app, Docker) starts it again; absent: no restart_server. */
   restart?: () => void;
   opencode?: { executable?: string; extraEnv?: Record<string, string>; guardReadyMs?: number };
+  /** Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux) and llama-server's binary. */
+  localModel?: { hardware?: Hardware; binary?: string };
   /** Extra environment for a chat's turns on top of the browser-harness gate's (tests stand in for the gate). */
   turnEnv?: (chatId: string) => Record<string, string>;
   /** Override the home folder used by the permission policy (tests). */
@@ -348,6 +359,8 @@ export interface Services {
   auth: Authenticator;
   /** The models a provider lists, for the model picker. */
   modelCatalog: ModelCatalog;
+  /** Run on this Mac (provider mac-local): its download, llama-server and queue. */
+  localModel: LocalModel;
   /** "Sign in with Claude" / "Sign in with ChatGPT" (runtime/sign-in.ts). */
   signIn: SubscriptionSignIn;
   forgetChatGPTSignIn(): void;
@@ -940,7 +953,26 @@ export async function startApp(opts: AppOptions): Promise<App> {
   mcp.useWorkers((id) => (chats.exists(id) ? chats.parentOf(id) : undefined));
   // friend_ask only in a turn the owner started (friends.md): a chat's open process keeps one token across turns.
   mcp.useOwnerTurns((id) => services.turns?.ownerTurn(id) ?? false);
-  const modelAccess = use.modelAccess({ settings, internalBase: internalBaseUrl, upstream: scriptedModel?.url ?? opts.modelUpstream });
+  // Run on this Mac: the model's download and llama-server, and the queue every call to it waits in.
+  const localModel = new LocalModel({
+    dataDir: paths.dataDir,
+    ...((opts.sandbox ?? process.platform === "darwin") ? { runDir: paths.run } : {}),
+    runsOn: () => runsOn(),
+    active: () => settings.model.provider === "mac-local",
+    modelId: () => settings.model.model,
+    keepLoaded: () => settingsFile.value.localModel?.keepLoaded ?? true,
+    changed: () => publishInfo(),
+    binary: opts.localModel?.binary ?? findLlamaServer(),
+    ...(opts.localModel?.hardware ? { hardware: opts.localModel.hardware } : {}),
+    first: (session) => services.turns?.personWaits(session) ?? false,
+    activity: (session, waiting) => services.turns?.modelCall(session, waiting),
+  });
+  const modelAccess = use.modelAccess({
+    settings,
+    internalBase: internalBaseUrl,
+    upstream: scriptedModel?.url ?? opts.modelUpstream,
+    local: (req, path) => localModel.gate.handle(req, path),
+  });
 
   chats.ensureMainChat();
   chats.failInterruptedMessages();
@@ -1156,6 +1188,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     wiki,
     mcp,
     modelAccess,
+    localModel,
     turns: undefined as unknown as TurnRunner,
     usage: undefined as unknown as Usage,
     friends: undefined as unknown as Friends,
@@ -1314,6 +1347,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (onMac && prev.fullAccess && !next.fullAccess) services.turns.stopAll("Stopped: full access was turned off");
     // In Settings or by editing the file: the old engine stops now, not at the next restart.
     if (engineOf(next) !== engineOf(prev)) void browsers.switchEngine();
+    // Run on this Mac: another provider unloads the model at once; choosing it (or another of its models) starts
+    // its download and load without waiting for a message.
+    if (next.model?.provider !== "mac-local") localModel.unload();
+    else if (prev.model?.provider !== "mac-local" || next.model.model !== prev.model?.model) localModel.prepare();
     if (next.network?.lanPort !== prev.network?.lanPort || next.network?.tailnetPort !== prev.network?.tailnetPort) {
       log.warn("settings.json: port changes apply at the next start");
     }
@@ -1986,6 +2023,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       appLock: { afterMinutes: settingsFile.value.appLock?.afterMinutes ?? 5 },
       power: { keepAwake: settingsFile.value.power?.keepAwake ?? false, keepDiskAwake: settingsFile.value.power?.keepDiskAwake ?? false },
       webSearch: { ...(services.webSearch?.service() ? { service: services.webSearch.service() } : {}), tavilyKey: settings.hasTavilyKey },
+      localModel: {
+        ...localModel.info(),
+        ...(settingsFile.value.localModel?.url ? { server: { url: settingsFile.value.localModel.url, hasKey: settings.hasModelServerKey } } : {}),
+      },
       apps: { composioKey: settings.hasComposioKey, ...(connectors.composioSignedIn() ? { composioSignedIn: true } : {}) },
     };
   }
@@ -2164,6 +2205,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("mac access", () => macAccess.close());
       await step("browsers", () => browsers.stop());
       await step("turns", () => services.turns.shutdown());
+      localModel.stop();
       await step("mcp", () => mcp.stop());
       // What the last turns traced goes out before the relay link closes.
       await step("telemetry", () => telemetry.shutdown());

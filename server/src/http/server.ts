@@ -264,8 +264,11 @@ export class HttpServers {
         // browser's loopback guard can't see (security audit 2026-12-03, #42).
         if (!internalHost(url.hostname)) return new Response("Forbidden", { status: 403 });
         if (path === MCP_PATH) return await this.s.mcp.handle(req);
-        if (path.startsWith(MODEL_PROXY_PREFIX + "/") || path === MODEL_PROXY_PREFIX)
+        if (path.startsWith(MODEL_PROXY_PREFIX + "/") || path === MODEL_PROXY_PREFIX) {
+          // A call to the model on this Mac may wait minutes, silently, for its download, load or a slot.
+          if (this.s.settings.model.provider === "mac-local") srv.timeout(req, 0);
           return (await this.s.modelAccess.handle?.(req, url)) ?? new Response("Not found", { status: 404 });
+        }
       }
       // A migration target checking its copy serves no devices until the handoff (design §17).
       if (this.s.standby && kind !== "internal") return Response.json({ error: "not_ready" }, { status: 503 });

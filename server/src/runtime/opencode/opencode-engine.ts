@@ -9,6 +9,7 @@ import { logger } from "../../core/log.ts";
 import type { NeutralCall } from "../../permissions/guard.ts";
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
+import { localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
 import type { GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
@@ -211,9 +212,22 @@ export const GUARD_OFF_ERROR = "KrewBot couldn't turn on its safety checks, so i
  * OpenCode's `providers` setting. The engine only ever holds the dummy credential; our proxy swaps in the real
  * key (design §6). A keyless provider (OpenCode's free models) is reached by OpenCode itself.
  */
-export function opencodeProviderConfig(provider: ProviderSpec, endpoint: { baseUrl: string; token: string }): object {
+export function opencodeProviderConfig(provider: ProviderSpec, endpoint: { baseUrl: string; token: string }, models: string[] = []): object {
   if (provider.keyless) return {};
-  return { [provider.opencodeProvider!]: { settings: { baseURL: `${endpoint.baseUrl}${provider.basePath}`, apiKey: endpoint.token } } };
+  const settings = { baseURL: `${endpoint.baseUrl}${provider.basePath}`, apiKey: endpoint.token };
+  if (!provider.local) return { [provider.opencodeProvider!]: { settings } };
+  // A model the person runs: OpenCode's bundled OpenAI-compatible provider, told each model's limits (with none it
+  // never compacts). No time limit on a call: it may wait for the download, the load or a slot (runtime/local/gate.ts).
+  return {
+    [provider.opencodeProvider!]: {
+      name: provider.label,
+      package: "@ai-sdk/openai-compatible",
+      settings: { ...settings, timeout: false, headerTimeout: false },
+      models: Object.fromEntries(
+        [...new Set(models)].map((id) => [id, { name: id, limit: localModelLimits(provider.id, id), capabilities: { tools: true } }]),
+      ),
+    },
+  };
 }
 
 /**
@@ -633,7 +647,7 @@ export class OpenCodeEngine implements ModelRuntime {
       model: `${id}/${model}`,
       small_model: `${id}/${fast}`,
       enabled_providers: [id],
-      providers: opencodeProviderConfig(provider, req.modelEndpoint),
+      providers: opencodeProviderConfig(provider, req.modelEndpoint, [model, fast]),
       plugins: [this.opts.pluginDir],
       ...(this.opts.skillsPath ? { skills: [this.opts.skillsPath] } : {}),
       mcp: {

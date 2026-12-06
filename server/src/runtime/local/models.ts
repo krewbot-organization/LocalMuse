@@ -83,6 +83,17 @@ export function localModels(env = process.env): LocalModelSpec[] {
   ];
 }
 
+/** The most a local model writes in one call. */
+const OUTPUT_TOKENS = 8192;
+/**
+ * The limits OpenCode is told for a model the person runs: a listed one's context; a model server's is unknown
+ * (shortcut: 32k for every model server's model; read it from the server when one reports it).
+ */
+export function localModelLimits(provider: string, model: string): { context: number; output: number } {
+  const listed = provider === "mac-local" ? localModels().find((m) => m.id === model) : undefined;
+  return { context: listed?.context ?? 32_768, output: OUTPUT_TOKENS };
+}
+
 /** Where a model's file is downloaded from. */
 export function modelUrl(m: LocalModelSpec, env = process.env): string {
   if (env.KREWBOT_LOCAL_MODEL_URL && m.id === "test") return env.KREWBOT_LOCAL_MODEL_URL;

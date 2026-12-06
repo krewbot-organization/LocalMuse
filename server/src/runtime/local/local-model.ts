@@ -301,6 +301,49 @@ export class LocalModel {
   }
 }
 
+/** Your model server's models, from its OpenAI-compatible /v1/models; none when it doesn't answer. */
+export async function serverModels(url: string, key: string | undefined, fetchFn: typeof fetch = fetch): Promise<Array<{ id: string; name: string; free: boolean }>> {
+  try {
+    const res = await fetchFn(`${url.replace(/\/+$/, "")}/v1/models`, {
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return [];
+    const body = (await res.json()) as { data?: Array<{ id?: unknown }> };
+    return (body.data ?? []).flatMap((m) => (typeof m.id === "string" ? [{ id: m.id, name: m.id, free: true }] : []));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether `url` may be a model server: http only to this machine or a private network (loopback, RFC 1918,
+ * 100.64/10, fc00::/7, .local, a one-label name like a Docker service's `ollama`), https anywhere.
+ */
+export function modelServerUrlProblem(url: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return "That isn't a web address (e.g. http://ollama:11434).";
+  }
+  if (u.username || u.password) return "Put the key in the key field, not in the address.";
+  if (u.protocol === "https:") return undefined;
+  if (u.protocol !== "http:") return "The address starts with http:// or https://.";
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const v4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number);
+  const privateV4 =
+    !!v4 &&
+    (v4[0] === 127 ||
+      v4[0] === 10 ||
+      (v4[0] === 172 && v4[1]! >= 16 && v4[1]! <= 31) ||
+      (v4[0] === 192 && v4[1] === 168) ||
+      (v4[0] === 100 && v4[1]! >= 64 && v4[1]! <= 127));
+  const privateV6 = host === "::1" || /^f[cd][0-9a-f]{2}:/.test(host);
+  const name = !v4 && !host.includes(":") && (host === "localhost" || host.endsWith(".local") || !host.includes("."));
+  return privateV4 || privateV6 || name ? undefined : "Use https:// for a model server outside this machine or your home network.";
+}
+
 function withoutStart<T extends { startedAt: number; startedFrom: number }>(p: T): Omit<T, "startedAt" | "startedFrom"> {
   const { startedAt: _a, startedFrom: _b, ...rest } = p;
   return rest;

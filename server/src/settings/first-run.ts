@@ -21,6 +21,9 @@ export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: Tu
     // server's own machine works as before, and other devices are asked to set one for critical changes.
     const main = d.chats.mainChatId();
     const said = d.turns.sendSystem(main, SETUP_DONE_TEXT);
+    // Run on this Mac: the model may still be downloading. Setup finishes now; the greeting comes once it's loaded
+    // (its turn waits for the model), and nothing goes to a cloud model meanwhile.
+    if (d.settings.model.provider === "mac-local") return d.settings.finishSetup();
     await d.turns.idle(main);
     const reply = d.chats.listMessages(main, { limit: 20 }).messages.find((m) => m.author === "agent" && m.id > said.id);
     if (!reply || reply.status === "error") {

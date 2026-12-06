@@ -126,6 +126,8 @@ interface Watched {
   silent?: boolean;
   /** Whether the 30-minute stuck rule applies too (hosted only). */
   stuckRule: boolean;
+  /** The engine's session the task runs in, once it says. */
+  session?: string;
   /** A worker's: its own events only, never the process it shares. */
   cpu?: CpuReader;
 }
@@ -237,6 +239,8 @@ export class TurnRunner {
   private hiddenStops = new Set<AbortController>();
   /** Chats whose running turn the owner started (their message is in it): friend_ask's check (friends.md). */
   private ownerTurns = new Set<string>();
+  /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
+  private sessionChats = new Map<string, string>();
   /** Why a chat's running turn was stopped, shown on its reply instead of "Stopped". */
   private stopNotes = new Map<string, string>();
   private shuttingDown = false;
@@ -391,6 +395,25 @@ export class TurnRunner {
   /** Whether the chat's running turn is one the owner started (friend_ask, friends.md). */
   ownerTurn(chatId: string): boolean {
     return this.ownerTurns.has(chatId);
+  }
+
+  /** The local model's queue: a call of this engine session is for a chat turn the person started, so it goes first. */
+  personWaits(session: string | undefined): boolean {
+    const chatId = session && this.sessionChats.get(session);
+    return !!chatId && this.ownerTurns.has(chatId);
+  }
+
+  /**
+   * The local model's queue: a model call of this engine session waits (the download, the load, a slot: not
+   * silence), or shows a sign of life (prefill progress, streamed tokens).
+   */
+  modelCall(session: string | undefined, waiting: boolean): void {
+    if (!session) return;
+    for (const w of this.watched) {
+      if (w.session !== session) continue;
+      w.watch.waiting = waiting;
+      w.watch.sign(Date.now());
+    }
   }
 
   /** Resolves when the chat has no running or queued turn (used by tests and shutdown). */
@@ -599,7 +622,7 @@ export class TurnRunner {
         sink.toolFinished(t);
       },
       checkpoint: (x) => (sign(), sink.checkpoint(x)),
-      session: (x) => (sign(), sink.session(x)),
+      session: (x) => ((w.session = x), sign(), sink.session(x)),
       activity: () => (sign(), sink.activity?.()),
       waiting: (on) => ((w.watch.waiting = on), sign(), sink.waiting?.(on)),
       quiet: (until) => ((w.watch.quietUntil = until), sign()),
@@ -1093,7 +1116,10 @@ export class TurnRunner {
       },
       generation: (g) => this.env.usage?.generation(runtime.engine, g, chatId),
       compactsAt: (n) => this.env.usage?.compactsAt(chatId, n),
-      session: (id) => this.chats.setEngineSession(chatId, runtime.engine, id),
+      session: (id) => {
+        this.sessionChats.set(id, chatId);
+        this.chats.setEngineSession(chatId, runtime.engine, id);
+      },
       waiting: (on) => stream.waiting(on),
       engineModel: (model) => this.env.engineModel?.(runtime.engine, model),
     });

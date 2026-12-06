@@ -14,6 +14,7 @@ import type { PublicJwk } from "../protocol/http.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
+import { modelServerUrlProblem, serverModels } from "../runtime/local/local-model.ts";
 import { finishSetup } from "../settings/first-run.ts";
 import { drawAssistantName } from "../settings/assistant-names.ts";
 import { applyChange, submitSecret, undoChange } from "../settings/agent-settings.ts";
@@ -87,6 +88,9 @@ export function buildRouter(s: Services): RpcRouter {
     s.browsers.handBackForMessage(chatId);
     // A call's message only while calls are on (off is dormant: no prompt text about them).
     const call = via === "call" && alphaOn(s.settings.file.value, "voiceCalls") ? ("call" as const) : undefined;
+    // A long read on a Mac's model would be seconds of silence on a call.
+    if (call && s.settings.model.provider === "mac-local")
+      throw RpcError.conflict("Voice calls don't run on the model on this Mac. Choose a cloud model in Settings → Model to call.");
     const message = s.turns.send(
       chatId,
       text,
@@ -376,16 +380,25 @@ export function buildRouter(s: Services): RpcRouter {
 
   r.on("settings.setModel", async ({ provider, token, model, fastModel, voiceModel }, { device }) => {
     s.critical.announce(device, "Changing the model");
+    const local = PROVIDERS[provider].local;
+    // Run on this Mac: one model does everything; none named is this Mac's pick. Its download starts on its own.
+    if (local === "mac") model = fastModel = s.localModel.choose(model);
+    if (local === "server") {
+      if (s.settings.file.value.gateway?.url) throw RpcError.forbidden("A hosted assistant can't use a model server of its own.");
+      if (!s.settings.file.value.localModel?.url) throw RpcError.conflict("Add your model server's address first.");
+    }
     if (!model && PROVIDERS[provider].engine === "opencode" && !PROVIDERS[provider].defaultModel)
       throw new RpcError(-32602, `Choose a model for ${PROVIDERS[provider].label}`);
     // Another model with the same provider keeps the token or key already saved (picking Opus on a Claude
     // subscription didn't mean signing in again).
     const keepsToken = !token?.trim() && s.settings.file.value.model?.provider === provider && !!(await s.settings.modelToken());
-    if (!PROVIDERS[provider].keyless && !token?.trim() && !keepsToken)
+    if (!PROVIDERS[provider].keyless && !local && !token?.trim() && !keepsToken)
       throw new RpcError(-32602, `Paste the token or key for ${PROVIDERS[provider].label}`);
     // The OpenAI API key and the ChatGPT plan are both OpenCode's `openai`: a saved ChatGPT sign-in would win.
     if (provider === "openai") s.forgetChatGPTSignIn();
-    await s.settings.setModel(provider, token, { model, fastModel, voiceModel });
+    // A local provider takes no token: the cloud one saved stays for switching back.
+    await s.settings.setModel(provider, local ? undefined : token, { model, fastModel, ...(local === "mac" ? {} : { voiceModel }) });
+    if (local === "mac") s.localModel.prepare();
     return { info: s.info() };
   });
   r.on("settings.signIn.start", async ({ provider, here }, { device }) => {
@@ -406,7 +419,35 @@ export function buildRouter(s: Services): RpcRouter {
     s.signIn.cancel(id);
     return { ok: true as const };
   });
-  r.on("settings.listModels", async ({ provider }) => ({ models: await s.modelCatalog.list(provider) }));
+  r.on("settings.listModels", async ({ provider }) => {
+    if (provider === "mac-local") return { models: s.localModel.info().models.map((m) => ({ id: m.id, name: m.name, free: true })) };
+    if (provider === "model-server") {
+      const url = s.settings.file.value.localModel?.url;
+      return { models: url ? await serverModels(url, await s.settings.modelServerKey()) : [] };
+    }
+    return { models: await s.modelCatalog.list(provider) };
+  });
+  r.on("localModel.delete", ({ id }) => {
+    s.localModel.delete(id);
+    return { info: s.info() };
+  });
+  r.on("localModel.setKeepLoaded", ({ on }) => {
+    s.settings.file.update((d) => void (d.localModel = { ...d.localModel, keepLoaded: on }));
+    return { info: s.info() };
+  });
+  r.on("localModel.setServer", async ({ url, key }, { device }) => {
+    if (s.settings.file.value.gateway?.url) throw RpcError.forbidden("A hosted assistant can't use a model server of its own.");
+    const trimmed = url.trim().replace(/\/+$/, "");
+    const problem = trimmed ? modelServerUrlProblem(trimmed) : undefined;
+    if (problem) throw RpcError.invalidParams(problem);
+    s.critical.announce(device, "Changing the model server");
+    await s.settings.setModelServer(trimmed, key);
+    return { info: s.info() };
+  });
+  r.on("localModel.resumeDownload", () => {
+    s.localModel.resumeDownload();
+    return { info: s.info() };
+  });
   r.on("settings.modelHosting", async ({ provider, model }) => {
     const hosting = await s.modelCatalog.hosting(provider, model);
     return hosting ? { hosting } : {};

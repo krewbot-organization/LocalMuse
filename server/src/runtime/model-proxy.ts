@@ -22,6 +22,8 @@ export class ModelProxy implements ModelAccess {
     private readonly internalBase: () => string,
     /** Overrides every provider's API origin (tests point this at a scripted fake). */
     private readonly upstreamOverride?: string,
+    /** Run on this Mac's model calls (runtime/local), when this server can run one. */
+    private readonly local?: (req: Request, path: string) => Promise<Response>,
   ) {}
 
   endpoint(): ModelEndpoint {
@@ -33,18 +35,28 @@ export class ModelProxy implements ModelAccess {
     if (!presented.includes(this.dummyToken)) return new Response("forbidden", { status: 403 });
 
     const provider = this.settings.model.provider;
-    const token = await this.settings.modelToken();
-    if (!provider || !token) return jsonError(401, "authentication_error", "KrewBot has no model token. Add one in Settings → Model.");
+    const path = url.pathname.slice(MODEL_PROXY_PREFIX.length) || "/";
+    // Run on this Mac: the local model's queue in front of its llama-server (runtime/local/gate.ts).
+    if (provider === "mac-local") {
+      if (!this.local) return jsonError(503, "api_error", "This server can't run a model itself.");
+      const res = await this.local(req, path);
+      if (req.method === "POST" && res.ok) this.settings.setModelStatus("ok");
+      return res;
+    }
+    // Your model server: its address from settings.json, its key (if any) from the secret store.
+    const server = provider ? PROVIDERS[provider].local === "server" : false;
+    const token = server ? await this.settings.modelServerKey() : await this.settings.modelToken();
+    if (!provider || (!token && !server)) return jsonError(401, "authentication_error", "KrewBot has no model token. Add one in Settings → Model.");
     const spec = PROVIDERS[provider];
 
     const headers = new Headers(req.headers);
     headers.delete("host");
     headers.delete("content-length");
     for (const h of CREDENTIAL_HEADERS) headers.delete(h);
-    headers.set(...spec.authHeader(token));
-    const upstream = this.upstreamOverride ?? spec.upstream;
+    if (token) headers.set(...spec.authHeader(token));
+    const upstream = server ? (this.settings.file.value.localModel?.url ?? "").replace(/\/+$/, "") : (this.upstreamOverride ?? spec.upstream);
+    if (server && !upstream) return jsonError(503, "api_error", "Your model server isn't set: add its address in Settings → Model.");
 
-    const path = url.pathname.slice(MODEL_PROXY_PREFIX.length) || "/";
     let res: Response;
     try {
       res = await fetch(`${upstream}${path}${url.search}`, {
@@ -55,6 +67,7 @@ export class ModelProxy implements ModelAccess {
       });
     } catch (err) {
       log.warn("upstream unreachable", { error: String(err) });
+      if (server) return jsonError(502, "api_error", `Your model server at ${new URL(upstream).host} isn't answering.`);
       return jsonError(502, "api_error", "The model provider couldn't be reached");
     }
 
