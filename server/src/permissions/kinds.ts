@@ -41,7 +41,7 @@ export const KINDS = {
   "delete-files": { name: "Delete folders", scope: "folder" },
   // Full access on a Mac (security review 2026-12-06): deleting in the user's own folders goes through
   // run_outside_sandbox, with an Always per folder; wiping a whole one, or the home folder, always asks.
-  "delete-user-files": { name: "Delete in your folders", scope: "folder" },
+  "delete-user-files": { name: "Delete files", scope: "folder" },
   "wipe-folder": { name: "Delete a whole folder of yours", noAlways: true, scope: "none" },
   "read-secrets-file": { name: "Read a secrets file", scope: "folder" },
   "edit-git-config": { name: "Change your git settings", scope: "none" },
@@ -436,7 +436,7 @@ export function outsideAsk(
 
 /**
  * `rm` of the user's own files (security review 2026-12-06): inside one of the folders full access doesn't delete in,
- * "Delete in your folders" with an Always for that folder; the folder itself, the home folder or a folder of it, a
+ * "Delete files" with an Always for that folder; the folder itself, the home folder or a folder of it, a
  * wildcard over one, or files in several of them: "Delete a whole folder of yours", which always asks.
  */
 export function deleteAsk(words: string[], cwd: string, home: string): { kind: KindId; scope: string } | undefined {

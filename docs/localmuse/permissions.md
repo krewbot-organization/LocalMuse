@@ -53,7 +53,7 @@ Irreversible, privilege-escalating, persistence and credential actions are denie
   Desktop, Documents, Downloads, Pictures, Movies, Music, iCloud Drive), and Apple Events. Those go through
   "Run outside the sandbox", whose card offers them in full access too and runs the command under the same profile
   without those last denies (credentials, KrewBot's secrets and launchd stay closed). `git config --global` keeps its
-  own card, "Change your git settings", with its Always. Deleting inside one of those folders asks "Delete in your folders", with "Always allow
+  own card, "Change your git settings", with its Always. Deleting inside one of those folders asks "Delete files in <folder>", with "Always allow
   deleting in <folder>" per folder; deleting a whole one, a wildcard over one, files in several, or the home
   folder asks "Delete a whole folder of yours", never Always. On a hosted assistant each vault entry records who
   saved it: a guest replaces or removes only its own (entries saved before count as the owner's).
