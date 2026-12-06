@@ -2,6 +2,8 @@
 // allows the command once or turns full access on; the server then runs it. The real server, the real engine,
 // the real protocol client; a scripted model.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 const tool = (name: string, input: Record<string, unknown>) => ({ name: `mcp__krewbot__${name}`, input });
@@ -53,6 +55,20 @@ describe("run_outside_sandbox", () => {
       const card = await pendingFor(command);
       expect(card).toMatchObject({ kind, scope });
       await t.host.call("approvals.decide", { id: card.id, decision: "reject" });
+    }
+  }, 60_000);
+
+  test("a command that runs the workspace's own scripts says so on its card", async () => {
+    const ws = join(t.dirs.userDir, "workspace");
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(join(ws, "Makefile"), "all:\n\techo made\n");
+    try {
+      expect(await agentCalls({ command: "make all", reason: "build it" })).toContain("queued as #");
+      const card = await pendingFor("make all");
+      expect(card.action).toBe("Run outside the sandbox: make all (build it)\nRuns scripts from your assistant's workspace");
+      await t.host.call("approvals.decide", { id: card.id, decision: "reject" });
+    } finally {
+      rmSync(join(ws, "Makefile"), { force: true });
     }
   }, 60_000);
 

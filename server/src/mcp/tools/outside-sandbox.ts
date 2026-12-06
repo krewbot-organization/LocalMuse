@@ -7,6 +7,7 @@ import type { Approvals } from "../../approvals/approvals.ts";
 import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../../permissions/access.ts";
 import { evaluate, type GuardContext } from "../../permissions/guard.ts";
 import { outsideAsk } from "../../permissions/kinds.ts";
+import { parseShell } from "../../permissions/shell-parse.ts";
 import { expandHome } from "../../permissions/policy.ts";
 import { withApproval } from "../approval.ts";
 import { copyInside } from "../../core/no-links.ts";
@@ -89,7 +90,7 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
           ctx,
           OUTSIDE_SANDBOX_TOOL,
           { command, reason },
-          `Run outside the sandbox: ${command} (${reason})`,
+          `Run outside the sandbox: ${command} (${reason})${runsWorkspaceScripts(command, d.cwd) ? `\n${WORKSPACE_SCRIPTS}` : ""}`,
           act,
           outsideAsk(command, d.cwd) ?? { kind: "run-outside" },
         );
@@ -171,6 +172,60 @@ function readSame(file: string, approved: Stats): Buffer | undefined {
   } finally {
     closeSync(fd);
   }
+}
+
+/** On the card when the command would run code the assistant wrote in its workspace (security review 2026-12-06). */
+export const WORKSPACE_SCRIPTS = "Runs scripts from your assistant's workspace";
+
+/** Project tools and the files whose scripts they run from the folder they start in. */
+const PROJECT_FILES: Array<[RegExp, string[]]> = [
+  [/^(npm|pnpm|yarn|bun|npx|bunx)\b/, ["package.json"]],
+  [/^(make|gmake)\b/, ["Makefile", "makefile", "GNUmakefile"]],
+  [/^(pip3?|python3? -m pip|uv pip) install\b.*(\s\.(\s|$|\[)|\s-e\s)/, ["setup.py", "pyproject.toml", "setup.cfg"]],
+  [/^python3? setup\.py\b/, ["setup.py"]],
+  [
+    /^(cargo|swift|go|gradle|\.\/gradlew|mvn|rake|bundle|composer|just|task)\b/,
+    [
+      "Cargo.toml",
+      "Package.swift",
+      "go.mod",
+      "build.gradle",
+      "build.gradle.kts",
+      "gradlew",
+      "pom.xml",
+      "Rakefile",
+      "Gemfile",
+      "composer.json",
+      "justfile",
+      "Taskfile.yml",
+    ],
+  ],
+];
+
+/**
+ * Whether a command run outside the sandbox would run scripts from the assistant's workspace: a project tool there
+ * (npm install runs package.json's scripts, make the Makefile…) or a script file in it (./build.sh, sh x.sh).
+ * A command that `cd`s somewhere first is checked in that folder.
+ */
+export function runsWorkspaceScripts(command: string, workspace: string): boolean {
+  const inside = (p: string) => p === workspace || p.startsWith(workspace + "/");
+  let dir = workspace;
+  for (const c of parseShell(command).commands) {
+    const words = c.split(" ");
+    if (words[0] === "cd") {
+      dir = resolve(dir, words.slice(1).join(" ") || "~");
+      continue;
+    }
+    if (!inside(dir)) continue;
+    for (const [tool, files] of PROJECT_FILES) if (tool.test(c) && files.some((f) => existsSync(join(dir, f)))) return true;
+    // A script file: ./build.sh, sh build.sh, python setup.py, node x.js, or a path into the workspace.
+    const runner = /^((ba|z|da)?sh|python3?|node|ruby|perl|bun|deno)$/.test(words[0]!);
+    const script = runner ? words.slice(1).find((w) => !w.startsWith("-")) : words[0];
+    if (!script) continue;
+    const path = resolve(dir, script);
+    if ((runner || script.includes("/")) && inside(path) && existsSync(path)) return true;
+  }
+  return false;
 }
 
 /**
