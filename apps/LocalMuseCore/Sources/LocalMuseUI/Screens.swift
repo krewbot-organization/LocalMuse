@@ -43,7 +43,7 @@ struct ApprovalCard: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("approval.kind")
                 }
-                if approval.offersFullAccess == true {
+                if approval.offersFullAccess == true, !session.isGuestHere {
                     Text(approval.tool == "use_file"
                          ? "Use this file copies only this file into the assistant's workspace. Full access lets it work anywhere your account can, until you turn it off in Settings."
                          : "Allow runs only this command outside the sandbox. Full access lets the assistant work anywhere your account can, until you turn it off in Settings.")
@@ -121,7 +121,8 @@ struct ApprovalCard: View {
             .buttonStyle(MusePrimaryButtonStyle())
             .disabled(approval.draft.map { !FriendCard.canSend(text ?? $0) } ?? false)
             .accessibilityIdentifier("approval.once")
-        if approval.offersFullAccess == true {
+        // Turning full access on is the owner's on a shared assistant (security review 2026-12-06).
+        if approval.offersFullAccess == true, !session.isGuestHere {
             Button("Turn on full access") { decide(true, fullAccess: true) }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .accessibilityIdentifier("approval.fullAccess")

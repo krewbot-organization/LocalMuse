@@ -403,17 +403,30 @@ struct SettingsPageView: View {
                     modelStatus.font(.caption)
                 }
                 Spacer(minLength: 8)
-                Button(currentProvider == nil ? "Set up…" : "Change…") { openProviders() }
-                    .buttonStyle(MuseSecondaryButtonStyle())
-                    .accessibilityIdentifier("model.change")
+                // The model and its keys are the owner's on a shared assistant (security review 2026-12-06).
+                if !session.isGuestHere {
+                    Button(currentProvider == nil ? "Set up…" : "Change…") { openProviders() }
+                        .buttonStyle(MuseSecondaryButtonStyle())
+                        .accessibilityIdentifier("model.change")
+                }
+            }
+            if session.isGuestHere {
+                Text("This assistant is shared with you: only its owner changes the model.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("model.ownerOnly")
             }
             // Something to fix: said here, with the way to fix it.
             if session.info?.model.status == .needsReplacing {
-                Label(currentProvider?.signsIn == true ? "Signed out of your plan. Sign in again to keep chatting." : "The key stopped working. Paste a new one.",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(MuseTheme.danger)
-                Button(currentProvider?.signsIn == true ? "Sign in again" : "Paste a new key") { openProviders() }
-                    .buttonStyle(MusePrimaryButtonStyle())
+                if session.isGuestHere {
+                    Label("The model stopped working. Ask the assistant's owner to fix it in Settings → Model.", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(MuseTheme.danger)
+                } else {
+                    Label(currentProvider?.signsIn == true ? "Signed out of your plan. Sign in again to keep chatting." : "The key stopped working. Paste a new one.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(MuseTheme.danger)
+                    Button(currentProvider?.signsIn == true ? "Sign in again" : "Paste a new key") { openProviders() }
+                        .buttonStyle(MusePrimaryButtonStyle())
+                }
             }
         }
         if let p = currentProvider {
@@ -435,6 +448,7 @@ struct SettingsPageView: View {
                 Text(p == .chatgptSubscription ? "Used in your chats."
                      : p.picksFromList ? "Used in your chats. Opus is the most capable and uses your plan faster; Haiku is the quickest."
                      : modelMenusAbove ? "Used in your chats. Search by name and pick one, or type a model's ID and press Return."
+                     : session.isGuestHere ? "Used in your chats."
                      : "Used in your chats. Change it with Change… above.")
             }
             Section {
@@ -473,6 +487,15 @@ struct SettingsPageView: View {
         }
         Section {
             LabeledContent("Searches go to", value: session.info?.webSearch.service ?? "Nothing set up")
+            if !session.isGuestHere { searchKey }
+        } header: {
+            Text("Web search")
+        } footer: {
+            Text("The assistant searches the web in chats and for the daily news in your Feed. Searches use your model provider's built-in search when it has one; Tavily is used otherwise, or when that fails. Queries go to that service.")
+        }
+    }
+
+    @ViewBuilder private var searchKey: some View {
             museSecureField(session.info?.webSearch.tavilyKey == true ? "Tavily key saved (paste to replace)" : "Tavily key (optional fallback)", text: $tavilyKey)
             HStack(spacing: 10) {
                 Button("Save key") { run { try await session.setTavilyKey(tavilyKey); tavilyKey = ""; message = "Tavily key saved." } }
@@ -483,11 +506,6 @@ struct SettingsPageView: View {
                         .buttonStyle(MuseSecondaryButtonStyle(tint: MuseTheme.danger))
                 }
             }
-        } header: {
-            Text("Web search")
-        } footer: {
-            Text("The assistant searches the web in chats and for the daily news in your Feed. Searches use your model provider's built-in search when it has one; Tavily is used otherwise, or when that fails. Queries go to that service.")
-        }
     }
 
     // MARK: - Connections
@@ -557,7 +575,8 @@ struct SettingsPageView: View {
             Toggle(session.info?.headless == true ? "Full access" : "Full access to the Mac running KrewBot", isOn: .init(
                 get: { session.info?.fullAccess ?? false },
                 set: { on in run { try await session.setFullAccess(on) } }))
-                .disabled(session.info?.headless == true)
+                // A guest can turn it off, not on: that's the owner's (security review 2026-12-06).
+                .disabled(session.info?.headless == true || (session.isGuestHere && session.info?.fullAccess != true))
             Text(session.info?.headless == true
                  ? "Always on for a KrewBot server: the approval rules decide what needs your OK."
                  : "Off: the assistant can only use its workspace and memory folders, and asks to step outside them. On: it can work anywhere on that Mac, still under the approval rules.")
@@ -749,7 +768,7 @@ struct SettingsPageView: View {
 
     /// The provider in use is signed in or has its key saved: its models are picked here, from a menu (a short list:
     /// Anthropic's, a ChatGPT plan's) or a searched list (owner, 2026-12-02: every provider has one).
-    private var modelMenusAbove: Bool { currentProvider != nil && session.info?.model.status != .notConfigured }
+    private var modelMenusAbove: Bool { currentProvider != nil && session.info?.model.status != .notConfigured && !session.isGuestHere }
 
     /// The model menus start from what the assistant uses, and follow it when it changes (Change…, another device).
     private func syncModelChoice() {

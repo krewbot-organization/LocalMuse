@@ -61,26 +61,35 @@ struct FriendsView: View {
                 Text(FriendCopy.openInvite(label: i.label, expiresAt: i.expiresAt.date))
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer(minLength: 4)
-                Button("Cancel") {
-                    Task {
-                        do { try await session.cancelFriendInvite(i.id) } catch { self.error = error.localizedDescription }
+                if !session.isGuestHere {
+                    Button("Cancel") {
+                        Task {
+                            do { try await session.cancelFriendInvite(i.id) } catch { self.error = error.localizedDescription }
+                        }
                     }
+                    .buttonStyle(MuseQuietButtonStyle())
+                    .accessibilityLabel("Cancel the invite for \(i.label)")
                 }
-                .buttonStyle(MuseQuietButtonStyle())
-                .accessibilityLabel("Cancel the invite for \(i.label)")
             }
             .museCard(padding: 12)
         }
     }
 
-    private var buttons: some View {
-        // Side by side when they fit; stacked on a small iPhone, rather than squeezed.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { buttonPair }
-            VStack(spacing: 10) { buttonPair }
+    @ViewBuilder private var buttons: some View {
+        // Friends and what they're told are the owner's on a shared assistant (security review 2026-12-06).
+        if session.isGuestHere {
+            Text("This assistant is shared with you: only its owner adds friends or changes what they're told.")
+                .font(.callout).foregroundStyle(.secondary)
+                .accessibilityIdentifier("friends.ownerOnly")
+        } else {
+            // Side by side when they fit; stacked on a small iPhone, rather than squeezed.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { buttonPair }
+                VStack(spacing: 10) { buttonPair }
+            }
+            .disabled(!session.isConnected)
+            .frame(maxWidth: .infinity)
         }
-        .disabled(!session.isConnected)
-        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder private var buttonPair: some View {
@@ -349,7 +358,7 @@ struct FriendDetailView: View {
         // Leaving the page keeps what was changed (2026-11-27), as the setup screen's Done does; widening is
         // announced on the other devices as when saved by hand.
         .onDisappear {
-            guard FriendPageLeave.saves(edited: edited, setup: setup), friend != nil else { return }
+            guard FriendPageLeave.saves(edited: edited, setup: setup), friend != nil, !session.isGuestHere else { return }
             let sharing = draft.sharing
             Task { try? await session.setFriendSharing(friendId, sharing) }
         }
@@ -397,12 +406,15 @@ struct FriendDetailView: View {
                 }
             }
             sharing(friend)
+                .disabled(session.isGuestHere)
             if !setup {
                 sideChats(friend)
                 log(friend)
-                Section {
-                    Button("Rename…") { newName = friend.name; renaming = true }
-                    Button("Remove…", role: .destructive) { confirmRemove = true }
+                if !session.isGuestHere {
+                    Section {
+                        Button("Rename…") { newName = friend.name; renaming = true }
+                        Button("Remove…", role: .destructive) { confirmRemove = true }
+                    }
                 }
             }
             if let error { Text(error).foregroundStyle(MuseTheme.danger) }

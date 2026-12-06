@@ -43,14 +43,21 @@ struct VaultCard: View {
                     Text(detail(e)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(role: .destructive) { confirmRemove = e } label: { Image(systemName: "trash").museIconTarget() }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove \(e.name)")
+                if !session.isGuestHere {
+                    Button(role: .destructive) { confirmRemove = e } label: { Image(systemName: "trash").museIconTarget() }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove \(e.name)")
+                }
             }
         }
-        Button("Add to the vault…", systemImage: "plus") { adding = true }
-            .buttonStyle(MuseSecondaryButtonStyle())
-            .disabled(!session.isConnected)
+        // The vault is the owner's on a shared assistant (security review 2026-12-06).
+        if session.isGuestHere {
+            Text("This assistant is shared with you: only its owner changes the vault.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            Button("Add to the vault…", systemImage: "plus") { adding = true }
+                .buttonStyle(MuseSecondaryButtonStyle())
+                .disabled(!session.isConnected)
+        }
         if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
     }
 
@@ -81,6 +88,8 @@ struct VaultRequestCard: View {
                 if let reason = req.reason { Text(reason).foregroundStyle(.secondary) }
                 if card.done == true {
                     Label("Saved", systemImage: "checkmark.circle").foregroundStyle(MuseTheme.sage)
+                } else if session.isGuestHere {
+                    Text("This assistant is shared with you: only its owner can add this to the vault.").foregroundStyle(.secondary)
                 } else {
                     Button(req.kind == .login ? "Enter login…" : "Enter secret…") { open = true }
                         .buttonStyle(MusePrimaryButtonStyle())
