@@ -159,6 +159,13 @@ export interface GatewayClockOptions {
    */
   goodnight?: () => Promise<void>;
   /**
+   * Right after goodnight, before the flush and the hand-over: what must happen before this machine sleeps (the
+   * browser machine's logins come back, then it's asked to suspend). Its failure doesn't stop the hand-over.
+   */
+  beforeSleep?: () => Promise<void>;
+  /** Claims each heartbeat carries besides `busy` (the browser machine's session and whether it's in use). */
+  heartbeatClaims?: () => Record<string, unknown>;
+  /**
    * Writes every file to disk before the hand-over (flushAll): a suspended Machine may be stopped without its
    * memory ever written back. Default flushAll.
    */
@@ -264,9 +271,11 @@ export class GatewayClock extends WakeRecord implements WakeClock {
     this.beat = setTimeout(() => {
       if (this.stopped) return;
       if (!this.asleep)
-        void this.o.gateway.send("lm-heartbeat", this.busy().length ? { busy: true } : {}).then((r) => {
-          if (!r.ok && !this.replaced(r.error) && r.error !== "network") log.warn("the gateway refused a heartbeat", { error: r.error });
-        });
+        void this.o.gateway
+          .send("lm-heartbeat", { ...this.o.heartbeatClaims?.(), ...(this.busy().length ? { busy: true } : {}) })
+          .then((r) => {
+            if (!r.ok && !this.replaced(r.error) && r.error !== "network") log.warn("the gateway refused a heartbeat", { error: r.error });
+          });
       this.heartbeat();
     }, ms);
   }
@@ -394,6 +403,8 @@ export class GatewayClock extends WakeRecord implements WakeClock {
     } catch (err) {
       log.warn("couldn't say goodnight to the connected devices", { error: String(err) });
     }
+    if (this.stopped) return;
+    await this.o.beforeSleep?.().catch((err) => log.warn("couldn't get ready to sleep", { error: String(err) }));
     if (this.stopped) return;
     await (this.o.flush ?? flushAll)();
     if (this.stopped) return;

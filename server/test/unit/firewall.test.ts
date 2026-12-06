@@ -91,4 +91,63 @@ describe("the hosted machine's firewall", () => {
     // The private ranges stay out of reach.
     expect(output).toContain("ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } reject");
   });
+
+  test("only the server's user may reach the browser machine's one address (set at run time), on its port, before the private ranges are refused", () => {
+    const me = Bun.spawnSync(["id", "-un"]).stdout.toString().trim();
+    const uid = Bun.spawnSync(["id", "-u"]).stdout.toString().trim();
+    const r = run(policy("http://[fdaa::3]:8081"), { KREWBOT_SERVER_USER: me });
+    expect(r.rules).toContain("set browser6 { type ipv6_addr; }");
+    const lines = chain(r.rules, "output")
+      .split("\n")
+      .map((l) => l.trim());
+    const rule = `meta skuid ${uid} ip6 daddr @browser6 tcp dport 8801 accept`;
+    expect(lines).toContain(rule);
+    expect(lines.indexOf(rule)).toBeLessThan(lines.indexOf("ip6 daddr { fc00::/7, fe80::/10 } reject"));
+    // No such user (a test container): no such rule, so nobody reaches it.
+    expect(run(policy("http://[fdaa::3]:8081"), { KREWBOT_SERVER_USER: "no-such-user-krewbot" }).rules).not.toContain("skuid");
+  });
+});
+
+const BROWSER = resolve(import.meta.dir, "../../../container/browser-firewall.sh");
+
+/** browser-firewall.sh on this browser.json, with a stand-in nft. */
+function runBrowser(config: unknown) {
+  const dir = mkdtempSync(join(tmpdir(), "krewbot-bfw-"));
+  mkdirSync(join(dir, "bin"));
+  writeFileSync(join(dir, "bin", "nft"), `#!/bin/sh\ncat > "${dir}/rules"\n`);
+  chmodSync(join(dir, "bin", "nft"), 0o755);
+  writeFileSync(join(dir, "browser.json"), JSON.stringify(config));
+  const r = Bun.spawnSync(["sh", BROWSER], {
+    env: { PATH: `${dir}/bin:/usr/bin:/bin`, KREWBOT_BROWSER_CONFIG: join(dir, "browser.json") },
+    stderr: "pipe",
+  });
+  let rules = "";
+  try {
+    rules = readFileSync(join(dir, "rules"), "utf8");
+  } catch {
+    // none written
+  }
+  rmSync(dir, { recursive: true, force: true });
+  return { ok: r.exitCode === 0, rules };
+}
+
+describe("the browser machine's firewall", () => {
+  test("inbound only from its own assistant, on the agent's port; outbound never to a private address", () => {
+    const r = runBrowser({ aid: "a", generation: 1, assistant: "fdaa:0:1:a7b::2", port: 8801 });
+    expect(r.ok).toBe(true);
+    const input = chain(r.rules, "input");
+    expect(input).toContain("policy drop");
+    expect(input).toContain("ip6 saddr fdaa:0:1:a7b::2 tcp dport 8801 accept");
+    expect(input.match(/saddr/g)).toHaveLength(1);
+    const output = chain(r.rules, "output");
+    expect(output).toContain("ip6 daddr { fc00::/7, fe80::/10 } reject");
+    expect(output).toContain("tcp dport 25 reject with tcp reset");
+    expect(output).not.toContain("@gw");
+  });
+
+  test("no assistant address, or something that isn't one: it doesn't start", () => {
+    expect(runBrowser({ aid: "a" }).ok).toBe(false);
+    expect(runBrowser({ assistant: "10.0.0.1" }).ok).toBe(false);
+    expect(runBrowser({ assistant: "fdaa::1 } accept; ip saddr 0.0.0.0/0" }).ok).toBe(false);
+  });
 });

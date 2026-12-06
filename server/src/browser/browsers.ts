@@ -139,6 +139,12 @@ export interface BrowsersOptions {
   hiddenWindows?: boolean;
   /** The screen the browser is on, as video (a hosted server): watchers whose connection has a video track get it. */
   screenVideo?: ScreenVideo;
+  /**
+   * A hosted assistant's browser machine (browser-machine.ts): asked once per session, when the engine starts, whether
+   * this session runs there (an engine) or here (undefined); a session never moves. `local` wraps the engine
+   * started here.
+   */
+  machine?: { open(): Promise<Engine | undefined>; local(engine: Engine): Engine };
 }
 
 /**
@@ -696,7 +702,8 @@ export class Browsers {
   ): Promise<{ width: number; height: number } | undefined> {
     const b = this.open.get(id);
     if (!b) throw new Error("That browser is closed");
-    if (!this.o.screenVideo || !track.open) return undefined;
+    const screenVideo = (await this.context?.catch(() => undefined))?.screenVideo ?? this.o.screenVideo;
+    if (!screenVideo || !track.open) return undefined;
     this.resume(b, watcherId, opts.pausable);
     if (b.video?.watcherId === watcherId) b.video.keyframe();
     else if ([...this.open.values()].some((o) => o.video)) return undefined;
@@ -712,7 +719,7 @@ export class Browsers {
         screenHeight: screen.height,
       }));
       const region = onScreen(r);
-      const s = this.o.screenVideo.stream(region, Math.min(maxWidth, VIEWPORT.width), track, () => (b.activeAt = this.now()));
+      const s = screenVideo.stream(region, Math.min(maxWidth, VIEWPORT.width), track, () => (b.activeAt = this.now()));
       b.video = { watcherId, keyframe: s.keyframe, stop: s.stop };
       log.info("streaming a browser as video", { id, page: region, picture: { width: s.width, height: s.height } });
     }
@@ -949,18 +956,24 @@ export class Browsers {
         await this.stopping;
         mkdirSync(this.o.profileDir, { recursive: true });
         const kind = this.o.engine?.() ?? "chrome";
-        const engine = this.o.launch
-          ? await this.o.launch(this.o.profileDir)
-          : kind === "your-chrome"
-            ? await connectUserChrome({
-                chromeData: this.o.chromeData ?? CHROME_DATA,
-                profile: (url) => this.o.chromeProfile?.(url),
-                onAwaitingAllow: () => chatId && this.o.onAwaitingAllow?.(chatId),
-                readPortFile: this.o.readPortFile,
-                approveAllow: this.o.approveAllow,
-                viewport: VIEWPORT,
-              })
-            : await defaultLaunch(this.o.profileDir, kind, this.o.chromeSandbox ?? true, this.o.debugPort?.());
+        // The one choice of where this session runs (never changed until the engine stops): the person's own Chrome
+        // is always theirs.
+        const remote = kind !== "your-chrome" ? await this.o.machine?.open() : undefined;
+        const launched = remote
+          ? remote
+          : this.o.launch
+            ? await this.o.launch(this.o.profileDir)
+            : kind === "your-chrome"
+              ? await connectUserChrome({
+                  chromeData: this.o.chromeData ?? CHROME_DATA,
+                  profile: (url) => this.o.chromeProfile?.(url),
+                  onAwaitingAllow: () => chatId && this.o.onAwaitingAllow?.(chatId),
+                  readPortFile: this.o.readPortFile,
+                  approveAllow: this.o.approveAllow,
+                  viewport: VIEWPORT,
+                })
+              : await defaultLaunch(this.o.profileDir, kind, this.o.chromeSandbox ?? true, this.o.debugPort?.());
+        const engine = remote || !this.o.machine || kind === "your-chrome" ? launched : this.o.machine.local(launched);
         // The browser went away (a crash, or it was closed): forget its pages; the next open relaunches.
         engine.onClose(() => {
           if (this.context !== launching) return;

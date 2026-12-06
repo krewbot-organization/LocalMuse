@@ -36,6 +36,8 @@ export interface MetricsOptions {
   intervalMs?: number;
   fetch?: typeof fetch;
   now?: () => number;
+  /** A hosted assistant: browser-machine starts that failed (the session ran locally), and sessions it lost. */
+  browserMachineFailures?: () => number;
 }
 
 export class Metrics {
@@ -64,6 +66,12 @@ export class Metrics {
       description: "How long turns took",
       advice: { explicitBucketBoundaries: [1, 2, 5, 10, 20, 30, 60, 120, 300, 600] },
     });
+    if (o.browserMachineFailures)
+      meter
+        .createObservableCounter("krewbot.browser_machine.failures", {
+          description: "Browser-machine starts that failed (the session ran on the assistant) and sessions it lost",
+        })
+        .addCallback((r) => r.observe(o.browserMachineFailures!(), a));
     meter
       .createObservableGauge("krewbot.chat.context", {
         unit: "{token}",

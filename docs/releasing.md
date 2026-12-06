@@ -85,7 +85,9 @@ less advanced channel stays on its newer version until that channel catches up.
 
 Every release (at its tag) also builds the hosted assistants' image (`fly-image.yml`) and pushes it to Fly's registry as
 `registry.fly.io/krewbot-assistants:<commit>`, the tagged commit's first 12 characters. The run's summary names the
-image. Nothing changes for the hosted assistants until the hosted image is rolled out by the cloud operator.
+image. Nothing changes for the hosted assistants until the hosted image is rolled out by the cloud operator. The same
+job builds the browser machines' image (`container/browser.Dockerfile`) under the same label as
+`registry.fly.io/krewbot-browsers:<commit>`; the cloud moves each browser machine to its assistant's label.
 
 A change the hosted assistants need (Apple's IDs, the account protocol, the relay) isn't live for them until
 that rollout, whatever the apps do.
@@ -99,7 +101,11 @@ on the repository and on the hosted assistants' Fly org):
       | gh secret set FLY_ASSISTANTS_DEPLOY_TOKEN --env release -R krewbot-organization/localmuse
 
 It can build and push that app's images and change its Machines, nothing else in the org; the cloud operator does
-the rollouts. It expires in a year: make a new one the same way.
+the rollouts. It expires in a year: make a new one the same way. The browser machines' image needs the same for their
+app, as `FLY_BROWSERS_DEPLOY_TOKEN` (without it a release warns and builds no browser image):
+
+    fly tokens create deploy -a krewbot-browsers -n "GitHub: browser machine image" -x 8760h \
+      | gh secret set FLY_BROWSERS_DEPLOY_TOKEN --env release -R krewbot-organization/localmuse
 
 ## Updates in the app (Sparkle)
 

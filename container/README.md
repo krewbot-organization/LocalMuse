@@ -105,3 +105,10 @@ the receiver's code) `0400` and owned by `krewbot`, since
 some hosts write them world-readable, and the policy file and the machine's generation
 (`/run/krewbot/generation`, which the server signs into every message to the gateway) `0444` root's: `agent`
 can read neither key nor change the policy.
+
+## The browser machine (hosted)
+
+`browser.Dockerfile` is the image of a hosted assistant's browser machine (design §14): the same Chromium and
+encoder, a firewall that lets in only its assistant, the logins kept in memory, and the agent
+(`server/src/browser-machine/agent.ts`). `browser-machine-test/run.sh` runs it end to end in Docker against a
+stand-in assistant and cloud (needs Docker, Go and bun; about 15 minutes; everything is removed after).

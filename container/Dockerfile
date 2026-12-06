@@ -8,6 +8,12 @@ WORKDIR /src
 COPY tailscale-helper/ .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /krewbot-tailscale .
 
+# The firewall's helper (container/netd): sets the one browser-machine address the server's user may reach.
+FROM golang:1.27.4-bookworm AS netd
+WORKDIR /src
+COPY container/netd/ .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /krewbot-netd .
+
 # JuiceFS for the hosted storage folder (container/storage.sh): v1.4.2 (pinned by commit), with only what it uses
 # (S3 and SQLite; the release's lite build tags but SQLite). 43 MB instead of the release's 120: a cold boot reads it
 # from disk, at ~17 MB/s on Base (measured 2026-12-04: the storage step 5.9 s with the release's binary).
@@ -88,6 +94,7 @@ ARG KREWBOT_VERSION=dev
 ENV KREWBOT_VERSION=$KREWBOT_VERSION
 COPY --from=helper /krewbot-tailscale bin/krewbot-tailscale
 COPY container/firewall.sh bin/firewall.sh
+COPY --from=netd /krewbot-netd bin/krewbot-netd
 COPY container/storage.sh bin/storage.sh
 COPY --from=juicefs /juicefs /usr/local/bin/juicefs
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
@@ -116,6 +123,8 @@ RUN groupadd -g 2000 lmshare \
     '  # A hosted machine (the cloud sets KREWBOT_HOSTED=1) never starts without its gateway policy, so never without the firewall.' \
     '  if [ "${KREWBOT_HOSTED:-}" = 1 ] && ! grep -qs "\"gateway\"" /run/krewbot/policy.json; then echo "hosted, but no gateway policy: not starting" >&2; exit 1; fi' \
     '  if grep -qs "\"gateway\"" /run/krewbot/policy.json; then sh /opt/krewbot/bin/firewall.sh || exit 1; fi' \
+    '  # Hosted: the firewall'"'"'s helper, as root, for the server'"'"'s user alone (its browser machine'"'"'s address; design §14).' \
+    '  if grep -qs "\"gateway\"" /run/krewbot/policy.json; then /opt/krewbot/bin/krewbot-netd & fi' \
     '  # Hosted: a connection kept from before a suspend is dead after it (unanswered, no reset). Linux gives up on unacknowledged data after about 3 s instead of about 15 min, so the engine retries on a fresh one.' \
     '  if [ "${KREWBOT_HOSTED:-}" = 1 ]; then echo 3 > /proc/sys/net/ipv4/tcp_retries2 || echo "warning: can'"'"'t set tcp_retries2" >&2; fi' \
     '  # Delivered keys (written root-owned and world-readable by some hosts) are the server user'"'"'s alone, never the agent'"'"'s, the cloud move'"'"'s transfer key and code too; the policy and generation are root'"'"'s, readable.' \
