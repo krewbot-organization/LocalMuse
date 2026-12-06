@@ -76,6 +76,11 @@ export const KINDS = {
   // exact site, "http://host:port".
   "vault-unencrypted": { name: "Send a vault secret without encryption", scope: "name" },
   "install-skill": { name: "Install a skill", scope: "none" },
+  // Mac tools that can show what's on the screen, the clipboard or in any file (security review 2026-12-06): asked
+  // once, with Always, like other Mac tools.
+  "mac-screenshot": { name: "See a window on your Mac", scope: "none" },
+  "mac-clipboard": { name: "Read your Mac's clipboard", scope: "none" },
+  "mac-spotlight": { name: "Search your Mac with Spotlight", scope: "none" },
   // The person's attachments: each deletion is asked, never Always (decided 2026-11-25).
   "delete-attachments": { name: "Delete attachments", noAlways: true, scope: "none" },
   "manage-krewbot": { name: "Manage KrewBot", noAlways: true, scope: "none" },

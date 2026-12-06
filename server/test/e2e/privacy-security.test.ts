@@ -32,6 +32,10 @@ const NEEDS: Record<string, string> = { mac_notes_search: "automation-notes", ma
 
 beforeAll(async () => {
   t = await startTestServer();
+  // Screenshots ask first (their own card, mac-tools.test.ts): set to Always, as after the first card.
+  (t.app.services.approvals as unknown as { db: { query: (q: string) => { run: (...a: unknown[]) => void } } }).db
+    .query("INSERT INTO always_allowed (kind, scope, created_at) VALUES (?, ?, ?)")
+    .run("mac-screenshot", "", Date.now());
   const devices = t.app.services.devices as unknown as {
     addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string }>;
   };
