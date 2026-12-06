@@ -41,3 +41,13 @@ test("an approval whose page closed offers Try again, which asks the agent to re
   await expect(t.host.call("approvals.retry", { id: closed.id })).rejects.toThrow(/tried again, once/);
   await expect(t.host.call("approvals.retry", { id: timedOut.id })).rejects.toThrow(/tried again, once/);
 }, 90_000);
+
+test("Try again on a card whose chat was deleted: a clear error, and the card stays as it was", async () => {
+  const approvals = t.app.services.approvals;
+  const { chat } = await t.host.call("chats.create", { title: "Shopping" });
+  const card = approvals.queue(chat.id, "browser_click", JSON.stringify({ browser: "b9", ref: "e1" }), "Click “Buy”");
+  approvals.expire(PAGE_CLOSED, (_tool, key) => key.includes('"b9"'), chat.id);
+  await t.host.call("chats.delete", { chatId: chat.id });
+  await expect(t.host.call("approvals.retry", { id: card.id })).rejects.toThrow(/chat was deleted/);
+  expect(approvals.get(card.id).offersRetry).toBe(true);
+}, 30_000);

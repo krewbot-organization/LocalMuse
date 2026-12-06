@@ -541,9 +541,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE schedules ADD COLUMN agent_change TEXT;
   ALTER TABLE schedules ADD COLUMN first_run INTEGER NOT NULL DEFAULT 0;
   `,
-  // 2026-12-05: an approval that expired because its page closed offers "Try again" (approvals.retry), once.
+  // 2026-12-05: an approval that expired because its page closed offers "Try again" (approvals.retry), once. The
+  // ones from before this version don't: their step is long past (not 0, which reads as never tried).
   `
   ALTER TABLE approvals ADD COLUMN retried_at INTEGER;
+  UPDATE approvals SET retried_at = COALESCE(decided_at, 1) WHERE expired_reason LIKE 'the page was closed%';
   `,
 ];
 

@@ -1719,7 +1719,7 @@ Messages and container behaviour:
   may ask again (an approval that simply times out still counts as a rejection). None survive a restart.
   Such a card offers **Try again** (owner, 2026-12-05; `approvals.retry`, once per card): a new turn in its
   chat asks the agent to redo that step ("the user asked to try … again"), which opens a fresh page and asks
-  for a new approval.
+  for a new approval. Only within a day of the page closing, and not on cards from before this version.
 - **Watch and take over** (live stream in the app on the Mac and iPhone, for a Mac host or a container):
   - Take-over pauses the agent; hand-back resumes it, and the agent is told (where the page is, and how many
     clicks and characters the user made there, never what they typed).

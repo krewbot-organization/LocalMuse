@@ -129,8 +129,11 @@ export function buildRouter(s: Services): RpcRouter {
     return { approval };
   });
   r.on("approvals.retry", ({ id }) => {
-    const approval = s.approvals.retry(id);
-    s.turns.retryApproval(approval);
+    // The turn starts first, then the card is marked: one whose chat is gone stays as it was, and says why.
+    const approval = s.approvals.retry(id, (a) => {
+      if (!s.chats.exists(a.chatId)) throw RpcError.conflict("Its chat was deleted, so there's nowhere to try it again");
+      s.turns.retryApproval(a);
+    });
     return { approval };
   });
   r.on("always.list", () => ({ always: s.approvals.alwaysList() }));
