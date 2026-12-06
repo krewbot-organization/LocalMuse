@@ -212,15 +212,15 @@ function pausing() {
 test("the live view runs at 15 fps at most", async () => {
   expect(TIERS[0]).toEqual({ fps: 15, kbps: 1500 });
   for (const t of TIERS) expect(t.fps).toBeLessThanOrEqual(15);
-  // Chrome's screencast keeps two frames in flight: its acks are paced, so a busy page gets at most 15 a second.
+  // Chrome's screencast sends its next frame on each ack: the acks are paced, so a busy page gets 15 a second, not 7.5.
   const { b, sent, frame } = pausing();
   const { id } = await b.openPage("chat", "about:blank");
   await b.watch(id, "conn", () => true);
   for (let i = 0; i < 30; i++) frame(`picture ${i}`);
   await Bun.sleep(1000);
   const acks = sent.filter((m) => m === "Page.screencastFrameAck").length;
-  expect(acks).toBeGreaterThanOrEqual(6);
-  expect(acks).toBeLessThanOrEqual(9);
+  expect(acks).toBeGreaterThanOrEqual(13);
+  expect(acks).toBeLessThanOrEqual(16);
   await b.stop();
 });
 

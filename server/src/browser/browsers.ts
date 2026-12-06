@@ -30,8 +30,8 @@ export const HOLD_MS = 30 * 60_000;
  * watching it never pauses.
  */
 export const PAUSE_MS = 10 * 60_000;
-/** Between two screencast frames' acks: with two in flight, at most 15 frames a second, as the cloud's video. */
-const FRAME_GAP_MS = 2000 / 15;
+/** Between two screencast frames' acks: Chrome sends the next frame on each ack, so at most 15 a second, as the cloud's video. */
+const FRAME_GAP_MS = 1000 / 15;
 /** The page size: a MacBook Pro screen's shape (1512×982), at a lower resolution. */
 export const VIEWPORT = { width: 1280, height: 832 };
 
@@ -768,7 +768,7 @@ export class Browsers {
           return;
         }
         // Backed up everywhere: wait before asking for the next frame. Otherwise the next is asked for no sooner than
-        // FRAME_GAP_MS after the last: Chrome keeps two frames in flight, so at most 15 a second (owner, 2026-12-05),
+        // FRAME_GAP_MS after the last: Chrome sends one new frame per ack, so at most 15 a second (owner, 2026-12-05),
         // and the next frame it sends is the page as it is then (none of the changes is skipped, as everyNthFrame does).
         if (!send(frame)) return void setTimeout(ack, 250);
         ackAt = Math.max(Date.now(), ackAt + FRAME_GAP_MS);
