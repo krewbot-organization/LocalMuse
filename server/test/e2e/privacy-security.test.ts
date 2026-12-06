@@ -32,10 +32,6 @@ const NEEDS: Record<string, string> = { mac_notes_search: "automation-notes", ma
 
 beforeAll(async () => {
   t = await startTestServer();
-  // Screenshots ask first (their own card, mac-tools.test.ts): set to Always, as after the first card.
-  (t.app.services.approvals as unknown as { db: { query: (q: string) => { run: (...a: unknown[]) => void } } }).db
-    .query("INSERT INTO always_allowed (kind, scope, created_at) VALUES (?, ?, ?)")
-    .run("mac-screenshot", "", Date.now());
   const devices = t.app.services.devices as unknown as {
     addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string }>;
   };
@@ -145,8 +141,17 @@ describe("a tool that needs a permission asks with a card, and the task carries 
 
   test("the server watches an open card: granted in System Settings, it resumes with no button pressed", async () => {
     states["screen-recording"] = "off";
+    // The first screenshot asks (security review 2026-12-06): the user allows it with Always, and the agent's call
+    // again meets macOS's permission, with its card.
     t.fake.enqueue({ tools: [tool("mac_window_screenshot", {})] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
     await t.ask(t.mainChatId, "look at my screen");
+    const ask = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.kind === "mac-screenshot")!;
+    expect(ask).toMatchObject({ offersAlways: true });
+    t.fake.enqueue({ tools: [tool("mac_window_screenshot", {})] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    await t.host.call("approvals.decide", { id: ask.id, decision: "approve", always: true });
+    const deadlineCard = Date.now() + 30_000;
+    while (!(await accessCards("screen-recording")).length && Date.now() < deadlineCard) await Bun.sleep(200);
+    await t.app.services.turns.idle(t.mainChatId);
     // A new message moves on from the open card (decisions of 2026-11-17); the need asked again gets a fresh
     // one, and only one is ever open.
     t.fake.enqueue({ tools: [tool("mac_window_screenshot", {})] }, (req) => ({ text: req.toolResults.at(-1)!.text }));

@@ -12,17 +12,10 @@ export interface SandboxPaths {
   /** KrewBot's private files the agent must never touch (database, secrets, certs, host token). */
   protectedPaths: string[];
   /**
-   * KrewBot's private data folder, closed whole in full access but for the engine's own folders in it (security review
-   * 2026-12-06), as the sandbox's home rule closes it. Absent where the user's files are inside it (the container).
-   */
-  dataDir?: string;
-  /**
    * KrewBot's folders the engine reads but never writes (security audit 2026-12-03, #8 and #65): the run folder, where
    * the sandbox wrappers and profiles are, and the OpenCode guard plugin's folder.
    */
   readOnly?: string[];
-  /** Sandboxed: the apps (bundle IDs) the agent's commands may send Apple Events to, set to Always by the user. */
-  appleEvents?: string[];
   /**
    * Ports the agent may not connect to, on any address: Chrome's DevTools (KrewBot's, and the user's Chrome on
    * 9222), where a connection drives the browser with no card (security review 2026-11-25).
@@ -32,38 +25,6 @@ export interface SandboxPaths {
 
 const q = (p: string) => JSON.stringify(p); // SBPL strings use the same escaping as JSON
 
-const bundleIds = new Map<string, string | undefined>();
-/**
- * An app's bundle ID by its name ("Notes" → com.apple.Notes), for an Apple Events allow: the app in the system's or
- * the user's Applications folders. shortcut: apps installed elsewhere aren't found, so driving them stays outside the
- * sandbox (their Always still runs them with no card there); search Spotlight if that's ever missed.
- */
-export function bundleIdOf(app: string, home = process.env.HOME ?? ""): string | undefined {
-  if (process.platform !== "darwin" || !/^[^/]+$/.test(app)) return undefined;
-  if (bundleIds.has(app)) return bundleIds.get(app);
-  let id: string | undefined;
-  for (const dir of [
-    "/System/Applications",
-    "/System/Applications/Utilities",
-    "/Applications",
-    "/Applications/Utilities",
-    `${home}/Applications`,
-  ]) {
-    const p = Bun.spawnSync([
-      "/usr/bin/plutil",
-      "-extract",
-      "CFBundleIdentifier",
-      "raw",
-      "-o",
-      "-",
-      `${dir}/${app}.app/Contents/Info.plist`,
-    ]);
-    if (p.exitCode === 0 && (id = p.stdout.toString().trim())) break;
-  }
-  bundleIds.set(app, id || undefined);
-  return id || undefined;
-}
-
 /**
  * Sandboxed (the default): read and write only the workspace and memory, plus what the engine needs.
  * KrewBot's private files and credential stores stay closed. A "Use this file" card has no Always.
@@ -71,14 +32,14 @@ export function bundleIdOf(app: string, home = process.env.HOME ?? ""): string |
 export function sandboxedProfile(p: SandboxPaths): string {
   // No LaunchServices (security review 2026-11-25): an app `open` starts runs outside the sandbox, so
   // `open x.command` ran anything. Opening something on the Mac goes through run_outside_sandbox's card.
-  // No Apple Events (security audit 2026-12-03, #9) except to the apps set to Always: telling Finder or Terminal to
-  // open a script ran it outside too. Nor the Shortcuts command (a shortcut can run a shell script): both go through
-  // that card as well.
+  // No Apple Events (security audit 2026-12-03, #9): telling Finder or Terminal to open a script ran it outside too, and
+  // the agent's processes don't have KrewBot's Automation permission (review 2026-12-06). Driving an app goes through
+  // run_outside_sandbox, on KrewBot's side, Always included. Nor the Shortcuts command (a shortcut can run a shell
+  // script): it goes through that card as well.
   return `(version 1)
 (allow default)
 (deny lsopen)
 (deny appleevent-send)
-${(p.appleEvents ?? []).map((id) => `(allow appleevent-send (appleevent-destination ${q(id)}))`).join("\n")}
 (deny process-exec (literal "/usr/bin/shortcuts"))
 ${PERSISTENCE}
 (deny file-read* file-write* (subpath ${q(p.home)}))
@@ -213,38 +174,42 @@ ${protectedRules(p)}
 }
 
 /**
- * Full access: everything, except credential stores, persistence points, KrewBot's private files, and deleting the
- * user's own files. A command allowed once on its card (`card`) may delete them: the user read that command.
+ * Full access: everything, except credential stores, persistence points, KrewBot's private files, deleting the user's
+ * own files, and Apple Events (driving an app goes through run_outside_sandbox, with KrewBot's permissions). A command
+ * allowed on its card (`card`) may also edit the startup files and git's config, delete, and drive apps: the user read
+ * that command. Credential stores, KrewBot's files and launchd stay closed to it too.
  */
 export function fullAccessProfile(p: SandboxPaths, opts: { card?: boolean } = {}): string {
   const at = (rel: string) => {
     const path = q(rel.startsWith("/") ? rel : `${p.home}/${rel}`);
     return FILES.has(rel) ? `(literal ${path})` : `(subpath ${path})`;
   };
-  const sub = (ds: string[]) => ds.map((d) => `(subpath ${q(d)})`).join("\n  ");
-  const data = p.dataDir
-    ? `(deny file-read* file-write* (subpath ${q(p.dataDir)}))
-(allow file-read* file-write*
-  ${sub([...p.writable, p.engineState])})
-${p.readable.length || p.readOnly?.length ? `(allow file-read*\n  ${sub([...p.readable, ...(p.readOnly ?? [])])})` : ""}`
-    : "";
   const home = q(p.home);
+  // The card's command edits startup files; nothing writes the launchd folders, card or not.
+  const readOnly = opts.card
+    ? FULL_ACCESS_READ_ONLY.filter((rel) => rel.includes("LaunchAgents") || rel.includes("LaunchDaemons"))
+    : FULL_ACCESS_READ_ONLY;
   const keep = opts.card
     ? ""
-    : `(deny file-write-unlink
+    : `(deny appleevent-send)
+(deny file-write-unlink
   (literal ${home}) (regex #"^${p.home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/[^./][^/]*$")
   ${FULL_ACCESS_KEEP.map(at).join(" ")})`;
   return `(version 1)
 (allow default)
 ${PERSISTENCE}
-${data}
 ${keep}
 (deny file-read* file-write*
   ${FULL_ACCESS_CLOSED.map(at).join(" ")})
 (deny file-write*
-  ${FULL_ACCESS_READ_ONLY.map(at).join(" ")})
+  ${readOnly.map(at).join(" ")})
 ${protectedRules(p)}
 `;
+}
+
+/** Full access on a Mac: the home folder's files its tools don't edit, as absolute paths (the guard's list). */
+export function fullAccessClosedEdits(home: string): string[] {
+  return FULL_ACCESS_READ_ONLY.filter((rel) => !rel.startsWith("/")).map((rel) => `${home}/${rel}`);
 }
 
 function protectedRules(p: Pick<SandboxPaths, "protectedPaths" | "closedPorts" | "readOnly">): string {

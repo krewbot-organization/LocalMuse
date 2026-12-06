@@ -55,12 +55,18 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
   const keyOf = (tool: string, args: unknown) => JSON.stringify({ kind: "krewbot", tool, args });
   /** Not sandboxed (full access) and not approved already: nothing to step outside of. */
   const free = (chatId: string, tool: string, args: unknown) => !d.sandboxed() && !d.approvals.hasApproved(chatId, keyOf(tool, args));
+  /**
+   * Folders macOS guards with its own permission (security review 2026-12-06): the agent's processes don't have
+   * KrewBot's, so even with full access a file there is copied from KrewBot's side.
+   */
+  const macGuarded = (file: string) =>
+    !!d.profile?.() && (file.startsWith("/Volumes/") || MAC_GUARDED.some((rel) => file.startsWith(`${d.guard().policy.home}/${rel}/`)));
   return [
     defineTool({
       name: OUTSIDE_SANDBOX_TOOL,
       title: "Run a command outside the sandbox",
       description:
-        'Ask the user to run one shell command outside your sandbox: for anything the sandbox blocked ("outside your sandbox", or "Operation not permitted" on a path in the home folder), such as installing a tool (brew install …, npm install -g …, an app into /Applications), writing a file in ~/Documents or deleting a folder there. The card lets the user allow this command once or turn full access on, with one tap on the Mac or the iPhone. To read a single file, use use_file instead. The forbidden list still applies. When it\'s approved, call this again with exactly the same arguments: it runs the command and returns its output.',
+        "Ask the user to run one shell command outside your sandbox: for anything the sandbox blocked (\"outside your sandbox\", or \"Operation not permitted\" on a path in the home folder), such as installing a tool (brew install …, npm install -g …, an app into /Applications), writing a file in ~/Documents or deleting a folder there, and for driving an app (osascript, which runs on KrewBot's side: an app set to Always runs with no card). With full access, only for what it still blocks: a startup file or git's global config (git config --global), deleting the user's files, or driving an app. The card lets the user allow this command once or turn full access on, with one tap on the Mac or the iPhone. To read a single file, use use_file instead. The forbidden list still applies. When it's approved, call this again with exactly the same arguments: it runs the command and returns its output.",
       input: {
         command: z.string().min(1).max(2000).describe("The exact command, e.g. brew install whisper-cpp"),
         reason: z.string().min(1).max(300).describe("One line for the card: what it does and why"),
@@ -82,8 +88,7 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
             text: `Started outside the sandbox and still running: ${command}. Its output comes in a message when it finishes (up to ${LIMIT_MS / 60_000} minutes). Tell the user it's running; carry on with what doesn't need it.`,
           };
         };
-        if (free(ctx.chatId, OUTSIDE_SANDBOX_TOOL, { command, reason }))
-          return { text: "You have full access: run it with your shell tool as usual." };
+        // With full access too: the agent asks only for what full access still closes (security review 2026-12-06).
         // Allow once, or turn full access on: a crossing has no Always, except starting an app,
         // which the sandbox closes only so the app doesn't run outside it (kinds.ts, outsideAsk).
         return withApproval(
@@ -129,7 +134,6 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
             text: `${file} is a folder: use_file takes one file. For a folder, use run_outside_sandbox (e.g. to copy it into your workspace).`,
             isError: true,
           };
-        if (free(ctx.chatId, USE_FILE_TOOL, { path, reason })) return { text: `You have full access: read ${file} where it is.` };
         const act = async (): Promise<ToolResult> => {
           const data = readSame(file, stat);
           if (!data) return { text: `${file} changed since it was approved: ask again.`, isError: true };
@@ -137,6 +141,8 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
           if (!copy) return { text: "Your workspace's files folder isn't a plain folder: the file wasn't copied.", isError: true };
           return { text: `Copied ${file} into your workspace: ${copy}. Read it there.` };
         };
+        if (free(ctx.chatId, USE_FILE_TOOL, { path, reason }))
+          return macGuarded(file) ? act() : { text: `You have full access: read ${file} where it is.` };
         // The approval is for this very file: another one put at the same path before the copy isn't.
         return withApproval(
           d.approvals,
@@ -176,6 +182,9 @@ function readSame(file: string, approved: Stats): Buffer | undefined {
 }
 
 /** On the card when the command would run code the assistant wrote in its workspace (security review 2026-12-06). */
+/** The home folder's folders macOS asks a program's own permission for (Files and Folders, iCloud Drive). */
+const MAC_GUARDED = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"];
+
 export const WORKSPACE_SCRIPTS = "Runs scripts from your assistant's workspace";
 
 /** Project tools and the files whose scripts they run from the folder they start in. */

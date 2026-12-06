@@ -380,6 +380,8 @@ export function outsideAsk(
     const app = one([...script.matchAll(/tell (?:app|application) "([^"]+)"/gi)].map((m) => m[1]!.trim()));
     return app ? { kind: "control-apps", scope: app } : undefined;
   }
+  // git's global config (security review 2026-12-06): full access doesn't edit it, the card does, with its Always.
+  if (program === "git" && words[1] === "config" && words.includes("--global")) return { kind: "edit-git-config", scope: "" };
   if (words[0] !== "open" && words[0] !== "/usr/bin/open") return undefined;
   let app = "";
   let byId = false;

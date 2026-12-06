@@ -97,8 +97,24 @@ describe("run_outside_sandbox", () => {
     const reply = await approveAndRun(pending.id, input, "full-access-ok", true);
     expect(reply).toContain("full-access-ok");
     expect((await t.host.call("server.info", {})).fullAccess).toBe(true);
-    // With full access on, a new command is the agent's own to run.
-    expect(await agentCalls({ command: "echo later", reason: "a test" })).toContain("You have full access");
+    // Security review 2026-12-06: with full access on, what it still closes (git's global config, a startup file,
+    // deleting the user's files, driving an app) has a card that works; git's config keeps its own kind and Always.
+    expect(await agentCalls({ command: "git config --global user.name Alex", reason: "set up the repo" })).toContain("queued as #");
+    const git = await pendingFor("git config --global");
+    expect(git).toMatchObject({ kind: "edit-git-config", offersAlways: true });
+    await t.host.call("approvals.decide", { id: git.id, decision: "reject" });
+    // A file in a folder macOS guards is copied from KrewBot's side, with no card: the engine doesn't have
+    // KrewBot's macOS permissions.
+    mkdirSync(join(t.home, "Documents"), { recursive: true });
+    writeFileSync(join(t.home, "Documents", "report.txt"), "the report");
+    t.fake.enqueue({ tools: [tool("use_file", { path: "~/Documents/report.txt", reason: "a test" })] }, (req) => ({
+      text: lastResult(req),
+    }));
+    expect(textOf(await t.ask(t.mainChatId, "read my report"))).toContain("Copied");
+    const other = join(t.home, "notes.txt");
+    writeFileSync(other, "elsewhere");
+    t.fake.enqueue({ tools: [tool("use_file", { path: other, reason: "a test" })] }, (req) => ({ text: lastResult(req) }));
+    expect(textOf(await t.ask(t.mainChatId, "read my notes"))).toContain("where it is.");
     await t.host.call("settings.setFullAccess", { enabled: false });
   }, 120_000);
 

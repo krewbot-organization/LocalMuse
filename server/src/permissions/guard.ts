@@ -49,10 +49,12 @@ export interface GuardContext {
    */
   readOnlyRoots?: string[];
   /**
-   * Sandboxed: the apps the sandbox lets the agent's commands drive, the ones set to Always for "Control other apps"
-   * (sandbox.ts allows Apple Events to just those). Driving any other app goes through run_outside_sandbox.
+   * On a Mac, where the agent's processes don't have KrewBot.app's macOS permissions (security review 2026-12-06):
+   * driving an app goes through run_outside_sandbox, which runs on KrewBot's side and honours the same Always.
    */
-  sandboxApps?: string[];
+  appsViaServer?: boolean;
+  /** Full access on a Mac: files its tools still don't edit (startup files, git's config); the card does. */
+  fullAccessClosed?: string[];
 }
 
 export function evaluate(call: NeutralCall, ctx: GuardContext): Verdict {
@@ -73,6 +75,13 @@ export function evaluate(call: NeutralCall, ctx: GuardContext): Verdict {
       if (ctx.sandboxRoots && !within(ctx.sandboxRoots)) {
         return { tier: "deny", block: "sandbox", reason: `${path} is outside your sandbox`, action: `${verb} ${path}` };
       }
+      if (call.kind === "edit" && ctx.fullAccessClosed && within(ctx.fullAccessClosed))
+        return {
+          tier: "deny",
+          block: "sandbox",
+          reason: `${path} stays closed to your tools even with full access`,
+          action: `${verb} ${path}`,
+        };
       const v: Verdict = { tier: rule.tier, reason: reasonFor(rule.tier, `${verb.toLowerCase()} ${path}`), action: `${verb} ${path}` };
       if (rule.tier === "ask" && rule.kind) Object.assign(v, { kind: rule.kind, scope: scopeOfPath(rule.kind, path, ctx.policy.home) });
       return v;
@@ -115,6 +124,14 @@ function evaluateBash(command: string, ctx: GuardContext): Verdict {
       .map((form) => matchRule(ctx.policy.bash, form))
       .reduce((a, b) => (strictest(a.tier, b.tier) === b.tier && b.tier !== a.tier ? b : a));
     if (rule.tier === "allow" && sendsData(expanded)) rule = { tier: "ask", kind: "upload" };
+    // Full access doesn't edit git's global config (security review 2026-12-06): its card does.
+    if (ctx.fullAccessClosed && /^git config\b.*\s--global\b/.test(subcommandForm(plain)))
+      return {
+        tier: "deny",
+        block: "sandbox",
+        reason: "git's global config stays closed to your tools even with full access",
+        action: command,
+      };
     if (strictest(tier, rule.tier) !== tier || (rule.tier === tier && !worst)) {
       worst = cmd;
       if (rule.forbidden) group = rule.forbidden;
@@ -126,12 +143,16 @@ function evaluateBash(command: string, ctx: GuardContext): Verdict {
     }
   }
   if (tier === "deny") return forbidden(group ?? "admin", worst || command, command);
-  // The sandbox refuses Apple Events (security audit 2026-12-03, #9): an app not set to Always is driven from outside it.
-  const app = ctx.sandboxRoots
-    ? [...asks.values()].find((a) => a.kind === "control-apps" && !ctx.sandboxApps?.includes(a.scope))
-    : undefined;
+  // The agent's processes send no Apple Events (security audit 2026-12-03, #9; review 2026-12-06): an app is driven from
+  // KrewBot's side, with its permissions and the same Always.
+  const app = ctx.appsViaServer ? [...asks.values()].find((a) => a.kind === "control-apps") : undefined;
   if (app)
-    return { tier: "deny", block: "sandbox", reason: `Driving ${app.scope || "another app"} is outside your sandbox`, action: command };
+    return {
+      tier: "deny",
+      block: "sandbox",
+      reason: `Driving ${app.scope || "another app"} goes through run_outside_sandbox`,
+      action: command,
+    };
   if (parsed.opaque.length) {
     if (tier === "allow") worst = `contains ${parsed.opaque.join(", ")}`;
     tier = "ask";
