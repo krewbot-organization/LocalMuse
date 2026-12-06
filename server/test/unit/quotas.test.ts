@@ -27,47 +27,66 @@ function setup() {
   return { q, disks, mem, dev, unmount: () => (mounted = false), selfHosted: () => (hosted = false) };
 }
 
-test("The agent is told once at 80% and once at 95%, again only after use drops back", () => {
+// One notice per quota, at 90%, saying what happens at 100% (owner, 2026-12-05; it was 80% and 95%).
+test("The agent is told once, at 90%, what happens at 100%; again only after use drops back", () => {
   const { q, disks } = setup();
   q.check();
   expect(q.takeAgentNotes()).toEqual([]);
-  disks["/data/files/storage"]!.free = 1.5 * GB; // 85%
+  disks["/data/files/storage"]!.free = 1.5 * GB; // 85%: not yet
+  q.check();
+  expect(q.takeAgentNotes()).toEqual([]);
+  disks["/data/files/storage"]!.free = 0.8 * GB; // 92%
   q.check();
   const [note] = q.takeAgentNotes();
-  expect(note).toContain("Storage folder (/data/files/storage, the plan's limit): 85% used (8.5 GB of 10 GB)");
+  expect(note).toContain("Storage folder (/data/files/storage, the plan's limit): 92% used (9.2 GB of 10 GB)");
+  expect(note).toContain("At 100%, nothing more fits in the storage folder");
   expect(note).toContain("ask before deleting");
   q.check();
   expect(q.takeAgentNotes()).toEqual([]);
+  // No second notice nearer the limit.
   disks["/data/files/storage"]!.free = 0.3 * GB; // 97%
   q.check();
-  expect(q.takeAgentNotes()[0]).toContain(": 97% used");
+  expect(q.takeAgentNotes()).toEqual([]);
   // A small swing doesn't warn again; going back well under does.
-  disks["/data/files/storage"]!.free = 0.6 * GB; // 94%
+  disks["/data/files/storage"]!.free = 1.2 * GB; // 88%
   q.check();
   disks["/data/files/storage"]!.free = 0.3 * GB;
   q.check();
   expect(q.takeAgentNotes()).toEqual([]);
   disks["/data/files/storage"]!.free = 5 * GB;
   q.check();
-  disks["/data/files/storage"]!.free = 1.5 * GB;
+  disks["/data/files/storage"]!.free = 0.8 * GB;
   q.check();
   expect(q.takeAgentNotes()).toHaveLength(1);
 });
 
+test("Every quota's notice says what happens at 100%", () => {
+  const { q, disks, mem, dev } = setup();
+  disks["/data/files/storage"]!.free = 0.5 * GB;
+  disks["/data"]!.free = 0.5 * GB;
+  mem.available = 0.1 * GB;
+  dev.use.mac = 2;
+  dev.use.mobile = 3;
+  for (let i = 0; i < 3; i++) q.check();
+  const notes = q.takeAgentNotes();
+  expect(notes).toHaveLength(5);
+  for (const n of notes) expect(n).toMatch(/At 100%, [^.]+\./);
+});
+
 test("Memory warns only when it stays high (three checks in a row)", () => {
   const { q, mem } = setup();
-  mem.available = 0.2 * GB; // 90%
+  mem.available = 0.1 * GB; // 95%
   q.check();
   q.check();
   expect(q.takeAgentNotes()).toEqual([]);
   mem.available = 2 * GB;
   q.check();
-  mem.available = 0.2 * GB;
+  mem.available = 0.1 * GB;
   q.check();
   q.check();
   expect(q.takeAgentNotes()).toEqual([]);
   q.check();
-  expect(q.takeAgentNotes()[0]).toContain("Memory: 90% used");
+  expect(q.takeAgentNotes()[0]).toContain("Memory: 95% used");
 });
 
 test("Devices at the cap warn; the status lists every quota; an unmounted folder is left out", () => {
@@ -91,7 +110,7 @@ test("On a Mac or the person's own server only the devices are watched: a full d
   expect(q.status()).toBe("- Paired Macs: 0 of 2 (0%)\n- Paired iPhones and iPads: 0 of 3 (0%)");
 });
 
-test("The month's running hours are watched at 80% and 95%, shown in the status, and only hosted", () => {
+test("The period's running hours are watched at 90%, shown in the status, and only hosted", () => {
   let hosted = true;
   const hours = { used: 100, budget: 232 };
   const q = new Quotas({
@@ -103,15 +122,19 @@ test("The month's running hours are watched at 80% and 95%, shown in the status,
   });
   q.check();
   expect(q.takeAgentNotes()).toEqual([]);
-  expect(q.status()).toBe("- Running hours this month (resets on the 1st, UTC): 100 of 232 hours (43%)");
+  expect(q.status()).toBe("- Running hours this period (the plan's budget): 100 of 232 hours (43%)");
   hours.used = 190.5; // 82%
   q.check();
-  const [note] = q.takeAgentNotes();
-  expect(note).toContain("Running hours this month (resets on the 1st, UTC): 82% used (190.5 of 232 hours)");
-  expect(note).toContain("Settings → Plan");
-  hours.used = 221; // 95%
+  expect(q.takeAgentNotes()).toEqual([]);
+  hours.used = 210.5; // 91%
   q.check();
-  expect(q.takeAgentNotes()[0]).toContain("95% used");
+  const [note] = q.takeAgentNotes();
+  expect(note).toContain("Running hours this period (the plan's budget): 91% used (210.5 of 232 hours)");
+  expect(note).toContain("At 100%, the check-ins stop and scheduled tasks run at most hourly");
+  expect(note).toContain("Settings → Plan");
+  hours.used = 225; // 97%
+  q.check();
+  expect(q.takeAgentNotes()).toEqual([]);
   hosted = false;
   expect(q.status()).toBe("Nothing measurable here.");
 });

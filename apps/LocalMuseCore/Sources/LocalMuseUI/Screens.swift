@@ -17,7 +17,7 @@ struct ApprovalCard: View {
 
     var body: some View {
         MuseChatCard(title: approval.status == .pending ? (FriendCard.title(tool: approval.tool) ?? (approval.draft != nil ? "Send this answer?" : "Okay to go ahead?")) : "Request \(approval.status.rawValue)",
-                     symbol: "hand.raised.fill", tint: MuseTheme.coral, done: approval.status != .pending,
+                     symbol: "hand.raised.fill", tint: MuseTheme.coral, done: approval.status != .pending && !Self.offersTryAgain(approval),
                      receipt: "\(Self.verdict(approval.status))\(approval.expiredReason.map { " (\($0))" } ?? ""): \(approval.action)",
                      receiptSymbol: approval.status == .approved || approval.status == .used ? "checkmark.circle.fill" : "xmark.circle") {
             Text(approval.action)
@@ -79,7 +79,30 @@ struct ApprovalCard: View {
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if Self.offersTryAgain(approval) {
+                // Its page closed before the user decided: the agent can redo that step and ask again.
+                Text("Its page closed before you decided. Try again asks the assistant to open the page again and ask you anew.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Try again", systemImage: "arrow.clockwise") { retry() }
+                        .buttonStyle(MusePrimaryButtonStyle())
+                        .accessibilityIdentifier("approval.retry")
+                    if busy { ProgressView().controlSize(.small) }
+                }
+                .disabled(busy || !session.isConnected)
+            }
             if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+        }
+    }
+
+    /// An expired card whose page closed: Try again, once (the server says).
+    static func offersTryAgain(_ a: Approval) -> Bool { a.status == .expired && a.offersRetry == true }
+
+    private func retry() {
+        busy = true
+        Task {
+            defer { busy = false }
+            do { try await session.retryApproval(approval.id) } catch { self.error = error.localizedDescription }
         }
     }
 

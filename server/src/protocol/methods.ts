@@ -266,6 +266,11 @@ export const Methods = {
     }),
     result: one("approval", Approval),
   },
+  /**
+   * Try again on a card that expired because its page closed (offersRetry): the agent is asked to redo that step,
+   * which opens a fresh page and asks for a new approval. Once per card.
+   */
+  "approvals.retry": { params: Type.Object({ id: Type.Integer() }), result: one("approval", Approval) },
   /** The user's Always choices (Settings → Privacy & Security, "Set to Always by you"). */
   "always.list": { params: Empty, result: list("always", AlwaysChoice) },
   /** "Back to Ask": only the user, from Settings; no tool can. */
@@ -550,6 +555,12 @@ export const Methods = {
               "This app plays the connection's video track: the server sends the page on it when it can (absent: JPEG browser.frame events)",
           },
         ),
+      ),
+      pausable: Type.Optional(
+        Type.Boolean({
+          description:
+            "This app shows a paused live view (browser.paused, BrowserInfo.paused): a quiet view pauses only when every app watching it can (absent: it keeps streaming)",
+        }),
       ),
     }),
     result: Type.Object({

@@ -404,6 +404,19 @@
       "offersAlways": true
     }
   },
+  "approvals.retry": {
+    "approval": {
+      "id": 4,
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "tool": "browser_click",
+      "action": "Click “Place order” on shop.example.com",
+      "status": "expired",
+      "createdAt": 1762534800000,
+      "expiresAt": 1762794000000,
+      "decidedAt": 1762536600000,
+      "expiredReason": "the page was closed"
+    }
+  },
   "always.list": {
     "always": [
       {
@@ -2354,7 +2367,8 @@
         "url": "https://shop.example.com/cart",
         "title": "Cart",
         "takenOver": false,
-        "lastUsedAt": 1762534800000
+        "lastUsedAt": 1762534800000,
+        "paused": false
       }
     ]
   },

@@ -20,15 +20,26 @@ export interface Region {
 }
 
 export interface ScreenVideo {
-  /** Streams this part of the screen to the track, at most `maxWidth` wide, until stopped; the picture's size. */
-  stream(region: Region, maxWidth: number, track: VideoTrack): { width: number; height: number; keyframe(): void; stop(): void };
+  /**
+   * Streams this part of the screen to the track, at most `maxWidth` wide, until stopped; the picture's size.
+   * `changed`: the picture changed (a frame other than the first after a start: still frames aren't sent).
+   */
+  stream(
+    region: Region,
+    maxWidth: number,
+    track: VideoTrack,
+    changed?: () => void,
+  ): { width: number; height: number; keyframe(): void; stop(): void };
 }
 
-/** The rates the stream steps through: the first while the link and the CPU keep up. */
+/**
+ * The rates the stream steps through: the first while the link and the CPU keep up. At most 15 frames a second
+ * (owner, 2026-12-05): enough to follow a page, at half the encoder's work of 30.
+ */
 export const TIERS = [
-  { fps: 30, kbps: 2500 },
-  { fps: 20, kbps: 1500 },
+  { fps: 15, kbps: 1500 },
   { fps: 12, kbps: 900 },
+  { fps: 8, kbps: 600 },
   { fps: 6, kbps: 500 },
   { fps: 3, kbps: 300 },
 ] as const;
@@ -83,7 +94,7 @@ export function pictureSize(region: Region, maxWidth: number): { width: number; 
 export class FfmpegScreenVideo implements ScreenVideo {
   constructor(private readonly o: FfmpegScreenVideoOptions) {}
 
-  stream(region: Region, maxWidth: number, track: VideoTrack) {
+  stream(region: Region, maxWidth: number, track: VideoTrack, changed?: () => void) {
     const size = pictureSize(region, maxWidth);
     const input =
       this.o.input ??
@@ -103,7 +114,13 @@ export class FfmpegScreenVideo implements ScreenVideo {
       const [cmd, ...args] = lowPriority([this.o.ffmpeg, ...encoderArgs(input(region, tier.fps), region, size.width, tier)]);
       const p = spawn(cmd!, args, { stdio: ["ignore", "pipe", "pipe"] });
       proc = p;
-      const flv = new FlvFrames((nals) => track.sendFrame(nals, performance.now()));
+      // The first frame after a start is the whole picture (a key frame), not a change.
+      let first = true;
+      const flv = new FlvFrames((nals) => {
+        track.sendFrame(nals, performance.now());
+        if (first) first = false;
+        else changed?.();
+      });
       p.stdout!.on("data", (b: Buffer) => flv.push(b));
       let err = "";
       p.stderr!.on("data", (b: Buffer) => (err = (err + b.toString()).slice(-500)));

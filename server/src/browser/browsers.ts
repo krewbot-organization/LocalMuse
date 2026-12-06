@@ -25,6 +25,14 @@ export const IDLE_MS = 15 * 60_000;
  * left hanging. After that it closes, and the approvals still waiting on it expire with it.
  */
 export const HOLD_MS = 30 * 60_000;
+/**
+ * A live view with no input from the user and no change on the page for this long pauses (owner, 2026-12-05): its
+ * stream stops, so the machine can rest, and the apps offer to resume it. An agent at work changes the page, so
+ * watching it never pauses.
+ */
+export const PAUSE_MS = 10 * 60_000;
+/** Between two screencast frames' acks: Chrome sends the next frame on each ack, so at most 15 a second, as the cloud's video. */
+const FRAME_GAP_MS = 1000 / 15;
 /** The page size: a MacBook Pro screen's shape (1512×982), at a lower resolution. */
 export const VIEWPORT = { width: 1280, height: 832 };
 
@@ -45,6 +53,14 @@ interface Open {
   takenOver: boolean;
   title: string;
   watchers: Map<string, FrameSink>;
+  /** The last time the user did something in it, the agent used it, or its picture changed (PAUSE_MS). */
+  activeAt: number;
+  /** The last screencast picture sent: the next one differs when the page changed. */
+  lastPicture?: string;
+  /** Watchers whose app shows a paused live view (browser.watch `pausable`): only those can be paused. */
+  pausable: Set<string>;
+  /** Its live view paused (browser.paused), until someone watches it again: the apps read it from BrowserInfo. */
+  paused: boolean;
   /** The connection watching it as video (the screen streams one page at a time), and how to stop that. */
   video?: { watcherId: string; keyframe(): void; stop(): void };
   /** The screencast running, or its start in progress (stops listening when resolved). */
@@ -93,6 +109,8 @@ export interface BrowsersOptions {
   blockedPorts?: () => number[];
   now?: () => number;
   idleMs?: number;
+  /** A live view this quiet pauses (default PAUSE_MS). */
+  pauseMs?: number;
   /** A hosted assistant: at most HOSTED_MAX_BROWSERS at once. */
   hosted?: () => boolean;
   /** A bot check the user solved is gone: the agent is told and carries on. */
@@ -277,7 +295,18 @@ export class Browsers {
     // A new tab comes up in front: the page streamed as video stays in front (the stream is that part of the screen).
     for (const o of this.open.values()) if (o.video) void o.page.bringToFront();
     const id = `b${++this.counter}`;
-    const b: Open = { id, chatId, page, lastUsedAt: this.now(), takenOver: false, title: "", watchers: new Map() };
+    const b: Open = {
+      id,
+      chatId,
+      page,
+      lastUsedAt: this.now(),
+      activeAt: this.now(),
+      takenOver: false,
+      title: "",
+      watchers: new Map(),
+      pausable: new Set(),
+      paused: false,
+    };
     this.open.set(id, b);
     page.on("close", () => this.forget(id));
     const refresh = () =>
@@ -313,6 +342,7 @@ export class Browsers {
       );
     if (b.takenOver) throw new Error(`The user is using browser ${id} right now. Wait until they hand it back; you'll be told.`);
     b.lastUsedAt = this.now();
+    b.activeAt = this.now();
     b.heldUntil = undefined;
     b.finished = false;
     return b.page;
@@ -398,6 +428,7 @@ export class Browsers {
     b.takenOver = takenOver;
     if (!takenOver) b.challenge = undefined;
     b.lastUsedAt = this.now();
+    b.activeAt = this.now();
     this.publish(b);
     // The user is done with the window brought up for them: it goes back into hiding. In the user's own
     // Chrome only that window (minimized): hiding the app would hide their windows too.
@@ -578,6 +609,7 @@ export class Browsers {
     if (!b) throw new Error("That browser is closed");
     if (!b.takenOver) throw new Error("Take over the browser first");
     b.lastUsedAt = this.now();
+    b.activeAt = this.now();
     const page = b.page;
     const use = (b.use ??= { since: this.now(), clicks: 0, keys: 0, chars: 0 });
     if (p.kind === "key" || p.kind === "text" || p.kind === "paste") {
@@ -626,9 +658,10 @@ export class Browsers {
    * Chromium only once a watcher took one, so a slow connection slows the screencast down instead of
    * piling frames up.
    */
-  async watch(id: string, watcherId: string, send: FrameSink): Promise<() => void> {
+  async watch(id: string, watcherId: string, send: FrameSink, opts: { pausable?: boolean } = {}): Promise<() => void> {
     const b = this.open.get(id);
     if (!b) throw new Error("That browser is closed");
+    this.resume(b, watcherId, opts.pausable);
     b.watchers.set(watcherId, send);
     // A viewer that left and came back at once: its stop may still be on its way to Chromium.
     if (!b.cdp) b.cdp = (b.stopping ?? Promise.resolve()).then(() => this.startScreencast(b));
@@ -659,10 +692,12 @@ export class Browsers {
     watcherId: string,
     track: VideoTrack,
     maxWidth: number,
+    opts: { pausable?: boolean } = {},
   ): Promise<{ width: number; height: number } | undefined> {
     const b = this.open.get(id);
     if (!b) throw new Error("That browser is closed");
     if (!this.o.screenVideo || !track.open) return undefined;
+    this.resume(b, watcherId, opts.pausable);
     if (b.video?.watcherId === watcherId) b.video.keyframe();
     else if ([...this.open.values()].some((o) => o.video)) return undefined;
     else {
@@ -677,11 +712,25 @@ export class Browsers {
         screenHeight: screen.height,
       }));
       const region = onScreen(r);
-      const s = this.o.screenVideo.stream(region, Math.min(maxWidth, VIEWPORT.width), track);
+      const s = this.o.screenVideo.stream(region, Math.min(maxWidth, VIEWPORT.width), track, () => (b.activeAt = this.now()));
       b.video = { watcherId, keyframe: s.keyframe, stop: s.stop };
       log.info("streaming a browser as video", { id, page: region, picture: { width: s.width, height: s.height } });
     }
     return b.page.viewport().catch(() => VIEWPORT);
+  }
+
+  /**
+   * Watching (or resuming a paused view) is the user's doing: a fresh PAUSE_MS, and no longer paused. Whether this
+   * watcher's app can show a pause is noted: an older one can't, and its view would freeze silently.
+   */
+  private resume(b: Open, watcherId: string, pausable = false) {
+    b.activeAt = this.now();
+    if (pausable) b.pausable.add(watcherId);
+    else b.pausable.delete(watcherId);
+    if (b.paused) {
+      b.paused = false;
+      this.publish(b);
+    }
   }
 
   /** A connection stops watching (it left the viewer). */
@@ -693,6 +742,11 @@ export class Browsers {
     const tab = b.page;
     const page = await tab.viewport().catch(() => VIEWPORT);
     const send = (frame: Frame) => {
+      // A picture unlike the last: the page changed (a still page's are the same, screenshots included).
+      if (frame.data !== b.lastPicture) {
+        if (b.lastPicture !== undefined) b.activeAt = this.now();
+        b.lastPicture = frame.data;
+      }
       let delivered = false;
       for (const w of b.watchers.values()) delivered = w(frame) || delivered;
       return delivered;
@@ -722,6 +776,7 @@ export class Browsers {
     // paints (Linux) sends a frame on each change: a quiet screencast there is a still page, and screenshots of it
     // only cost CPU (a hosted machine throttled by them dropped the phone, 2026-12-04).
     let lastFrame = 0;
+    let ackAt = 0;
     const quiet = setInterval(() => {
       if ((this.o.hiddenWindows ?? HIDDEN_WINDOWS) && b.watchers.size && Date.now() - lastFrame > 400) void shoot();
     }, 200);
@@ -742,9 +797,12 @@ export class Browsers {
           void shoot().finally(ack);
           return;
         }
-        // Backed up everywhere: wait before asking for the next frame.
-        if (send(frame)) ack();
-        else setTimeout(ack, 250);
+        // Backed up everywhere: wait before asking for the next frame. Otherwise the next is asked for no sooner than
+        // FRAME_GAP_MS after the last: Chrome sends one new frame per ack, so at most 15 a second (owner, 2026-12-05),
+        // and the next frame it sends is the page as it is then (none of the changes is skipped, as everyNthFrame does).
+        if (!send(frame)) return void setTimeout(ack, 250);
+        ackAt = Math.max(Date.now(), ackAt + FRAME_GAP_MS);
+        setTimeout(ack, ackAt - Date.now());
       },
       tab.session,
     );
@@ -789,6 +847,7 @@ export class Browsers {
       b.video = undefined;
     }
     b.watchers.delete(watcherId);
+    b.pausable.delete(watcherId);
     if (!b.watchers.size && b.cdp) await this.stopScreencast(b);
     await this.closeIfFinished(b);
   }
@@ -797,9 +856,36 @@ export class Browsers {
     if (this.sweeping) return;
     this.sweeping = true;
     try {
+      await this.pauseQuiet();
       await this.sweepIdle();
     } finally {
       this.sweeping = false;
+    }
+  }
+
+  /**
+   * Live views with no input and no page change for PAUSE_MS pause: their stream stops (every watcher's), and the
+   * apps say "Paused" until the user resumes it (a new browser.watch). Paused, nobody's watching: a finished task's
+   * page closes as when the viewer left. Only when every watcher's app can show the pause: an older app's view
+   * would just freeze, so it keeps streaming as before.
+   */
+  private async pauseQuiet(): Promise<void> {
+    const cutoff = this.now() - (this.o.pauseMs ?? PAUSE_MS);
+    for (const b of [...this.open.values()]) {
+      if (!watched(b) || b.activeAt > cutoff || !watcherIds(b).every((w) => b.pausable.has(w))) continue;
+      log.info("pausing a quiet live view", { id: b.id });
+      b.video?.stop();
+      b.video = undefined;
+      b.watchers.clear();
+      b.pausable.clear();
+      b.lastPicture = undefined;
+      if (b.cdp) await this.stopScreencast(b);
+      // Watched again while the screencast stopped (a tap on another device): it's streaming, not paused.
+      if (watched(b) || !this.open.has(b.id)) continue;
+      b.paused = true;
+      this.o.events.publish({ type: "browser.paused", browserId: b.id });
+      this.publish(b);
+      await this.closeIfFinished(b);
     }
   }
 
@@ -846,7 +932,15 @@ export class Browsers {
   }
 
   private info(b: Open): BrowserInfo {
-    return { id: b.id, chatId: b.chatId, url: b.page.url(), title: b.title, takenOver: b.takenOver, lastUsedAt: b.lastUsedAt };
+    return {
+      id: b.id,
+      chatId: b.chatId,
+      url: b.page.url(),
+      title: b.title,
+      takenOver: b.takenOver,
+      lastUsedAt: b.lastUsedAt,
+      paused: b.paused,
+    };
   }
 
   private ctx(chatId?: string): Promise<Engine> {
@@ -912,6 +1006,11 @@ async function downloadedChromium(): Promise<string> {
 /** Someone is watching it: as frames, or as video. */
 function watched(b: Open): boolean {
   return b.watchers.size > 0 || !!b.video;
+}
+
+/** Everyone watching it, as frames or as video. */
+function watcherIds(b: Open): string[] {
+  return [...b.watchers.keys(), ...(b.video ? [b.video.watcherId] : [])];
 }
 
 /**

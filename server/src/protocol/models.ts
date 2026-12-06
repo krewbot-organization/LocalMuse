@@ -67,6 +67,11 @@ export const BrowserInfo = Type.Object({
   title: Type.String(),
   takenOver: Type.Boolean({ description: "The user is controlling it; the agent waits" }),
   lastUsedAt: Type.Integer(),
+  paused: Type.Optional(
+    Type.Boolean({
+      description: 'Its live view paused (browser.paused) until someone watches it again: the apps say "Paused, tap to resume"',
+    }),
+  ),
 });
 export type BrowserInfo = Static<typeof BrowserInfo>;
 
@@ -738,6 +743,11 @@ export const Approval = Type.Object({
   ),
   expiredReason: Type.Optional(
     Type.String({ description: "Why it expired before its time, e.g. its browser page closed. Absent: it timed out" }),
+  ),
+  offersRetry: Type.Optional(
+    Type.Boolean({
+      description: "Expired because its page closed: the card offers Try again (approvals.retry), which asks the agent to redo that step",
+    }),
   ),
   draft: Type.Optional(
     Type.String({

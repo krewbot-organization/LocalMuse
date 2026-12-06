@@ -627,6 +627,19 @@ export class TurnRunner {
     );
   }
 
+  /**
+   * The user tapped Try again on a card that expired because its page closed: a new turn asks the agent to redo
+   * that step (a worker's goes to its chat's agent, as an approval does).
+   */
+  retryApproval(a: Approval) {
+    const parent = this.chats.exists(a.chatId) ? this.chats.parentOf(a.chatId) : undefined;
+    this.sendSystem(
+      parent ?? a.chatId,
+      `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`,
+      { hidden: true },
+    );
+  }
+
   /** An ended worker's approved checkout: its chat's agent finishes it in its own browser. */
   private checkoutLeft(chatId: string, a: Approval) {
     const title = this.chats.worker(a.chatId).title;

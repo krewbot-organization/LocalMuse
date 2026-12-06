@@ -23,6 +23,8 @@ public enum ServerEvent: Sendable {
     case accountRemoved(String)
     case browserUpserted(BrowserInfo)
     case browserClosed(String)
+    /// A live view nobody used on a still page for 10 minutes: its stream stopped until the user resumes it.
+    case browserPaused(String)
     case browserFrame(String, String, Int, Int)
     case macCall(callId: String, tool: String, args: [String: JSONValue])
     case connectorUpserted(Connector)
@@ -107,6 +109,7 @@ public struct EventEnvelope: Decodable, Sendable {
         case "account.removed": event = .accountRemoved(try c.decode(String.self, forKey: .accountId))
         case "browser.upserted": event = .browserUpserted(try c.decode(BrowserInfo.self, forKey: .browser))
         case "browser.closed": event = .browserClosed(try c.decode(String.self, forKey: .browserId))
+        case "browser.paused": event = .browserPaused(try c.decode(String.self, forKey: .browserId))
         case "browser.frame":
             event = .browserFrame(
                 try c.decode(String.self, forKey: .browserId), try c.decode(String.self, forKey: .data),

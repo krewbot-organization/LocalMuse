@@ -210,7 +210,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
     const before = frames;
     await Bun.sleep(1500);
     s.stop();
-    expect(TIERS[s.tier]!.fps).toBeLessThan(30);
+    expect(TIERS[s.tier]!.fps).toBeLessThan(15);
     expect(frames).toBeGreaterThan(before);
     A.close();
     B.close();

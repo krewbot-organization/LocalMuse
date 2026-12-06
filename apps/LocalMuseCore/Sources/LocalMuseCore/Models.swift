@@ -363,6 +363,8 @@ public struct BrowserInfo: Codable, Identifiable, Hashable, Sendable {
     public var title: String
     public var takenOver: Bool
     public var lastUsedAt: Int64
+    /// Its live view paused until someone watches it again (nil: a server without pauses).
+    public var paused: Bool?
 }
 
 /// `browser` card: the agent needs the user in this browser.
@@ -689,6 +691,8 @@ public struct Approval: Codable, Identifiable, Hashable, Sendable {
     public var alwaysWarning: String?
     /// Why it expired before its time (its browser page closed); nil: it timed out.
     public var expiredReason: String?
+    /// Expired because its page closed: the card offers Try again (once), which asks the agent to redo that step.
+    public var offersRetry: Bool?
     /// An editable card (a drafted answer to a friend): what approving sends; the user may change it.
     public var draft: String?
     /// The Always button's own words ("Always use “gh” in commands that mention api.github.com"); nil: "Always allow".

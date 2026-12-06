@@ -68,6 +68,9 @@
     "decision": "approve",
     "always": true
   },
+  "approvals.retry": {
+    "id": 4
+  },
   "always.list": {},
   "always.backToAsk": {
     "kind": "delete-files",
@@ -263,7 +266,8 @@
     "id": "b1",
     "video": {
       "width": 1170
-    }
+    },
+    "pausable": true
   },
   "browser.unwatch": {
     "id": "b1"

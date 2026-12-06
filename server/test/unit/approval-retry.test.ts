@@ -1,0 +1,74 @@
+// Try again on a card whose page closed: offered only for a day after it expired, and never on the cards from before
+// this version (a restart expires every browser approval with that reason, so the history would fill with Try again).
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Approvals, PAGE_CLOSED, RETRY_WINDOW_MS } from "../../src/approvals/approvals.ts";
+import { EventHub } from "../../src/core/events.ts";
+import { openDatabase } from "../../src/db/database.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "approval-retry-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+test("an upgrade doesn't offer Try again on the page-closed cards from before it", () => {
+  const path = join(dir, "upgrade.db");
+  let db = openDatabase(path);
+  // The database as the previous version left it: no retried_at yet, and cards expired with their page.
+  const version = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
+  db.run("ALTER TABLE approvals DROP COLUMN retried_at");
+  db.run(`PRAGMA user_version = ${version - 1}`);
+  const add = (reason: string | null, decidedAt: number | null) =>
+    (
+      db
+        .query(
+          "INSERT INTO approvals (chat_id, tool, input_key, action, status, created_at, expires_at, decided_at, expired_reason) VALUES ('c', 'browser_click', ?, 'Click', 'expired', 1, 2, ?, ?) RETURNING id",
+        )
+        .get(String(Math.random()), decidedAt, reason) as { id: number }
+    ).id;
+  const restarted = add(`${PAGE_CLOSED} (KrewBot restarted)`, Date.now());
+  const closed = add(PAGE_CLOSED, Date.now());
+  const noTime = add(PAGE_CLOSED, null);
+  const timedOut = add(null, Date.now());
+  db.close();
+
+  db = openDatabase(path);
+  const retried = (id: number) =>
+    (db.query("SELECT retried_at FROM approvals WHERE id = ?").get(id) as { retried_at: number | null }).retried_at;
+  expect(retried(restarted)).toBeGreaterThan(0);
+  expect(retried(closed)).toBeGreaterThan(0);
+  expect(retried(noTime)).toBe(1);
+  expect(retried(timedOut)).toBeNull();
+  const approvals = new Approvals(db, new EventHub(db));
+  for (const id of [restarted, closed, noTime]) expect(approvals.get(id).offersRetry).toBeUndefined();
+  db.close();
+});
+
+test("Try again is offered for a day after the page closed", () => {
+  let now = 1_000_000_000;
+  const db = openDatabase(join(dir, "window.db"));
+  const approvals = new Approvals(db, new EventHub(db), () => now);
+  const a = approvals.queue("c", "browser_click", JSON.stringify({ browser: "b1" }), "Click “Pay”");
+  approvals.expire(PAGE_CLOSED, () => true, "c");
+  now += RETRY_WINDOW_MS - 60_000;
+  expect(approvals.get(a.id).offersRetry).toBe(true);
+  now += 120_000;
+  expect(approvals.get(a.id).offersRetry).toBeUndefined();
+  expect(() => approvals.retry(a.id, () => {})).toThrow(/in the last day/);
+  db.close();
+});
+
+test("a Try again that can't start leaves the card as it was", () => {
+  const db = openDatabase(join(dir, "start.db"));
+  const approvals = new Approvals(db, new EventHub(db));
+  const a = approvals.queue("c", "browser_click", JSON.stringify({ browser: "b1" }), "Click “Pay”");
+  approvals.expire(PAGE_CLOSED, () => true, "c");
+  expect(() =>
+    approvals.retry(a.id, () => {
+      throw new Error("Its chat was deleted");
+    }),
+  ).toThrow(/chat was deleted/);
+  expect(approvals.get(a.id).offersRetry).toBe(true);
+  expect(approvals.retry(a.id, () => {}).offersRetry).toBeUndefined();
+  db.close();
+});

@@ -16,10 +16,11 @@ struct BrowserThumbnail: View {
             .overlay(alignment: .top) {
                 if let frame = session.browserFrames[browserId], let image = platformImage(frame) {
                     image.resizable().scaledToFill().opacity(frame.live ? 1 : 0.5)
-                } else {
+                } else if !session.pausedBrowsers.contains(browserId) {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            .overlay { if session.pausedBrowsers.contains(browserId) { BrowserPausedLabel() } }
             .background(MuseTheme.wash)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(MuseTheme.line))
@@ -29,6 +30,17 @@ struct BrowserThumbnail: View {
                 while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
                 await session.unwatchBrowser(browserId)
             }
+    }
+}
+
+/// A paused live view's words, over its last picture: a tap resumes it (design §14).
+struct BrowserPausedLabel: View {
+    var body: some View {
+        Label("Paused, tap to resume", systemImage: "play.fill")
+            .font(.callout.weight(.medium))
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
+            .accessibilityLabel("Live view paused. Tap to resume")
     }
 }
 
@@ -108,6 +120,8 @@ struct BrowserSessionCard: View {
     }
 
     private func openIt() {
+        // "Paused, tap to resume": the tap that opens it resumes it too.
+        if session.pausedBrowsers.contains(browser.id) { Task { try? await session.resumeBrowser(browser.id) } }
         if let navigate { navigate(.browser(browser.id)) } else { open = true }
     }
 }

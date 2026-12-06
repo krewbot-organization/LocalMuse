@@ -95,6 +95,11 @@ export const EPHEMERAL_EVENTS = [
   /** Live browsers (design §14): opened, navigated, taken over or closed. */
   ev("browser.upserted", { browser: BrowserInfo }),
   ev("browser.closed", { browserId: Type.String() }),
+  /**
+   * A live view paused (design §14): nobody did anything in it and its page didn't change for 10 minutes, so its
+   * stream stopped. The apps watching it say "Paused, tap to resume"; a tap watches it again (browser.watch).
+   */
+  ev("browser.paused", { browserId: Type.String() }),
   /** A screencast frame, sent only to the connection watching that browser. */
   ev("browser.frame", {
     browserId: Type.String(),

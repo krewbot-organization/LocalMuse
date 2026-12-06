@@ -128,6 +128,14 @@ export function buildRouter(s: Services): RpcRouter {
     if (fullAccess && !s.settings.fullAccess) applyChange(s, a.chatId, { fullAccess: true }, false);
     return { approval };
   });
+  r.on("approvals.retry", ({ id }) => {
+    // The turn starts first, then the card is marked: one whose chat is gone stays as it was, and says why.
+    const approval = s.approvals.retry(id, (a) => {
+      if (!s.chats.exists(a.chatId)) throw RpcError.conflict("Its chat was deleted, so there's nowhere to try it again");
+      s.turns.retryApproval(a);
+    });
+    return { approval };
+  });
   r.on("always.list", () => ({ always: s.approvals.alwaysList() }));
   r.on("always.backToAsk", ({ kind, scope }) => {
     s.approvals.backToAsk(kind, scope);
@@ -692,10 +700,10 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
   r.on("browsers.list", () => ({ browsers: s.browsers.list() }));
-  r.on("browser.watch", async ({ id, video }, ctx) => {
+  r.on("browser.watch", async ({ id, video, pausable }, ctx) => {
     if (!ctx.notify || !ctx.connectionId) throw RpcError.conflict("Watching needs a live connection");
     // An app that plays video, on a connection with a video track the server can fill (hosted): the page goes on it.
-    const page = video && ctx.video ? await s.browsers.watchVideo(id, ctx.connectionId, ctx.video, video.width) : undefined;
+    const page = video && ctx.video ? await s.browsers.watchVideo(id, ctx.connectionId, ctx.video, video.width, { pausable }) : undefined;
     if (page) {
       const connectionId = ctx.connectionId;
       ctx.onClose?.(() => void s.browsers.unwatchConnection(id, connectionId));
@@ -703,12 +711,17 @@ export function buildRouter(s: Services): RpcRouter {
     }
     const notify = ctx.notify;
     const backedUp = ctx.backedUp ?? (() => false);
-    const stop = await s.browsers.watch(id, ctx.connectionId, (f) => {
-      // A slow connection gets fewer frames rather than a growing queue (which would hold up chat events).
-      if (backedUp()) return false;
-      notify({ type: "browser.frame", browserId: id, data: f.data, width: f.width, height: f.height });
-      return true;
-    });
+    const stop = await s.browsers.watch(
+      id,
+      ctx.connectionId,
+      (f) => {
+        // A slow connection gets fewer frames rather than a growing queue (which would hold up chat events).
+        if (backedUp()) return false;
+        notify({ type: "browser.frame", browserId: id, data: f.data, width: f.width, height: f.height });
+        return true;
+      },
+      { pausable },
+    );
     ctx.onClose?.(stop);
     return { ok: true as const };
   });
