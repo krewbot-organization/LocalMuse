@@ -42,7 +42,9 @@ function canMakeUserNamespace(): boolean {
   try {
     // Mapping a user too: Ubuntu 24.04's AppArmor rule lets the namespace be made but not used, and that's
     // what stops Chromium's sandbox (checked in CI against Chromium itself, test/support/chrome-sandbox-check.ts).
-    return Bun.spawnSync([systemBin("unshare"), "--user", "--map-root-user", "true"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+    return (
+      Bun.spawnSync([systemBin("unshare"), "--user", "--map-root-user", "true"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0
+    );
   } catch {
     return false; // no unshare: assume none
   }

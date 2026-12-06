@@ -405,7 +405,12 @@ export class Wiki {
   }
 
   private async git(...args: string[]): Promise<string> {
-    const p = Bun.spawn([this.o.git ?? systemBin("git"), ...HARDENED, ...args], { cwd: this.dir, stdout: "pipe", stderr: "pipe", env: this.env() });
+    const p = Bun.spawn([this.o.git ?? systemBin("git"), ...HARDENED, ...args], {
+      cwd: this.dir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: this.env(),
+    });
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     if (code !== 0) throw new Error(`git ${args[0]} failed: ${err.trim()}`);
     return out;

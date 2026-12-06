@@ -64,7 +64,8 @@ export function shareWithEngine(paths: Paths, gid: number): void {
   const plugin = guardPluginDir(paths);
   if (existsSync(plugin)) {
     chownSync(plugin, process.getuid!(), gid);
-    if (Bun.spawnSync([systemBin("chmod"), "2750", plugin]).exitCode !== 0) throw new Error(`Couldn't share ${plugin} with the engine user`);
+    if (Bun.spawnSync([systemBin("chmod"), "2750", plugin]).exitCode !== 0)
+      throw new Error(`Couldn't share ${plugin} with the engine user`);
     for (const f of readdirSync(plugin)) {
       chownSync(join(plugin, f), process.getuid!(), gid);
       chmodSync(join(plugin, f), 0o640);
