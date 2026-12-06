@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { lowPriority } from "../core/low-priority.ts";
+import { systemBin } from "../core/system-bin.ts";
 
 /**
  * The profile's login files, where present. Today's Chromium keeps localStorage in the SQLite file
@@ -80,7 +81,7 @@ export function packProfile(
   writeFileSync(join(scratch, LOGINS_META), JSON.stringify(meta), { mode: 0o600 });
   const files = LOGIN_FILES.filter((f) => existsSync(join(profile, f)));
   // Work below the server (a profile's IndexedDB can be hundreds of MB).
-  const [cmd, ...args] = lowPriority(["tar", "-cf", "-", "-C", profile, ...files, "-C", scratch, LOGINS_META]);
+  const [cmd, ...args] = lowPriority([systemBin("tar"), "-cf", "-", "-C", profile, ...files, "-C", scratch, LOGINS_META]);
   const p = spawn(cmd!, args, { stdio: ["ignore", "pipe", "pipe"] });
   let err = "";
   p.stderr!.on("data", (b: Buffer) => (err = (err + b.toString()).slice(-500)));
@@ -92,7 +93,7 @@ export function packProfile(
 
 /** Writes a stream into a tar's stdin; tar's exit. */
 function intoTar(tarArgs: string[], body: ReadableStream<Uint8Array> | null): Promise<void> {
-  const [cmd, ...args] = lowPriority(["tar", ...tarArgs]);
+  const [cmd, ...args] = lowPriority([systemBin("tar"), ...tarArgs]);
   const p = spawn(cmd!, args, { stdio: ["pipe", "ignore", "pipe"] });
   let err = "";
   p.stderr!.on("data", (b: Buffer) => (err = (err + b.toString()).slice(-500)));
@@ -148,9 +149,12 @@ export async function takePack(
   try {
     const tar = join(scratch, "in.tar");
     await Bun.write(tar, new Response(body));
-    const list = Bun.spawnSync(["tar", "-tvf", tar], { stdout: "pipe", stderr: "pipe" });
+    const list = Bun.spawnSync([systemBin("tar"), "-tvf", tar], { stdout: "pipe", stderr: "pipe" });
     if (list.exitCode !== 0) throw new Error(`not a logins pack: ${list.stderr.toString().trim().slice(0, 200)}`);
-    const names = Bun.spawnSync(["tar", "-tf", tar], { stdout: "pipe" }).stdout.toString().split("\n").filter(Boolean);
+    const names = Bun.spawnSync([systemBin("tar"), "-tf", tar], { stdout: "pipe" })
+      .stdout.toString()
+      .split("\n")
+      .filter(Boolean);
     const kinds = list.stdout
       .toString()
       .split("\n")
@@ -159,14 +163,14 @@ export async function takePack(
     if (kinds.some((k) => k !== "-" && k !== "d")) throw new Error("a logins pack may hold only files and folders");
     const bad = names.find((n) => !allowedMember(n));
     if (bad !== undefined) throw new Error(`a logins pack may not hold ${JSON.stringify(bad.slice(0, 80))}`);
-    const metaText = Bun.spawnSync(["tar", "-xOf", tar, LOGINS_META], { stdout: "pipe" }).stdout.toString();
+    const metaText = Bun.spawnSync([systemBin("tar"), "-xOf", tar, LOGINS_META], { stdout: "pipe" }).stdout.toString();
     const meta = JSON.parse(metaText || "{}") as Partial<LoginsMeta>;
     const version = Number(meta.version);
     if (!Number.isSafeInteger(version)) throw new Error("the logins pack has no version");
     if (version <= local) return { taken: false, reason: "stale", version, local };
     const out = join(scratch, "new");
     mkdirSync(out, { mode: 0o700 });
-    const x = Bun.spawnSync(["tar", "-xf", tar, "-C", out], { stderr: "pipe" });
+    const x = Bun.spawnSync([systemBin("tar"), "-xf", tar, "-C", out], { stderr: "pipe" });
     if (x.exitCode !== 0) throw new Error(`couldn't unpack the logins: ${x.stderr.toString().trim().slice(0, 200)}`);
     mkdirSync(join(profile, "Default"), { recursive: true, mode: 0o700 });
     for (const f of LOGIN_FILES) {
