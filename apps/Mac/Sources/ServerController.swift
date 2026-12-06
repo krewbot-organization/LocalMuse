@@ -30,12 +30,19 @@ final class ServerController {
 
     private func launch() async {
         status = .starting
-        // A server already running (e.g. started from the terminal while developing): just use it. Unless it's
+        // A server already running (e.g. started from the terminal while developing): just use it, in a debug build or
+        // when it's this app's own bundled server. Unless it's
         // another KrewBot.app's bundled server, left running when that app crashed or was force-quit (an app only
         // stops a server it started): after an update the old one would go on answering, so it stops and this
         // app's own starts.
         if let serverId = await health() {
             guard await stopLeftoverServer() else {
+                // The Mac's own token goes only to this app's server: another program holding the port gets nothing.
+                guard listenerIsOurs() else {
+                    NSLog("KrewBot: the server port is held by a program that isn't this app's server")
+                    status = .stopped(Self.olderVersionText)
+                    return
+                }
                 await connect(serverId: serverId)
                 return
             }
@@ -53,7 +60,7 @@ final class ServerController {
             return
         }
         for _ in 0..<120 {
-            if let serverId = await health() {
+            if let serverId = await health(), listenerIsOurs() {
                 restarts = 0
                 await connect(serverId: serverId)
                 return
@@ -115,6 +122,20 @@ final class ServerController {
         if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
         for _ in 0..<20 where await health() != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
         return true
+    }
+
+    /// Whether the server answering on the port is this app's own: the one it started, or its bundled `krewbot-server`
+    /// (a debug build also uses one started from the terminal).
+    private func listenerIsOurs() -> Bool {
+        #if DEBUG
+        return true
+        #else
+        guard let pid = Self.listeningPid(port: Self.port) else { return false }
+        if let p = process, p.isRunning, p.processIdentifier == pid { return true }
+        let ours = Bundle.main.resourceURL!.appendingPathComponent("server/krewbot-server").resolvingSymlinksInPath().path
+        guard let path = Self.executablePath(pid) else { return false }
+        return URL(fileURLWithPath: path).resolvingSymlinksInPath().path == ours
+        #endif
     }
 
     /// The process listening on a local TCP port (lsof, which every Mac has).
