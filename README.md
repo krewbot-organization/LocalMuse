@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<h3 align="center">The open-source personal assistant that runs on your own Mac.</h3>
+<h3 align="center">The open-source Meta Muse alternative that lives on your Mac.</h3>
 
 <p align="center">
-  It handles your mail, calendar and errands, remembers what matters to you, and does work in a browser.<br>
-  Your data stays on a machine you own. Use the Claude or ChatGPT plan you already pay for, or start free.
+  From your own Mac, KrewBot handles your email, calendar, flights and errands. Everything it learns stays with you.<br>
+  Free, MIT-licensed, and it runs on the Claude or ChatGPT plan you already have.
 </p>
 
 <p align="center">
@@ -34,30 +34,44 @@
   </picture>
 </p>
 
+## KrewBot vs Meta Muse
+
+**Keep the assistant, take back your data.** Muse runs in Meta's cloud, and so does everything it learns about
+you. KrewBot does the same kind of work from your own Mac.
+
+| | Meta Muse | **KrewBot** |
+|---|---|---|
+| Where it runs | A cloud computer Meta runs for you | **Your Mac, or your own server** |
+| Where your memory and chats live | Meta's cloud | **Your Mac, as files you can read and edit** |
+| The model it runs on | Muse Spark, Meta's model | **Your choice: your Claude or ChatGPT plan, or an Anthropic, OpenAI, Google or OpenRouter key** |
+| Training on your chats | On by default | **KrewBot trains no models** |
+| Price | Free tier, then $20 or $100 a month | **Free. You pay only your AI provider** |
+| Where you use it | iPhone, Android, the web and WhatsApp | **Mac and iPhone** |
+| Source code | Closed | **Open source (MIT)** |
+
+<sub>Muse facts from [Meta](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/), the
+[Meta Help Center](https://www.meta.com/help/artificial-intelligence/2225571704857152/) and
+[TechCrunch](https://techcrunch.com/2026/09/08/meta-debuts-its-muse-ai-agent-will-consumers-trust-it/), checked
+November 2026. The full comparison: [KrewBot vs Meta Muse](https://www.krewbot.com/compare/krewbot-vs-meta-muse).
+KrewBot is independent and not affiliated with Meta.</sub>
+
 ## Why KrewBot
 
-**Yours, not a vendor's.** Your chats, memory, accounts and settings live on your Mac, or on an always-on
-server of yours. Only what a reply needs goes to the model you choose.
+**A proactive companion that knows its boundaries.** It reads new mail and calendar changes in the background
+and flags the deadline before it slips. Sending, paying, booking and deleting wait for your OK, on your Mac or
+your iPhone.
 
-**Runs on the plan you have.** Sign in with your Claude subscription or ChatGPT plan, or paste an Anthropic,
-OpenAI, OpenRouter or Google Gemini key. No key at all? Start on free models through OpenCode. Switch any time
-and keep your memory.
+**Runs on the plan you have.** Sign in with your Claude or ChatGPT plan, or paste a key for Anthropic, OpenAI,
+Gemini or OpenRouter. Hit a limit? Switch providers and keep your memory. You can also start on OpenCode's free
+models (some may keep or train on your prompts, so check before using them for anything private).
 
-**Proactive, never reckless.** It watches your mail and calendar, keeps a list of what's waiting on you, and
-messages you only when something is urgent. Reading is free; anything that leaves your machine or can't be
-undone (sending, paying, deleting) waits for your OK.
+**Works in your own Chrome.** Already signed in where you are. Watch it book, compare and fill forms, and take
+over any time.
 
-**Free and open source.** Every feature, MIT-licensed. You pay only your model provider.
+**Source code you can read.** Every line that touches your data is public, under the MIT license. Read it, run
+it and change it.
 
-| | Meta Muse | Grok Bot | ChatGPT dots | Claude Duet | **KrewBot** |
-|---|---|---|---|---|---|
-| Where it runs | Meta's servers | A cloud computer at xAI | A cloud computer at OpenAI | A virtual machine at Anthropic | **Your Mac** |
-| Where your data lives | Meta | xAI | OpenAI | Anthropic | **Your Mac and iPhone** |
-| The model it runs on | Meta's | xAI's Grok | OpenAI's GPT-6 Astra | Anthropic's Opus 5.5 | **Your choice: Claude, OpenAI, Gemini and more** |
-| Who can read the code | Meta | xAI | OpenAI | Anthropic | **Anyone. The source is public.** |
-
-<sub>Based on public launch coverage as of November 2026. KrewBot is independent and not affiliated with Meta,
-xAI, OpenAI or Anthropic. Product names belong to their owners.</sub>
+**$0, with every feature.** You pay only your model provider, on the plan you already have.
 
 ## What it does
 
@@ -115,7 +129,8 @@ Stuck, or want to show what yours does? Come say hi on **[Discord](https://disco
 
 - **What stays on your machine:** chats, memory, accounts and settings. Secrets (model tokens, passwords) go to
   the Keychain or an encrypted store, never to the model.
-- **What leaves it:** what a reply needs goes to the model provider you chose. Away from home the apps connect
+- **What leaves it:** what a reply needs goes to the model provider you chose. Apps you connect, like Gmail or
+  Outlook, are reached through your own Composio account, and web searches go through Exa or Tavily. Away from home the apps connect
   through the KrewBot relay, an end-to-end encrypted WebRTC channel whose keys both sides pin, so the relay
   passes along bytes it can't read. Your own tailnet (Tailscale) is optional. On your Wi-Fi the apps reach the
   server directly, over TLS with a pinned certificate.
@@ -150,6 +165,44 @@ flowchart LR
 
 The full design is in [docs/localmuse/design.md](docs/localmuse/design.md).
 </details>
+
+## FAQ
+
+<details>
+<summary><b>Is KrewBot made by Meta?</b></summary>
+
+No. KrewBot is independent, and its source code is public. It isn't affiliated with Meta or Muse.
+</details>
+
+<details>
+<summary><b>Will you see my files or history?</b></summary>
+
+No. Your memory, chats, files and passwords stay on your Mac. We only receive conversations if you turn on
+sharing in Settings, or a bug report you choose to send.
+</details>
+
+<details>
+<summary><b>Can I run it without any KrewBot servers?</b></summary>
+
+Yes. Build KrewBot from source and it never touches the KrewBot relay: reach it away from home over your own
+Tailscale network instead. A KrewBot account is optional, and you can run it on your own server in Docker.
+</details>
+
+<details>
+<summary><b>Do I need a Mac? Does it have to stay on?</b></summary>
+
+Yes, your Mac runs KrewBot and the iPhone app connects to it from anywhere. It needs to be on while you want to
+reach it, or connect KrewBot to your own server and it keeps running when your Mac sleeps.
+</details>
+
+<details>
+<summary><b>Is it safe to give it my email and accounts?</b></summary>
+
+You approve each connection and choose what KrewBot may do in each app: allow, ask first, or deny. Passwords
+and keys stay in your Mac's Keychain, and anything that sends, pays or deletes waits for your OK.
+</details>
+
+More on [krewbot.com](https://www.krewbot.com/#faq).
 
 ## Self-host or build from source
 
