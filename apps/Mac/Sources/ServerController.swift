@@ -38,9 +38,9 @@ final class ServerController {
         if let serverId = await health() {
             guard await stopLeftoverServer() else {
                 // The Mac's own token goes only to this app's server: another program holding the port gets nothing.
-                guard listenerIsOurs() else {
-                    NSLog("KrewBot: the server port is held by a program that isn't this app's server")
-                    status = .stopped(Self.olderVersionText)
+                guard await listenerIsOurs() else {
+                    NSLog("KrewBot: the server port is held by a program that isn't KrewBot's server for this Mac")
+                    status = .stopped(Self.portTakenText)
                     return
                 }
                 await connect(serverId: serverId)
@@ -60,7 +60,7 @@ final class ServerController {
             return
         }
         for _ in 0..<120 {
-            if let serverId = await health(), listenerIsOurs() {
+            if let serverId = await health(), await listenerIsOurs() {
                 restarts = 0
                 await connect(serverId: serverId)
                 return
@@ -69,6 +69,10 @@ final class ServerController {
         }
         status = .stopped("KrewBot didn't start on this Mac. Quit and reopen KrewBot. (Details for support are in ~/Library/Logs/KrewBot/server.log.)")
     }
+
+    /// When another program holds KrewBot's port (one that can't answer with this Mac's host token).
+    static let portTakenText =
+        "Another program on this Mac is using KrewBot's connection, so KrewBot can't start. Restart the Mac, then reopen KrewBot."
 
     /// The recovery text when the host token is missing.
     static let olderVersionText =
@@ -124,18 +128,36 @@ final class ServerController {
         return true
     }
 
-    /// Whether the server answering on the port is this app's own: the one it started, or its bundled `krewbot-server`
-    /// (a debug build also uses one started from the terminal).
-    private func listenerIsOurs() -> Bool {
+    /// Whether the server answering on the port is KrewBot's for this Mac: it answers the host-token challenge (one
+    /// started by the app or from the terminal alike), or it's the one this app started, or its bundled `krewbot-server`
+    /// (an older one, from before the challenge). A debug build takes any.
+    private func listenerIsOurs() async -> Bool {
         #if DEBUG
         return true
         #else
+        if await answersChallenge() { return true }
         guard let pid = Self.listeningPid(port: Self.port) else { return false }
         if let p = process, p.isRunning, p.processIdentifier == pid { return true }
         let ours = Bundle.main.resourceURL!.appendingPathComponent("server/krewbot-server").resolvingSymlinksInPath().path
         guard let path = Self.executablePath(pid) else { return false }
         return URL(fileURLWithPath: path).resolvingSymlinksInPath().path == ours
         #endif
+    }
+
+    /// The server's answer to a fresh nonce, checked against the host token in the data folder.
+    private func answersChallenge() async -> Bool {
+        let tokenURL = Self.dataDir.appendingPathComponent("host-token")
+        guard let token = try? String(contentsOf: tokenURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else { return false }
+        let nonce = HostProof.nonce()
+        var parts = URLComponents(url: baseURL.appendingPathComponent("health"), resolvingAgainstBaseURL: false)!
+        parts.queryItems = [URLQueryItem(name: "challenge", value: nonce)]
+        var r = URLRequest(url: parts.url!)
+        r.timeoutInterval = 1
+        guard let (data, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let body = try? JSONDecoder().decode([String: AnyCodableValue].self, from: data),
+              case .string(let proof) = body["proof"] else { return false }
+        return HostProof.verify(proof: proof, token: token, nonce: nonce)
     }
 
     /// The process listening on a local TCP port (lsof, which every Mac has).

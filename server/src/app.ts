@@ -6,7 +6,7 @@ import { LogoCache, type Resolver } from "./apps/logos.ts";
 import { McpRegistry } from "./apps/registry.ts";
 import { ComposioClient } from "./apps/composio.ts";
 import { DEFAULT_PORTS, encodePairingLink, type PublicJwk } from "./protocol/http.ts";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Approvals } from "./approvals/approvals.ts";
@@ -2065,6 +2065,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
 
   // ---- host device ----
   const hostTokenPath = join(paths.dataDir, "host-token");
+  servers.hostToken = () => {
+    try {
+      return readFileSync(hostTokenPath, "utf8").trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const host = await devices.ensureHostDevice(onMac ? "This Mac" : "This server", onMac ? "mac" : "cli");
   if (host) writeFileSync(hostTokenPath, host.token, { mode: 0o600 });
   else if (!existsSync(hostTokenPath)) {
