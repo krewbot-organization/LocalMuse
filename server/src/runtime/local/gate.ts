@@ -97,6 +97,16 @@ export class LocalGate {
         return res;
       }
       const reader = res.body.getReader();
+      // The caller went away (its turn stopped, OpenCode exited) without reading to the end: the slot is free at
+      // once (else the idle unload never runs), and llama-server stops writing the answer.
+      req.signal.addEventListener(
+        "abort",
+        () => {
+          release();
+          reader.cancel().catch(() => {});
+        },
+        { once: true },
+      );
       const stream = new ReadableStream<Uint8Array>({
         pull: async (c) => {
           try {
@@ -226,6 +236,11 @@ export class LocalGate {
   /** A call runs, or waits for the model or a slot. */
   get busy(): boolean {
     return this.waiting > 0 || this.queue.length > 0 || this.slots.some((s) => s.busy);
+  }
+
+  /** For the logs: calls waiting for the model and for a slot, and the slots running one. */
+  state() {
+    return { waitingForModel: this.waiting, queued: this.queue.length, slotsBusy: this.slots.filter((s) => s.busy).length };
   }
 
   /** The slot caches are llama-server's: a new one (another model) starts without them. */

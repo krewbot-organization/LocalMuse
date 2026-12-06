@@ -147,6 +147,53 @@ test("the queue: one slot; the person's chat goes before background calls; waiti
   upstream.stop(true);
 });
 
+// Seen on a base M2: with Keep loaded off, llama-server stayed loaded long after the last call. A call whose caller
+// went away (its turn stopped, OpenCode exited) without reading its answer to the end kept its slot busy, so the
+// idle unload never ran.
+test("a call whose caller goes away frees its slot at once, and stops llama-server's answer", async () => {
+  let upstreamCancelled = false;
+  const upstream = Bun.serve({
+    port: 0,
+    fetch(req) {
+      if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
+      return new Response(
+        new ReadableStream({
+          async pull(c) {
+            await Bun.sleep(50);
+            c.enqueue(new TextEncoder().encode('data: {"choices":[]}\n\n'));
+          },
+          cancel() {
+            upstreamCancelled = true;
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  });
+  let used = 0;
+  const gate = new LocalGate({
+    ready: async () => ({ url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1 }),
+    crashed: async () => {},
+    first: () => true,
+    activity() {},
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used: () => void used++,
+  });
+  const caller = new AbortController();
+  const res = await gate.handle(
+    new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ stream: true }), signal: caller.signal }),
+    "/v1/chat/completions",
+  );
+  expect(res.ok).toBe(true);
+  expect(gate.busy).toBe(true);
+  caller.abort(); // its answer is never read
+  await Bun.sleep(300);
+  expect(gate.busy).toBe(false);
+  expect(used).toBe(1);
+  expect(upstreamCancelled).toBe(true);
+  upstream.stop(true);
+});
+
 // Seen on a base M2: the card went once llama-server had loaded, and the first reply then read KrewBot's prompt
 // for minutes behind only typing dots.
 test("a call that waited for the load: the model shows as loading until that call is done", async () => {

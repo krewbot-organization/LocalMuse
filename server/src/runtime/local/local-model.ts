@@ -294,10 +294,13 @@ export class LocalModel {
   private idleCheck() {
     if (!this.loaded) return;
     if (!this.d.active()) return this.unload();
-    if (!this.d.keepLoaded() && !this.gate.busy && this.now() - this.lastUsed >= UNLOAD_AFTER_MS) {
+    const idleMs = this.now() - this.lastUsed;
+    if (!this.d.keepLoaded() && !this.gate.busy && idleMs >= UNLOAD_AFTER_MS) {
       log.info("unloading the model after 10 minutes unused");
-      this.unload();
+      return this.unload();
     }
+    if (!this.d.keepLoaded())
+      log.debug("the model stays loaded", { busy: this.gate.busy, ...this.gate.state(), idleSeconds: Math.round(idleMs / 1000) });
   }
 
   private set(state: State) {
