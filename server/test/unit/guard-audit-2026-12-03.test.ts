@@ -1,6 +1,7 @@
 // Security audit 2026-12-03: uploads read like curl and wget read them (#35), gh and git matched on their subcommand
 // (#40), and the sandbox refusing Apple Events, the Shortcuts command and persistence at the kernel's level (#9, UX 5).
 import { describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
 import { sandboxHint } from "../../src/permissions/access.ts";
 import { evaluate, type GuardContext } from "../../src/permissions/guard.ts";
 import { canAlways, outsideAsk } from "../../src/permissions/kinds.ts";
@@ -132,6 +133,41 @@ describe("full access on a Mac: what its tools still don't edit goes through the
       scope: "",
     });
     expect(canAlways("edit-git-config", "")).toBe(true);
+  });
+});
+
+describe("deleting the user's own files in full access (owner, 2026-12-06)", () => {
+  const closed: GuardContext = { ...full, appsViaServer: true, fullAccessClosed: fullAccessClosedEdits(HOME) };
+  // The card reads the command's words as the shell would, with this machine's home folder.
+  const H = homedir();
+  const ws = `${H}/KrewBot/workspace`;
+  test("inside one folder: an Always for that folder", () => {
+    for (const [command, scope] of [
+      ["rm ~/Documents/old.pdf", "~/Documents"],
+      ["rm -r ~/Downloads/installer-folder ~/Downloads/a.zip", "~/Downloads"],
+      [`rm -f '${H}/Library/Mobile Documents/com~apple~CloudDocs/x.txt'`, "~/Library/Mobile Documents"],
+    ] as const) {
+      expect(outsideAsk(command, ws, H)).toEqual({ kind: "delete-user-files", scope });
+      expect(canAlways("delete-user-files", scope)).toBe(true);
+    }
+  });
+  test("a whole folder, the home folder, a wildcard over one, or several: always asks", () => {
+    for (const command of [
+      "rm -rf ~",
+      "rm -rf ~/Documents",
+      "rm -r ~/Documents/*",
+      "rm -rf ~/*",
+      "rm ~/Documents/a ~/Desktop/b",
+      `rm -fr ${H}/`,
+    ])
+      expect([command, outsideAsk(command, ws, H)]).toEqual([command, { kind: "wipe-folder", scope: "" }]);
+    expect(canAlways("wipe-folder", "")).toBe(false);
+  });
+  test("the agent's own tools send them to the card; other deletes stay its own", () => {
+    expect(verdict("rm ~/Documents/old.pdf", closed)).toMatchObject({ tier: "deny", block: "sandbox" });
+    expect(verdict("rm -rf ~", closed)).toMatchObject({ tier: "deny" });
+    expect(verdict("rm ~/old-notes.txt", closed).tier).not.toBe("deny");
+    expect(outsideAsk("rm ~/old-notes.txt", ws, H)).toBeUndefined();
   });
 });
 

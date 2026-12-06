@@ -71,6 +71,8 @@ describe.skipIf(process.platform !== "darwin")("full access", () => {
     expect(existsSync(join(home, "Documents/notes/a.txt"))).toBe(true);
     expect(existsSync(join(home, "Downloads/b.zip"))).toBe(true);
     expect(existsSync(join(home, "Desktop"))).toBe(true);
+    // A folder of its own in the home folder (not one of the user's) is still its own to delete, and its caches.
+    expect(run(p, `mkdir -p '${home}/old-project/src' && rm -r '${home}/old-project'`).exitCode).toBe(0);
     // Its own caches are still its own to delete.
     expect(run(p, `mkdir -p '${home}/Library/Caches/x' && rm -r '${home}/Library/Caches/x'`).exitCode).toBe(0);
   });

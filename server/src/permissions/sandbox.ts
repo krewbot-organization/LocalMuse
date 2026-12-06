@@ -106,6 +106,8 @@ const FILES = new Set([
  * the home folder): nothing in these, and none of the home folder's own folders. Changing a file stays open.
  */
 export const FULL_ACCESS_KEEP = ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library/Mobile Documents"];
+/** The home folder's own folders, which full access never deletes (their contents: FULL_ACCESS_KEEP's). */
+const HOME_FOLDERS = ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library", "Applications", "Public"];
 /**
  * Nothing starts by itself later, in either mode (the forbidden list's persistence group, at the kernel's level,
  * security audit #9): no launchd jobs, no crontab (its files; macOS also refuses a sandboxed setuid crontab).
@@ -193,7 +195,7 @@ export function fullAccessProfile(p: SandboxPaths, opts: { card?: boolean } = {}
     ? ""
     : `(deny appleevent-send)
 (deny file-write-unlink
-  (literal ${home}) (regex #"^${p.home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/[^./][^/]*$")
+  (literal ${home}) ${HOME_FOLDERS.map((f) => `(literal ${q(`${p.home}/${f}`)})`).join(" ")}
   ${FULL_ACCESS_KEEP.map(at).join(" ")})`;
   return `(version 1)
 (allow default)

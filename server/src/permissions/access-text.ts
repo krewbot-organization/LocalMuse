@@ -180,7 +180,7 @@ take it out of the sandbox. Don't give up or tell the user you can't; ask with a
   and the rest, use the mac_* tools.
 - **Full access still closes,** for your own tools: credential stores, KrewBot's own files, the shell startup
   files (\`~/.zshrc\`, \`~/.zshenv\`, \`~/.bash_profile\`, fish's config…), git's global config (\`git config
-  --global\`, \`~/.gitconfig\`, \`~/.config/git\`) and deleting the user's own files (Desktop, Documents, Downloads…).
+  --global\`, \`~/.gitconfig\`, \`~/.config/git\`) and deleting the user's own files (Desktop, Documents, Downloads…) (the card can be set to Always for one folder; deleting a whole folder, or the home folder, always asks).
   For those, call ${OUTSIDE_SANDBOX_TOOL} with the command: its card runs it. Prefer a repository's own
   \`git config\` (no card).
 - The forbidden list still applies to both.

@@ -10,6 +10,7 @@ import { CATALOG, MESSAGES } from "../connections/connections.ts";
 import type { ConnectionId } from "../protocol/models.ts";
 import { shellWords } from "../vault/plain-send.ts";
 import { commandHosts } from "../vault/vault.ts";
+import { FULL_ACCESS_KEEP } from "./sandbox.ts";
 
 export type Scope = "none" | "folder" | "host" | "account" | "app" | "recipient" | "site" | "connection" | "tool" | "name";
 
@@ -38,6 +39,10 @@ export const KINDS = {
   "app-preferences": { name: "Change app preferences", scope: "app" },
   "control-system": { name: "Change system services, disks or network", scope: "none" },
   "delete-files": { name: "Delete folders", scope: "folder" },
+  // Full access on a Mac (security review 2026-12-06): deleting in the user's own folders goes through
+  // run_outside_sandbox, with an Always per folder; wiping a whole one, or the home folder, always asks.
+  "delete-user-files": { name: "Delete in your folders", scope: "folder" },
+  "wipe-folder": { name: "Delete a whole folder of yours", noAlways: true, scope: "none" },
   "read-secrets-file": { name: "Read a secrets file", scope: "folder" },
   "edit-git-config": { name: "Change your git settings", scope: "none" },
   // Ask-only: an Always with no scope would let any command through a pipe into sh.
@@ -114,6 +119,7 @@ export function canAlways(id: string | undefined, scope = ""): boolean {
   if (scope === "") return false;
   // A folder: below the home folder or elsewhere, never the home folder, a parent of it, or ~/Library (cookies,
   // keychains and app data live there).
+  if (id === "delete-user-files") return FULL_ACCESS_KEEP.some((f) => scope === `~/${f}`);
   if (k.scope === "folder") return scope.startsWith("~/") ? !/^~\/Library(\/|$)/.test(scope) : scope.startsWith("/") && scope !== "/";
   // A host: a real name, not a bare top-level domain (an Always for "com" would cover every .com host).
   if (k.scope === "host" || k.scope === "site") return scope.includes(".");
@@ -380,6 +386,8 @@ export function outsideAsk(
     const app = one([...script.matchAll(/tell (?:app|application) "([^"]+)"/gi)].map((m) => m[1]!.trim()));
     return app ? { kind: "control-apps", scope: app } : undefined;
   }
+  const deleting = deleteAsk(words, dir, home);
+  if (deleting) return deleting;
   // git's global config (security review 2026-12-06): full access doesn't edit it, the card does, with its Always.
   if (program === "git" && words[1] === "config" && words.includes("--global")) return { kind: "edit-git-config", scope: "" };
   if (words[0] !== "open" && words[0] !== "/usr/bin/open") return undefined;
@@ -424,4 +432,30 @@ export function outsideAsk(
   };
   const scope = one(targets.map(kindOf));
   return scope ? { kind: "open-apps", scope } : undefined;
+}
+
+/**
+ * `rm` of the user's own files (security review 2026-12-06): inside one of the folders full access doesn't delete in,
+ * "Delete in your folders" with an Always for that folder; the folder itself, the home folder or a folder of it, a
+ * wildcard over one, or files in several of them: "Delete a whole folder of yours", which always asks.
+ */
+export function deleteAsk(words: string[], cwd: string, home: string): { kind: KindId; scope: string } | undefined {
+  if (words[0]?.split("/").pop() !== "rm" || !home) return undefined;
+  const targets = words.slice(1).filter((w) => !w.startsWith("-"));
+  const abs = targets.map((w) => resolve(cwd, w === "~" || w.startsWith("~/") ? home + w.slice(1) : w));
+  const folders = new Set<string>();
+  for (const [i, p] of abs.entries()) {
+    if (p === home || dirname(p) === home) {
+      if (p === home || /[*?[]/.test(targets[i]!) || FULL_ACCESS_KEEP.includes(p.slice(home.length + 1)))
+        return { kind: "wipe-folder", scope: "" };
+      continue;
+    }
+    const f = FULL_ACCESS_KEEP.find((k) => p === `${home}/${k}` || p.startsWith(`${home}/${k}/`));
+    if (!f) continue;
+    const rest = p.slice(`${home}/${f}`.length);
+    if (!rest || /^\/[*?]+$/.test(rest)) return { kind: "wipe-folder", scope: "" };
+    folders.add(`~/${f}`);
+  }
+  if (folders.size > 1) return { kind: "wipe-folder", scope: "" };
+  return folders.size ? { kind: "delete-user-files", scope: [...folders][0]! } : undefined;
 }

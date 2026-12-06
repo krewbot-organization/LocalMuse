@@ -103,6 +103,22 @@ describe("run_outside_sandbox", () => {
     const git = await pendingFor("git config --global");
     expect(git).toMatchObject({ kind: "edit-git-config", offersAlways: true });
     await t.host.call("approvals.decide", { id: git.id, decision: "reject" });
+    // Deleting in one of the user's folders: an Always for that folder; a whole folder always asks (owner,
+    // 2026-12-06). Rejected here: nothing is deleted.
+    expect(await agentCalls({ command: "rm ~/Documents/krewbot-test-nothing.pdf", reason: "clean up" })).toContain("queued as #");
+    const del = await pendingFor("krewbot-test-nothing.pdf");
+    expect(del).toMatchObject({
+      kind: "delete-user-files",
+      scope: "~/Documents",
+      offersAlways: true,
+      alwaysLabel: "Always allow deleting in ~/Documents",
+    });
+    await t.host.call("approvals.decide", { id: del.id, decision: "reject" });
+    expect(await agentCalls({ command: "rm -rf ~/Documents/*", reason: "clean up" })).toContain("queued as #");
+    const wipe = await pendingFor("rm -rf ~/Documents/*");
+    expect(wipe).toMatchObject({ kind: "wipe-folder" });
+    expect(wipe.offersAlways).toBeUndefined();
+    await t.host.call("approvals.decide", { id: wipe.id, decision: "reject" });
     // A file in a folder macOS guards is copied from KrewBot's side, with no card: the engine doesn't have
     // KrewBot's macOS permissions. (Only where the engine is sandboxed: macOS.)
     if (process.platform === "darwin") await guardedFolderCopy();

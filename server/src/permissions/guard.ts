@@ -1,6 +1,6 @@
 import { isAbsolute, normalize, resolve } from "node:path";
 import { expandHome, forbiddenGroup, matchRule, strictest, type CompiledPolicy, type Tier } from "./policy.ts";
-import { commandScope, folderOf, KINDS, type KindId } from "./kinds.ts";
+import { commandScope, deleteAsk, folderOf, KINDS, type KindId } from "./kinds.ts";
 import { parseShell } from "./shell-parse.ts";
 import { sendsData } from "./uploads.ts";
 
@@ -124,6 +124,9 @@ function evaluateBash(command: string, ctx: GuardContext): Verdict {
       .map((form) => matchRule(ctx.policy.bash, form))
       .reduce((a, b) => (strictest(a.tier, b.tier) === b.tier && b.tier !== a.tier ? b : a));
     if (rule.tier === "allow" && sendsData(expanded)) rule = { tier: "ask", kind: "upload" };
+    // Full access doesn't delete in the user's own folders, nor wipe one (security review 2026-12-06): the card does.
+    if (ctx.fullAccessClosed && deleteAsk(plain.split(" "), ctx.cwd, ctx.policy.home))
+      return { tier: "deny", block: "sandbox", reason: "Deleting the user's own files goes through run_outside_sandbox", action: command };
     // Full access doesn't edit git's global config (security review 2026-12-06): its card does.
     if (ctx.fullAccessClosed && /^git config\b.*\s--global\b/.test(subcommandForm(plain)))
       return {
