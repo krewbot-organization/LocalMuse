@@ -20,7 +20,11 @@ if [ -z "$gw" ]; then
   case "$host" in *:*) gw="$host" ;; *[!0-9.]*) ;; *) gw="$host" ;; esac
 fi
 for a in $gw; do
-  case "$a" in *:*) ;; *[!0-9.]* | "") echo "firewall: the gateway must be an address, not a name ($a)" >&2; exit 1 ;; esac
+  # An IPv6 address is hex digits and colons only: anything else would be written into the ruleset as it is.
+  case "$a" in
+    *:*) case "$a" in *[!0-9a-fA-F:]*) echo "firewall: the gateway must be an address, not a name ($a)" >&2; exit 1 ;; esac ;;
+    *[!0-9.]* | "") echo "firewall: the gateway must be an address, not a name ($a)" >&2; exit 1 ;;
+  esac
 done
 dns=$(awk '/^nameserver/ {print $2}' /etc/resolv.conf | tr '\n' ' ')
 
