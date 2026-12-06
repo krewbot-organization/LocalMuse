@@ -2,6 +2,8 @@
 // something is blocked, the hint after a sandbox block in a command's output, and (access-text.ts) the
 // `access` manual page and the prompt's Access section, generated from the rules in code.
 
+import { INSTALL_FOLDERS } from "./sandbox.ts";
+
 /** The card for anything the sandbox blocks: runs one command outside it, or turns full access on. */
 export const OUTSIDE_SANDBOX_TOOL = "run_outside_sandbox";
 /** "Use this file": copies one file from outside the sandbox into the workspace. */
@@ -41,6 +43,9 @@ export function sandboxHint(output: string, homes: string[], roots: string[]): s
   if (!output.includes(NOT_PERMITTED)) return undefined;
   for (const line of output.split("\n")) {
     if (!line.includes(NOT_PERMITTED)) continue;
+    const install = INSTALL_FOLDERS.find((d) => line.includes(`${d}/`) || line.includes(`${d}:`) || line.includes(`${d}'`));
+    if (install)
+      return `[KrewBot] The sandbox blocked writing in ${install}: installs go outside the sandbox. Don't give up or tell the user you can't: call ${OUTSIDE_SANDBOX_TOOL} with the install command (e.g. brew install …). The user taps once, on the Mac or the iPhone. Wait for their answer.`;
     for (const home of homes) {
       const at = line.indexOf(home);
       if (at < 0) continue;

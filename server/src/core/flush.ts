@@ -1,4 +1,5 @@
 import { logger } from "./log.ts";
+import { systemBin } from "./system-bin.ts";
 
 const log = logger("flush");
 
@@ -10,7 +11,7 @@ export const FLUSH_TIMEOUT_MS = 10_000;
  * on a graceful shutdown: a suspended Machine may be stopped (an image rollout, a restart) without its memory ever
  * being written back, and staging found a wiki's git refs broken after that. Never throws.
  */
-export async function flushAll(timeoutMs = FLUSH_TIMEOUT_MS, cmd: string[] = ["sync"]): Promise<boolean> {
+export async function flushAll(timeoutMs = FLUSH_TIMEOUT_MS, cmd: string[] = [systemBin("sync")]): Promise<boolean> {
   try {
     const p = Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
     const timer = setTimeout(() => p.kill(), timeoutMs);

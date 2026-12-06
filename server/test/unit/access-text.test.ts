@@ -57,11 +57,11 @@ describe("the prompt's Access section", () => {
     expect(accessSummary({ sandboxed: false, onMac: false })).not.toContain(USE_FILE_TOOL);
   });
 
-  test("installs ask in a line only when sandboxed; with full access they happen and the reply says so (2026-11-19)", () => {
+  test("installs ask (through the card) only when sandboxed; with full access they happen and the reply says so", () => {
     const flat = (m: { sandboxed: boolean; onMac: boolean }) => accessSummary(m).replace(/\n {2}/g, " ");
-    expect(flat({ sandboxed: true, onMac: true })).toContain("and ask in a line");
+    expect(flat({ sandboxed: true, onMac: true })).toContain(`run the install with ${OUTSIDE_SANDBOX_TOOL}`);
     for (const m of modes.filter((m) => !m.sandboxed)) {
-      expect(flat(m)).not.toContain("ask in a line");
+      expect(flat(m)).not.toContain("run the install with");
       expect(flat(m)).toContain("install what the task needs without asking, and say so in your reply");
     }
   });

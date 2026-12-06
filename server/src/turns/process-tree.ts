@@ -5,8 +5,9 @@
 // over wrapping every command).
 
 /** Every live process in these trees: the roots and all their descendants. */
+import { systemBin } from "../core/system-bin.ts";
 export function treeOf(roots: number[]): number[] {
-  const r = Bun.spawnSync(["ps", "-axo", "pid=,ppid="], { stdout: "pipe", stderr: "ignore" });
+  const r = Bun.spawnSync([systemBin("ps"), "-axo", "pid=,ppid="], { stdout: "pipe", stderr: "ignore" });
   const children = new Map<number, number[]>();
   for (const line of r.stdout.toString().split("\n")) {
     const [pid, ppid] = line.trim().split(/\s+/).map(Number);

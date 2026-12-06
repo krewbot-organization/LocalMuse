@@ -41,6 +41,7 @@ import {
   type Pending,
   type Ticket,
 } from "../move/cloud.ts";
+import { systemBin } from "../core/system-bin.ts";
 
 const log = logger("migration");
 export const DEFAULT_IMAGE = "ghcr.io/krewbot-organization/krewbot:edge";
@@ -798,7 +799,7 @@ export class Migration {
     // macOS tar: no extended attributes or AppleDouble files, which GNU tar on the target doesn't want.
     const mac = process.platform === "darwin" ? ["--no-xattrs", "--no-mac-metadata"] : [];
     // Streamed as it's made (the storage folder can be hundreds of GB): no copy of it in the temp folder.
-    const p = Bun.spawn(lowPriority(["tar", "-cf", "-", ...mac, "-C", root, "-T", list]), {
+    const p = Bun.spawn(lowPriority([systemBin("tar"), "-cf", "-", ...mac, "-C", root, "-T", list]), {
       stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, COPYFILE_DISABLE: "1" },

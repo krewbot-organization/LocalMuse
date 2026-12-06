@@ -84,9 +84,17 @@ ${PERSISTENCE}
   ${p.readable.map((d) => `(subpath ${q(d)})`).join("\n  ")})
 (deny file-read* file-write*
   ${FULL_ACCESS_CLOSED.map((rel) => `(${FILES.has(rel) ? "literal" : "subpath"} ${q(`${p.home}/${rel}`)})`).join(" ")})
+(deny file-write*
+  ${INSTALL_FOLDERS.map((d) => `(subpath ${q(d)})`).join(" ")})
 ${protectedRules(p)}
 `;
 }
+
+/**
+ * Where installs go, outside the home folder: closed for writing in the sandbox (what's put there runs later as the
+ * user, the server included). Installing goes through run_outside_sandbox's card.
+ */
+export const INSTALL_FOLDERS = ["/usr/local", "/opt/homebrew", "/Users/Shared", "/Applications"];
 
 /** Full access still closes these, relative to the home folder: credential stores, read or write. */
 export const FULL_ACCESS_CLOSED = [".ssh", ".aws", ".gnupg", ".netrc", ".config/gh", ".docker/config.json", ".kube", "Library/Keychains"];

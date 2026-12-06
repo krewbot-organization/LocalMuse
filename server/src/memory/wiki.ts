@@ -4,6 +4,7 @@ import { logger } from "../core/log.ts";
 import { lowPriority } from "../core/low-priority.ts";
 import { readInside, statInside, writeInside } from "../core/no-links.ts";
 import { bulletText } from "./facts.ts";
+import { systemBin } from "../core/system-bin.ts";
 
 const log = logger("memory");
 
@@ -117,7 +118,7 @@ export class Wiki {
   constructor(
     readonly dir: string,
     readonly gitDir: string,
-    private readonly o: { now?: () => number } = {},
+    private readonly o: { now?: () => number; git?: string } = {},
   ) {}
 
   private serialized<T>(fn: () => Promise<T>): Promise<T> {
@@ -392,7 +393,7 @@ export class Wiki {
   }
 
   private async gitBytes(args: string[], input?: Uint8Array): Promise<Uint8Array> {
-    const p = Bun.spawn(lowPriority(["git", ...HARDENED, ...args]), {
+    const p = Bun.spawn(lowPriority([this.o.git ?? systemBin("git"), ...HARDENED, ...args]), {
       cwd: this.dir,
       stdin: input ?? "ignore",
       stdout: "pipe",
@@ -405,7 +406,12 @@ export class Wiki {
   }
 
   private async git(...args: string[]): Promise<string> {
-    const p = Bun.spawn(lowPriority(["git", ...HARDENED, ...args]), { cwd: this.dir, stdout: "pipe", stderr: "pipe", env: this.env() });
+    const p = Bun.spawn(lowPriority([this.o.git ?? systemBin("git"), ...HARDENED, ...args]), {
+      cwd: this.dir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: this.env(),
+    });
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     if (code !== 0) throw new Error(`git ${args[0]} failed: ${err.trim()}`);
     return out;

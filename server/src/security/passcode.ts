@@ -6,6 +6,7 @@
 // "offline app lock"): the apps keep their own slow hash of it to unlock offline, and a copy made for an
 // older version is stale.
 import { RpcError } from "../core/errors.ts";
+import { serial } from "../core/serial.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 
@@ -76,6 +77,11 @@ export class Passcode {
    * device, audit 38): its misses and waits are its own, so they never lock the owner's devices out.
    */
   async verify(code: string | undefined, device: string, guest?: string): Promise<void> {
+    // One check at a time per lock: tries sent together each see the misses before them, and the wait after them.
+    return serial(`passcode${guest ? `:${guest}` : ""}`, () => this.check(code, device, guest));
+  }
+
+  private async check(code: string | undefined, device: string, guest?: string): Promise<void> {
     const hash = kvGet(this.db, "passcode.hash");
     if (!hash)
       throw new RpcError(ErrorCodes.PasscodeNotSet, "Set a passcode in Settings first: it protects changes made from your other devices.");
