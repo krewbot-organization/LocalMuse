@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.2...v1.1.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* a Space left open no longer blanks the Mac's other pages, and the assistant doesn't claim a new Space is pinned ([#25](https://github.com/krewbot-organization/LocalMuse/issues/25)) ([cbc149f](https://github.com/krewbot-organization/LocalMuse/commit/cbc149ff64888a27a30680620479ea11b534d745))
+
 ## [1.1.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.1...v1.1.2) (2026-12-06)
 
 
