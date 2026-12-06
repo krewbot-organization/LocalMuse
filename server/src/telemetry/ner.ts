@@ -6,6 +6,8 @@ import { freemem } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "../core/log.ts";
+import { lowPriority } from "../core/low-priority.ts";
+import { systemBin } from "../core/system-bin.ts";
 import type { NameFinder } from "./telemetry.ts";
 
 const log = logger("ner");
@@ -64,7 +66,9 @@ async function find(dir: string, texts: string[], free: () => number): Promise<s
     log.debug("too little free memory to look for names: the upload waits", { free: free() });
     return undefined;
   }
-  const p = Bun.spawn(["nice", "-n", "19", process.execPath, fileURLToPath(new URL("./ner-run.ts", import.meta.url)), dir], {
+  // Work like the rest (lowPriority: below the server on Linux, killed first when memory runs out), and lower still.
+  const argv = [systemBin("nice"), "-n", "19", process.execPath, fileURLToPath(new URL("./ner-run.ts", import.meta.url)), dir];
+  const p = Bun.spawn(lowPriority(argv), {
     stdin: new Blob([JSON.stringify(texts)]),
     stdout: "pipe",
     stderr: "ignore",
