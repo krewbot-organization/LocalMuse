@@ -266,6 +266,11 @@ export const Methods = {
     }),
     result: one("approval", Approval),
   },
+  /**
+   * Try again on a card that expired because its page closed (offersRetry): the agent is asked to redo that step,
+   * which opens a fresh page and asks for a new approval. Once per card.
+   */
+  "approvals.retry": { params: Type.Object({ id: Type.Integer() }), result: one("approval", Approval) },
   /** The user's Always choices (Settings → Privacy & Security, "Set to Always by you"). */
   "always.list": { params: Empty, result: list("always", AlwaysChoice) },
   /** "Back to Ask": only the user, from Settings; no tool can. */

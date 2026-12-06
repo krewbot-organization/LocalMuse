@@ -94,6 +94,7 @@ final class FixtureTests: XCTestCase {
         let expired = try JSONDecoder().decode(Approval.self, from: load("approval-expired.json"))
         XCTAssertEqual(expired.status, .expired)
         XCTAssertEqual(expired.expiredReason, "the page was closed")
+        XCTAssertEqual(expired.offersRetry, true, "its page closed: the card offers Try again")
         // A hosted assistant's guest device: its role and Apple email, for the owner's Devices list.
         var guest = try JSONDecoder().decode(Device.self, from: load("device.json"))
         XCTAssertEqual(guest.platform, .iphone)
@@ -285,6 +286,7 @@ final class FixtureTests: XCTestCase {
             "search.query": decode(HitsResult.self),
             "approvals.list": decode(ApprovalsResult.self),
             "approvals.decide": decode(ApprovalResult.self),
+            "approvals.retry": decode(ApprovalResult.self),
             "schedules.list": decode(SchedulesResult.self),
             "schedules.setPaused": decode(ScheduleResult.self),
             "schedules.delete": decode(OkResult.self),
@@ -509,7 +511,10 @@ final class FixtureTests: XCTestCase {
     func testEvents() throws {
         struct Frame: Decodable { let params: EventEnvelope }
         let frames = try JSONDecoder().decode([Frame].self, from: load("events.json"))
-        XCTAssertEqual(frames.count, 41)
+        XCTAssertEqual(frames.count, 42)
+        // A quiet live view paused: the apps offer to resume it.
+        guard case .browserPaused("b1") = frames[41].params.event else { return XCTFail() }
+        XCTAssertNil(frames[41].params.seq)
         // A new friend's alert: the tap opens what to share with them (2026-11-27).
         guard case .alert(let friendAlert) = frames[40].params.event else { return XCTFail() }
         XCTAssertEqual(friendAlert.friendId, "3f2a9c")

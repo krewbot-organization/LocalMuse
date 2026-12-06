@@ -162,6 +162,65 @@ describe("watching as video", () => {
   });
 });
 
+function pausing() {
+  let clock = 1_000_000;
+  let emit: ((f: unknown) => void) | undefined;
+  const sent: string[] = [];
+  const params: { m: string; p?: unknown }[] = [];
+  const cdp = {
+    close() {},
+    on(event: string, cb: (f: unknown) => void) {
+      if (event === "Page.screencastFrame") emit = cb;
+      return () => {};
+    },
+  };
+  const tab = {
+    cdp,
+    close: async () => {},
+    on() {},
+    goto: async () => {},
+    title: async () => "",
+    url: () => "about:blank",
+    send: async (m: string, p?: unknown) => (sent.push(m), params.push({ m, p }), {}),
+    viewport: async () => ({ width: 1280, height: 832 }),
+    screenshot: async () => Buffer.from("jpeg"),
+    wheel: async () => {},
+    selected: async () => false,
+    typing: async () => false,
+  } as unknown as Tab;
+  const engine: Engine = {
+    cdp: cdp as unknown as Engine["cdp"],
+    newTab: async () => tab,
+    setCookies: async () => {},
+    close: async () => {},
+    onClose() {},
+  };
+  const published: { type: string; browserId?: string }[] = [];
+  const b = new Browsers({
+    profileDir: join(dir, `pause-${Math.random()}`),
+    events: { publish: (e: { type: string }) => void published.push(e) } as unknown as EventHub,
+    launch: async () => engine,
+    hiddenWindows: false,
+    now: () => clock,
+  });
+  const frame = (data: string) => emit?.({ data, sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 832 } });
+  const sweep = () => (b as unknown as { sweep(): Promise<void> }).sweep();
+  const paused = () => published.filter((e) => e.type === "browser.paused").map((e) => e.browserId);
+  return { b, sent, params, frame, sweep, paused, later: (ms: number) => (clock += ms) };
+}
+
+// At most 15 frames a second everywhere (owner, 2026-12-05; was 30): the cloud's video and Chrome's screencast.
+test("the live view runs at 15 fps at most", async () => {
+  expect(TIERS[0]).toEqual({ fps: 15, kbps: 1500 });
+  for (const t of TIERS) expect(t.fps).toBeLessThanOrEqual(15);
+  const { b, params } = pausing();
+  const { id } = await b.openPage("chat", "about:blank");
+  await b.watch(id, "conn", () => true);
+  // Chrome paints at 60 a second: every 4th.
+  expect(params.find((x) => x.m === "Page.startScreencast")?.p).toMatchObject({ everyNthFrame: 4 });
+  await b.stop();
+});
+
 describe("the stream's rate adapts", () => {
   test("loss steps it down, a clean link back up; a starved CPU steps it down", () => {
     const a = new Adapter();
@@ -178,7 +237,7 @@ describe("the stream's rate adapts", () => {
     };
     // 10% of the packets NACKed: one step down at once, then the next only after the window.
     expect(second(20)).toBe(true);
-    expect(TIERS[a.tier]).toEqual({ fps: 20, kbps: 1500 });
+    expect(TIERS[a.tier]).toEqual({ fps: 12, kbps: 900 });
     expect(second(20)).toBe(false);
     while (a.tier < 2) second(20);
     // Clean: back up one step after a while.
@@ -189,5 +248,96 @@ describe("the stream's rate adapts", () => {
     // The server's own timers late twice in a row: down, whatever the link.
     for (let i = 0; i < 5; i++) second(0, 400);
     expect(a.tier).toBeGreaterThan(1);
+  });
+});
+
+// A live view nobody uses on a page that doesn't change pauses after 10 minutes (owner, 2026-12-05): the stream
+// stops so the machine can rest, and the apps are told (browser.paused) to offer "Paused, tap to resume". A page
+// that keeps changing (an agent at work) or a user at work never pauses; watching again resumes.
+describe("a quiet live view pauses", () => {
+  test("no input and no change for 10 minutes: the stream stops and the apps are told; watching again resumes", async () => {
+    const { b, sent, frame, sweep, paused, later } = pausing();
+    const { id } = await b.openPage("chat", "about:blank");
+    let frames = 0;
+    await b.watch(id, "conn", () => ++frames > 0);
+    frame("still");
+    later(9 * 60_000);
+    frame("still"); // the same picture: not a change
+    await sweep();
+    expect(paused()).toEqual([]);
+    later(60_000);
+    await sweep();
+    expect(paused()).toEqual([id]);
+    expect(sent).toContain("Page.stopScreencast");
+    const before = frames;
+    frame("still");
+    expect(frames).toBe(before);
+    // The user taps to resume: watched again, streaming, and a fresh 10 minutes.
+    await b.watch(id, "conn", () => ++frames > 0);
+    frame("still");
+    expect(frames).toBeGreaterThan(before);
+    later(9 * 60_000);
+    await sweep();
+    expect(paused()).toEqual([id]);
+    await b.stop();
+  });
+
+  test("a page that keeps changing (an agent at work) never pauses", async () => {
+    const { b, frame, sweep, paused, later } = pausing();
+    const { id } = await b.openPage("chat", "about:blank");
+    await b.watch(id, "conn", () => true);
+    for (let i = 0; i < 30; i++) {
+      frame(`picture ${i}`);
+      later(60_000);
+      await sweep();
+    }
+    expect(paused()).toEqual([]);
+    await b.stop();
+  });
+
+  test("the user's input keeps it going", async () => {
+    const { b, frame, sweep, paused, later } = pausing();
+    const { id } = await b.openPage("chat", "about:blank");
+    await b.watch(id, "conn", () => true);
+    frame("still");
+    b.setTakenOver(id, true);
+    for (let i = 0; i < 30; i++) {
+      await b.input(id, { kind: "scroll", deltaY: 100 });
+      later(60_000);
+      await sweep();
+    }
+    expect(paused()).toEqual([]);
+    await b.stop();
+  });
+
+  test("as video: the encoder stops after 10 still minutes; a changing picture keeps it", async () => {
+    const { b, sweep, paused, later } = pausing();
+    let changed: (() => void) | undefined;
+    const stopped = { n: 0 };
+    const screenVideo: ScreenVideo = {
+      stream: (_r, maxWidth, _t, onChange) => {
+        changed = onChange;
+        return { width: maxWidth, height: 728, keyframe() {}, stop: () => void stopped.n++ };
+      },
+    };
+    (b as unknown as { o: { screenVideo: ScreenVideo } }).o.screenVideo = screenVideo;
+    const { id, page } = await b.openPage("chat", "about:blank");
+    Object.assign(page, {
+      bringToFront: async () => {},
+      moveWindowToCorner: async () => {},
+      evaluate: async () => ({ x: 0, y: 87, width: 1280, height: 832, screenWidth: 1280, screenHeight: 1024 }),
+    });
+    await b.watchVideo(id, "conn", { open: true, packets: 0, sendFrame() {} }, 1170);
+    for (let i = 0; i < 15; i++) {
+      changed!();
+      later(60_000);
+      await sweep();
+    }
+    expect(paused()).toEqual([]);
+    later(10 * 60_000);
+    await sweep();
+    expect(paused()).toEqual([id]);
+    expect(stopped.n).toBe(1);
+    await b.stop();
   });
 });

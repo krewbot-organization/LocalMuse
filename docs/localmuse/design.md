@@ -1717,6 +1717,9 @@ Messages and container behaviour:
   minutes. One the user is watching closes when they stop watching. A browser that closes takes its
   pending approvals with it: they expire, the card says "the page was closed", and the agent is told it
   may ask again (an approval that simply times out still counts as a rejection). None survive a restart.
+  Such a card offers **Try again** (owner, 2026-12-05; `approvals.retry`, once per card): a new turn in its
+  chat asks the agent to redo that step ("the user asked to try … again"), which opens a fresh page and asks
+  for a new approval.
 - **Watch and take over** (live stream in the app on the Mac and iPhone, for a Mac host or a container):
   - Take-over pauses the agent; hand-back resumes it, and the agent is told (where the page is, and how many
     clicks and characters the user made there, never what they typed).
@@ -1762,14 +1765,19 @@ Messages and container behaviour:
     WebRTC video track of the same peer connection as the data channel, offered with it, so it's ready when
     the connection is. ffmpeg (in the image, built with only screen capture, scaling, still-frame dropping and
     libx264) captures the page's part of Chrome's Xvfb screen, sized to the device's view (at most 1280 px
-    wide), up to 30 fps, nothing while the page is still, low-latency settings (no B-frames, no lookahead).
-    A lost packet is asked for at once (NACK) and resent (RTX); the rate steps down on loss (30 → 20 → 12 → 6
+    wide), up to 15 fps (owner, 2026-12-05: was 30; the JPEG screencast too), nothing while the page is
+    still, low-latency settings (no B-frames, no lookahead).
+    A lost packet is asked for at once (NACK) and resent (RTX); the rate steps down on loss (15 → 12 → 8 → 6
     → 3 fps) or a starved CPU, and back up after a clean while. One page streams at a time; another watched
     at once gets JPEG frames. Opening the live view asks for a fresh key frame; the app shows the last picture,
     dimmed, at once until live video comes (aim: live within about 1 s). The iPhone and Mac apps play it
     with VideoToolbox. By capability: the server offers the track only when it can stream (hosted, ffmpeg
     present), an app asks for video (`browser.watch` `video: {width}`) only when it took the track, and an
     older app (built without media) rejects the track and still gets JPEG frames. A Mac host keeps JPEG.
+  - **A quiet live view pauses** (owner, 2026-12-05): no input from the user and no change on the page for 10
+    minutes stops its stream (video or JPEG, every watcher's), so the machine can rest; the server sends
+    `browser.paused`, and the apps show "Paused, tap to resume" until a tap watches it again. An agent at work
+    changes the page, so watching it never pauses. Paused counts as not watched: a finished task's page closes.
   - **Input doesn't wait** (2026-12-04): taps, keys and scrolls go out at once, in order, without waiting
     for the reply to the one before; the server lands them in that order; replies (keyboard, selection,
     copied text) and errors are handled as they come. iPhone and Mac, cloud and Mac host.

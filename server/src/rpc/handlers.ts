@@ -128,6 +128,11 @@ export function buildRouter(s: Services): RpcRouter {
     if (fullAccess && !s.settings.fullAccess) applyChange(s, a.chatId, { fullAccess: true }, false);
     return { approval };
   });
+  r.on("approvals.retry", ({ id }) => {
+    const approval = s.approvals.retry(id);
+    s.turns.retryApproval(approval);
+    return { approval };
+  });
   r.on("always.list", () => ({ always: s.approvals.alwaysList() }));
   r.on("always.backToAsk", ({ kind, scope }) => {
     s.approvals.backToAsk(kind, scope);

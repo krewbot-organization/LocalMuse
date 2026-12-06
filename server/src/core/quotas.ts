@@ -1,5 +1,6 @@
-// Quotas the agent should see coming: it's told at 80% and again at 95% of each one the server can
-// measure, so it tells the person before anything fails, and it can read them all at any time (resource_status).
+// Quotas the agent should see coming: it's told once, at 90% of each one the server can measure (owner,
+// 2026-12-05: one notice, saying what happens at 100%), so it tells the person before anything fails, and it can read
+// them all at any time (resource_status).
 // Quotas known only when hit (a provider's usage or credit limit, the free models' limit) are said in the chat at
 // once, in our words with what to do; there's nothing to measure ahead for them.
 import { existsSync, readFileSync, statSync, statfsSync } from "node:fs";
@@ -12,7 +13,9 @@ export interface Usage {
   limit: number;
   /** Bytes, a count (devices), or hours (the month's running hours). */
   unit: "bytes" | "count" | "hours";
-  /** What the agent can do about it, said with a warning. */
+  /** What happens at 100%, said with the warning. */
+  atLimit: string;
+  /** What the agent can do about it, said with the warning. */
   advice: string;
 }
 
@@ -23,8 +26,8 @@ export interface Usage {
 const BIGGER_PLAN =
   "a bigger plan (Plus or Pro) has more: the account's owner can change it in the KrewBot app, Settings → Plan, and it applies at the next sleep or at once with Apply now";
 
-/** The two warning levels (fractions of the limit). */
-export const LEVELS = [0.8, 0.95] as const;
+/** The warning level (a fraction of the limit): one notice per quota. */
+export const LEVELS = [0.9] as const;
 /** A level warns again only after use has gone this far back below it (no repeats from small swings). */
 const REARM = 0.05;
 /** Memory warns only when it's stayed over a level this many checks in a row (a minute apart): sustained use. */
@@ -43,8 +46,8 @@ export interface QuotaDeps {
   /** Linux's memory figures; undefined elsewhere (a Mac's "free" memory says little). */
   memory?: () => { total: number; available: number } | undefined;
   /**
-   * Hosted: this month's running hours and the month's budget (the tier's), as the gateway last told
-   * them; undefined until it has.
+   * Hosted: the running hours used and the budget (the tier's) for the current period, as the gateway last told
+   * them; undefined until it has. The gateway owns the period (when it starts and resets): only the numbers come here.
    */
   hours?: () => { used: number; budget: number } | undefined;
   /** The relay's device cap and what counts against it; undefined: no cap. */
@@ -107,10 +110,10 @@ export class Quotas {
   /** Every quota measured now. */
   measure(): Usage[] {
     const out: Usage[] = [];
-    const disk = (key: Usage["key"], label: string, path: string, advice: string) => {
+    const disk = (key: Usage["key"], label: string, path: string, atLimit: string, advice: string) => {
       try {
         const s = this.statfs(path);
-        if (s.total > 0) out.push({ key, label, used: s.total - s.free, limit: s.total, unit: "bytes", advice });
+        if (s.total > 0) out.push({ key, label, used: s.total - s.free, limit: s.total, unit: "bytes", atLimit, advice });
       } catch {
         // Not there right now (an unmounted folder): nothing to say about it.
       }
@@ -122,6 +125,7 @@ export class Quotas {
         "storage",
         `Storage folder (${storage}, the plan's limit)`,
         storage,
+        "nothing more fits in the storage folder: saving or downloading files there fails",
         `suggest large files to delete (deleting frees space at once) and ask before deleting any; ${BIGGER_PLAN}`,
       );
     if (hosted)
@@ -129,6 +133,7 @@ export class Quotas {
         "volume",
         "Assistant's disk (memory, workspace, settings)",
         this.d.volume,
+        "the assistant can't save its memory, files, chats or settings any more, and stops working properly",
         "move large files to the storage folder if there is one, or suggest what to delete and ask first",
       );
     if (hosted && this.d.scratch)
@@ -136,6 +141,7 @@ export class Quotas {
         "scratch",
         `Scratch disk (${this.d.scratch}, emptied on restart)`,
         this.d.scratch,
+        "temporary files can't be written: downloads, builds and conversions that use it fail",
         "delete temporary files you made there; work on large files in the storage folder instead",
       );
     const mem = hosted ? this.d.memory?.() : undefined;
@@ -146,17 +152,20 @@ export class Quotas {
         used: mem.total - mem.available,
         limit: mem.total,
         unit: "bytes",
+        atLimit: "the machine is out of memory: a heavy job, the browser or the assistant itself can be stopped",
         advice: `stop or avoid heavy jobs (check free memory and file sizes before one); ${BIGGER_PLAN}`,
       });
     const hours = hosted ? this.d.hours?.() : undefined;
     if (hours && hours.budget > 0)
       out.push({
         key: "hours",
-        label: "Running hours this month (resets on the 1st, UTC)",
+        label: "Running hours this period (the plan's budget)",
         used: hours.used,
         limit: hours.budget,
         unit: "hours",
-        advice: `past them the check-ins stop and tasks run at most hourly; at 120% nothing wakes you, not even the user, until the 1st (UTC); running less (fewer or rarer tasks) saves hours; ${BIGGER_PLAN}`,
+        atLimit:
+          "the check-ins stop and scheduled tasks run at most hourly; at 120% nothing wakes you, not even the user, until the period resets",
+        advice: `running less (fewer or rarer tasks) saves hours; ${BIGGER_PLAN}`,
       });
     const dev = this.d.devices?.();
     if (dev) {
@@ -167,6 +176,7 @@ export class Quotas {
           used: dev.use.mac,
           limit: dev.cap.mac,
           unit: "count",
+          atLimit: "a new Mac can't pair",
           advice: "a new Mac needs one removed first (Settings → Devices)",
         });
       if (dev.cap.mobile > 0)
@@ -176,6 +186,7 @@ export class Quotas {
           used: dev.use.mobile,
           limit: dev.cap.mobile,
           unit: "count",
+          atLimit: "a new iPhone or iPad can't pair",
           advice: "a new iPhone or iPad needs one removed first (Settings → Devices)",
         });
     }
@@ -196,7 +207,9 @@ export class Quotas {
       if (level > told) {
         if (u.key === "memory" && this.memoryRun < MEMORY_CHECKS) continue;
         this.told.set(u.key, level);
-        this.notes.push(`${u.label}: ${pct(f)} used (${amount(u)}). What to do: ${u.advice}. Tell the user now, before anything fails.`);
+        this.notes.push(
+          `${u.label}: ${pct(f)} used (${amount(u)}). At 100%, ${u.atLimit}. What to do: ${u.advice}. Tell the user now, before anything fails.`,
+        );
       } else if (told >= 0 && f < LEVELS[told]! - REARM) {
         // Back down: the level can warn again.
         let keep = -1;

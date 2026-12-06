@@ -739,6 +739,11 @@ export const Approval = Type.Object({
   expiredReason: Type.Optional(
     Type.String({ description: "Why it expired before its time, e.g. its browser page closed. Absent: it timed out" }),
   ),
+  offersRetry: Type.Optional(
+    Type.Boolean({
+      description: "Expired because its page closed: the card offers Try again (approvals.retry), which asks the agent to redo that step",
+    }),
+  ),
   draft: Type.Optional(
     Type.String({
       description:

@@ -39,5 +39,6 @@
  {"jsonrpc": "2.0", "method": "event", "params": {"type": "friend.upserted", "seq": 64, "friend": {"id": "3f2a9c", "name": "Marco", "theirName": "Marco Rossi", "status": "friends", "sharing": {"mode": "on-request", "calendar": "free-busy", "spaces": ["trips"], "note": "Happy to share plans", "label": "Marco"}, "createdAt": 1794296400000, "updatedAt": 1794296400000}}},
  {"jsonrpc": "2.0", "method": "event", "params": {"type": "friend.message", "seq": 65, "message": {"id": "9b1c0d2e", "friendId": "3f2a9c", "conversationId": "c0ffee00c0ffee00", "direction": "out", "kind": "ask", "text": "Is Marco free Thursday evening?", "createdAt": 1794210200000, "delivered": true}}},
  {"jsonrpc": "2.0", "method": "event", "params": {"type": "friend.conversation", "seq": 66, "conversation": {"id": "c0ffee00c0ffee00", "friendId": "3f2a9c", "direction": "out", "state": "done", "turns": 2, "request": "Is Marco free Thursday evening?", "result": "Marco's free Thursday after 7.", "createdAt": 1794296400000, "updatedAt": 1794296460000}}},
- {"jsonrpc": "2.0", "method": "event", "params": {"type": "alert", "chatId": "0mh8x2k1a0abcdefghijkl", "friendId": "3f2a9c", "title": "Marco is now your friend", "body": "Choose what to share with them."}}
+ {"jsonrpc": "2.0", "method": "event", "params": {"type": "alert", "chatId": "0mh8x2k1a0abcdefghijkl", "friendId": "3f2a9c", "title": "Marco is now your friend", "body": "Choose what to share with them."}},
+ {"jsonrpc": "2.0", "method": "event", "params": {"type": "browser.paused", "browserId": "b1"}}
 ]

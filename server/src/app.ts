@@ -9,7 +9,7 @@ import { DEFAULT_PORTS, encodePairingLink, type PublicJwk } from "./protocol/htt
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { Approvals } from "./approvals/approvals.ts";
+import { Approvals, PAGE_CLOSED } from "./approvals/approvals.ts";
 import { AttachmentStore } from "./attachments/attachment-store.ts";
 import { ChatStore } from "./chats/chat-store.ts";
 import { completeCard, findCard, takeSkippedNotes } from "./chats/cards.ts";
@@ -764,7 +764,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const transcripts = new Transcripts((id) => chats.parentOf(id));
   const approvals = new Approvals(db, events);
   // No browser outlives the server: approvals still waiting on one from before can't apply any more.
-  approvals.expire("the page was closed (KrewBot restarted)", (tool, key) => browserApprovalOf(tool, key) !== undefined);
+  approvals.expire(`${PAGE_CLOSED} (KrewBot restarted)`, (tool, key) => browserApprovalOf(tool, key) !== undefined);
   const logos = new LogoCache(join(paths.dataDir, "logos"), opts.logoFetch?.fetch, undefined, opts.logoFetch?.resolve);
   const composio = new ComposioClient(() => settings.composioKey(), opts.composioUrl);
   const connectors = new Connectors(db, secrets, events, approvals, opts.clock, settingsFile, {
@@ -827,7 +827,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       return [...closedPorts, ...(p ? [p.internal, p.lan, p.tailnet] : [])].filter((n): n is number => !!n);
     },
     // An approval for a page that's gone can't apply to it any more: it expires, and the card says why.
-    onClosed: (id, chatId) => void approvals.expire("the page was closed", (tool, key) => browserApprovalOf(tool, key) === id, chatId),
+    onClosed: (id, chatId) => void approvals.expire(PAGE_CLOSED, (tool, key) => browserApprovalOf(tool, key) === id, chatId),
     // The container ships no Chrome yet: it keeps the downloaded Chromium until the setting says otherwise.
     engine: browserEngine,
     // Off only where it can't work (a container blocks user namespaces): checked, not assumed from onMac.

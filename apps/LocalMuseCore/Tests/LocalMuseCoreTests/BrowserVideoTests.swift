@@ -188,6 +188,35 @@ final class BrowserVideoTests: XCTestCase {
         XCTAssertEqual(s.browserFrames["b1"]?.live, true)
     }
 
+    /// A quiet live view paused on the server (owner, 2026-12-05): its picture dims under "Paused, tap to resume", and
+    /// nothing watches it again (a view opening, a reconnect) until the user resumes it.
+    @MainActor
+    func testAPausedLiveViewWaitsForATapToResume() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = Session(credentials: ServerCredentials(serverId: "s1", name: "Muse", token: "t", addresses: [], fingerprint: "f", deviceId: "d1"),
+                        cacheDirectory: dir)
+        s.stop() // no connection: a call to the server fails at once
+        s.apply(try JSONDecoder().decode(EventEnvelope.self, from: Data("""
+            {"type": "browser.frame", "browserId": "b1", "data": "AAAA", "width": 1280, "height": 832}
+            """.utf8)))
+        s.apply(try JSONDecoder().decode(EventEnvelope.self, from: Data(#"{"type": "browser.paused", "browserId": "b1"}"#.utf8)))
+        XCTAssertEqual(s.pausedBrowsers, ["b1"])
+        XCTAssertEqual(s.browserFrames["b1"]?.live, false, "the last picture stays, dimmed")
+        // Another view opening on it doesn't restart the stream (no connection here: a watch would throw).
+        try await s.watchBrowser("b1")
+        XCTAssertEqual(s.pausedBrowsers, ["b1"])
+        // The tap: it watches again (and, with no connection, says so and stays paused).
+        do {
+            try await s.resumeBrowser("b1")
+            XCTFail("resuming watches again")
+        } catch {}
+        XCTAssertEqual(s.pausedBrowsers, ["b1"])
+        await s.unwatchBrowser("b1")
+        s.apply(try JSONDecoder().decode(EventEnvelope.self, from: Data(#"{"type": "browser.closed", "browserId": "b1"}"#.utf8)))
+        XCTAssertEqual(s.pausedBrowsers, [])
+    }
+
     /// Input goes out without waiting for the last reply, in order, each reply to its own callback.
     @MainActor
     func testInputIsSentWithoutWaitingInOrder() async throws {

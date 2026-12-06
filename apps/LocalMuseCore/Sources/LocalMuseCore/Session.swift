@@ -81,6 +81,9 @@ public final class Session {
     /// The latest picture of each browser being watched (a JPEG frame, or a video frame from a hosted assistant); a
     /// browser watched before keeps its last one, not live, so a live view opens on it at once (design §14).
     public private(set) var browserFrames: [String: BrowserFrame] = [:]
+    /// Browsers whose live view paused (nobody used it on a still page for 10 minutes): the views say "Paused, tap
+    /// to resume" until resumeBrowser. A paused view stays paused when it's opened again or the connection comes back.
+    public private(set) var pausedBrowsers: Set<String> = []
     /// Each Space's latest save (saveSpaceState), which reads wait for.
     private var spaceSaves: [String: Task<Void, Error>] = [:]
     /// Live views watching each browser (watchBrowser / unwatchBrowser).
@@ -1516,6 +1519,12 @@ public final class Session {
         case .browserClosed(let id):
             browsers.removeAll { $0.id == id }
             browserFrames[id] = nil
+            pausedBrowsers.remove(id)
+        case .browserPaused(let id):
+            // The stream stopped: its last picture stays, dimmed, under "Paused".
+            pausedBrowsers.insert(id)
+            browserFrames[id]?.live = false
+            if videoBrowser == id { videoBrowser = nil }
         case .browserFrame(let id, let data, let width, let height):
             if let jpeg = Data(base64Encoded: data) { browserFrames[id] = BrowserFrame(jpeg: jpeg, width: width, height: height) }
         case .macCall(let callId, let tool, let args):
@@ -1810,6 +1819,10 @@ public final class Session {
                        details: Bool = false) async throws {
         _ = try await conn().decide(approvalId, approve: approve, fullAccess: fullAccess ? true : nil, always: always ? true : nil, text: text,
                                     details: details ? true : nil)
+    }
+    /// Try again on a card that expired because its page closed: the agent opens the page again and asks anew.
+    public func retryApproval(_ approvalId: Int) async throws {
+        _ = try await conn().retryApproval(approvalId)
     }
     /// Loads the user's Always choices (Settings → Privacy & Security).
     public func loadAlwaysChoices() async {
@@ -2342,6 +2355,8 @@ public final class Session {
         let before = browserWatchCalls[id]
         let call = Task { () -> Error? in
             _ = await before?.value
+            // Paused: nothing is watched until the user resumes it.
+            guard !pausedBrowsers.contains(id) else { return nil }
             do { try await watch(id, on: conn()) } catch { return error }
             return nil
         }
@@ -2371,13 +2386,30 @@ public final class Session {
         await call.value
     }
 
-    /// A new connection has no watches: the live views open now watch again (after dozing, say).
+    /// "Paused, tap to resume": the live views open on this browser stream again.
+    public func resumeBrowser(_ id: String) async throws {
+        guard pausedBrowsers.remove(id) != nil, browserWatches[id] != nil else { return }
+        let before = browserWatchCalls[id]
+        let call = Task { () -> Error? in
+            _ = await before?.value
+            guard browserWatches[id] != nil else { return nil }
+            do { try await watch(id, on: conn()) } catch { return error }
+            return nil
+        }
+        browserWatchCalls[id] = Task { _ = await call.value }
+        if let error = await call.value {
+            pausedBrowsers.insert(id)
+            throw error
+        }
+    }
+
+    /// A new connection has no watches: the live views open now watch again (after dozing, say). Not a paused one.
     private func rewatchBrowsers(_ c: Connection) {
-        for id in browserWatches.keys {
+        for id in browserWatches.keys where !pausedBrowsers.contains(id) {
             let before = browserWatchCalls[id]
             browserWatchCalls[id] = Task {
                 _ = await before?.value
-                guard browserWatches[id] != nil, connection === c else { return }
+                guard browserWatches[id] != nil, !pausedBrowsers.contains(id), connection === c else { return }
                 try? await watch(id, on: c)
             }
         }

@@ -689,6 +689,8 @@ public struct Approval: Codable, Identifiable, Hashable, Sendable {
     public var alwaysWarning: String?
     /// Why it expired before its time (its browser page closed); nil: it timed out.
     public var expiredReason: String?
+    /// Expired because its page closed: the card offers Try again (once), which asks the agent to redo that step.
+    public var offersRetry: Bool?
     /// An editable card (a drafted answer to a friend): what approving sends; the user may change it.
     public var draft: String?
     /// The Always button's own words ("Always use “gh” in commands that mention api.github.com"); nil: "Always allow".

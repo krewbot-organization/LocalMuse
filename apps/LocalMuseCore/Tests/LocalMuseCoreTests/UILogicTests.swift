@@ -6,6 +6,20 @@ import UserNotifications
 @testable import LocalMuseUI
 
 final class UILogicTests: XCTestCase {
+    /// An approval whose page closed before the user decided offers Try again (owner, 2026-12-05); its card stays open
+    /// for it. Not once tried, and not on a card that expired otherwise.
+    func testTryAgainOnlyOnACardWhosePageClosed() throws {
+        func card(_ extra: String) throws -> Approval {
+            try JSONDecoder().decode(Approval.self, from: Data("""
+                {"id":4,"chatId":"c1","tool":"browser_click","action":"Click “Place order”","status":"expired",
+                 "createdAt":1,"expiresAt":2\(extra)}
+                """.utf8))
+        }
+        XCTAssertTrue(ApprovalCard.offersTryAgain(try card(#","expiredReason":"the page was closed","offersRetry":true"#)))
+        XCTAssertFalse(ApprovalCard.offersTryAgain(try card(#","expiredReason":"the page was closed""#)), "tried already")
+        XCTAssertFalse(ApprovalCard.offersTryAgain(try card("")), "timed out")
+    }
+
     private func schedule(_ id: String, kind: Schedule.Kind, paused: Bool = false, upcoming: [Date]) -> Schedule {
         Schedule(id: id, kind: kind, title: "Call the bank \(id)", prompt: nil, chatId: "c1", timeZone: TimeZone.current.identifier,
                  when: .cron("0 9 * * *"), paused: paused, nextRunAt: nil, lastRunAt: nil,

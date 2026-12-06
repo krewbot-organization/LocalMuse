@@ -27,6 +27,8 @@ export interface Asks {
 }
 
 export const APPROVAL_TTL_MS = 3 * 24 * 3600_000;
+/** Why an approval for a browser page expired when the page closed: its card offers Try again (approvals.retry). */
+export const PAGE_CLOSED = "the page was closed";
 const FOUR_HOURS_MS = 4 * 3600_000;
 /** An approval the agent hasn't used lapses this long after it was given. */
 export const GRANT_TTL_MS = 10 * 60_000;
@@ -48,6 +50,7 @@ interface Row {
   told_agent: number;
   critical: number;
   expired_reason: string | null;
+  retried_at: number | null;
   kind: string | null;
   scope: string | null;
   asks: string | null;
@@ -329,6 +332,16 @@ export class Approvals {
     );
   }
 
+  /**
+   * The user tapped Try again on a card that expired because its page closed (owner, 2026-12-05): it's marked, so
+   * it's offered once. The turn runner asks the agent to redo that step (a fresh page, a new approval).
+   */
+  retry(id: number): Approval {
+    const a = this.get(id);
+    if (!a.offersRetry) throw RpcError.conflict("Only a request that expired because its page closed can be tried again, once");
+    return this.publish(this.db.query("UPDATE approvals SET retried_at = ? WHERE id = ? RETURNING *").get(this.now(), id) as Row);
+  }
+
   /** The next reminder or expiry among waiting approvals (WakeClock). */
   nextDueAt(): number | undefined {
     let next: number | undefined;
@@ -469,6 +482,7 @@ function toApproval(r: Row): Approval {
   // The way through the sandbox (a command, or one file): its card can also turn full access on (approvals.decide).
   if (r.tool === OUTSIDE_SANDBOX_TOOL || r.tool === USE_FILE_TOOL) a.offersFullAccess = true;
   if (r.expired_reason) a.expiredReason = r.expired_reason;
+  if (r.status === "expired" && r.expired_reason?.startsWith(PAGE_CLOSED) && !r.retried_at) a.offersRetry = true;
   if (r.draft !== null && r.draft !== undefined) a.draft = r.draft;
   // A form of the user's details: the card can let them go to any site. Not on an Ask-only card.
   if (!r.critical && r.kind === "browser-act" && r.data) {

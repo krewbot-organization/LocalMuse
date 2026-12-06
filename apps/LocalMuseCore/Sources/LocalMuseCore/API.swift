@@ -319,6 +319,10 @@ public extension Connection {
                                     text: text, details: details),
                        as: ApprovalResult.self).approval
     }
+    /// Try again on a card whose page closed: the agent redoes that step and asks for a new approval.
+    func retryApproval(_ id: Int) async throws -> Approval {
+        try await call("approvals.retry", ["id": id], as: ApprovalResult.self).approval
+    }
     /// The user's Always choices (Settings → Privacy & Security).
     func alwaysList() async throws -> [AlwaysChoice] { try await call("always.list", [String: String](), as: AlwaysResult.self).always }
     /// "Back to Ask": only the user can.
