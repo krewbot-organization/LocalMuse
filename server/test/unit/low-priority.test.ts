@@ -1,4 +1,5 @@
-// Work the server starts runs below the server on Linux (a hosted machine): nice 10 and oom_score_adj 500, so a
+// Work the server starts runs below the server on Linux (a hosted machine): nice 10 and oom_score_adj 500 above the
+// server's own, so a
 // machine throttled to its CPU baseline still gives the server what it needs first, and out of memory the kernel
 // kills the work, not the server. A Mac is left as it was.
 import { describe, expect, test } from "bun:test";
@@ -6,7 +7,7 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { getPriority, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { launchChrome } from "../../src/browser/chrome.ts";
-import { lowPriority, WORK_NICE, WORK_OOM_SCORE_ADJ } from "../../src/core/low-priority.ts";
+import { lowPriority, WORK_NICE, workOomScoreAdj } from "../../src/core/low-priority.ts";
 
 const linux = process.platform === "linux";
 
@@ -17,8 +18,18 @@ test("elsewhere than Linux the command is unchanged", () => {
   expect(lowPriority(argv, "linux").slice(-3)).toEqual(argv);
 });
 
+test("the work's oom_score_adj is 500 above the server's own, at most 1000", () => {
+  expect(workOomScoreAdj(0)).toBe(500);
+  expect(workOomScoreAdj(300)).toBe(800);
+  // A server started at 500 or more (some CI runners start every job there): the work is still above it.
+  expect(workOomScoreAdj(500)).toBe(1000);
+  expect(workOomScoreAdj(900)).toBe(1000);
+  expect(workOomScoreAdj(-1000)).toBe(-500);
+  expect(lowPriority(["true"], "linux", 600)[2]).toContain("echo 1000 > /proc/self/oom_score_adj");
+});
+
 describe.skipIf(!linux)("on Linux", () => {
-  test("the started command and what it starts run at nice 10, oom_score_adj 500; the server's own are untouched", async () => {
+  test("the started command and what it starts run at nice 10, oom_score_adj 500 above the server's; the server's own are untouched", async () => {
     // The server's own oom_score_adj is whatever it was started with (0 in the container; some CI runners start
     // every job at 500): starting work never changes it.
     const own = readFileSync("/proc/self/oom_score_adj", "utf8").trim();
@@ -30,7 +41,8 @@ describe.skipIf(!linux)("on Linux", () => {
     // The pid the server holds is the command's own (sh and nice exec into it), for killing and the stuck watch.
     expect(Number(pid)).toBe(p.pid);
     expect(Number(nice)).toBe(ownNice + WORK_NICE);
-    expect(Number(oom)).toBe(WORK_OOM_SCORE_ADJ);
+    expect(Number(oom)).toBe(Math.min(1000, Number(own) + 500));
+    expect(Number(oom)).toBeGreaterThan(Number(own));
     expect(getPriority()).toBe(ownNice);
     expect(readFileSync("/proc/self/oom_score_adj", "utf8").trim()).toBe(own);
   });
@@ -49,7 +61,7 @@ describe.skipIf(!linux)("on Linux", () => {
       chmodSync(exe, 0o755);
       const engine = await launchChrome(join(dir, "profile"), { exe, viewport: { width: 800, height: 600 }, pipe: true });
       expect(await engine.cdp.send("Target.getTargets")).toEqual({});
-      expect(readFileSync(join(dir, "priority"), "utf8").trim().split("\n")).toEqual([String(WORK_NICE), String(WORK_OOM_SCORE_ADJ)]);
+      expect(readFileSync(join(dir, "priority"), "utf8").trim().split("\n")).toEqual([String(WORK_NICE), String(workOomScoreAdj())]);
       await engine.close();
     } finally {
       if (display === undefined) delete process.env.DISPLAY;

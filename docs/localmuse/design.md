@@ -840,8 +840,8 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     server.
 - **Work runs below the server on Linux (2026-12-05).** The server keeps normal priority; every process it
   starts as work (the engines and so every command the agent runs, the browser and its renderers, the live
-  view's ffmpeg, git for the memory, a move's tar) starts at nice 10 with oom_score_adj 500
-  (`core/low-priority.ts`), and everything it starts inherits both. A hosted machine throttled to its CPU
+  view's ffmpeg, git for the memory, a move's tar) starts at nice 10 with oom_score_adj 500 above the
+  server's own, at most 1000 (`core/low-priority.ts`), and everything it starts inherits both. A hosted machine throttled to its CPU
   baseline still gives the server the little it needs first (replies, timers, the relay link), and out of
   memory the kernel kills the work, not the server. The server's own processes (its network link, its flush
   before a hand-over, the synchronous steps it waits on) keep its priority; `low-priority.test.ts` lists them,
