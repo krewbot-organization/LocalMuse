@@ -91,19 +91,11 @@ it and change it.
   <tr>
     <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-chat-dark.png"><img src="docs/screenshots/iphone-chat-light.png" width="200" alt="Chat: booking dinner in the browser, waiting for approval"></picture></td>
     <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-feed-dark.png"><img src="docs/screenshots/iphone-feed-light.png" width="200" alt="The Feed"></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-tracking-dark.png"><img src="docs/screenshots/iphone-tracking-light.png" width="200" alt="Tracking: what's waiting on you"></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-tracking-dark.png"><img src="docs/screenshots/iphone-tracking-light.png" width="200" alt="To-do: what's waiting on you"></picture></td>
     <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-space-dark.png"><img src="docs/screenshots/iphone-space-light.png" width="200" alt="A Space the assistant built"></picture></td>
   </tr>
   <tr>
-    <td align="center">Chat</td><td align="center">Feed</td><td align="center">Tracking</td><td align="center">A Space</td>
-  </tr>
-  <tr>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-chats-dark.png"><img src="docs/screenshots/iphone-chats-light.png" width="200" alt="All chats"></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-library-dark.png"><img src="docs/screenshots/iphone-library-light.png" width="200" alt="The library"></picture></td>
-    <td></td><td></td>
-  </tr>
-  <tr>
-    <td align="center">Chats</td><td align="center">Library</td><td></td><td></td>
+    <td align="center">Chat</td><td align="center">Feed</td><td align="center">To-do</td><td align="center">A Space</td>
   </tr>
 </table>
 
