@@ -1,0 +1,9 @@
+.git
+scripts
+docs
+*.env
+**/node_modules
+apps
+**/.build
+**/.tmp
+tailscale-helper/krewbot-tailscale

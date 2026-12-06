@@ -1,0 +1,5 @@
+#!/bin/bash
+# The fake machine's Tailscale helper: already signed in, as krewbot2 on a test tailnet.
+echo '{"state":"starting"}'
+echo '{"state":"running","dnsName":"krewbot2.tail-test.ts.net","peers":["krewbot1"]}'
+exec sleep 86400

@@ -1,0 +1,178 @@
+// A real KrewBot server with the scripted model, for client integration tests (the Swift apps).
+// With --seed, every screen has data (seed-ui.ts); --showcase adds the README screenshots' demo content
+// (seed-showcase.ts) on top, and --theme light|dark sets the apps' look in settings.json.
+// No browser unless KREWBOT_SEED_BROWSER=1: the seeded live browser starts a real Chrome on this machine.
+// Prints one JSON line with how to reach it (`browser`: whether one was seeded), then runs until killed,
+// stdin closes or the process that started it goes away.
+// The model echoes: "You said: <your text>". A message containing "run:<command>" makes it run that
+// shell command first (e.g. "run:git push" to get an approval card); "track:<title>" adds a Tracking item;
+// "slow:<text>" streams <text> back slowly; "worker:<title>" starts a worker that runs about half a minute ("workerpush:<title>": one that asks to push); "showuser:<reason>" asks the user into the seeded browser (its card).
+// A "goodnight" line on stdin makes it say goodnight to every
+// connected device, as a hosted machine does before it's suspended ({t:"sleeping"}, then the close).
+// "relaystate:<state>" makes relay.status report a state for the Add device flow's UI tests (the published Mac
+// app's own join can't run here), and pairing.create refuse as with no route (but "moved"): "joining" joining by
+// itself, "failed" its own join failed (relay unreachable), "refused" the relay refused its token (bad_token),
+// "banned" the relay banned this Mac, "moved" moved off the Mac that joined (a route: codes are made), "real" the
+// real status (no relay, so pairing.localOnly makes the code). ":<seconds>" goes back to the real status after
+// that long (a later state cancels it).
+// "sleepmac:<text>" streams <text> slowly while the Mac running it goes to sleep and, 45 s later, wakes
+// (system.willSleep / system.didWake). --phone pairs an iPhone too (`phoneToken`), for tests that run as one.
+// --first-run leaves setup undone (the apps show the first run); --container runs it as a server with no Mac
+// (a hosted assistant's layout and behaviour).
+import { readFileSync } from "node:fs";
+import { InProcessClock } from "../../src/core/wake-clock.ts";
+import { startTestServer } from "./harness.ts";
+import { seedForUi } from "./seed-ui.ts";
+import { seedShowcase } from "./seed-showcase.ts";
+
+let goodnight: (() => Promise<void>) | undefined;
+const seedBrowser = process.env.KREWBOT_SEED_BROWSER === "1";
+const t = await startTestServer({
+  onMac: !process.argv.includes("--container"),
+  // A tailnet listener, reached by TailnetRouteTests' stand-in for the Tailscale helper.
+  tailnet: process.argv.includes("--tailnet"),
+  // Asked for: the seeded live browser starts a real Chrome on this machine.
+  allowBrowser: seedBrowser,
+  interfaces: {
+    wakeClock: (d) => {
+      goodnight = d.goodnight;
+      return new InProcessClock();
+    },
+  },
+});
+// The apps open on the first run until setup is done; client tests start past it.
+if (!process.argv.includes("--first-run")) t.app.services.settings.finishSetup();
+const showcase = process.argv.includes("--showcase");
+if (process.argv.includes("--seed") || showcase) await seedForUi(t, { browser: seedBrowser });
+if (showcase) {
+  const theme = process.argv[process.argv.indexOf("--theme") + 1];
+  await seedShowcase(t, { theme: theme === "light" || theme === "dark" ? theme : undefined });
+}
+// relaystate: what relay.status reports instead of the real status (the services' relay is the one app.ts reads).
+const relay = t.app.services.relay as unknown as {
+  status(): Record<string, unknown>;
+  registerDevice(token: string): Promise<unknown>;
+};
+// The Mac's join takes a moment while a state is set, so a test sees "Setting up…" during it.
+const realRegisterDevice = relay.registerDevice.bind(relay);
+relay.registerDevice = async (token) => {
+  if (relayOverride) await new Promise((r) => setTimeout(r, 3000));
+  return realRegisterDevice(token);
+};
+const realStatus = relay.status.bind(relay);
+let relayOverride: Record<string, unknown> | undefined;
+let relayTimer: ReturnType<typeof setTimeout> | undefined;
+relay.status = () => ({ ...realStatus(), ...(relayOverride ?? {}) });
+let overrideRefuses = false;
+const realNeedsRoute = t.app.services.pairingNeedsRoute;
+t.app.services.pairingNeedsRoute = () =>
+  relayOverride && overrideRefuses ? "This Mac hasn't finished setting up access away from home (a test's state)." : realNeedsRoute();
+const relayUrl = "wss://relay.invalid";
+const inAnHour = () => Math.floor(Date.now() / 1000) + 3600;
+t.fake.fallback = (req) => {
+  const lastText = req.lastUser.split("</context>").pop()!.trim();
+  if (req.toolResults.length) return { text: `Tool said: ${req.toolResults[0]!.text.trim().slice(0, 200)}` };
+  // A worker's brief, before "run:" (its prefix would match too); its result waking the chat's agent.
+  const workerRun = lastText.match(/workerbrief:(.+)$/m);
+  if (workerRun) return { text: `Working on ${workerRun[1]!.trim()}. `.repeat(20), chunkDelayMs: 400 };
+  if (lastText.includes("<task-notification>")) return { text: "The worker is done." };
+  const run = lastText.match(/run:(.+)$/m);
+  if (run) return { text: "Running it.", tools: [{ name: "Bash", input: { command: run[1]!.trim() } }] };
+  const showUser = lastText.match(/showuser:(.+)$/m);
+  const seeded = t.app.services.browsers.list()[0];
+  if (showUser && seeded)
+    return {
+      text: "Over to you.",
+      tools: [{ name: "mcp__krewbot__browser_show_user", input: { browser: seeded.id, reason: showUser[1]!.trim() } }],
+    };
+  const relayState = lastText.match(/relaystate:(\w+)(?::(\d+))?$/m);
+  if (relayState) {
+    const [, state, seconds] = relayState;
+    relayOverride =
+      // Each state sets retry itself: a test's Try again leaves a real one on this server.
+      state === "joining"
+        ? { url: relayUrl, byDevice: true, retry: undefined }
+        : state === "failed"
+          ? { url: relayUrl, byDevice: true, retry: { at: inAnHour(), error: "unavailable" } }
+          : state === "refused"
+            ? { url: relayUrl, byDevice: true, retry: { at: inAnHour(), error: "bad_token" } }
+            : state === "banned"
+              ? { url: relayUrl, byDevice: true, retry: { at: inAnHour(), error: "device_banned" } }
+              : state === "moved"
+                ? { url: relayUrl, registeredBy: "device", retry: undefined }
+                : undefined;
+    overrideRefuses = state !== "moved";
+    clearTimeout(relayTimer);
+    if (seconds) relayTimer = setTimeout(() => (relayOverride = undefined), Number(seconds) * 1000);
+    return { text: `Relay state: ${state}.` };
+  }
+  // A worker: the chat's agent starts one; its brief streams back slowly, so it runs a while.
+  // "workerpush:" too, whose worker runs `git push`, which asks first (its card shows in this chat).
+  const worker = lastText.match(/^worker(push)?:(.+)$/m);
+  if (worker) {
+    const title = worker[2]!.trim();
+    const brief = worker[1] ? "run:git push origin main" : `workerbrief:${title}`;
+    return {
+      text: "I've handed it to a worker.",
+      tools: [{ name: "Agent", input: { description: title, prompt: brief, subagent_type: "worker", run_in_background: true } }],
+    };
+  }
+  const slow = lastText.match(/slow:(.+)$/m);
+  if (slow) return { text: slow[1]!.trim(), chunkDelayMs: 25 };
+  const sleep = lastText.match(/sleepmac:(.+)$/m);
+  if (sleep) {
+    setTimeout(() => void t.app.services.macSleep.willSleep(), 600);
+    // 45 s: long enough for the iPhone test to reach Settings → Devices (menu, Settings, Devices) while it sleeps.
+    setTimeout(() => t.app.services.macSleep.didWake(), 45_000);
+    return { text: `${sleep[1]!.trim()} `.repeat(40), chunkDelayMs: 60 };
+  }
+  if (lastText.includes("The Mac went to sleep")) return { text: "Carrying on where I stopped." };
+  const track = lastText.match(/track:(.+)$/m);
+  if (track)
+    return {
+      text: "Tracking it.",
+      tools: [{ name: "mcp__krewbot__track", input: { title: track[1]!.trim(), status: "Added from a test" } }],
+    };
+  return { text: `You said: ${lastText}` };
+};
+const info = await t.host.call("server.info", {});
+const devices = t.app.services.devices as unknown as {
+  addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string }>;
+};
+const phoneToken = process.argv.includes("--phone") ? (await devices.addDevice("UI test iPhone", "iphone", false)).token : undefined;
+console.log(
+  JSON.stringify({
+    baseUrl: t.baseUrl,
+    lanUrl: t.lanUrl.replace("https", "wss"),
+    tailnetPort: t.app.ports.tailnet,
+    hostToken: readFileSync(t.app.hostTokenPath, "utf8"),
+    fingerprint: info.certFingerprint,
+    serverId: info.serverId,
+    mainChatId: t.mainChatId,
+    browser: seedBrowser,
+    phoneToken,
+    // The assistant's name, for apps listing several test assistants (a real one is named at pairing).
+    assistantName: info.assistantName,
+  }),
+);
+let stopping = false;
+const stop = async () => {
+  if (stopping) return;
+  stopping = true;
+  // A shutdown that hangs still ends the process (the harness's watcher then kills its Chrome).
+  setTimeout(() => process.exit(1), 10_000).unref();
+  await t.stop().catch(() => {});
+  process.exit(0);
+};
+// Started by a script or xcodebuild that died (even by SIGKILL): this process is handed to launchd/init.
+const parent = process.ppid;
+setInterval(() => {
+  if (process.ppid !== parent) void stop();
+}, 1000).unref();
+process.on("SIGTERM", stop);
+process.on("SIGINT", stop);
+process.stdin.on("end", stop);
+process.stdin.on("data", (chunk) => {
+  for (const line of String(chunk).split("\n")) if (line.trim() === "goodnight") void goodnight?.();
+});
+process.stdin.resume();

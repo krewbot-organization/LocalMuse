@@ -1,0 +1,16 @@
+#!/bin/bash
+# A scripted krewbot-tailscale: prints each line the test appends to $HOME/script (HOME is the helper's
+# state folder), and "exit N" exits with N. A restarted helper carries on after the last line it read.
+touch "$HOME/script"
+n=$(cat "$HOME/offset" 2>/dev/null || echo 0)
+while true; do
+  while IFS= read -r line; do
+    n=$((n + 1))
+    echo "$n" > "$HOME/offset"
+    case "$line" in
+      exit*) exit "${line#exit }" ;;
+      *) echo "$line" ;;
+    esac
+  done < <(tail -n "+$((n + 1))" "$HOME/script")
+  sleep 0.1
+done

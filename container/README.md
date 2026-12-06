@@ -1,0 +1,107 @@
+# KrewBot in a container
+
+The same server as the Mac app, headless, for a VPS or any always-on machine (design §1). Your iPhone and
+Macs pair with it; no Mac has to run it.
+
+## Moving from your Mac
+
+Ask the assistant on your Mac to move KrewBot to your server (any machine you can `ssh` into with your
+keys). It checks the machine, asks once for the whole plan, then installs Docker if needed, pulls
+`ghcr.io/krewbot-organization/krewbot`, starts it as a transfer target and copies everything through the SSH
+connection while you keep working. The new server checks itself (records, files, the model, Google, the
+browser, Tailscale), and after a second approval it takes over: a pause of a few seconds, then your iPhone
+and this Mac reconnect to it. The Mac's own copy stays on disk.
+
+While the image is private, save a GitHub token that can read packages in the vault as a login named
+`ghcr`. The image is built by `.github/workflows/image.yml`: `:X.Y.Z`, `:edge` and `:sha-<commit>` on every
+release (docs/releasing.md). Migration pulls `:edge` unless `KREWBOT_IMAGE` says otherwise.
+
+## Run it
+
+```sh
+docker build -f container/Dockerfile -t krewbot .          # from the repo root
+docker run -d --name krewbot --restart unless-stopped \
+  -v krewbot:/data \
+  -e TS_AUTHKEY=tskey-auth-…        `# optional: join your tailnet without a login link` \
+  krewbot
+docker logs -f krewbot
+```
+
+The log shows, in order:
+
+1. **Tailscale.** A login link to open in any browser, unless you passed `TS_AUTHKEY`. A phone reaches a
+   cloud server only over your tailnet, so install the Tailscale app on the phone with the same account.
+2. **Pairing.** A QR code drawn in the terminal and the `krewbot://pair?…` link under it. Scan the QR
+   with the KrewBot app on your iPhone, or ⌘-click / paste the link on a Mac. The first code works once,
+   for the first device; later, `docker exec krewbot krewbot pair` prints a fresh one.
+3. The first device to pair sets the server up: it connects a model and names the assistant, then the
+   assistant says hello.
+
+## Settings and commands
+
+Settings are in `/data/settings.json`; the server applies an edit right away (see [SETUP.md](../SETUP.md)).
+Run the CLI inside the container: `docker exec krewbot krewbot status`, and `docker exec -i …` when
+piping a secret in.
+
+## Secrets
+
+The model key, the vault and service tokens are in `/data/secrets.json`, encrypted. Pass the key so a copy
+of the volume alone (a backup, a snapshot) doesn't expose them:
+
+```sh
+-e KREWBOT_SECRET_KEY="$(openssl rand -hex 32)"     # or a Docker secret named krewbot_key
+```
+
+Without one, the server generates a key in `/data` on first start and says so in the log. Keep the key: the
+secrets can't be read without it.
+
+## How it's isolated
+
+The container has no sandbox (design §9), so it always works with full access, under the approval rules:
+local, reversible actions run; anything external-facing asks; extreme actions are denied.
+
+The container starts as root only to take ownership of `/data` (a fresh volume on some hosts mounts
+owned by root), then the `krewbot` command drops to the `krewbot` user. The server runs as `krewbot` and the engines (and so every command the agent runs) as `agent`. They
+share only the folders the agent works in (`/data/files`: workspace, memory, skills; and the engines' own
+state). The database, secrets and their key, the host token, certificates and attachments are readable by
+`krewbot` only. `sudo` lets `krewbot` start exactly the two engine binaries as `agent`, nothing else. The
+wrapper scripts the server runs for that live in `/data/engine-bin` (0700, `krewbot` only), never in a
+folder `agent` can write, so the agent can't swap one for a script of its own.
+
+`agent`'s home is `/data/home`, on the volume, so tools the agent installs for itself (in `~/.local`, or
+with `pip install --user`, `uv tool install` or `npm install -g`) are still there after an upgrade. It has
+no root, so system packages (`apt`) aren't possible. Only `agent`'s own commands see its `~/.local/bin`.
+
+## Data and backups
+
+Everything is in the `/data` volume. Backing it up is up to you: stop the container (or use SQLite's
+backup) and copy the volume. The server warns at start if `/data` isn't a mounted volume.
+
+## Checking an image
+
+```sh
+docker build -f container/Dockerfile -t krewbot:dev . && (cd server && bun ../container/smoke.ts)
+```
+
+Runs the image against a fake model on this machine: pairs over the LAN port, finishes setup, and checks
+that the agent's commands run as `agent` without access to the server's secrets. Tailscale stays off.
+
+## Hosted machines: the firewall
+
+When `/run/krewbot/policy.json` names a gateway (a hosted machine), the
+entrypoint runs `firewall.sh` as root first. Nothing gets in but replies to connections the machine opened,
+not even from the gateway (it never dials in). Out: the internet, except port 25 (465 and 587 stay open for
+mail accounts); private addresses and metadata endpoints are out of reach except the gateway and DNS. The
+gateway is allowed by its fixed address, never by a name resolved at boot: `FIREWALL_GATEWAY` (addresses), else
+the host of `gateway.url` when it's an address (the pool's Flycast IP); a name there is a public gateway,
+reached like any internet host. If the rules can't be installed (no `NET_ADMIN`, no `gateway.url`, a name in
+`FIREWALL_GATEWAY`), the container doesn't start. `container/firewall-test.sh` tests the rules in Docker;
+`server/test/unit/firewall.test.ts` checks the rules it writes without Docker.
+The cloud also sets `KREWBOT_HOSTED=1`: such a machine doesn't start at all without its gateway policy
+(so never without the firewall). Before dropping to `krewbot`, the entrypoint makes the delivered keys
+(`/run/secrets/krewbot_identity`, `/run/secrets/krewbot_key`, and the first lm-attest
+`/run/secrets/krewbot_attest`, and on a cloud move's target `/run/secrets/krewbot_move`, its transfer key and
+the receiver's code) `0400` and owned by `krewbot`, since
+some hosts write them world-readable, and the policy file and the machine's generation
+(`/run/krewbot/generation`, which the server signs into every message to the gateway) `0444` root's: `agent`
+can read neither key nor change the policy.

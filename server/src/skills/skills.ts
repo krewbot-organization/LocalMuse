@@ -1,0 +1,172 @@
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, normalize } from "node:path";
+import { RpcError } from "../core/errors.ts";
+import type { SettingsFile } from "../settings/settings-file.ts";
+import type { ChatStore } from "../chats/chat-store.ts";
+import type { Message, Skill } from "../protocol/models.ts";
+import type { FetchedSkill } from "./skill-source.ts";
+import setupSkill from "./builtin/krewbot-setup/SKILL.md" with { type: "text" };
+import shoppingSkill from "./builtin/shopping/SKILL.md" with { type: "text" };
+import voiceCallSkill from "./builtin/voice-call/SKILL.md" with { type: "text" };
+import { alphaOn } from "../settings/features.ts";
+
+/**
+ * Built-in skills (decision of 2026-11-08): shipped inside the server like the manual, always on and
+ * read-only. They're written into the exposed folder next to the user's own and aren't listed in Settings.
+ */
+export const BUILTIN_SKILLS: Record<string, string> = { "krewbot-setup": setupSkill, shopping: shoppingSkill };
+
+/** Built-in skills of alpha features: exposed only while their feature is on (off is dormant: no prompt text). */
+export const ALPHA_BUILTIN_SKILLS: Record<string, { alpha: string; text: string }> = {
+  "voice-call": { alpha: "voiceCalls", text: voiceCallSkill },
+};
+
+type CardPart = Extract<Message["parts"][number], { type: "card" }>;
+
+const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+
+/**
+ * Skills (design §15): `SKILL.md` folders in ~/KrewBot/skills, exposed to whichever engine runs. The
+ * engines see one generated folder holding links to the enabled skills only:
+ * - Claude loads it as a local plugin (`<exposed>/.claude-plugin/plugin.json` + `<exposed>/skills/`);
+ * - OpenCode reads `<exposed>/skills` through its `skills.paths`.
+ * Turning a skill off keeps its folder; Remove deletes it.
+ */
+export class Skills {
+  constructor(
+    private readonly settings: SettingsFile,
+    /** ~/KrewBot/skills: where skills live (the agent writes new ones here). */
+    readonly dir: string,
+    /** The generated plugin folder the engines load. */
+    readonly exposedDir: string,
+  ) {
+    mkdirSync(dir, { recursive: true });
+    // Turned on or off in settings.json: the engines see the change.
+    settings.onChange((next, prev) => {
+      if (JSON.stringify(next.skills?.disabled ?? []) !== JSON.stringify(prev.skills?.disabled ?? [])) this.sync();
+    });
+  }
+
+  /** The folder of enabled skills (OpenCode's skills path). */
+  get exposedSkillsDir(): string {
+    return join(this.exposedDir, "skills");
+  }
+
+  list(): Skill[] {
+    const off = this.disabled();
+    const out: Skill[] = [];
+    for (const name of readdirSync(this.dir).sort()) {
+      if (!NAME.test(name)) continue;
+      const file = join(this.dir, name, "SKILL.md");
+      if (!existsSync(file)) continue;
+      const meta = frontmatter(readFileSync(file, "utf8"));
+      out.push({ name, description: meta.description ?? "", enabled: !off.has(name) });
+    }
+    return out;
+  }
+
+  setEnabled(name: string, enabled: boolean): Skill[] {
+    this.find(name);
+    const off = this.disabled();
+    if (enabled) off.delete(name);
+    else off.add(name);
+    this.settings.update((d) => void (d.skills = { ...d.skills, disabled: [...off] }));
+    this.sync();
+    return this.list();
+  }
+
+  remove(name: string): Skill[] {
+    this.find(name);
+    rmSync(join(this.dir, name), { recursive: true, force: true });
+    this.sync();
+    return this.list();
+  }
+
+  /** The folder name a downloaded skill gets: its frontmatter `name`, else the link's last folder. */
+  nameFor(skill: FetchedSkill): string {
+    const md = skill.files.find((f) => f.path === "SKILL.md")!;
+    const fromMeta = frontmatter(new TextDecoder().decode(md.data)).name;
+    const fromUrl = new URL(skill.url).pathname
+      .split("/")
+      .filter((s) => s && !/^skill\.md$/i.test(s))
+      .pop();
+    const name = (fromMeta || fromUrl || "").trim();
+    if (!NAME.test(name)) throw new Error(`“${name}” can't be a skill name (letters, digits, . _ - only).`);
+    return name;
+  }
+
+  /** Writes a downloaded skill (after the user approved it). Refuses to overwrite an existing skill. */
+  install(skill: FetchedSkill): string {
+    const name = this.nameFor(skill);
+    const root = join(this.dir, name);
+    if (existsSync(root)) throw new Error(`A skill called ${name} already exists; remove it first.`);
+    for (const f of skill.files) {
+      const rel = normalize(f.path);
+      if (rel.startsWith("..") || rel.startsWith("/")) throw new Error(`Bad path in that skill: ${f.path}`);
+    }
+    for (const f of skill.files) {
+      const target = join(root, normalize(f.path));
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, f.data);
+    }
+    this.sync();
+    return name;
+  }
+
+  /** Undo on a "Created skill" card: removes that skill (if it's still there) and marks the card undone. */
+  undoCreated(chats: ChatStore, messageId: string): Message {
+    const message = chats.getMessage(messageId);
+    const card = message.parts.find((p): p is CardPart => p.type === "card" && p.card === "skill_created");
+    if (message.author !== "system" || !card?.skill) throw RpcError.conflict("That message isn't a new-skill card");
+    if (!card.undone) {
+      if (NAME.test(card.skill)) rmSync(join(this.dir, card.skill), { recursive: true, force: true });
+      card.undone = true;
+      chats.updateMessage(message);
+      this.sync();
+    }
+    return message;
+  }
+
+  /** Rebuilds the exposed folder from the enabled skills. Run before every turn (the agent may have added one). */
+  sync(): void {
+    const skills = this.exposedSkillsDir;
+    rmSync(this.exposedDir, { recursive: true, force: true });
+    mkdirSync(join(this.exposedDir, ".claude-plugin"), { recursive: true });
+    mkdirSync(skills, { recursive: true });
+    writeFileSync(
+      join(this.exposedDir, ".claude-plugin/plugin.json"),
+      JSON.stringify({ name: "krewbot", description: "The user's KrewBot skills", version: "1.0.0" }),
+    );
+    for (const s of this.list()) {
+      if (s.enabled && !(s.name in BUILTIN_SKILLS) && !(s.name in ALPHA_BUILTIN_SKILLS))
+        symlinkSync(join(this.dir, s.name), join(skills, s.name), "dir");
+    }
+    const builtins = { ...BUILTIN_SKILLS };
+    for (const [name, s] of Object.entries(ALPHA_BUILTIN_SKILLS)) if (alphaOn(this.settings.value, s.alpha)) builtins[name] = s.text;
+    for (const [name, text] of Object.entries(builtins)) {
+      mkdirSync(join(skills, name));
+      writeFileSync(join(skills, name, "SKILL.md"), text);
+    }
+  }
+
+  private find(name: string): void {
+    const ok = NAME.test(name) && existsSync(join(this.dir, name)) && lstatSync(join(this.dir, name)).isDirectory();
+    if (!ok) throw RpcError.notFound("Skill");
+  }
+
+  private disabled(): Set<string> {
+    return new Set(this.settings.value.skills?.disabled ?? []);
+  }
+}
+
+/** The `name:` and `description:` lines of a SKILL.md's YAML frontmatter. */
+function frontmatter(md: string): { name?: string; description?: string } {
+  const m = md.match(/^---\n([\s\S]*?)\n---/);
+  if (!m) return {};
+  const out: Record<string, string> = {};
+  for (const line of m[1]!.split("\n")) {
+    const kv = line.match(/^(name|description):\s*(.*)$/);
+    if (kv) out[kv[1]!] = kv[2]!.replace(/^["']|["']$/g, "").trim();
+  }
+  return out;
+}

@@ -1,0 +1,83 @@
+// What the agent's mail and calendar tools, the check-in and the Feed need from any account (design §10,
+// decisions of 2026-11-08): mail over IMAP/SMTP, calendars over CalDAV. Gmail, Google Calendar and Outlook
+// come through Composio as apps (2026-11-15).
+
+export interface MailSummary {
+  id: string;
+  threadId: string;
+  from: string;
+  to: string;
+  subject: string;
+  date: string;
+  snippet: string;
+  unread: boolean;
+}
+
+export interface MailMessage extends MailSummary {
+  cc: string;
+  messageIdHeader: string;
+  body: string;
+}
+
+export interface CalendarEvent {
+  id: string;
+  summary: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location?: string;
+  description?: string;
+  attendees: Array<{ email: string; self?: boolean; responseStatus?: string }>;
+  organizer?: string;
+  status: string;
+  htmlLink?: string;
+}
+
+export interface OutgoingMail {
+  to: string[];
+  cc?: string[];
+  subject?: string;
+  body: string;
+  /** Reply in this thread. */
+  threadId?: string;
+}
+
+export interface NewEvent {
+  summary: string;
+  start: string;
+  end: string;
+  timeZone: string;
+  location?: string;
+  description?: string;
+  attendees?: string[];
+}
+
+/** One account's mail and calendar. */
+export interface AccountProvider {
+  searchMail(query: string, max: number): Promise<MailSummary[]>;
+  readThread(threadId: string): Promise<MailMessage[]>;
+  threadInfo(threadId: string): Promise<{ from: string; subject: string }>;
+  createDraft(mail: OutgoingMail): Promise<{ id: string }>;
+  send(mail: OutgoingMail): Promise<{ id: string; threadId: string }>;
+  /** The cursor for `mailAddedSince`. */
+  mailCursor(): Promise<string>;
+  mailAddedSince(cursor: string): Promise<{ messages: Array<{ id: string; threadId: string }>; historyId: string } | "expired">;
+  mailSummaries(ids: string[]): Promise<MailSummary[]>;
+  /** Without a token: a full sync whose events callers ignore (they keep the token). */
+  calendarChanges(syncToken?: string): Promise<{ events: CalendarEvent[]; syncToken: string } | "expired">;
+  listEvents(opts: { from: string; to: string; query?: string; max?: number }): Promise<CalendarEvent[]>;
+  getEvent(eventId: string): Promise<CalendarEvent>;
+  createEvent(e: NewEvent): Promise<CalendarEvent>;
+  moveEvent(eventId: string, start: string, end: string, timeZone: string): Promise<CalendarEvent>;
+  cancelEvent(eventId: string): Promise<void>;
+}
+
+/** A failed call, with an HTTP-like status (404: the message or event is gone). */
+export class AccountApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}

@@ -1,0 +1,672 @@
+/// <reference lib="dom" />
+import { StaleRef, type Tab } from "../../browser/tab.ts";
+import { z } from "zod";
+import type { Approvals } from "../../approvals/approvals.ts";
+import {
+  ACTION_SNAPSHOT_MAX,
+  approvalKey,
+  byRef,
+  checkUrl,
+  actionKind,
+  clickNeedsApproval,
+  describeAction,
+  focused,
+  hasLoginForm,
+  passwordForm,
+  inspect,
+  keyNeedsApproval,
+  snapshot,
+} from "../../browser/actions.ts";
+import { type Browsers, HOLD_MS, MAX_BROWSERS } from "../../browser/browsers.ts";
+import { logger } from "../../core/log.ts";
+import { hostOf } from "../../browser/login-card.ts";
+import type { ProfileChoice } from "../../browser/profile-import.ts";
+import type { SiteLogins } from "../../browser/site-logins.ts";
+import type { ProfilePicker } from "../../browser/profile-pick.ts";
+import { askForChromeAccess, type ChromeSetup } from "../../browser/chrome-access.ts";
+import { ChromeAccessError } from "../../browser/user-chrome.ts";
+import type { ChatStore } from "../../chats/chat-store.ts";
+import type { EventHub } from "../../core/events.ts";
+import { maskText, PLACEHOLDER, type Vault } from "../../vault/vault.ts";
+import { withApproval } from "../approval.ts";
+import { challengeOn } from "../../browser/challenge.ts";
+import type { HarnessGate } from "../../browser/harness-gate.ts";
+import { defineTool, type McpCallContext, type ToolResult } from "../endpoint.ts";
+
+const log = logger("browser");
+
+const browser = z
+  .string()
+  .regex(/^b\d+$/)
+  .describe("The browser id from browser_open, e.g. b1");
+const ref = z.string().min(1).max(20).describe("An element ref from the latest snapshot, e.g. e12");
+
+/**
+ * The browser for the agent (design §14, decisions of 2026-11-07). Pages are read as accessibility
+ * snapshots with refs; actions act by ref and return a fresh snapshot. Navigation, typing and ordinary
+ * clicks are allowed; anything that submits a form or commits to something asks the user first.
+ */
+/** One slice of a worker's wait (its checkout card, a free browser): under OpenCode's MCP call timeout and the engines' 2-minute commands. */
+const CHECKOUT_WAIT_MS = 45_000;
+
+/** A worker may open a browser: one is free, and the workers' together leave one for the chats' own agents. */
+export function workerMayOpen(openByWorker: boolean[], max = MAX_BROWSERS): boolean {
+  return openByWorker.length < max && openByWorker.filter(Boolean).length < max - 1;
+}
+
+export function browserTools(
+  browsers: Browsers,
+  approvals: Approvals,
+  chats: ChatStore,
+  vault: Vault,
+  events: EventHub,
+  profiles?: ProfileChoice,
+  /** KrewBot's own browser on a Mac: signed in to each site from the user's profiles, asked with a card. */
+  siteLogins?: SiteLogins,
+  /** Before opening a site: bring its logins over (a server's browser, from the asking user's Mac). */
+  logins?: (url: string, chatId: string) => Promise<unknown>,
+  /** The user's own Chrome: asks for everything it still needs before the first browser opens. */
+  setup?: ChromeSetup,
+  /** The user's own Chrome: which of their profiles a page opens in. */
+  chromeProfiles?: () => ProfilePicker | undefined,
+  /** browser-harness drives the pages through this gate (proof of concept): the page tools give way to it. */
+  gate?: HarnessGate,
+  /**
+   * Whether the user has a Mac (this one, or a paired one): a cookie import is done in the Mac app, so
+   * without one (a hosted assistant with only an iPhone) the tool isn't offered and logins go through
+   * browser_login or browser_show_user.
+   */
+  hasMac: () => boolean = () => true,
+) {
+  const page = (ctx: McpCallContext, id: string) => browsers.forAgent(id, ctx.chatId);
+  /** A card and a notification: the agent needs the user in this browser. */
+  const showUser = (ctx: McpCallContext, id: string, reason: string, more: { botCheck?: true; signup?: string } = {}) => {
+    log.info("asked the user to look at a browser", { id, chatId: ctx.chatId });
+    const m = chats.addMessage(ctx.chatId, "system", [{ type: "card", card: "browser", browser: { id, reason, ...more } }]);
+    browsers.hold(id, m.id);
+    events.publish({
+      type: "alert",
+      chatId: ctx.chatId,
+      messageId: m.id,
+      browserId: id,
+      title: "The assistant needs you in the browser",
+      body: reason,
+    });
+  };
+  /** Pages where the agent already had its one try at a bot check: the next time, the user is asked. */
+  const triedCheck = new WeakMap<Tab, Set<string>>();
+  /**
+   * A bot check on the page (a captcha, "Press & Hold"). Since 2026-11-18 the agent gets one try per page
+   * at a lone "I'm human" checkbox or button, with the page to see it; a puzzle, or a check still there
+   * after that, brings the user to the browser, and the agent is told once the check is gone.
+   */
+  const botCheck = async (ctx: McpCallContext, id: string, p: Tab): Promise<ToolResult | undefined> => {
+    let found = await browsers.challengeLeft(p);
+    if (!found) return undefined;
+    // A captcha: the site's cookies from the user's browser, then the page again (decisions of 2026-11-22).
+    if (found.kind === "user") {
+      const borrowed = await siteLogins?.afterChallenge(ctx.chatId, p.url());
+      if (typeof borrowed === "string" && borrowed !== "borrowed") return { text: borrowed };
+      if (borrowed === "borrowed") {
+        await p.goto(p.url()).catch(() => {});
+        found = await browsers.challengeLeft(p);
+        if (!found) return undefined;
+      }
+    }
+    // A refusal can't be solved: asking the user would only waste their time.
+    if (found.kind === "block")
+      return {
+        text: `${found.vendor === "the site" ? hostOf(p.url()) : `${found.vendor} at ${hostOf(p.url())}`} refuses this browser (a block page, not a check anyone can solve) in browser ${id} at ${p.url()}. Don't reload or retry it. Get what you need another way (another site, web search), and tell the user in one sentence that this site blocked the browser.`,
+      };
+    const vendor = found.vendor;
+    const tried = triedCheck.get(p) ?? new Set<string>();
+    // One click in total (decisions of 2026-11-19): when KrewBot already clicked its checkbox, the agent gets no try.
+    if (!tried.has(p.url()) && !browsers.clickedCheckbox(p)) {
+      tried.add(p.url());
+      triedCheck.set(p, tried);
+      return {
+        text: `${vendor} is showing a bot check in browser ${id} at ${p.url()}. If it's a lone "I'm human" checkbox or button, click it once yourself (browser_click), then carry on with the task. Never try twice.\n\n${await snapshot(p, ACTION_SNAPSHOT_MAX)}`,
+      };
+    }
+    showUser(
+      ctx,
+      id,
+      `${vendor} is asking ${hostOf(p.url())} visitors to prove they're human. The assistant carries on once it's solved.`,
+      { botCheck: true },
+    );
+    await browsers.pauseForChallenge(id, vendor);
+    return {
+      text: `Stopped: ${vendor} is still showing a bot check in browser ${id} at ${p.url()}. Don't try again or get around it. The user has been asked to solve it and the browser is paused until then. Stop here; you'll be told when to carry on.`,
+    };
+  };
+  const after = async (ctx: McpCallContext, id: string, p: Tab, done: string): Promise<ToolResult> => {
+    await p.waitForLoad("domcontentloaded", 10_000).catch(() => {});
+    // What the action changed in place (a cart count, a panel) shows a moment later.
+    await p.waitForQuiet().catch(() => {});
+    const said = [done, ...p.takeDialogs()].join("\n");
+    return (await botCheck(ctx, id, p)) ?? { text: `${said}\n\n${await snapshot(p, ACTION_SNAPSHOT_MAX)}` };
+  };
+  /** A queued approval keeps its page open until the agent uses the browser again (design §14). */
+  const held = async (chatId: string, id: string, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
+    const r = await fn();
+    const queued = /queued as #(\d+)/.exec(r.text);
+    if (!queued) return r;
+    browsers.hold(id);
+    // In a worker the "Buy something" card is the go-ahead to pay. It waits on it, its browser held,
+    // in slices under the engines' tool and command timeouts (each a redo of the same click), and pays once approved.
+    const a = approvals.get(Number(queued[1]));
+    if (a.kind !== "purchase" || !chats.parentOf(chatId)) return r;
+    const now = await approvals.waitFor(a.id, CHECKOUT_WAIT_MS);
+    if (now.status === "approved") return fn();
+    if (now.status !== "pending")
+      return {
+        text: `#${a.id} was ${now.status === "rejected" ? "rejected by the user" : "withdrawn"}: don't pay. End with your result, saying so.`,
+      };
+    if (Date.now() - a.createdAt < HOLD_MS)
+      return {
+        text: `Still waiting for the user's answer on #${a.id}, the go-ahead to pay. Do exactly the same click or key press again to keep waiting, nothing else meanwhile.`,
+      };
+    return {
+      text: `The user hasn't answered #${a.id} in 30 minutes. End now with your result, saying the checkout (site, items, total) waits on #${a.id}: if they approve it, the chat's agent finishes it.`,
+    };
+  };
+  const guarded = async (ctx: McpCallContext, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
+    let r: ToolResult;
+    try {
+      r = await fn();
+    } catch (err) {
+      const hint = err instanceof StaleRef ? await err.tab.sameElementNow(err.ref).catch(() => undefined) : undefined;
+      r = { text: (err instanceof Error ? err.message.split("\n")[0]! : String(err)) + (hint ? ` ${hint}` : ""), isError: true };
+    }
+    // Nothing typed from the vault comes back to the agent.
+    return vault.list().length ? { ...r, text: maskText(r.text, await vaultMasks()) } : r;
+  };
+  const loginFor = (url: string) => {
+    let host = "";
+    try {
+      host = new URL(url).hostname.replace(/^www\./, "");
+    } catch {
+      return undefined;
+    }
+    return vault
+      .list()
+      .find(
+        (e) => e.kind === "login" && e.site && (host === e.site.replace(/^www\./, "") || host.endsWith(`.${e.site.replace(/^www\./, "")}`)),
+      );
+  };
+
+  /** Opens a browser for the chat, or says what the user has to do first (setup card, profiles, Chrome access). */
+  const openFor = async (chatId: string, url: string): Promise<{ id: string; page: Tab } | string> => {
+    // The user's own Chrome not set up yet: one card asks for everything it needs; the agent waits.
+    const wait = await setup?.check(chatId);
+    if (wait) return wait;
+    // Before the first browser: import the user's Chrome profile, or start fresh (asked once).
+    if (profiles?.pending()) return profiles.ask(chatId);
+    if (chats.parentOf(chatId)) {
+      // One browser at a time each, and one of the five always kept for the chats' own agents.
+      const mine = browsers.list(chatId)[0];
+      if (mine)
+        return `You have browser ${mine.id} open already, and a worker uses one at a time: use it, or close it (browser_close) first.`;
+      const free = () =>
+        workerMayOpen(
+          browsers.list().map((b) => !!chats.parentOf(b.chatId)),
+          browsers.max,
+        );
+      // shortcut: two workers opening at the same moment can both pass; openPage still holds the five.
+      if (!free()) {
+        chats.waitForBrowser(chatId, true);
+        const end = Date.now() + CHECKOUT_WAIT_MS;
+        while (!free() && Date.now() < end) await Bun.sleep(500);
+        // Still none: its row keeps saying so across its next wait, not "Running" between two.
+        if (!free())
+          return "All browsers are in use. Waiting for one: open it again (the same call) to keep waiting, nothing else meanwhile.";
+      }
+      chats.waitForBrowser(chatId, false);
+    }
+    if (url !== "about:blank") {
+      const ask = await siteLogins?.before(chatId, url);
+      if (ask) return ask;
+      await logins?.(url, chatId).catch(() => {});
+    }
+    try {
+      return await browsers.openPage(chatId, url === "about:blank" ? url : checkUrl(url));
+    } catch (err) {
+      // The user's own Chrome can't be used right now: a card says how to fix it.
+      if (err instanceof ChromeAccessError) return askForChromeAccess({ chats, events }, chatId, err);
+      throw err;
+    }
+  };
+  /** Vault values, to mask out of what the browser tools return (a page shows what was typed into it). */
+  let masks: { at: number; values: Promise<string[]> } | undefined;
+  const vaultMasks = (): Promise<string[]> => {
+    if (!masks || Date.now() - masks.at > 15_000) masks = { at: Date.now(), values: vault.allValues().catch(() => []) };
+    return masks.values;
+  };
+  /**
+   * Typed text with its {{vault:name}} placeholders filled in (decisions of 2026-11-18; both paths), or
+   * the text for the agent: a login (browser_login types those), or a secret going to another site, which asks.
+   */
+  const fillVault = async (chatId: string, p: Tab, text: string): Promise<{ text: string } | string> => {
+    const host = hostOf(p.url());
+    let out = text;
+    for (const [whole, name] of [...text.matchAll(PLACEHOLDER)]) {
+      if (whole.includes(".")) return "Logins aren't typed: use browser_login.";
+      const { value, fits } = await vault.secretFor(name!, host);
+      if (!fits) {
+        let ran = false;
+        const r = await withApproval(
+          approvals,
+          { chatId, timeZone: "", turnId: "" },
+          "browser_vault",
+          { name, host },
+          `Type the vault secret “${name}” into ${host}`,
+          async () => ((ran = true), { text: "" }),
+          { kind: "vault-other-host", scope: host },
+        );
+        if (!ran) return r.text;
+      }
+      out = out.split(whole).join(value);
+    }
+    if (out !== text) {
+      masks = undefined;
+      p.secretTyped = true;
+    }
+    return { text: out };
+  };
+  if (gate)
+    gate.hooks = {
+      open: openFor,
+      beforeNavigate: async (chatId, url) =>
+        (await siteLogins?.before(chatId, url)) ?? (await logins?.(url, chatId).catch(() => {}), undefined),
+      // The harness has no bot-check step of its own: a captcha after its navigation borrows the site's
+      // cookies and loads the page again; the agent sees the page as it is when it looks.
+      afterNavigate: async (chatId, p, url) => {
+        if (!siteLogins) return;
+        await p.waitForLoad("domcontentloaded", 15_000).catch(() => {});
+        await Bun.sleep(2_000);
+        if ((await challengeOn(p).catch(() => undefined))?.kind !== "user") return;
+        if ((await siteLogins.afterChallenge(chatId, url)) !== "borrowed") return;
+        log.info("bot check: borrowed the site's cookies, loading the page again", { chatId, url });
+        await p.goto(url).catch(() => {});
+      },
+      approve: async (chatId, id, p, verb, info) => {
+        const ctx = { chatId, timeZone: "", turnId: "" };
+        let ran = false;
+        const r = await held(chatId, id, () =>
+          withApproval(
+            approvals,
+            ctx,
+            "browser_harness",
+            approvalKey(id, p, info),
+            describeAction(p, verb, info),
+            async () => ((ran = true), { text: "" }),
+            actionKind(p, info),
+          ),
+        );
+        return ran
+          ? undefined
+          : `KrewBot: ${r.text.replace("call this tool again with exactly the same arguments", "do exactly the same click or key press again")}`;
+      },
+      masks: () => vault.allValues(),
+      typeVault: async (chatId, _id, p, text) => {
+        const filled = await fillVault(chatId, p, text);
+        return typeof filled === "object"
+          ? filled
+          : `KrewBot: ${filled.replace("call this tool again with exactly the same arguments", "type exactly the same text again")}`;
+      },
+    };
+  /** The current browser: the one named, or the chat's latest (browser-harness doesn't name them). */
+  const current = (ctx: McpCallContext, id?: string) => {
+    const b = id ?? browsers.list(ctx.chatId).at(-1)?.id;
+    if (!b) throw new Error("There's no browser open in this chat.");
+    return b;
+  };
+  const HARNESS_KEEPS = new Set(["browser_show_user", "browser_login", "browser_import_cookies"]);
+
+  return [
+    defineTool({
+      name: "browser_open",
+      title: "Open a browser",
+      description: `Open a web page in a new browser (up to ${browsers.max} at once, shared with the user's other chats; cookies are kept between browsers). Returns the browser id and the page's accessibility snapshot, whose [ref=eN] marks are what browser_click/type/select act on. Only when the task needs a real browser: a site that needs the user's logins, clicking through, filling in, or that blocks a plain fetch (live prices, availability). A question a search answers goes to web search; one public page that serves its text goes to WebFetch.`,
+      input: {
+        url: z.string().max(4000).describe("An http or https URL"),
+        profile: z
+          .string()
+          .max(200)
+          .optional()
+          .describe(
+            "The user's own Chrome only: the profile (its name) to open this site in, only when the user asks for one; remembered for the site. Otherwise each site opens in the profile signed in to it",
+          ),
+      },
+      handler: (ctx, { url, profile }) =>
+        guarded(ctx, async () => {
+          const picker = chromeProfiles?.();
+          if (profile && picker) {
+            const chosen = picker.find(profile);
+            if (!chosen)
+              return {
+                text: `No Chrome profile is called “${profile}”. Their profiles: ${picker
+                  .profiles()
+                  .map((p) => `“${p.name}”`)
+                  .join(", ")}.`,
+              };
+            picker.remember(url, chosen);
+          }
+          const opened = await openFor(ctx.chatId, url);
+          if (typeof opened === "string") return { text: opened };
+          const { id, page: p } = opened;
+          const where = picker?.describe(url);
+          return after(ctx, id, p, where ? `Opened browser ${id}. ${where}` : `Opened browser ${id}.`);
+        }),
+    }),
+    defineTool({
+      name: "browser_navigate",
+      title: "Go to a page",
+      description: 'Load another URL in an open browser (or go back with url "back").',
+      input: { browser, url: z.string().max(4000) },
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const p = page(ctx, args.browser);
+          if (args.url === "back") await p.goBack(15_000);
+          else {
+            await logins?.(args.url, ctx.chatId).catch(() => {});
+            await p.goto(checkUrl(args.url), 30_000);
+          }
+          return after(ctx, args.browser, p, args.url === "back" ? "Went back." : "Loaded.");
+        }),
+    }),
+    defineTool({
+      name: "browser_snapshot",
+      title: "Read the page",
+      description: "The page's current accessibility snapshot with element refs.",
+      input: { browser },
+      readOnly: true,
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const p = page(ctx, args.browser);
+          return (await botCheck(ctx, args.browser, p)) ?? { text: await snapshot(p) };
+        }),
+    }),
+    defineTool({
+      name: "browser_screenshot",
+      title: "Screenshot the page",
+      description: "A screenshot of the visible page, when the layout or an image matters.",
+      input: { browser },
+      readOnly: true,
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const p = page(ctx, args.browser);
+          const blocked = await botCheck(ctx, args.browser, p);
+          if (blocked) return blocked;
+          const shot = await p.screenshot(70);
+          return { text: `Screenshot of ${p.url()}`, image: { data: shot.toString("base64"), mimeType: "image/jpeg" } };
+        }),
+    }),
+    defineTool({
+      name: "browser_click",
+      title: "Click",
+      description:
+        "Click an element by ref. Clicks that submit a form or commit to something (buy, pay, post, send, confirm, delete…) need the user's approval: the first call queues it; after approval call again with the same arguments.",
+      input: { browser, ref },
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const p = page(ctx, args.browser);
+          const info = await inspect(p, args.ref);
+          const click = async () => {
+            await p.click(byRef(args.ref));
+            return after(ctx, args.browser, p, `Clicked “${info.name || args.ref}”.`);
+          };
+          if (!clickNeedsApproval(info)) return click();
+          await p.ensureUncovered(byRef(args.ref));
+          return held(ctx.chatId, args.browser, () =>
+            withApproval(
+              approvals,
+              ctx,
+              "browser_click",
+              approvalKey(args.browser, p, info),
+              describeAction(p, "Click", info),
+              click,
+              actionKind(p, info),
+            ),
+          );
+        }),
+    }),
+    defineTool({
+      name: "browser_type",
+      title: "Type into a field",
+      description:
+        "Type text into a field by ref (replacing what's there). With submit: true it also presses Enter, which needs the user's approval when it would submit a form. Never type passwords: use browser_login, for logging in and for setting a new password. A secret the user saved in the vault (an ID number): type {{vault:name}} and KrewBot fills it in; you never see the value.",
+      input: { browser, ref, text: z.string().max(10_000), submit: z.boolean().optional() },
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const p = page(ctx, args.browser);
+          const ref = byRef(args.ref);
+          if (await p.callOn(ref, (el: HTMLInputElement) => el.type === "password").catch(() => false)) {
+            return {
+              text: "That's a password field: use browser_login (logging in or setting a new password), which asks the user and fills it without you seeing it.",
+              isError: true,
+            };
+          }
+          const filled = await fillVault(ctx.chatId, p, args.text);
+          if (typeof filled !== "object") return held(ctx.chatId, args.browser, async () => ({ text: filled }));
+          await p.fill(ref, filled.text);
+          if (!args.submit) return after(ctx, args.browser, p, "Typed.");
+          const press = async () => {
+            await p.focus(ref);
+            await p.press("Enter");
+            return after(ctx, args.browser, p, "Typed and pressed Enter.");
+          };
+          const info = await focused(p, ref);
+          if (!info || !keyNeedsApproval("Enter", info)) return press();
+          return held(ctx.chatId, args.browser, () =>
+            withApproval(
+              approvals,
+              ctx,
+              "browser_type",
+              approvalKey(args.browser, p, info),
+              describeAction(p, "Press Enter in", info),
+              press,
+              actionKind(p, info),
+            ),
+          );
+        }),
+    }),
+    defineTool({
+      name: "browser_select",
+      title: "Choose an option",
+      description: "Choose option(s) in a select element by ref.",
+      input: { browser, ref, values: z.array(z.string()).min(1).max(20) },
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const p = page(ctx, args.browser);
+          const picked = await p.select(byRef(args.ref), args.values);
+          return after(ctx, args.browser, p, `Selected ${picked.map((v) => `“${v}”`).join(", ")}.`);
+        }),
+    }),
+    defineTool({
+      name: "browser_press",
+      title: "Press a key",
+      description:
+        "Press a key on the focused element (e.g. Escape, Tab, ArrowDown, Enter). Enter or Space on a submit button, Enter in a form field that submits, or Enter in a message box needs approval like a click.",
+      input: { browser, key: z.string().min(1).max(40) },
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const p = page(ctx, args.browser);
+          const press = async () => {
+            await p.press(args.key);
+            return after(ctx, args.browser, p, `Pressed ${args.key}.`);
+          };
+          const info = await focused(p);
+          if (!keyNeedsApproval(args.key, info)) return press();
+          return held(ctx.chatId, args.browser, () =>
+            withApproval(
+              approvals,
+              ctx,
+              "browser_press",
+              { key: args.key, ...approvalKey(args.browser, p, info!) },
+              describeAction(p, `Press ${args.key} on`, info!),
+              press,
+              actionKind(p, info!),
+            ),
+          );
+        }),
+    }),
+    defineTool({
+      name: "browser_scroll",
+      title: "Scroll",
+      description: "Scroll the page down (or up) to load or reveal more.",
+      input: { browser, direction: z.enum(["down", "up"]).default("down") },
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const p = page(ctx, args.browser);
+          await p.wheel(args.direction === "up" ? -700 : 700);
+          await Bun.sleep(300);
+          return after(ctx, args.browser, p, `Scrolled ${args.direction}.`);
+        }),
+    }),
+    defineTool({
+      name: "browser_wait",
+      title: "Wait for the page",
+      description:
+        "Wait until some text appears on the page, or (without text) until it stops loading, then read it. Use this instead of sleeping in the shell when a page is still loading.",
+      input: {
+        browser,
+        text: z.string().min(1).max(200).optional().describe("Text to wait for, e.g. a result you expect"),
+        seconds: z.number().int().min(1).max(60).default(15).describe("The longest to wait"),
+      },
+      readOnly: true,
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const p = page(ctx, args.browser);
+          const timeout = args.seconds * 1000;
+          const found = args.text ? await p.waitForText(args.text, timeout) : await p.waitForLoad("networkidle", timeout);
+          const what = args.text
+            ? `"${args.text}" ${found ? "appeared" : `didn't appear in ${args.seconds}s`}`
+            : found
+              ? "The page finished loading"
+              : `The page was still loading after ${args.seconds}s`;
+          return after(ctx, args.browser, p, `${what}.`);
+        }),
+    }),
+    defineTool({
+      name: "browser_list",
+      title: "List browsers",
+      description: "The browsers open in this chat.",
+      input: {},
+      readOnly: true,
+      handler: (ctx) => {
+        const list = browsers.list(ctx.chatId);
+        return {
+          text: list.length
+            ? list.map((b) => `${b.id}: ${b.title || "(untitled)"} ${b.url}${b.takenOver ? " (the user is using it)" : ""}`).join("\n")
+            : "No browsers open in this chat.",
+        };
+      },
+    }),
+    defineTool({
+      name: "browser_close",
+      title: "Close a browser",
+      description: "Close a browser you're done with (cookies are kept).",
+      input: { browser },
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          page(ctx, args.browser);
+          await browsers.close(args.browser);
+          return { text: `Closed ${args.browser}.` };
+        }),
+    }),
+    defineTool({
+      name: "browser_show_user",
+      title: "Show the browser to the user",
+      description:
+        "Bring the browser up for the user only for what blocks the next step: a code, a login, paying. Choices go in your reply's final message instead. They can watch and take over; when they hand it back you'll be told in this chat. Then stop and wait.",
+      input: { browser: browser.optional(), reason: z.string().min(3).max(300) },
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const id = current(ctx, args.browser);
+          page(ctx, id);
+          showUser(ctx, id, args.reason);
+          return {
+            text: "The user has been asked to look at the browser. Stop here; you'll be told when they hand it back (with the Hand back button, or by sending you a message).",
+          };
+        }),
+    }),
+    defineTool({
+      name: "browser_import_cookies",
+      title: "Import cookies from the user's browser",
+      description:
+        "Only with KrewBot's own browser (not when the browser is the user's own Chrome, which is already signed in where they are). When a site needs the user's existing login and they'd rather not log in again: ask to import its cookies from their own browser (Chrome, Arc, Brave, Edge or Safari) on their Mac. Shows a card; the user allows it and picks this site or all sites. You only get a count. You'll be told when it's done.",
+      input: {
+        from: z.enum(["chrome", "arc", "brave", "edge", "safari"]),
+        site: z.string().min(3).max(253).describe("The site, e.g. linkedin.com"),
+        reason: z.string().min(3).max(300).describe("One line on why, shown on the card"),
+      },
+      available: hasMac,
+      handler: (ctx, args) => {
+        // The user's own Chrome is already signed in where they are: nothing to import, and KrewBot never writes
+        // cookies into it. A card would only fail when they allow it.
+        if (browsers.engine === "your-chrome")
+          return {
+            text: "No import needed: the browser is the user's own Chrome, signed in wherever they are in Chrome. If the site still asks to log in, they're not logged in there in Chrome: ask them to log in to it in Chrome (or use browser_login), then open the page again.",
+            isError: true,
+          };
+        const site = args.site
+          .toLowerCase()
+          .replace(/^https?:\/\//, "")
+          .replace(/\/.*$/, "")
+          .replace(/^www\./, "");
+        chats.addMessage(ctx.chatId, "system", [
+          { type: "card", card: "cookie_import", cookies: { browser: args.from, site, reason: args.reason } },
+        ]);
+        return {
+          text: `A card asking to import ${site} cookies from ${args.from} is showing in the chat. Stop here; you'll be told when it's done.`,
+        };
+      },
+    }),
+    defineTool({
+      name: "browser_login",
+      title: "Log in on the page",
+      description:
+        "When the page shows a login form, or a form that sets a password (a reset, a change, a sign-up): the user takes it from a card. They pick a saved login or type one, or type the new password; KrewBot fills it into the page, submits it and saves a new password in the vault. A sign-up form is handed to the user to fill in themselves. You never see a username or password. You'll be told in this chat when it's done.",
+      input: { browser: browser.optional() },
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const bid = current(ctx, args.browser);
+          const p = page(ctx, bid);
+          if (!(await hasLoginForm(p))) return { text: "There's no login form on this page; open the login page first.", isError: true };
+          let site = p.url();
+          try {
+            site = new URL(site).hostname.replace(/^www\./, "");
+          } catch {
+            // keep the URL
+          }
+          const form = await passwordForm(p);
+          if (form.kind === "signup") {
+            showUser(ctx, bid, `Create your account on ${site}: fill in the form yourself, then hand the browser back.`, {
+              signup: site,
+            });
+            return {
+              text: `This is a sign-up form: the user is filling it in themselves. Stop here; you'll be told when they hand the browser back.`,
+            };
+          }
+          const saved = loginFor(p.url());
+          browsers.hold(bid);
+          const fresh = form.kind === "new" ? { newPassword: true, ...(form.current ? { current: true } : {}) } : {};
+          chats.addMessage(ctx.chatId, "system", [
+            {
+              type: "card",
+              card: "browser_login",
+              login: { browserId: bid, site, ...(saved ? { saved: saved.name } : {}), ...fresh },
+            },
+          ]);
+          log.info(form.kind === "new" ? "showed a new-password card" : "showed a login card", { id: bid, chatId: ctx.chatId });
+          return {
+            text:
+              form.kind === "new"
+                ? `A card for setting the new password on ${site} is showing in the chat. Stop here; you'll be told when it's done.`
+                : `A login card for ${site} is showing in the chat. Stop here; you'll be told when the user has logged in.`,
+          };
+        }),
+    }),
+  ].filter((t) => !gate?.available || HARNESS_KEEPS.has(t.name));
+}

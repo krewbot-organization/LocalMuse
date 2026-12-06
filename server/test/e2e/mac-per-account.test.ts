@@ -1,0 +1,130 @@
+// Mac tools run on the asker's own Mac (security #15, #27; UX review item 15): on a hosted assistant the owner's
+// and a guest's Macs are kept apart, one per Apple account, so no one's Mac tool call reaches another person's Mac.
+// A Mac that registers no tools hasn't let this assistant use it: the chat asks for its switch. Scheduled runs use
+// the Mac of whoever made the task.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { LocalMuseClient } from "../../src/client/client.ts";
+import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+
+const OWNER_OH = "o".repeat(43);
+const GUEST_OH = "g".repeat(43);
+let t: TestServer;
+let ownerMac: LocalMuseClient;
+let guestMac: LocalMuseClient;
+let guestPhone: LocalMuseClient;
+const ran: Array<{ mac: string; tool: string }> = [];
+
+type Devices = {
+  addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string; device: { id: string } }>;
+  setAccount(id: string, a: { oh: string; joinedVia: "invite" }): unknown;
+};
+
+async function device(name: string, platform: string, oh: string): Promise<LocalMuseClient> {
+  const devices = t.app.services.devices as unknown as Devices;
+  const { token, device } = await devices.addDevice(name, platform, false);
+  devices.setAccount(device.id, { oh, joinedVia: "invite" });
+  return t.connect(t.baseUrl, token);
+}
+
+/** Plays a Mac app: answers each mac.call, saying which Mac ran it. */
+function actAsMac(c: LocalMuseClient, mac: string) {
+  c.onEvent((e) => {
+    if (e.type !== "mac.call") return;
+    ran.push({ mac, tool: e.tool });
+    void c.call("mac.result", { callId: e.callId, text: `${mac} ran ${e.tool}` });
+  });
+}
+
+const tool = (name: string, input: Record<string, unknown>) => ({ name: `mcp__krewbot__${name}`, input });
+
+/** Sends from `c` and waits for the reply. */
+async function askFrom(c: LocalMuseClient, text: string) {
+  const { message } = await c.call("messages.send", { chatId: t.mainChatId, text });
+  await t.app.services.turns.idle(t.mainChatId);
+  const list = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages;
+  return list.slice(list.findIndex((m) => m.id === message.id)).findLast((m) => m.author === "agent")!;
+}
+
+beforeAll(async () => {
+  t = await startTestServer();
+  // Hosted, on the owner's account (as a policy would say).
+  (t.app.services.account as unknown as { d: { hosted: () => { ownerHash: string } } }).d.hosted = () => ({ ownerHash: OWNER_OH });
+  ownerMac = await device("Lee's Mac", "mac", OWNER_OH);
+  guestMac = await device("Sam's Mac", "mac", GUEST_OH);
+  guestPhone = await device("Sam's iPhone", "iphone", GUEST_OH);
+  actAsMac(ownerMac, "Lee's Mac");
+  actAsMac(guestMac, "Sam's Mac");
+}, 30_000);
+afterAll(async () => {
+  await t?.stop();
+}, 30_000);
+
+describe("Mac tools per Apple account", () => {
+  test("each person's request runs on their own Mac, whichever registered last, and says which Mac", async () => {
+    await ownerMac.call("mac.register", { tools: ["mac_contacts_search"] });
+    // The guest's Mac comes last: it used to take over the owner's Mac tools.
+    await guestMac.call("mac.register", { tools: ["mac_contacts_search"] });
+
+    t.fake.enqueue({ tools: [tool("mac_contacts_search", { query: "Mom" })] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    const owners = textOf(await t.ask(t.mainChatId, "find Mom"));
+    expect(owners).toBe("Lee's Mac ran mac_contacts_search\n(Ran on Lee's Mac.)");
+
+    t.fake.enqueue({ tools: [tool("mac_contacts_search", { query: "Dad" })] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    const guests = textOf(await askFrom(guestPhone, "find Dad"));
+    expect(guests).toBe("Sam's Mac ran mac_contacts_search\n(Ran on Sam's Mac.)");
+    expect(ran).toEqual([
+      { mac: "Lee's Mac", tool: "mac_contacts_search" },
+      { mac: "Sam's Mac", tool: "mac_contacts_search" },
+    ]);
+  }, 90_000);
+
+  test("a guest whose Mac isn't connected is told so; the owner's Mac is never used for them", async () => {
+    guestMac.close();
+    await Bun.sleep(200);
+    ran.length = 0;
+    t.fake.enqueue({ tools: [tool("mac_contacts_search", { query: "Dad" })] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    expect(textOf(await askFrom(guestPhone, "find Dad"))).toContain("Your Mac isn't connected");
+    expect(ran).toEqual([]);
+  }, 90_000);
+
+  test("a Mac that hasn't let the assistant use it gets a card asking for its switch; allowing it carries on", async () => {
+    // The owner's Mac with "Let <name> use this Mac" off registers no tools.
+    await ownerMac.call("mac.register", { tools: [] });
+    t.fake.enqueue({ tools: [tool("mac_contacts_search", { query: "Mom" })] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    expect(textOf(await t.ask(t.mainChatId, "find Mom"))).toContain("this needs the user's OK on their Mac");
+    const card = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.findLast((m) =>
+      m.parts.some((p) => p.type === "card" && p.card === "mac_access"),
+    )!;
+    expect(card.parts[0]).toMatchObject({
+      card: "mac_access",
+      access: { kind: "this-mac", reason: expect.stringContaining("This Mac hasn't allowed") },
+    });
+    t.fake.enqueue((req) => {
+      expect(req.lastUser).toContain("The user let their Mac be used");
+      return { text: "Carrying on." };
+    });
+    await ownerMac.call("mac.register", { tools: ["mac_contacts_search"], messageId: card.id });
+    await t.app.services.turns.idle(t.mainChatId);
+    const done = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.find((m) => m.id === card.id)!;
+    expect(done.parts[0]).toMatchObject({ done: true });
+  }, 90_000);
+
+  test("a scheduled task's runs use its maker's Mac; other workers their chat's asker's", () => {
+    const { chats, schedules } = t.app.services;
+    const chat = chats.create("Sam's chat").id;
+    chats.setAsker(chat, GUEST_OH);
+    const s = schedules.create({
+      kind: "task",
+      title: "Check texts",
+      prompt: "check",
+      chatId: chat,
+      timeZone: "UTC",
+      when: { at: new Date(Date.now() + 3_600_000).toISOString().slice(0, 16) },
+    });
+    // Someone else writes in the chat afterwards: the task's runs still use the guest's Mac.
+    chats.setAsker(chat, "");
+    expect(chats.askerOf(chats.createWorker(chat, "run", { scheduleId: s.id }).id)).toBe(GUEST_OH);
+    expect(chats.askerOf(chats.createWorker(chat, "helper").id)).toBe("");
+    schedules.delete(s.id);
+  });
+});

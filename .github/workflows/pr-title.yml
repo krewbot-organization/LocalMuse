@@ -1,0 +1,22 @@
+# Pull requests are squash-merged, so a pull request's title becomes its commit on main. release-please reads
+# those commits to pick the next version and write the changelog (docs/releasing.md), so the title must follow
+# Conventional Commits: "feat: …" (a minor release), "fix: …" (a patch), "docs: …", "chore: …", "ci: …",
+# "refactor: …", "test: …", "perf: …", "build: …"; "feat!: …" for a breaking change.
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  conventional:
+    name: Conventional title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

@@ -1,0 +1,303 @@
+// Voice calls (design §16): the parts of a call with no audio. The reply is cut into sentences as it
+// streams, each said once; tool work gets one short status line, never on top of speech; approvals are read aloud
+// once and Ask-only ones say they need a tap; a short yes or no answers, anything longer is a new message.
+import AVFoundation
+import XCTest
+@testable import LocalMuseCore
+@testable import LocalMuseUI
+@testable import LocalMuseVoice
+
+final class VoiceCallTests: XCTestCase {
+    // MARK: Sentences
+
+    func testSentencesComeOutAsTheyCompleteAndOnlyOnce() {
+        var s = SentenceStream()
+        XCTAssertEqual(s.feed("Sure. I'll ch"), ["Sure."])
+        XCTAssertEqual(s.feed("Sure. I'll check your calendar! Then"), ["I'll check your calendar!"])
+        XCTAssertEqual(s.feed("Sure. I'll check your calendar! Then"), [])
+        XCTAssertEqual(s.flush("Sure. I'll check your calendar! Then we're done"), ["Then we're done"])
+        XCTAssertEqual(s.flush("Sure. I'll check your calendar! Then we're done"), [])
+    }
+
+    func testNoSplitOnDecimalsOrAbbreviations() {
+        var s = SentenceStream()
+        XCTAssertEqual(s.feed("It costs 3."), [])
+        XCTAssertEqual(s.feed("It costs 3.50 today, e.g. with Dr. Rossi. Next"), ["It costs 3.50 today, e.g. with Dr. Rossi."])
+    }
+
+    func testParagraphsAndListsSplitAndMarkdownIsNotSpoken() {
+        var s = SentenceStream()
+        let text = "## Your day\n\n- **9:00** standup\n- Lunch with [Ana](https://x.y/z)\n\nSee https://example.com for more"
+        XCTAssertEqual(s.flush(text), ["Your day", "9:00 standup", "Lunch with Ana", "See a link for more"])
+    }
+
+    // MARK: Cutting in
+
+    func testItsOwnVoiceComingBackIsNotTheUserCuttingIn() {
+        let saying = ["Let me take a look at your calendar.", "You have lunch with Ana at one."]
+        XCTAssertFalse(BargeIn.isUser("look at your calendar", saying: saying))
+        XCTAssertFalse(BargeIn.isUser("lunch with Anna at one", saying: saying))
+        XCTAssertFalse(BargeIn.isUser("wait", saying: saying))
+        XCTAssertTrue(BargeIn.isUser("wait stop", saying: saying))
+        XCTAssertTrue(BargeIn.isUser("no actually move it to Friday", saying: saying))
+    }
+
+    // MARK: Yes or no
+
+    func testShortYesOrNo() {
+        XCTAssertEqual(VoiceAnswer.parse("Yes."), .yes)
+        XCTAssertEqual(VoiceAnswer.parse("Yeah, go ahead"), .yes)
+        XCTAssertEqual(VoiceAnswer.parse("okay"), .yes)
+        XCTAssertEqual(VoiceAnswer.parse("No"), .no)
+        XCTAssertEqual(VoiceAnswer.parse("Don’t send it"), .no)
+        XCTAssertEqual(VoiceAnswer.parse("yes, no wait"), .no)
+        XCTAssertEqual(VoiceAnswer.parse("Not now"), .no)
+        XCTAssertNil(VoiceAnswer.parse("what's on my calendar"))
+        XCTAssertNil(VoiceAnswer.parse("yes and also tell her I'll be late tomorrow"))
+        XCTAssertNil(VoiceAnswer.parse(""))
+    }
+
+    // MARK: Following a turn
+
+    private func msg(_ id: String, _ author: Author, _ text: String, _ status: Message.Status = .complete, tools: [ToolPart] = [], chat: String = "c1") -> Message {
+        Message(id: id, chatId: chat, author: author, createdAt: 0, status: status,
+                parts: [.text(TextPart(text: text))] + tools.map { .tool($0) }, error: nil)
+    }
+
+    private func tool(_ id: String, _ name: String, _ status: ToolStatus = .running) -> ToolPart {
+        ToolPart(toolCallId: id, name: name, rawName: name, status: status, summary: "", approvalId: nil, input: nil, output: nil)
+    }
+
+    private func approval(_ id: Int, _ action: String, critical: Bool? = nil, status: Approval.Status = .pending, chat: String = "c1") -> Approval {
+        Approval(id: id, chatId: chat, parentChatId: nil, tool: "mail", action: action, status: status, createdAt: 0, expiresAt: 0,
+                 decidedAt: nil, critical: critical, offersFullAccess: nil, kind: nil, scope: nil, kindLabel: nil, offersAlways: nil,
+                 alwaysWarning: nil, expiredReason: nil, draft: nil)
+    }
+
+    func testHistoryIsNeverSpokenAndTheReplyIsSpokenOnce() {
+        let t0 = Date(timeIntervalSince1970: 0)
+        var f = CallFollower(chatId: "c1", after: "a0")
+        let history = [msg("u0", .user, "earlier"), msg("a0", .agent, "Old answer.")]
+        XCTAssertEqual(f.update(messages: history, approvals: [], now: t0), [])
+        f.userSent("u1")
+        var all = history + [msg("u1", .user, "What's next?"), msg("a1", .agent, "You have standup. Then", .streaming)]
+        XCTAssertEqual(f.update(messages: all, approvals: [], now: t0), [.say("You have standup.")])
+        all[3] = msg("a1", .agent, "You have standup. Then lunch.")
+        XCTAssertEqual(f.update(messages: all, approvals: [], now: t0), [.say("Then lunch."), .turnDone])
+        XCTAssertEqual(f.update(messages: all, approvals: [], now: t0), [])
+    }
+
+    func testToolNamesAreNeverSpokenAndWhatItSaidBeforeAToolIsSaidRightAway() {
+        let t0 = Date(timeIntervalSince1970: 100)
+        var f = CallFollower(chatId: "c1", after: nil)
+        f.userSent("u1", now: t0)
+        var m = [msg("u1", .user, "check"), msg("a1", .agent, "Let me check your email.", .streaming, tools: [tool("t1", "Search mail")])]
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 1), [.say("Let me check your email.")])
+        m[1] = msg("a1", .agent, "Let me check your email.", .streaming, tools: [tool("t1", "Search mail"), tool("t2", "Click a link")])
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 2), [])
+    }
+
+    func testItChecksInWhenALongTaskIsQuietWithADifferentLineEachTime() {
+        let t0 = Date(timeIntervalSince1970: 100)
+        var f = CallFollower(chatId: "c1", after: nil)
+        f.userSent("u1", now: t0)
+        let m = [msg("u1", .user, "book it"), msg("a1", .agent, "", .streaming, tools: [tool("t1", "Open a page")])]
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 7), [])
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 8), [.status(CheckIn.line(0))])
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 20), [])
+        // Still speaking: not quiet, so the clock restarts when it stops.
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 22, speaking: true), [])
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 36), [])
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 37), [.status(CheckIn.line(1))])
+        XCTAssertNotEqual(CheckIn.line(0), CheckIn.line(1))
+        // Waiting on the user's OK isn't working: no check-ins.
+        XCTAssertEqual(f.update(messages: m, approvals: [approval(7, "Pay")], now: t0 + 90).filter { if case .status = $0 { true } else { false } }, [])
+    }
+
+    func testTheWorkingSoundIsALowSoftBubble() {
+        let rate = 24_000.0
+        let s = WorkingTone.samples(rate: rate)
+        XCTAssertEqual(Double(s.count) / rate, 2.42, accuracy: 0.01)
+        XCTAssertLessThan(s.map(abs).max()!, 0.6)
+        XCTAssertLessThan(s.suffix(100).map(abs).max()!, 0.001, "it fades out")
+        // Low: about 110 Hz, counted from zero crossings in its first half second.
+        let start = s.prefix(Int(rate / 2))
+        let crossings = zip(start, start.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count
+        XCTAssertLessThan(Double(crossings) * 2, 300)
+        XCTAssertGreaterThanOrEqual(WorkingTone.every, 4)
+    }
+
+    func testApprovalsReadOnceAskOnlyNeedsATapAndTheTurnWaitsForThem() {
+        let t0 = Date(timeIntervalSince1970: 0)
+        var f = CallFollower(chatId: "c1", after: nil)
+        f.userSent("u1")
+        let m = [msg("u1", .user, "send it"), msg("a1", .agent, "Drafted it.")]
+        let pending = [approval(7, "Send the report to Ana."), approval(8, "Turn on full access", critical: true), approval(9, "Other chat", chat: "c2")]
+        XCTAssertEqual(f.update(messages: m, approvals: pending, now: t0), [
+            .say("Drafted it."),
+            .approval(id: 7, prompt: "Okay to send the report to Ana?", byVoice: true),
+            .approval(id: 8, prompt: "I need your OK to turn on full access. That one needs a tap on your screen.", byVoice: false),
+        ])
+        XCTAssertEqual(f.update(messages: m, approvals: pending, now: t0), [])
+        let decided = [approval(7, "Send the report to Ana.", status: .approved), approval(8, "x", critical: true, status: .approved)]
+        XCTAssertEqual(f.update(messages: m, approvals: decided, now: t0), [.turnDone])
+    }
+
+    func testInterruptingDropsTheRestOfTheReply() {
+        let t0 = Date(timeIntervalSince1970: 0)
+        var f = CallFollower(chatId: "c1", after: nil)
+        f.userSent("u1")
+        var m = [msg("u1", .user, "tell me"), msg("a1", .agent, "One. Two", .streaming)]
+        XCTAssertEqual(f.update(messages: m, approvals: [], now: t0), [.say("One.")])
+        f.interrupted(m)
+        m[1] = msg("a1", .agent, "One. Two. Three.")
+        f.userSent("u2")
+        XCTAssertEqual(f.update(messages: m + [msg("u2", .user, "stop")], approvals: [], now: t0), [])
+    }
+
+    // MARK: A call's message says so
+
+    func testACallsMessageIsSentViaCallAndATypedOneIsNot() throws {
+        func json(_ p: SendParams) throws -> [String: Any] { try JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as! [String: Any] }
+        XCTAssertEqual(try json(SendParams(chatId: "c", text: "hi", attachmentIds: [], timeZone: "UTC", via: "call"))["via"] as? String, "call")
+        XCTAssertNil(try json(SendParams(chatId: "c", text: "hi", attachmentIds: [], timeZone: "UTC"))["via"])
+    }
+
+    // MARK: Siri's "Call KrewBot"
+
+    func testCallActionWaitsForTheConnectionAndSaysHowToTurnCallsOn() {
+        XCTAssertEqual(PendingStep.next(.call, mainChat: "m", state: .connecting, browsers: [], voiceCallsOn: true), .wait)
+        XCTAssertEqual(PendingStep.next(.call, mainChat: "m", state: .connected, browsers: [], voiceCallsOn: true), .call(mainChat: "m"))
+        XCTAssertEqual(PendingStep.next(.call, mainChat: "m", state: .connected, browsers: [], voiceCallsOn: false), .callOff)
+        XCTAssertEqual(PendingStep.next(.call, mainChat: nil, state: .connected, browsers: [], voiceCallsOn: true), .wait)
+    }
+
+    // MARK: Voices and the models' copy
+
+    func testSettingsOffersExactlyTheVoicesInTheModelSet() {
+        XCTAssertEqual(VoiceSettingsInfo.voices.map(\.id), VoiceModelSet.voices)
+        XCTAssertEqual(VoiceSettingsInfo().voice, VoiceModelSet.defaultVoice)
+    }
+
+    func testAManifestPathStaysInsideTheSetsFolder() {
+        let root = URL(fileURLWithPath: "/tmp/set")
+        XCTAssertEqual(VoiceModelDownloader.safePath("asr/a/b.bin", in: root)?.path, "/tmp/set/asr/a/b.bin")
+        XCTAssertEqual(VoiceModelDownloader.safePath("tts/.fluidaudio-revision", in: root)?.path, "/tmp/set/tts/.fluidaudio-revision")
+        XCTAssertNil(VoiceModelDownloader.safePath("../x", in: root))
+        XCTAssertNil(VoiceModelDownloader.safePath("a/../../x", in: root))
+        XCTAssertNil(VoiceModelDownloader.safePath("/etc/passwd", in: root))
+        XCTAssertNil(VoiceModelDownloader.safePath("", in: root))
+    }
+
+    func testAFileIsKeptOnlyWithTheRightSizeAndHash() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let f = dir.appendingPathComponent("w.bin")
+        try Data("hello".utf8).write(to: f)
+        let sha = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        XCTAssertTrue(VoiceModelDownloader.matches(f, .init(path: "w.bin", size: 5, sha256: sha)))
+        XCTAssertFalse(VoiceModelDownloader.matches(f, .init(path: "w.bin", size: 6, sha256: sha)))
+        XCTAssertFalse(VoiceModelDownloader.matches(f, .init(path: "w.bin", size: 5, sha256: String(repeating: "0", count: 64))))
+        XCTAssertFalse(VoiceModelDownloader.matches(dir.appendingPathComponent("none"), .init(path: "none", size: 5, sha256: sha)))
+    }
+
+    // MARK: Microphone (TestFlight 2026-12-01: "Listening", a flat bar, no reply)
+
+    private func sine(_ format: AVAudioFormat, seconds: Double = 0.1) -> AVAudioPCMBuffer {
+        let n = AVAudioFrameCount(format.sampleRate * seconds)
+        let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: n)!
+        b.frameLength = n
+        for c in 0..<Int(format.channelCount) {
+            for i in 0..<Int(n) {
+                let v = sin(2 * Double.pi * 440 * Double(i) / format.sampleRate) * 0.5
+                if let f = b.floatChannelData { f[c][i] = Float(v) }
+                if let s = b.int16ChannelData { s[c][i] = Int16(v * 32767) }
+            }
+        }
+        return b
+    }
+
+    func testAnInt16MicrophoneBufferIsHeardAfterConversion() throws {
+        let int16 = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: false)!
+        let raw = sine(int16)
+        XCTAssertEqual(CallAudio.level(raw), 0, "read as floats, an Int16 buffer is silence: the flat bar")
+        let heard = try XCTUnwrap(MicFormat.Converter().convert(raw))
+        XCTAssertEqual(heard.format, MicFormat.listen)
+        XCTAssertGreaterThan(CallAudio.level(heard), 0.5)
+        XCTAssertGreaterThan(CallAudio.peak(heard), 0.3)
+        XCTAssertGreaterThan(heard.frameLength, 1200, "a stream: the resampler holds a few ms for the next buffer")
+    }
+
+    func testASeveralChannelMicrophoneBufferBecomesMono16k() throws {
+        let stereo = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        let heard = try XCTUnwrap(MicFormat.Converter().convert(sine(stereo)))
+        XCTAssertEqual(heard.format.channelCount, 1)
+        XCTAssertEqual(heard.format.sampleRate, 16_000)
+        XCTAssertGreaterThan(CallAudio.peak(heard), 0.3)
+    }
+
+    func testTheConverterKeepsWorkingAcrossBuffers() throws {
+        let f = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let c = MicFormat.Converter()
+        var frames = 0
+        for _ in 0..<10 {
+            let out = try XCTUnwrap(c.convert(sine(f)))
+            XCTAssertGreaterThan(CallAudio.peak(out), 0.3)
+            frames += Int(out.frameLength)
+        }
+        XCTAssertEqual(Double(frames), 16_000, accuracy: 400, "one second in, about one second out")
+    }
+
+    func testASilentMicrophoneIsRetriedThenTheCallEnds() {
+        var health = MicHealth()
+        XCTAssertEqual(MicCheck.decide(health, retried: false), .retryWithoutVoiceProcessing, "nothing at all")
+        health.buffers = 90
+        XCTAssertEqual(MicCheck.decide(health, retried: false), .retryWithoutVoiceProcessing, "digital zeros")
+        XCTAssertEqual(MicCheck.decide(health, retried: true), .giveUp)
+        health.peak = 0.002
+        XCTAssertEqual(MicCheck.decide(health, retried: false), .fine, "a quiet room is fine")
+        XCTAssertEqual(MicCheck.decide(health, retried: true), .fine)
+    }
+
+    // MARK: The published model set
+
+    /// Downloads nothing: point KREWBOT_VOICE_MODELS at a folder holding the set (apps/scripts/voice-models.sh builds
+    /// one). The voice must make sound: Kokoro loaded "Ready" and rendered silence (2026-12-02).
+    func testThePublishedModelSetLoadsAndSpeaks() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["KREWBOT_VOICE_MODELS"] else { throw XCTSkip("set KREWBOT_VOICE_MODELS") }
+        let models = try await VoiceModelSet.load(root: URL(fileURLWithPath: dir, isDirectory: true))
+        for voice in VoiceModelSet.voices {
+            let buffers = try await PocketSpeaker(tts: models.tts, voice: voice).audio(for: "Let me take a look at your calendar.")
+            let seconds = buffers.reduce(0.0) { $0 + Double($1.frameLength) / $1.format.sampleRate }
+            XCTAssertGreaterThan(seconds, 1, voice)
+            XCTAssertGreaterThan(buffers.map { CallAudio.peak($0) }.max() ?? 0, 0.05, "\(voice) is silent")
+        }
+    }
+
+    // MARK: CallKit
+
+    /// CallKit refuses an app's outgoing call unless the app declares voip (TestFlight 2026-12-01: every call ended
+    /// at once with "The call couldn't start.").
+    func testTheIPhoneAppDeclaresTheBackgroundModesACallNeeds() throws {
+        let yml = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../project.yml")
+        let text = try String(contentsOf: yml, encoding: .utf8)
+        let ios = try XCTUnwrap(text.components(separatedBy: "\n  LocalMuseiOS:").dropFirst().first).components(separatedBy: "\n  Local").first ?? ""
+        let line = try XCTUnwrap(ios.split(separator: "\n").first { $0.contains("UIBackgroundModes:") })
+        XCTAssertTrue(line.contains("voip"), "CallKit needs voip: \(line)")
+        XCTAssertTrue(line.contains("audio"), "a locked call needs audio: \(line)")
+    }
+
+    // MARK: Alpha
+
+    func testCallsAreOffUntilTheAlphaFeatureIsOn() throws {
+        func info(_ alpha: [[String: Any]]?) throws -> ServerInfo {
+            var i = try JSONSerialization.jsonObject(with: Data(contentsOf: FixtureTests.dir.appendingPathComponent("server-info.json"))) as! [String: Any]
+            if let alpha { i["alpha"] = alpha } else { i.removeValue(forKey: "alpha") }
+            return try JSONDecoder().decode(ServerInfo.self, from: JSONSerialization.data(withJSONObject: i))
+        }
+        XCTAssertFalse(VoiceCalls.isOn(in: nil))
+        XCTAssertFalse(VoiceCalls.isOn(in: try info([["id": "voiceCalls", "title": "Voice calls", "description": "d", "enabled": false]])))
+        XCTAssertTrue(VoiceCalls.isOn(in: try info([["id": "voiceCalls", "title": "Voice calls", "description": "d", "enabled": true]])))
+    }
+}

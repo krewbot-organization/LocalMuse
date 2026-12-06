@@ -1,0 +1,54 @@
+// OpenCode's compaction summary (design §6): context for the model, not something the agent said. It must not
+// stream into the chat; it's kept as the hidden checkpoint. OpenCode 2 sends it whole, in one event.
+import { expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
+
+function engineWithTurn() {
+  const dir = mkdtempSync(join(tmpdir(), "lm-oc-"));
+  const engine = new OpenCodeEngine({
+    stateDir: join(dir, "state"),
+    runDir: join(dir, "run"),
+    pluginDir: join(dir, "plugin"),
+    executable: "/usr/bin/false",
+    provider: () => "opencode-free",
+    fastModel: () => undefined,
+    mcpCatalogToken: "t",
+  } as never);
+  const shown: string[] = [];
+  const checkpoints: string[] = [];
+  const turn = {
+    sink: {
+      textDelta: (_k: string, t: string) => shown.push(t),
+      toolStarted() {},
+      toolFinished() {},
+      checkpoint: (s: string) => checkpoints.push(s),
+      session() {},
+    },
+    emitted: new Map(),
+    toolNames: new Map(),
+    tools: new Map(),
+    steps: new Map(),
+    end() {},
+  };
+  (engine as any).turns.set("ses1", turn);
+  const send = (type: string, data: object) => (engine as any).onEvent({ type, created: 1, data: { sessionID: "ses1", ...data } });
+  return { send, shown, checkpoints };
+}
+
+test("the compaction summary isn't shown, and becomes the checkpoint", () => {
+  const { send, shown, checkpoints } = engineWithTurn();
+  send("session.compaction.started", { reason: "auto" });
+  send("session.compaction.delta", { delta: "Summary: the user asked" });
+  expect(checkpoints).toEqual([]); // not before it's written
+  send("session.compaction.ended", { reason: "auto", text: "Summary: the user asked about their flights." });
+  expect(shown).toEqual([]);
+  expect(checkpoints).toEqual(["Summary: the user asked about their flights."]);
+
+  // The reply after it still streams as usual; a block's full text only adds what the deltas missed.
+  send("session.text.delta", { assistantMessageID: "a2", ordinal: 0, delta: "Here are" });
+  send("session.text.ended", { assistantMessageID: "a2", ordinal: 0, text: "Here are your flights." });
+  expect(shown.join("")).toBe("Here are your flights.");
+});

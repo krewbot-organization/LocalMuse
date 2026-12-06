@@ -1,0 +1,631 @@
+/// <reference lib="dom" />
+import { formDetails } from "./details.ts";
+import type { Tab } from "./tab.ts";
+
+/** The full snapshot (browser_snapshot) and the shorter one each action returns. */
+export const SNAPSHOT_MAX = 30_000;
+export const ACTION_SNAPSHOT_MAX = 8_000;
+
+// A click asks only when it commits to something hard to undo (2026-11-23; owner: "too many approvals,
+// most of these actions are safe, reversible, of no consequence"). Phrases, not single words: "Start a delivery
+// order", "Reserve a time", "Add to cart", "Remove" and "Continue" outside a checkout are steps the user can take
+// back. Replaces the earlier word lists (any "order", "book", "reserve", "remove", "share"…).
+
+/** Paying, or moving money: Ask-only (decision 12), never Always. A price on the button: PRICED, below. */
+const PAYING =
+  /\b(place (?:your |my |the |this )?order|place (?:a |your )?bid|confirm (?:and |& )?pay|pay now|pay (?:with|by|using)\b|complete (?:the |your |my )?(?:purchase|payment|order|booking|checkout|reservation)|submit (?:your |my |the )?(?:order|payment)|buy now|buy (?:it|this)|book and pay|book now|reserve and pay|confirm (?:your |my |the )?(?:booking|reservation|purchase|order)|send money|transfer|withdraw|deposit|wire|donate)\b|^\s*(?:pay|buy|purchase|checkout and pay)\s*$/i;
+/**
+ * A price on a button pays only with a word that spends it ("Pay $12", "Send $20", "Tip $5") or at the checkout.
+ * A bare price is a choice (seen 2026-12-02: a seat map's "$50.40" price filter asked as buying).
+ */
+const PRICED = /[$€£¥]\s?\d/;
+const SPENDS =
+  /\b(pay|buy|purchase|order|checkout|check out|book|reserve|rent|renew|upgrade|subscribe|donate|tip|send|give|bid|get (?:it|tickets?))\b/i;
+/** Subscribing commits to a paid plan when there's a price or a plan around it (a channel's Subscribe isn't). */
+const PAID_PLAN = /[$€£¥]\s?\d|\b(per month|per year|a month|a year|\/\s?mo|\/\s?yr|billed|free trial|trial ends|plan)\b/i;
+const SUBSCRIBE = /\b(subscribe|start (?:my |your )?(?:subscription|membership|trial)|join (?:now|prime|premium))\b/i;
+/** Speaking for the user to other people (decisions of 2026-11-15). */
+const SPEAKS = /\b(send|post|publish|reply|comment|tweet)\b/i;
+/** Destroying or ending something: a deletion, a cancellation, an unsubscribe. */
+const DESTROYS =
+  /\b(delete|unsubscribe|cancel (?:my |your |the |this )?(?:order|subscription|account|booking|reservation|plan|membership|trip|flight))\b|\bclose (?:my |your )?account\b/i;
+
+/** Whether the button's label pays: a payment phrase, a price it spends, or subscribing to a paid plan. */
+function pays(info: ElementInfo): boolean {
+  const priced = PRICED.test(info.name) && (SPENDS.test(info.name) || info.checkout || AT_CHECKOUT.test(info.context ?? ""));
+  return (
+    PAYING.test(info.name) || priced || (SUBSCRIBE.test(info.name) && (PAID_PLAN.test(info.name) || PAID_PLAN.test(info.context ?? "")))
+  );
+}
+
+/**
+ * A form submit that's a step the user can take back: it doesn't ask. Only when no commit phrase matches
+ * and it isn't the checkout's own button (AT_CHECKOUT, commitsAtCheckout): those win.
+ */
+const REVERSIBLE_STEP =
+  /^\s*(?:add (?:it |this |them )?to (?:(?:the|my|your) )?(?:cart|basket|bag|(?:shopping |wish ?)?list)|update (?:(?:the|my|your) )?(?:cart|basket|bag|quantity)|(?:change|update|set) (?:the )?(?:quantity|qty)|quantity|qty|(?:proceed|continue|go) to checkout|next|continue|search|filter|apply(?: filters?)?|sort(?: by)?)\b/i;
+
+function reversibleStep(info: ElementInfo): boolean {
+  if (!REVERSIBLE_STEP.test(info.name) || commits(info)) return false;
+  return !(AT_CHECKOUT.test(info.context ?? "") || commitsAtCheckout(info));
+}
+
+/** Whether a click on this label commits to something hard to undo. */
+export function commits(info: ElementInfo): boolean {
+  return pays(info) || SPEAKS.test(info.name) || DESTROYS.test(info.name);
+}
+
+/**
+ * Text around a click that says it's the checkout itself. Only the button's own label is judged by PAYING: a
+ * product listing's prices, "order soon" or "pay in 4" around an "Add to cart" don't make it a purchase.
+ */
+const AT_CHECKOUT =
+  /\b(place (?:your |my |the )?order|complete (?:purchase|payment|order|booking)|pay now|confirm and pay|book and pay|order total|payment method|card number)\b/i;
+/**
+ * Speaking for the user to other people: Always is possible, but not recommended (decisions of 2026-11-15).
+ * Which kind an action that asks is (wider than SPEAKS, which decides whether a click asks).
+ */
+const MESSAGING = /\b(post|publish|send|message|reply|comment|tweet|share)\b/i;
+
+/**
+ * The kind and scope of a browser action that asks (kinds.ts): paying is Ask-only; posting or sending a message
+ * is "Post or send a message" and anything else "Act on a website", which the user can set to Always for
+ * that site (messages with a warning).
+ */
+export function actionKind(
+  page: Tab,
+  info: ElementInfo,
+): { kind: "purchase" | "browser-message" | "browser-act"; scope: string; details?: string[] } {
+  let host = "";
+  try {
+    host = new URL(page.url()).hostname.replace(/^www\./, "");
+  } catch {
+    // no host: Always isn't offered
+  }
+  const says = (re: RegExp) => re.test(info.name) || re.test(info.context ?? "");
+  if (isPurchase(info)) return { kind: "purchase", scope: "" };
+  // Enter in a box that holds a message sends it, whatever the box is called ("Write a message", "Aa").
+  if (says(MESSAGING) || (info.editable && !info.button)) return { kind: "browser-message", scope: host };
+  // A form whose only typed values are the user's details: their saved ones send it on any site.
+  const details = formDetails(info);
+  return { kind: "browser-act", scope: host, ...(details ? { details } : {}) };
+}
+
+/** Pages the agent may open: the web only (no file:, javascript:, data: or browser-internal pages). */
+export function checkUrl(url: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error(`That isn't a URL: ${url.slice(0, 200)}`);
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("The browser only opens http and https pages.");
+  return u.toString();
+}
+
+export interface Field {
+  name: string;
+  value: string;
+  /** A hidden input: shown on the card, since it's part of what's submitted. */
+  hidden?: boolean;
+  /** The control's type: text, email, tel, checkbox, radio, select-one, textarea… (details.ts). */
+  type?: string;
+  /** Not what the page put there: typed, ticked or picked since it loaded (details.ts). */
+  changed?: boolean;
+  /** A ticked checkbox or radio: its label, to tell agreeing to the rules from opting in (details.ts). */
+  label?: string;
+}
+
+export interface ElementInfo {
+  /** The element's accessible-ish name (label, text or value). */
+  name: string;
+  tag: string;
+  /** Text around it (its row, list item or card), to tell same-named buttons apart. */
+  context: string;
+  /** It submits a form when clicked (or Enter in it does). */
+  submits: boolean;
+  /** The form's method and action, when there is one. */
+  method?: string;
+  action?: string;
+  /** The form it would submit: field names and values (passwords hidden). */
+  fields: Field[];
+  /** The form has a password field (empty or not): a sign-up or login, never sent under the details rule. */
+  password?: boolean;
+  /** Controls without a name that hold something the page didn't put there: a script may send them. */
+  unnamed?: number;
+  /** The form only searches or filters (GET, or a search field): it doesn't ask. */
+  search: boolean;
+  /** The first step of a login: a form with only a username or email and no password. It doesn't ask. */
+  loginStep: boolean;
+  /** A button or link: Enter and Space activate it like a click. */
+  button: boolean;
+  /** A text box where Enter may send (a textarea or rich editor, or a field outside any form). */
+  composer: boolean;
+  /** A textarea or rich editor: a box that holds a message. */
+  editable: boolean;
+  /** The page is a checkout: it shows an order total together with a payment method or a place-order step. */
+  checkout?: boolean;
+  /** A click inside a payment provider's frame (Stripe, PayPal…): paying, whatever its label (harness-gate.ts). */
+  paymentFrame?: boolean;
+}
+
+/** Payment providers' frames, by host: a click in one pays (security review 2026-11-26). */
+export const PAYMENT_FRAMES =
+  /(^|\.)(stripe\.com|stripe\.network|paypal\.com|paypalobjects\.com|venmo\.com|adyen\.com|adyenpayments\.com|braintreegateway\.com|braintree-api\.com|pay\.google\.com|shop\.app|shopify\.com|klarna\.com|klarnaservices\.com|affirm\.com|afterpay\.com|squareup\.com|squarecdn\.com|checkout\.com|authorize\.net|recurly\.com|chargebee\.com|worldpay\.com|cybersource\.com|mollie\.com|razorpay\.com)$/i;
+
+/**
+ * Whether an action pays (decision 12, Ask-only): a paying label or price, a checkout's own commit, or a
+ * payment provider's frame. The browser tools and the browser-harness gate both ask it (security review
+ * 2026-11-26: the gate had a shorter list of its own, and a checkout's commit or a reservation went through).
+ */
+export function isPurchase(info: ElementInfo): boolean {
+  return !!info.paymentFrame || pays(info) || AT_CHECKOUT.test(info.context ?? "") || commitsAtCheckout(info);
+}
+
+/** The page's accessibility tree with refs (e1, e2…), as the agent sees it. Password values are hidden. */
+export async function snapshot(page: Tab, max = SNAPSHOT_MAX): Promise<string> {
+  let tree = await page.snapshot().catch((err: Error) => `(couldn't read the page: ${err.message})`);
+  for (const secret of await passwordValues(page)) tree = tree.split(secret).join("••••");
+  const head = `Browser page: ${page.url()}\nTitle: ${await page.title().catch(() => "")}\n\n`;
+  // After an action, the page's menus are folded so what it shows fits (2026-11-19: Amazon's filled the read).
+  if (max < SNAPSHOT_MAX) tree = foldMenus(tree);
+  if (tree.length <= max) return head + tree;
+  const cut = tree.lastIndexOf("\n", max);
+  const more = max < SNAPSHOT_MAX ? "call browser_snapshot for more of the page" : "scroll or open a more specific page";
+  return `${head}${tree.slice(0, cut > 0 ? cut : max)}\n… (page cut; ${more})`;
+}
+
+/**
+ * Folds the page's menus (navigation landmarks other than paging) to one line each, so an action's read
+ * shows the content: a site's shortcut lists, category menus and footer links can fill it. browser_snapshot
+ * still shows everything.
+ */
+export function foldMenus(tree: string): string {
+  const lines = tree.split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)- navigation\b(.*)$/.exec(lines[i]!);
+    if (!m || /pag(e|ination)|results/i.test(m[2]!)) {
+      out.push(lines[i]!);
+      continue;
+    }
+    const indent = m[1]!.length;
+    let j = i + 1;
+    while (j < lines.length && (lines[j]!.trim() === "" || lines[j]!.search(/\S/) > indent)) j++;
+    out.push(`${m[1]}- navigation${m[2]!.replace(/:$/, "")} (menu folded: browser_snapshot shows it)`);
+    i = j - 1;
+  }
+  return out.join("\n");
+}
+
+/** The values in the page's password fields (every frame), so no snapshot shows them. */
+async function passwordValues(page: Tab): Promise<string[]> {
+  const values = await page
+    .evaluateAll(() => Array.from(document.querySelectorAll("input[type=password]")).map((i) => (i as HTMLInputElement).value))
+    .catch(() => [] as string[][]);
+  return [...new Set(values.flat().filter((v) => v.length > 0))].sort((a, b) => b.length - a.length);
+}
+
+/** A ref as the agent wrote it ("e12", "[ref=e12]"). */
+export function byRef(ref: string): string {
+  return ref.replace(/^\[?ref=/, "").replace(/\]$/, "");
+}
+
+/** What an element is, what form it belongs to and whether clicking it would submit it. */
+export async function inspect(page: Tab, ref: string): Promise<ElementInfo> {
+  return page.callOn(byRef(ref), describeElement.toString());
+}
+
+/** What Enter or Space would act on: the focused element (or this one). */
+export async function focused(page: Tab, ref?: string): Promise<ElementInfo | undefined> {
+  if (ref) return inspect(page, ref);
+  return page.evaluate<undefined, ElementInfo | undefined>(
+    `() => {
+      const describe = ${describeElement.toString()};
+      let el = document.activeElement;
+      while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+      return el && el !== document.body && el !== document.documentElement ? describe(el) : undefined;
+    }`,
+  );
+}
+
+/** Runs in the page. */
+export const describeElementSource = (): string => describeElement.toString();
+function describeElement(el: Element): ElementInfo {
+  const tag = el.tagName.toLowerCase();
+  const control =
+    el.closest(
+      "button, input, textarea, select, a, [role=button], [role=link], [role=menuitem], [contenteditable=true], [contenteditable='']",
+    ) ?? el;
+  const ctag = control.tagName.toLowerCase();
+  const ctype = (control.getAttribute("type") || "").toLowerCase();
+  const form = ((control as HTMLButtonElement).form ?? control.closest("form")) as HTMLFormElement | null;
+  const isButton =
+    (ctag === "button" && (ctype === "" || ctype === "submit")) || (ctag === "input" && (ctype === "submit" || ctype === "image"));
+  const role = (control.getAttribute("role") || "").toLowerCase();
+  const activates =
+    isButton ||
+    ctag === "button" ||
+    ctag === "a" ||
+    ["button", "link", "menuitem"].includes(role) ||
+    (ctag === "input" && ["button", "reset"].includes(ctype));
+  const isTextInput = ctag === "input" && !["checkbox", "radio", "button", "submit", "file", "reset", "image", "hidden"].includes(ctype);
+  const submits = !!form && (isButton || isTextInput);
+  const editable = (control as HTMLElement).isContentEditable || ctag === "textarea";
+  const clean = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
+  const name = clean(
+    control.getAttribute("aria-label") ||
+      (isTextInput ? control.getAttribute("placeholder") || (control as HTMLInputElement).name : "") ||
+      (control as HTMLElement).innerText ||
+      (control as HTMLInputElement).value ||
+      control.getAttribute("title") ||
+      "",
+    120,
+  );
+  const row = control.parentElement?.closest("li, tr, article, [role=row], [role=listitem], [role=article], section");
+  const context = row ? clean((row as HTMLElement).innerText || "", 160) : "";
+  const fields: Field[] = [];
+  let visibleText = 0;
+  let hasPassword = false;
+  let userField = false;
+  let unnamed = 0;
+  // Whether the control holds something other than what the page's markup gave it.
+  const changed = (f: HTMLInputElement) => {
+    const ft = (f.type || "").toLowerCase();
+    if (ft === "checkbox" || ft === "radio") return f.checked !== f.defaultChecked;
+    if (f.tagName.toLowerCase() === "select")
+      return Array.from((f as unknown as HTMLSelectElement).options).some((o) => o.selected !== o.defaultSelected);
+    return f.value !== f.defaultValue;
+  };
+  const labelOf = (f: HTMLInputElement) =>
+    clean(
+      (f.labels && f.labels[0] ? (f.labels[0] as HTMLElement).innerText : "") ||
+        f.getAttribute("aria-label") ||
+        (f.closest("label") as HTMLElement | null)?.innerText ||
+        (f.parentElement as HTMLElement | null)?.innerText ||
+        "",
+      200,
+    );
+  if (form) {
+    for (const f of Array.from(form.elements) as HTMLInputElement[]) {
+      const ft = (f.type || "").toLowerCase();
+      if (ft === "password") hasPassword = true;
+      if (["submit", "button", "image", "reset", "fieldset"].includes(ft)) continue;
+      if (!f.name) {
+        if (ft !== "hidden" && changed(f) && ((ft !== "checkbox" && ft !== "radio") || f.checked)) unnamed++;
+        continue;
+      }
+      if ((ft === "checkbox" || ft === "radio") && !f.checked) continue;
+      if (!["hidden", "checkbox", "radio", "password"].includes(ft) && f.tagName.toLowerCase() !== "select") {
+        visibleText++;
+        if (ft === "email" || /username|email/.test(f.autocomplete || "") || /user|login|email/i.test(f.name)) userField = true;
+      }
+      const value = ft === "password" ? (f.value ? "••••" : "") : String(f.value ?? "").slice(0, 500);
+      if (!value) continue;
+      if (ft === "hidden") fields.push({ name: f.name, value, hidden: true });
+      else
+        fields.push({
+          name: f.name,
+          value,
+          type: ft || "text",
+          changed: changed(f),
+          ...(ft === "checkbox" || ft === "radio" ? { label: labelOf(f) } : {}),
+        });
+    }
+  }
+  const method = form ? (form.getAttribute("method") || "get").toLowerCase() : undefined;
+  const searchy = (e: Element | null) =>
+    !!e &&
+    ((e.getAttribute("type") || "").toLowerCase() === "search" ||
+      ["searchbox", "search"].includes((e.getAttribute("role") || "").toLowerCase()) ||
+      !!e.closest("[role=search], search") ||
+      /search|query|^q$/i.test(
+        `${e.getAttribute("name") || ""} ${e.getAttribute("aria-label") || ""} ${e.getAttribute("placeholder") || ""}`.trim(),
+      ));
+  const search = !hasPassword && ((!!form && method === "get") || searchy(control) || (!!form && searchy(form)));
+  const loginStep = !!form && !hasPassword && visibleText === 1 && userField && method === "post";
+  const composer = editable || (isTextInput && !form && !searchy(control));
+  const pageText = document.body?.innerText ?? "";
+  const checkout =
+    /\b(order total|estimated total|grand total|total to pay|total due)\b/i.test(pageText) &&
+    /\b(payment method|paying with|card ending|ending in \d{4}|billing address|place (your |my )?order)\b/i.test(pageText);
+  return {
+    name,
+    tag: tag === ctag ? tag : ctag,
+    context,
+    submits,
+    ...(method ? { method, action: form!.action } : {}),
+    fields,
+    ...(hasPassword ? { password: true } : {}),
+    ...(unnamed ? { unnamed } : {}),
+    search,
+    loginStep,
+    button: activates,
+    composer,
+    editable,
+    checkout,
+  };
+}
+
+/**
+ * On a checkout page, a button that moves the order forward may be the one that pays, whatever it's called
+ * ("Continue", "Confirm", "Submit"): it's paying (decided 2026-11-19). Choices on the page (a slot, a tip,
+ * Edit, Change) stay ordinary actions.
+ */
+export function commitsAtCheckout(info: ElementInfo): boolean {
+  if (!info.checkout || !info.button || info.editable) return false;
+  if (/\b(edit|change|add|remove|delete|apply|select|choose|show|see|view|details|back|cancel|close)\b/i.test(info.name)) return false;
+  return info.submits || /^(continue|confirm|submit|complete|finish|next|proceed|done|ok|place|order|pay|buy)\b/i.test(info.name);
+}
+
+/** Why a click needs the user's approval, or undefined when it doesn't. */
+export function clickNeedsApproval(info: ElementInfo): string | undefined {
+  // Clicking into a text box commits nothing, whatever it's called ("Message #general", "Add a comment…").
+  const textBox = !info.button && (info.editable || info.tag === "input" || info.tag === "textarea");
+  if (commitsAtCheckout(info)) return "may place the order";
+  if (!textBox && commits(info)) return "looks like it commits to something";
+  if (info.submits && !info.search && !info.loginStep && !reversibleStep(info)) return "submits a form";
+  return undefined;
+}
+
+/**
+ * Whether a key press needs approval: Enter or Space (with any modifiers) on a submit button or a
+ * committing control, Enter in a form field that submits, or Enter in a box where it may send (a chat
+ * composer). Search fields and a login's username step don't ask; Shift+Enter in a text area is a new line.
+ */
+export function keyNeedsApproval(key: string, info: ElementInfo | undefined): string | undefined {
+  if (!info) return undefined;
+  const parts = key.split("+").map((p) => p.trim().toLowerCase());
+  const main = parts.at(-1) ?? "";
+  const enter = main === "enter" || main === "numpadenter";
+  const space = main === "space" || main === " " || key === " ";
+  if (!enter && !space) return undefined;
+  if (info.button) return clickNeedsApproval(info);
+  if (space) return undefined;
+  if (info.composer) {
+    if (info.search) return undefined;
+    if (info.tag === "textarea" && parts.includes("shift")) return undefined;
+    return "may send what's in the box";
+  }
+  if (info.tag === "input") return info.submits && !info.search && !info.loginStep && !reversibleStep(info) ? "submits a form" : undefined;
+  return clickNeedsApproval(info);
+}
+
+/** Hidden inputs that are machinery, not what the person decides on: tokens, signatures, long encoded IDs. */
+const MACHINERY = /csrf|token|nonce|session|signature|auth|state|client|hash|^_/i;
+const PRICE = /[$€£¥]\s?\d+(?:[.,]\d{1,2})?/;
+
+/** The text around an element as one readable line: repeats and star ratings dropped, cut short, the price kept. */
+function aroundLine(context: string): string {
+  const words = context.replace(/\s+/g, " ").trim().split(" ");
+  const text = words.filter((w, i) => w !== words[i - 1]).join(" ");
+  let line = text.split(/\s\d(?:\.\d)?\s*out of 5\b|\s\(\d[\d,]*\)\s/)[0]!.replace(/[\s,;:.-]+$/, "");
+  if (line.length > 90) line = `${line.slice(0, 90).replace(/\s\S*$/, "")}…`;
+  const price = PRICE.exec(text)?.[0].replace(/\s/g, "");
+  return price && !line.includes(price) ? `${line} · ${price}` : line;
+}
+
+/**
+ * The approval card's text (decisions of 2026-11-18): the action and the site, one line of what it's about, and
+ * the form's values that matter (what's shown on the page, and short hidden ones such as a quantity). Tokens and
+ * encoded IDs are left out of the text; the approval still matches the exact form (approvalKey).
+ */
+export function describeAction(page: Tab, verb: string, info: ElementInfo): string {
+  let where = page.url();
+  try {
+    where = new URL(where).hostname.replace(/^www\./, "");
+  } catch {
+    // keep the raw URL
+  }
+  const lines = [`${verb} “${info.name || info.tag}” on ${where}`];
+  if (info.context && info.context !== info.name) lines.push(aroundLine(info.context));
+  const shown = info.fields.filter(
+    (f) => !f.hidden || (f.value.length <= 24 && !MACHINERY.test(f.name) && !/%[0-9A-F]{2}|=$/i.test(f.value)),
+  );
+  if (shown.length)
+    lines.push(
+      `Sends: ${shown.map((f) => `${f.name.replace(/^.*\[(\w+)\]$/, "$1")} = ${f.value.length > 60 ? `${f.value.slice(0, 60)}…` : f.value}`).join(", ")}`,
+    );
+  return lines.join("\n");
+}
+
+/** What an approval for this action must match exactly: the browser, page, element, its place and the form. */
+export function approvalKey(browser: string, page: Tab, info: ElementInfo) {
+  return {
+    browser,
+    url: page.url(),
+    name: info.name,
+    context: info.context,
+    method: info.method,
+    action: info.action,
+    fields: info.fields,
+  };
+}
+
+/** Runs in the page: the visible password field, and the username field next to it. */
+function loginFields() {
+  const visible = (e: Element) => {
+    const r = e.getBoundingClientRect();
+    const st = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
+  };
+  const all = (sel: string) => Array.from(document.querySelectorAll<HTMLInputElement>(sel)).filter(visible);
+  const password = all("input[type=password]")[0];
+  const user = all(
+    "input[autocomplete=username], input[type=email], input[name*=user i], input[name*=login i], input[name*=email i], input[id*=user i], input[id*=email i], input[type=text]",
+  )[0];
+  return { password, user };
+}
+
+/**
+ * A login's first step without a password field: the username or email field, as loginFields finds it (but
+ * not any text field). Amazon's "Enter mobile number or email" is a text field whose page script turns its
+ * autocomplete="username" into "webauthn" (for passkeys), so its name counts too: an email or user field.
+ */
+const USERNAME_STEP =
+  "input[type=email], input[autocomplete~=username], input[autocomplete~=webauthn], input[name*=user i], input[name*=login i], input[name*=email i], input[id*=user i], input[id*=email i]";
+
+/** Whether the page shows a login form (a password field, or a username/email-only first step). */
+export async function hasLoginForm(page: Tab): Promise<boolean> {
+  return page.evaluate(
+    `() => {
+      const visible = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const any = (sel) => Array.from(document.querySelectorAll(sel)).some(visible);
+      return any("input[type=password]") || any(${JSON.stringify(USERNAME_STEP)});
+    }`,
+  );
+}
+
+/** Focuses the login form's username or password field (selecting what's in it); false when there's none. */
+async function focusField(page: Tab, which: "user" | "password"): Promise<boolean> {
+  return page.evaluate(
+    `(which) => {
+      const f = (${loginFields.toString()})()[which];
+      if (!f) return false;
+      f.focus();
+      f.select?.();
+      return true;
+    }`,
+    which,
+  );
+}
+
+/** Types into the focused field, replacing its selected contents. */
+async function typeOver(page: Tab, text: string): Promise<void> {
+  // A frame first: on a Mac, KrewBot's hidden window may not have painted the page yet, and then the keys land nowhere (a
+  // login card typed nothing and pressed Enter on an empty form). The focus here comes from the page script, not a click.
+  await page.paint();
+  // Logins and new passwords only (the username too: it's on the card, not the agent's).
+  page.secretTyped = true;
+  await page.press("Backspace");
+  await page.type(text);
+}
+
+/**
+ * Fills a login form and submits it. Handles two-step logins (the username first, then the password on
+ * the next page). Returns whether it worked: the password field is gone afterwards, or the page moved on.
+ */
+export async function fillLogin(page: Tab, username: string | undefined, password: string): Promise<boolean> {
+  const hasPassword = () => page.evaluate(`() => !!(${loginFields.toString()})().password`).catch(() => false);
+  if (!(await hasPassword())) {
+    // The username step first.
+    if (!username || !(await focusField(page, "user"))) throw new Error("There's no login form on this page.");
+    await typeOver(page, username);
+    await page.press("Enter");
+    for (let i = 0; i < 60 && !(await hasPassword()); i++) await Bun.sleep(250);
+    if (!(await hasPassword())) return false;
+  } else if (username !== undefined && (await focusField(page, "user"))) {
+    await typeOver(page, username);
+  }
+  const before = page.url();
+  await focusField(page, "password");
+  await typeOver(page, password);
+  await page.press("Enter");
+  await page.waitForLoad("domcontentloaded", 15_000).catch(() => {});
+  // Give a script-driven login a moment to react.
+  for (let i = 0; i < 20; i++) {
+    if (page.url() !== before) return true;
+    if (!(await hasPassword())) return true;
+    await Bun.sleep(250);
+  }
+  return false;
+}
+
+/**
+ * Runs in the page: a form that sets a password. The new-password fields are those marked
+ * autocomplete="new-password"; with no marks, two or more password fields are a new one and its confirmation
+ * (the last two), after the current one. `user` is a visible username/email field next to them: a sign-up.
+ */
+function newPasswordFields() {
+  const visible = (e: HTMLInputElement) => {
+    const r = e.getBoundingClientRect();
+    const st = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none" && !e.disabled && !e.readOnly;
+  };
+  const pw = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=password]")).filter(visible);
+  const marked = (e: HTMLInputElement, what: string) => (e.getAttribute("autocomplete") ?? "").toLowerCase().includes(what);
+  let fresh = pw.filter((e) => marked(e, "new-password"));
+  if (!fresh.length && pw.length >= 2) fresh = pw.slice(-2);
+  const current = pw.find((e) => !fresh.includes(e));
+  const scope: ParentNode = fresh[0]?.form ?? document;
+  const user = fresh.length
+    ? Array.from(
+        scope.querySelectorAll<HTMLInputElement>(
+          "input[autocomplete=username], input[autocomplete=email], input[type=email], input[name*=user i], input[name*=email i]",
+        ),
+      ).find(visible)
+    : undefined;
+  return { fresh, current, user };
+}
+
+/** What kind of password form the page shows: logging in, setting a new password (and whether it asks for the current one), or signing up. */
+export async function passwordForm(page: Tab): Promise<{ kind: "login" | "new" | "signup"; current: boolean }> {
+  return page.evaluate(
+    `() => {
+      const f = (${newPasswordFields.toString()})();
+      const kind = !f.fresh.length ? "login" : f.user && !f.current ? "signup" : "new";
+      return { kind, current: !!f.current };
+    }`,
+  );
+}
+
+/** Types into the form's current-password field, or its i-th new-password field. */
+async function typeIntoPassword(page: Tab, which: "current" | number, text: string): Promise<void> {
+  await page.evaluate(
+    `(which) => {
+      const f = (${newPasswordFields.toString()})();
+      const el = which === "current" ? f.current : f.fresh[which];
+      el?.focus();
+      el?.select?.();
+    }`,
+    which,
+  );
+  await typeOver(page, text);
+}
+
+/**
+ * Fills a form that sets a password (the current one if it asks, the new one into every new-password field)
+ * and submits it. Worked: the page moved on or the new-password fields are gone. Didn't: the site's message,
+ * when it shows one.
+ */
+export async function fillNewPassword(
+  page: Tab,
+  current: string | undefined,
+  password: string,
+): Promise<{ ok: true } | { ok: false; message?: string }> {
+  const fields = () =>
+    page
+      .evaluate<undefined, { fresh: number; current: boolean }>(
+        `() => { const f = (${newPasswordFields.toString()})(); return { fresh: f.fresh.length, current: !!f.current }; }`,
+      )
+      .catch(() => ({ fresh: 0, current: false }));
+  const before = await fields();
+  if (!before.fresh) throw new Error("There's no new-password form on this page.");
+  if (before.current) {
+    if (!current) throw new Error("This form asks for your current password too.");
+    await typeIntoPassword(page, "current", current);
+  }
+  for (let i = 0; i < before.fresh; i++) await typeIntoPassword(page, i, password);
+  const url = page.url();
+  await page.press("Enter");
+  await page.waitForLoad("domcontentloaded", 15_000).catch(() => {});
+  for (let i = 0; i < 20; i++) {
+    if (page.url() !== url || !(await fields()).fresh) return { ok: true };
+    await Bun.sleep(250);
+  }
+  // The site said no: its message (an alert next to the form, or the browser's own check of the field).
+  const message = await page
+    .evaluate<undefined, string | undefined>(
+      `() => {
+        const f = (${newPasswordFields.toString()})();
+        const own = f.fresh.map((e) => e.validationMessage).find(Boolean);
+        if (own) return own;
+        const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const el = Array.from(document.querySelectorAll("[role=alert], [aria-live=assertive], [aria-live=polite], [class*=error i], [id*=error i]"))
+          .find((e) => shown(e) && e.innerText.trim());
+        return el?.innerText.trim().slice(0, 300);
+      }`,
+    )
+    .catch(() => undefined);
+  return { ok: false, message: message && (current ? message.replaceAll(current, "••••") : message).replaceAll(password, "••••") };
+}

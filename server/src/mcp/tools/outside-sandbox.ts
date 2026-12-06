@@ -1,0 +1,161 @@
+import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { basename, extname, isAbsolute, join, normalize, resolve } from "node:path";
+import { z } from "zod";
+import type { Approvals } from "../../approvals/approvals.ts";
+import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../../permissions/access.ts";
+import { evaluate, type GuardContext } from "../../permissions/guard.ts";
+import { outsideAsk } from "../../permissions/kinds.ts";
+import { expandHome } from "../../permissions/policy.ts";
+import { withApproval } from "../approval.ts";
+import { defineTool, type ToolResult } from "../endpoint.ts";
+
+export { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL };
+
+/** How long one command may run, and how much of its output the agent gets back (head and tail). */
+const LIMIT_MS = 15 * 60_000;
+/** Engines give up on a tool call after a minute (OpenCode: 60 s): past this, the output comes as a message. */
+const WAIT_MS = 45_000;
+const MAX_OUTPUT = 20_000;
+
+export interface OutsideSandboxDeps {
+  approvals: Approvals;
+  /** The agent is sandboxed right now (a Mac with full access off). */
+  sandboxed: () => boolean;
+  /** The same rules the guard applies to the agent's own commands: what's refused stays refused. */
+  guard: () => GuardContext;
+  /** Where the command runs, and where "Use this file" copies a file to (under files/). */
+  cwd: string;
+  /** Tells the agent in its chat (a hidden system message, so it carries on): the output of a long command. */
+  tell: (chatId: string, text: string) => void;
+  /**
+   * The sandbox profile a command crossing the boundary runs under: full access's, which still closes the
+   * credential stores and persistence points. Undefined: none (tests, or the sandbox turned off).
+   */
+  profile?: () => string | undefined;
+  /** Runs a command in a login shell, outside the sandbox. Swappable in tests. */
+  run?: (command: string, cwd: string, profile?: string) => Promise<{ code: number; output: string; timedOut: boolean }>;
+  /** How long the tool call waits before the output goes to a message instead (tests). */
+  waitMs?: number;
+}
+
+/**
+ * The way through the sandbox (decisions of 2026-11-15). Anything the sandbox blocks, a command or a file,
+ * gets one card, approved with one tap from any device: run_outside_sandbox runs that one command outside the
+ * sandbox ("Allow once") or turns full access on; use_file copies one file into the workspace ("Use this
+ * file") or turns full access on. Ordinary approvals stay inside the sandbox: these cards are the only way
+ * out. The forbidden list still applies: what's refused stays refused, with no card.
+ */
+export function outsideSandboxTools(d: OutsideSandboxDeps) {
+  const run = d.run ?? runInLoginShell;
+  const keyOf = (tool: string, args: unknown) => JSON.stringify({ kind: "krewbot", tool, args });
+  /** Not sandboxed (full access) and not approved already: nothing to step outside of. */
+  const free = (chatId: string, tool: string, args: unknown) => !d.sandboxed() && !d.approvals.hasApproved(chatId, keyOf(tool, args));
+  return [
+    defineTool({
+      name: OUTSIDE_SANDBOX_TOOL,
+      title: "Run a command outside the sandbox",
+      description:
+        'Ask the user to run one shell command outside your sandbox: for anything the sandbox blocked ("outside your sandbox", or "Operation not permitted" on a path in the home folder), such as installing a tool outside the workspace (brew install …), writing a file in ~/Documents or deleting a folder there. The card lets the user allow this command once or turn full access on, with one tap on the Mac or the iPhone. To read a single file, use use_file instead. The forbidden list still applies. When it\'s approved, call this again with exactly the same arguments: it runs the command and returns its output.',
+      input: {
+        command: z.string().min(1).max(2000).describe("The exact command, e.g. brew install whisper-cpp"),
+        reason: z.string().min(1).max(300).describe("One line for the card: what it does and why"),
+      },
+      handler: async (ctx, { command, reason }): Promise<ToolResult> => {
+        const verdict = evaluate({ kind: "bash", command }, { ...d.guard(), sandboxRoots: undefined });
+        if (verdict.tier === "deny")
+          return { text: `Refused: ${verdict.reason}. It's on the forbidden list, so no card can allow it.`, isError: true };
+        const act = async (): Promise<ToolResult> => {
+          const report = (r: Awaited<ReturnType<typeof run>>): ToolResult => {
+            const how = r.timedOut ? `stopped after ${LIMIT_MS / 60_000} minutes` : `exit code ${r.code}`;
+            return { text: `Ran outside the sandbox: ${command} (${how}):\n${clip(r.output)}`, isError: r.code !== 0 || r.timedOut };
+          };
+          const running = run(command, d.cwd, d.profile?.());
+          const early = await Promise.race([running, Bun.sleep(d.waitMs ?? WAIT_MS).then(() => undefined)]);
+          if (early) return report(early);
+          void running.then((r) => d.tell(ctx.chatId, `[system] ${report(r).text}`));
+          return {
+            text: `Started outside the sandbox and still running: ${command}. Its output comes in a message when it finishes (up to ${LIMIT_MS / 60_000} minutes). Tell the user it's running; carry on with what doesn't need it.`,
+          };
+        };
+        if (free(ctx.chatId, OUTSIDE_SANDBOX_TOOL, { command, reason }))
+          return { text: "You have full access: run it with your shell tool as usual." };
+        // Allow once, or turn full access on: a crossing has no Always, except starting an app,
+        // which the sandbox closes only so the app doesn't run outside it (kinds.ts, outsideAsk).
+        return withApproval(
+          d.approvals,
+          ctx,
+          OUTSIDE_SANDBOX_TOOL,
+          { command, reason },
+          `Run outside the sandbox: ${command} (${reason})`,
+          act,
+          outsideAsk(command, d.cwd) ?? { kind: "run-outside" },
+        );
+      },
+    }),
+    defineTool({
+      name: USE_FILE_TOOL,
+      title: "Use a file from outside the sandbox",
+      description:
+        "Ask the user to let you use one file from outside your sandbox (a PDF in ~/Documents, a video in ~/Downloads): the card says \"Use this file\", and approving copies it into your workspace (files/), with one tap on the Mac or the iPhone; the card can also turn full access on. One file, not a folder; credentials and KrewBot's own files are refused. When it's approved, call this again with the same arguments: it copies the file and gives you the path to read.",
+      input: {
+        path: z.string().min(1).max(1000).describe("The file's full path, e.g. ~/Documents/report.pdf"),
+        reason: z.string().min(1).max(300).describe("One line for the card: what you'll do with it"),
+      },
+      handler: async (ctx, { path, reason }): Promise<ToolResult> => {
+        const g = d.guard();
+        const expanded = expandHome(path, g.policy.home);
+        const file = normalize(isAbsolute(expanded) ? expanded : resolve(d.cwd, expanded));
+        const verdict = evaluate({ kind: "read", path: file }, { ...g, sandboxRoots: undefined });
+        if (verdict.tier === "deny")
+          return { text: `Refused: ${verdict.reason}. It's on the forbidden list, so no card can allow it.`, isError: true };
+        if (!existsSync(file)) return { text: `There's no file at ${file}.`, isError: true };
+        if (!statSync(file).isFile())
+          return {
+            text: `${file} is a folder: use_file takes one file. For a folder, use run_outside_sandbox (e.g. to copy it into your workspace).`,
+            isError: true,
+          };
+        if (free(ctx.chatId, USE_FILE_TOOL, { path, reason })) return { text: `You have full access: read ${file} where it is.` };
+        const act = async (): Promise<ToolResult> => {
+          const copy = copyInto(join(d.cwd, "files"), file);
+          return { text: `Copied ${file} into your workspace: ${copy}. Read it there.` };
+        };
+        return withApproval(d.approvals, ctx, USE_FILE_TOOL, { path, reason }, `Use this file: ${file} (${reason})`, act, {
+          kind: "use-files",
+        });
+      },
+    }),
+  ];
+}
+
+/** Copies a file into a folder under its own name, or "name (2)" and so on when that's taken. */
+function copyInto(dir: string, file: string): string {
+  mkdirSync(dir, { recursive: true });
+  const ext = extname(file);
+  const stem = basename(file, ext);
+  let target = join(dir, basename(file));
+  for (let i = 2; existsSync(target); i++) target = join(dir, `${stem} (${i})${ext}`);
+  copyFileSync(file, target);
+  return target;
+}
+
+function clip(s: string): string {
+  if (s.length <= MAX_OUTPUT) return s || "(no output)";
+  const half = MAX_OUTPUT / 2;
+  return `${s.slice(0, half)}\n… (${s.length - MAX_OUTPUT} characters cut) …\n${s.slice(-half)}`;
+}
+
+async function runInLoginShell(command: string, cwd: string, profile?: string) {
+  // A login shell, so Homebrew and the user's PATH are there, as in their own Terminal (zsh on a Mac).
+  const shell = existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh";
+  const argv = profile ? ["/usr/bin/sandbox-exec", "-p", profile, shell, "-lc", command] : [shell, "-lc", command];
+  const p = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    p.kill();
+  }, LIMIT_MS);
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  const code = await p.exited;
+  clearTimeout(timer);
+  return { code, output: [out, err].filter(Boolean).join("\n"), timedOut };
+}

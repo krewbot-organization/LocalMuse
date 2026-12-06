@@ -1,0 +1,92 @@
+// The container's engine user (design §6, §9): the server runs as one system user and the engines (and
+// so the agent's commands) as another, so the agent can't read the secrets file, its key, the database
+// or the host token. The engines start through `sudo -u <user>`, allowed in the image only for the engine
+// binaries. Folders the agent works in (and its home) are shared through a group; everything else stays
+// private.
+import { chmodSync, chownSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Paths } from "./paths.ts";
+
+/**
+ * Where the engine wrappers live: the server user's alone (0700), never a folder shared with the engine
+ * user, or the agent could swap a wrapper for its own script and have the server run it as itself.
+ */
+export function engineWrapperDir(paths: Paths): string {
+  return join(paths.dataDir, "engine-bin");
+}
+
+/**
+ * The OpenCode guard plugin's folder (security audit 2026-12-03, #8): the server's; the engine user reads it (OpenCode
+ * loads the plugin as that user) but can't write it or replace it (the data folder is traverse-only for it).
+ */
+export function guardPluginDir(paths: Paths): string {
+  return join(paths.dataDir, "opencode-guard");
+}
+
+/** A script that runs `binary` as `user`, keeping the environment the server gives it. */
+export function engineWrapper(paths: Paths, binary: string, user: string): string {
+  const name = binary.split("/").pop()!;
+  const dir = engineWrapperDir(paths);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const path = join(dir, `${name}-as-${user}`);
+  writeFileSync(path, `#!/bin/sh\nexec sudo -n -E -H -u '${user}' '${binary}' "$@"\n`, { mode: 0o700 });
+  chmodSync(path, 0o700);
+  return path;
+}
+
+/**
+ * The engine user's home: inside the data folder, so what the agent installs for itself (`~/.local`,
+ * pip/uv/npm user prefixes, its own tools and dotfiles) survives restarts and image upgrades. The image
+ * sets the user's home to this path; the server creates it, shared like the other engine folders.
+ */
+export function engineHome(paths: Paths): string {
+  return join(paths.dataDir, "home");
+}
+
+/**
+ * Private files stay the server user's alone (0600/0700); the folders the engine uses (the user folder,
+ * engine state, generated plugins) are group-shared with `group`'s id and setgid, so new files there
+ * stay shared. The data folder itself is traverse-only for others.
+ */
+export function shareWithEngine(paths: Paths, gid: number): void {
+  process.umask(0o007);
+  chmodSync(paths.dataDir, 0o711);
+  for (const dir of [paths.attachments, paths.certs, join(paths.dataDir, "tailscale")]) if (existsSync(dir)) chmodSync(dir, 0o700);
+  for (const f of readdirSync(paths.dataDir)) {
+    const p = join(paths.dataDir, f);
+    if (statSync(p).isFile()) chmodSync(p, f === "secret.key" ? 0o400 : 0o600);
+  }
+  mkdirSync(engineHome(paths), { recursive: true });
+  for (const dir of [paths.userDir, paths.engineState, paths.run, engineHome(paths)]) shareTree(dir, gid);
+  // Read-only for the engine user; setgid, so the plugin rewritten before each start stays readable to it.
+  const plugin = guardPluginDir(paths);
+  if (existsSync(plugin)) {
+    chownSync(plugin, process.getuid!(), gid);
+    if (Bun.spawnSync(["chmod", "2750", plugin]).exitCode !== 0) throw new Error(`Couldn't share ${plugin} with the engine user`);
+    for (const f of readdirSync(plugin)) {
+      chownSync(join(plugin, f), process.getuid!(), gid);
+      chmodSync(join(plugin, f), 0o640);
+    }
+  }
+}
+
+/**
+ * Shares what the server user owns; what the engine user made (OpenCode's own folders) is already its. Another file
+ * system inside (the hosted storage folder, set up shared at boot) is left as it is: walking it would touch every file.
+ */
+function shareTree(dir: string, gid: number, dev = statSync(dir).dev) {
+  if (statSync(dir).uid !== process.getuid!() || statSync(dir).dev !== dev) return;
+  chownSync(dir, process.getuid!(), gid);
+  // Bun's chmod drops the setgid bit, which keeps new files in the shared group: use chmod itself.
+  if (Bun.spawnSync(["chmod", "2770", dir]).exitCode !== 0) throw new Error(`Couldn't share ${dir} with the engine user`);
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isSymbolicLink()) continue;
+    if (e.isDirectory()) shareTree(p, gid, dev);
+    else if (statSync(p).uid === process.getuid!()) {
+      chownSync(p, process.getuid!(), gid);
+      chmodSync(p, (statSync(p).mode & 0o700) | ((statSync(p).mode & 0o700) >> 3));
+    }
+  }
+}

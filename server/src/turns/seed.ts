@@ -1,0 +1,62 @@
+// Switching engines (design §6). Each engine keeps its own session per chat. When a turn runs on an
+// engine whose session hasn't seen everything in the chat, it's seeded with what it missed:
+// - no session yet: the latest checkpoint (from either engine) and the messages since, trimmed;
+// - an older session (switching back): just the messages since it last took part.
+import type { ChatStore } from "../chats/chat-store.ts";
+import type { Message } from "../protocol/models.ts";
+import { oneLine } from "./tool-display.ts";
+
+/** Roughly how much earlier conversation a new session is seeded with. */
+const SEED_BUDGET_CHARS = 60_000;
+
+export function buildSeed(chats: ChatStore, chatId: string, engine: string, beforeMessageId: string): string | undefined {
+  const sessionId = chats.engineSession(chatId, engine);
+  if (sessionId) {
+    const seen = chats.engineSeenUpTo(chatId, engine);
+    if (!seen) return undefined; // a session from before seen tracking: assume it's current
+    const missed = chats.messagesBetween(chatId, seen, beforeMessageId);
+    if (!missed.length) return undefined;
+    return `While you were away from this chat, it continued (another engine handled these turns):\n\n${transcript(missed)}`;
+  }
+
+  const checkpoint = chats.latestCheckpoint(chatId);
+  const since = chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined, beforeMessageId);
+  if (!checkpoint && !since.length) return undefined;
+  const { kept, omitted } = trimToBudget(since, SEED_BUDGET_CHARS - (checkpoint?.summary.length ?? 0));
+  const parts: string[] = ["This chat started before this session. Here is what happened so far, so you can carry on."];
+  if (checkpoint) parts.push(`Summary of the earlier conversation:\n${checkpoint.summary}`);
+  if (omitted)
+    parts.push(`(${omitted} earlier message${omitted === 1 ? "" : "s"} not shown; use search_chats or read_chat if you need them.)`);
+  if (kept.length) parts.push(`Messages${checkpoint ? " since the summary" : ""}:\n\n${transcript(kept)}`);
+  return parts.join("\n\n");
+}
+
+function trimToBudget(messages: Message[], budget: number): { kept: Message[]; omitted: number } {
+  const kept: Message[] = [];
+  let used = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const size = render(messages[i]!).length;
+    if (used + size > budget && kept.length) return { kept: kept.reverse(), omitted: i + 1 };
+    kept.push(messages[i]!);
+    used += size;
+  }
+  return { kept: kept.reverse(), omitted: 0 };
+}
+
+function transcript(messages: Message[]): string {
+  return messages.map(render).join("\n\n");
+}
+
+function render(m: Message): string {
+  const who = m.author === "user" ? "User" : m.author === "agent" ? "You" : "KrewBot";
+  const body = m.parts
+    .map((p) => {
+      if (p.type === "text") return p.text;
+      if (p.type === "attachment") return `[attachment: ${p.name}]`;
+      if (p.type === "tool") return `[${p.name}: ${oneLine(p.summary, 120)} (${p.status})]`;
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n");
+  return `${who} (${new Date(m.createdAt).toISOString().slice(0, 16)}):\n${body}`;
+}

@@ -1,0 +1,21 @@
+[
+ {
+  "id": "ws:notes/lisbon.md",
+  "source": "workspace",
+  "name": "lisbon.md",
+  "path": "notes/lisbon.md",
+  "mime": "text/markdown",
+  "size": 812,
+  "kind": "file",
+  "modifiedAt": 1762534800000
+ },
+ {
+  "id": "att:0mh8x2k1c0abcdefghijkl",
+  "source": "attachment",
+  "name": "photo.png",
+  "mime": "image/png",
+  "size": 2048,
+  "kind": "image",
+  "modifiedAt": 1762534800000
+ }
+]

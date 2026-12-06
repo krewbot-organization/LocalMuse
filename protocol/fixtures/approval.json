@@ -1,0 +1,1 @@
+{"id":3,"chatId":"0mh8x2k1a0abcdefghijkl","tool":"Bash","action":"git push origin main","status":"pending","createdAt":1762534800000,"expiresAt":1762794000000,"kind":"push-code","scope":"","kindLabel":"Push code","offersAlways":true}

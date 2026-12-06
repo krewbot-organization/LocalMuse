@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Builds the server pieces the Mac app ships in KrewBot.app/Contents/Resources/server, each one universal
+# (Apple silicon and Intel) unless KREWBOT_ARCHS says otherwise, so one app runs on every Mac whichever Mac built it:
+#   krewbot-server     the Bun server compiled to one binary
+#   *.node             its native addons (node-datachannel, resvg), loaded from here and signed with the app's team
+#   claude               the Claude Code binary from the Agent SDK's platform packages
+#   opencode             the OpenCode binary from the @opencode/cli platform packages
+#   krewbot-tailscale  the tsnet helper
+# Usage: bundle-server.sh <output dir>
+# KREWBOT_ARCHS="arm64" or "x64" builds one chip only (quick local builds); the default is both.
+set -euo pipefail
+out="${1:?usage: bundle-server.sh <output dir>}"
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+# Xcode build phases don't get your shell's PATH: fall back to bun's default install folder.
+bun="${BUN:-$(command -v bun || echo "$HOME/.bun/bin/bun")}"
+mkdir -p "$out"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+read -r -a archs <<<"${KREWBOT_ARCHS:-arm64 x64}"
+# One binary from each arch's slice (lipo copies slices as they are; one slice is just that binary).
+join() { local name="$1"; shift; lipo -create "$@" -output "$out/$name"; }
+
+# Downloaded platform packages (tens of MB each) stay here between builds; KREWBOT_BUILD_CACHE moves it.
+cache="${KREWBOT_BUILD_CACHE:-$HOME/Library/Caches/KrewBot-build}/npm"
+mkdir -p "$cache"
+matches() { [ "$(openssl dgst -sha512 -binary "$1" | base64 | tr -d '\n')" = "$2" ]; }
+
+cd "$repo/server"
+"$bun" install --frozen-lockfile >/dev/null
+# A platform package as the lockfile pins it: `bun install` only fetches this Mac's, so both come from the
+# registry, each checked against the lockfile's sha512 before use. Prints the unpacked package folder.
+package() {
+  local name="$1" line version integrity tarball
+  line="$(grep -m1 "^    \"$name\": \[\"$name@" bun.lock)" || { echo "$name isn't in bun.lock" >&2; return 1; }
+  version="$(sed -E "s|.*\"$name@([^\"]+)\".*|\1|" <<<"$line")"
+  integrity="$(sed -E 's/.*"sha512-([^"]+)".*/\1/' <<<"$line")"
+  # Kept between builds under the exact version, and checked against the lockfile's sha512 every time it's
+  # used: a changed version is a different file, and a cached one that doesn't match is fetched again.
+  tarball="$cache/${name//\//_}-$version.tgz"
+  if [ ! -f "$tarball" ] || ! matches "$tarball" "$integrity"; then
+    curl -fsSL --retry 3 "https://registry.npmjs.org/$name/-/${name##*/}-$version.tgz" -o "$tarball.part"
+    matches "$tarball.part" "$integrity" || { rm -f "$tarball.part"; echo "$name@$version doesn't match bun.lock's sha512" >&2; return 1; }
+    mv "$tarball.part" "$tarball"
+  fi
+  echo "$tarball" >>"$work/used"
+  mkdir -p "$work/${name//\//_}"
+  tar -xzf "$tarball" -C "$work/${name//\//_}"
+  echo "$work/${name//\//_}/package"
+}
+
+# The server loads its native addons from next to it (compile.ts), never an embedded copy Bun writes to TMPDIR
+# (audit #28): node-datachannel's, and resvg's (app logos), from their platform packages. sign-server.sh signs
+# them with the app's team, so the server runs with library validation on.
+slices=() addons=() resvgs=()
+for arch in "${archs[@]}"; do
+  addons+=("$(package "@node-datachannel/darwin-$arch")/node_datachannel.node")
+  resvgs+=("$(package "@resvg/resvg-js-darwin-$arch")/resvgjs.darwin-$arch.node")
+  KREWBOT_VERSION="${MARKETING_VERSION:-}" "$bun" scripts/compile.ts "$work/krewbot-server-$arch" "bun-darwin-$arch" >/dev/null
+  slices+=("$work/krewbot-server-$arch")
+done
+join krewbot-server "${slices[@]}"
+join node_datachannel.node "${addons[@]}"
+join resvgjs.node "${resvgs[@]}"
+
+# Each slice keeps its maker's own Developer ID signature.
+claude=() opencode=() tailscale=()
+for arch in "${archs[@]}"; do
+  claude+=("$(package "@anthropic-ai/claude-agent-sdk-darwin-$arch")/claude")
+  opencode+=("$(package "@opencode/cli-darwin-$arch")/bin/opencode")
+  GOARCH="${arch/x64/amd64}" "$repo/tailscale-helper/build.sh" "$work/krewbot-tailscale-$arch" >/dev/null
+  tailscale+=("$work/krewbot-tailscale-$arch")
+done
+join claude "${claude[@]}"
+join opencode "${opencode[@]}"
+join krewbot-tailscale "${tailscale[@]}"
+
+# Only what this build used stays cached: an older version left behind by a lockfile change goes.
+for f in "$cache"/*.tgz; do grep -qxF "$f" "$work/used" || rm -f "$f"; done
+
+chmod +x "$out"/*
+for bin in "$out"/*; do echo "$(basename "$bin"): $(lipo -archs "$bin")"; done
+echo "bundled server into $out"

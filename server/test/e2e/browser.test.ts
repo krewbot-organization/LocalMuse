@@ -1,0 +1,969 @@
+// The browser (design §14, decisions of 2026-11-07) end to end: real Chromium (with a window) driven through
+// the agent's tools on a tiny local site; the real server and Claude engine, a scripted model.
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { until } from "../support/wait.ts";
+
+const site = {
+  orders: [] as string[],
+  sent: [] as string[],
+  deleted: [] as string[],
+  /** What the passport field held, each time it changed. */
+  typed: [] as string[],
+  /** The password /change checks and sets. */
+  password: "old-pass-1",
+  server: Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const u = new URL(req.url);
+      const html = (body: string, headers: Record<string, string> = {}) =>
+        new Response(`<!doctype html><html><head><title>Test shop</title></head><body>${body}</body></html>`, {
+          headers: { "content-type": "text/html", ...headers },
+        });
+      const user = /session=([a-z]+)/.exec(req.headers.get("cookie") ?? "")?.[1];
+      switch (u.pathname) {
+        case "/shop":
+          return html(`<h1>Grippers</h1>
+            <button onclick="document.getElementById('more').textContent='More items: soft gripper'">Show more</button>
+            <p id="more"></p>
+            <a href="/checkout">Buy now</a>
+            <form method="post" action="/buy"><label>Quantity <input name="qty" value="1"></label><button>Place order</button></form>`);
+        case "/check":
+          return html(`<h1>Are you a robot?</h1>
+            <label><input type="checkbox" onclick="document.body.innerHTML='<h1>Search results</h1>'"> I'm human</label>`);
+        case "/widget":
+          // A reCAPTCHA-like widget whose checkbox click doesn't pass it (as in browser-challenge.test.ts).
+          return html(`<p>Please verify you are human to continue.</p>
+            <iframe src="/recaptcha/api2/anchor" width=304 height=78 style="border:0;display:block"></iframe>
+            <textarea name="g-recaptcha-response" style="display:none"></textarea>`);
+        case "/recaptcha/api2/anchor":
+          return new Response(
+            `<!doctype html><title>t</title><style>body{margin:0}</style><div id="box" style="position:absolute;left:16px;top:27px;width:24px;height:24px"></div>
+            <script>document.getElementById("box").addEventListener("click", () => {
+              const b = window.parent.document.body; b.dataset.clicks = String(Number(b.dataset.clicks || 0) + 1);
+            });</script>`,
+            { headers: { "content-type": "text/html" } },
+          );
+        case "/stubborn":
+          return html(`<h1>Are you a robot?</h1><label><input type="checkbox"> I'm human</label>`);
+        case "/cart":
+          return html(`<button onclick="setTimeout(() => { document.getElementById('n').textContent = '2 items'; }, 700)">Add to cart</button>
+            <p id="n">1 item</p>`);
+        case "/pay":
+          return html(`<h1>Review your order</h1><p>Order total: $42.10</p><p>Payment method: Visa ending in 1234</p>
+            <button onclick="document.body.innerHTML='<h1>Thanks</h1>'">Continue</button>`);
+        case "/slow":
+          return html(`<p id="s">Loading tables...</p>
+            <script>setTimeout(() => { document.getElementById('s').textContent = 'Tables available at 7:30'; }, 1500);</script>`);
+        case "/buy":
+          site.orders.push(new URLSearchParams(await req.text()).get("qty") ?? "");
+          return html(`<h1>Order placed</h1>`);
+        case "/login":
+          if (req.method === "POST") {
+            const f = new URLSearchParams(await req.text());
+            if (f.get("password") !== "hunter2-pass") return html(`<h1>Wrong password</h1>`);
+            return new Response(null, {
+              status: 303,
+              headers: { location: "/account", "set-cookie": `session=${f.get("username")}; Path=/` },
+            });
+          }
+          return html(
+            `<h1>Log in</h1><form method="post" action="/login"><input name="username" autocomplete="username"><input type="password" name="password"><button>Sign in</button></form>`,
+          );
+        case "/search":
+          return html(`<form method="get" action="/results"><input name="q" aria-label="Search"><button>Search</button></form>`);
+        case "/results":
+          return html(`<h1>Results for ${u.searchParams.get("q")}</h1>`);
+        case "/chat":
+          return html(`<div id="log"></div><textarea aria-label="Message"></textarea>
+            <script>document.querySelector('textarea').addEventListener('keydown', (e) => {
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fetch('/send', { method: 'POST', body: e.target.value }); }
+            });</script>`);
+        case "/popup":
+          // A chat pop-up at the end of a long page, focused (like LinkedIn's): past any snapshot's cut.
+          return html(`<h1>Feed</h1>${"<p>A post in the feed</p>".repeat(3000)}
+            <div role="dialog" aria-label="Messaging" style="position:fixed;right:0;bottom:0;width:320px;height:160px;background:#fff">
+              <div contenteditable="true" role="textbox" aria-label="Write a message" style="height:100px"></div><button>Send</button>
+            </div><script>document.querySelector('[contenteditable]').focus()</script>`);
+        case "/send":
+          site.sent.push(await req.text());
+          return new Response("ok");
+        case "/covered":
+          // A cookie banner over the order button: a click there would press the banner.
+          return html(`<button onclick="fetch('/order',{method:'POST'})">Place order</button>
+            <div style="position:fixed;inset:0;background:#fff8" onclick="this.remove()">Accept cookies</div>`);
+        case "/list":
+          return html(`<ul><li>Alice <button onclick="fetch('/delete?who=alice',{method:'POST'})">Delete</button></li>
+            <li>Bob <button onclick="fetch('/delete?who=bob',{method:'POST'})">Delete</button></li></ul>`);
+        case "/delete":
+          site.deleted.push(u.searchParams.get("who") ?? "");
+          return new Response("ok");
+        case "/spa-login":
+          return html(
+            `<form onsubmit="event.preventDefault(); document.getElementById('m').textContent='Wrong password'"><input name="username" autocomplete="username"><input type="password" name="password"><button>Sign in</button></form><p id="m"></p>`,
+          );
+        case "/change": {
+          // A change form with no autocomplete marks: current, new and confirm.
+          const form = (alert = "") =>
+            html(
+              `<h1>Change password</h1>${alert}<form method="post" action="/change"><input type="email" name="email" autocomplete="username" value="me@example.com"><input type="password" name="current"><input type="password" name="new"><input type="password" name="confirm"><button>Save</button></form>`,
+            );
+          if (req.method !== "POST") return form();
+          const f = new URLSearchParams(await req.text());
+          if (f.get("current") !== site.password) return form(`<p role="alert">Your current password is wrong</p>`);
+          if ((f.get("new") ?? "").length < 12) return form(`<p role="alert">Use at least 12 characters</p>`);
+          if (f.get("new") !== f.get("confirm")) return form(`<p role="alert">The passwords don't match</p>`);
+          site.password = f.get("new")!;
+          return html(`<h1>Password changed</h1>`);
+        }
+        case "/signup":
+          return html(
+            `<h1>Create account</h1><form><input type="email" name="email"><input type="password" name="password" autocomplete="new-password"><button>Sign up</button></form>`,
+          );
+        case "/passport":
+          return html(`<h1>Traveller details</h1><label>Passport number <input name="passport"
+            oninput="document.getElementById('echo').textContent = 'You entered ' + this.value; fetch('/typed', { method: 'POST', body: this.value })"></label>
+            <p id="echo"></p>`);
+        case "/typed":
+          site.typed.push(await req.text());
+          return new Response("ok");
+        case "/account":
+          return html(user ? `<h1>Welcome ${user}</h1>` : `<h1>Not logged in</h1><a href="/login">Log in</a>`);
+      }
+      return html("<h1>Not found</h1>");
+    },
+  }),
+};
+const at = (path: string) => `http://127.0.0.1:${site.server.port}${path}`;
+
+let t: TestServer;
+beforeAll(async () => {
+  t = await startTestServer();
+}, 30_000);
+afterAll(async () => {
+  await t?.stop();
+  site.server.stop(true);
+}, 30_000);
+beforeEach(async () => {
+  t.fake.reset();
+  // A task's browser stays open after the answer: each test starts with none.
+  for (const b of (await t.host.call("browsers.list", {})).browsers) await t.app.services.browsers.close(b.id);
+});
+
+const tool = (name: string, input: Record<string, unknown>) => ({ name: `mcp__krewbot__${name}`, input });
+/** The ref of the element with that role and name in the last snapshot. */
+const refOf = (text: string, role: string, name: string) => {
+  const m = new RegExp(`${role} "${name}"[^\\n]*\\[ref=((?:f\\d+)?e\\d+)\\]`).exec(text);
+  if (!m) throw new Error(`no ${role} "${name}" in:\n${text}`);
+  return m[1]!;
+};
+const lastResult = (req: { toolResults: Array<{ text: string }> }) => req.toolResults.at(-1)!.text;
+/** The browser a result names ("Opened browser b3", "… in browser b3"): ids keep counting across tests. */
+const browserIn = (text: string) => /\bbrowser (b\d+)\b/.exec(text)![1]!;
+
+describe("browser", () => {
+  test("the agent reads pages by snapshot and acts by ref; ordinary clicks just happen", async () => {
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/shop") })] },
+      (req) => {
+        const snap = lastResult(req);
+        expect(snap).toContain("Opened browser b1.");
+        expect(snap).toContain('heading "Grippers"');
+        return { tools: [tool("browser_click", { browser: "b1", ref: refOf(snap, "button", "Show more") })] };
+      },
+      (req) => ({ text: lastResult(req) }),
+    );
+    const text = textOf(await t.ask(t.mainChatId, "look at the shop"));
+    expect(text).toContain("Clicked “Show more”");
+    expect(text).toContain("More items: soft gripper");
+    // The final answer is given: the task's browser stays open a while, so a follow-up finds it there.
+    expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).toEqual(["b1"]);
+  }, 90_000);
+
+  test("submitting a form or a buy-like link asks first; approved, exactly that click happens", async () => {
+    let orderRef = "";
+    let id = "";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/shop") })] },
+      (req) => {
+        const snap = lastResult(req);
+        id = /Opened browser (b\d+)/.exec(snap)![1]!;
+        orderRef = refOf(snap, "button", "Place order");
+        return {
+          tools: [
+            tool("browser_type", { browser: id, ref: refOf(snap, "textbox", "Quantity"), text: "2" }),
+            tool("browser_click", { browser: id, ref: orderRef }),
+            tool("browser_click", { browser: id, ref: refOf(snap, "link", "Buy now") }),
+          ],
+        };
+      },
+      (req) => ({ text: req.toolResults.map((r) => r.text.split("\n")[0]).join("\n") }),
+    );
+    const reply = await t.ask(t.mainChatId, "order two");
+    const text = textOf(reply);
+    const queued = [...text.matchAll(/queued as #(\d+)/g)].map((m) => Number(m[1]));
+    expect(queued).toHaveLength(2);
+    // The chat shows each queued click as waiting for approval, with its approve button.
+    const clicks = reply.parts.filter((p) => p.type === "tool" && p.rawName.endsWith("browser_click"));
+    expect(clicks.map((p) => (p.type === "tool" ? [p.status, p.approvalId] : []))).toEqual([
+      ["awaiting_approval", queued[0]],
+      ["awaiting_approval", queued[1]],
+    ]);
+    expect(site.orders).toEqual([]);
+    const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals;
+    const order = pending.find((a) => a.id === queued[0])!;
+    expect(order.tool).toBe("browser_click");
+    expect(order.action).toBe(`Click “Place order” on 127.0.0.1\nSends: qty = 2`);
+    expect(pending.find((a) => a.id === queued[1])!.action).toContain("Click “Buy now”");
+    // Waiting on the user's approval: the page stays open past the answer.
+    expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).toEqual([id]);
+
+    t.fake.enqueue(
+      (req) => {
+        expect(req.lastUser).toContain(`#${queued[0]} approved, do it now`);
+        return { tools: [tool("browser_click", { browser: id, ref: orderRef })] };
+      },
+      (req) => ({ text: lastResult(req) }),
+    );
+    const done = t.host.waitFor(
+      (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message).includes("Order placed"),
+      60_000,
+    );
+    await t.host.call("approvals.decide", { id: queued[0]!, decision: "approve" });
+    await done;
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(site.orders).toEqual(["2"]);
+    await t.app.services.browsers.closeFinished(t.mainChatId);
+    // Ten minutes on (standing in for the timer), done: closed. The other click, still waiting, can't
+    // apply to a page that's gone: it expires, and
+    // the card and the agent are told why (it may ask again; an expiry by time counts as a "no").
+    expect((await t.host.call("browsers.list", {})).browsers).toEqual([]);
+    // A buy-like link (a plain "Checkout" link no longer asks).
+    const checkout = (await t.host.call("approvals.list", {})).approvals.find((a) => a.id === queued[1])!;
+    expect(checkout.status).toBe("expired");
+    expect(checkout.expiredReason).toBe("the page was closed");
+    await expect(t.host.call("approvals.decide", { id: queued[1]!, decision: "approve" })).rejects.toThrow(/already expired/);
+    expect(t.app.services.approvals.takeAgentNotes(t.mainChatId)).toEqual([
+      expect.stringMatching(new RegExp(`#${queued[1]} .*expired before the user decided: the page was closed.*do it again`)),
+    ]);
+  }, 90_000);
+
+  test("logins: the agent can't type passwords; the user's login card fills the page and can save it", async () => {
+    let id = "";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/login") })] },
+      (req) => {
+        const snap = lastResult(req);
+        id = /Opened browser (b\d+)/.exec(snap)![1]!;
+        return {
+          tools: [tool("browser_type", { browser: id, ref: passwordRef(snap), text: "guess" }), tool("browser_login", { browser: id })],
+        };
+      },
+      (req) => ({ text: req.toolResults.map((r) => r.text).join("\n") }),
+    );
+    const text = textOf(await t.ask(t.mainChatId, "log me in"));
+    expect(text).toContain("That's a password field: use browser_login");
+    expect(text).toContain("A login card for 127.0.0.1 is showing");
+    const card = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.findLast((m) =>
+      m.parts.some((p) => p.type === "card" && p.card === "browser_login"),
+    )!;
+    expect(card.parts[0]).toEqual({ type: "card", card: "browser_login", login: { browserId: id, site: "127.0.0.1" } });
+
+    // The user logs in from the card; the agent is told and carries on.
+    t.fake.enqueue(
+      (req) => {
+        expect(req.lastUser).toContain(`The user logged in on 127.0.0.1 (browser ${id}, now at ` + at("/account"));
+        return { tools: [tool("browser_snapshot", { browser: id })] };
+      },
+      (req) => ({ text: lastResult(req) }),
+    );
+    const resumed = t.host.waitFor(
+      (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message).includes("Welcome lee"),
+      60_000,
+    );
+    const { message } = await t.host.call("browser.login", {
+      messageId: card.id,
+      username: "lee",
+      password: "hunter2-pass",
+      saveAs: "test-shop",
+    });
+    expect(message.parts[0]).toMatchObject({ done: true });
+    await resumed;
+    await t.app.services.turns.idle(t.mainChatId);
+    expect((await t.host.call("vault.list", {})).entries).toMatchObject([{ name: "test-shop", kind: "login", site: "127.0.0.1" }]);
+    expect(JSON.stringify(t.fake.mainRequests.map((r) => r.body))).not.toContain("hunter2");
+
+    // Cookies are shared and kept: a new browser is logged in too.
+    t.fake.enqueue({ tools: [tool("browser_open", { url: at("/account") })] }, (req) => ({ text: lastResult(req) }));
+    expect(textOf(await t.ask(t.mainChatId, "open my account"))).toContain("Welcome lee");
+  }, 90_000);
+
+  test("the live view: frames go to the watcher; take-over pauses the agent; hand-back tells it", async () => {
+    const { id } = await t.app.services.browsers.openPage(t.mainChatId, at("/shop"));
+    const frames: number[] = [];
+    const off = t.host.onEvent((e) => {
+      if (e.type === "browser.frame" && e.browserId === id) frames.push(e.data.length);
+    });
+    await t.host.call("browser.watch", { id });
+    await until("a frame", () => frames.length > 0, 10_000);
+
+    await expect(t.host.call("browser.input", { id, kind: "key", key: "Tab" })).rejects.toThrow(/Take over/);
+    expect((await t.host.call("browser.takeOver", { id })).browser.takenOver).toBe(true);
+    // A turn that isn't the user's (a chat message would hand it back) finds it in the user's hands.
+    let refused = "";
+    t.fake.enqueue({ tools: [tool("browser_snapshot", { browser: id })] }, (req) => {
+      refused = lastResult(req);
+      return { text: "Waiting." };
+    });
+    t.app.services.turns.sendSystem(t.mainChatId, "Check on the page.", { hidden: true });
+    await until("the refused snapshot", () => refused !== "", 30_000);
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(refused).toContain(`The user is using browser ${id} right now`);
+    // The user has it: it stays open past the answer.
+    expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).toEqual([id]);
+    await t.host.call("browser.input", { id, kind: "click", x: 5, y: 5 });
+
+    t.fake.enqueue((req) => {
+      expect(req.lastUser).toContain(`The user handed browser ${id} back`);
+      return { text: "Thanks, carrying on." };
+    });
+    const resumed = t.host.waitFor(
+      (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message) === "Thanks, carrying on.",
+      60_000,
+    );
+    await t.host.call("browser.handBack", { id });
+    await resumed;
+    await t.app.services.turns.idle(t.mainChatId);
+    // Handed back and answered, and the 10 minutes are up (standing in for the timer): done, but the
+    // user is still watching, so it doesn't go blank under them; it closes when they stop watching.
+    await t.app.services.browsers.closeFinished(t.mainChatId);
+    expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).toEqual([id]);
+    await t.host.call("browser.unwatch", { id });
+    expect((await t.host.call("browsers.list", {})).browsers).toEqual([]);
+    off();
+  }, 90_000);
+
+  test("a pop-up at the end of a long page comes first in the snapshot; a chat message hands the browser back", async () => {
+    let id = "";
+    let seen = "";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/popup") })] },
+      (req) => {
+        id = /\bb\d+\b/.exec(lastResult(req))![0];
+        return { tools: [tool("browser_snapshot", { browser: id })] };
+      },
+      (req) => {
+        seen = lastResult(req);
+        return { tools: [tool("browser_show_user", { browser: id, reason: "Please type the message." })] };
+      },
+      { text: "Over to you." },
+    );
+    await t.ask(t.mainChatId, "message them");
+    // The cut still happens, but after the focused box and the dialog: the box's ref is in reach.
+    expect(seen).toContain("page cut");
+    const top = seen.split("The page:")[0]!;
+    expect(top).toMatch(/Focused: textbox "Write a message" \[focused\] \[ref=e\d+\]/);
+    expect(top).toMatch(/- dialog "Messaging"[\s\S]*- button "Send"/);
+
+    // The user takes over, clicks the box (it takes typing: the iPhone shows its keyboard) and types.
+    await t.host.call("browser.takeOver", { id });
+    const page = t.app.services.browsers.forUser(id);
+    const box = await page.evaluate(() => {
+      const r = document.querySelector("[contenteditable]")!.getBoundingClientRect();
+      return { x: r.x + 10, y: r.y + 10 };
+    });
+    expect((await t.host.call("browser.input", { id, kind: "click", ...box })).typing).toBe(true);
+    await t.host.call("browser.input", { id, kind: "text", text: "Dai che va" });
+    await t.host.call("browser.input", { id, kind: "key", key: "Shift+Enter" });
+    expect(await page.evaluate(() => document.querySelector("[contenteditable]")!.textContent)).toContain("Dai che va");
+    const title = await page.evaluate(() => {
+      const r = document.querySelector("h1")!.getBoundingClientRect();
+      return { x: r.x + 5, y: r.y + 5 };
+    });
+    expect((await t.host.call("browser.input", { id, kind: "click", ...title })).typing).toBe(false);
+
+    // "Done" in the chat, without the button: the browser is handed back with that message, in one turn.
+    t.fake.enqueue((req) => {
+      expect(req.lastUser).toContain(`The user handed browser ${id} back`);
+      expect(req.lastUser).toContain("they clicked 2 times, typed 10 characters, pressed 1 key");
+      expect(req.lastUser).toContain("done, go on");
+      return { text: "Carrying on." };
+    });
+    expect(textOf(await t.ask(t.mainChatId, "done, go on"))).toBe("Carrying on.");
+    expect((await t.host.call("browsers.list", {})).browsers.find((b) => b.id === id)?.takenOver).toBe(false);
+    // Its "I need you in the browser" card is done.
+    const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
+    const card = messages.flatMap((m) => m.parts).find((p) => p.type === "card" && p.card === "browser" && p.browser?.id === id);
+    expect(card).toMatchObject({ done: true });
+    await t.app.services.browsers.close(id);
+  }, 90_000);
+
+  test("waiting for a slow page: the text appears, or the agent is told it didn't", async () => {
+    let id = "";
+    const results: string[] = [];
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/slow") })] },
+      (req) => {
+        id = /\bb\d+\b/.exec(lastResult(req))![0];
+        return { tools: [tool("browser_wait", { browser: id, text: "Tables available" })] };
+      },
+      (req) => {
+        results.push(lastResult(req));
+        return { tools: [tool("browser_wait", { browser: id, text: "Sold out", seconds: 1 })] };
+      },
+      (req) => {
+        results.push(lastResult(req));
+        return { text: "done" };
+      },
+    );
+    await t.ask(t.mainChatId, "is there a table?");
+    expect(results[0]).toStartWith('"Tables available" appeared.');
+    expect(results[0]).toContain("Tables available at 7:30");
+    expect(results[1]).toStartWith(`"Sold out" didn't appear in 1s.`);
+  }, 90_000);
+
+  test("a bot check: the agent ticks a lone checkbox once; one still there goes to the user", async () => {
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/check") })] },
+      (req) => {
+        const r = lastResult(req);
+        expect(r).toContain("click it once yourself");
+        return { tools: [tool("browser_click", { browser: browserIn(r), ref: refOf(r, "checkbox", "I'm human") })] };
+      },
+      (req) => ({ text: lastResult(req) }),
+    );
+    const text = textOf(await t.ask(t.mainChatId, "search the shop"));
+    expect(text).toContain("Search results");
+
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/stubborn") })] },
+      (req) => {
+        const r = lastResult(req);
+        const id = /browser (b\d+)/.exec(r)![1]!;
+        return { tools: [tool("browser_click", { browser: id, ref: refOf(r, "checkbox", "I'm human") })] };
+      },
+      (req) => ({ text: lastResult(req) }),
+    );
+    const stopped = textOf(await t.ask(t.mainChatId, "try the other shop"));
+    expect(stopped).toContain("still showing a bot check");
+    expect(stopped).toContain("Stop here");
+  }, 90_000);
+
+  test("one click in total (2026-11-19): a checkbox KrewBot already clicked goes straight to the user", async () => {
+    t.fake.enqueue({ tools: [tool("browser_open", { url: at("/widget") })] }, (req) => ({ text: lastResult(req) }));
+    const text = textOf(await t.ask(t.mainChatId, "open the ticket shop"));
+    expect(text).not.toContain("click it once yourself");
+    expect(text).toContain("still showing a bot check");
+    const [b] = (await t.host.call("browsers.list", {})).browsers;
+    const page = t.app.services.browsers.forUser(b!.id);
+    expect(await page.evaluate(() => document.body.dataset.clicks)).toBe("1");
+  }, 90_000);
+
+  test("an action's result shows what it changed a moment later (a cart count)", async () => {
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/cart") })] },
+      (req) => ({
+        tools: [tool("browser_click", { browser: browserIn(lastResult(req)), ref: refOf(lastResult(req), "button", "Add to cart") })],
+      }),
+      (req) => ({ text: lastResult(req) }),
+    );
+    expect(textOf(await t.ask(t.mainChatId, "add it"))).toContain("2 items");
+  }, 60_000);
+
+  test("on a checkout page, a final button called Continue still asks as Buy something", async () => {
+    let queued = "";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/pay") })] },
+      (req) => ({
+        tools: [tool("browser_click", { browser: browserIn(lastResult(req)), ref: refOf(lastResult(req), "button", "Continue") })],
+      }),
+      (req) => {
+        queued = lastResult(req);
+        return { text: "Waiting for approval." };
+      },
+    );
+    await t.ask(t.mainChatId, "finish the order");
+    expect(queued).toMatch(/queued as #\d+/);
+    const pending = (await t.host.call("approvals.list", {})).approvals.filter((a) => a.status === "pending");
+    expect(pending.at(-1)!.action).toContain("Continue");
+    expect(pending.at(-1)!.kind).toBe("purchase");
+  }, 60_000);
+
+  test("a click that needs approval but is covered is refused before asking", async () => {
+    let said = "";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/covered") })] },
+      (req) => ({
+        tools: [tool("browser_click", { browser: browserIn(lastResult(req)), ref: refOf(lastResult(req), "button", "Place order") })],
+      }),
+      (req) => {
+        said = lastResult(req);
+        return { text: "It's covered." };
+      },
+    );
+    const before = (await t.host.call("approvals.list", { status: "pending" })).approvals.length;
+    await t.ask(t.mainChatId, "place the order");
+    expect(said).toMatch(/is covered: a click there would land on <div> “Accept cookies”/);
+    expect((await t.host.call("approvals.list", { status: "pending" })).approvals.length).toBe(before);
+  }, 60_000);
+
+  test("at most 5 browsers; showing one to the user alerts them; all stay open a while after the answer", async () => {
+    let shown = "";
+    t.fake.enqueue(
+      { tools: Array.from({ length: 6 }, () => tool("browser_open", { url: at("/shop") })) },
+      (req) => {
+        expect(req.toolResults.at(-1)!.text).toContain("5 browsers are open already");
+        shown = /Opened browser (b\d+)/.exec(req.toolResults[0]!.text)![1]!;
+        return { tools: [tool("browser_show_user", { browser: shown, reason: "Please solve the captcha" })] };
+      },
+      (req) => ({ text: lastResult(req) }),
+    );
+    const alert = t.host.waitFor((e) => e.type === "alert" && e.title === "The assistant needs you in the browser", 30_000);
+    await t.ask(t.mainChatId, "open lots, then I need help");
+    await alert;
+    const last = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.findLast((m) => m.author === "system")!;
+    expect(last.parts[0]).toEqual({ type: "card", card: "browser", browser: { id: shown, reason: "Please solve the captcha" } });
+    // The answer is given: they stay open a while, the one waiting on the user among them.
+    const open = (await t.host.call("browsers.list", {})).browsers.map((b) => b.id);
+    expect(open).toHaveLength(5);
+    expect(open).toContain(shown);
+    await t.host.call("browser.close", { id: shown });
+    expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).not.toContain(shown);
+  }, 90_000);
+});
+
+describe("browser safety", () => {
+  test("only web pages open, and never this server's own ports", async () => {
+    t.fake.enqueue(
+      {
+        tools: [tool("browser_open", { url: `file://${t.dirs.dataDir}/host-token` }), tool("browser_open", { url: at("/shop") })],
+      },
+      (req) => {
+        expect(req.toolResults[0]!.text).toContain("only opens http and https");
+        const id = /Opened browser (b\d+)/.exec(req.toolResults[1]!.text)![1]!;
+        return {
+          tools: [
+            tool("browser_navigate", { browser: id, url: "javascript:alert(1)" }),
+            tool("browser_navigate", { browser: id, url: `http://127.0.0.1:${t.app.ports.internal}/health` }),
+            tool("browser_close", { browser: id }),
+          ],
+        };
+      },
+      (req) => ({ text: req.toolResults.map((r) => r.text.split("\n").slice(0, 3).join(" ")).join("\n") }),
+    );
+    const text = textOf(await t.ask(t.mainChatId, "open some things"));
+    const [js, internal] = text.split("\n");
+    expect(js).toContain("only opens http and https");
+    expect(internal).toContain("ERR_BLOCKED_BY_CLIENT");
+    expect(text).not.toContain("serverId");
+    // A web page can't open the apps' socket either.
+    const r = await fetch(`http://127.0.0.1:${t.app.ports.internal}/ws`, {
+      headers: {
+        authorization: `Bearer ${readFileSync(t.app.hostTokenPath, "utf8")}`,
+        origin: "http://evil.example",
+        upgrade: "websocket",
+        connection: "Upgrade",
+        "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", // gitleaks:allow (RFC 6455 sample nonce)
+        "sec-websocket-version": "13",
+      },
+    });
+    expect(r.status).toBe(403);
+  }, 90_000);
+
+  test("Enter asks where it sends or submits (buttons, chat boxes), not in search; same-named buttons don't share an approval", async () => {
+    let refs: Record<string, string> = {};
+    t.fake.enqueue(
+      {
+        tools: [
+          tool("browser_open", { url: at("/search") }),
+          tool("browser_open", { url: at("/chat") }),
+          tool("browser_open", { url: at("/list") }),
+        ],
+      },
+      (req) => {
+        const [search, chat, list] = req.toolResults.map((r) => r.text);
+        const ids = req.toolResults.map((r) => /Opened browser (b\d+)/.exec(r.text)![1]!);
+        const deletes = [...list!.matchAll(/button "Delete"[^\n]*\[ref=((?:f\d+)?e\d+)\]/g)].map((m) => m[1]!);
+        refs = { search: ids[0]!, chat: ids[1]!, list: ids[2]!, alice: deletes[0]!, bob: deletes[1]! };
+        return {
+          tools: [
+            tool("browser_type", { browser: ids[0], ref: refOf(search!, "textbox", "Search"), text: "grippers", submit: true }),
+            tool("browser_type", { browser: ids[1], ref: refOf(chat!, "textbox", "Message"), text: "hi all", submit: true }),
+            tool("browser_click", { browser: ids[2], ref: refs.alice }),
+          ],
+        };
+      },
+      (req) => ({ text: req.toolResults.map((r) => r.text.split("\n")[0]).join("\n") }),
+    );
+    const text = textOf(await t.ask(t.mainChatId, "search, chat and delete"));
+    const lines = text.split("\n");
+    expect(lines[0]).toBe("Typed and pressed Enter.");
+    expect(lines[1]).toContain("queued as #");
+    expect(lines[2]).toContain("queued as #");
+    expect(site.sent).toEqual([]);
+    const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals;
+    const del = pending.find((a) => a.tool === "browser_click" && a.action.includes("Delete"))!;
+    expect(del.action).toContain("Alice");
+
+    // Approved for Alice: clicking Bob's Delete still asks.
+    t.fake.enqueue(
+      () => ({
+        tools: [
+          tool("browser_click", { browser: refs.list, ref: refs.bob }),
+          tool("browser_click", { browser: refs.list, ref: refs.alice }),
+        ],
+      }),
+      (req) => ({ text: req.toolResults.map((r) => r.text.split("\n")[0]).join("\n") }),
+    );
+    const done = t.host.waitFor(
+      (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message).includes("Clicked “Delete”"),
+      60_000,
+    );
+    await t.host.call("approvals.decide", { id: del.id, decision: "approve" });
+    const reply = textOf(((await done) as { message: Parameters<typeof textOf>[0] }).message);
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(reply.split("\n")[0]).toContain("queued as #");
+    await until("the delete to reach the site", () => site.deleted.length > 0); // the page posts it after the click
+    expect(site.deleted).toEqual(["alice"]);
+    for (const a of (await t.host.call("approvals.list", { status: "pending" })).approvals)
+      await t.host.call("approvals.decide", { id: a.id, decision: "reject" });
+    await t.app.services.turns.idle(t.mainChatId);
+    for (const b of (await t.host.call("browsers.list", {})).browsers) await t.host.call("browser.close", { id: b.id });
+  }, 90_000);
+
+  test("a login card fills only its own site, says when it didn't work, and passwords never show in snapshots", async () => {
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/spa-login") })] },
+      (req) => {
+        const id = /Opened browser (b\d+)/.exec(lastResult(req))![1]!;
+        return { tools: [tool("browser_login", { browser: id })] };
+      },
+      (req) => ({ text: lastResult(req) }),
+    );
+    await t.ask(t.mainChatId, "log in");
+    const card = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.findLast((m) =>
+      m.parts.some((p) => p.type === "card" && p.card === "browser_login"),
+    )!;
+    const browserId = (card.parts[0] as { login: { browserId: string } }).login.browserId;
+
+    // The page doesn't log in: the card says so, stays open, and saves nothing.
+    await expect(
+      t.host.call("browser.login", { messageId: card.id, username: "lee", password: "spa-secret-1", saveAs: "spa" }),
+    ).rejects.toThrow(/didn't log in/);
+    expect((await t.host.call("vault.list", {})).entries.map((e) => e.name)).not.toContain("spa");
+    // What the user typed is still in the field; the agent's snapshot hides it.
+    t.fake.enqueue({ tools: [tool("browser_snapshot", { browser: browserId })] }, (req) => ({ text: lastResult(req) }));
+    const snap = textOf(await t.ask(t.mainChatId, "what's on the page?"));
+    expect(snap).toContain("Wrong password");
+    expect(snap).not.toContain("spa-secret-1");
+
+    // That message moved on from the card (decisions of 2026-11-17): it's skipped, and the browser stayed for the turn.
+    await expect(t.host.call("browser.login", { messageId: card.id, username: "lee", password: "x" })).rejects.toThrow(/already done/);
+
+    // That browser closed with the turn: nothing waits on it any more. A fresh browser and card; the page then
+    // goes elsewhere (no message in between): the card refuses to fill.
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/spa-login") })] },
+      (req) => ({ tools: [tool("browser_login", { browser: /Opened browser (b\d+)/.exec(lastResult(req))![1]! })] }),
+      (req) => ({ text: lastResult(req) }),
+    );
+    await t.ask(t.mainChatId, "try logging in again");
+    const again = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.findLast((m) =>
+      m.parts.some((p) => p.type === "card" && p.card === "browser_login"),
+    )!;
+    expect(again.id).not.toBe(card.id);
+    const againBrowser = (again.parts[0] as { login: { browserId: string } }).login.browserId;
+    await t.app.services.browsers.forUser(againBrowser).goto(`http://localhost:${site.server.port}/login`);
+    await expect(t.host.call("browser.login", { messageId: again.id, username: "lee", password: "hunter2-pass" })).rejects.toThrow(
+      /isn't on 127.0.0.1 anymore/,
+    );
+    await t.host.call("browser.close", { id: againBrowser });
+  }, 90_000);
+});
+
+describe("new passwords", () => {
+  test("a change form gets a new-password card: rejected stays open with the site's message, accepted is saved; sign-up is handed over", async () => {
+    const lh = (path: string) => `http://localhost:${site.server.port}${path}`;
+    await t.host.call("vault.set", { name: "lh-shop", kind: "login", site: "localhost", username: "lee", password: "old-pass-1" });
+    let id = "";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: lh("/change") })] },
+      (req) => {
+        const snap = lastResult(req);
+        id = /Opened browser (b\d+)/.exec(snap)![1]!;
+        const ref = [...snap.matchAll(/textbox[^\n]*\[ref=((?:f\d+)?e\d+)\]/g)].map((m) => m[1]!)[1]!;
+        return { tools: [tool("browser_type", { browser: id, ref, text: "guess" }), tool("browser_login", { browser: id })] };
+      },
+      (req) => ({ text: req.toolResults.map((r) => r.text).join("\n") }),
+    );
+    const text = textOf(await t.ask(t.mainChatId, "change my password"));
+    expect(text).toContain("setting a new password");
+    expect(text).toContain("A card for setting the new password on localhost is showing");
+    const cardOf = async () =>
+      (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.findLast((m) =>
+        m.parts.some((p) => p.type === "card" && p.card === "browser_login"),
+      )!;
+    let card = await cardOf();
+    expect(card.parts[0]).toEqual({
+      type: "card",
+      card: "browser_login",
+      login: { browserId: id, site: "localhost", saved: "lh-shop", newPassword: true, current: true },
+    });
+
+    // Too short: the card stays open with the site's message; nothing is saved; the agent hears nothing.
+    await expect(t.host.call("browser.login", { messageId: card.id, useSaved: true, newPassword: "short-one" })).rejects.toThrow(
+      /localhost said: Use at least 12 characters/,
+    );
+    card = await cardOf();
+    expect(card.parts[0]).toMatchObject({ login: { rejected: "Use at least 12 characters" } });
+    expect((card.parts[0] as { done?: boolean }).done).toBeUndefined();
+    expect(site.password).toBe("old-pass-1");
+
+    // Accepted: set on the site, the saved login's password replaced, the agent told.
+    t.fake.enqueue((req) => {
+      expect(req.lastUser).toContain("The new password is set on localhost and saved in the vault as lh-shop");
+      return { text: "done" };
+    });
+    const resumed = t.host.waitFor(
+      (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message) === "done",
+      60_000,
+    );
+    const { message } = await t.host.call("browser.login", { messageId: card.id, useSaved: true, newPassword: "a-much-longer-pass" });
+    expect(message.parts[0]).toMatchObject({ done: true });
+    await resumed;
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(site.password).toBe("a-much-longer-pass");
+    expect(await t.app.services.vault.login("lh-shop")).toEqual({ username: "lee", password: "a-much-longer-pass" });
+    const sent = JSON.stringify(t.fake.mainRequests.map((r) => r.body));
+    expect(sent).not.toContain("a-much-longer-pass");
+    expect(sent).not.toContain("short-one");
+    expect(sent).not.toContain("old-pass-1");
+
+    // A sign-up form: the user is brought to the browser to fill it in themselves.
+    t.fake.enqueue(
+      { tools: [tool("browser_navigate", { browser: id, url: lh("/signup") })] },
+      () => ({ tools: [tool("browser_login", { browser: id })] }),
+      (req) => ({ text: lastResult(req) }),
+    );
+    expect(textOf(await t.ask(t.mainChatId, "sign me up"))).toContain("This is a sign-up form");
+    const signup = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.findLast((m) =>
+      m.parts.some((p) => p.type === "card" && p.card === "browser"),
+    )!;
+    expect(signup.parts[0]).toMatchObject({ card: "browser", browser: { id, signup: "localhost" } });
+    await t.host.call("browser.close", { id });
+  }, 90_000);
+
+  test("giving up after the site refused the new password tells the agent what the site said", async () => {
+    site.password = "old-pass-1";
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/change") })] },
+      (req) => ({ tools: [tool("browser_login", { browser: /Opened browser (b\d+)/.exec(lastResult(req))![1]! })] }),
+      () => ({ text: "waiting" }),
+    );
+    await t.ask(t.mainChatId, "change it");
+    const card = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.findLast((m) =>
+      m.parts.some((p) => p.type === "card" && p.card === "browser_login"),
+    )!;
+    await expect(t.host.call("browser.login", { messageId: card.id, newPassword: "a-much-longer-pass" })).rejects.toThrow(
+      /current password/,
+    );
+    await expect(t.host.call("browser.login", { messageId: card.id, password: "nope", newPassword: "a-much-longer-pass" })).rejects.toThrow(
+      /Your current password is wrong/,
+    );
+    t.fake.enqueue((req) => {
+      expect(req.lastUser).toContain(`the site refused it ("Your current password is wrong")`);
+      return { text: "ok" };
+    });
+    await t.host.call("cards.decline", { messageId: card.id });
+    await until(
+      "the agent to be told",
+      () => t.fake.mainRequests.some((r) => JSON.stringify(r.body).includes("gave up setting a new password")),
+      30_000,
+    );
+  }, 90_000);
+});
+
+// Vault secrets on the regular tools (decisions of 2026-11-19): an ID number goes into a page as {{vault:name}}; KrewBot
+// types it, and the value never comes back to the agent.
+describe("vault secrets in pages", () => {
+  test("browser_type fills {{vault:name}}; the page gets the value, the agent and the model never do", async () => {
+    await t.host.call("vault.set", { name: "passport", kind: "secret", site: "127.0.0.1", value: "X9-PASSPORT-777" });
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/passport") })] },
+      (req) => {
+        const snap = lastResult(req);
+        const id = /Opened browser (b\d+)/.exec(snap)![1]!;
+        return {
+          tools: [tool("browser_type", { browser: id, ref: refOf(snap, "textbox", "Passport number"), text: "{{vault:passport}}" })],
+        };
+      },
+      (req) => ({ text: lastResult(req) }),
+    );
+    const text = textOf(await t.ask(t.mainChatId, "fill in my passport"));
+    expect(text).toContain("Typed.");
+    expect(text).toContain("You entered ••••");
+    await until("the page to get the value", () => site.typed.includes("X9-PASSPORT-777"), 10_000);
+    expect(JSON.stringify(t.fake.mainRequests.map((r) => r.body))).not.toContain("X9-PASSPORT");
+    expect(JSON.stringify((await t.host.call("messages.list", { chatId: t.mainChatId })).messages)).not.toContain("X9-PASSPORT");
+  }, 90_000);
+});
+
+function passwordRef(snap: string): string {
+  // The password box has no label here: the second textbox on the login page.
+  const refs = [...snap.matchAll(/textbox[^\n]*\[ref=((?:f\d+)?e\d+)\]/g)].map((m) => m[1]!);
+  return refs[1]!;
+}
+
+describe("checkout in a worker", () => {
+  const pending = async () => (await t.host.call("approvals.list", { status: "pending" })).approvals.filter((a) => a.kind === "purchase");
+
+  test("the Buy something card is the worker's go-ahead: it waits on it and pays once approved", async () => {
+    const before = site.orders.length;
+    let paid = "";
+    t.fake.enqueue(
+      {
+        tools: [
+          {
+            name: "Agent",
+            input: { description: "Gripper", prompt: "Buy the gripper.", subagent_type: "worker", run_in_background: true },
+          },
+        ],
+      },
+      { text: "Started." },
+    );
+    t.fake.enqueueWorker(
+      { tools: [tool("browser_open", { url: at("/shop") })] },
+      (req) => ({
+        tools: [tool("browser_click", { browser: browserIn(lastResult(req)), ref: refOf(lastResult(req), "button", "Place order") })],
+      }),
+      (req) => {
+        paid = lastResult(req);
+        return { text: "Bought it." };
+      },
+    );
+    await t.ask(t.mainChatId, "buy the gripper in the background");
+    await until("its card", async () => (await pending()).length === 1, 30_000);
+    const [card] = await pending();
+    expect(site.orders.length).toBe(before);
+    await t.host.call("approvals.decide", { id: card!.id, decision: "approve" });
+    await until("the order", () => site.orders.length === before + 1, 30_000);
+    await until("the worker's result", () => paid !== "", 30_000);
+    expect(paid).not.toContain("queued");
+    expect((await t.host.call("approvals.list", {})).approvals.find((a) => a.id === card!.id)!.status).toBe("used");
+  }, 90_000);
+
+  test("an ended worker's approved checkout: the chat's agent pays on that approval in its own browser, once", async () => {
+    const before = site.orders.length;
+    const chats = t.app.services.chats;
+    const worker = chats.createWorker(t.mainChatId, "Gripper");
+    chats.endWorker(worker.id);
+    const key = JSON.stringify({ kind: "krewbot", tool: "browser_click", args: { browser: "b0", url: at("/shop") } });
+    const card = t.app.services.approvals.queue(worker.id, "browser_click", key, "Click “Place order”", { kind: "purchase" });
+    t.app.services.approvals.decide(card.id, "approve");
+    const click = (req: { toolResults: Array<{ text: string }> }) => ({
+      tools: [tool("browser_click", { browser: browserIn(lastResult(req)), ref: refOf(lastResult(req), "button", "Place order") })],
+    });
+    const results: string[] = [];
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/shop") })] },
+      click,
+      (req) => {
+        results.push(lastResult(req));
+        return { tools: [tool("browser_open", { url: at("/shop") })] };
+      },
+      click,
+      (req) => {
+        results.push(lastResult(req));
+        return { text: "Done." };
+      },
+    );
+    await t.ask(t.mainChatId, "finish the gripper checkout");
+    expect(site.orders.length).toBe(before + 1);
+    expect(results[0]).not.toContain("queued");
+    expect(results[1]).toMatch(/queued as #\d+/); // the approval covered one order
+    expect(t.app.services.approvals.get(card.id).status).toBe("used");
+  }, 90_000);
+});
+
+describe("browsers for workers", () => {
+  test("a worker waits for a free browser, shown in its row, then uses one at a time", async () => {
+    const results: string[] = [];
+    // The chat's own agent takes all five.
+    t.fake.enqueue({ tools: Array.from({ length: 5 }, () => tool("browser_open", { url: at("/shop") })) }, { text: "Opened." });
+    await t.ask(t.mainChatId, "open five");
+    t.fake.enqueue(
+      {
+        tools: [
+          {
+            name: "Agent",
+            input: { description: "Grippers", prompt: "Look at the shop.", subagent_type: "worker", run_in_background: true },
+          },
+        ],
+      },
+      { text: "Started." },
+    );
+    t.fake.enqueueWorker(
+      { tools: [tool("browser_open", { url: at("/shop") })] },
+      (req) => {
+        results.push(lastResult(req));
+        return { tools: [tool("browser_open", { url: at("/cart") })] };
+      },
+      (req) => {
+        results.push(lastResult(req));
+        return { text: "Looked." };
+      },
+    );
+    await t.ask(t.mainChatId, "look at the shop in the background");
+    await until(
+      "its row to say it waits",
+      async () => (await t.host.call("workers.list", {})).workers.some((w) => w.title === "Grippers" && w.waitingFor === "browser"),
+      20_000,
+    );
+    await t.app.services.browsers.close((await t.host.call("browsers.list", {})).browsers[0]!.id);
+    await until("its two opens", () => results.length === 2, 60_000);
+    expect(results[0]).toContain("Opened browser");
+    expect(results[1]).toContain("a worker uses one at a time");
+    expect((await t.host.call("workers.list", {})).workers.find((w) => w.title === "Grippers")!.waitingFor).toBeUndefined();
+  }, 120_000);
+
+  test("past one whole wait its row still says it waits, not Running between two waits", async () => {
+    // All five taken by the chat's own agent (the last test closed one).
+    const taken = (await t.host.call("browsers.list", {})).browsers.length;
+    t.fake.enqueue({ tools: Array.from({ length: 5 - taken }, () => tool("browser_open", { url: at("/shop") })) }, { text: "Opened." });
+    await t.ask(t.mainChatId, "open the rest");
+    t.fake.enqueue(
+      {
+        tools: [
+          {
+            name: "Agent",
+            input: { description: "Lamps", prompt: "Look at the lamps.", subagent_type: "worker", run_in_background: true },
+          },
+        ],
+      },
+      { text: "Started." },
+    );
+    let first = "";
+    let rowThen: string | undefined;
+    t.fake.enqueueWorker(
+      { tools: [tool("browser_open", { url: at("/shop") })] },
+      (req) => {
+        // The model has the first wait's result: what the row says at that moment.
+        first = lastResult(req);
+        rowThen = t.app.services.chats.workers().find((w) => w.title === "Lamps")?.waitingFor;
+        return { tools: [tool("browser_open", { url: at("/shop") })] };
+      },
+      { text: "Looked." },
+    );
+    await t.ask(t.mainChatId, "look at the lamps in the background");
+    await until("the first wait to end", () => first !== "", 60_000);
+    expect(first).toContain("All browsers are in use");
+    expect(rowThen).toBe("browser");
+    await t.app.services.browsers.close((await t.host.call("browsers.list", {})).browsers[0]!.id);
+    await until(
+      "its browser",
+      async () => (await t.host.call("workers.list", {})).workers.find((w) => w.title === "Lamps")?.state === "done",
+      60_000,
+    );
+  }, 180_000);
+});

@@ -1,0 +1,225 @@
+// IMAP/SMTP and CalDAV accounts end to end (decisions of 2026-11-08): connecting with an app password, the
+// same mail and calendar tools as Google, the approval rules, and the cursors the check-in and Feed use.
+// Real servers: GreenMail (IMAP + SMTP) and Radicale (CalDAV) in Docker; skipped without Docker.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { ToolPart } from "../../src/protocol/models.ts";
+import { dockerAvailable, MailServers, type MailUser } from "../support/mail-servers.ts";
+import { cli } from "../support/cli.ts";
+import { readSecrets, startTestServer, textOf, type TestServer } from "../support/harness.ts";
+
+const me: MailUser = { email: "me@example.com", password: "app-pass-1234" };
+const anna: MailUser = { email: "anna@acme.com", password: "anna-pass" };
+
+const STANDUP = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//test//EN
+BEGIN:VEVENT
+UID:standup@test
+DTSTAMP:20261101T000000Z
+DTSTART:20261109T140000Z
+DTEND:20261109T141500Z
+SUMMARY:Standup
+ORGANIZER:mailto:me@example.com
+ATTENDEE:mailto:me@example.com
+ATTENDEE:mailto:bob@acme.com
+END:VEVENT
+END:VCALENDAR
+`.replace(/\n/g, "\r\n");
+
+let t: TestServer;
+let servers: MailServers;
+
+describe.skipIf(!dockerAvailable)("IMAP and CalDAV accounts", () => {
+  beforeAll(async () => {
+    servers = await MailServers.start([me, anna]);
+    await servers.calendar(me, { standup: STANDUP });
+    await servers.imap(me, (c) => c.mailboxCreate("Drafts"));
+    t = await startTestServer({});
+  }, 120_000);
+  afterAll(async () => {
+    await t?.stop();
+    servers?.stop();
+  }, 30_000);
+
+  const results = (from: number) => t.fake.mainRequests.slice(from).flatMap((r) => r.toolResults.map((x) => x.text));
+  const accountId = async () => (await t.host.call("accounts.list", {})).accounts.find((a) => a.email === me.email)!.id;
+
+  test("connecting checks the login; the password goes to the secret store, the servers to the database", async () => {
+    await expect(t.host.call("accounts.connectMail", { email: me.email, password: me.password })).rejects.toThrow();
+    await expect(t.host.call("accounts.connectMail", { email: me.email, password: "wrong", servers: servers.servers })).rejects.toThrow();
+    expect((await t.host.call("accounts.list", {})).accounts).toEqual([]);
+
+    const { account } = await t.host.call("accounts.connectMail", {
+      email: "Me@Example.com",
+      password: me.password,
+      servers: servers.servers,
+    });
+    expect(account).toMatchObject({ provider: "imap", email: me.email, status: "ok" });
+    expect((await t.host.call("accounts.list", {})).accounts).toEqual([account]);
+    expect(readSecrets(t.dirs.dataDir)).toContain(me.password);
+    const db = t.app.services.db.query("SELECT value FROM kv WHERE key LIKE 'mail.servers.%'").all() as Array<{ value: string }>;
+    expect(JSON.stringify(db)).not.toContain(me.password);
+  });
+
+  test("from the terminal: `krewbot connect-mail` with the password on stdin", async () => {
+    const { caldav } = servers.servers;
+    const usage = await cli(t, ["connect-mail", anna.email], anna.password);
+    expect(usage.code).toBe(2);
+    // Ports other than 993/465 log in after STARTTLS (never in the clear): the servers' plain ports, upgraded.
+    const { imap, smtp } = servers.starttlsPorts;
+    const args = ["connect-mail", anna.email, "--imap", `127.0.0.1:${imap}`, "--smtp", `127.0.0.1:${smtp}`];
+    // Anna has no calendar: the CalDAV server is checked too, and the error says so.
+    const noCalendar = await cli(t, [...args, "--caldav", caldav!], anna.password);
+    expect(noCalendar.code).not.toBe(0);
+    expect(noCalendar.err).toContain("No calendars found");
+    const r = await cli(t, args, `${anna.password}\n`);
+    expect(r.err).toBe("");
+    expect(r.out).toContain(`Connected ${anna.email}`);
+    const account = (await t.host.call("accounts.list", {})).accounts.find((a) => a.email === anna.email)!;
+    expect(account).toMatchObject({ provider: "imap", status: "ok" });
+    expect((await cli(t, ["accounts"])).out).toContain(`${account.id}  ${anna.email}`);
+    expect((await cli(t, ["accounts", "rm", account.id])).out).toContain("Removed");
+    expect((await t.host.call("accounts.list", {})).accounts.some((a) => a.email === anna.email)).toBe(false);
+  });
+
+  test("the agent searches, reads and drafts with the same tools as Google", async () => {
+    await servers.deliver(anna, {
+      to: me.email,
+      subject: "Gripper quote",
+      text: "Our quote is 12k, valid until Friday.",
+      messageId: "<q1@acme.com>",
+    });
+    await servers.deliver(anna, { to: me.email, subject: "Lunch?", text: "Thursday works." });
+    const before = t.fake.mainRequests.length;
+    t.fake.enqueue(
+      { tools: [{ name: "mcp__krewbot__mail_search", input: { query: "from:anna@acme.com quote is:unread" } }] },
+      { tools: [{ name: "mcp__krewbot__mail_read", input: { threadId: "<q1@acme.com>" } }] },
+      {
+        tools: [
+          {
+            name: "mcp__krewbot__mail_draft",
+            input: { to: [anna.email], threadId: "<q1@acme.com>", body: "Thanks Anna, we'll confirm Monday." },
+          },
+        ],
+      },
+      { text: "Drafted." },
+    );
+    const reply = await t.ask(t.mainChatId, "anything from Acme?");
+    const [search, read, draft] = results(before);
+    expect(search).toContain(`[${me.email}] thread <q1@acme.com> (unread)`);
+    expect(search).toContain("“Gripper quote”");
+    expect(search).not.toContain("Lunch?");
+    expect(read).toContain("Our quote is 12k, valid until Friday.");
+    expect(draft).toContain(`Draft saved in ${me.email}`);
+    expect(reply.parts.filter((p): p is ToolPart => p.type === "tool").map((p) => p.status)).toEqual(["done", "done", "done"]);
+
+    const raw = await servers.imap(me, async (c) => {
+      const lock = await c.getMailboxLock("Drafts");
+      try {
+        const m = await c.fetchOne("*", { source: true });
+        return m ? m.source!.toString() : "";
+      } finally {
+        lock.release();
+      }
+    });
+    expect(raw).toContain("Subject: Re: Gripper quote");
+    expect(raw).toContain("In-Reply-To: <q1@acme.com>");
+  }, 60_000);
+
+  test("sending waits for approval, then goes out over SMTP once", async () => {
+    const send = { to: [anna.email], subject: "PO 4411", body: "Please proceed with the gripper order." };
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: send }] }, (req) => ({ text: req.toolResults[0]!.text }));
+    const reply = await t.ask(t.mainChatId, "send the PO to Anna");
+    expect(textOf(reply)).toMatch(/queued as #\d+/);
+    const id = Number(textOf(reply).match(/#(\d+)/)![1]);
+    const inbox = () =>
+      servers.imap(anna, async (c) => {
+        const st = await c.status("INBOX", { messages: true });
+        return st ? (st.messages ?? 0) : 0;
+      });
+    expect(await inbox()).toBe(0);
+
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__mail_send", input: send }] }, (req) => ({ text: req.toolResults[0]!.text }));
+    const done = t.host.waitFor(
+      (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message).startsWith("Sent from"),
+      60_000,
+    );
+    await t.host.call("approvals.decide", { id, decision: "approve" });
+    await done;
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(await inbox()).toBe(1);
+  }, 90_000);
+
+  test("calendar: own events change freely; changes that notify others ask", async () => {
+    const before = t.fake.mainRequests.length;
+    t.fake.enqueue(
+      { tools: [{ name: "mcp__krewbot__calendar_list", input: { from: "2026-11-09T00:00:00-05:00", to: "2026-11-10T00:00:00-05:00" } }] },
+      {
+        tools: [
+          { name: "mcp__krewbot__calendar_create", input: { summary: "Focus time", start: "2026-11-09T14:00", end: "2026-11-09T16:00" } },
+        ],
+      },
+      { text: "Done." },
+    );
+    await t.ask(t.mainChatId, "plan my monday", { timeZone: "America/New_York" });
+    const [list = "", focus = ""] = results(before);
+    expect(list).toContain("“Standup”");
+    expect(list).toContain("with bob@acme.com");
+    expect(focus).toContain("Created");
+    expect((await servers.events(me)).some((e) => e.includes("SUMMARY:Focus time") && e.includes("DTSTART:20261109T190000Z"))).toBe(true);
+
+    const standupId = list.match(/event (\S+): “Standup”/)![1]!;
+    const focusId = focus.match(/event (\S+): “Focus time”/)![1]!;
+    t.fake.enqueue(
+      {
+        tools: [{ name: "mcp__krewbot__calendar_move", input: { eventId: standupId, start: "2026-11-09T10:00", end: "2026-11-09T10:15" } }],
+      },
+      (req) => ({ text: req.toolResults[0]!.text }),
+    );
+    expect(textOf(await t.ask(t.mainChatId, "move standup", { timeZone: "America/New_York" }))).toMatch(/queued as #\d+/);
+    expect((await servers.events(me)).find((e) => e.includes("Standup"))).toContain("DTSTART:20261109T140000Z");
+
+    t.fake.enqueue({ tools: [{ name: "mcp__krewbot__calendar_cancel", input: { eventId: focusId } }] }, (req) => ({
+      text: req.toolResults[0]!.text,
+    }));
+    expect(textOf(await t.ask(t.mainChatId, "cancel focus time"))).toBe("Cancelled “Focus time”.");
+    expect((await servers.events(me)).some((e) => e.includes("Focus time"))).toBe(false);
+  }, 90_000);
+
+  test("the check-in and the Feed see new mail and calendar changes through the same cursors", async () => {
+    const api = t.app.services.accountsApi;
+    const id = await accountId();
+    const cursor = await api.mailHistoryId(id);
+    const first = await api.calendarChanges(id);
+    if (first === "expired") throw new Error("a fresh calendar cursor expired");
+    await servers.deliver(anna, { to: me.email, subject: "Invoice 77", text: "Attached." });
+    const added = await api.mailAddedSince(id, cursor);
+    expect(added).not.toBe("expired");
+    if (added === "expired") return;
+    const summaries = await api.mailSummaries(
+      id,
+      added.messages.map((m) => m.id),
+    );
+    expect(summaries.map((m) => m.subject)).toEqual(["Invoice 77"]);
+
+    // Tomorrow: a fixed date would fall into the past and out of what the calendar reports.
+    const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    t.fake.enqueue(
+      {
+        tools: [{ name: "mcp__krewbot__calendar_create", input: { summary: "Dentist", start: `${day}T09:00`, end: `${day}T10:00` } }],
+      },
+      { text: "ok" },
+    );
+    await t.ask(t.mainChatId, "dentist thursday 9", { timeZone: "America/New_York" });
+    const changes = await api.calendarChanges(id, first.syncToken);
+    expect(changes).not.toBe("expired");
+    if (changes === "expired") return;
+    expect(changes.events.map((e) => e.summary)).toContain("Dentist");
+  }, 60_000);
+
+  test("removing the account deletes its password", async () => {
+    await t.host.call("accounts.remove", { id: await accountId() });
+    expect((await t.host.call("accounts.list", {})).accounts).toEqual([]);
+    expect(readSecrets(t.dirs.dataDir)).not.toContain(me.password);
+  });
+});

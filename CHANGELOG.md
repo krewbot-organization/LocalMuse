@@ -1,0 +1,424 @@
+# Changelog
+
+## [1.6.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.5.4...v1.6.0) (2026-12-05)
+
+
+### Features
+
+* **browser:** Always send these details to any site ([#153](https://github.com/krewbot-organization/LocalMuse/issues/153)) ([73eb3b0](https://github.com/krewbot-organization/LocalMuse/commit/73eb3b0278ebddea0d80407cf9c76904718900cd))
+
+
+### Bug Fixes
+
+* **account:** no "Plan: Free" row on the account ([#157](https://github.com/krewbot-organization/LocalMuse/issues/157)) ([bcf00b2](https://github.com/krewbot-organization/LocalMuse/commit/bcf00b26033f6bf3269b3e68b1f650b900a89874))
+* **plan:** the plan a scheduled change goes to says when it starts ([#154](https://github.com/krewbot-organization/LocalMuse/issues/154)) ([9a9a843](https://github.com/krewbot-organization/LocalMuse/commit/9a9a843cc08e505970d1665708479498fb20f6a9))
+
+## [1.5.4](https://github.com/krewbot-organization/LocalMuse/compare/v1.5.3...v1.5.4) (2026-12-05)
+
+
+### Bug Fixes
+
+* **browser:** live video starts when Chrome's window isn't in the corner ([#149](https://github.com/krewbot-organization/LocalMuse/issues/149)) ([5fface4](https://github.com/krewbot-organization/LocalMuse/commit/5fface41076b4fe4cc944a31dba1582a4e20c50f))
+
+## [1.5.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.5.2...v1.5.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* **browser:** iPhone keyboard only for a real field, and a Done to lower it ([#145](https://github.com/krewbot-organization/LocalMuse/issues/145)) ([34f0d39](https://github.com/krewbot-organization/LocalMuse/commit/34f0d39e5be6fbc56e20c67f8f04425718c0d961))
+
+
+### Performance Improvements
+
+* **browser:** hosted Chrome composites in software and asks pages for reduced motion ([#147](https://github.com/krewbot-organization/LocalMuse/issues/147)) ([1fd8af8](https://github.com/krewbot-organization/LocalMuse/commit/1fd8af8af60af270f3b16bc05a1be50d75f8d63b))
+
+## [1.5.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.5.1...v1.5.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **apps:** a plan's Upgrade/Downgrade fires only when tapped itself ([#144](https://github.com/krewbot-organization/LocalMuse/issues/144)) ([ebdc46e](https://github.com/krewbot-organization/LocalMuse/commit/ebdc46e170a98b0a3e7ffea4c1c7a7b9d229fd5b))
+
+## [1.5.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.5.0...v1.5.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **apps:** plan rows no longer clipped; say why there's no Upgrade ([#142](https://github.com/krewbot-organization/LocalMuse/issues/142)) ([ced7123](https://github.com/krewbot-organization/LocalMuse/commit/ced712356d08b3234a320504767fb99c83abe616))
+
+## [1.5.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.4.0...v1.5.0) (2026-12-05)
+
+
+### Features
+
+* **browser:** cloud live view as H.264 video, take-over drop fixed, input without waiting ([#136](https://github.com/krewbot-organization/LocalMuse/issues/136)) ([872f12d](https://github.com/krewbot-organization/LocalMuse/commit/872f12d45c510e5bec7cbab6679394212ab55264))
+
+## [1.4.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.3...v1.4.0) (2026-12-05)
+
+
+### Features
+
+* **mac:** hidden preference to turn on the data-protection keychain ([#137](https://github.com/krewbot-organization/LocalMuse/issues/137)) ([03cbb46](https://github.com/krewbot-organization/LocalMuse/commit/03cbb46e507a65b6d1f7b895704c854755d2f739))
+
+## [1.3.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.2...v1.3.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **mac:** Search field and SOUL.md editor take a click; a rail Space has no X ([#135](https://github.com/krewbot-organization/LocalMuse/issues/135)) ([ebf96d7](https://github.com/krewbot-organization/LocalMuse/commit/ebf96d77a8ba5eea0e48ac045e229b9dd8501fcf))
+* **server:** System files are served with nosniff and CSP sandbox too ([#132](https://github.com/krewbot-organization/LocalMuse/issues/132)) ([d3bd718](https://github.com/krewbot-organization/LocalMuse/commit/d3bd718b3c8c394af3a62638954142a361375a82))
+
+## [1.3.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.1...v1.3.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **apps:** a chat no longer stays blank until it's scrolled (iOS 27) ([#133](https://github.com/krewbot-organization/LocalMuse/issues/133)) ([39c1a03](https://github.com/krewbot-organization/LocalMuse/commit/39c1a0304d4ec4bbe65c158a26d067c5ef9816b5))
+* QA round 2: approvals lapse, bad pairing links, invite order, test Keychain, UI tests back on ([#128](https://github.com/krewbot-organization/LocalMuse/issues/128)) ([b02dacf](https://github.com/krewbot-organization/LocalMuse/commit/b02dacfff194dec66f616172b5b4572ef2f9ba4f))
+
+## [1.3.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.3.0...v1.3.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **security:** the rest of the earlier security review ([#23](https://github.com/krewbot-organization/LocalMuse/issues/23)) ([#127](https://github.com/krewbot-organization/LocalMuse/issues/127)) ([c56a321](https://github.com/krewbot-organization/LocalMuse/commit/c56a3211b7448a868c0cb8b1b9e855414b8a492b))
+
+## [1.3.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.2...v1.3.0) (2026-12-04)
+
+
+### Features
+
+* **server:** a silent model call waits 90 s and is tried again twice ([#125](https://github.com/krewbot-organization/LocalMuse/issues/125)) ([cddf054](https://github.com/krewbot-organization/LocalMuse/commit/cddf054ca862781ba945251bb3bdcb71e4fd7604))
+
+## [1.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.1...v1.2.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **account:** accept pre-1.2.1 apps' join and invite tokens for now ([#123](https://github.com/krewbot-organization/LocalMuse/issues/123)) ([e50d714](https://github.com/krewbot-organization/LocalMuse/commit/e50d714fb7064eecea7930a2bcfa9667e45ca71e))
+
+## [1.2.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.0...v1.2.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **security:** 2026-12-03 audit fixes ([#104](https://github.com/krewbot-organization/LocalMuse/issues/104)) ([a627199](https://github.com/krewbot-organization/LocalMuse/commit/a627199125cc0724665dd053827ff47e47cf75a4))
+
+## [1.2.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.1...v1.2.0) (2026-12-04)
+
+
+### Features
+
+* guests see the assistant's plan from its server ([#115](https://github.com/krewbot-organization/LocalMuse/issues/115)) ([7e1418c](https://github.com/krewbot-organization/LocalMuse/commit/7e1418cde6638fe3f8733e716bf52c84af301bd6))
+* **ios:** System files on iPhone get Quick Look, Save/Share and Delete, like the Mac ([#116](https://github.com/krewbot-organization/LocalMuse/issues/116)) ([1ac7f78](https://github.com/krewbot-organization/LocalMuse/commit/1ac7f784f5b58fd2f8431d8b6556f6ebafe63ed2))
+
+## [1.1.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.0...v1.1.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **apps:** a message to a silent assistant fails at its deadline; the chat no longer freezes at its end ([#106](https://github.com/krewbot-organization/LocalMuse/issues/106)) ([e734e39](https://github.com/krewbot-organization/LocalMuse/commit/e734e39731c4cadc5bb8f384690704530733fc88))
+* **server:** end frozen Chrome for good, one sweep at a time, 2 browsers when hosted; friendNotes boot crash ([#107](https://github.com/krewbot-organization/LocalMuse/issues/107)) ([a9afe31](https://github.com/krewbot-organization/LocalMuse/commit/a9afe318bc32b3cc2c6a7c9adbde50b6c59d1894))
+
+## [1.1.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.2...v1.1.0) (2026-12-04)
+
+
+### Features
+
+* plan screen, storage everywhere, encrypted storage, system files download ([#103](https://github.com/krewbot-organization/LocalMuse/issues/103)) ([b602784](https://github.com/krewbot-organization/LocalMuse/commit/b60278484a97bc974b3e802af55b10871f2dca68))
+
+
+### Bug Fixes
+
+* **ci:** park the virtual screen's pointer, so a stray move can't end a test's drag ([#113](https://github.com/krewbot-organization/LocalMuse/issues/113)) ([6c06ef9](https://github.com/krewbot-organization/LocalMuse/commit/6c06ef9c4bf4c09f2d86a8845765026fa5573c8a))
+
+## [1.0.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.1...v1.0.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ci:** release-please runs one at a time, so two quick pushes to main can't both release ([#111](https://github.com/krewbot-organization/LocalMuse/issues/111)) ([ce6498f](https://github.com/krewbot-organization/LocalMuse/commit/ce6498fd7edf1d062d17f430f67e8268cfaacf8d))
+
+## [1.0.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.0.0...v1.0.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ios:** the iPhone's version is the release's (tag v1.0.1 → 1.0.1) ([#108](https://github.com/krewbot-organization/LocalMuse/issues/108)) ([6cced11](https://github.com/krewbot-organization/LocalMuse/commit/6cced11eddce7eaba28302cf2ddaebce381d3eb1))
+
+## [1.0.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.14.0...v1.0.0) (2026-12-04)
+
+
+### Features
+
+* **container:** hosted storage folder with JuiceFS ([#97](https://github.com/krewbot-organization/LocalMuse/issues/97)) ([6e5fa3b](https://github.com/krewbot-organization/LocalMuse/commit/6e5fa3b7c6629fb0d4d3f114008bb550ce8cb611))
+
+
+### Bug Fixes
+
+* **server:** heartbeat says busy while work holds the machine ([#93](https://github.com/krewbot-organization/LocalMuse/issues/93)) ([e74379b](https://github.com/krewbot-organization/LocalMuse/commit/e74379b24f9900be71485ffdc731ecb33a539f12))
+* **server:** quota warnings watch disks and memory only when hosted ([#102](https://github.com/krewbot-organization/LocalMuse/issues/102)) ([0d06c98](https://github.com/krewbot-organization/LocalMuse/commit/0d06c9828fe8f255911dc152849a68015aad4432))
+
+
+### Miscellaneous Chores
+
+* release 1.0.0 ([#105](https://github.com/krewbot-organization/LocalMuse/issues/105)) ([ea9be5b](https://github.com/krewbot-organization/LocalMuse/commit/ea9be5b0074a2596fe80477342cd2a3a210010cd))
+
+## [0.14.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.13.0...v0.14.0) (2026-12-04)
+
+
+### Features
+
+* **mac:** double-click the top bar to zoom the window (Muse's) ([#98](https://github.com/krewbot-organization/LocalMuse/issues/98)) ([2f02f1c](https://github.com/krewbot-organization/LocalMuse/commit/2f02f1c07706ba500d3d42274fa9b4f5605d6a7f))
+
+## [0.13.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.12.0...v0.13.0) (2026-12-03)
+
+
+### Features
+
+* **ios:** Settings as Muse's (a round ✕, categories in three cards) ([#95](https://github.com/krewbot-organization/LocalMuse/issues/95)) ([98e8845](https://github.com/krewbot-organization/LocalMuse/commit/98e8845374b12307010b8dfa9fd4257d2000d210))
+
+## [0.12.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.11.0...v0.12.0) (2026-12-03)
+
+
+### Features
+
+* browser sessions as Muse shows them (live card in the chat, Browser tab in the panel) ([#90](https://github.com/krewbot-organization/LocalMuse/issues/90)) ([c5d5929](https://github.com/krewbot-organization/LocalMuse/commit/c5d59290e82e1d4f642b124cb777912e0df0629d))
+
+
+### Bug Fixes
+
+* **ios:** every way into a page opens it again ([#94](https://github.com/krewbot-organization/LocalMuse/issues/94)) ([61619e7](https://github.com/krewbot-organization/LocalMuse/commit/61619e70b66d45172055c375de95c4fe4f8015be))
+
+## [0.11.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.10.1...v0.11.0) (2026-12-03)
+
+
+### Features
+
+* **ios:** a swipe from the left edge opens the drawer ([#87](https://github.com/krewbot-organization/LocalMuse/issues/87)) ([97cc6ff](https://github.com/krewbot-organization/LocalMuse/commit/97cc6ff856c8e772f4c232cbd79252164e2b4999))
+* **ios:** pinch to zoom the live browser view ([#86](https://github.com/krewbot-organization/LocalMuse/issues/86)) ([b241d80](https://github.com/krewbot-organization/LocalMuse/commit/b241d80669054917203297a8f14a410d679ffd6a))
+
+
+### Bug Fixes
+
+* **ios:** a chat doesn't scroll itself to the end while it's dragged ([#88](https://github.com/krewbot-organization/LocalMuse/issues/88)) ([411c310](https://github.com/krewbot-organization/LocalMuse/commit/411c310494fe5ba8a64083170db0b6e948c97f10))
+
+## [0.10.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.10.0...v0.10.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **apps:** "Add your assistant Cody" in the assistant switcher ([#73](https://github.com/krewbot-organization/LocalMuse/issues/73)) ([ddda3f8](https://github.com/krewbot-organization/LocalMuse/commit/ddda3f8daf7783fa1a081d71c5513cd2ca524685))
+* **apps:** Browser title and a divider in the iPhone menu ([#84](https://github.com/krewbot-organization/LocalMuse/issues/84)) ([5edeec3](https://github.com/krewbot-organization/LocalMuse/commit/5edeec35556565cd313287c05045e646ff611074))
+* **server:** a stalled hosted assistant keeps its relay link ([#85](https://github.com/krewbot-organization/LocalMuse/issues/85)) ([71deb14](https://github.com/krewbot-organization/LocalMuse/commit/71deb14e7f2c795d3466d73643b109f889c4c1d5))
+* the Mac's message box takes a click again; iPhone side chats and the menu's keyboard ([#82](https://github.com/krewbot-organization/LocalMuse/issues/82)) ([7dfec03](https://github.com/krewbot-organization/LocalMuse/commit/7dfec03217848abc793247d6ea6a6d789cd2797b))
+
+## [0.10.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.3...v0.10.0) (2026-12-03)
+
+
+### Features
+
+* buy and manage KrewBot Cloud on the Mac with Stripe ([#76](https://github.com/krewbot-organization/LocalMuse/issues/76)) ([b191ed3](https://github.com/krewbot-organization/LocalMuse/commit/b191ed36501875055225765125c995beb531e3f1))
+* iPhone layout like Muse, and the Mac Library and Spaces like Muse ([#77](https://github.com/krewbot-organization/LocalMuse/issues/77)) ([149b64b](https://github.com/krewbot-organization/LocalMuse/commit/149b64b82b7989c4df2522887f629940e506241b))
+* Mac layout like Muse (rail, chats column, assistant panel, add assistant) ([#74](https://github.com/krewbot-organization/LocalMuse/issues/74)) ([8d73fd1](https://github.com/krewbot-organization/LocalMuse/commit/8d73fd15c34d19ad90ce603da54c0c7326c20ff4))
+* memory the Muse way, and Library → System files on the Mac ([#75](https://github.com/krewbot-organization/LocalMuse/issues/75)) ([60115df](https://github.com/krewbot-organization/LocalMuse/commit/60115df6c6648a19357d123609653de31871d929))
+
+
+### Bug Fixes
+
+* Muse layout follow-ups (drawer under the clock, assistant names, Mac caret, UI tests) ([#79](https://github.com/krewbot-organization/LocalMuse/issues/79)) ([b276377](https://github.com/krewbot-organization/LocalMuse/commit/b276377658c7fa8a788f969a1f4369770c9954f0))
+
+## [0.9.3](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.2...v0.9.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* a call on the voice model never waits for other chats ([#69](https://github.com/krewbot-organization/LocalMuse/issues/69)) ([9e13df1](https://github.com/krewbot-organization/LocalMuse/commit/9e13df1b471a62ffa9f859cc318071ab7d43dbee))
+
+## [0.9.2](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.1...v0.9.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* a bare price on a button is a choice, not buying ([#67](https://github.com/krewbot-organization/LocalMuse/issues/67)) ([bcf319b](https://github.com/krewbot-organization/LocalMuse/commit/bcf319b57a6ad8eb24f8c7c02e48c6cc1f8a29b8))
+
+## [0.9.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.9.0...v0.9.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* act on the user's own risk, and say the card has Always allow when they won't approve ([#64](https://github.com/krewbot-organization/LocalMuse/issues/64)) ([762680a](https://github.com/krewbot-organization/LocalMuse/commit/762680a29969b2e0a5cafbf51e42142681221593))
+* each ChatGPT model version once in the model menu ([#65](https://github.com/krewbot-organization/LocalMuse/issues/65)) ([da8ba6e](https://github.com/krewbot-organization/LocalMuse/commit/da8ba6e71b83e6b50f102dbd39ab46e38fda684f))
+
+## [0.9.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.8.0...v0.9.0) (2026-12-02)
+
+
+### Features
+
+* model lists for every provider, a voice-call model, and long app results kept whole ([#61](https://github.com/krewbot-organization/LocalMuse/issues/61)) ([ca14d84](https://github.com/krewbot-organization/LocalMuse/commit/ca14d845dc1aae442fea37454a02d5f72b0bc7ac))
+
+## [0.8.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.5...v0.8.0) (2026-12-02)
+
+
+### Features
+
+* **voice:** PocketTTS voice, natural work talk, soft working sound ([#56](https://github.com/krewbot-organization/LocalMuse/issues/56)) ([013f68b](https://github.com/krewbot-organization/LocalMuse/commit/013f68bb040ef6d396a95af64f0632511184cbe6))
+
+
+### Bug Fixes
+
+* approved owner devices join a hosted assistant without a fresh Apple token ([#57](https://github.com/krewbot-organization/LocalMuse/issues/57)) ([18a098c](https://github.com/krewbot-organization/LocalMuse/commit/18a098cb9652d319c6f17771d09fcab7c88d76fc))
+* **apps:** pin staging's current relay (krewbot-relay-staging) ([#55](https://github.com/krewbot-organization/LocalMuse/issues/55)) ([97679e8](https://github.com/krewbot-organization/LocalMuse/commit/97679e80485e55a061e4a3fe9f69d2f3b90fb0fc))
+
+## [0.7.5](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.4...v0.7.5) (2026-12-02)
+
+
+### Bug Fixes
+
+* **account:** a join retried with the token its own session spent is let in ([#53](https://github.com/krewbot-organization/LocalMuse/issues/53)) ([e563733](https://github.com/krewbot-organization/LocalMuse/commit/e5637338edea5a1be970b14c065f840635e1b8c0))
+
+## [0.7.4](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.3...v0.7.4) (2026-12-02)
+
+
+### Bug Fixes
+
+* **account:** send StoreKit's device verification ID with cloud/create ([#51](https://github.com/krewbot-organization/LocalMuse/issues/51)) ([f1c7177](https://github.com/krewbot-organization/LocalMuse/commit/f1c717717ef09802215a23570e3d868656c2d142))
+
+## [0.7.3](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.2...v0.7.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* echo cancellation on voice calls ([#48](https://github.com/krewbot-organization/LocalMuse/issues/48)) ([3be7a8a](https://github.com/krewbot-organization/LocalMuse/commit/3be7a8aeb3c41485a179a5794bae9ebb0af44659))
+
+## [0.7.2](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.1...v0.7.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* hosted rejoin after sign-out, refused join tokens, busy join rows, subscription shown as Apple has it ([#47](https://github.com/krewbot-organization/LocalMuse/issues/47)) ([7ed0431](https://github.com/krewbot-organization/LocalMuse/commit/7ed0431ecf5339c19bdbfdbfa675b131afce574d))
+* **ios:** a purchase that went through gets its server (cancel then buy) ([#49](https://github.com/krewbot-organization/LocalMuse/issues/49)) ([fb381e4](https://github.com/krewbot-organization/LocalMuse/commit/fb381e4843373378f8ec671157f43bece0ddaabb))
+* **ios:** the assistant face in the toolbar keeps its dark eyes ([#44](https://github.com/krewbot-organization/LocalMuse/issues/44)) ([a074c04](https://github.com/krewbot-organization/LocalMuse/commit/a074c044d6c3deda64ed921f96945d5b5994fd2f))
+
+## [0.7.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.7.0...v0.7.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* voice call microphone heard on iPhone ([#38](https://github.com/krewbot-organization/LocalMuse/issues/38)) ([87e8f6f](https://github.com/krewbot-organization/LocalMuse/commit/87e8f6fdc33cd26087b5ef48cd1591ce09a0ed7e))
+
+## [0.7.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.6.0...v0.7.0) (2026-12-02)
+
+
+### Features
+
+* generated assistant names ([#41](https://github.com/krewbot-organization/LocalMuse/issues/41)) ([2bc6e00](https://github.com/krewbot-organization/LocalMuse/commit/2bc6e00843d9df9c5a906be558af7ae31bf7c2b8))
+
+## [0.6.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.5.1...v0.6.0) (2026-12-02)
+
+
+### Features
+
+* Workers beside Devices and Settings ([#36](https://github.com/krewbot-organization/LocalMuse/issues/36)) ([d55b097](https://github.com/krewbot-organization/LocalMuse/commit/d55b09785b7246e1a4c67291b1968d9245b7c52e))
+
+
+### Bug Fixes
+
+* signed in with a server, open it; no new server ([#39](https://github.com/krewbot-organization/LocalMuse/issues/39)) ([b5cf2e8](https://github.com/krewbot-organization/LocalMuse/commit/b5cf2e8bc1c530fcf4a6708c8c0c923c1b617baf))
+
+## [0.5.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.5.0...v0.5.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* voice calls start on iPhone (CallKit voip mode) ([#35](https://github.com/krewbot-organization/LocalMuse/issues/35)) ([23f6413](https://github.com/krewbot-organization/LocalMuse/commit/23f64133fc0f94809c1d02b0045916b6289da45c))
+
+## [0.5.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.4.0...v0.5.0) (2026-12-02)
+
+
+### Features
+
+* accounts only for hosted assistants; owner and guest devices; sign in before buying ([#32](https://github.com/krewbot-organization/LocalMuse/issues/32)) ([c79b295](https://github.com/krewbot-organization/LocalMuse/commit/c79b2956d353241bfd177fead59142f660536814))
+
+## [0.4.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.3.0...v0.4.0) (2026-12-02)
+
+
+### Features
+
+* voice calls (alpha) ([#31](https://github.com/krewbot-organization/LocalMuse/issues/31)) ([9a78f43](https://github.com/krewbot-organization/LocalMuse/commit/9a78f43a279d24b8ea4fa07e4ac35b2d1f28b5cf))
+
+
+### Bug Fixes
+
+* iPhone QA issues of 2026-12-01 (web search, add-account card, duplicate message, chat screen) ([#29](https://github.com/krewbot-organization/LocalMuse/issues/29)) ([d224b1e](https://github.com/krewbot-organization/LocalMuse/commit/d224b1e683985920e83cf45225809ac343749e4c))
+
+## [0.3.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.3...v0.3.0) (2026-12-01)
+
+
+### Features
+
+* open browsers in a Web section above Chats ([#27](https://github.com/krewbot-organization/LocalMuse/issues/27)) ([7b57dc2](https://github.com/krewbot-organization/LocalMuse/commit/7b57dc271c0209897d5bd2717063d2e7f13495e8))
+
+
+### Bug Fixes
+
+* **ios:** Manage subscription on the private server's error screen ([#26](https://github.com/krewbot-organization/LocalMuse/issues/26)) ([fa714c9](https://github.com/krewbot-organization/LocalMuse/commit/fa714c941857297198393d4d4bde0a108854037f))
+
+## [0.2.3](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.2...v0.2.3) (2026-12-01)
+
+
+### Features
+
+* a hosted assistant takes a purchase-made account's devices by key and approval ([#16](https://github.com/krewbot-organization/LocalMuse/issues/16)) ([d5f6063](https://github.com/krewbot-organization/LocalMuse/commit/d5f60634a7c2fa6d4f5b49e7607591efa06354af))
+* a minimal sidebar that shows only what you have ([#15](https://github.com/krewbot-organization/LocalMuse/issues/15)) ([7c35524](https://github.com/krewbot-organization/LocalMuse/commit/7c355245f04562bf5ee84ce5afdfbe65993421a2))
+* buying KrewBot Cloud on the iPhone signs you in, no Sign in with Apple ([#20](https://github.com/krewbot-organization/LocalMuse/issues/20)) ([4b10f06](https://github.com/krewbot-organization/LocalMuse/commit/4b10f06e301d22bea1400001afe1d90195617d30))
+* friends share spaces, calendar, a note and rules only ([6bcff4a](https://github.com/krewbot-organization/LocalMuse/commit/6bcff4abf478cd2687fb663f10827815c2e42882))
+* one short prompt on both engines: SOUL.md, tool basics, instructions, MEMORY.md ([60625eb](https://github.com/krewbot-organization/LocalMuse/commit/60625ebfda355c4ff552e1ecaa22c88538ad8adc))
+* SOUL.md and MEMORY.md cards at the end of Settings → KrewBot ([046c565](https://github.com/krewbot-organization/LocalMuse/commit/046c565a28bead11c1899939b1fe13da239fb247))
+
+
+### Bug Fixes
+
+* no git-commit attribution note in the Claude engine's requests ([8d2c89a](https://github.com/krewbot-organization/LocalMuse/commit/8d2c89a78b37397ec776d08e1ac9314cd69a37f9))
+* review: memory cards follow-ups ([0cf3f2d](https://github.com/krewbot-organization/LocalMuse/commit/0cf3f2d2487280e77fcb4979dc90aee8fd88beb9))
+* review: one home per fact in the prompt, manual and news pass ([b748f77](https://github.com/krewbot-organization/LocalMuse/commit/b748f77072e787e04366fcc237e1ef7dd3f0c7d3))
+* review: refuse account settings, shorter settings_get, one home per fact ([408d4ce](https://github.com/krewbot-organization/LocalMuse/commit/408d4ce8a0c0c9ea7e4b725c477e63260c7a676c))
+* the account settings' text no longer says what the refusal enforces ([1f382a5](https://github.com/krewbot-organization/LocalMuse/commit/1f382a50f396d08ee011830922ce68af0172cc3f))
+* the server tests that failed on CI by timing, and a move channel bug behind one ([#24](https://github.com/krewbot-organization/LocalMuse/issues/24)) ([e727cc0](https://github.com/krewbot-organization/LocalMuse/commit/e727cc066640eb9012bce20584be78fdc2eaa3c1))
+* the SOUL.md / MEMORY.md sheet shows the whole page; iPhone UI test for the cards ([89d75ac](https://github.com/krewbot-organization/LocalMuse/commit/89d75ac00ddfdba15c79fd4bf6157a0685fa20c3))
+
+
+### Miscellaneous Chores
+
+* release 0.2.3 ([#22](https://github.com/krewbot-organization/LocalMuse/issues/22)) ([68f493b](https://github.com/krewbot-organization/LocalMuse/commit/68f493bbd6a11fe244b7d0fc8a9eaaa97de0a313))
+
+## [0.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.1...v0.2.2) (2026-12-01)
+
+
+### Features
+
+* simpler onboarding: the private server from the first screen, two-plan AI choice ([#11](https://github.com/krewbot-organization/LocalMuse/issues/11)) ([4766361](https://github.com/krewbot-organization/LocalMuse/commit/4766361763183fabca7432efa656d16bed2149b9))
+
+
+### Miscellaneous Chores
+
+* release 0.2.2 ([#14](https://github.com/krewbot-organization/LocalMuse/issues/14)) ([5ff62a1](https://github.com/krewbot-organization/LocalMuse/commit/5ff62a123a0e896dd4b3c9d15c38760e139db050))
+
+## [0.2.1](https://github.com/krewbot-organization/LocalMuse/compare/v0.2.0...v0.2.1) (2026-12-01)
+
+
+### Features
+
+* iPhone first launch offers your Mac or a paid KrewBot Cloud server ([#2](https://github.com/krewbot-organization/LocalMuse/issues/2)) ([7c9d722](https://github.com/krewbot-organization/LocalMuse/commit/7c9d722f602834b680807486f3aa4047ecccfa89))
+
+
+### Miscellaneous Chores
+
+* release 0.2.1 ([#10](https://github.com/krewbot-organization/LocalMuse/issues/10)) ([33e627d](https://github.com/krewbot-organization/LocalMuse/commit/33e627da7cc5ffa72b22bf21d930b7efef49a194))
+
+## [0.2.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.1.2...v0.2.0) (2026-12-01)
+
+
+### Continuous Integration
+
+* release with release-please and dev, beta and prod channels ([36ff7a9](https://github.com/krewbot-organization/LocalMuse/commit/36ff7a914262df1d4e763ecab681b750f47a57d3))

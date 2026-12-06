@@ -1,0 +1,125 @@
+// Model providers (design §6, Settings → Model). The Claude subscription runs on the Claude engine; any
+// API-key provider runs on OpenCode. Every provider is reached through our key proxy, so engines only
+// ever hold a dummy credential.
+
+import type { EngineId } from "./types.ts";
+
+import { PROVIDER_IDS, type ProviderId } from "../protocol/models.ts";
+
+export { PROVIDER_IDS, type ProviderId };
+
+export interface ProviderSpec {
+  id: ProviderId;
+  label: string;
+  engine: EngineId;
+  /** The provider's API origin; proxied paths are appended to it. */
+  upstream: string;
+  /** The path prefix the engine's base URL ends with (e.g. "/v1"). */
+  basePath: string;
+  /** How the real credential is sent upstream. */
+  authHeader(token: string): [name: string, value: string];
+  /** OpenCode's provider id (its bundled AI SDK provider). */
+  opencodeProvider?: string;
+  /**
+   * Needs no key: the engine talks to the provider itself, without our key proxy (there's nothing to keep
+   * from it). OpenCode's free models.
+   */
+  keyless?: boolean;
+  /**
+   * Connected by signing in rather than by pasting a key (Settings → Model, "Sign in with …"): `claude` runs the
+   * bundled Claude Code's `setup-token`, `chatgpt` the bundled OpenCode's ChatGPT sign-in (runtime/sign-in.ts).
+   */
+  signIn?: "claude" | "chatgpt";
+  /** Used when Settings doesn't name a model. Undefined means one must be given. */
+  defaultModel?: string;
+  defaultFastModel?: string;
+  /** The memory pass's model (design §7, decided 2026-12-02); undefined: the fast model. */
+  memoryModel?: string;
+}
+
+const bearer = (token: string): [string, string] => ["authorization", `Bearer ${token}`];
+
+export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
+  "claude-subscription": {
+    id: "claude-subscription",
+    label: "Claude subscription",
+    signIn: "claude",
+    engine: "claude",
+    upstream: "https://api.anthropic.com",
+    basePath: "",
+    authHeader: bearer,
+    defaultFastModel: "claude-haiku-5-5",
+    memoryModel: "claude-sonnet-5-5",
+  },
+  // A ChatGPT Plus or Pro plan, through OpenCode's own ChatGPT sign-in (the one Codex uses). OpenCode keeps that
+  // sign-in and talks to OpenAI itself, like the free models: there's no key for our proxy to hold. The model
+  // is the one OpenCode offers by default for the plan, picked when the sign-in finishes.
+  "chatgpt-subscription": {
+    id: "chatgpt-subscription",
+    label: "ChatGPT plan",
+    engine: "opencode",
+    upstream: "https://chatgpt.com",
+    basePath: "",
+    authHeader: bearer,
+    opencodeProvider: "openai",
+    keyless: true,
+    signIn: "chatgpt",
+  },
+  anthropic: {
+    id: "anthropic",
+    label: "Anthropic API",
+    engine: "opencode",
+    upstream: "https://api.anthropic.com",
+    basePath: "/v1",
+    authHeader: (t) => ["x-api-key", t],
+    opencodeProvider: "anthropic",
+    defaultModel: "claude-opus-5-5",
+    defaultFastModel: "claude-haiku-5-5",
+    memoryModel: "claude-sonnet-5-5",
+  },
+  openai: {
+    id: "openai",
+    label: "OpenAI",
+    engine: "opencode",
+    upstream: "https://api.openai.com",
+    basePath: "/v1",
+    authHeader: bearer,
+    opencodeProvider: "openai",
+  },
+  openrouter: {
+    id: "openrouter",
+    label: "OpenRouter",
+    engine: "opencode",
+    upstream: "https://openrouter.ai/api",
+    basePath: "/v1",
+    authHeader: bearer,
+    opencodeProvider: "openrouter",
+  },
+  google: {
+    id: "google",
+    label: "Google Gemini",
+    engine: "opencode",
+    upstream: "https://generativelanguage.googleapis.com",
+    basePath: "/v1beta",
+    authHeader: (t) => ["x-goog-api-key", t],
+    opencodeProvider: "google",
+  },
+  // OpenCode's free models: no account and no key; OpenCode reaches its own service. DeepSeek V4.1
+  // Flash is one whose provider keeps nothing and doesn't train on it (opencode.ai/docs/zen); others may.
+  // (GLM-5.3 Flash, the first default, was retired on 2026-11-18.)
+  "opencode-free": {
+    id: "opencode-free",
+    label: "Free models (OpenCode)",
+    engine: "opencode",
+    upstream: "https://opencode.ai",
+    basePath: "",
+    authHeader: bearer,
+    opencodeProvider: "opencode",
+    keyless: true,
+    defaultModel: "deepseek-v4.1-flash-free",
+    defaultFastModel: "deepseek-v4.1-flash-free",
+  },
+};
+
+/** Headers an engine may carry the dummy credential in, depending on its provider SDK. */
+export const CREDENTIAL_HEADERS = ["authorization", "x-api-key", "x-goog-api-key"];

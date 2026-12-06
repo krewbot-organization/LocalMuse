@@ -1,0 +1,39 @@
+[
+ {
+  "id": "0mh8x2k1g0abcdefghijkl",
+  "kind": "reminder",
+  "title": "Call the dentist",
+  "chatId": "0mh8x2k1a0abcdefghijkl",
+  "timeZone": "Europe/Rome",
+  "when": {
+   "at": "2026-11-08T09:30"
+  },
+  "paused": false,
+  "nextRunAt": 1794126600000,
+  "upcoming": [
+   1794126600000
+  ],
+  "createdAt": 1762534800000
+ },
+ {
+  "id": "0mh8x2k1h0abcdefghijkl",
+  "kind": "task",
+  "title": "Morning inbox summary",
+  "prompt": "Summarize unread email and today's calendar.",
+  "chatId": "0mh8x2k1a0abcdefghijkl",
+  "timeZone": "America/New_York",
+  "when": {
+   "cron": "0 8 * * 1-5"
+  },
+  "paused": false,
+  "nextRunAt": 1794142800000,
+  "lastRunAt": 1794056400000,
+  "lastResult": "no change",
+  "upcoming": [
+   1794142800000,
+   1794229200000
+  ],
+  "createdAt": 1762534800000,
+  "agentChange": "changed"
+ }
+]

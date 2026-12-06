@@ -1,0 +1,240 @@
+// Splits a shell command line into the simple commands it would run, so each one can be checked
+// against the policy (design §9, permissions.md layer B). Shell code inside the line (`bash -c`, `eval`,
+// `$(…)`, `find -exec`, `xargs`) is split too. Code in another language (`python3 -c`, `node -e`) isn't
+// read: inline code never asks (decisions of 2026-11-15), like the same code run from a file; the sandbox
+// still applies to it. Shell code KrewBot can't see (`source file`, a download piped into `sh`) and a line
+// nested too deeply to follow are reported in `opaque`, and ask.
+
+export interface ParsedCommand {
+  /** Normalised simple commands: words unquoted and joined by single spaces. */
+  commands: string[];
+  /** Reasons the command line runs shell code that can't be seen (`source`, `| sh`, nested too deeply): the guard asks. */
+  opaque: string[];
+}
+
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
+const PREFIX_WORDS = new Set(["command", "exec", "nohup", "time", "nice", "builtin", "caffeinate"]);
+
+export function parseShell(input: string, depth = 0): ParsedCommand {
+  const out: ParsedCommand = { commands: [], opaque: [] };
+  if (depth > 4) {
+    out.opaque.push("nested too deeply");
+    return out;
+  }
+  const { segments, substitutions, pipedIntoShell } = split(input);
+  if (pipedIntoShell) out.opaque.push("piped into a shell");
+  for (const sub of substitutions) merge(out, parseShell(sub, depth + 1));
+  for (const seg of segments) {
+    const words = stripPrefixes(seg);
+    if (words.length === 0) continue;
+    out.commands.push(words.join(" "));
+    const cmd = basename(words[0]!);
+    // A command named by a variable (`$X …`, so `eval $X` too) can't be seen: it asks.
+    if (cmd.startsWith("$") || cmd.startsWith("`")) out.opaque.push("a command in a variable");
+    if (SHELLS.has(cmd)) {
+      const i = words.indexOf("-c");
+      if (i >= 0 && words[i + 1] !== undefined) merge(out, parseShell(words[i + 1]!, depth + 1));
+    } else if (cmd === "source" || cmd === ".") {
+      out.opaque.push(cmd);
+    } else if (cmd === "eval" && words.length > 1) {
+      merge(out, parseShell(words.slice(1).join(" "), depth + 1));
+    } else if (cmd === "xargs" || cmd === "env" || cmd === "sudo" || cmd === "doas") {
+      // The rest of the line is itself a command: check it too.
+      // Skip options, VAR=value and placeholder words to find the command being run.
+      const rest = words.slice(1);
+      const firstCmd = rest.findIndex((w) => !w.startsWith("-") && !/^\w+=/.test(w) && w !== "{}" && !/^\d+$/.test(w));
+      if (firstCmd >= 0) merge(out, parseShell(quoteWords(rest.slice(firstCmd)), depth + 1));
+    } else if (cmd === "find") {
+      const ex = words.findIndex((w) => w === "-exec" || w === "-execdir" || w === "-ok");
+      if (ex >= 0) merge(out, parseShell(quoteWords(words.slice(ex + 1).filter((w) => w !== ";" && w !== "{}" && w !== "+")), depth + 1));
+    }
+  }
+  return out;
+}
+
+function merge(into: ParsedCommand, from: ParsedCommand) {
+  into.commands.push(...from.commands);
+  into.opaque.push(...from.opaque);
+}
+
+function basename(word: string): string {
+  return word.slice(word.lastIndexOf("/") + 1);
+}
+
+function quoteWords(words: string[]): string {
+  return words.map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(" ");
+}
+
+/** Drop leading `VAR=value` assignments and wrapper words like `nohup`, plus subshell/group openers. */
+function stripPrefixes(words: string[]): string[] {
+  let i = 0;
+  while (i < words.length) {
+    const w = words[i]!;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || PREFIX_WORDS.has(w) || w === "(" || w === "{" || w === "!") i++;
+    else break;
+  }
+  return words.slice(i).filter((w) => w !== ")" && w !== "}");
+}
+
+/**
+ * Tokenise into simple commands. Handles quotes, escapes, `;` `&&` `||` `|` `&` newlines, `$(…)`,
+ * backticks and `<(…)`. Redirections are kept as words (`>file`), which is what policy patterns expect.
+ */
+function split(input: string): { segments: string[][]; substitutions: string[]; pipedIntoShell: boolean } {
+  const segments: string[][] = [];
+  const substitutions: string[] = [];
+  let words: string[] = [];
+  let word = "";
+  let inWord = false;
+  let pipedIntoShell = false;
+  let afterPipe = false;
+
+  const endWord = () => {
+    if (inWord) words.push(word);
+    word = "";
+    inWord = false;
+  };
+  const endSegment = (pipe = false) => {
+    endWord();
+    if (words.length) {
+      if (afterPipe && SHELLS.has(basename(stripPrefixes(words)[0] ?? "")) && !words.includes("-c")) pipedIntoShell = true;
+      segments.push(words);
+    }
+    words = [];
+    afterPipe = pipe;
+  };
+
+  let i = 0;
+  const n = input.length;
+  while (i < n) {
+    const c = input[i]!;
+    if (c === "\\" && i + 1 < n) {
+      if (input[i + 1] !== "\n") {
+        word += input[i + 1];
+        inWord = true;
+      }
+      i += 2;
+      continue;
+    }
+    if (c === "'") {
+      const end = input.indexOf("'", i + 1);
+      const stop = end < 0 ? n : end;
+      word += input.slice(i + 1, stop);
+      inWord = true;
+      i = stop + 1;
+      continue;
+    }
+    if (c === '"') {
+      i++;
+      inWord = true;
+      while (i < n && input[i] !== '"') {
+        if (input[i] === "\\" && i + 1 < n && '"\\$`'.includes(input[i + 1]!)) {
+          word += input[i + 1];
+          i += 2;
+        } else if (input[i] === "$" && input[i + 1] === "(") {
+          const [inner, next] = balanced(input, i + 2);
+          substitutions.push(inner);
+          word += "$(…)";
+          i = next;
+        } else if (input[i] === "`") {
+          const end = input.indexOf("`", i + 1);
+          substitutions.push(input.slice(i + 1, end < 0 ? n : end));
+          word += "`…`";
+          i = end < 0 ? n : end + 1;
+        } else {
+          word += input[i];
+          i++;
+        }
+      }
+      i++;
+      continue;
+    }
+    if ((c === "$" || c === "<" || c === ">") && input[i + 1] === "(") {
+      const [inner, next] = balanced(input, i + 2);
+      substitutions.push(inner);
+      word += "$(…)";
+      inWord = true;
+      i = next;
+      continue;
+    }
+    if (c === "`") {
+      const end = input.indexOf("`", i + 1);
+      substitutions.push(input.slice(i + 1, end < 0 ? n : end));
+      word += "`…`";
+      inWord = true;
+      i = end < 0 ? n : end + 1;
+      continue;
+    }
+    if (c === "#" && !inWord) {
+      const end = input.indexOf("\n", i);
+      i = end < 0 ? n : end;
+      continue;
+    }
+    if (c === ";" || c === "\n") {
+      endSegment();
+      i++;
+      continue;
+    }
+    if (c === "&") {
+      if (input[i + 1] === "&") {
+        endSegment();
+        i += 2;
+      } else if (input[i - 1] === ">" || input[i + 1] === ">") {
+        word += c; // redirections like 2>&1, &>file
+        inWord = true;
+        i++;
+      } else {
+        endSegment();
+        i++;
+      }
+      continue;
+    }
+    if (c === "|") {
+      if (input[i + 1] === "|") {
+        endSegment();
+        i += 2;
+      } else {
+        endSegment(true);
+        i++;
+      }
+      continue;
+    }
+    if (c === "(" && !inWord) {
+      // Subshell: parse the contents as their own commands.
+      const [inner, next] = balanced(input, i + 1);
+      endSegment();
+      for (const s of split(inner).segments) segments.push(s);
+      substitutions.push(...split(inner).substitutions);
+      i = next;
+      continue;
+    }
+    if (c === " " || c === "\t") {
+      endWord();
+      i++;
+      continue;
+    }
+    word += c;
+    inWord = true;
+    i++;
+  }
+  endSegment();
+  return { segments, substitutions, pipedIntoShell };
+}
+
+/** Read up to the matching `)` starting after an opening `(`. Returns [contents, index after `)`]. */
+function balanced(s: string, start: number): [string, number] {
+  let depth = 1;
+  let i = start;
+  let quote: string | null = null;
+  while (i < s.length) {
+    const c = s[i]!;
+    if (quote) {
+      if (c === "\\" && quote === '"') i++;
+      else if (c === quote) quote = null;
+    } else if (c === "'" || c === '"') quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return [s.slice(start, i), i + 1];
+    i++;
+  }
+  return [s.slice(start), s.length];
+}

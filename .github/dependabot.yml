@@ -1,0 +1,25 @@
+# Weekly dependency updates, one grouped pull request per ecosystem.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /server
+    schedule: { interval: weekly }
+    commit-message: { prefix: "chore(deps)" }
+    groups:
+      server: { patterns: ["*"] }
+  - package-ecosystem: gomod
+    directory: /tailscale-helper
+    schedule: { interval: weekly }
+    commit-message: { prefix: "chore(deps)" }
+    groups:
+      tailscale-helper: { patterns: ["*"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    commit-message: { prefix: "chore(deps)" }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: docker
+    directory: /container
+    schedule: { interval: weekly }
+    commit-message: { prefix: "chore(deps)" }
