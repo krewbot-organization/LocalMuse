@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildSystemInstructions, jobSystemPrompt, memory as memorySection, setupStepsHere } from "../../src/memory/instructions.ts";
+import {
+  buildSystemInstructions,
+  FIRST_RUN_NOTE,
+  jobSystemPrompt,
+  memory as memorySection,
+  setupStepsHere,
+} from "../../src/memory/instructions.ts";
 import { MemorySnapshot } from "../../src/memory/snapshot.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
 
@@ -204,4 +210,11 @@ test("every model: the Mac's apps through mac_* tools, and 'keep an eye on' mean
   const text = build(wiki, dir, { paired: ["mac"], runsOn: "mac" });
   expect(text).toContain("For reminders, calendar, notes and the Mac's other apps, use mac_* tools, not shell or osascript.");
   expect(text).toContain('"Keep an eye on X" or "watch X" means tracking it: call track.');
+});
+
+test("a local model's greeting asks the first setup question itself, with no tool (seen 2026-12-06: gpt-oss pasted the setup skill into it)", () => {
+  expect(FIRST_RUN_NOTE).toContain(
+    "ask in one line whether they'd like you to keep an eye on their mail and calendar. Call no tool in this message.",
+  );
+  expect(FIRST_RUN_NOTE).not.toMatch(/then use the krewbot-setup skill/);
 });
