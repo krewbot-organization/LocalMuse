@@ -129,6 +129,17 @@ export function canAlways(id: string | undefined, scope = ""): boolean {
  * drives. "" when it can't be told: "Always allow" then isn't offered (an unscoped Always would cover too much),
  * except for kinds whose scope is "none".
  */
+/**
+ * AppleScript (or JavaScript for Automation) that can run a shell command or load code, in any spelling: `do shell
+ * script`, a raw `«event sysoexec»`, `use framework` and the ObjC bridge (NSTask, NSWorkspace). It never comes under an
+ * Always for the app it names: its card shows every time.
+ */
+const SCRIPT_RUNS_CODE =
+  /do\s+shell\s+script|run\s+script|load\s+script|system\s+attribute|«\s*event|<<\s*event|\bevent\s+sysoexec|use\s+framework|use\s+scripting\s+additions|current\s+application|\bNS[A-Z]\w+|\bObjC\b|doShellScript|(^|\s)-l\s+JavaScript/i;
+
+/** Where the Mac's apps are installed; the agent's sandbox can't write any of them. */
+const APP_FOLDERS = new Set(["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"]);
+
 export function commandScope(kind: KindId, command: string, home: string): string {
   const scope = KINDS[kind].scope as Scope;
   if (scope === "none") return "";
@@ -158,6 +169,7 @@ export function commandScope(kind: KindId, command: string, home: string): strin
   if (scope === "app") {
     // defaults write com.example.app …, osascript -e 'tell app "Mail" …'
     if (words[0] === "defaults") return words.slice(2).find((w) => !w.startsWith("-")) ?? "";
+    if (SCRIPT_RUNS_CODE.test(command)) return "";
     return one([...command.matchAll(/tell (?:app|application) \\?["']?([^"'\\]+)/gi)].map((m) => m[1]!.trim()));
   }
   return "";
@@ -295,7 +307,7 @@ export function outsideAsk(
       scripts.push(words[++i]!);
     }
     const script = scripts.join("\n");
-    if (!scripts.length || /do shell script|run script|load script|system attribute/i.test(script)) return undefined;
+    if (!scripts.length || SCRIPT_RUNS_CODE.test(script)) return undefined;
     const app = one([...script.matchAll(/tell (?:app|application) "([^"]+)"/gi)].map((m) => m[1]!.trim()));
     return app ? { kind: "control-apps", scope: app } : undefined;
   }
@@ -315,6 +327,9 @@ export function outsideAsk(
     else targets.push(w);
   }
   if (app) {
+    // An app named by its path may be any bundle given that name: by path, only one in the system's app folders
+    // (which the agent can't write) has an Always.
+    if (app.includes("/") && !APP_FOLDERS.has(dirname(normalize(app)))) return undefined;
     const name = app
       .split("/")
       .pop()!
