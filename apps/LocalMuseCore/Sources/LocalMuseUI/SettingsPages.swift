@@ -416,7 +416,11 @@ struct SettingsPageView: View {
                     .buttonStyle(MusePrimaryButtonStyle())
             }
         }
-        if let p = currentProvider {
+        if currentProvider == .macLocal {
+            // One model does everything there: its list instead of the menus.
+            LocalModelSections(session: session)
+        } else if let p = currentProvider {
+            if p == .modelServer { ModelServerSection(session: session) }
             Section {
                 if modelMenusAbove && p.picksFromList {
                     ModelMenu(session: session, provider: p, title: "Chats", model: applyingAtOnce(\.model),
@@ -428,6 +432,7 @@ struct SettingsPageView: View {
                     ModelSearchField(session: session, provider: p, model: $modelChoice.model,
                                      placeholder: p.defaultModel.map { "Model for chats (default \($0))" } ?? "Model for chats",
                                      onPick: { pickedAtOnce(\.model, $0) })
+                        .id(session.info?.localModel?.server?.url) // a model server's list, asked again for a new address
                 } else {
                     LabeledContent("Chats", value: chosenName(session.info?.model.model, default: p.defaultModel))
                 }
@@ -447,6 +452,7 @@ struct SettingsPageView: View {
                                         .map { "Model for check-ins, Feed and titles (default \(ModelProvider.displayName($0)))" }
                                         ?? "Model for check-ins, Feed and titles",
                                      onPick: { pickedAtOnce(\.fastModel, $0) })
+                        .id(session.info?.localModel?.server?.url)
                 } else {
                     LabeledContent("Check-ins, Feed and titles", value: chosenName(session.info?.model.fastModel, default: p.defaultFastModel))
                 }
@@ -760,6 +766,7 @@ struct SettingsPageView: View {
         modelChoice.model = session.info?.model.model ?? ""
         modelChoice.fastModel = session.info?.model.fastModel ?? ""
         modelChoice.voiceModel = session.info?.model.voiceModel ?? ""
+        modelChoice.serverURL = session.info?.localModel?.server?.url ?? ""
     }
 
     /// The provider the assistant uses now.
