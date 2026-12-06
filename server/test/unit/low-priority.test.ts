@@ -18,17 +18,21 @@ test("elsewhere than Linux the command is unchanged", () => {
 });
 
 describe.skipIf(!linux)("on Linux", () => {
-  test("the started command and what it starts run at nice 10, oom_score_adj 500; the server stays at 0", async () => {
+  test("the started command and what it starts run at nice 10, oom_score_adj 500; the server's own are untouched", async () => {
+    // The server's own oom_score_adj is whatever it was started with (0 in the container; some CI runners start
+    // every job at 500): starting work never changes it.
+    const own = readFileSync("/proc/self/oom_score_adj", "utf8").trim();
+    const ownNice = getPriority();
     // `nice` with no arguments prints its own niceness: a grandchild of the server, so inherited.
     const p = Bun.spawn(lowPriority(["sh", "-c", 'echo "$$"; nice; cat /proc/self/oom_score_adj']), { stdout: "pipe" });
     const [pid, nice, oom] = (await new Response(p.stdout).text()).trim().split("\n");
     expect(await p.exited).toBe(0);
     // The pid the server holds is the command's own (sh and nice exec into it), for killing and the stuck watch.
     expect(Number(pid)).toBe(p.pid);
-    expect(Number(nice)).toBe(WORK_NICE);
+    expect(Number(nice)).toBe(ownNice + WORK_NICE);
     expect(Number(oom)).toBe(WORK_OOM_SCORE_ADJ);
-    expect(getPriority()).toBe(0);
-    expect(readFileSync("/proc/self/oom_score_adj", "utf8").trim()).toBe("0");
+    expect(getPriority()).toBe(ownNice);
+    expect(readFileSync("/proc/self/oom_score_adj", "utf8").trim()).toBe(own);
   });
 
   test("the browser runs below the server", async () => {
