@@ -58,7 +58,6 @@ final class PhoneUITests: XCTestCase {
 
         app.phoneDrawer()
         app.waitFor("Lisbon in December")
-        attachSettled(app, "iphone-chats")
         app.phoneCloseDrawer()
 
         tab("Feed")
@@ -71,7 +70,6 @@ final class PhoneUITests: XCTestCase {
 
         tab("Library")
         app.waitFor("lisbon-itinerary.md", timeout: 20)
-        attachSettled(app, "iphone-library")
 
         app.element(containing: "Lisbon trip").tap()
         app.waitFor("Sintra day trip", timeout: 20)
