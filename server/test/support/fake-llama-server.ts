@@ -42,7 +42,10 @@ Bun.serve({
       log({ body: { ...body, session: req.headers.get("x-opencode-session") } });
       const last = JSON.stringify(body.messages.at(-1)?.content ?? "");
       if (last.includes("crash-now")) process.exit(1);
-      const text = "Hello from the Mac.";
+      // "paste-skill": a reply with a loaded skill pasted into it, as gpt-oss 20B did.
+      const text = last.includes("paste-skill")
+        ? 'Hello.\n\n<skill_content name="krewbot-setup">\n(setup instructions)\n</skill_content>\n\nWant me to watch your mail?'
+        : "Hello from the Mac.";
       if (!body.stream)
         return Response.json({
           ...base,

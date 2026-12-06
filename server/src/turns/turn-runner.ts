@@ -1590,6 +1590,13 @@ class ReplyStream {
   finish(status: "complete" | "error", note?: string) {
     this.retrying(undefined);
     clearTimeout(this.persistTimer);
+    // A model that pastes a skill it loaded (or a placeholder of it) into its answer: never shown to the user.
+    for (const p of this.message.parts)
+      if (p.type === "text" && p.text.includes("<skill_content"))
+        p.text = p.text
+          .replace(/<skill_content\b[^>]*>[\s\S]*?(<\/skill_content>|$)/g, "")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim();
     for (const p of this.message.parts) if (p.type === "tool" && p.status === "running") p.status = status === "error" ? "error" : "done";
     this.message.status = status;
     if (note) this.message.error = note;

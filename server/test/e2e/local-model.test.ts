@@ -132,6 +132,11 @@ describe("Run on this Mac", () => {
     expect(restored).toContain(saved[0]);
   }, 60_000);
 
+  test("a skill pasted into a reply is taken out of it", async () => {
+    const reply = await t.ask(t.mainChatId, "paste-skill please");
+    expect(textOf(reply)).toBe("Hello.\n\nWant me to watch your mail?");
+  }, 60_000);
+
   test("a crash is restarted once, silently; a second one ends the turn with our words", async () => {
     const reply = await t.ask(t.mainChatId, "please crash-now");
     expect(reply.status).toBe("error");
