@@ -15,6 +15,7 @@ import type { GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnReque
 import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
 import { correctionText } from "../claude/claude-engine.ts";
 import { WORKER_NOTE } from "../../memory/instructions.ts";
+import { disclaimed } from "../disclaim.ts";
 
 const log = logger("opencode");
 
@@ -718,9 +719,10 @@ export class OpenCodeEngine implements ModelRuntime {
 
   private async start(key: string, config: object, cwd: string, sandboxProfile: string | undefined): Promise<Running> {
     this.writePlugin();
-    const cmd = sandboxProfile
-      ? ["/usr/bin/sandbox-exec", "-f", await this.profileFile(sandboxProfile), this.executable]
-      : [this.executable];
+    // Through krewbot-disclaim on a Mac: the engine doesn't inherit KrewBot.app's macOS permissions.
+    const cmd = disclaimed(
+      sandboxProfile ? ["/usr/bin/sandbox-exec", "-f", await this.profileFile(sandboxProfile), this.executable] : [this.executable],
+    );
     // Registered before the process starts: its plugin may check in while it's still starting up.
     const guardToken = randomToken(24);
     let markGuardReady = () => {};

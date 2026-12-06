@@ -1343,6 +1343,7 @@ export const VaultEntry = Type.Object({
   createdAt: Type.Integer(),
   updatedAt: Type.Integer(),
   lastUsedAt: Type.Optional(Type.Integer()),
+  readOnly: Type.Optional(Type.Boolean({ description: "A guest's device can't replace or remove it: the owner's, or another guest's" })),
 });
 export type VaultEntry = Static<typeof VaultEntry>;
 

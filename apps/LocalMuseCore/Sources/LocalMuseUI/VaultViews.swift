@@ -43,14 +43,20 @@ struct VaultCard: View {
                     Text(detail(e)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(role: .destructive) { confirmRemove = e } label: { Image(systemName: "trash").museIconTarget() }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove \(e.name)")
+                if e.readOnly != true {
+                    Button(role: .destructive) { confirmRemove = e } label: { Image(systemName: "trash").museIconTarget() }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove \(e.name)")
+                }
             }
         }
         Button("Add to the vault…", systemImage: "plus") { adding = true }
             .buttonStyle(MuseSecondaryButtonStyle())
             .disabled(!session.isConnected)
+        // A guest adds its own; replacing or removing what's saved is the owner's (security review 2026-12-06).
+        if session.isGuestHere {
+            Text("This assistant is shared with you: you replace or remove only what you saved.").font(.caption).foregroundStyle(.secondary)
+        }
         if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
     }
 

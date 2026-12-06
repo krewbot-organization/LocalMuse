@@ -38,7 +38,11 @@ export async function loginFromCard(
       throw RpcError.conflict("That didn't log in. Check the username and password and try again.");
     }
     if (p.saveAs && !p.useSaved) {
-      await d.vault.set({ name: p.saveAs, kind: "login", site: login.site, username: creds.username ?? "", password: creds.password });
+      // Saved as the chat's asker's: a guest's own login (security review 2026-12-06).
+      await d.vault.set(
+        { name: p.saveAs, kind: "login", site: login.site, username: creds.username ?? "", password: creds.password },
+        d.chats.askerOf(found.message.chatId),
+      );
     }
     const message = completeCard(d.chats, found);
     d.tellAgent(
@@ -82,7 +86,10 @@ function setNewPassword(
       );
     }
     const name = login.saved ?? vaultName(login.site);
-    await d.vault.set({ name, kind: "login", site: login.site, username: saved?.username ?? "", password: p.newPassword });
+    await d.vault.set(
+      { name, kind: "login", site: login.site, username: saved?.username ?? "", password: p.newPassword },
+      d.chats.askerOf(found.message.chatId),
+    );
     delete login.rejected;
     const message = completeCard(d.chats, found);
     d.tellAgent(

@@ -482,6 +482,8 @@ function toApproval(r: Row): Approval {
     if (warning) a.alwaysWarning = warning;
     // A vault secret's Always says what it covers (security audit 2026-12-03): any command naming the host.
     // With another ask on the same card (an upload, #35) the label names both, as the Always covers both.
+    // Deleting in one of the user's folders: an Always for that folder (security review 2026-12-06).
+    if (asks.length === 1 && asks[0]!.kind === "delete-user-files") a.alwaysLabel = `Always allow deleting in ${asks[0]!.scope}`;
     if (asks.some((x) => x.kind === "vault-send"))
       a.alwaysLabel = `Always ${asks.map((x) => describeKind(x.kind, x.scope).replace(/^./, (c) => c.toLowerCase())).join(", and ")}`;
   }

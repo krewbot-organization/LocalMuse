@@ -12,11 +12,12 @@ port=47110 # ServerController.port
 fail() { echo "smoke: $*" >&2; exit 1; }
 
 # The programs ServerController hands to the server.
-for bin in krewbot-server claude opencode krewbot-tailscale; do
+for bin in krewbot-server claude opencode krewbot-tailscale krewbot-disclaim; do
   test -x "$server/$bin" || fail "$bin is missing from the bundle"
 done
 "$server/claude" --version >/dev/null || fail "the bundled claude doesn't run"
 "$server/opencode" --version >/dev/null || fail "the bundled opencode doesn't run"
+"$server/krewbot-disclaim" /usr/bin/true || fail "the bundled krewbot-disclaim doesn't run"
 
 # Open the app as a user would, already set to Host mode (the first-launch choice).
 curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 && fail "something already answers on port $port"

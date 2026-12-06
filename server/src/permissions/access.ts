@@ -39,7 +39,7 @@ export function sandboxHint(output: string, homes: string[], roots: string[]): s
   if (LS_BLOCKED.test(output))
     return `[KrewBot] The sandbox blocks starting apps (\`open\`, or osascript telling an app that isn't running): an app it starts would run outside the sandbox. Don't give up or tell the user you can't: call ${OUTSIDE_SANDBOX_TOOL} with just the \`open …\` or \`osascript …\` part (run the rest as usual). The user taps once, on the Mac or the iPhone. Wait for their answer.`;
   if (EVENTS_BLOCKED.test(output))
-    return `[KrewBot] The sandbox blocks driving other apps (osascript, Apple Events) unless the user set that app to Always. Don't give up or tell the user you can't: call ${OUTSIDE_SANDBOX_TOOL} with just the \`osascript …\` part (run the rest as usual). The user taps once, on the Mac or the iPhone. Wait for their answer.`;
+    return `[KrewBot] Your commands don't drive other apps (osascript, Apple Events): KrewBot does. Don't give up or tell the user you can't: call ${OUTSIDE_SANDBOX_TOOL} with just the \`osascript …\` part (run the rest as usual). An app set to Always runs with no card; otherwise the user taps once, on the Mac or the iPhone. Wait for their answer.`;
   if (!output.includes(NOT_PERMITTED)) return undefined;
   for (const line of output.split("\n")) {
     if (!line.includes(NOT_PERMITTED)) continue;

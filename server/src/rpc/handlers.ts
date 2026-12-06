@@ -30,8 +30,17 @@ import { COMPACT_AT, modelName, type ModelUsage } from "../telemetry/usage.ts";
 /** Wire every protocol method to the services. Kept thin: logic lives in the services. */
 const log = logger("rpc");
 
+import type { VaultEntry } from "../protocol/models.ts";
+
 export function buildRouter(s: Services): RpcRouter {
   const r = new RpcRouter();
+  /**
+   * On a hosted assistant a guest does what the owner does, but managing it stays the owner's (security review
+   * 2026-12-06): the model and its keys, the vault, sharing, and turning full access on.
+   */
+  const ownerOnly = (device: { account?: string }) => {
+    if (s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY);
+  };
 
   r.on("server.info", () => s.info());
   r.on("server.erase", async ({ passcode, confirm }, { device }) => {
@@ -118,6 +127,7 @@ export function buildRouter(s: Services): RpcRouter {
     // On a hosted assistant a guest decides no owner-only card: removing a device (but its own).
     if (s.account.roleOf(device) === "guest" && a.kind === "devices" && s.approvals.argsOf(id)?.id !== device.id)
       throw RpcError.forbidden(GUEST_REMOVE_DEVICE);
+    if (fullAccess) ownerOnly(device);
     if (fullAccess && (decision !== "approve" || !a.offersFullAccess))
       throw RpcError.invalidParams("Only an approval that offers it can turn full access on");
     // Ask-only: one tap, from any device (decision 12); announced like the same change made in Settings.
@@ -189,19 +199,31 @@ export function buildRouter(s: Services): RpcRouter {
     throw RpcError.forbidden(FRIENDS_OFF);
   });
   r.on("friends.list", () => ({ friends: alphaOn(s.settings.file.value, "friends") ? s.friends.list() : [] }));
-  r.on("friends.createInvite", ({ label }) => s.friends.createInvite(label));
-  r.on("friends.useInvite", async ({ link }) => ({ friend: await s.friends.useInvite(link) }));
+  r.on("friends.createInvite", ({ label }, { device }) => {
+    ownerOnly(device);
+    return s.friends.createInvite(label);
+  });
+  r.on("friends.useInvite", async ({ link }, { device }) => {
+    ownerOnly(device);
+    return { friend: await s.friends.useInvite(link) };
+  });
   r.on("friends.invites", () => ({ invites: alphaOn(s.settings.file.value, "friends") ? s.friends.openInvites() : [] }));
-  r.on("friends.cancelInvite", ({ id }) => {
+  r.on("friends.cancelInvite", ({ id }, { device }) => {
+    ownerOnly(device);
     s.friends.cancelInvite(id);
     return { ok: true as const };
   });
-  r.on("friends.rename", ({ friendId, name }) => ({ friend: s.friends.rename(friendId, name) }));
-  r.on("friends.remove", ({ friendId }) => {
+  r.on("friends.rename", ({ friendId, name }, { device }) => {
+    ownerOnly(device);
+    return { friend: s.friends.rename(friendId, name) };
+  });
+  r.on("friends.remove", ({ friendId }, { device }) => {
+    ownerOnly(device);
     s.friends.remove(friendId);
     return { ok: true as const };
   });
   r.on("friends.setSharing", ({ friendId, sharing }, { device }) => {
+    ownerOnly(device);
     const f = s.friends.get(friendId);
     if (f.status === "removed") throw RpcError.notFound("Friend");
     const prev = s.settings.file.value.friends?.sharing?.[f.id];
@@ -383,6 +405,8 @@ export function buildRouter(s: Services): RpcRouter {
   });
 
   r.on("settings.setModel", async ({ provider, token, model, fastModel, voiceModel }, { device }) => {
+    // A guest picks models, the owner the provider and its key.
+    if (provider !== s.settings.file.value.model?.provider || token?.trim()) ownerOnly(device);
     s.critical.announce(device, "Changing the model");
     if (!model && PROVIDERS[provider].engine === "opencode" && !PROVIDERS[provider].defaultModel)
       throw new RpcError(-32602, `Choose a model for ${PROVIDERS[provider].label}`);
@@ -397,6 +421,7 @@ export function buildRouter(s: Services): RpcRouter {
     return { info: s.info() };
   });
   r.on("settings.signIn.start", async ({ provider, here }, { device }) => {
+    ownerOnly(device);
     const started = await s.signIn.start(provider, here);
     // Announced when the sign-in changes the model, once: not on each start (a retry, or a start given up, used
     // to post one apiece, 2026-11-24).
@@ -406,7 +431,8 @@ export function buildRouter(s: Services): RpcRouter {
     return started;
   });
   r.on("settings.signIn.status", ({ id }) => ({ state: s.signIn.status(id) }));
-  r.on("settings.signIn.code", ({ id, code }) => {
+  r.on("settings.signIn.code", ({ id, code }, { device }) => {
+    ownerOnly(device);
     s.signIn.submitCode(id, code);
     return { state: s.signIn.status(id) };
   });
@@ -495,6 +521,7 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("settings.setFullAccess", async ({ enabled }, { device }) => {
     // Any paired device, one tap (Ask-only, decision 12 of 2026-11-15).
     if (!s.onMac) throw RpcError.forbidden("A KrewBot server without a Mac always works with full access");
+    if (enabled) ownerOnly(device);
     if (enabled) s.critical.announce(device, "Turning full access on");
     s.settings.setFullAccess(enabled);
     return { info: s.info() };
@@ -529,6 +556,9 @@ export function buildRouter(s: Services): RpcRouter {
   // Request cards tell the agent when the user finishes them, so it can carry on (never with the values).
   const tellAgent = (chatId: string, text: string) => void s.turns.sendSystem(chatId, text, { hidden: true });
   r.on("secrets.submit", async ({ messageId, value, confirmServers }, { device }) => {
+    // The model's key and the search key are the owner's; a guest's mail password is its own.
+    const kind = findCard(s.chats, messageId, "secret_request").card.secret?.kind;
+    if (kind === "model-token" || kind === "tavily-key") ownerOnly(device);
     const message = await submitSecret(s, device, messageId, value, confirmServers);
     const secret = message.parts.find((p) => p.type === "card" && p.card === "secret_request");
     const what = secret?.type === "card" ? secretLabel(secret.secret) : "the secret";
@@ -810,22 +840,30 @@ export function buildRouter(s: Services): RpcRouter {
       throw RpcError.notFound("Mac tool call");
     return { ok: true as const };
   });
-  r.on("vault.list", () => ({ entries: s.vault.list() }));
-  r.on("vault.set", async ({ messageId, ...p }) => {
+  // A guest's device sees which entries it can't replace or remove: the owner's and other guests' (security review
+  // 2026-12-06).
+  const vaultFor = (device: { account?: string }, entries: VaultEntry[]) => {
+    const by = s.account.macAccount(device);
+    return by ? entries.map((e) => (s.vault.canChange(e.name, by) ? e : { ...e, readOnly: true })) : entries;
+  };
+  r.on("vault.list", (_, { device }) => ({ entries: vaultFor(device, s.vault.list()) }));
+  r.on("vault.set", async ({ messageId, ...p }, { device }) => {
     // Check first: a bad card id saves nothing.
     const card = messageId ? findCard(s.chats, messageId, "vault_request") : undefined;
     const input: VaultInput =
       p.kind === "secret"
         ? { name: p.name, kind: "secret", site: p.site, value: p.value ?? "" }
         : { name: p.name, kind: "login", site: p.site, username: p.username ?? "", password: p.password ?? "" };
-    const entries = await s.vault.set(input);
+    const entries = vaultFor(device, await s.vault.set(input, s.account.macAccount(device)));
     if (card && !card.card.done) {
       completeCard(s.chats, card);
       tellAgent(card.message.chatId, `The user saved "${input.name}" to the vault (${input.kind}). Carry on.`);
     }
     return { entries };
   });
-  r.on("vault.remove", async ({ name }) => ({ entries: await s.vault.remove(name) }));
+  r.on("vault.remove", async ({ name }, { device }) => ({
+    entries: vaultFor(device, await s.vault.remove(name, s.account.macAccount(device))),
+  }));
   r.on("usage.get", () => {
     const named = (rows: ModelUsage[]) =>
       rows.map((m) => {
@@ -846,11 +884,13 @@ export function buildRouter(s: Services): RpcRouter {
       ...(metricsHost ? { metricsHost } : {}),
     };
   });
-  r.on("settings.setMetricsToken", async ({ token }) => {
+  r.on("settings.setMetricsToken", async ({ token }, { device }) => {
+    ownerOnly(device);
     await s.settings.setMetricsToken(token);
     return { ok: true as const };
   });
-  r.on("settings.setSearchKey", async ({ key }) => {
+  r.on("settings.setSearchKey", async ({ key }, { device }) => {
+    ownerOnly(device);
     await s.settings.setTavilyKey(key);
     return { info: s.info() };
   });

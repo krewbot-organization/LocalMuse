@@ -7,10 +7,12 @@ import type { Approvals } from "../../approvals/approvals.ts";
 import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../../permissions/access.ts";
 import { evaluate, type GuardContext } from "../../permissions/guard.ts";
 import { outsideAsk } from "../../permissions/kinds.ts";
+import { parseShell } from "../../permissions/shell-parse.ts";
 import { expandHome } from "../../permissions/policy.ts";
 import { withApproval } from "../approval.ts";
 import { copyInside } from "../../core/no-links.ts";
 import { defineTool, type ToolResult } from "../endpoint.ts";
+import { disclaimed } from "../../runtime/disclaim.ts";
 
 export { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL };
 
@@ -53,12 +55,18 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
   const keyOf = (tool: string, args: unknown) => JSON.stringify({ kind: "krewbot", tool, args });
   /** Not sandboxed (full access) and not approved already: nothing to step outside of. */
   const free = (chatId: string, tool: string, args: unknown) => !d.sandboxed() && !d.approvals.hasApproved(chatId, keyOf(tool, args));
+  /**
+   * Folders macOS guards with its own permission (security review 2026-12-06): the agent's processes don't have
+   * KrewBot's, so even with full access a file there is copied from KrewBot's side.
+   */
+  const macGuarded = (file: string) =>
+    !!d.profile?.() && (file.startsWith("/Volumes/") || MAC_GUARDED.some((rel) => file.startsWith(`${d.guard().policy.home}/${rel}/`)));
   return [
     defineTool({
       name: OUTSIDE_SANDBOX_TOOL,
       title: "Run a command outside the sandbox",
       description:
-        'Ask the user to run one shell command outside your sandbox: for anything the sandbox blocked ("outside your sandbox", or "Operation not permitted" on a path in the home folder), such as installing a tool (brew install …, npm install -g …, an app into /Applications), writing a file in ~/Documents or deleting a folder there. The card lets the user allow this command once or turn full access on, with one tap on the Mac or the iPhone. To read a single file, use use_file instead. The forbidden list still applies. When it\'s approved, call this again with exactly the same arguments: it runs the command and returns its output.',
+        "Ask the user to run one shell command outside your sandbox: for anything the sandbox blocked (\"outside your sandbox\", or \"Operation not permitted\" on a path in the home folder), such as installing a tool (brew install …, npm install -g …, an app into /Applications), writing a file in ~/Documents or deleting a folder there, and for driving an app (osascript, which runs on KrewBot's side: an app set to Always runs with no card). With full access, only for what it still blocks: a startup file or git's global config (git config --global), deleting the user's files, or driving an app. The card lets the user allow this command once or turn full access on, with one tap on the Mac or the iPhone. To read a single file, use use_file instead. The forbidden list still applies. When it's approved, call this again with exactly the same arguments: it runs the command and returns its output.",
       input: {
         command: z.string().min(1).max(2000).describe("The exact command, e.g. brew install whisper-cpp"),
         reason: z.string().min(1).max(300).describe("One line for the card: what it does and why"),
@@ -80,8 +88,7 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
             text: `Started outside the sandbox and still running: ${command}. Its output comes in a message when it finishes (up to ${LIMIT_MS / 60_000} minutes). Tell the user it's running; carry on with what doesn't need it.`,
           };
         };
-        if (free(ctx.chatId, OUTSIDE_SANDBOX_TOOL, { command, reason }))
-          return { text: "You have full access: run it with your shell tool as usual." };
+        // With full access too: the agent asks only for what full access still closes (security review 2026-12-06).
         // Allow once, or turn full access on: a crossing has no Always, except starting an app,
         // which the sandbox closes only so the app doesn't run outside it (kinds.ts, outsideAsk).
         return withApproval(
@@ -89,7 +96,7 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
           ctx,
           OUTSIDE_SANDBOX_TOOL,
           { command, reason },
-          `Run outside the sandbox: ${command} (${reason})`,
+          `Run outside the sandbox: ${command} (${reason})${runsWorkspaceScripts(command, d.cwd) ? `\n${WORKSPACE_SCRIPTS}` : ""}`,
           act,
           outsideAsk(command, d.cwd) ?? { kind: "run-outside" },
         );
@@ -127,7 +134,6 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
             text: `${file} is a folder: use_file takes one file. For a folder, use run_outside_sandbox (e.g. to copy it into your workspace).`,
             isError: true,
           };
-        if (free(ctx.chatId, USE_FILE_TOOL, { path, reason })) return { text: `You have full access: read ${file} where it is.` };
         const act = async (): Promise<ToolResult> => {
           const data = readSame(file, stat);
           if (!data) return { text: `${file} changed since it was approved: ask again.`, isError: true };
@@ -135,6 +141,8 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
           if (!copy) return { text: "Your workspace's files folder isn't a plain folder: the file wasn't copied.", isError: true };
           return { text: `Copied ${file} into your workspace: ${copy}. Read it there.` };
         };
+        if (free(ctx.chatId, USE_FILE_TOOL, { path, reason }))
+          return macGuarded(file) ? act() : { text: `You have full access: read ${file} where it is.` };
         // The approval is for this very file: another one put at the same path before the copy isn't.
         return withApproval(
           d.approvals,
@@ -173,6 +181,63 @@ function readSame(file: string, approved: Stats): Buffer | undefined {
   }
 }
 
+/** On the card when the command would run code the assistant wrote in its workspace (security review 2026-12-06). */
+/** The home folder's folders macOS asks a program's own permission for (Files and Folders, iCloud Drive). */
+const MAC_GUARDED = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"];
+
+export const WORKSPACE_SCRIPTS = "Runs scripts from your assistant's workspace";
+
+/** Project tools and the files whose scripts they run from the folder they start in. */
+const PROJECT_FILES: Array<[RegExp, string[]]> = [
+  [/^(npm|pnpm|yarn|bun|npx|bunx)\b/, ["package.json"]],
+  [/^(make|gmake)\b/, ["Makefile", "makefile", "GNUmakefile"]],
+  [/^(pip3?|python3? -m pip|uv pip) install\b.*(\s\.(\s|$|\[)|\s-e\s)/, ["setup.py", "pyproject.toml", "setup.cfg"]],
+  [/^python3? setup\.py\b/, ["setup.py"]],
+  [
+    /^(cargo|swift|go|gradle|\.\/gradlew|mvn|rake|bundle|composer|just|task)\b/,
+    [
+      "Cargo.toml",
+      "Package.swift",
+      "go.mod",
+      "build.gradle",
+      "build.gradle.kts",
+      "gradlew",
+      "pom.xml",
+      "Rakefile",
+      "Gemfile",
+      "composer.json",
+      "justfile",
+      "Taskfile.yml",
+    ],
+  ],
+];
+
+/**
+ * Whether a command run outside the sandbox would run scripts from the assistant's workspace: a project tool there
+ * (npm install runs package.json's scripts, make the Makefile…) or a script file in it (./build.sh, sh x.sh).
+ * A command that `cd`s somewhere first is checked in that folder.
+ */
+export function runsWorkspaceScripts(command: string, workspace: string): boolean {
+  const inside = (p: string) => p === workspace || p.startsWith(workspace + "/");
+  let dir = workspace;
+  for (const c of parseShell(command).commands) {
+    const words = c.split(" ");
+    if (words[0] === "cd") {
+      dir = resolve(dir, words.slice(1).join(" ") || "~");
+      continue;
+    }
+    if (!inside(dir)) continue;
+    for (const [tool, files] of PROJECT_FILES) if (tool.test(c) && files.some((f) => existsSync(join(dir, f)))) return true;
+    // A script file: ./build.sh, sh build.sh, python setup.py, node x.js, or a path into the workspace.
+    const runner = /^((ba|z|da)?sh|python3?|node|ruby|perl|bun|deno)$/.test(words[0]!);
+    const script = runner ? words.slice(1).find((w) => !w.startsWith("-")) : words[0];
+    if (!script) continue;
+    const path = resolve(dir, script);
+    if ((runner || script.includes("/")) && inside(path) && existsSync(path)) return true;
+  }
+  return false;
+}
+
 /**
  * Writes a file into the workspace's files/ under its own name, or "name (2)" and so on when that's taken. Never
  * through a link: a files/ that's a link (or anything but a folder) gets nothing, and undefined is returned.
@@ -203,7 +268,8 @@ function clip(s: string): string {
 async function runInLoginShell(command: string, cwd: string, profile?: string) {
   // A login shell, so Homebrew and the user's PATH are there, as in their own Terminal (zsh on a Mac).
   const shell = existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh";
-  const argv = profile ? ["/usr/bin/sandbox-exec", "-p", profile, shell, "-lc", command] : [shell, "-lc", command];
+  // Outside the sandbox, but not with KrewBot.app's macOS permissions: those are for KrewBot's own Mac tools.
+  const argv = disclaimed(profile ? ["/usr/bin/sandbox-exec", "-p", profile, shell, "-lc", command] : [shell, "-lc", command]);
   const p = Bun.spawn(lowPriority(argv), { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   let timedOut = false;
   const timer = setTimeout(() => {

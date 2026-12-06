@@ -20,6 +20,13 @@ const CHANGES = new Set([
   "mac_message_send",
 ]);
 
+/** Tools that could show the screen, the clipboard or what any file holds: a card first, with Always (kinds.ts). */
+const ASKS: Record<string, string> = {
+  mac_window_screenshot: "mac-screenshot",
+  mac_clipboard_read: "mac-clipboard",
+  mac_spotlight: "mac-spotlight",
+};
+
 /** The Apple apps' tools and what each needs in Settings → Connections. */
 const APPLE: Record<string, [ConnectionId, string]> = {
   mac_calendar_events: ["apple_calendar", "read_events"],
@@ -109,8 +116,13 @@ export function macTools(
     const missing = await first(ctx, tool, title);
     if (missing) return missing;
     const apple = APPLE[tool];
-    if (!apple) return call(ctx, tool, title, args);
     const shown = JSON.stringify(args);
+    const kind = ASKS[tool];
+    if (kind) {
+      const action = shown === "{}" ? title : `${title} ${shown.length > 400 ? `${shown.slice(0, 400)}…` : shown}`;
+      return withApproval(approvals, ctx, tool, args, action, () => call(ctx, tool, title, args), { kind });
+    }
+    if (!apple) return call(ctx, tool, title, args);
     return connections.gate(
       ctx,
       apple[0],

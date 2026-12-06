@@ -6,6 +6,7 @@
 #   claude               the Claude Code binary from the Agent SDK's platform packages
 #   opencode             the OpenCode binary from the @opencode/cli platform packages
 #   krewbot-tailscale  the tsnet helper
+#   krewbot-disclaim   starts the agent's processes without KrewBot.app's macOS permissions
 # Usage: bundle-server.sh <output dir>
 # KREWBOT_ARCHS="arm64" or "x64" builds one chip only (quick local builds); the default is both.
 set -euo pipefail
@@ -70,6 +71,12 @@ for arch in "${archs[@]}"; do
   GOARCH="${arch/x64/amd64}" "$repo/tailscale-helper/build.sh" "$work/krewbot-tailscale-$arch" >/dev/null
   tailscale+=("$work/krewbot-tailscale-$arch")
 done
+# krewbot-disclaim: the engines and the commands allowed outside the sandbox start through it, so they don't inherit
+# KrewBot.app's macOS permissions (apps/Mac/Helpers/krewbot-disclaim.c).
+clang_archs=()
+for arch in "${archs[@]}"; do clang_archs+=(-arch "${arch/x64/x86_64}"); done
+xcrun clang -O2 -mmacosx-version-min=14.0 "${clang_archs[@]}" -o "$out/krewbot-disclaim" "$repo/apps/Mac/Helpers/krewbot-disclaim.c"
+
 join claude "${claude[@]}"
 join opencode "${opencode[@]}"
 join krewbot-tailscale "${tailscale[@]}"

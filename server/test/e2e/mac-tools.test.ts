@@ -173,6 +173,28 @@ describe("Mac tools", () => {
     await t.host.call("approvals.decide", { id: pending.id, decision: "reject" });
   }, 90_000);
 
+  test("a screenshot, the clipboard and Spotlight ask first; Always lets the next one through", async () => {
+    actAsMac();
+    await t.host.call("mac.register", { tools: ["mac_window_screenshot", "mac_clipboard_read", "mac_spotlight"] });
+    for (const [name, args, kind] of [
+      ["mac_window_screenshot", {}, "mac-screenshot"],
+      ["mac_clipboard_read", {}, "mac-clipboard"],
+      ["mac_spotlight", { query: "invoice", limit: 5 }, "mac-spotlight"],
+    ] as const) {
+      const before = calls.length;
+      t.fake.enqueue({ tools: [tool(name, args)] }, (req) => ({ text: lastResult(req) }));
+      expect(textOf(await t.ask(t.mainChatId, `use ${name}`))).toContain("needs the user's approval");
+      expect(calls.length).toBe(before);
+      const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === name)!;
+      expect(pending).toMatchObject({ kind, offersAlways: true });
+      await t.host.call("approvals.decide", { id: pending.id, decision: "approve", always: true });
+      await t.app.services.turns.idle(t.mainChatId);
+      t.fake.reset();
+      t.fake.enqueue({ tools: [tool(name, args)] }, (req) => ({ text: lastResult(req) }));
+      expect(textOf(await t.ask(t.mainChatId, `use ${name} again`))).toStartWith(`ran ${name}`);
+    }
+  }, 120_000);
+
   test("only a Mac can run Mac tools or import cookies", async () => {
     const { link } = await t.host.call("pairing.create", {});
     const payload = JSON.parse(Buffer.from(new URL(link).searchParams.get("d")!, "base64url").toString());

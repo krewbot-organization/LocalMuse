@@ -153,7 +153,14 @@ export const ASKS: RuleGroup[] = [
       ["*.env.example", "allow"],
     ],
   },
-  { kind: "edit-git-config", what: "editing ~/.gitconfig", edit: [["~/.gitconfig", "ask"]] },
+  {
+    kind: "edit-git-config",
+    what: "editing ~/.gitconfig or ~/.config/git",
+    edit: [
+      ["~/.gitconfig", "ask"],
+      ["~/.config/git/*", "ask"],
+    ],
+  },
 ];
 
 /** A group of the forbidden list: refused always, sandboxed or not, with no card and no allow-once. */

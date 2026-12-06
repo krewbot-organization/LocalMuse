@@ -2,6 +2,8 @@
 // allows the command once or turns full access on; the server then runs it. The real server, the real engine,
 // the real protocol client; a scripted model.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 const tool = (name: string, input: Record<string, unknown>) => ({ name: `mcp__krewbot__${name}`, input });
@@ -56,6 +58,20 @@ describe("run_outside_sandbox", () => {
     }
   }, 60_000);
 
+  test("a command that runs the workspace's own scripts says so on its card", async () => {
+    const ws = join(t.dirs.userDir, "workspace");
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(join(ws, "Makefile"), "all:\n\techo made\n");
+    try {
+      expect(await agentCalls({ command: "make all", reason: "build it" })).toContain("queued as #");
+      const card = await pendingFor("make all");
+      expect(card.action).toBe("Run outside the sandbox: make all (build it)\nRuns scripts from your assistant's workspace");
+      await t.host.call("approvals.decide", { id: card.id, decision: "reject" });
+    } finally {
+      rmSync(join(ws, "Makefile"), { force: true });
+    }
+  }, 60_000);
+
   test("allowed once: the server runs that command and full access stays off", async () => {
     const input = { command: "echo outside-$((40+2))", reason: "a test" };
     expect(await agentCalls(input)).toContain("queued as #");
@@ -81,10 +97,46 @@ describe("run_outside_sandbox", () => {
     const reply = await approveAndRun(pending.id, input, "full-access-ok", true);
     expect(reply).toContain("full-access-ok");
     expect((await t.host.call("server.info", {})).fullAccess).toBe(true);
-    // With full access on, a new command is the agent's own to run.
-    expect(await agentCalls({ command: "echo later", reason: "a test" })).toContain("You have full access");
+    // Security review 2026-12-06: with full access on, what it still closes (git's global config, a startup file,
+    // deleting the user's files, driving an app) has a card that works; git's config keeps its own kind and Always.
+    expect(await agentCalls({ command: "git config --global user.name Alex", reason: "set up the repo" })).toContain("queued as #");
+    const git = await pendingFor("git config --global");
+    expect(git).toMatchObject({ kind: "edit-git-config", offersAlways: true });
+    await t.host.call("approvals.decide", { id: git.id, decision: "reject" });
+    // Deleting in one of the user's folders: an Always for that folder; a whole folder always asks (owner,
+    // 2026-12-06). Rejected here: nothing is deleted.
+    expect(await agentCalls({ command: "rm ~/Documents/krewbot-test-nothing.pdf", reason: "clean up" })).toContain("queued as #");
+    const del = await pendingFor("krewbot-test-nothing.pdf");
+    expect(del).toMatchObject({
+      kind: "delete-user-files",
+      scope: "~/Documents",
+      offersAlways: true,
+      alwaysLabel: "Always allow deleting in ~/Documents",
+    });
+    await t.host.call("approvals.decide", { id: del.id, decision: "reject" });
+    expect(await agentCalls({ command: "rm -rf ~/Documents/*", reason: "clean up" })).toContain("queued as #");
+    const wipe = await pendingFor("rm -rf ~/Documents/*");
+    expect(wipe).toMatchObject({ kind: "wipe-folder" });
+    expect(wipe.offersAlways).toBeUndefined();
+    await t.host.call("approvals.decide", { id: wipe.id, decision: "reject" });
+    // A file in a folder macOS guards is copied from KrewBot's side, with no card: the engine doesn't have
+    // KrewBot's macOS permissions. (Only where the engine is sandboxed: macOS.)
+    if (process.platform === "darwin") await guardedFolderCopy();
     await t.host.call("settings.setFullAccess", { enabled: false });
   }, 120_000);
+
+  async function guardedFolderCopy() {
+    mkdirSync(join(t.home, "Documents"), { recursive: true });
+    writeFileSync(join(t.home, "Documents", "report.txt"), "the report");
+    t.fake.enqueue({ tools: [tool("use_file", { path: "~/Documents/report.txt", reason: "a test" })] }, (req) => ({
+      text: lastResult(req),
+    }));
+    expect(textOf(await t.ask(t.mainChatId, "read my report"))).toContain("Copied");
+    const other = join(t.home, "notes.txt");
+    writeFileSync(other, "elsewhere");
+    t.fake.enqueue({ tools: [tool("use_file", { path: other, reason: "a test" })] }, (req) => ({ text: lastResult(req) }));
+    expect(textOf(await t.ask(t.mainChatId, "read my notes"))).toContain("where it is.");
+  }
 
   test("what's refused stays refused, and only this card can turn full access on", async () => {
     expect(await agentCalls({ command: "sudo rm -rf /tmp/x", reason: "a test" })).toContain(
