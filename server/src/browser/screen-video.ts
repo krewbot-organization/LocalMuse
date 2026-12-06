@@ -183,7 +183,8 @@ export class Adapter {
     this.lagging = lag > LAG_MS ? this.lagging + 1 : 0;
     const starved = this.starved(now, frames);
     const settled = now - this.changedAt > WINDOW_MS;
-    if (settled && (loss > LOSS_DOWN || this.lagging >= 2 || starved) && this.tier < TIERS.length - 1) return this.change(now, this.tier + 1);
+    if (settled && (loss > LOSS_DOWN || this.lagging >= 2 || starved) && this.tier < TIERS.length - 1)
+      return this.change(now, this.tier + 1);
     if (loss > LOSS_UP || this.lagging || starved) this.cleanSince = undefined;
     else this.cleanSince ??= now;
     if (this.tier > 0 && this.cleanSince !== undefined && now - this.cleanSince > UP_AFTER_MS) return this.change(now, this.tier - 1);
