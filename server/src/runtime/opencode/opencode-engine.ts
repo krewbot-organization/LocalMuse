@@ -6,6 +6,7 @@ import { OpenCode, type OpenCodeClient, type OpenCodeEvent } from "@opencode/cli
 import { randomToken, sha256Hex } from "../../core/ids.ts";
 import { readInside, writeInside } from "../../core/no-links.ts";
 import { logger } from "../../core/log.ts";
+import { lowPriority } from "../../core/low-priority.ts";
 import type { NeutralCall } from "../../permissions/guard.ts";
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
@@ -685,7 +686,8 @@ export class OpenCodeEngine implements ModelRuntime {
   /** Starts `opencode serve` and waits until it answers; its API needs the password it was started with. */
   private async serve(cmd: string[], cwd: string, env: Record<string, string>, password: string, logs: boolean) {
     const port = await freePort();
-    const proc = Bun.spawn([...cmd, "serve", `--port=${port}`, "--hostname=127.0.0.1"], {
+    // Work below the server, it and so the agent's commands (the server answers and keeps time without it).
+    const proc = Bun.spawn(lowPriority([...cmd, "serve", `--port=${port}`, "--hostname=127.0.0.1"]), {
       cwd,
       stdout: logs ? "pipe" : "ignore",
       stderr: logs ? "pipe" : "ignore",

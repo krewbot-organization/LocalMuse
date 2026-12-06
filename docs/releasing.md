@@ -24,10 +24,12 @@ pass to merge.
 
 [release-please](https://github.com/googleapis/release-please) (`release.yml`, on every push to `main`) keeps one
 pull request open, **`chore(main): release X.Y.Z`**, with the next version and `CHANGELOG.md`. Merging it is the
-decision to release. The version is the tag's, for the Mac app, its server and the images
-(`.release-please-manifest.json` holds the last one released). The iPhone app stays **1.0** with Xcode Cloud's
-build number (a lower version never shows as an update on testers' phones): the build for a tag is found by its
-commit, and its TestFlight notes say the tag.
+decision to release. The version is the tag's, for the Mac app, its server, the images **and the iPhone app**
+(`.release-please-manifest.json` holds the last one released): `apps/ci_scripts/ci_post_clone.sh` sets the
+iPhone's version from Xcode Cloud's `CI_TAG` (an untagged build stays 1.0), with Xcode Cloud's build number.
+**A version must always go up, never below what the App Store has approved** (1.0 on 2026-12-04): App Store
+Connect rejects a lower one (ITMS-90062). That's why the public launch went to 1.1.0, not 0.1.0. Never force a
+lower version with `Release-As`.
 
 ## Dev: the tag (automatic)
 

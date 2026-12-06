@@ -4,7 +4,7 @@
 // kind between Ask and Always for a scope with the card's "Always allow", and back with "Back to Ask" in
 // Settings → Privacy & Security; the assistant can never do either. Free and Forbidden actions have no kind
 // here: they never reach a card (policy.ts holds the forbidden list).
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { dirname, normalize, resolve } from "node:path";
 import { CATALOG, MESSAGES } from "../connections/connections.ts";
 import type { ConnectionId } from "../protocol/models.ts";
@@ -129,6 +129,81 @@ export function canAlways(id: string | undefined, scope = ""): boolean {
  * drives. "" when it can't be told: "Always allow" then isn't offered (an unscoped Always would cover too much),
  * except for kinds whose scope is "none".
  */
+/**
+ * AppleScript (or JavaScript for Automation) that can run a shell command or load code: `do shell script` in any
+ * spacing or case, a raw `«event sysoexec»`, `use framework` and the ObjC bridge (NSTask, NSWorkspace, ObjC), JXA's
+ * doShellScript. It never comes under an Always for the app it names: its card shows every time. Checked on the
+ * script's code, its strings and comments left out (a note's text that says "NSFW" runs nothing); the names of
+ * the bridge's classes are case-sensitive, as the bridge is.
+ */
+const CODE_WORDS =
+  /do\s+shell\s+script|run\s+script|load\s+script|system\s+attribute|«\s*event|<<\s*event|\bevent\s+sysoexec|use\s+framework|(^|\s)-l\s+JavaScript/i;
+const CODE_NAMES = /\bNS[A-Z]\w+|\bObjC\b|doShellScript|\$\.NS/;
+
+/** An AppleScript's code without its strings and comments; the whole script when one doesn't end (it won't run). */
+function codeOf(script: string): string {
+  let out = "";
+  for (let i = 0; i < script.length;) {
+    const c = script[i]!;
+    if (c === '"') {
+      let j = i + 1;
+      while (j < script.length && script[j] !== '"') j += script[j] === "\\" ? 2 : 1;
+      if (j >= script.length) return script;
+      out += '""';
+      i = j + 1;
+    } else if (script.startsWith("--", i) || c === "#") {
+      const end = script.indexOf("\n", i);
+      i = end < 0 ? script.length : end;
+    } else if (script.startsWith("(*", i)) {
+      let depth = 0;
+      let j = i;
+      for (; j < script.length; j++) {
+        if (script.startsWith("(*", j)) {
+          depth++;
+          j++;
+        } else if (script.startsWith("*)", j)) {
+          j++;
+          if (--depth === 0) break;
+        }
+      }
+      if (j >= script.length) return script;
+      out += " ";
+      i = j + 1;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+const scriptRunsCode = (code: string) => CODE_WORDS.test(code) || CODE_NAMES.test(code);
+
+/** A command's AppleScript code when it's `osascript -e …` only; else the whole command, as it is. */
+function scriptCode(command: string): string {
+  const words = shellWords(command.trim());
+  if (!words?.length || words[0]!.split("/").pop() !== "osascript" || words.length % 2 === 0) return command;
+  const scripts: string[] = [];
+  for (let i = 1; i < words.length; i += 2) {
+    if (words[i] !== "-e") return command;
+    scripts.push(words[i + 1]!);
+  }
+  return codeOf(scripts.join("\n"));
+}
+
+/** Where the Mac's apps are installed, at any depth; the agent's sandbox can write none of them. */
+function inAppFolders(app: string, home: string): boolean {
+  const folders = ["/Applications", "/System/Applications", ...(home ? [`${home}/Applications`] : [])];
+  const inside = (p: string) => folders.some((f) => p.startsWith(f + "/"));
+  const path = normalize(app.startsWith("~/") ? home + app.slice(1) : app);
+  if (!path.startsWith("/") || !inside(path)) return false;
+  try {
+    return inside(realpathSync(path)); // not through a link to elsewhere
+  } catch {
+    return true; // no such app: open fails
+  }
+}
+
 export function commandScope(kind: KindId, command: string, home: string): string {
   const scope = KINDS[kind].scope as Scope;
   if (scope === "none") return "";
@@ -158,6 +233,7 @@ export function commandScope(kind: KindId, command: string, home: string): strin
   if (scope === "app") {
     // defaults write com.example.app …, osascript -e 'tell app "Mail" …'
     if (words[0] === "defaults") return words.slice(2).find((w) => !w.startsWith("-")) ?? "";
+    if (scriptRunsCode(scriptCode(command))) return "";
     return one([...command.matchAll(/tell (?:app|application) \\?["']?([^"'\\]+)/gi)].map((m) => m[1]!.trim()));
   }
   return "";
@@ -295,7 +371,7 @@ export function outsideAsk(
       scripts.push(words[++i]!);
     }
     const script = scripts.join("\n");
-    if (!scripts.length || /do shell script|run script|load script|system attribute/i.test(script)) return undefined;
+    if (!scripts.length || scriptRunsCode(codeOf(script))) return undefined;
     const app = one([...script.matchAll(/tell (?:app|application) "([^"]+)"/gi)].map((m) => m[1]!.trim()));
     return app ? { kind: "control-apps", scope: app } : undefined;
   }
@@ -315,6 +391,9 @@ export function outsideAsk(
     else targets.push(w);
   }
   if (app) {
+    // An app named by its path may be any bundle given that name: by path, only one in the app folders (which the
+    // agent can't write) has an Always.
+    if (app.includes("/") && !inAppFolders(app, home)) return undefined;
     const name = app
       .split("/")
       .pop()!

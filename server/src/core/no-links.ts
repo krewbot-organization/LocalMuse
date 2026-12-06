@@ -100,10 +100,10 @@ export function writeInside(root: string, rel: string, data: string, mode = 0o66
 }
 
 /**
- * Copies `from` to a new file under `root` (never one that's there: O_EXCL, so not through a link in its place either,
+ * Copies `from` (a file, or its bytes) to a new file under `root` (never one that's there: O_EXCL, so not through a link in its place either,
  * security audit #44). False when the name is taken; throws when the folder is reached through a link.
  */
-export function copyInside(root: string, rel: string, from: string): boolean {
+export function copyInside(root: string, rel: string, from: string | Uint8Array): boolean {
   let fd: number;
   try {
     fd = openNoLinks(root, rel, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o644);
@@ -112,7 +112,7 @@ export function copyInside(root: string, rel: string, from: string): boolean {
     throw err;
   }
   try {
-    writeSync(fd, readFileSync(from));
+    writeSync(fd, typeof from === "string" ? readFileSync(from) : from);
   } finally {
     closeSync(fd);
   }

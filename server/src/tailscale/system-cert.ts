@@ -5,6 +5,7 @@
 // asked again daily; Tailscale renews it itself when it's close to expiring.
 import { existsSync } from "node:fs";
 import { logger } from "../core/log.ts";
+import { systemBin } from "../core/system-bin.ts";
 
 const log = logger("tailscale");
 const MAC_APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
@@ -21,9 +22,15 @@ export interface NamedCert {
 /** Fetches the name and certificate now; undefined when this machine can't have one. */
 export type CertSource = () => Promise<NamedCert | undefined>;
 
-/** The Tailscale command line: on the PATH, else the Mac app's. */
-export function tailscaleCli(): string | undefined {
-  return Bun.which("tailscale") ?? (existsSync(MAC_APP_CLI) ? MAC_APP_CLI : undefined);
+const CLI_DIRS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
+/**
+ * The Tailscale command line, from the folders it's installed in (the system's, Homebrew's, the Mac app), never from
+ * PATH: the agent's sandbox can write none of them.
+ */
+export function tailscaleCli(dirs = CLI_DIRS, app = MAC_APP_CLI): string | undefined {
+  const cli = systemBin("tailscale", dirs);
+  return cli !== "tailscale" ? cli : existsSync(app) ? app : undefined;
 }
 
 /** `tailscale status` for this machine's name, then `tailscale cert` for it. */

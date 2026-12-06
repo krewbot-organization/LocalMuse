@@ -6,6 +6,7 @@
 import { chmodSync, chownSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Paths } from "./paths.ts";
+import { systemBin } from "./system-bin.ts";
 
 /**
  * Where the engine wrappers live: the server user's alone (0700), never a folder shared with the engine
@@ -63,7 +64,8 @@ export function shareWithEngine(paths: Paths, gid: number): void {
   const plugin = guardPluginDir(paths);
   if (existsSync(plugin)) {
     chownSync(plugin, process.getuid!(), gid);
-    if (Bun.spawnSync(["chmod", "2750", plugin]).exitCode !== 0) throw new Error(`Couldn't share ${plugin} with the engine user`);
+    if (Bun.spawnSync([systemBin("chmod"), "2750", plugin]).exitCode !== 0)
+      throw new Error(`Couldn't share ${plugin} with the engine user`);
     for (const f of readdirSync(plugin)) {
       chownSync(join(plugin, f), process.getuid!(), gid);
       chmodSync(join(plugin, f), 0o640);
@@ -79,7 +81,7 @@ function shareTree(dir: string, gid: number, dev = statSync(dir).dev) {
   if (statSync(dir).uid !== process.getuid!() || statSync(dir).dev !== dev) return;
   chownSync(dir, process.getuid!(), gid);
   // Bun's chmod drops the setgid bit, which keeps new files in the shared group: use chmod itself.
-  if (Bun.spawnSync(["chmod", "2770", dir]).exitCode !== 0) throw new Error(`Couldn't share ${dir} with the engine user`);
+  if (Bun.spawnSync([systemBin("chmod"), "2770", dir]).exitCode !== 0) throw new Error(`Couldn't share ${dir} with the engine user`);
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isSymbolicLink()) continue;

@@ -1,155 +1,208 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.png">
-    <img src="docs/brand/banner-light.png" width="100%" alt="Krewbot: personal intelligence you own.">
+    <img src="docs/brand/banner-light.png" width="100%" alt="KrewBot: personal intelligence you own.">
   </picture>
 </p>
 
-**[Download for Mac](https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg)** · **[iPhone on the App Store](https://apps.apple.com/app/id6840450461)** · [Source on GitHub](https://github.com/krewbot-organization/LocalMuse) · [krewbot.com](https://www.krewbot.com)
+<h3 align="center">The open-source Meta Muse alternative that lives on your Mac.</h3>
 
-**`localmuse` is the open-source code for Krewbot**, a personal assistant you run yourself.
+<p align="center">
+  From your own Mac, KrewBot handles your email, calendar, flights and errands. Everything it learns stays with you.<br>
+  Free, MIT-licensed, and it runs on the Claude or ChatGPT plan you already have.
+</p>
 
-Muse and other agents are great, but your personal intelligence (what your assistant knows about you, your
-people and your work) and your data should be private and local. We started `localmuse` for this. Your
-chats, memory, accounts and settings live on a machine you own: your Mac, or an always-on server of yours
-in Docker. Only what a reply needs goes to the model you choose: a Claude subscription, or an Anthropic,
-OpenAI, OpenRouter or Google key.
+<p align="center">
+  <a href="https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg"><b>Download for Mac</b></a> ·
+  <a href="https://apps.apple.com/app/id6840450461"><b>iPhone app</b></a> ·
+  <a href="https://discord.gg/TnPRqu6EmV">Discord</a> ·
+  <a href="https://www.krewbot.com">krewbot.com</a> ·
+  <a href="SETUP.md">Self-host</a>
+</p>
 
-You talk to it from the Mac and iPhone apps. It works with your mail and calendar, remembers what matters
-to you, keeps track of what's open, and does work in a browser and on your Mac.
-
-This repository is the whole assistant: the server that runs it, the Mac and iPhone apps, the embedded
-Tailscale node, the Docker image and the design ([Repository](#repository) has the map).
-
-> **Status:** early and moving fast.
-
-## Screenshots
-
-<table>
-  <tr>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-chat-dark.png"><img src="docs/screenshots/iphone-chat-light.png" width="200" alt="Chat: booking dinner in the browser, waiting for approval"></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-feed-dark.png"><img src="docs/screenshots/iphone-feed-light.png" width="200" alt="Feed"></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-tracking-dark.png"><img src="docs/screenshots/iphone-tracking-light.png" width="200" alt="Tracking"></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-space-dark.png"><img src="docs/screenshots/iphone-space-light.png" width="200" alt="A Space"></picture></td>
-  </tr>
-  <tr>
-    <td align="center">Chat</td><td align="center">Feed</td><td align="center">Tracking</td><td align="center">A Space</td>
-  </tr>
-</table>
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/iOS-17%2B-black?logo=apple" alt="iOS 17+">
+  <a href="https://discord.gg/TnPRqu6EmV"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Discord"></a>
+</p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mac-chat-dark.png">
-    <img src="docs/screenshots/mac-chat-light.png" width="100%" alt="The Mac app: booking dinner in the browser, waiting for approval">
+    <img src="docs/screenshots/mac-chat-light.png" width="100%" alt="KrewBot on the Mac booking dinner in the browser and waiting for your approval">
   </picture>
 </p>
 
-The data in these is made up (`apps/scripts/screenshots.sh` takes them from a demo server).
+## KrewBot vs Meta Muse
+
+**Keep the assistant, take back your data.** Muse runs in Meta's cloud, and so does everything it learns about
+you. KrewBot does the same kind of work from your own Mac.
+
+| | Meta Muse | **KrewBot** |
+|---|---|---|
+| Where it runs | A cloud computer Meta runs for you | **Your Mac, or your own server** |
+| Where your memory and chats live | Meta's cloud | **Your Mac, as files you can read and edit** |
+| The model it runs on | Muse Spark, Meta's model | **Your choice: your Claude or ChatGPT plan, or an Anthropic, OpenAI, Google or OpenRouter key** |
+| Training on your chats | On by default | **KrewBot trains no models** |
+| Price | Free tier, then $20 or $100 a month | **Free. You pay only your AI provider** |
+| Where you use it | iPhone, Android, the web and WhatsApp | **Mac and iPhone** |
+| Source code | Closed | **Open source (MIT)** |
+
+<sub>Muse facts from [Meta](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/), the
+[Meta Help Center](https://www.meta.com/help/artificial-intelligence/2225571704857152/) and
+[TechCrunch](https://techcrunch.com/2026/09/08/meta-debuts-its-muse-ai-agent-will-consumers-trust-it/), checked
+November 2026. The full comparison: [KrewBot vs Meta Muse](https://www.krewbot.com/compare/krewbot-vs-meta-muse).
+KrewBot is independent and not affiliated with Meta.</sub>
+
+## Why KrewBot
+
+**A proactive companion that knows its boundaries.** It reads new mail and calendar changes in the background
+and flags the deadline before it slips. Sending, paying, booking and deleting wait for your OK, on your Mac or
+your iPhone.
+
+**Runs on the plan you have.** Sign in with your Claude or ChatGPT plan, or paste a key for Anthropic, OpenAI,
+Gemini or OpenRouter. Hit a limit? Switch providers and keep your memory. You can also start on OpenCode's free
+models (some may keep or train on your prompts, so check before using them for anything private).
+
+**Works in your own Chrome.** Already signed in where you are. Watch it book, compare and fill forms, and take
+over any time.
+
+**Source code you can read.** Every line that touches your data is public, under the MIT license. Read it, run
+it and change it.
+
+**$0, with every feature.** You pay only your model provider, on the plan you already have.
 
 ## What it does
 
-- **Chats** with a main chat that is always there, plus a chat per topic. Search across all of them.
-- **Memory:** a wiki of plain Markdown files about you, your people and your projects, kept up to date by
-  the assistant and yours to edit. It's committed to git after each reply.
-- **Mail and calendar:** Google, Outlook / Microsoft 365, iCloud, Yahoo or any IMAP/CalDAV server. It reads,
-  searches and drafts freely. Sending an email or inviting someone always waits for your OK.
-- **Tracking and the Feed:** a background check-in reads new mail and calendar changes, keeps a list of
-  what's waiting on you, and posts what's worth knowing. It messages you only when something is urgent.
-- **Schedules and reminders** in your time zone.
-- **A browser** it drives for you, which you can watch live and take over.
-- **On the Mac:** Calendar, Reminders, Contacts, Notes, Messages (sending asks first), files, Shortcuts.
-- **Spaces:** small pages and apps the assistant builds for you, which keep their state.
-- **Skills, connectors (remote MCP servers) and a vault** for logins it can use without seeing them.
-- **It configures itself:** ask it to change a setting, connect an account or fix a problem. It knows
-  its own manual, and security-relevant changes need your passcode.
+| | |
+|---|---|
+| **Mail and calendar** | Google, Outlook / Microsoft 365, iCloud, Yahoo or any IMAP/CalDAV server. It reads, searches and drafts freely; sending an email or inviting someone always waits for your OK. |
+| **Memory you can read** | A wiki of plain Markdown files about you, your people and your projects, kept up to date by the assistant, yours to edit, and committed to git after each reply. |
+| **Tracking and the Feed** | A background check-in reads new mail and calendar changes, keeps a list of what's waiting on you, and posts what's worth knowing. |
+| **A browser it drives** | It does errands on the web while you watch live, and you can take over at any time. On a Mac it can use your own signed-in Chrome. |
+| **Your Mac, too** | Calendar, Reminders, Contacts, Notes, Messages (sending asks first), files and Shortcuts. **Quick Ask** with ⌥Space from anywhere. |
+| **Chats and schedules** | A main chat that is always there, plus a chat per topic, with search across all of them. Schedules and reminders in your time zone. |
+| **Spaces** | Small pages and apps the assistant builds for you, which keep their state. |
+| **Skills, connectors and a vault** | Add skills and remote MCP servers. Logins go in a vault the assistant can use without seeing them. |
+| **It configures itself** | Ask it to change a setting, connect an account or fix a problem. It knows its own manual; security-relevant changes need your passcode. |
 
-## How it works
+<table>
+  <tr>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-chat-dark.png"><img src="docs/screenshots/iphone-chat-light.png" width="200" alt="Chat: booking dinner in the browser, waiting for approval"></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-feed-dark.png"><img src="docs/screenshots/iphone-feed-light.png" width="200" alt="The Feed"></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-tracking-dark.png"><img src="docs/screenshots/iphone-tracking-light.png" width="200" alt="To-do: what's waiting on you"></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-space-dark.png"><img src="docs/screenshots/iphone-space-light.png" width="200" alt="A Space the assistant built"></picture></td>
+  </tr>
+  <tr>
+    <td align="center">Chat</td><td align="center">Feed</td><td align="center">To-do</td><td align="center">A Space</td>
+  </tr>
+</table>
+
+<sub>The data in these screenshots is made up (`apps/scripts/screenshots.sh` takes them from a demo server).</sub>
+
+## Get started in three steps
+
+You need a Mac with macOS 14 or later; the iPhone app needs iOS 17 or later.
+
+1. **[Download KrewBot for Mac](https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg)**, open the
+   DMG and drag KrewBot to Applications. It's signed and notarized, keeps itself up to date and carries its own
+   server, so there's nothing else to run.
+2. **Connect a model:** your Claude or ChatGPT plan, an API key, or free models with no key.
+3. **Choose a passcode and name your assistant.**
+
+Then get **[KrewBot for iPhone](https://apps.apple.com/app/id6840450461)** and scan the code from
+**Devices → Add iPhone** on your Mac. Away from home, the iPhone reaches your Mac through an end-to-end
+encrypted relay, with nothing else to install.
+
+Stuck, or want to show what yours does? Come say hi on **[Discord](https://discord.gg/TnPRqu6EmV)**.
+
+## Private by design
+
+- **What stays on your machine:** chats, memory, accounts and settings. Secrets (model tokens, passwords) go to
+  the Keychain or an encrypted store, never to the model.
+- **What leaves it:** what a reply needs goes to the model provider you chose. Apps you connect, like Gmail or
+  Outlook, are reached through your own Composio account, and web searches go through Exa or Tavily. Away from home the apps connect
+  through the KrewBot relay, an end-to-end encrypted WebRTC channel whose keys both sides pin, so the relay
+  passes along bytes it can't read. Your own tailnet (Tailscale) is optional. On your Wi-Fi the apps reach the
+  server directly, over TLS with a pinned certificate.
+- **Sharing conversations is off by default.** You can opt in under Settings → Privacy & Security → "Share
+  conversations with the KrewBot team" to help improve KrewBot; off, nothing is sent. Keys, tokens and card
+  numbers are masked before anything leaves even when it's on.
+- **Approvals:** anything that leaves your machine or can't be undone (sending, paying, pushing, deleting)
+  asks with one card: Allow once, Always allow (listed in Settings, with Back to Ask) or Don't allow. Critical
+  changes (full access, network, the model, devices, removals, buying) are Ask-only: one tap, never Always.
+- **Sandbox and passcode:** on a Mac the agent is sandboxed by the kernel to its workspace and memory unless
+  you turn full access on. An optional 4-digit passcode locks the apps; approvals never ask for it.
+
+<details>
+<summary><b>How it works</b></summary>
 
 ```mermaid
 flowchart LR
     iphone["iPhone app"] --> server
     mac["Mac app"] --> server
     others["Other Macs"] --> server
-    server["Krewbot server<br/>(Bun + SQLite)"] --> model["Model provider<br/>(your account)"]
+    server["KrewBot server<br/>(Bun + SQLite)"] --> model["Model provider<br/>(your account)"]
     server --> mail["Mail / calendar"]
     server --> web["Web, browser, connectors"]
     linkStyle 0,1,2 stroke-dasharray: 4
 ```
 
-On your Wi-Fi the apps reach the server directly, over TLS with a pinned certificate. Away from home they
-connect through the Krewbot relay: an end-to-end encrypted WebRTC channel whose keys both sides pin,
-so the relay passes along bytes it can't read. Your
-own tailnet (Tailscale) is optional.
-
 - **One server per person** holds everything: chats, memory, accounts, settings. It runs inside the Mac app
-  (Host mode) or headless in a container. Apps pair with it by scanning a QR code; away from home they
-  reach it through the relay, with nothing else to install.
-- **The agent runs in an engine** (Claude Agent SDK or OpenCode) with Krewbot's tools over MCP. On a Mac
-  it's sandboxed by the kernel to its workspace and memory unless you turn full access on.
-- **Approvals:** reading is free. Anything that leaves your machine or can't be undone (sending, paying,
-  pushing, deleting) asks with one card: Allow once, Always allow (listed in Settings, with Back to Ask) or
-  Don't allow. Critical changes (full access, network, the model, devices, removals, buying) are Ask-only:
-  one tap, never Always.
-- **Passcode:** an optional 4-digit passcode locks the apps. Approvals never ask for it.
-- **Secrets** (model tokens, passwords) go to the Keychain or an encrypted store, never to the model.
+  (Host mode) or headless in a container. Apps pair with it by scanning a QR code.
+- **The agent runs in an engine** (Claude Agent SDK or OpenCode) with KrewBot's tools over MCP.
 - **Settings** live in one `settings.json` that you, your AI agent or the assistant can edit.
 - **Moving** from your Mac to a server is a live migration the assistant runs for you.
 
 The full design is in [docs/localmuse/design.md](docs/localmuse/design.md).
+</details>
 
-## Get started
-
-### Download
-
-- **Mac:** [download the latest Krewbot](https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg)
-  (signed and notarized), open the DMG and drag Krewbot to Applications. It keeps itself up to date, and it
-  carries its own server, so there's nothing else to run.
-- **iPhone:** get [Krewbot on the App Store](https://apps.apple.com/app/id6840450461), then scan
-  the code from Devices → Add iPhone on your Mac.
-
-On first launch the Mac app asks you to:
-
-1. connect a model;
-2. choose a passcode;
-3. name your assistant.
-
-### Build from source
-
-For local development, or to build your own assistant on Krewbot. The easiest way: **ask your AI coding
-agent** (Claude Code, Codex, Cursor, …) to set it up:
-
-> Set up Krewbot for me by following https://github.com/krewbot-organization/localmuse/blob/main/SETUP.md
-
-[SETUP.md](SETUP.md) is written for agents and people alike. Everything is doable from a terminal. In short:
-
-**On a Mac: build the app** (macOS 14+, Xcode 16, [Bun](https://bun.sh) 1.3+, Go 1.24+,
-[XcodeGen](https://github.com/yonaskolb/XcodeGen)):
-
-```sh
-git clone https://github.com/krewbot-organization/localmuse.git && cd localmuse/apps
-xcodegen
-xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseMac -configuration Release -derivedDataPath build build
-cp -R build/Build/Products/Release/KrewBot.app /Applications/
-open /Applications/KrewBot.app
-```
-
-An app you build yourself can't use the Krewbot relay (it serves only the published apps); reach your
-assistant away from home over your own tailnet instead ([SETUP.md, "Self-built apps"](SETUP.md#self-built-apps)).
-
-To build the iPhone app too, see [apps/README.md](apps/README.md).
+## FAQ
 
 <details>
-<summary>Just the server, without the app</summary>
+<summary><b>Is KrewBot made by Meta?</b></summary>
 
-```sh
-cd localmuse/server
-bun install --frozen-lockfile
-bun src/main.ts serve
-```
-
-Then connect a model (`krewbot secret set model-token`, see SETUP.md), set a passcode, and pair a
-device with `krewbot pair`.
+No. KrewBot is independent, and its source code is public. It isn't affiliated with Meta or Muse.
 </details>
+
+<details>
+<summary><b>Will you see my files or history?</b></summary>
+
+No. Your memory, chats, files and passwords stay on your Mac. We only receive conversations if you turn on
+sharing in Settings, or a bug report you choose to send.
+</details>
+
+<details>
+<summary><b>Can I run it without any KrewBot servers?</b></summary>
+
+Yes. Build KrewBot from source and it never touches the KrewBot relay: reach it away from home over your own
+Tailscale network instead. A KrewBot account is optional, and you can run it on your own server in Docker.
+</details>
+
+<details>
+<summary><b>Do I need a Mac? Does it have to stay on?</b></summary>
+
+Yes, your Mac runs KrewBot and the iPhone app connects to it from anywhere. It needs to be on while you want to
+reach it, or connect KrewBot to your own server and it keeps running when your Mac sleeps.
+</details>
+
+<details>
+<summary><b>Is it safe to give it my email and accounts?</b></summary>
+
+You approve each connection and choose what KrewBot may do in each app: allow, ask first, or deny. Passwords
+and keys stay in your Mac's Keychain, and anything that sends, pays or deletes waits for your OK.
+</details>
+
+More on [krewbot.com](https://www.krewbot.com/#faq).
+
+## Self-host or build from source
+
+**The easiest way: ask your AI coding agent** (Claude Code, Codex, Cursor, …):
+
+> Set up KrewBot for me by following https://github.com/krewbot-organization/localmuse/blob/main/SETUP.md
+
+[SETUP.md](SETUP.md) is written for agents and people alike, and everything is doable from a terminal.
 
 **On a Linux server (Docker):**
 
@@ -162,6 +215,35 @@ docker run -d --name krewbot --restart unless-stopped -v krewbot:/data \
 
 Keep that secret key somewhere safe; [container/README.md](container/README.md) has the details.
 
+<details>
+<summary><b>Build the Mac app</b> (macOS 14+, Xcode 16, <a href="https://bun.sh">Bun</a> 1.3+, Go 1.24+, <a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a>)</summary>
+
+```sh
+git clone https://github.com/krewbot-organization/localmuse.git && cd localmuse/apps
+xcodegen
+xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseMac -configuration Release -derivedDataPath build build
+cp -R build/Build/Products/Release/KrewBot.app /Applications/
+open /Applications/KrewBot.app
+```
+
+An app you build yourself can't use the KrewBot relay (it serves only the published apps); reach your
+assistant away from home over your own tailnet instead ([SETUP.md, "Self-built apps"](SETUP.md#self-built-apps)).
+To build the iPhone app too, see [apps/README.md](apps/README.md).
+</details>
+
+<details>
+<summary><b>Just the server, without the app</b></summary>
+
+```sh
+cd localmuse/server
+bun install --frozen-lockfile
+bun src/main.ts serve
+```
+
+Then connect a model (`krewbot secret set model-token`, see SETUP.md), set a passcode, and pair a
+device with `krewbot pair`.
+</details>
+
 ## Repository
 
 | Path | What |
@@ -173,17 +255,20 @@ Keep that secret key somewhere safe; [container/README.md](container/README.md) 
 | [`protocol/`](protocol/) | Shared fixtures for the app ↔ server protocol |
 | [`docs/localmuse/`](docs/localmuse/) | The design |
 
-Three services Krewbot talks to aren't in this repository: the relay (for reaching
-your assistant away from home), the hosted gateway (for the hosted version of Krewbot) and the telemetry
-ingestor. They're run privately, and the end-to-end tests through the real relay
-live with them; the server's messages to the gateway are tested against the gateway's own signed vectors
-(`protocol/fixtures/cloud`).
+The relay (for reaching your assistant away from home) and the telemetry ingestor (for conversations you
+choose to share) are run privately and aren't in this repository.
 
-## Contributing
+## Community and contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first (and
-[AGENTS.md](AGENTS.md) if an AI agent is writing the code). To report a security problem, see
-[SECURITY.md](SECURITY.md).
+KrewBot is early and moving fast: we ship often ([CHANGELOG](CHANGELOG.md)).
+
+- **Chat with us:** [Discord](https://discord.gg/TnPRqu6EmV)
+- **Bugs and feature requests:** [Issues](https://github.com/krewbot-organization/LocalMuse/issues)
+- **Code:** read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [AGENTS.md](AGENTS.md) if an AI agent is writing it.
+- **Security problems:** see [SECURITY.md](SECURITY.md).
+
+If KrewBot is useful to you, **star the repo**: it helps other people find it. Watch → Custom → Releases tells
+you when a new version ships.
 
 ## License
 

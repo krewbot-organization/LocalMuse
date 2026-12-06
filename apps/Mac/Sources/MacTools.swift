@@ -632,12 +632,20 @@ enum Messages {
 
     /// A file goes out from Messages' own attachments folder: from anywhere else it stays "sending" (2026-11-26).
     static func staged(_ file: String) throws -> String {
-        let src = URL(fileURLWithPath: (file as NSString).expandingTildeInPath)
-        guard FileManager.default.fileExists(atPath: src.path) else { throw ToolError("No file at \(file) on this Mac.") }
+        guard FileManager.default.fileExists(atPath: (file as NSString).expandingTildeInPath) else { throw ToolError("No file at \(file) on this Mac.") }
+        // The real file, links resolved, checked against the forbidden list: that's the one copied.
+        let src: URL
+        do { src = try SendableFile.check(file) } catch { throw ToolError(error.localizedDescription) }
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/Attachments/KrewBot/\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dst = dir.appendingPathComponent(src.lastPathComponent)
         try FileManager.default.copyItem(at: src, to: dst)
+        // A link put in the way after the check: what was copied isn't the checked file, and isn't sent.
+        guard (try? FileManager.default.attributesOfItem(atPath: dst.path)[.type] as? FileAttributeType) == .typeRegular,
+              src.resolvingSymlinksInPath() == src else {
+            try? FileManager.default.removeItem(at: dir)
+            throw ToolError("\(file) changed while it was being sent: try again.")
+        }
         return dst.path
     }
 
@@ -864,7 +872,7 @@ enum Script {
     /// Runs an AppleScript with arguments (osascript, off the main thread).
     @discardableResult
     static func run(_ source: String, _ args: [String]) async throws -> String {
-        try await Process.output("/usr/bin/osascript", ["-e", source] + args)
+        try await Process.output("/usr/bin/osascript", AppleScriptCommand.arguments(source, args))
     }
 }
 

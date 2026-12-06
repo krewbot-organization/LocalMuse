@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomToken } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
+import { lowPriority } from "../core/low-priority.ts";
 import type { ProviderId } from "./providers.ts";
 
 const log = logger("sign-in");
@@ -185,7 +186,7 @@ export class SubscriptionSignIn {
       resolveFirst();
       resolveEnded();
     };
-    const proc = Bun.spawn([this.d.claudeExecutable, "setup-token"], {
+    const proc = Bun.spawn(lowPriority([this.d.claudeExecutable, "setup-token"]), {
       env: {
         ...pick("PATH", "HOME", "LANG", "TMPDIR", "USER", "SHELL"),
         CLAUDE_CONFIG_DIR: configDir,

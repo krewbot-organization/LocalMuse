@@ -3,6 +3,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { serial } from "../core/serial.ts";
 import * as native from "./keychain-native.ts";
+import { systemBin } from "../core/system-bin.ts";
 
 /**
  * Where the server keeps secrets (the model token for now; the vault later). On the Mac this is the
@@ -139,7 +140,7 @@ export class KeychainSecretStore implements SecretStore {
 
   private async legacyGet(name: string) {
     // -g prints `password: "text"`, or `password: 0xHEX  "…"` when the value has quotes or non-ASCII.
-    const p = Bun.spawn(["security", "find-generic-password", "-s", this.service, "-a", name, "-g"], {
+    const p = Bun.spawn([systemBin("security"), "find-generic-password", "-s", this.service, "-a", name, "-g"], {
       stdout: "ignore",
       stderr: "pipe",
     });
@@ -149,7 +150,7 @@ export class KeychainSecretStore implements SecretStore {
   }
 
   private async legacyDelete(name: string) {
-    await Bun.spawn(["security", "delete-generic-password", "-s", this.service, "-a", name], {
+    await Bun.spawn([systemBin("security"), "delete-generic-password", "-s", this.service, "-a", name], {
       stdout: "ignore",
       stderr: "ignore",
     }).exited;

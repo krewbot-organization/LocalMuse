@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomToken } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
+import { lowPriority } from "../core/low-priority.ts";
 import { kvGet, kvSet } from "../db/database.ts";
 import { encodePairingLink, type PairingPayload } from "../protocol/http.ts";
 import type { MigrationStatus } from "../protocol/models.ts";
@@ -40,6 +41,7 @@ import {
   type Pending,
   type Ticket,
 } from "../move/cloud.ts";
+import { systemBin } from "../core/system-bin.ts";
 
 const log = logger("migration");
 export const DEFAULT_IMAGE = "ghcr.io/krewbot-organization/krewbot:edge";
@@ -797,7 +799,7 @@ export class Migration {
     // macOS tar: no extended attributes or AppleDouble files, which GNU tar on the target doesn't want.
     const mac = process.platform === "darwin" ? ["--no-xattrs", "--no-mac-metadata"] : [];
     // Streamed as it's made (the storage folder can be hundreds of GB): no copy of it in the temp folder.
-    const p = Bun.spawn(["tar", "-cf", "-", ...mac, "-C", root, "-T", list], {
+    const p = Bun.spawn(lowPriority([systemBin("tar"), "-cf", "-", ...mac, "-C", root, "-T", list]), {
       stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, COPYFILE_DISABLE: "1" },

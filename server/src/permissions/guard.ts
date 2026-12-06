@@ -108,9 +108,12 @@ function evaluateBash(command: string, ctx: GuardContext): Verdict {
     const expanded = expandHome(cmd, ctx.policy.home);
     // The whole command, and its subcommand alone (security audit #40): an allow must hold for both, so `gh auth token
     // > view` isn't a read and `git -C . push` is a push. curl and wget sending data ask (#35).
-    let rule = [matchRule(ctx.policy.bash, expanded), matchRule(ctx.policy.bash, subcommandForm(expanded))].reduce((a, b) =>
-      strictest(a.tier, b.tier) === b.tier && b.tier !== a.tier ? b : a,
-    );
+    // And as the program's own name with its options in the rules' order (`/usr/bin/ssh` is ssh, `rm -fr` is `rm -rf`):
+    // a disguised form is held to the same rules.
+    const plain = plainForm(expanded);
+    let rule = [expanded, subcommandForm(expanded), plain, subcommandForm(plain)]
+      .map((form) => matchRule(ctx.policy.bash, form))
+      .reduce((a, b) => (strictest(a.tier, b.tier) === b.tier && b.tier !== a.tier ? b : a));
     if (rule.tier === "allow" && sendsData(expanded)) rule = { tier: "ask", kind: "upload" };
     if (strictest(tier, rule.tier) !== tier || (rule.tier === tier && !worst)) {
       worst = cmd;
@@ -138,6 +141,22 @@ function evaluateBash(command: string, ctx: GuardContext): Verdict {
   if (tier === "ask" && asks.size) v.asks = [...asks.values()];
   if (asks.size === 1) Object.assign(v, [...asks.values()][0]);
   return v;
+}
+
+/**
+ * A command by its program's name, not its path, and rm's recursive option spelt as the rules spell it (`-fr`, `-R`,
+ * `--recursive` are `-r…`).
+ */
+export function plainForm(command: string): string {
+  const words = command.split(" ");
+  words[0] = words[0]!.split("/").pop()!;
+  if (words[0] === "rm")
+    for (let i = 1; i < words.length; i++) {
+      const w = words[i]!;
+      if (w === "--recursive") words[i] = "-r";
+      else if (/^-[A-Za-z]*[rR][A-Za-z]*$/.test(w)) words[i] = `-r${w.slice(1).replace(/[rR]/g, "")}`;
+    }
+  return words.join(" ");
 }
 
 /** Options git takes before its subcommand, with a value as the next word. */
