@@ -47,7 +47,19 @@ Irreversible, privilege-escalating, persistence and credential actions are denie
   OpenCode, verified against v1.19.5 source. It also flags
   `-c`/`-e` interpreter bodies and `| sh`. Approve cards offer "always" only for narrow patterns.
 - **C.** In full access, a deny-only `sandbox-exec` profile (`allow default` plus denies on credential
-  stores and persistence paths), enforced by the kernel for every child process.
+  stores and persistence paths), enforced by the kernel for every child process. Since the security review of
+  2026-12-06 it also closes KrewBot's secrets (`secret.key` with them), every shell startup file and git's global
+  config (`~/.gitconfig`, `~/.config/git`) for writing, deleting the user's own files (the home folder's folders,
+  Desktop, Documents, Downloads, Pictures, Movies, Music, iCloud Drive), and Apple Events. Those go through
+  "Run outside the sandbox", whose card offers them in full access too and runs the command under the same profile
+  without those last denies (credentials, KrewBot's secrets and launchd stay closed). `git config --global` keeps its
+  own card, "Change your git settings", with its Always.
+- **Not KrewBot.app's macOS permissions (security review 2026-12-06):** on a Mac the engines and the commands
+  allowed outside the sandbox start through `krewbot-disclaim`, which makes each responsible for itself, so they
+  don't use the Accessibility, Automation, Screen Recording or Files and Folders permissions granted to KrewBot for
+  its own Mac tools. Driving an app always goes through "Run outside the sandbox" (on the server's side, an app's
+  Always runs it with no card); in full access, `use_file` copies a file from a folder macOS guards (Desktop,
+  Documents, Downloads, iCloud Drive, other volumes) from the server's side, with no card.
 - **D.** A container egress allow-list. **Rejected for v1.**
 
 ## Approvals are non-blocking (approved 2026-11-06)
@@ -149,12 +161,11 @@ sandbox stays off. The OpenCode block below is one generated output, not the sou
   body, form, file, method or option file asks. A GET with the data in its URL, a download tool we don't read, and
   code in another language (`python3 -c`, `node -e`, run freely) still send without a card. No network
   proxy or egress allow-list (layer D) stands behind it.
-- **App control and persistence at the kernel (security audit 2026-12-03, #9):** the sandboxed profile refuses
-  Apple Events, except to the apps the user set to Always for "Control other apps" (a per-app allow of
-  `appleevent-send` to the app's bundle ID; never offered for apps that run code: Finder, Terminal, System
-  Events, Script Editor, iTerm, Shortcuts…), and the Shortcuts command. Driving any other app goes through the
-  "Run outside the sandbox" card. Both profiles refuse launchd job creation and writes to the crontab folder;
-  full access keeps Apple Events.
+- **App control and persistence at the kernel (security audit 2026-12-03, #9; review 2026-12-06):** both profiles
+  refuse Apple Events and the sandboxed one the Shortcuts command. Driving an app goes through the "Run outside the
+  sandbox" card, where an app set to Always for "Control other apps" runs with no card (never offered for apps that
+  run code: Finder, Terminal, System Events, Script Editor, iTerm, Shortcuts…). Both profiles refuse launchd job
+  creation and writes to the crontab folder.
 - **Verified in OpenCode v1.19.5** (KrewBot moved to 2.3.2 on 2026-11-23; OpenCode's own permission rules now
   allow everything but Code Mode, subagents and `question`, and the guard plugin is the gate):
   - bash commands are parsed with tree-sitter, and each part of a pipe, `&&` chain or `$(…)` is checked;

@@ -732,7 +732,14 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     Apple ID makes an owner device (the invite is the approval); any other a guest device, whose Apple email
     is kept. The pass answer says `grant: "ok"`. A direct (`/pair`) pairing is refused hosted.
   - **Guests** use everything but are refused `pairing.create`, `devices.remove` of another device (removing
-    itself is Leave), `settings.setAssistantName` and `server.erase`.
+    itself is Leave), `settings.setAssistantName` and `server.erase`. Since the security review of 2026-12-06 also
+    what manages the assistant: the model's provider and key (`settings.setModel` with another provider or a
+    token, `settings.signIn.*`, a `model-token` or `tavily-key` secret card, `settings.setSearchKey`,
+    `settings.setMetricsToken`), replacing or removing a vault entry already saved, `friends.*` changes (invites,
+    sharing, rename, remove) and turning full access on (`settings.setFullAccess`, a card's `fullAccess`). A guest
+    still picks models within the owner's provider, adds its own vault entries, answers cards (Always included),
+    connects apps and fills a mail password. A `model-token` or `tavily-key` card the agent asks for in a guest's
+    chat goes to the owner's main chat, with an alert. The apps hide or disable those controls on a guest's device.
 
   The log (`POST <cloud.url>/v1/account/log`, an aid-signed `lm-logread`) syncs before joins, on resume and on
   relay reconnect. It applies `remove`, `setting` and Apple's own `apple` notifications; for the owner's account
