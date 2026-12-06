@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { FIRST_RUN_NOTE } from "../../src/memory/instructions.ts";
+import { SETUP_DONE_TEXT } from "../../src/settings/first-run.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 const weights = randomBytes(256 * 1024);
@@ -74,6 +76,21 @@ describe("Run on this Mac", () => {
     expect(started).toEqual(expect.arrayContaining(["--host", "127.0.0.1", "--jinja", "-np", "1", "--slot-save-path", "-m"]));
     // The key isn't on its command line.
     expect(started.join(" ")).not.toContain("api-key");
+  }, 60_000);
+
+  test("first run: how to greet comes with the greeting request, so the instructions stay the same after setup", async () => {
+    expect((await t.host.call("server.info", {})).setupDone).toBe(false);
+    await t.host.call("setup.finish", {});
+    await t.app.services.turns.idle(t.mainChatId);
+    const calls = llamaLog().filter((e) => e.body);
+    const greeting = calls.find((e) => JSON.stringify(e.body.messages.at(-1).content).includes(SETUP_DONE_TEXT))!.body;
+    expect(JSON.stringify(greeting.messages.at(-1).content)).toContain(FIRST_RUN_NOTE);
+    expect(JSON.stringify(greeting.messages[0])).not.toContain("## First run");
+    // Not shown in the chat.
+    const shown = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.map((m) => textOf(m)).join("\n");
+    expect(shown).not.toContain(FIRST_RUN_NOTE);
+    await t.ask(t.mainChatId, "and now?");
+    expect(llamaLog().findLast((e) => e.body)!.body.messages[0]).toEqual(greeting.messages[0]);
   }, 60_000);
 
   test("a chat turn runs on the Mac's model through the queue, with its notes after the message", async () => {

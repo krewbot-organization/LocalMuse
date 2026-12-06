@@ -1402,7 +1402,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         // A model the person runs hears it at the end of each message instead (notesLast).
         writingFrom: local() ? undefined : lastPlatform(),
         harness: harnessGate.available,
-        firstRun: !settings.setupDone,
+        firstRun: !settings.setupDone && !local(),
         friends: !friendsOn()
           ? undefined
           : late.friends

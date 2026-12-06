@@ -203,7 +203,7 @@ export interface HiddenTurnResult {
 
 /** `via: "call"`: said on a voice call (design §16), so the reply is spoken. */
 type MessageItem =
-  { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string } | { kind: "system"; message: Message };
+  { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string } | { kind: "system"; message: Message; note?: string };
 
 /** Told in a turn whose message was said on a voice call (alpha voiceCalls); the voice-call skill has the rest. */
 export const VOICE_CALL_NOTE =
@@ -301,10 +301,11 @@ export class TurnRunner {
   }
 
   /** A system message the agent should act on (approval results, schedules); `hidden` keeps it out of the chat. */
-  sendSystem(chatId: string, text: string, opts: { hidden?: boolean } = {}): Message {
+  /** `note`: said to the agent after the text, never shown in the chat. */
+  sendSystem(chatId: string, text: string, opts: { hidden?: boolean; note?: string } = {}): Message {
     const parts: Part[] = [{ type: "text", text }];
     const message = opts.hidden ? this.chats.addHiddenMessage(chatId, "system", parts) : this.chats.addMessage(chatId, "system", parts);
-    this.enqueue(chatId, { kind: "system", message });
+    this.enqueue(chatId, { kind: "system", message, ...(opts.note ? { note: opts.note } : {}) });
     return message;
   }
 
@@ -1459,6 +1460,7 @@ export class TurnRunner {
         if (p.type === "text") lines.push(p.text);
         else if (p.type === "attachment") lines.push(this.attachmentLine(p, images));
       }
+      if (item.kind === "system" && item.note) lines.push(item.note);
       body.push(item.kind === "system" ? `[KrewBot] ${lines.join("\n")}` : lines.join("\n"));
     }
     const note = `<context>\n${context.join("\n\n")}\n</context>`;
