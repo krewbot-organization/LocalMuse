@@ -6,6 +6,7 @@
 // the server falls behind, back up when it's clean. Nothing is sent while the page is still (mpdecimate).
 import { spawn, type ChildProcess } from "node:child_process";
 import { logger } from "../core/log.ts";
+import { lowPriority } from "../core/low-priority.ts";
 import type { VideoFeedback, VideoTrack } from "../relay/video-track.ts";
 
 const log = logger("browser");
@@ -93,7 +94,8 @@ export class FfmpegScreenVideo implements ScreenVideo {
       proc?.kill("SIGKILL");
       restartedAt = Date.now();
       const tier = TIERS[adapt.tier]!;
-      const p = spawn(this.o.ffmpeg, encoderArgs(input(region, tier.fps), region, size.width, tier), { stdio: ["ignore", "pipe", "pipe"] });
+      const [cmd, ...args] = lowPriority([this.o.ffmpeg, ...encoderArgs(input(region, tier.fps), region, size.width, tier)]);
+      const p = spawn(cmd!, args, { stdio: ["ignore", "pipe", "pipe"] });
       proc = p;
       const flv = new FlvFrames((nals) => track.sendFrame(nals, performance.now()));
       p.stdout!.on("data", (b: Buffer) => flv.push(b));

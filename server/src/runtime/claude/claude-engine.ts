@@ -16,6 +16,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { spawn } from "node:child_process";
 import { logger } from "../../core/log.ts";
+import { lowPriority } from "../../core/low-priority.ts";
 import { writeInside } from "../../core/no-links.ts";
 import { sha256Hex } from "../../core/ids.ts";
 import type { NeutralCall } from "../../permissions/guard.ts";
@@ -421,25 +422,23 @@ class Live {
           PostToolUseFailure: [{ hooks: [this.postToolUseFailure] }],
           PostCompact: [{ hooks: [this.postCompact] }],
         },
-        // Watched (stuck-task detection): started here, as the SDK would, so its pid is known.
-        ...(req.onProcess
-          ? {
-              spawnClaudeCodeProcess: (o: SpawnOptions) => {
-                const child = spawn(o.command, o.args, {
-                  cwd: o.cwd,
-                  env: o.env,
-                  signal: o.signal,
-                  stdio: ["pipe", "pipe", "pipe"],
-                  windowsHide: true,
-                });
-                child.stderr.on("data", (d: Buffer) => onStderr(d.toString("utf8")));
-                this.pid = child.pid;
-                this.exited = once(child, "exit");
-                if (child.pid !== undefined) this.t.req.onProcess?.(child.pid, this.exited);
-                return child;
-              },
-            }
-          : {}),
+        // Started here, as the SDK would: its pid is known (stuck-task detection), and it runs as work below the
+        // server, it and so the agent's commands (the server answers, keeps time and holds the relay link without it).
+        spawnClaudeCodeProcess: (o: SpawnOptions) => {
+          const [command, ...args] = lowPriority([o.command, ...o.args]);
+          const child = spawn(command!, args, {
+            cwd: o.cwd,
+            env: o.env,
+            signal: o.signal,
+            stdio: ["pipe", "pipe", "pipe"],
+            windowsHide: true,
+          });
+          child.stderr.on("data", (d: Buffer) => onStderr(d.toString("utf8")));
+          this.pid = child.pid;
+          this.exited = once(child, "exit");
+          if (child.pid !== undefined) this.t.req.onProcess?.(child.pid, this.exited);
+          return child;
+        },
       },
     });
     void this.loop();

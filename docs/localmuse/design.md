@@ -838,6 +838,14 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     (`~/.local`, pip, uv and npm user prefixes, its own tools) survives restarts and image upgrades. Only
     processes running as `agent` have its `~/.local/bin` on their PATH (sudo's `secure_path`), never the
     server.
+- **Work runs below the server on Linux (2026-12-05).** The server keeps normal priority; every process it
+  starts as work (the engines and so every command the agent runs, the browser and its renderers, the live
+  view's ffmpeg, git for the memory, a move's tar) starts at nice 10 with oom_score_adj 500
+  (`core/low-priority.ts`), and everything it starts inherits both. A hosted machine throttled to its CPU
+  baseline still gives the server the little it needs first (replies, timers, the relay link), and out of
+  memory the kernel kills the work, not the server. The server's own processes (its network link, its flush
+  before a hand-over, the synchronous steps it waits on) keep its priority; `low-priority.test.ts` lists them,
+  so a new spawn can't forget. On a Mac nothing changes (the browser can be the person's own Chrome).
   - **Claude caveat (verified):** a few account calls (profile, usage, fast-mode) go straight to Anthropic
     with the token. If the dummy-token setup breaks because of them, the token is provided through the SDK's
     runtime token callback instead: held in memory, never in environment variables or files. This needs a

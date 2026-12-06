@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, extname, isAbsolute, join, normalize, resolve } from "node:path";
 import { z } from "zod";
+import { lowPriority } from "../../core/low-priority.ts";
 import type { Approvals } from "../../approvals/approvals.ts";
 import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../../permissions/access.ts";
 import { evaluate, type GuardContext } from "../../permissions/guard.ts";
@@ -148,7 +149,7 @@ async function runInLoginShell(command: string, cwd: string, profile?: string) {
   // A login shell, so Homebrew and the user's PATH are there, as in their own Terminal (zsh on a Mac).
   const shell = existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh";
   const argv = profile ? ["/usr/bin/sandbox-exec", "-p", profile, shell, "-lc", command] : [shell, "-lc", command];
-  const p = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const p = Bun.spawn(lowPriority(argv), { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;

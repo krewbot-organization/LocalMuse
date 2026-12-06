@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import { existsSync, mkdirSync } from "node:fs";
 import type { EventHub } from "../core/events.ts";
 import { logger } from "../core/log.ts";
+import { lowPriority } from "../core/low-priority.ts";
 import type { BrowserInfo, Cookie } from "../protocol/models.ts";
 import type { VideoTrack } from "../relay/video-track.ts";
 import { type Challenge, challengeOn, checkboxOf, detectChallenge, widgetLoading } from "./challenge.ts";
@@ -903,7 +904,7 @@ async function downloadedChromium(): Promise<string> {
   log.info("downloading Chromium for the browser");
   // cli.js isn't in playwright-core's exports: find it next to its package.json.
   const cli = join(dirname(require.resolve("playwright-core/package.json")), "cli.js");
-  const p = Bun.spawn([process.execPath, cli, "install", "chromium"], { stdout: "ignore", stderr: "pipe" });
+  const p = Bun.spawn(lowPriority([process.execPath, cli, "install", "chromium"]), { stdout: "ignore", stderr: "pipe" });
   if ((await p.exited) !== 0) throw new Error(`Couldn't download the browser: ${(await new Response(p.stderr).text()).slice(0, 300)}`);
   return exe;
 }
