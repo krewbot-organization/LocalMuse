@@ -12,6 +12,11 @@ export interface SandboxPaths {
   /** KrewBot's private files the agent must never touch (database, secrets, certs, host token). */
   protectedPaths: string[];
   /**
+   * KrewBot's private data folder, closed whole in full access but for the engine's own folders in it (security review
+   * 2026-12-06), as the sandbox's home rule closes it. Absent where the user's files are inside it (the container).
+   */
+  dataDir?: string;
+  /**
    * KrewBot's folders the engine reads but never writes (security audit 2026-12-03, #8 and #65): the run folder, where
    * the sandbox wrappers and profiles are, and the OpenCode guard plugin's folder.
    */
@@ -98,18 +103,48 @@ export const INSTALL_FOLDERS = ["/usr/local", "/opt/homebrew", "/Users/Shared", 
 
 /** Full access still closes these, relative to the home folder: credential stores, read or write. */
 export const FULL_ACCESS_CLOSED = [".ssh", ".aws", ".gnupg", ".netrc", ".config/gh", ".docker/config.json", ".kube", "Library/Keychains"];
-/** And these persistence points, for writing (the last two outside the home folder). */
+/**
+ * And these persistence points, for writing (the last two outside the home folder): what a shell or git runs later
+ * outside any sandbox (security review 2026-12-06: every startup file, and git's config, whose fsmonitor or pager runs).
+ */
 export const FULL_ACCESS_READ_ONLY = [
   "Library/LaunchAgents",
   ".zshrc",
   ".zprofile",
+  ".zshenv",
+  ".zlogin",
+  ".zlogout",
   ".bashrc",
   ".bash_profile",
+  ".bash_login",
+  ".bash_logout",
   ".profile",
+  ".config/fish",
+  ".gitconfig",
+  ".config/git",
   "/Library/LaunchDaemons",
   "/Library/LaunchAgents",
 ];
-const FILES = new Set([".netrc", ".docker/config.json", ".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".profile"]);
+const FILES = new Set([
+  ".netrc",
+  ".docker/config.json",
+  ".zshrc",
+  ".zprofile",
+  ".zshenv",
+  ".zlogin",
+  ".zlogout",
+  ".bashrc",
+  ".bash_profile",
+  ".bash_login",
+  ".bash_logout",
+  ".profile",
+  ".gitconfig",
+]);
+/**
+ * The user's own files, which full access doesn't delete without a card (security review 2026-12-06: `rm -fr ~` wiped
+ * the home folder): nothing in these, and none of the home folder's own folders. Changing a file stays open.
+ */
+export const FULL_ACCESS_KEEP = ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library/Mobile Documents"];
 /**
  * Nothing starts by itself later, in either mode (the forbidden list's persistence group, at the kernel's level,
  * security audit #9): no launchd jobs, no crontab (its files; macOS also refuses a sandboxed setuid crontab).
@@ -177,15 +212,33 @@ ${protectedRules(p)}
 `;
 }
 
-/** Full access: everything, except credential stores, persistence points and KrewBot's private files. */
-export function fullAccessProfile(p: SandboxPaths): string {
+/**
+ * Full access: everything, except credential stores, persistence points, KrewBot's private files, and deleting the
+ * user's own files. A command allowed once on its card (`card`) may delete them: the user read that command.
+ */
+export function fullAccessProfile(p: SandboxPaths, opts: { card?: boolean } = {}): string {
   const at = (rel: string) => {
     const path = q(rel.startsWith("/") ? rel : `${p.home}/${rel}`);
     return FILES.has(rel) ? `(literal ${path})` : `(subpath ${path})`;
   };
+  const sub = (ds: string[]) => ds.map((d) => `(subpath ${q(d)})`).join("\n  ");
+  const data = p.dataDir
+    ? `(deny file-read* file-write* (subpath ${q(p.dataDir)}))
+(allow file-read* file-write*
+  ${sub([...p.writable, p.engineState])})
+${p.readable.length || p.readOnly?.length ? `(allow file-read*\n  ${sub([...p.readable, ...(p.readOnly ?? [])])})` : ""}`
+    : "";
+  const home = q(p.home);
+  const keep = opts.card
+    ? ""
+    : `(deny file-write-unlink
+  (literal ${home}) (regex #"^${p.home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/[^./][^/]*$")
+  ${FULL_ACCESS_KEEP.map(at).join(" ")})`;
   return `(version 1)
 (allow default)
 ${PERSISTENCE}
+${data}
+${keep}
 (deny file-read* file-write*
   ${FULL_ACCESS_CLOSED.map(at).join(" ")})
 (deny file-write*

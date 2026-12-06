@@ -976,6 +976,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     `${paths.db}-wal`,
     `${paths.db}-shm`,
     join(paths.dataDir, "secrets.json"),
+    // The key secrets.json is sealed with where there's no Keychain (security review 2026-12-06).
+    join(paths.dataDir, "secret.key"),
     // Its approval settings: the agent changes them only through settings_update, where loosening asks.
     join(paths.dataDir, "settings.json"),
     paths.certs,
@@ -989,14 +991,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // The whole private data folder is off-limits to the agent's tools. In the container the user folder
   // (workspace, wiki, skills) sits inside it, so there each private entry is protected by name instead.
   const userInsideData = paths.userDir.startsWith(`${paths.dataDir}/`);
-  const privateEntries = [
-    ...protectedPaths,
-    join(paths.dataDir, "secret.key"),
-    paths.engineState,
-    paths.run,
-    engineWrapperDir(paths),
-    guardPluginDir(paths),
-  ];
+  const privateEntries = [...protectedPaths, paths.engineState, paths.run, engineWrapperDir(paths), guardPluginDir(paths)];
   const policy: CompiledPolicy = buildPolicy({
     home,
     protectedDirs: userInsideData
@@ -1023,6 +1018,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       real(guardPluginDir(paths)),
     ],
     protectedPaths,
+    ...(userInsideData ? {} : { dataDir: real(paths.dataDir) }),
     // The sandbox wrappers and the guard plugin: read, never written, in every mode (security audit #8, #65).
     readOnly: [real(paths.run), real(guardPluginDir(paths))],
     closedPorts,
@@ -1775,7 +1771,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
           cwd: paths.workspace,
           tell: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
           // Allow once crosses the boundary, not the forbidden list: credential stores stay closed.
-          profile: () => (useSandbox ? fullAccessProfile(sandboxPaths) : undefined),
+          profile: () => (useSandbox ? fullAccessProfile(sandboxPaths, { card: true }) : undefined),
         })
       : []),
     ...manualTools(),
