@@ -1,0 +1,307 @@
+// "Run on this Mac" (provider mac-local): the model's download, its llama-server, and what Settings → Model shows
+// (ServerInfo.localModel). Nothing here ever reaches a cloud model: while the model downloads or loads, model calls
+// wait (runtime/local/gate.ts), and turns are answered once it's ready.
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { logger } from "../../core/log.ts";
+import { RpcError } from "../../core/errors.ts";
+import type { LocalModelInfo } from "../../protocol/models.ts";
+import { download, LowDiskError, sha256File } from "./download.ts";
+import { LocalGate, type GateTarget } from "./gate.ts";
+import { startLlama, type Loaded } from "./llama-server.ts";
+import {
+  advised,
+  fits,
+  hardware,
+  localModels,
+  MIN_MEMORY_GB,
+  modelUrl,
+  recommended,
+  UNAVAILABLE,
+  type Hardware,
+  type LocalModelSpec,
+} from "./models.ts";
+
+const log = logger("local-model");
+/** Unloaded after this long without model calls, when it isn't kept loaded. */
+export const UNLOAD_AFTER_MS = 10 * 60_000;
+/** A second crash within this long isn't restarted: the turn says so. */
+const CRASH_WINDOW_MS = 10 * 60_000;
+export const OUT_OF_MEMORY = "The model on this Mac ran out of memory.";
+export const NO_ROOM = "There isn't enough free disk space for the model. Free some space, then try again.";
+
+export interface LocalModelDeps {
+  dataDir: string;
+  /** Where llama-server's sandbox profile goes; undefined runs it unsandboxed (not macOS, tests). */
+  runDir?: string;
+  runsOn(): "mac" | "hosted" | "server";
+  /** mac-local is the chosen provider. */
+  active(): boolean;
+  /** The chosen model's id (settings.json model.model); empty: this Mac's pick. */
+  modelId(): string | undefined;
+  keepLoaded(): boolean;
+  /** Something ServerInfo shows changed (progress at most about once a second). */
+  changed(): void;
+  /** The bundled llama-server, if this build has one. */
+  binary?: string;
+  hardware?: Hardware;
+  /**
+   * The Mac's network is one macOS marks expensive or Low Data: a download waits for the person's yes.
+   * TODO: ask the Mac app (it knows NWPath.isExpensive / isConstrained); until then downloads never pause for it.
+   */
+  expensiveNetwork?(): Promise<boolean>;
+  first(session: string | undefined): boolean;
+  activity(session: string | undefined, waiting: boolean): void;
+  now?(): number;
+}
+
+type State = LocalModelInfo["state"];
+
+export class LocalModel {
+  readonly gate: LocalGate;
+  private readonly hw: Hardware;
+  private readonly dir: string;
+  private state: State = "idle";
+  private error?: string;
+  private progress?: NonNullable<LocalModelInfo["download"]> & { startedAt: number; startedFrom: number };
+  private loaded?: { spec: LocalModelSpec; llama: Loaded; target: GateTarget };
+  private pending?: Promise<GateTarget>;
+  /** Set while a download waits for the person's yes on an expensive network. */
+  private resume?: () => void;
+  private allowExpensive = false;
+  private lastCrash = 0;
+  private lastUsed = 0;
+  private stopping = new WeakSet<Loaded>();
+  private timer: ReturnType<typeof setInterval>;
+
+  constructor(private readonly d: LocalModelDeps) {
+    this.hw = d.hardware ?? hardware();
+    this.dir = join(d.dataDir, "models");
+    this.gate = new LocalGate({
+      ready: () => this.ready(),
+      crashed: (t) => this.crashed(t),
+      first: d.first,
+      activity: d.activity,
+      slotsDir: join(this.dir, "slots"),
+      used: () => (this.lastUsed = this.now()),
+    });
+    this.timer = setInterval(() => this.idleCheck(), 60_000);
+    this.timer.unref?.();
+  }
+
+  private now() {
+    return this.d.now?.() ?? Date.now();
+  }
+
+  /** Why this server can't run a model itself, or undefined when it can. */
+  unavailable(): string | undefined {
+    if (this.d.runsOn() !== "mac" || !this.hw.appleSilicon || this.hw.memoryGB < MIN_MEMORY_GB) return UNAVAILABLE;
+    if (!this.d.binary) return "This build of KrewBot doesn't include the local model runtime.";
+    return undefined;
+  }
+
+  private models() {
+    return localModels();
+  }
+
+  /** The model to run: the chosen one, else this Mac's pick. */
+  current(): LocalModelSpec | undefined {
+    const id = this.d.modelId();
+    return (id && this.models().find((m) => m.id === id)) || recommended(this.models(), this.hw);
+  }
+
+  private file(m: LocalModelSpec) {
+    return join(this.dir, m.file);
+  }
+
+  info(): LocalModelInfo {
+    const reason = this.unavailable();
+    const pick = recommended(this.models(), this.hw);
+    return {
+      available: !reason,
+      ...(reason ? { reason } : {}),
+      memoryGB: this.hw.memoryGB,
+      ...(pick && !reason ? { recommended: pick.id } : {}),
+      models: this.models().map((m) => ({
+        id: m.id,
+        name: m.name,
+        sizeBytes: m.sizeBytes,
+        minMemoryGB: m.minMemoryGB,
+        downloaded: existsSync(this.file(m)),
+        fits: fits(m, this.hw),
+        advised: advised(m, this.hw),
+        ...(m.note ? { note: m.note } : {}),
+      })),
+      state: this.state,
+      ...(this.progress ? { download: { ...withoutStart(this.progress) } } : {}),
+      keepLoaded: this.d.keepLoaded(),
+      ...(this.error ? { error: this.error } : {}),
+    };
+  }
+
+  /**
+   * Settings → Model picked "Run on this Mac" (or another of its models): checked, and its download and load
+   * started without waiting. Returns the model's id (the Mac's pick when none was given).
+   */
+  choose(id: string | undefined): string {
+    const reason = this.unavailable();
+    if (reason) throw RpcError.conflict(reason);
+    const m = id ? this.models().find((x) => x.id === id) : recommended(this.models(), this.hw);
+    if (!m) throw RpcError.invalidParams(id ? `There's no model named ${id} to run on this Mac` : UNAVAILABLE);
+    if (!fits(m, this.hw)) throw RpcError.conflict(`${m.name} is too big for this Mac's memory: it would freeze the Mac.`);
+    return m.id;
+  }
+
+  /** The chosen model changed, or it was chosen: start getting it ready (its download, then its load). */
+  prepare() {
+    if (!this.d.active() || this.unavailable()) return;
+    void this.ready().catch(() => {});
+  }
+
+  /** llama-server for the current model, once downloaded, checked and loaded. Shared by every waiting call. */
+  ready(): Promise<GateTarget> {
+    const m = this.current();
+    if (this.loaded && this.loaded.spec.id === m?.id) return Promise.resolve(this.loaded.target);
+    this.pending ??= this.getReady().finally(() => (this.pending = undefined));
+    return this.pending;
+  }
+
+  private async getReady(): Promise<GateTarget> {
+    const reason = this.unavailable();
+    if (reason) throw new Error(reason);
+    if (!this.d.active()) throw new Error("Run on this Mac isn't the chosen model.");
+    const m = this.current();
+    if (!m) throw new Error(UNAVAILABLE);
+    if (this.loaded && this.loaded.spec.id !== m.id) this.unload();
+    this.error = undefined;
+    try {
+      mkdirSync(this.dir, { recursive: true });
+      if (!existsSync(this.file(m))) await this.download(m);
+      this.set("loading");
+      // Checked before every load: a changed file never runs.
+      if ((await sha256File(this.file(m))) !== m.sha256) {
+        rmSync(this.file(m), { force: true });
+        throw new Error("The model file was damaged, so it was deleted. Choose the model again to download it.");
+      }
+      const llama = await startLlama({ binary: this.d.binary!, model: m, file: this.file(m), slotsDir: join(this.dir, "slots"), runDir: this.d.runDir });
+      const target = { url: llama.url, key: llama.key, slots: m.slots };
+      this.loaded = { spec: m, llama, target };
+      this.lastUsed = this.now();
+      void llama.exited.then(() => {
+        if (this.stopping.has(llama) || this.loaded?.llama !== llama) return;
+        // Crashed: the next call loads it again (once silently: crashed()).
+        this.loaded = undefined;
+        this.set("idle");
+      });
+      this.set("ready");
+      return target;
+    } catch (err) {
+      this.error = err instanceof LowDiskError ? NO_ROOM : err instanceof Error ? err.message : String(err);
+      this.set("error");
+      throw new Error(this.error);
+    }
+  }
+
+  private async download(m: LocalModelSpec) {
+    const startedAt = this.now();
+    this.progress = { modelId: m.id, received: 0, total: m.sizeBytes, startedAt, startedFrom: 0 };
+    this.set("downloading");
+    if (!this.allowExpensive && (await this.d.expensiveNetwork?.())) await this.pause("expensive_network");
+    for (;;) {
+      try {
+        await download(modelUrl(m), this.file(m), {
+          sha256: m.sha256,
+          size: m.sizeBytes,
+          signal: new AbortController().signal,
+          onProgress: (received, total) => {
+            const p = this.progress!;
+            if (!p.received && received) p.startedFrom = received; // resumed: the speed counts from here
+            const rate = (received - p.startedFrom) / Math.max(1, (this.now() - p.startedAt) / 1000);
+            this.progress = { ...p, received, total, ...(rate > 0 && total ? { etaSeconds: Math.round((total - received) / rate) } : {}) };
+            this.d.changed();
+          },
+        });
+        break;
+      } catch (err) {
+        if (!(err instanceof LowDiskError)) throw err;
+        await this.pause("low_disk");
+      }
+    }
+    this.progress = undefined;
+  }
+
+  /** The download waits until localModel.resumeDownload (the person's yes, or room made on the disk). */
+  private async pause(why: "expensive_network" | "low_disk") {
+    this.progress = { ...this.progress!, paused: why };
+    if (why === "low_disk") this.error = NO_ROOM;
+    this.d.changed();
+    await new Promise<void>((r) => (this.resume = r));
+    this.error = undefined;
+    const { paused: _, ...p } = this.progress!;
+    this.progress = p as typeof this.progress;
+    this.d.changed();
+  }
+
+  /** "Download anyway" (an expensive network), or try again after freeing disk space. */
+  resumeDownload() {
+    this.allowExpensive = true;
+    const r = this.resume;
+    this.resume = undefined;
+    r?.();
+    if (!r) this.prepare();
+  }
+
+  private async crashed(target: GateTarget): Promise<void> {
+    if (this.loaded?.target === target) this.unload();
+    const now = this.now();
+    if (now - this.lastCrash < CRASH_WINDOW_MS) throw new Error(OUT_OF_MEMORY);
+    this.lastCrash = now;
+    log.warn("llama-server stopped during a call; starting it again");
+    await this.ready();
+  }
+
+  /** Stops llama-server (provider switched, idle, another model). */
+  unload() {
+    const l = this.loaded;
+    if (!l) return;
+    this.loaded = undefined;
+    this.stopping.add(l.llama);
+    l.llama.stop();
+    this.set("idle");
+  }
+
+  /** Settings → Model's Delete: not the model in use. */
+  delete(id: string) {
+    const m = this.models().find((x) => x.id === id);
+    if (!m) throw RpcError.invalidParams(`There's no model named ${id}`);
+    if (this.d.active() && this.current()?.id === id) throw RpcError.conflict(`${m.name} is the model in use: choose another one first.`);
+    rmSync(this.file(m), { force: true });
+    rmSync(`${this.file(m)}.part`, { force: true });
+    this.d.changed();
+  }
+
+  private idleCheck() {
+    if (!this.loaded) return;
+    if (!this.d.active()) return this.unload();
+    if (!this.d.keepLoaded() && !this.gate.busy && this.now() - this.lastUsed >= UNLOAD_AFTER_MS) {
+      log.info("unloading the model after 10 minutes unused");
+      this.unload();
+    }
+  }
+
+  private set(state: State) {
+    if (this.state === state) return;
+    this.state = state;
+    this.d.changed();
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    this.unload();
+  }
+}
+
+function withoutStart<T extends { startedAt: number; startedFrom: number }>(p: T): Omit<T, "startedAt" | "startedFrom"> {
+  const { startedAt: _a, startedFrom: _b, ...rest } = p;
+  return rest;
+}

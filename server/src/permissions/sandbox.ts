@@ -177,6 +177,40 @@ ${protectedRules(p)}
 `;
 }
 
+/**
+ * llama-server ("Run on this Mac"): deny-by-default. It runs its binary and reads its dylibs, reads the models
+ * folder, reads and writes its slot files, listens on this machine only and connects nowhere; Metal (the GPU) is
+ * allowed: IOKit's GPU clients and the Metal compiler service, and the temp folders where Metal keeps its shader
+ * cache. shortcut: the GPU rules are from Metal's documented needs, not yet watched on an Apple Silicon Mac; if
+ * llama-server can't reach the GPU there, its log names the denied operation to add.
+ */
+export function modelServerProfile(p: { binDir: string; models: string; slots: string }): string {
+  return `(version 1)
+(deny default)
+(allow process-exec (subpath ${q(p.binDir)}))
+(allow signal (target self))
+(allow sysctl-read)
+(allow file-read-metadata)
+(allow file-read-data (literal "/"))
+(allow file-read*
+  (subpath "/usr/lib") (subpath "/System") (subpath "/private/var/db/dyld") (subpath "/Library/Preferences/Logging")
+  (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/dtracehelper")
+  (subpath ${q(p.binDir)}) (subpath ${q(p.models)}))
+(allow file-read* file-write*
+  (subpath ${q(p.slots)}) (subpath "/private/var/folders") (subpath "/private/tmp")
+  (literal "/dev/null"))
+(allow iokit-open)
+(allow mach-lookup
+  (global-name "com.apple.MTLCompilerService") (global-name "com.apple.gpumemd.source")
+  (global-name "com.apple.system.notification_center") (global-name "com.apple.logd") (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.opendirectoryd.libinfo"))
+(allow ipc-posix-shm-read* (ipc-posix-name "apple.shm.notification_center"))
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+(allow system-socket)
+`;
+}
+
 /** Full access: everything, except credential stores, persistence points and KrewBot's private files. */
 export function fullAccessProfile(p: SandboxPaths): string {
   const at = (rel: string) => {

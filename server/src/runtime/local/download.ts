@@ -1,0 +1,76 @@
+// A model's download: resumed where it stopped (a quit, a sleep, a dropped network) with an HTTP range, checked
+// against its pinned SHA-256 at the end, and only started with room on the disk for it and 2 GB more.
+import { createReadStream, existsSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { dirname } from "node:path";
+
+/** Free space kept on top of the model. */
+export const DISK_HEADROOM = 2 * 2 ** 30;
+
+export class LowDiskError extends Error {
+  constructor(readonly needed: number) {
+    super("Not enough free disk space for the model");
+  }
+}
+
+export async function sha256File(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+}
+
+/** Bytes free on the disk holding `dir`. */
+export function freeBytes(dir: string): number {
+  const s = statfsSync(dir);
+  return Number(s.bavail) * Number(s.bsize);
+}
+
+/**
+ * Downloads `url` to `dest` (through `dest.part`, kept between attempts). `size` is the expected size (0: unknown
+ * until the server says). Resolves once `dest` is complete and matches `sha256`; a file that doesn't match is
+ * deleted and the download fails.
+ */
+export async function download(
+  url: string,
+  dest: string,
+  o: { sha256: string; size: number; signal: AbortSignal; onProgress(received: number, total: number): void; free?: (dir: string) => number },
+): Promise<void> {
+  const part = `${dest}.part`;
+  let have = existsSync(part) ? statSync(part).size : 0;
+  if (o.size && (o.free ?? freeBytes)(dirname(dest)) < o.size - have + DISK_HEADROOM) throw new LowDiskError(o.size - have + DISK_HEADROOM);
+  const res = await fetch(url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: o.signal });
+  if (res.status === 416 && have) {
+    // The part is already whole (the last run stopped before checking it).
+  } else if (!res.ok || !res.body) {
+    throw new Error(`The model's download failed (HTTP ${res.status})`);
+  } else {
+    // A server that ignores the range sends it all again: start over.
+    if (res.status !== 206) have = 0;
+    const length = Number(res.headers.get("content-length") ?? 0);
+    const total = length ? have + length : o.size;
+    const file = await open(part, have ? "a" : "w");
+    try {
+      let received = have;
+      let told = 0;
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+        await file.write(chunk);
+        received += chunk.length;
+        // About once a second, for ServerInfo.
+        if (Date.now() - told >= 1000) {
+          told = Date.now();
+          o.onProgress(received, total);
+        }
+      }
+      o.onProgress(received, total);
+    } finally {
+      await file.close();
+    }
+  }
+  const sum = await sha256File(part);
+  if (sum !== o.sha256.toLowerCase()) {
+    rmSync(part, { force: true });
+    throw new Error("The downloaded model didn't match its checksum; it was deleted. Try again.");
+  }
+  renameSync(part, dest);
+}

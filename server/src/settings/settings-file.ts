@@ -104,6 +104,26 @@ export const SettingsSchema = Type.Object(
         { additionalProperties: false },
       ),
     ),
+    localModel: Type.Optional(
+      Type.Object(
+        {
+          url: Type.Optional(
+            Type.String({
+              maxLength: 500,
+              description:
+                'Your model server (provider model-server): an OpenAI-compatible server the user runs, e.g. "http://ollama:11434" (http:// only to this machine or a private network, https:// otherwise). Its key, if it needs one, is a secret: `krewbot secret set model-server-key`. Only the user changes this',
+            }),
+          ),
+          keepLoaded: Type.Optional(
+            Type.Boolean({
+              description:
+                "Run on this Mac (provider mac-local): keep the model in memory (default true); false unloads it after 10 minutes without model calls, and the next reply waits while it loads",
+            }),
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
     fullAccess: Type.Optional(Type.Boolean({ description: "The assistant works outside its sandbox (manual: access)" })),
     timeZone: Type.Optional(
       Type.String({
