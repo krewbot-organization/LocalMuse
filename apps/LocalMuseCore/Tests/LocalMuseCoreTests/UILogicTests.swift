@@ -105,7 +105,23 @@ final class UILogicTests: XCTestCase {
         var server = ModelChoice(provider: .modelServer, model: "qwen3:8b")
         XCTAssertFalse(server.isComplete, "needs the server's address")
         server.serverURL = "http://ollama:11434"
+        XCTAssertFalse(server.isComplete, "not connected yet: Save would switch to a server that may not answer")
+        server.listedServer = "http://other:11434"
+        XCTAssertFalse(server.isComplete, "another server listed its models, not this one")
+        server.listedServer = "http://ollama:11434"
         XCTAssertTrue(server.isComplete)
+    }
+
+    /// Seen on a test Mac: Run on this Mac's model "test" showed in the model server's fields, ready to be saved.
+    func testAnotherProviderStartsOnItsOwnModels() {
+        var choice = ModelChoice(provider: .macLocal, model: "test", fastModel: "test")
+        choice.pick(.modelServer)
+        XCTAssertEqual([choice.model, choice.fastModel], ["", ""])
+        choice.model = "qwen3:8b"
+        choice.pick(.macLocal)
+        XCTAssertEqual([choice.model, choice.fastModel], ["test", "test"], "its own come back")
+        choice.pick(.modelServer)
+        XCTAssertEqual(choice.model, "qwen3:8b")
     }
 
     /// Seen on a test Mac: a test model set with launchctl setenv never reached the server the app starts.

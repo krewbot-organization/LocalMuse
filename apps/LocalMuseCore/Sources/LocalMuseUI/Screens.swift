@@ -475,15 +475,29 @@ struct ModelChoice {
     /// Your model server: its address, and a key typed to replace the saved one (empty: kept).
     var serverURL = ""
     var serverKey = ""
+    /// The model server whose models were listed (its Connect succeeded): only then are its models picked.
+    var listedServer: String?
+    /// The models picked for the providers switched away from: one provider's model ids don't run on another.
+    var parked: [ModelProvider: (model: String, fastModel: String)] = [:]
 
     var keepsToken: Bool { saved == provider }
+    var serverConnected: Bool { listedServer != nil && listedServer == serverURL.trimmingCharacters(in: .whitespaces) }
+
+    /// Another provider's tile: it starts on its own models (seen: Run on this Mac's "test" in the model server's
+    /// fields), and this one's come back when it's picked again.
+    mutating func pick(_ p: ModelProvider) {
+        guard p != provider else { return }
+        parked[provider] = (model, fastModel)
+        (model, fastModel) = parked[p] ?? ("", "")
+        provider = p
+    }
 
     var isComplete: Bool {
         // A ChatGPT plan is connected by signing in (that saves it); once it is, another of its models is a choice.
         (provider != .chatgptSubscription || (keepsToken && !model.trimmingCharacters(in: .whitespaces).isEmpty))
             && (!provider.needsToken || token.trimmingCharacters(in: .whitespaces).count >= 10 || keepsToken)
             && !(provider.needsModel && model.trimmingCharacters(in: .whitespaces).isEmpty)
-            && (provider != .modelServer || !serverURL.trimmingCharacters(in: .whitespaces).isEmpty)
+            && (provider != .modelServer || serverConnected)
     }
 
     /// The voice calls' model to save: it belongs to the provider in use, so another provider starts on its chats' model.
@@ -606,7 +620,7 @@ struct ModelFields: View {
         if !providers.isEmpty {
         LazyVGrid(columns: Self.columns, spacing: 8) {
             ForEach(providers, id: \.self) { p in
-                Button { choice.provider = p } label: {
+                Button { choice.pick(p) } label: {
                     HStack(spacing: 8) {
                         ConnectionIcon(id: p.logo, size: 24)
                         Text(p.label).font(.callout).lineLimit(2).multilineTextAlignment(.leading)
@@ -636,7 +650,7 @@ struct ModelFields: View {
                 LocalModelList(info: local, selected: choice.model) { choice.model = $0 }
             }
         } else if choice.provider == .modelServer, let session {
-            ModelServerFields(session: session, url: $choice.serverURL, key: $choice.serverKey)
+            ModelServerFields(session: session, url: $choice.serverURL, key: $choice.serverKey) { choice.listedServer = $0 }
         }
         if choice.provider.signsIn, let session {
             // A subscription connects by signing in; the Claude token can still be pasted (a Mac without a browser).
@@ -661,8 +675,8 @@ struct ModelFields: View {
                       offersDefault: choice.provider.offersDefaultModel)
             ModelMenu(session: session, provider: choice.provider, title: "Check-ins, Feed and titles", model: $choice.fastModel,
                       defaultModel: choice.provider.fastModelDefault(chats: choice.model), defaultNote: nil)
-        } else if !choice.provider.signsIn && choice.provider != .macLocal {
-            // A model server's list is asked again once its address is saved.
+        } else if !choice.provider.signsIn && choice.provider != .macLocal && (choice.provider != .modelServer || choice.serverConnected) {
+            // A model server's models once it's connected and has listed them; its list is asked again then.
             Group {
                 ModelSearchField(session: session, provider: choice.provider, model: $choice.model,
                                  placeholder: choice.provider.defaultModel.map { "Model for chats (default \($0))" } ?? "Model for chats, e.g. gpt-5 or vendor/model")

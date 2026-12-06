@@ -204,6 +204,8 @@ struct ModelServerFields: View {
     let session: Session
     @Binding var url: String
     @Binding var key: String
+    /// The saved server's address once it listed its models (nil: none listed).
+    var listed: ((String?) -> Void)? = nil
     @State private var saving = false
     @State private var error: String?
 
@@ -218,6 +220,12 @@ struct ModelServerFields: View {
             .keyboardType(.URL)
             #endif
             .accessibilityIdentifier("modelServer.url")
+            .task(id: server?.url) {
+                guard let listed else { return }
+                guard let url = server?.url else { return listed(nil) }
+                let models = await session.listModels(.modelServer)
+                listed(models.isEmpty ? nil : url)
+            }
         museSecureField(server?.hasKey == true ? "Key saved (paste to replace)" : "Key (optional)", text: $key)
         HStack(spacing: 10) {
             Button("Connect") { connect() }
