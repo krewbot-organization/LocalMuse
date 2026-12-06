@@ -1,0 +1,3 @@
+[test]
+# Sets the per-test default timeout (see the file).
+preload = ["./test/support/preload.ts"]

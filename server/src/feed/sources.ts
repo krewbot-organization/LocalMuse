@@ -1,0 +1,114 @@
+import { type AccountsApi, hasCalendar, hasMail } from "../mail/accounts-api.ts";
+import { AccountApiError } from "../mail/types.ts";
+import type { FeedSourceType } from "../protocol/models.ts";
+import type { SearchLog } from "../search/search-log.ts";
+import type { AppLinkLog } from "./app-links.ts";
+import { normalizeUrl } from "../search/web-search.ts";
+
+/** A source the server confirmed exists, with the link and label taken from the source itself. */
+export interface CheckedSource {
+  sourceType: FeedSourceType;
+  sourceRef: string;
+  sourceUrl?: string;
+  sourceLabel?: string;
+  /** Web posts: the search that found the page. */
+  searchQuery?: string;
+}
+
+/** Confirms a Feed post's source is real before it is shown (feed-design.md §5); returns a refusal otherwise. */
+export interface FeedSources {
+  /** `turnId` is the turn or pass posting: a web page must be one of its own search results. */
+  check(sourceRef: string, turnId: string): Promise<CheckedSource | string>;
+}
+
+/**
+ * Gmail threads and Calendar events, looked up in each connected account; web pages, which must be in
+ * the posting pass's own search results (the link and query come from there, never from the model).
+ */
+export class CheckedFeedSources implements FeedSources {
+  constructor(
+    private readonly accounts: AccountsApi,
+    private readonly api: AccountsApi,
+    private readonly searches: SearchLog,
+    private readonly appLinks?: AppLinkLog,
+    /** The mail and calendar apps on for the Feed (Gmail through Composio…), by name. */
+    private readonly mailApps?: () => string[],
+  ) {}
+
+  async check(sourceRef: string, turnId: string): Promise<CheckedSource | string> {
+    const m = sourceRef.match(/^(gmail|cal|web|app):(.+)$/);
+    if (!m) return `source_ref must be app:<url>, gmail:<threadId>, cal:<eventId> or web:<url>, got "${sourceRef}"`;
+    const [, kind, id] = m as unknown as [string, string, string];
+    if (kind === "web") return this.web(id, turnId);
+    if (kind === "app") return this.app(id, turnId);
+    const accounts = this.accounts.list().filter((a) => a.status === "ok" && (kind === "gmail" ? hasMail(a) : hasCalendar(a)));
+    // A Gmail thread this run read through an app (Composio's Gmail): its own link, built from its id. With only
+    // the app connected, "gmail:<id>" was refused as "No mail or calendar account is connected", and the
+    // assistant told the user their mail wasn't connected (beta feedback 2026-11-25/26).
+    const viaApp = kind === "gmail" ? this.appLinks?.found(turnId, `https://mail.google.com/mail/#all/${id}`) : undefined;
+    const fromApp = (link: NonNullable<typeof viaApp>): CheckedSource => ({
+      sourceType: "app",
+      sourceRef: `app:${link.url}`,
+      sourceUrl: link.url,
+      sourceLabel: `${link.app} · ${link.host.replace(/^www\./, "")}`,
+    });
+    if (!accounts.length) {
+      if (viaApp) return fromApp(viaApp);
+      const apps = this.mailApps?.() ?? [];
+      return apps.length
+        ? `Mail and calendars here come through ${apps.join(", ")} (an app, not an account), so "${kind}:" ids aren't looked up: post with app:<the item's own link from a read in this run>. A Gmail thread's link is https://mail.google.com/mail/#all/<threadId>, once this run has read it.`
+        : "No mail or calendar account or app is connected.";
+    }
+    for (const a of accounts) {
+      try {
+        if (kind === "gmail") {
+          const t = await this.api.threadInfo(a.id, id);
+          // A mail thread in an IMAP account (`gmail:` is the name from before Composio): no web page to link to.
+          return { sourceType: "gmail", sourceRef, sourceLabel: senderName(t.from) };
+        }
+        const e = await this.api.getEvent(a.id, id);
+        return { sourceType: "calendar", sourceRef, ...(e.htmlLink ? { sourceUrl: e.htmlLink } : {}), sourceLabel: a.email };
+      } catch (err) {
+        if (!(err instanceof AccountApiError && (err.status === 404 || err.status === 400))) throw err;
+      }
+    }
+    if (viaApp) return fromApp(viaApp);
+    return `There's no ${kind === "gmail" ? "mail thread" : "calendar event"} "${id}" in the connected accounts.`;
+  }
+
+  /** An item's own link from one of this run's app reads: the post shows the link's real host. */
+  private app(url: string, turnId: string): CheckedSource | string {
+    const link = this.appLinks?.found(turnId, url);
+    if (!link)
+      return "App posts must use an item's own link (its url / html_url / webLink field, or display_url for Gmail and Google Calendar) from an app read in this run; read the item first and use that field as it is.";
+    return {
+      sourceType: "app",
+      sourceRef: `app:${link.url}`,
+      sourceUrl: link.url,
+      sourceLabel: `${link.app} · ${link.host.replace(/^www\./, "")}`,
+    };
+  }
+
+  private web(url: string, turnId: string): CheckedSource | string {
+    const key = normalizeUrl(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+    if (!key) return `"${url}" isn't a web address.`;
+    const page = this.searches.found(turnId, key);
+    if (!page) return "Web posts must be about a page from your own web search results in this run; search first and use a result's URL.";
+    return {
+      sourceType: "web",
+      sourceRef: `web:${key}`,
+      sourceUrl: page.url,
+      sourceLabel: new URL(page.url).hostname.replace(/^www\./, ""),
+      searchQuery: page.query,
+    };
+  }
+}
+
+/** "Anna Rossi <anna@acme.com>" → "Anna Rossi"; a bare address stays as it is. */
+function senderName(from: string): string {
+  const name = from
+    .replace(/<[^>]*>/, "")
+    .replace(/"/g, "")
+    .trim();
+  return (name || from).slice(0, 100);
+}

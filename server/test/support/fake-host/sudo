@@ -1,0 +1,4 @@
+#!/bin/bash
+# The fake machine's sudo: runs the command as is.
+[ "$1" = "-n" ] && shift
+exec "$@"

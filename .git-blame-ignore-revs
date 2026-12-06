@@ -1,0 +1,3 @@
+# Formatting-only commits (git blame --ignore-revs-file, and GitHub's blame view).
+# Format the server with Prettier
+8af3cd4bcb2b80d4f12dd8c2d2dacd6d6b1d2bb4

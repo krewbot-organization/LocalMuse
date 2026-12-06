@@ -1,0 +1,561 @@
+{
+  "about": "Assistant → cloud message vectors from the cloud's protocol. Keys are the cloud's signed-message test keys; the assistant's is keys.assistant. Each case: check `jws` as `kind` for `assistant` (its aid, current generation and any pending one) at `now`, with `lastHeartbeat` when given.",
+  "keys": {
+    "assistant": {
+      "id": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+      "publicJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "DWr32F0fr_sI5cEiBASKZ0cSPfmNnOJYAGUGRKr51jU",
+        "y": "LIjqHomoxYrRtdNSLxgHlolRtXE8vTflIvaneYr13Yg"
+      },
+      "privateJwk": {
+        "crv": "P-256",
+        "d": "LhYXA7hvsKVwZLUOW6FNFR_tSOyR1XQnI9_WCN3iWxU",
+        "kty": "EC",
+        "x": "DWr32F0fr_sI5cEiBASKZ0cSPfmNnOJYAGUGRKr51jU",
+        "y": "LIjqHomoxYrRtdNSLxgHlolRtXE8vTflIvaneYr13Yg"
+      }
+    },
+    "other": {
+      "id": "U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ",
+      "publicJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "4ntVx-5Sn7s2PyuEuH4KCxWBhPXGOGkVnvHMrYDDuA8",
+        "y": "eYJX807jRxncjdE3CvZWlvW1Dd7CuhOdNPFk1Nb191s"
+      },
+      "privateJwk": {
+        "crv": "P-256",
+        "d": "37iCWnSZuVS-GFacP8BcbyArofBTs99zsMly06fKqAE",
+        "kty": "EC",
+        "x": "4ntVx-5Sn7s2PyuEuH4KCxWBhPXGOGkVnvHMrYDDuA8",
+        "y": "eYJX807jRxncjdE3CvZWlvW1Dd7CuhOdNPFk1Nb191s"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "heartbeat",
+      "kind": "lm-heartbeat",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWhlYXJ0YmVhdCIsImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IkRXcjMyRjBmcl9zSTVjRWlCQVNLWjBjU1BmbU5uT0pZQUdVR1JLcjUxalUiLCJ5IjoiTElqcUhvbW94WXJSdGROU0x4Z0hsb2xSdFhFOHZUZmxJdmFuZVlyMTNZZyJ9fQ.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1fQ.xnmsME0aw40hVApWuL8nnVjnlTFAXaL0deAR_y-dYjGLpmqT9aS-02V-Kks7PIjQh8H98obSL4PTgNx3YAIt4w",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395
+        }
+      }
+    },
+    {
+      "name": "heartbeat newer than the last",
+      "kind": "lm-heartbeat",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWhlYXJ0YmVhdCIsImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IkRXcjMyRjBmcl9zSTVjRWlCQVNLWjBjU1BmbU5uT0pZQUdVR1JLcjUxalUiLCJ5IjoiTElqcUhvbW94WXJSdGROU0x4Z0hsb2xSdFhFOHZUZmxJdmFuZVlyMTNZZyJ9fQ.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1fQ.GxsKCQlS4OS8y6FeduNU8J1WwpaSkNBUKrNOr4dS88kJJeLBp53eaIHlRuC1dPPAbZFUpwYrZFa0DomNOyjtMQ",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "lastHeartbeat": 1794470335,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395
+        }
+      }
+    },
+    {
+      "name": "heartbeat not newer than the last",
+      "kind": "lm-heartbeat",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWhlYXJ0YmVhdCIsImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IkRXcjMyRjBmcl9zSTVjRWlCQVNLWjBjU1BmbU5uT0pZQUdVR1JLcjUxalUiLCJ5IjoiTElqcUhvbW94WXJSdGROU0x4Z0hsb2xSdFhFOHZUZmxJdmFuZVlyMTNZZyJ9fQ.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1fQ.-y3w_jv3GmDoMp_pZNRwWQnyNqslAomSsU8XNRacjEW8shWD8CXS6W_OAUXyPhGijB-FCnQmXRcRcZa1-1o83g",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "lastHeartbeat": 1794470395,
+      "expect": {
+        "ok": false,
+        "error": "stale"
+      }
+    },
+    {
+      "name": "idle with work due",
+      "kind": "lm-idle",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWlkbGUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwibmV4dER1ZUF0IjoxNzk0NDcyMjAwLCJuZXh0VXNlckR1ZUF0IjoxNzk0NDc3NjAwLCJsYXN0VXNlQXQiOjE3OTQzODQwMDB9.SvgxvpWBM3hHs8bnlgF-h0WvX5Uxoxb4dY3QCdAY1riFjGOCNAEeI93n3mIaedH1CdT0Si8ZkBl0ukq8zUpQ2w",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395,
+          "nonce": "n-0b6f2c",
+          "nextDueAt": 1794472200,
+          "nextUserDueAt": 1794477600,
+          "lastUseAt": 1794384000
+        }
+      }
+    },
+    {
+      "name": "idle with nothing due, never used",
+      "kind": "lm-idle",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWlkbGUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwibmV4dER1ZUF0IjpudWxsLCJuZXh0VXNlckR1ZUF0IjpudWxsLCJsYXN0VXNlQXQiOm51bGx9.8NC7zkG7fz2nzCdgctyQisLGqZtEfhY6OqRRfbGFucKfgJYauHifCwxmo8WBghUaR4AGDSnFAmubX0RQX4Q5pQ",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395,
+          "nonce": "n-0b6f2c",
+          "nextDueAt": null,
+          "nextUserDueAt": null,
+          "lastUseAt": null
+        }
+      }
+    },
+    {
+      "name": "idle from an assistant that doesn't report its last use",
+      "kind": "lm-idle",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWlkbGUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwibmV4dER1ZUF0IjpudWxsLCJuZXh0VXNlckR1ZUF0IjpudWxsfQ.o-yf-Q0nnqDpeXJLLBYcExGkhONXvcRaWTnwngqmZv9l5_eiYhzuGCt_fI5WLeuRezr6gHHpouVa2_9gPz8dfg",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395,
+          "nonce": "n-0b6f2c",
+          "nextDueAt": null,
+          "nextUserDueAt": null
+        }
+      }
+    },
+    {
+      "name": "idle with a last use that isn't a number",
+      "kind": "lm-idle",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWlkbGUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwibmV4dER1ZUF0IjpudWxsLCJuZXh0VXNlckR1ZUF0IjpudWxsLCJsYXN0VXNlQXQiOiJ5ZXN0ZXJkYXkifQ._RGYtnMN-ncmPlGV8lxcPRRmj_xrdSVAJFdZtJKLHosRMzDYRHLiByUzq3Ad-ky1uslKOc9OqVjQXsU3RsuLGg",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "name": "idle without nextUserDueAt",
+      "kind": "lm-idle",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWlkbGUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwibmV4dER1ZUF0IjoxNzk0NDcyMjAwfQ.BCMb7hKjKJt7L2LLVkCkXEAZrZUqY7A_WsiZ6DolkOcBqFf8eETg8RX_1SIaTy0EKrUN0m16SH0S7eLc3VgJFQ",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "name": "idle with a due time that isn't a number",
+      "kind": "lm-idle",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWlkbGUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwibmV4dER1ZUF0Ijoic29vbiIsIm5leHRVc2VyRHVlQXQiOm51bGx9.S_KL-XMO0omyZWvkacd2BId3fywGF02Eq5bvKlJTG0WVw6DoME_RBQYQCxJk4Zp6rtcKzDwYHEAvsNnTf7P1FA",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "name": "device list (up report)",
+      "kind": "lm-devices",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWRldmljZXMiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwiZGlkcyI6WyJVNXZ6VnNJM25IU285NWNNRjBpT2pudmltOU1XV19tSmRjTWx0WlZOWVlRIl19.wRiGugQKJytkYgwMm1TGGPuSRQ2JwhVzhLoxR8RsKxPgOn2j3ImIoad1SYtbPclSt6LuSIzyO9GIkZm4VLCzkg",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395,
+          "nonce": "n-0b6f2c",
+          "dids": [
+            "U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ"
+          ]
+        }
+      }
+    },
+    {
+      "name": "device list with spent invites",
+      "kind": "lm-devices",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWRldmljZXMiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwiZGlkcyI6WyJVNXZ6VnNJM25IU285NWNNRjBpT2pudmltOU1XV19tSmRjTWx0WlZOWVlRIl0sInNwZW50SW50cm9zIjpbIjBmMWUyZDNjLWludHJvLWp0aSJdfQ.w7rqhukkgyS6QxXb4736jP8GIcXJeswRVg0TCFbv0uxI8BTQbHbCJhL-zXhlPJapkRENJFDMw9BIM0Dm39ghyw",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395,
+          "nonce": "n-0b6f2c",
+          "dids": [
+            "U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ"
+          ],
+          "spentIntros": [
+            "0f1e2d3c-intro-jti"
+          ]
+        }
+      }
+    },
+    {
+      "name": "device list with names",
+      "kind": "lm-devices",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWRldmljZXMiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwiZGlkcyI6WyJVNXZ6VnNJM25IU285NWNNRjBpT2pudmltOU1XV19tSmRjTWx0WlZOWVlRIl0sIm5hbWVzIjp7IlU1dnpWc0kzbkhTbzk1Y01GMGlPam52aW05TVdXX21KZGNNbHRaVk5ZWVEiOiJpUGhvbmUgKDIpIn19.yj0fXoI6Yf46PvRQGC0O44HtFnSY6zoyMoR5B7iLqn09nfS2epq-M6ZcDZoImFl7epi1S7kLpKMJjYRu14wBTQ",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395,
+          "nonce": "n-0b6f2c",
+          "dids": [
+            "U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ"
+          ],
+          "names": {
+            "U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ": "iPhone (2)"
+          }
+        }
+      }
+    },
+    {
+      "name": "device list with the assistant's name",
+      "kind": "lm-devices",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWRldmljZXMiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwiZGlkcyI6WyJVNXZ6VnNJM25IU285NWNNRjBpT2pudmltOU1XV19tSmRjTWx0WlZOWVlRIl0sImFzc2lzdGFudE5hbWUiOiJKdW5vIn0.imchE4fhfMu4Mky7h1VC7934w6ov6Tl_Mh-A00vxw5oCOz8ByQjFjVjJspjeeFvmV48aucNq4Uqo6wrRJwUO7w",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395,
+          "nonce": "n-0b6f2c",
+          "dids": [
+            "U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ"
+          ],
+          "assistantName": "Juno"
+        }
+      }
+    },
+    {
+      "name": "device list, none paired",
+      "kind": "lm-devices",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWRldmljZXMiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwiZGlkcyI6W119.v7qXh_k3ktA3qqiwq0XGtq-P5eEV7jYrMTIleTwsqxoYAZjYkm-JP59Q7etrz4Hr9yf9KpRDjzgcFZ_7StjVGA",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395,
+          "nonce": "n-0b6f2c",
+          "dids": []
+        }
+      }
+    },
+    {
+      "name": "device list with a malformed did",
+      "kind": "lm-devices",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWRldmljZXMiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwiZGlkcyI6WyJub3QtYS1kaWQiXX0.cEN5-cAu6CEZOSe2IBvXEMLRpy15o7Ve2SpIk0kVshyY4zsdFBPlj05sbvDWQ603ItPNqAT-1C9845INAykLWA",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "name": "without a nonce",
+      "kind": "lm-devices",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWRldmljZXMiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJkaWRzIjpbXX0.EUEm40bLvE5uxziMU4THkVOVFVQ6UPI0qMIaqpVjx0MVaMZVE-tGMNtQAw11Mj_VKUwyTQBGE5tuLKkhnLFhkw",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "name": "without a generation",
+      "kind": "lm-idle",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWlkbGUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4iLCJuZXh0RHVlQXQiOm51bGwsIm5leHRVc2VyRHVlQXQiOm51bGx9.1K3DNJwcUUp8cdyEgYk3HLBNDFJYKWsRPrmt4ESyXOndmNl1wKXmsFaNMByRujeBVwHA4VgP4d3S_vFenq10_A",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "name": "an older generation",
+      "kind": "lm-devices",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWRldmljZXMiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6MywiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwiZGlkcyI6W119.OtcpG4g4cUlom_6-vkZkrGVeXTK2Rwpos9yopMexfmWCwAksAqqHc4co5tl-Q7iHoE3IV9nW1JsUHq4rYcz9WQ",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "stale_generation"
+      }
+    },
+    {
+      "name": "an older generation's heartbeat",
+      "kind": "lm-heartbeat",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWhlYXJ0YmVhdCIsImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IkRXcjMyRjBmcl9zSTVjRWlCQVNLWjBjU1BmbU5uT0pZQUdVR1JLcjUxalUiLCJ5IjoiTElqcUhvbW94WXJSdGROU0x4Z0hsb2xSdFhFOHZUZmxJdmFuZVlyMTNZZyJ9fQ.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6MywiaWF0IjoxNzk0NDcwMzk1fQ.E2L_HH_4bD0NTqC6SykTDVoYWW0lodcX0E0nViI8vW5Bsnpsm_h7kD4GhCrTrXS3Ltq53zY9SNc22DXtBzJn3g",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "stale_generation"
+      }
+    },
+    {
+      "name": "the generation of a place in flight",
+      "kind": "lm-heartbeat",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWhlYXJ0YmVhdCIsImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IkRXcjMyRjBmcl9zSTVjRWlCQVNLWjBjU1BmbU5uT0pZQUdVR1JLcjUxalUiLCJ5IjoiTElqcUhvbW94WXJSdGROU0x4Z0hsb2xSdFhFOHZUZmxJdmFuZVlyMTNZZyJ9fQ.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NSwiaWF0IjoxNzk0NDcwMzk1fQ.b-uJELyP2AZUh1vPNzMVrvAf_Ve1h7R0ZYzenlzLsLvoVZCe6hDsPBn0OEzuxOetPVwcuc-YbSQHfJ4DiJ1BfQ",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": 5
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 5,
+          "iat": 1794470395
+        }
+      }
+    },
+    {
+      "name": "goodbye",
+      "kind": "lm-goodbye",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWdvb2RieWUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIn0.Hz12l-9YHsgi7MH0N2J6p0GZWT24dXF7BjJE8fhGf5t-hNArPZIP_3-zxKP6HZFfCECLYIBGVXIyRxedPSWf9g",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": true,
+        "claims": {
+          "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+          "generation": 4,
+          "iat": 1794470395,
+          "nonce": "n-0b6f2c"
+        }
+      }
+    },
+    {
+      "name": "goodbye without a nonce",
+      "kind": "lm-goodbye",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWdvb2RieWUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1fQ.KtKLbvD_DLUCBEet64sgSKtV1UNxeR_dgNsh5Tfe49Cm7KlL80k0C67yLQLBnhmYAoZhJQ__VB6Dv_41d3Ym_A",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_request"
+      }
+    },
+    {
+      "name": "an older generation's goodbye",
+      "kind": "lm-goodbye",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWdvb2RieWUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6MywiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIn0.QYnsMxIJGQ-5AMzmi_aWbQqr9fRYlt5PcdJcZ0jxgAwe9agBCYK9FMZHG9dmAEu2JsVhfwuuzz_D3Q5N9OqRWQ",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "stale_generation"
+      }
+    },
+    {
+      "name": "a heartbeat's signature on a goodbye",
+      "kind": "lm-goodbye",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWhlYXJ0YmVhdCIsImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IkRXcjMyRjBmcl9zSTVjRWlCQVNLWjBjU1BmbU5uT0pZQUdVR1JLcjUxalUiLCJ5IjoiTElqcUhvbW94WXJSdGROU0x4Z0hsb2xSdFhFOHZUZmxJdmFuZVlyMTNZZyJ9fQ.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIn0.eAnHyMJ13jKJ0etpX4g2L9-ySTWq54JWP1DPQRBN975872v6UzBt8XANce2lqGFYM4P-cs5imPr-F-4Z8VE_XQ",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_signature"
+      }
+    },
+    {
+      "name": "signed by another key",
+      "kind": "lm-heartbeat",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWhlYXJ0YmVhdCIsImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IjRudFZ4LTVTbjdzMlB5dUV1SDRLQ3hXQmhQWEdPR2tWbnZITXJZRER1QTgiLCJ5IjoiZVlKWDgwN2pSeG5jamRFM0N2WldsdlcxRGQ3Q3VoT2ROUEZrMU5iMTkxcyJ9fQ.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1fQ.mJEKFWzJxkAruHfop7L3_kYGBKDT8trXzmjCk95xvX0F17pbKVDcwcemP6HeFx8fw6LxxOWzdtxXkXfiW7rI_A",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_signature"
+      }
+    },
+    {
+      "name": "for another aid",
+      "kind": "lm-heartbeat",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWhlYXJ0YmVhdCIsImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IkRXcjMyRjBmcl9zSTVjRWlCQVNLWjBjU1BmbU5uT0pZQUdVR1JLcjUxalUiLCJ5IjoiTElqcUhvbW94WXJSdGROU0x4Z0hsb2xSdFhFOHZUZmxJdmFuZVlyMTNZZyJ9fQ.eyJhaWQiOiJVNXZ6VnNJM25IU285NWNNRjBpT2pudmltOU1XV19tSmRjTWx0WlZOWVlRIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1fQ.gCaQCbc8oYd8AnZCd3hr2j2sYxCXpkhjPPLn0vlMw-0YCXU7ycI_j8CfDndgQ1hA3BXI9OjkY9YfEZR9-vHN5w",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_signature"
+      }
+    },
+    {
+      "name": "iat over 120 s old",
+      "kind": "lm-heartbeat",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWhlYXJ0YmVhdCIsImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IkRXcjMyRjBmcl9zSTVjRWlCQVNLWjBjU1BmbU5uT0pZQUdVR1JLcjUxalUiLCJ5IjoiTElqcUhvbW94WXJSdGROU0x4Z0hsb2xSdFhFOHZUZmxJdmFuZVlyMTNZZyJ9fQ.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMjc5fQ.yZdo0uQgMO0fipKAuNWQz6xkJvHpBh-VxVPnEYhqKM-Y_jjyR9sRKoBGIyhLy1whYQls8RtuKUnD2tTnRx5A-g",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_signature"
+      }
+    },
+    {
+      "name": "iat over 60 s ahead",
+      "kind": "lm-heartbeat",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWhlYXJ0YmVhdCIsImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IkRXcjMyRjBmcl9zSTVjRWlCQVNLWjBjU1BmbU5uT0pZQUdVR1JLcjUxalUiLCJ5IjoiTElqcUhvbW94WXJSdGROU0x4Z0hsb2xSdFhFOHZUZmxJdmFuZVlyMTNZZyJ9fQ.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwNDYxfQ.O3WiZOHOdLTAQpkJ3u9SomA5Y_oLAkczWF7t2xxJtAK9OJBoaqlYGuI4skEab7EZeaXzODTvG128ME_4I5M09w",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_signature"
+      }
+    },
+    {
+      "name": "another kind's signature",
+      "kind": "lm-devices",
+      "jws": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLWlkbGUiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJEV3IzMkYwZnJfc0k1Y0VpQkFTS1owY1NQZm1Obk9KWUFHVUdSS3I1MWpVIiwieSI6IkxJanFIb21veFlyUnRkTlNMeGdIbG9sUnRYRTh2VGZsSXZhbmVZcjEzWWcifX0.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiZ2VuZXJhdGlvbiI6NCwiaWF0IjoxNzk0NDcwMzk1LCJub25jZSI6Im4tMGI2ZjJjIiwiZGlkcyI6W119.CcijAfmAy6GnjCNGXiAwOu7xze_CsazFqqnZvr4Nnw70D54cwnwB2qVLedcKK-X77gzukjXOJAVFu79UJM5Nbg",
+      "assistant": {
+        "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+        "generation": 4,
+        "pendingGeneration": null
+      },
+      "now": 1794470400,
+      "expect": {
+        "ok": false,
+        "error": "bad_signature"
+      }
+    }
+  ]
+}

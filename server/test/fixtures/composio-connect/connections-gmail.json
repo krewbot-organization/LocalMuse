@@ -1,0 +1,58 @@
+{
+  "successful": true,
+  "data": {
+    "message": "x",
+    "results": {
+      "gmail": {
+        "toolkit": "gmail",
+        "status": "initiated",
+        "redirect_url": "x",
+        "instruction": "x",
+        "accounts": [
+          {
+            "id": "gmail_red-fox",
+            "status": "active",
+            "is_default": true,
+            "account_type": "PRIVATE"
+          },
+          {
+            "id": "gmail_blue-owl",
+            "status": "active",
+            "is_default": false,
+            "account_type": "PRIVATE"
+          },
+          {
+            "id": "gmail_green-elk",
+            "status": "active",
+            "is_default": false,
+            "account_type": "PRIVATE"
+          },
+          {
+            "id": "gmail_gray-wolf",
+            "status": "active",
+            "is_default": false,
+            "account_type": "PRIVATE"
+          },
+          {
+            "id": "gmail_gold-bee",
+            "status": "initiated",
+            "is_default": false,
+            "account_type": "PRIVATE"
+          }
+        ]
+      }
+    },
+    "summary": {
+      "total_toolkits": 1,
+      "active_connections": 0,
+      "initiated_connections": 1,
+      "failed_connections": 0
+    },
+    "session": {
+      "id": "x",
+      "instructions": "x"
+    }
+  },
+  "error": null,
+  "log_id": "x"
+}

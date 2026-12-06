@@ -1,0 +1,39 @@
+{
+  "successful": true,
+  "data": {
+    "results": [
+      {
+        "response": {
+          "successful": true,
+          "data_preview": {
+            "messages": [],
+            "nextPageToken": "x",
+            "resultSizeEstimate": 0
+          }
+        },
+        "tool_slug": "GMAIL_FETCH_EMAILS",
+        "index": 0,
+        "structure_info": {
+          "data_structure": {},
+          "note": "x"
+        },
+        "instruction": "x"
+      }
+    ],
+    "total_count": 1,
+    "success_count": 1,
+    "error_count": 0,
+    "remote_file_info": {
+      "message": "x",
+      "file_path": "x",
+      "filename": "x",
+      "total_tools_executed": 1,
+      "successful_tools": 1,
+      "failed_tools": 0,
+      "instructions": "x"
+    },
+    "next_steps": "x"
+  },
+  "error": null,
+  "log_id": "x"
+}

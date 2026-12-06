@@ -1,0 +1,817 @@
+// The KrewBot account client (the cloud's protocol): the result box and the sign-in and status answers
+// against the cloud's own vectors (protocol/fixtures/cloud/account-result.json), the nonces and signed objects against
+// apple-join.json, and Sign in with Apple → status (renewing the token) → approval → voucher →
+// sign-out against a stand-in service and a stand-in Apple sheet; then AccountJoin's joins.
+import CryptoKit
+import XCTest
+@testable import LocalMuseCore
+
+final class AccountTests: XCTestCase {
+    override func tearDown() {
+        Self.removeAccountItems()
+        super.tearDown()
+    }
+
+    func testAccountTestsKeepTheirItemsOutOfTheAppsKeychain() {
+        XCTAssertEqual(KrewBotAccount.keychainService, "KrewBot.account.tests")
+    }
+
+    struct Vectors: Decodable {
+        struct Result: Decodable {
+            let privateJwk: [String: String]
+            let requestId: String
+            let box: String
+            let plain: String
+            let otherRequestId: String
+        }
+
+        struct Plain: Decodable { let plain: String }
+
+        /// A status read in the token's last 30 days: the plain text inside its box, the renewed token.
+        struct Status: Decodable {
+            let plain: String
+            let renewedToken: String
+        }
+
+        /// A voucher's answer: plain JSON, `{request, result: {voucher}}`; and its refusal's body past the
+        /// account's vouchers this month.
+        struct Voucher: Decodable {
+            struct Answer: Decodable {
+                let request: String
+                let result: [String: String]
+            }
+
+            let did: String
+            let answer: Answer
+            let refusal: [String: JSONValue]
+        }
+
+        let result: Result
+        let signIn: Plain
+        let status: Status
+        let voucher: Voucher
+    }
+
+    /// apple-join.json: the nonces, the account hash, an lm-join and approval chains.
+    struct JoinVectors: Decodable {
+        struct Key: Decodable { let did: String?; let aid: String?; let publicJwk: PublicJWK }
+        struct Join: Decodable { let jws: String }
+        struct Chain: Decodable {
+            struct Case: Decodable { let name: String; let did: String; let chain: [String]; let valid: Bool }
+            let root: String
+            let devices: [Key]
+            let cases: [Case]
+        }
+
+        let now: Double
+        let sub: String
+        let oh: String
+        let device: Key
+        let joinNonce: String
+        let assistantNonce: String
+        struct DeviceProof: Decodable { let purpose: String; let jws: String }
+        let deviceProof: DeviceProof
+        let assistant: Key
+        let join: Join
+        let chain: Chain
+    }
+
+    func vectors() throws -> Vectors {
+        try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: FixtureTests.dir.appendingPathComponent("cloud/account-result.json")))
+    }
+
+    func joinVectors() throws -> JoinVectors {
+        try JSONDecoder().decode(JoinVectors.self, from: Data(contentsOf: FixtureTests.dir.appendingPathComponent("cloud/apple-join.json")))
+    }
+
+    func testOpensTheCloudsBox() throws {
+        let v = try vectors().result
+        let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: XCTUnwrap(Data(base64URL: v.privateJwk["d"]!)))
+        let raw = key.publicKey.rawRepresentation
+        XCTAssertEqual(raw.prefix(32).base64URL, v.privateJwk["x"])
+        let plain = try OneTimeKey(key).open(v.box, requestId: v.requestId)
+        XCTAssertEqual(String(decoding: plain, as: UTF8.self), v.plain)
+        // Bound to its request: another row's id doesn't open it.
+        XCTAssertThrowsError(try OneTimeKey(key).open(v.box, requestId: v.otherRequestId))
+        XCTAssertThrowsError(try OneTimeKey().open(v.box, requestId: v.requestId))
+    }
+
+    /// JOIN_NONCE (SHA-256 of the label and the key's SPKI DER) and `oh`, as the cloud computes them.
+    func testNoncesAndAccountHashMatchTheCloud() throws {
+        let j = try joinVectors()
+        XCTAssertEqual(try AccountKeys.joinNonce(j.device.publicJwk), j.joinNonce)
+        XCTAssertEqual(try AccountKeys.assistantNonce(j.device.publicJwk, aid: XCTUnwrap(j.assistant.aid)), j.assistantNonce)
+        XCTAssertEqual(AccountKeys.accountHash(sub: j.sub), j.oh)
+        // The cloud's lm-devproof is the kind this app signs, by the device key.
+        let proof = try Signed.verify(.devproof, j.deviceProof.jws, now: j.now, key: j.device.publicJwk)
+        XCTAssertEqual(proof.claims["purpose"]?.stringValue, j.deviceProof.purpose)
+    }
+
+    /// The cloud's lm-join and lm-approve links verify here; the app's own lm-join carries what the assistant checks.
+    #if os(macOS)
+    /// The Mac signs in on Apple's web page; the answer comes back through the accounts service.
+    func testTheMacsWebSignIn() throws {
+        let url = AppleWebSignIn.authorizeURL(nonce: "N", state: "S", returnURL: URL(string: "https://accounts.test/v1/apple/return")!)
+        let q = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(url.host, "appleid.apple.com")
+        XCTAssertEqual(q, ["client_id": "com.krewbot.web.signin", "redirect_uri": "https://accounts.test/v1/apple/return", "response_type": "code id_token",
+                           "response_mode": "form_post", "scope": "email", "nonce": "N", "state": "S"])
+        let payload = Data(#"{"sub":"001234.abc.1234"}"#.utf8).base64URL
+        let token = "h.\(payload).s"
+        let c = try AppleWebSignIn.credential(from: URL(string: "krewbot://apple-signin?state=S&id_token=\(token)&code=c1")!, state: "S")
+        XCTAssertEqual(c, AppleCredential(identityToken: token, authorizationCode: "c1", user: "001234.abc.1234"))
+        // Another session's state, or another link: refused; Apple's cancel is quiet.
+        XCTAssertThrowsError(try AppleWebSignIn.credential(from: URL(string: "krewbot://apple-signin?state=X&id_token=\(token)&code=c1")!, state: "S"))
+        XCTAssertThrowsError(try AppleWebSignIn.credential(from: URL(string: "krewbot://pair?state=S&id_token=\(token)&code=c1")!, state: "S"))
+        XCTAssertThrowsError(try AppleWebSignIn.credential(from: URL(string: "krewbot://apple-signin?state=S&error=user_cancelled_authorize")!, state: "S")) {
+            XCTAssertEqual($0 as? AccountError, .cancelled)
+        }
+    }
+    #endif
+
+    func testJoinAndApprovalObjects() throws {
+        let j = try joinVectors()
+        let join = try Signed.verify(.join, j.join.jws, now: j.now, id: j.device.did)
+        XCTAssertEqual(join.claims["aid"]?.stringValue, j.assistant.aid)
+        XCTAssertEqual(join.claims["oh"]?.stringValue, j.oh)
+        XCTAssertThrowsError(try Signed.verify(.approve, j.join.jws, now: j.now), "the kind is in the header")
+        for c in j.chain.cases where c.valid {
+            for link in c.chain {
+                let v = try Signed.verify(.approve, link, now: j.now)
+                XCTAssertEqual(v.claims["oh"]?.stringValue, j.oh, c.name)
+                XCTAssertNotNil(v.claims["by"]?.stringValue, c.name)
+            }
+            if let last = c.chain.last { XCTAssertEqual(try Signed.verify(.approve, last, now: j.now).claims["did"]?.stringValue, c.did, c.name) }
+        }
+        let me = try DeviceIdentity.ephemeral()
+        let mine = try Signed.verify(.join, RelayClient(identity: me).lmJoin(aid: j.assistant.aid!, oh: j.oh), now: Date().timeIntervalSince1970,
+                                     id: me.did, maxAge: 120)
+        XCTAssertEqual(Set(mine.claims.keys), ["aid", "did", "oh", "iat", "jti"])
+        XCTAssertEqual(mine.claims["did"]?.stringValue, me.did)
+        // With the account token's ID, which the gateway checks before a wake.
+        let withTok = try Signed.verify(.join, RelayClient(identity: me).lmJoin(aid: j.assistant.aid!, oh: j.oh, tok: "t1"),
+                                        now: Date().timeIntervalSince1970, id: me.did, maxAge: 120)
+        XCTAssertEqual(withTok.claims["tok"]?.stringValue, "t1")
+    }
+
+    func testSignInAndStatusDecode() throws {
+        let v = try vectors()
+        let s = try JSONDecoder().decode(AccountStatus.self, from: Data(v.status.plain.utf8))
+        XCTAssertEqual(s.maxDevices, MaxDevices(mac: 2, mobile: 2))
+        XCTAssertEqual(s.hosted.first?.uptimeHours, 12.5)
+        XCTAssertEqual(s.emailText, "Private email (via Apple)")
+        XCTAssertEqual(s.code, "7Q4M-2XRT")
+        XCTAssertEqual(s.assistants.first?.displayName, "Ada")
+        XCTAssertEqual(s.approvals.first?.name, "iPad Pro")
+        XCTAssertEqual(joinedNames(["Ada"]), "Ada")
+        XCTAssertEqual(joinedNames(["Ada", "Bo"]), "Ada and Bo")
+        XCTAssertEqual(joinedNames(["Ada", "Bo", "Cy"]), "Ada, Bo and Cy")
+    }
+
+    /// What the admin does to a secret result, in CryptoKit: for the stand-in service.
+    static func seal(_ plain: String, to jwk: JSONValue, requestId: String) throws -> String {
+        guard case .object(let o) = jwk, let x = o["x"]?.stringValue, let y = o["y"]?.stringValue,
+              let xd = Data(base64URL: x), let yd = Data(base64URL: y) else { throw AccountError.refused("bad_key") }
+        let their = try P256.KeyAgreement.PublicKey(rawRepresentation: xd + yd)
+        let mine = P256.KeyAgreement.PrivateKey()
+        let k = try mine.sharedSecretFromKeyAgreement(with: their)
+            .hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("krewbot-result:\(requestId)".utf8), outputByteCount: 32)
+        let box = try AES.GCM.seal(Data(plain.utf8), using: k, authenticating: Data(requestId.utf8))
+        return [mine.publicKey.x963Representation, Data(box.nonce), box.ciphertext + box.tag].map(\.base64URL).joined(separator: ".")
+    }
+
+    /// A stand-in accounts service: Sign in with Apple, status, approvals, the log's entries, vouchers.
+    final class Cloud: @unchecked Sendable {
+        var paths: [String] = []
+        var bodies: [String: [String: JSONValue]] = [:]
+        /// The device that is the account's root (the first to sign in).
+        var root = ""
+        var approved = true
+        var autoJoin = false
+        var assistants: [(aid: String, name: String, lastUsedAt: Double)] = []
+        var approvals: [(id: String, did: String, name: String)] = []
+        var signedOut = false
+        var renew: String?
+        var approverChain: [String] = []
+        var approval = ""
+        /// The hosted assistant a paid Checkout placed (nil: not yet).
+        var placed: String?
+
+        func status() -> String {
+            let a = assistants.map { #"{"aid":"\#($0.aid)","name":"\#($0.name)","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"relayUrl":"wss://relay.example","place":"hosted","lastUsedAt":\#($0.lastUsedAt)}"# }
+            let p = approvals.map { #"{"id":"\#($0.id)","did":"\#($0.did)","name":"\#($0.name)","platform":"ipad","createdAt":1794470400}"# }
+            return #"{"code":"7Q4M-2XRT","email":"ann@example.com","emailPrivate":false,"autoJoin":\#(autoJoin),"plan":"free","status":"active","features":{"moveToCloud":true,"cloudVouchers":false},"maxDevices":{"mac":1,"mobile":1},"hosted":[],"devices":[{"did":"\#(root)","name":"Mac","platform":"mac","approvedAt":1794470400,"lastUsedAt":1794470400}],"assistants":[\#(a.joined(separator: ","))],"approvals":[\#(p.joined(separator: ","))]"# + (renew.map { #","token":"\#($0)""# } ?? "") + "}"
+        }
+
+        func post(_ url: URL, _ body: [String: JSONValue]) throws -> RelayReply {
+            let name = url.path.replacingOccurrences(of: "/v1/account/", with: "")
+            paths.append(name)
+            bodies[name] = body
+            let id = UUID().uuidString.lowercased()
+            func ok(_ result: JSONValue) throws -> RelayReply {
+                RelayReply(200, try JSONEncoder().encode(["request": JSONValue.string(id), "result": result]))
+            }
+            func refuse(_ code: String) -> RelayReply { RelayReply(400, Data(#"{"error":"\#(code)"}"#.utf8)) }
+            if signedOut, name != "apple" { return refuse("signed_out") }
+            switch name {
+            case "apple":
+                guard body["identityToken"]?.stringValue?.hasPrefix("apple-") == true, case .object(let d)? = body["device"],
+                      case .object(let jwk)? = d["jwk"], let x = jwk["x"]?.stringValue, let y = jwk["y"]?.stringValue else { return refuse("bad_token") }
+                let did = try PublicJWK(x: x, y: y).keyId()
+                if root.isEmpty { root = did }
+                signedOut = false
+                let plain = #"{"token":"tok","code":"7Q4M-2XRT","email":"ann@example.com","emailPrivate":false,"device":{"first":\#(root == did),"approved":\#(root == did || approved)},"autoJoin":\#(autoJoin),"root":"\#(root)"}"#
+                return try ok(.string(AccountTests.seal(plain, to: body["key"]!, requestId: id)))
+            case "status": return try ok(.string(AccountTests.seal(status(), to: body["key"]!, requestId: id)))
+            case "approvals/ask": return try ok(.object(["id": .string("ask-1")]))
+            case "approvals/wait":
+                return try ok(.object(["approval": .string(approval), "chain": .array(approverChain.map(JSONValue.string))]))
+            case "approvals/answer", "devices/remove", "assistants/forget", "assistants/name", "settings", "sign-out", "cloud/apply-tier":
+                return try ok(.object([:]))
+            case "voucher": return try ok(.object(["voucher": .string("v-\(body["did"]?.stringValue ?? "")")]))
+            case "move": return RelayReply(202, Data(#"{"request":"r2","secret":"s2"}"#.utf8))
+            case "cloud/checkout", "cloud/portal":
+                let url = name == "cloud/portal" ? "https://billing.stripe.com/p/session/test_1" : "https://checkout.stripe.com/c/pay/cs_test_a1"
+                return try ok(.string(AccountTests.seal(#"{"url":"\#(url)"}"#, to: body["key"]!, requestId: id)))
+            case "cloud/checkout/done": return try ok(.object(placed.map { ["aid": .string($0)] } ?? [:]))
+            default: return RelayReply(404, Data())
+            }
+        }
+    }
+
+    @MainActor
+    static func account(_ cloud: Cloud, identity: DeviceIdentity, keychain: String = "krewbot-account-test-\(UUID().uuidString)",
+                        base: URL = URL(string: "http://127.0.0.1:1")!, allowsCloud: @escaping @Sendable (URL) -> Bool = { _ in true }) -> KrewBotAccount {
+        KrewBotAccount(service: AccountService(base: base, post: { url, body in try cloud.post(url, body) }), keychainAccount: keychain,
+                       allowsCloud: allowsCloud,
+                       apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)", authorizationCode: "code", user: "001234.apple") },
+                       identity: { identity })
+    }
+
+    @MainActor
+    func testTheRootSignsInRenewsSignsAnApprovalAndSignsOut() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc", "Ada", 1)]
+        let me = try DeviceIdentity.ephemeral()
+        let account = Self.account(cloud, identity: me)
+        var left: Set<String>?
+        account.onLeft = { left = $0 }
+        try await account.signIn()
+        XCTAssertTrue(account.signedIn)
+        XCTAssertTrue(account.approved, "the first device is the root")
+        XCTAssertEqual(account.chain, [])
+        XCTAssertEqual(account.accountHash, AccountKeys.accountHash(sub: "001234.apple"))
+        let signInToken = try "apple-\(AccountKeys.joinNonce(me.signer.publicJWK))"
+        XCTAssertEqual(cloud.bodies["apple"]?["identityToken"]?.stringValue, signInToken)
+        // With the device key's proof over that token.
+        let proof = try Signed.verify(.devproof, XCTUnwrap(cloud.bodies["apple"]?["deviceProof"]?.stringValue), now: Date().timeIntervalSince1970,
+                                      id: me.did, maxAge: 600)
+        XCTAssertEqual(proof.claims["purpose"]?.stringValue, "sign-in")
+        XCTAssertEqual(proof.claims["token"]?.stringValue, Data(SHA256.hash(data: Data(signInToken.utf8))).base64URL)
+        XCTAssertEqual(account.emailText, "ann@example.com")
+        XCTAssertEqual(account.accountCode, "7Q4M-2XRT")
+        XCTAssertEqual(account.status?.assistants.map(\.aid), ["kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"])
+        // The sign-in's token is the account's only: an assistant gets one made for it.
+        XCTAssertNil(account.freshJoinToken(aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"))
+        let forAda = try await account.joinToken(aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc")
+        XCTAssertEqual(forAda, try "apple-\(AccountKeys.assistantNonce(me.signer.publicJWK, aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"))")
+        XCTAssertEqual(account.freshJoinToken(aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"), forAda)
+        XCTAssertNil(account.freshJoinToken(aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc", now: Date().addingTimeInterval(600)),
+                     "an assistant takes it 10 minutes after its iat")
+        XCTAssertNil(account.tokenId, "not an lm-account token here")
+
+        cloud.renew = "tok2"
+        try await account.refresh()
+        try await account.removeDevice(did: "other")
+        XCTAssertEqual(cloud.bodies["devices/remove"]?["token"]?.stringValue, "tok2", "the renewed token replaces the kept one")
+        let entry = try Signed.verify(.acctlog, XCTUnwrap(cloud.bodies["devices/remove"]?["entry"]?.stringValue), now: Date().timeIntervalSince1970, id: me.did)
+        XCTAssertEqual(entry.claims["op"]?.stringValue, "remove")
+        XCTAssertEqual(entry.claims["did"]?.stringValue, "other")
+        XCTAssertEqual(entry.claims["oh"]?.stringValue, account.accountHash)
+
+        // The account shows the cloud's copy of the assistant's own name ("Your assistant" until it has sent one);
+        // the app never names it on the account (its own naming is gone: renaming goes to the assistant itself).
+        let aid = "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"
+        XCTAssertEqual(account.assistantName(aid), account.status?.assistants.first?.name ?? "Your assistant")
+        XCTAssertNil(cloud.bodies["assistants/name"])
+
+        // Allow on the card: an lm-approve by this device, with its chain.
+        let waiting = AccountStatus.Approval(id: "ask-9", did: "iPadDid", name: "iPad Pro", platform: "ipad", createdAt: nil)
+        try await account.answer(waiting, allow: true)
+        let approve = try Signed.verify(.approve, XCTUnwrap(cloud.bodies["approvals/answer"]?["approval"]?.stringValue),
+                                        now: Date().timeIntervalSince1970, id: me.did)
+        XCTAssertEqual(approve.claims["did"]?.stringValue, "iPadDid")
+        XCTAssertEqual(approve.claims["by"]?.stringValue, me.did)
+        XCTAssertEqual(approve.claims["name"]?.stringValue, "iPad Pro")
+        XCTAssertEqual(cloud.bodies["approvals/answer"]?["chain"], .array([]))
+        try await account.answer(waiting, allow: false)
+        XCTAssertEqual(cloud.bodies["approvals/answer"]?["deny"], .bool(true))
+
+        let voucher = try await account.voucher(did: me.did)
+        XCTAssertEqual(voucher, "v-\(me.did)")
+        try await account.signOut()
+        XCTAssertFalse(account.signedIn)
+        XCTAssertNil(account.status)
+        XCTAssertEqual(left, ["kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc"], "the app forgets what it reached through the account")
+        let out = try Signed.verify(.acctlog, XCTUnwrap(cloud.bodies["sign-out"]?["entry"]?.stringValue), now: Date().timeIntervalSince1970, id: me.did)
+        XCTAssertEqual(out.claims["did"]?.stringValue, me.did)
+    }
+
+    /// A second device isn't approved: it asks, an approved one answers, and it keeps the approver's chain and the
+    /// link naming it. Removed elsewhere, its next status read signs it out and says so.
+    @MainActor
+    func testASecondDeviceWaitsForApprovalThenKeepsItsChain() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.approverChain = ["link-a"]
+        cloud.approval = "link-b"
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        XCTAssertTrue(account.signedIn)
+        XCTAssertFalse(account.approved)
+        try await account.askForApproval()
+        XCTAssertEqual(cloud.bodies["approvals/ask"]?["device"]?["did"]?.stringValue, account.did)
+        XCTAssertTrue(account.approved)
+        XCTAssertEqual(account.chain, ["link-a", "link-b"])
+        cloud.signedOut = true
+        try await account.refresh()
+        XCTAssertFalse(account.signedIn)
+        XCTAssertTrue(account.signedOutElsewhere)
+    }
+
+    /// Security review: the token goes to the paired server only for the accounts service it came from, and a
+    /// published app follows a server's cloud.url only to the publisher's services.
+    @MainActor
+    func testTheTokenGoesOnlyToItsIssuerAndPublishedAppsFollowOnlyThePublishersServices() async throws {
+        let issuer = URL(string: "https://krewbot-staging-accounts.fly.dev")!
+        let published: @Sendable (URL) -> Bool = { PublishedBuild.origin(of: $0).map(PublishedBuild.accountsOrigins.contains) == true }
+        let keychain = "krewbot-account-test-\(UUID().uuidString)"
+        let me = try DeviceIdentity.ephemeral()
+        let account = Self.account(Cloud(), identity: me, keychain: keychain, base: KrewBotAccount.defaultURL, allowsCloud: published)
+        // Signed out, a published app ignores a server's accounts service that isn't the publisher's.
+        account.use(cloud: URL(string: "https://accounts.attacker.example")!)
+        XCTAssertEqual(account.service.base, KrewBotAccount.defaultURL)
+        account.use(cloud: issuer)
+        XCTAssertEqual(account.service.base, issuer, "staging's is the publisher's")
+        XCTAssertThrowsError(try account.token(forServerCloud: nil)) { XCTAssertEqual(($0 as? AccountError)?.code, "signed_out") }
+        try await account.signIn()
+        XCTAssertTrue(account.signedIn)
+        // The token goes to a server whose cloud.url is the issuer (any spelling of its origin), never another.
+        XCTAssertEqual(try account.token(forServerCloud: "https://krewbot-staging-accounts.fly.dev"), "tok")
+        XCTAssertEqual(try account.token(forServerCloud: "https://KREWBOT-staging-accounts.fly.dev/"), "tok")
+        for other in ["https://accounts.attacker.example", "https://krewbot-accounts.fly.dev", "http://krewbot-staging-accounts.fly.dev",
+                      "https://krewbot-staging-accounts.fly.dev:444", "https://krewbot-staging-accounts.fly.dev.evil.example"] {
+            XCTAssertThrowsError(try account.token(forServerCloud: other), other) { XCTAssertEqual(($0 as? AccountError)?.code, "other_cloud") }
+        }
+        // A server naming no cloud uses the default: not this token's issuer.
+        XCTAssertThrowsError(try account.token(forServerCloud: nil)) { XCTAssertEqual(($0 as? AccountError)?.code, "other_cloud") }
+        // The move goes with the token, once; the server asks about a waiting one later.
+        let moved = try await account.sendMove("mv", key: .object(["kty": .string("EC")]), serverCloud: issuer.absoluteString)
+        XCTAssertEqual(moved.status, 202)
+        await XCTAssertThrowsErrorAsync(try await account.sendMove("mv", key: .null, serverCloud: "https://accounts.other.example"))
+        // An email sign-in kept by an older version is retired: signed out, nothing carried over.
+        try RelayKeychain.write(JSONEncoder().encode(["email": "ann@example.com", "token": "tok", "cloud": issuer.absoluteString]),
+                                account: keychain, service: KrewBotAccount.keychainService)
+        let reopened = Self.account(Cloud(), identity: me, keychain: keychain, base: KrewBotAccount.defaultURL, allowsCloud: published)
+        XCTAssertFalse(reopened.signedIn)
+        XCTAssertNil(try RelayKeychain.read(account: keychain, service: KrewBotAccount.keychainService))
+    }
+
+    func testOnlyThePublishersAccountsServicesArePinned() {
+        let pinned = { PublishedBuild.origin(of: URL(string: $0)!).map(PublishedBuild.accountsOrigins.contains) == true }
+        XCTAssertTrue(pinned("https://krewbot-accounts.fly.dev"))
+        XCTAssertTrue(pinned("https://krewbot-staging-accounts.fly.dev/v1/account/apple"))
+        XCTAssertFalse(pinned("https://krewbot-accounts.fly.dev.evil.example"))
+        XCTAssertFalse(pinned("http://krewbot-accounts.fly.dev"))
+        XCTAssertFalse(pinned("https://user@evil.example"))
+        XCTAssertTrue(PublishedBuild.allowsAccounts(URL(string: "https://anything.example")!), "a test runner isn't an app")
+    }
+
+    func testDeviceLimitTextSaysHowManyAndWhen() throws {
+        let resetsAt = Date(timeIntervalSince1970: 1_796_083_200) // 2026-12-01T00:00:00Z, as the vector's refusal
+        let us = Locale(identifier: "en_US")
+        XCTAssertEqual(AccountError.deviceLimitText(limit: 3, resetsAt: resetsAt, locale: us),
+                       "This account has confirmed 3 devices this month. You can add another on Dec 1 or use another account.")
+        // Midnight UTC is still Nov 30 in New York, but the month resets on the 1st.
+        try inTimeZone("America/New_York") {
+            XCTAssertEqual(AccountError.deviceLimitText(limit: 1, resetsAt: resetsAt, locale: us),
+                           "This account has confirmed 1 device this month. You can add another on Dec 1 or use another account.")
+        }
+        XCTAssertEqual(AccountError.deviceLimit(limit: 3, resetsAt: resetsAt).errorDescription,
+                       AccountError.deviceLimitText(limit: 3, resetsAt: resetsAt))
+    }
+}
+
+// MARK: - AccountJoin
+
+extension AccountTests {
+    static func creds(aid: String) -> ServerCredentials {
+        ServerCredentials(serverId: "s-\(aid)", name: aid, token: "", addresses: [], fingerprint: "", deviceId: "d",
+                          relay: RelayCredentials(relayURL: URL(string: "wss://relay.example")!, aid: aid,
+                                                  assistantKey: PublicJWK(x: "x", y: "y"), pass: "p", deviceId: "d"))
+    }
+
+    /// One already here (paired by code) counts as joined: matched by the assistant's key, its aid.
+    @MainActor
+    func testMissingMatchesByAidAndJoinsOnlyHostedOnes() throws {
+        let plain = try vectors().status.plain
+        var s = try JSONDecoder().decode(AccountStatus.self, from: Data(plain.utf8))
+        var other = try XCTUnwrap(s.assistants.first)
+        other.aid = "B"
+        s.assistants.append(other)
+        // An older cloud's Mac entry is never joined.
+        var mac = other
+        mac.aid = "M"
+        mac.place = "mac"
+        s.assistants.append(mac)
+        let have = [Self.creds(aid: "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc")]
+        XCTAssertEqual(AccountJoin.missing(s.assistants, have: have).map(\.aid), ["B"])
+        XCTAssertEqual(AccountJoin.missing(s.assistants, have: []).count, 2)
+        XCTAssertEqual(s.hostedAssistants.map(\.aid), ["kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc", "B"])
+    }
+
+    // Each hosted assistant's subscription, from the cloud's own vector; Delete account waits while one
+    // renews; cancelled but paid for, the days left are said to be lost; ended, nothing waits.
+    func testTheSubscriptionDecidesWhetherDeleteWaits() throws {
+        var s = try JSONDecoder().decode(AccountStatus.self, from: Data(try vectors().status.plain.utf8))
+        let sub = try XCTUnwrap(s.assistants.first?.subscription)
+        XCTAssertEqual(sub, AccountStatus.Subscription(state: "active", autoRenew: true, endsAt: 1_797_062_400))
+        XCTAssertTrue(s.hasHostedAssistant, "Get a private server hides")
+        XCTAssertTrue(s.deleteWaitsForCancel)
+        XCTAssertFalse(s.paidDaysLeft)
+        s.assistants[0].subscription?.autoRenew = false
+        XCTAssertFalse(s.deleteWaitsForCancel)
+        XCTAssertTrue(s.paidDaysLeft)
+        s.assistants[0].subscription = AccountStatus.Subscription(state: "ended", autoRenew: false)
+        XCTAssertFalse(s.deleteWaitsForCancel)
+        XCTAssertFalse(s.paidDaysLeft)
+        XCTAssertTrue(s.assistants[0].subscription?.ended == true)
+        // An admin-made one has none: nothing waits.
+        s.assistants[0].subscription = nil
+        XCTAssertFalse(s.deleteWaitsForCancel)
+        s.assistants = []
+        XCTAssertFalse(s.hasHostedAssistant)
+    }
+
+    // A code pairing carries this device's Apple sign-in only while it's fresh (no sheet for a code that may not
+    // need it); a hosted assistant's `sign_in_needed` is said in words, and a paused one too.
+    @MainActor
+    func testAnInviteCarriesOnlyAFreshSignIn() async throws {
+        let account = Self.account(Cloud(), identity: try DeviceIdentity.ephemeral())
+        XCTAssertNil(Pairing.inviteGrant(account, aid: "A"), "signed out: nothing")
+        try await account.signIn()
+        XCTAssertNil(Pairing.inviteGrant(account, aid: "A"), "Never the sign-in's own token")
+        let token = try await account.joinToken(aid: "A")
+        let grant = try XCTUnwrap(Pairing.inviteGrant(account, aid: "A"))
+        XCTAssertEqual(grant.apple, token)
+        XCTAssertNil(Pairing.inviteGrant(account, aid: "B"), "made for A only")
+        XCTAssertNil(Pairing.inviteGrant(account, aid: nil))
+        XCTAssertEqual(grant.chain, [])
+        XCTAssertTrue(RelayError.refused("sign_in_needed").localizedDescription.contains("Sign in with Apple"))
+        XCTAssertEqual(RelayError.from(["code": .string("asleep"), "reason": .string("subscription_ended")]), .refused("subscription_ended"))
+        XCTAssertTrue(RelayError.refused("subscription_ended").localizedDescription.contains("paused"))
+    }
+
+    // The cloud's new refusals, in words (`update_app` never reaches this app: it's for older builds).
+    func testTheRedesignsRefusalsAreSaidInWords() {
+        XCTAssertTrue(AccountError.refused("subscription_active").localizedDescription.contains("Manage subscription"))
+        XCTAssertEqual(AccountError.refused("one_per_account").localizedDescription, "At the moment you can only have one hosted server.")
+    }
+
+    @MainActor
+    func testWhatAJoinsRefusalLeavesTheRowIn() {
+        XCTAssertEqual(AccountJoin.state(after: RelayError.refused("approval_needed")), .approval)
+        for c in ["not_fresh", "bad_token", "removed_key"] { XCTAssertEqual(AccountJoin.state(after: RelayError.refused(c)), .needsApple, c) }
+        for c in ["account_off", "wrong_account"] { XCTAssertEqual(AccountJoin.state(after: RelayError.refused(c)), .gone, c) }
+        XCTAssertEqual(AccountJoin.state(after: AccountError.cancelled), .needsApple)
+        // Past the relay's limit with the account's vouchers used: the row says until when.
+        let used = AccountError.deviceLimit(limit: 3, resetsAt: Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertEqual(AccountJoin.state(after: used), .full(used.localizedDescription))
+        XCTAssertEqual(AccountJoin.state(after: URLError(.timedOut)), .waking, "asleep or offline: it joins when it's next up")
+        // The account's assistants are hosted: never "Waiting for your Mac".
+        XCTAssertEqual(AccountJoin.text(.waking, name: "Ada"), "Waking your assistant…")
+        XCTAssertEqual(AccountJoin.text(.needsApple, name: "Ada"), "Add your assistant Ada")
+        XCTAssertEqual(AccountJoin.text(.approval, name: "Ada"), "Waiting for approval on your other devices")
+        XCTAssertNil(AccountJoin.text(.gone, name: "Ada"))
+    }
+
+    /// Signed in, not approved: each assistant not here waits for its own token (the sign-in's is the account's
+    /// only), one sheet each; one that needs approval is joined again once approved, with the same token; approved, the
+    /// rest join on its key and chain; an asleep one waits; the most recently used comes to the front.
+    @MainActor
+    func testJoinsEveryAssistantOnTheAccountThenOpensTheMostRecent() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.approverChain = []
+        cloud.approval = "link"
+        cloud.assistants = [("A", "Ada", 5), ("B", "Bo", 9), ("C", "Cy", 1), ("D", "Di", 2)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        let join = AccountJoin(account: account)
+        var here = [Self.creds(aid: "D")] // paired by code already
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        var opened: String?
+        join.onOpen = { opened = $0 }
+        // The joins run at once (a task group): their calls are recorded under a lock.
+        final class Seen: @unchecked Sendable {
+            private let lock = NSLock()
+            private var all: [(String, String, [String])] = []
+            var calls: [(String, String, [String])] { lock.withLock { all } }
+            func add(_ call: (String, String, [String])) { lock.withLock { all.append(call) } }
+        }
+        let seen = Seen()
+        join.join = { a, oh, proof in
+            seen.add((a.aid, proof.apple ?? "", proof.chain))
+            switch a.aid {
+            case "B" where proof.chain.isEmpty: throw RelayError.refused("approval_needed")
+            case "C": throw URLError(.timedOut)
+            default: return Self.creds(aid: a.aid)
+            }
+        }
+        await join.joinAll() // signed out: nothing
+        XCTAssertTrue(seen.calls.isEmpty)
+        try await account.signIn()
+        await join.joinAll()
+        XCTAssertTrue(seen.calls.isEmpty, "no token made for any of them yet")
+        XCTAssertEqual(join.rows.map(\.state), [.needsApple, .needsApple, .needsApple])
+        try await join.add("B")
+        XCTAssertEqual(seen.calls.map(\.0), ["B", "B"])
+        XCTAssertEqual(Set(seen.calls.map(\.1)), [try "apple-\(AccountKeys.assistantNonce(XCTUnwrap(account.publicKey), aid: "B"))"],
+                       "its own token, the same again once approved")
+        XCTAssertEqual(seen.calls.last?.2, ["link"], "joined again with the chain once approved")
+        await join.joinAll()
+        XCTAssertEqual(Set(seen.calls.map(\.0)), ["A", "B", "C"], "D is here already")
+        XCTAssertEqual(seen.calls.last { $0.0 == "A" }?.1, "", "approved now: on its key and chain")
+        XCTAssertEqual(Set(here.compactMap(\.relay?.aid)), ["A", "B", "D"])
+        XCTAssertEqual(join.rows.map(\.assistant.aid), ["C"])
+        XCTAssertEqual(join.rows.first?.state, .waking)
+        XCTAssertEqual(opened, "B", "the one used most recently on the account")
+        XCTAssertFalse(join.connecting)
+        join.reset()
+        XCTAssertTrue(join.rows.isEmpty)
+    }
+
+    /// Added after the sign-in went stale: "Sign in again to add it", then one sheet joins it.
+    @MainActor
+    func testAStaleSignInLeavesAnAddRowThatOneSheetJoins() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        join.join = { a, _, _ in Self.creds(aid: a.aid) }
+        join.ownAid = "A"
+        await join.joinAll()
+        XCTAssertTrue(here.isEmpty, "this Mac's own assistant is never joined")
+        join.ownAid = nil
+        cloud.assistants.append(("B", "Bo", 2))
+        try await account.refresh()
+        await join.joinAll() // approved (the root): on its key alone
+        XCTAssertEqual(here.compactMap(\.relay?.aid).sorted(), ["A", "B"])
+    }
+
+    /// (Simulator run against staging, 2026-12-02): signed in during one launch, the server bought in a later one
+    /// (or more than 10 minutes on): the approved device joins it on its key and chain alone, no row, no sheet. Not
+    /// approved, it waits as "Sign in again to add it"; a removed key (refused removed_key) is back to one sheet.
+    @MainActor
+    func testALaterLaunchJoinsANewServerWithNoSheetWhenApproved() async throws {
+        let cloud = Cloud()
+        let sheets = Sheets()
+        let me = try DeviceIdentity.ephemeral()
+        let keychain = "krewbot-account-test-\(UUID().uuidString)"
+        func account() -> KrewBotAccount {
+            KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in try cloud.post(url, body) }),
+                           keychainAccount: keychain, allowsCloud: { _ in true },
+                           apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)-\(sheets.next())", authorizationCode: "code", user: "001234.apple") },
+                           identity: { me })
+        }
+        try await account().signIn() // the first launch: the root
+        XCTAssertEqual(sheets.shown, 1)
+        let later = account() // the next launch: no token kept
+        XCTAssertTrue(later.approved)
+        XCTAssertNil(later.freshJoinToken(aid: "H"))
+        cloud.assistants = [("H", "Ada", 1)] // bought now
+        try await later.refresh()
+        let join = AccountJoin(account: later)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        let seen = Proofs()
+        join.join = { a, _, proof in
+            seen.add(proof)
+            if seen.removed, proof.apple == nil { throw RelayError.refused("removed_key") }
+            return Self.creds(aid: a.aid)
+        }
+        await join.joinAll()
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["H"])
+        XCTAssertEqual(seen.all, [AccountProof(apple: nil, chain: [])], "on its key and chain alone")
+        XCTAssertTrue(join.rows.isEmpty)
+        XCTAssertEqual(sheets.shown, 1, "no sheet")
+        // Its key removed meanwhile: refused, the row asks for one sheet, which joins it.
+        here = []
+        seen.removed = true
+        await join.joinAll()
+        XCTAssertEqual(join.rows.first?.state, .needsApple)
+        try await join.add("H")
+        XCTAssertEqual(sheets.shown, 2)
+        XCTAssertNotNil(seen.all.last?.apple)
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["H"])
+    }
+
+    /// Audit 13: on a hosted assistant, Remove of another owner device that came in through this device's account
+    /// files the account's signed removal (out of every assistant), and the confirmation says so; a guest's, one that
+    /// came in another way, this device itself, or a self-hosted assistant's: this assistant only, as before.
+    @MainActor
+    func testRemovingAnOwnerDeviceOnAHostedAssistantRemovesItFromTheAccount() async throws {
+        let account = Self.account(Cloud(), identity: try DeviceIdentity.ephemeral())
+        try await account.signIn() // the root: approved
+        let oh = try XCTUnwrap(account.accountHash)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "AccountTests.\(UUID().uuidString)"))
+        var creds = Self.creds(aid: "H")
+        let selfHosted = Session(credentials: creds, draftStore: defaults)
+        creds.relay?.gatewayURL = URL(string: "https://gateway.example")
+        let hosted = Session(credentials: creds, draftStore: defaults)
+        func device(_ id: String, via: String? = "account", role: String? = "owner", on: String? = oh, did: String? = "did") -> Device {
+            Device(id: id, name: "iPad", platform: .iphone, isHost: false, pairedAt: 0, lastSeenAt: nil, connected: false, relay: true,
+                   account: on, joinedVia: via, did: did, role: role)
+        }
+        XCTAssertTrue(hosted.removesFromAccount(device("x"), account: account))
+        XCTAssertTrue(hosted.removeTitle(device("x"), account: account).contains("from your KrewBot account"))
+        XCTAssertFalse(selfHosted.removesFromAccount(device("x"), account: account))
+        XCTAssertFalse(hosted.removesFromAccount(device("x", role: "guest"), account: account), "guests: this assistant only")
+        XCTAssertFalse(hosted.removesFromAccount(device("x", via: "invite"), account: account))
+        XCTAssertFalse(hosted.removesFromAccount(device("x", on: "another"), account: account))
+        XCTAssertFalse(hosted.removesFromAccount(device("x", did: nil), account: account))
+        XCTAssertFalse(hosted.removesFromAccount(device("d"), account: account), "this device signs out instead")
+        XCTAssertEqual(hosted.removeTitle(device("x", role: "guest"), account: account), "Remove iPad?")
+    }
+
+    /// A device that isn't approved still needs a fresh sign-in: with none, its rows wait and nothing is sent.
+    @MainActor
+    func testALaterLaunchWithoutApprovalWaitsForASignIn() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        let keychain = "krewbot-account-test-\(UUID().uuidString)"
+        let me = try DeviceIdentity.ephemeral()
+        try await Self.account(cloud, identity: me, keychain: keychain).signIn()
+        let later = Self.account(cloud, identity: me, keychain: keychain)
+        XCTAssertFalse(later.approved)
+        cloud.assistants = [("H", "Ada", 1)]
+        try await later.refresh()
+        let join = AccountJoin(account: later)
+        join.have = { [] }
+        let seen = Proofs()
+        join.join = { a, _, proof in
+            seen.add(proof)
+            return Self.creds(aid: a.aid)
+        }
+        await join.joinAll()
+        XCTAssertTrue(seen.all.isEmpty)
+        XCTAssertEqual(join.rows.first?.state, .needsApple)
+    }
+}
+
+extension AccountTests {
+    /// The proofs the joins were sent with (they run in a task group), and whether the stand-in refuses a removed key.
+    final class Proofs: @unchecked Sendable {
+        private let lock = NSLock()
+        private var proofs: [AccountProof] = []
+        private var isRemoved = false
+        var all: [AccountProof] { lock.withLock { proofs } }
+        var removed: Bool {
+            get { lock.withLock { isRemoved } }
+            set { lock.withLock { isRemoved = newValue } }
+        }
+        func add(_ p: AccountProof) { lock.withLock { proofs.append(p) } }
+    }
+
+    /// Apple's sheet giving a new token each time it's shown (the stand-in's is always the same).
+    final class Sheets: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        var shown: Int { lock.withLock { n } }
+        func next() -> Int { lock.withLock { n += 1; return n } }
+    }
+
+    @MainActor
+    static func account(_ cloud: Cloud, identity: DeviceIdentity, sheets: Sheets) -> KrewBotAccount {
+        KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in try cloud.post(url, body) }),
+                       keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
+                       apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)-\(sheets.next())", authorizationCode: "code", user: "001234.apple") },
+                       identity: { identity })
+    }
+
+    /// 2026-12-02: an assistant refused the sign-in's token (bad_token) and the app offered it again on every retry and
+    /// tap until it aged out. Refused, it's dropped: retries wait, and a tap asks Apple for a new one, once.
+    @MainActor
+    func testARefusedTokenIsntOfferedAgainAndATapGetsANewOne() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        // Not approved (an approved device would retry on its key alone).
+        cloud.root = "rootDid"
+        cloud.approved = false
+        let sheets = Sheets()
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral(), sheets: sheets)
+        try await account.signIn()
+        let first = try await account.joinToken(aid: "A") // a tap on its row
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        final class Offered: @unchecked Sendable {
+            private let lock = NSLock()
+            private var all: [String] = []
+            var tokens: [String] { lock.withLock { all } }
+            func add(_ t: String) { lock.withLock { all.append(t) } }
+        }
+        let seen = Offered()
+        join.join = { a, _, proof in
+            seen.add(proof.apple ?? "")
+            if proof.apple == first { throw RelayError.refused("bad_token") }
+            return Self.creds(aid: a.aid)
+        }
+        await join.joinAll()
+        XCTAssertEqual(join.rows.first?.state, .needsApple)
+        XCTAssertNil(account.freshJoinToken(aid: "A"), "the refused token isn't kept")
+        await join.joinAll() // a retry (the first run's loop, a status read): nothing to offer, nothing sent
+        XCTAssertEqual(seen.tokens, [first])
+        try await join.add("A")
+        XCTAssertEqual(sheets.shown, 3, "one new sheet for the tap")
+        XCTAssertEqual(seen.tokens.count, 2)
+        XCTAssertNotEqual(seen.tokens.last, first)
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"])
+    }
+
+    /// 2026-12-02: taps on a row while its join ran started more. A tap while a join is under way does nothing (the rows
+    /// don't take taps then: `busy`).
+    @MainActor
+    func testATapWhileAJoinRunsStartsNothing() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let sheets = Sheets()
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral(), sheets: sheets)
+        try await account.signIn()
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var waiting: CheckedContinuation<Void, Never>?
+            private var calls = 0
+            var count: Int { lock.withLock { calls } }
+            func hold() async { await withCheckedContinuation { c in lock.withLock { calls += 1; waiting = c } } }
+            func open() { lock.withLock { waiting?.resume(); waiting = nil } }
+        }
+        let gate = Gate()
+        join.join = { a, _, _ in
+            await gate.hold()
+            return Self.creds(aid: a.aid)
+        }
+        let running = Task { await join.joinAll() }
+        for _ in 0..<200 where gate.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(join.busy)
+        try await join.add("A")
+        XCTAssertEqual(sheets.shown, 1, "no sheet, no second join while one runs")
+        gate.open()
+        await running.value
+        XCTAssertEqual(gate.count, 1)
+        XCTAssertFalse(join.busy)
+    }
+
+    /// 2026-12-02: two subscriptions listed at once (TestFlight): the one Apple's renewal status follows is the one
+    /// shown, so a cancelled one reads "Ends …", not "Active until …".
+    func testTheSubscriptionShownIsTheOneAppleFollows() {
+        let day = { (d: Double) in Date(timeIntervalSince1970: d * 86400) }
+        let listed: [(id: UInt64, ends: Date)] = [(854604, day(10)), (993320, day(11))]
+        let pick = { (renewals: [UInt64: Bool]) in
+            CloudSubscription.current(listed, originalID: \.id, expires: \.ends, renewals: renewals).map { ($0.entitlement.id, $0.renews) }
+        }
+        XCTAssertEqual(pick([854604: false])?.0, 854604)
+        XCTAssertEqual(pick([854604: false])?.1, false)
+        XCTAssertEqual(pick([:])?.0, 993320, "no status: the latest ending")
+        XCTAssertNil(pick([:])?.1 ?? nil)
+        XCTAssertNil(CloudSubscription.current([(id: UInt64, ends: Date)](), originalID: \.id, expires: \.ends, renewals: [:]))
+    }
+}
+
+func XCTAssertThrowsErrorAsync(_ expr: @autoclosure () async throws -> some Any, file: StaticString = #filePath, line: UInt = #line) async {
+    do {
+        _ = try await expr()
+        XCTFail("no error thrown", file: file, line: line)
+    } catch {}
+}
+
+extension XCTestCase {
+    /// Removes what account tests kept in the Keychain: everything under the tests' own service.
+    static func removeAccountItems() {
+        // Never the app's own service (a build where it isn't the tests' would sweep the person's items).
+        guard KrewBotAccount.keychainService.hasSuffix(".tests") else { return }
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: KrewBotAccount.keychainService] as CFDictionary)
+    }
+}

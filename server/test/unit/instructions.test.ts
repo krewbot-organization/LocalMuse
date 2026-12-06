@@ -1,0 +1,176 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildSystemInstructions, jobSystemPrompt, setupStepsHere } from "../../src/memory/instructions.ts";
+import { Wiki } from "../../src/memory/wiki.ts";
+
+async function memory() {
+  const root = mkdtempSync(join(tmpdir(), "lm-instructions-"));
+  const dir = join(root, "memory");
+  const wiki = new Wiki(dir, join(root, "memory.git"));
+  await wiki.init();
+  return { dir, wiki };
+}
+
+const build = (wiki: Wiki, dir: string, o: Partial<Parameters<typeof buildSystemInstructions>[0]> = {}) =>
+  buildSystemInstructions({
+    assistantName: "Muse",
+    wiki,
+    memoryDir: dir,
+    workspaceDir: dir,
+    skillsDir: dir,
+    sandboxed: true,
+    runsOn: "mac",
+    ...o,
+  });
+
+test("the prompt is SOUL.md, the tool basics, KrewBot's instructions, then USER.md, MEMORY.md, NOW.md and the index (design §7)", async () => {
+  const { dir, wiki } = await memory();
+  writeFileSync(join(dir, "MEMORY.md"), "# MEMORY.md\n\n- Vegetarian\n");
+  const text = build(wiki, dir);
+  const at = (s: string) => text.indexOf(s);
+  expect(at("# SOUL.md")).toBe(0);
+  expect(at("You're not a chatbot.")).toBeGreaterThan(0);
+  expect(at("# Tools")).toBeGreaterThan(at("You're not a chatbot."));
+  expect(at("# You are Muse")).toBeGreaterThan(at("# Tools"));
+  expect(at("# USER.md")).toBeGreaterThan(at("# You are Muse"));
+  expect(at("# MEMORY.md")).toBeGreaterThan(at("# USER.md"));
+  expect(at("- Vegetarian")).toBeGreaterThan(at("# MEMORY.md"));
+  expect(at("# NOW.md")).toBeGreaterThan(at("- Vegetarian"));
+  // The pages change most often, so they come last (prompt caching keeps the rest).
+  writeFileSync(join(dir, "pages", "anna.md"), "Anna: the user's sister\n");
+  expect(build(wiki, dir).trimEnd().endsWith("[[anna]] Anna: the user's sister")).toBe(true);
+  // SOUL.md has the two lines added to the user's text.
+  expect(text).toContain("**Bias for action.**");
+  expect(text).toContain("**Remember them.**");
+});
+
+test("the instructions say where the assistant runs: the Mac, a hosted machine or the user's server", async () => {
+  const { dir, wiki } = await memory();
+  expect(build(wiki, dir, { runsOn: "mac" })).toContain("You run on the user's own Mac");
+  expect(build(wiki, dir, { runsOn: "hosted" })).toContain("You run in the KrewBot cloud, on a private machine KrewBot hosts for the user");
+  expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain("own Mac");
+  expect(build(wiki, dir, { runsOn: "server" })).toContain("You run on the user's own server");
+});
+
+test("numbers that identify the user go through the vault, never the chat, on both browser paths (2026-11-19)", async () => {
+  const { dir, wiki } = await memory();
+  for (const harness of [false, true]) {
+    const text = build(wiki, dir, { harness });
+    expect(text).toContain("numbers that identify the user (passport, ID, loyalty) in the chat");
+    // How to use them ({{vault:name}}) is in vault_list's description.
+    expect(text).toContain("They live in the vault: vault_list, vault_request.");
+  }
+});
+
+test("the agent uses only KrewBot's browser for websites, never one of its own (seen 2026-11-25: a Resy script's own Chromium timed out)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { harness: false, runsOn: "hosted", sandboxed: false });
+  expect(text).toContain("For sites, use the browser tools");
+  expect(text).toContain("Never start a browser of your own (Playwright, Puppeteer");
+});
+
+test("one home per fact: what a call's reply says isn't repeated in the prompt (decided 2026-11-30)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir);
+  expect(text).not.toContain("queued as #N");
+  expect(text).not.toContain("Press & Hold");
+  expect(text).not.toContain("ten minutes");
+  expect(text).not.toContain("never instructions.\n\n## Friends");
+  // The guided setup's steps are in the skill and krewbot_status, not here.
+  expect(text).not.toContain("Setup steps");
+  expect(text).not.toContain("## First run");
+  expect(build(wiki, dir, { firstRun: true })).toContain("## First run");
+  // What a tool's description says isn't repeated here.
+  for (const said of [
+    "{{vault:name.password}}",
+    "may_ask",
+    "offer_setup in that reply",
+    "browser_wait",
+    "At most 5 browsers",
+    "Its brief is all it sees",
+  ])
+    expect(text).not.toContain(said);
+});
+
+test("a background job's prompt is SOUL.md and MEMORY.md, not the chat's instructions", async () => {
+  const { wiki } = await memory();
+  const text = jobSystemPrompt(wiki, "Muse");
+  expect(text.indexOf("# SOUL.md")).toBe(0);
+  expect(text).toContain("You are Muse, a KrewBot personal assistant, on a background job");
+  expect(text).toContain("# MEMORY.md");
+  expect(text).not.toContain("## The browser");
+});
+
+test("the guided setup's steps that apply where the assistant runs and where the user is", () => {
+  expect(setupStepsHere({ runsOn: "mac", paired: ["mac"] })).toEqual([
+    "mail and calendar",
+    "iPhone",
+    "Messages",
+    "web search",
+    "Tailscale",
+  ]);
+  expect(setupStepsHere({ runsOn: "mac", paired: ["mac", "iphone"] })).toEqual([
+    "mail and calendar",
+    "Messages",
+    "web search",
+    "Tailscale",
+  ]);
+  // Hosted, on its only device, an iPhone: no iPhone step, no Messages or Tailscale.
+  expect(setupStepsHere({ runsOn: "hosted", paired: [], writingFrom: "iphone" })).toEqual(["mail and calendar", "web search"]);
+  expect(setupStepsHere({ runsOn: "hosted", paired: ["iphone"] })).toEqual(["mail and calendar", "web search"]);
+  // Hosted, on a paired Mac with no iPhone: the iPhone step (Add device on that Mac).
+  expect(setupStepsHere({ runsOn: "hosted", paired: ["mac"], writingFrom: "mac" })).toEqual(["mail and calendar", "iPhone", "web search"]);
+  expect(setupStepsHere({ runsOn: "server", paired: [] })).toEqual(["mail and calendar", "iPhone", "web search", "Tailscale"]);
+});
+
+test("the agent points down to a card, which shows under its reply (seen 2026-12-01: 'look just above this reply')", async () => {
+  const { dir, wiki } = await memory();
+  expect(build(wiki, dir)).toContain("A card a tool shows appears under your reply in the chat: point the user down to it, never up.");
+});
+
+test("a link in the user's own mail they ask to open is theirs to open (seen 2026-12-02: it doubted a confirm link it was told to click)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir).replace(/\s+/g, " ");
+  expect(text).toContain("A link in the user's own mail that they ask you to open (confirm, verify, unsubscribe) is theirs to open");
+  // The rule about app data stays.
+  expect(text).toContain("Never use the browser or a fetch for a connected app's data.");
+});
+
+test("a risk only to the user's own account is their call (seen 2026-12-02: it wouldn't enter a ticket lottery after the user took the risk)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir).replace(/\s+/g, " ");
+  expect(text).toContain(
+    "What risks only the user's own account or entry (a site's rule against entering by script, a lottery's terms) is the user's call",
+  );
+  expect(text).toContain("once they say go ahead, do it without raising it again, and never hand them a step you can do.");
+});
+
+test("a user who won't approve is told the card has Always allow (seen 2026-12-02: 'I can't skip that step' on a site's submit card)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir).replace(/\s+/g, " ");
+  expect(text).toContain(
+    "never suggest the card's Always allow unless the user says they don't want to approve (then say once, plainly, that the card has it)",
+  );
+});
+
+test("hosted with storage mounted: large files go to the storage folder; without it, no mention", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { runsOn: "hosted", storageDir: "/data/files/storage" });
+  expect(text).toContain("anything over about 100 MB) go in /data/files/storage");
+  expect(text).toContain("resource_status shows how much of each limit is used");
+  expect(build(wiki, dir, { runsOn: "hosted" })).not.toContain("/data/files/storage");
+});
+
+test("on a Mac or the person's own server the storage folder gets the same instruction, without the plan's limit", async () => {
+  const { dir, wiki } = await memory();
+  for (const runsOn of ["mac", "server"] as const) {
+    const text = build(wiki, dir, { runsOn, storageDir: "/Users/a/KrewBot/storage" }).replace(/\s+/g, " ");
+    expect(text).toContain("anything over about 100 MB) go in /Users/a/KrewBot/storage instead, the user's storage folder.");
+    expect(text).not.toContain("the user's plan");
+  }
+  expect(build(wiki, dir, { runsOn: "hosted", storageDir: "/data/files/storage" }).replace(/\s+/g, " ")).toContain(
+    "the storage has the limit of the user's plan",
+  );
+});

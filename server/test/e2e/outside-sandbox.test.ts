@@ -1,0 +1,102 @@
+// Installing a tool the sandbox can't (decisions of 2026-11-15): run_outside_sandbox asks with a card that
+// allows the command once or turns full access on; the server then runs it. The real server, the real engine,
+// the real protocol client; a scripted model.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+
+const tool = (name: string, input: Record<string, unknown>) => ({ name: `mcp__krewbot__${name}`, input });
+const lastResult = (req: { toolResults: Array<{ text: string }> }) => req.toolResults.at(-1)!.text;
+
+let t: TestServer;
+beforeAll(async () => {
+  t = await startTestServer({});
+}, 30_000);
+afterAll(async () => {
+  await t?.stop();
+}, 30_000);
+
+async function agentCalls(input: Record<string, unknown>): Promise<string> {
+  t.fake.enqueue({ tools: [tool("run_outside_sandbox", input)] }, (req) => ({ text: lastResult(req) }));
+  return textOf(await t.ask(t.mainChatId, "please install it"));
+}
+
+/** Approves #id from the host (as the user would on the card) and waits for the agent's call to run. */
+async function approveAndRun(id: number, input: Record<string, unknown>, expected: string, fullAccess?: boolean): Promise<string> {
+  t.fake.enqueue({ tools: [tool("run_outside_sandbox", input)] }, (req) => ({ text: lastResult(req) }));
+  const done = t.host.waitFor(
+    (e) =>
+      e.type === "message.upserted" &&
+      e.message.status === "complete" &&
+      textOf(e.message).startsWith("Ran outside the sandbox") &&
+      textOf(e.message).includes(expected),
+    60_000,
+  );
+  await t.host.call("approvals.decide", { id, decision: "approve", ...(fullAccess ? { fullAccess: true } : {}) });
+  const event = await done;
+  const reply = event.type === "message.upserted" ? textOf(event.message) : "";
+  await t.app.services.turns.idle(t.mainChatId);
+  return reply;
+}
+
+const pendingFor = async (command: string) =>
+  (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.action.includes(command))!;
+
+describe("run_outside_sandbox", () => {
+  // Security review 2026-11-25 and the owner, 2026-11-26: starting an app crosses the sandbox, and its card has
+  // an Always for that app, web links or one kind of file. Not run here: it would open an app on the Mac.
+  test("opening a document or an app: the card's Always is for that kind of file or that app", async () => {
+    for (const [command, kind, scope] of [
+      ["open ~/Documents/a.pdf", "open-apps", ".pdf files"],
+      [`osascript -e 'tell application "Notes" to activate'`, "control-apps", "Notes"],
+    ] as const) {
+      expect(await agentCalls({ command, reason: "a test" })).toContain("queued as #");
+      const card = await pendingFor(command);
+      expect(card).toMatchObject({ kind, scope });
+      await t.host.call("approvals.decide", { id: card.id, decision: "reject" });
+    }
+  }, 60_000);
+
+  test("allowed once: the server runs that command and full access stays off", async () => {
+    const input = { command: "echo outside-$((40+2))", reason: "a test" };
+    expect(await agentCalls(input)).toContain("queued as #");
+    const pending = await pendingFor("outside-");
+    // One tap from any device; a one-word-ish echo isn't a prefix worth Always (decisions of 2026-11-15).
+    expect(pending).toMatchObject({ tool: "run_outside_sandbox", kind: "run-outside", offersFullAccess: true });
+    expect(pending.critical).toBeUndefined();
+    expect(pending.action).toBe("Run outside the sandbox: echo outside-$((40+2)) (a test)");
+    const reply = await approveAndRun(pending.id, input, "outside-42");
+    expect(reply).toContain("exit code 0");
+    expect(reply).toContain("outside-42");
+    expect((await t.host.call("server.info", {})).fullAccess).toBe(false);
+    // Used: the same call asks again.
+    expect(await agentCalls(input)).toContain("queued as #");
+    const again = await pendingFor("outside-");
+    await t.host.call("approvals.decide", { id: again.id, decision: "reject" });
+  }, 120_000);
+
+  test("full access from the card: turned on, then the command runs", async () => {
+    const input = { command: "echo full-access-ok", reason: "a test" };
+    expect(await agentCalls(input)).toContain("queued as #");
+    const pending = await pendingFor("full-access-ok");
+    const reply = await approveAndRun(pending.id, input, "full-access-ok", true);
+    expect(reply).toContain("full-access-ok");
+    expect((await t.host.call("server.info", {})).fullAccess).toBe(true);
+    // With full access on, a new command is the agent's own to run.
+    expect(await agentCalls({ command: "echo later", reason: "a test" })).toContain("You have full access");
+    await t.host.call("settings.setFullAccess", { enabled: false });
+  }, 120_000);
+
+  test("what's refused stays refused, and only this card can turn full access on", async () => {
+    expect(await agentCalls({ command: "sudo rm -rf /tmp/x", reason: "a test" })).toContain(
+      "It's on the forbidden list, so no card can allow it",
+    );
+    t.fake.enqueue({ tools: [tool("settings_update", { change: { fullAccess: true } })] }, (req) => ({ text: lastResult(req) }));
+    await t.ask(t.mainChatId, "turn on full access");
+    const settings = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === "settings_update")!;
+    expect(settings.offersFullAccess).toBeUndefined();
+    await expect(t.host.call("approvals.decide", { id: settings.id, decision: "approve", fullAccess: true })).rejects.toThrow(
+      "Only an approval that offers it",
+    );
+    await t.host.call("approvals.decide", { id: settings.id, decision: "reject" });
+  }, 120_000);
+});

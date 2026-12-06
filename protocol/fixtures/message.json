@@ -1,0 +1,210 @@
+{
+  "id": "0mh8x2k1b0abcdefghijkl",
+  "chatId": "0mh8x2k1a0abcdefghijkl",
+  "author": "agent",
+  "createdAt": 1762534800000,
+  "status": "complete",
+  "parts": [
+    { "type": "text", "text": "I checked your calendar." },
+    {
+      "type": "attachment",
+      "attachmentId": "0mh8x2k1c0abcdefghijkl",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 2048,
+      "kind": "image"
+    },
+    {
+      "type": "tool",
+      "toolCallId": "toolu_01",
+      "name": "Run a command",
+      "rawName": "Bash",
+      "status": "awaiting_approval",
+      "summary": "git push origin main",
+      "approvalId": 3,
+      "input": "{\"command\":\"git push origin main\"}",
+      "output": "queued as #3"
+    },
+    { "type": "card", "card": "tailscale_signin" },
+    {
+      "type": "card",
+      "card": "skill_created",
+      "skill": "trip-packing",
+      "undone": true
+    },
+    {
+      "type": "card",
+      "card": "vault_request",
+      "vault": {
+        "name": "openai-key",
+        "kind": "secret",
+        "site": "openai.com",
+        "reason": "To call the API for your script"
+      },
+      "done": false
+    },
+    {
+      "type": "card",
+      "card": "connector_request",
+      "connector": {
+        "name": "Notes",
+        "url": "https://notes.example.com/mcp",
+        "reason": "To read your project notes"
+      }
+    },
+    {
+      "type": "card",
+      "card": "browser",
+      "browser": {
+        "id": "b1",
+        "reason": "Please solve the captcha",
+        "botCheck": true,
+        "signup": "shop.example.com"
+      }
+    },
+    {
+      "type": "card",
+      "card": "browser_login",
+      "login": {
+        "browserId": "b1",
+        "site": "shop.example.com",
+        "saved": "shop"
+      }
+    },
+    {
+      "type": "card",
+      "card": "mac_access",
+      "access": { "kind": "messages", "reason": "To find Lee's address" }
+    },
+    {
+      "type": "card",
+      "card": "cookie_import",
+      "cookies": {
+        "browser": "chrome",
+        "site": "linkedin.com",
+        "reason": "To read your inbox",
+        "imported": 12
+      },
+      "done": true
+    },
+    {
+      "type": "card",
+      "card": "browser_profile",
+      "profile": {
+        "profiles": [
+          { "dir": "Profile 2", "name": "Work", "email": "lee@example.com" },
+          { "dir": "Default", "name": "Personal" }
+        ],
+        "chosen": "Work"
+      },
+      "done": true
+    },
+    {
+      "type": "card",
+      "card": "browser_access",
+      "chrome": { "problem": "debugging-off", "outcome": "retry" },
+      "done": true
+    },
+    {
+      "type": "card",
+      "card": "setup",
+      "setup": {
+        "what": "google",
+        "reason": "So I can keep an eye on your mail and calendar"
+      }
+    },
+    { "type": "card", "card": "stuck", "stuck": { "on": "Bash: npm install" } },
+    {
+      "type": "card",
+      "card": "notice",
+      "notice": {
+        "text": "Wrong passcode on Lee's iPhone (1 in a row).",
+        "level": "warning"
+      }
+    },
+    {
+      "type": "card",
+      "card": "notice",
+      "notice": {
+        "text": "New device added: Lee's iPad (iPhone).",
+        "level": "info",
+        "action": {
+          "kind": "removeDevice",
+          "deviceId": "0mh8x2k1d0abcdefghijkl"
+        }
+      }
+    },
+    {
+      "type": "card",
+      "card": "setup",
+      "setup": {
+        "what": "connection",
+        "connections": ["google_drive"],
+        "reason": "So I can read and create files in your Drive"
+      }
+    },
+    {
+      "type": "card",
+      "card": "browser_profile",
+      "profile": {
+        "profiles": [
+          { "dir": "Profile 2", "name": "Work", "email": "lee@example.com" },
+          { "dir": "Default", "name": "Personal" }
+        ],
+        "use": true,
+        "pick": true,
+        "chosen": "Work, Personal"
+      },
+      "done": true
+    },
+    {
+      "type": "card",
+      "card": "connector_request",
+      "connector": {
+        "name": "GitHub",
+        "url": "composio:github",
+        "reason": "To check your issues",
+        "action": "composio"
+      }
+    },
+    {
+      "type": "card",
+      "card": "browser_login",
+      "login": {
+        "browserId": "b1",
+        "site": "shop.example.com",
+        "saved": "shop",
+        "newPassword": true,
+        "current": true,
+        "rejected": "Use at least 12 characters"
+      }
+    },
+    {
+      "type": "card",
+      "card": "bug_report",
+      "bugReport": { "problem": "chrome-connect-failed", "summary": "Connecting to Chrome failed three times.", "reference": "R-7F3K2A9C" },
+      "done": true
+    },
+    { "type": "card", "card": "free_limit" },
+    { "type": "card", "card": "model_limit", "limit": { "provider": "ChatGPT plan", "kind": "usage", "resetsAt": 1796011200000 } },
+    {
+      "type": "text",
+      "text": "You asked Marco's assistant: “Is Marco free Thursday?”\n> He's free after 7.",
+      "from": "friend",
+      "friend": { "label": "Marco", "asked": "Is Marco free Thursday?", "answer": "He's free after 7.", "outcome": "answer" }
+    },
+    {
+      "type": "card",
+      "card": "schedule_changed",
+      "schedule": {
+        "id": "0mh8x2k1h0abcdefghijkl",
+        "title": "Morning inbox summary",
+        "prompt": "Summarize unread email and today's calendar.",
+        "repeats": true,
+        "runs": [1794142800000, 1794229200000, 1794315600000],
+        "timeZone": "America/New_York",
+        "change": "created"
+      }
+    }
+  ]
+}

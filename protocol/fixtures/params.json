@@ -1,0 +1,524 @@
+{
+  "server.info": {},
+  "sync.since": {
+    "seq": 41
+  },
+  "chats.list": {
+    "includeArchived": true
+  },
+  "chats.create": {
+    "title": "Trip"
+  },
+  "chats.rename": {
+    "chatId": "0mh8x2k1a0abcdefghijkl",
+    "title": "Trip to Rome"
+  },
+  "chats.archive": {
+    "chatId": "0mh8x2k1a0abcdefghijkl",
+    "archived": true
+  },
+  "chats.delete": {
+    "chatId": "0mh8x2k1a0abcdefghijkl"
+  },
+  "chats.markRead": {
+    "chatId": "0mh8x2k1a0abcdefghijkl"
+  },
+  "workers.list": {},
+  "workers.stop": {
+    "id": "0mh8x2k1w0abcdefghijkl"
+  },
+  "workers.watch": {
+    "id": "0mh8x2k1w0abcdefghijkl"
+  },
+  "cards.decline": {
+    "messageId": "0mh8x2k1f0abcdefghijkl"
+  },
+  "cards.retry": {
+    "messageId": "0mh8x2k1f0abcdefghijkl"
+  },
+  "bugReport.send": {
+    "messageId": "0mh8x2k1f0abcdefghijkl",
+    "note": "It happened after I restarted Chrome."
+  },
+  "bugReport.preview": {
+    "messageId": "0mh8x2k1f0abcdefghijkl"
+  },
+  "messages.list": {
+    "chatId": "0mh8x2k1a0abcdefghijkl",
+    "before": "0mh8x2k1f0abcdefghijkl",
+    "limit": 50
+  },
+  "messages.send": {
+    "chatId": "0mh8x2k1a0abcdefghijkl",
+    "text": "Hi",
+    "attachmentIds": [],
+    "timeZone": "Europe/Rome"
+  },
+  "turn.cancel": {
+    "chatId": "0mh8x2k1a0abcdefghijkl"
+  },
+  "search.query": {
+    "q": "dentist"
+  },
+  "approvals.list": {
+    "status": "pending"
+  },
+  "approvals.decide": {
+    "id": 4,
+    "decision": "approve",
+    "always": true
+  },
+  "always.list": {},
+  "always.backToAsk": {
+    "kind": "delete-files",
+    "scope": "~/Downloads"
+  },
+  "schedules.list": {},
+  "schedules.setPaused": {
+    "id": "0mh8x2k1d0abcdefghijkl",
+    "paused": true
+  },
+  "schedules.delete": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
+  "schedules.runNow": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
+  "schedules.markSeen": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
+  "tracking.list": {},
+  "tracking.setDone": {
+    "id": "0mh8x2k1d0abcdefghijkl",
+    "done": true
+  },
+  "tracking.snooze": {
+    "id": "0mh8x2k1d0abcdefghijkl",
+    "until": 1762621200000
+  },
+  "tracking.dismiss": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
+  "feed.list": {},
+  "feed.markSeen": {},
+  "feed.hide": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
+  "feed.lessLikeThis": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
+  "feed.track": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
+  "accounts.list": {},
+  "accounts.connectMail": {
+    "email": "me@icloud.com",
+    "password": "abcd-efgh-ijkl-mnop",
+    "preset": "icloud"
+  },
+  "accounts.remove": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
+  "spaces.list": {},
+  "spaces.get": {
+    "name": "reading-list"
+  },
+  "spaces.saveState": {
+    "name": "reading-list",
+    "state": "{\"done\":[\"b2\"]}"
+  },
+  "spaces.setPinned": {
+    "name": "reading-list",
+    "pinned": true
+  },
+  "spaces.delete": {
+    "name": "reading-list"
+  },
+  "friends.list": {},
+  "friends.createInvite": { "label": "Marco" },
+  "friends.useInvite": {
+    "link": "krewbot://friend?a=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&k=e30&t=x.y.z&s=secret&r=wss%3A%2F%2Frelay.example&n=Muse"
+  },
+  "friends.rename": { "friendId": "3f2a9c", "name": "Marco R." },
+  "friends.remove": { "friendId": "3f2a9c" },
+  "friends.invites": {},
+  "friends.cancelInvite": {
+    "id": "friend:7d1f0c2e-0000-4000-8000-000000000001"
+  },
+  "friends.ask": {
+    "friendId": "3f2a9c",
+    "message": "Is Marco free Thursday evening?"
+  },
+  "friends.conversations": { "friendId": "3f2a9c" },
+  "friends.setSharing": {
+    "friendId": "3f2a9c",
+    "sharing": {
+      "mode": "on-request",
+      "calendar": "free-busy",
+      "spaces": ["trips"],
+      "note": "Happy to share plans",
+      "rules": "Nothing about work"
+    }
+  },
+  "friends.messages": {
+    "friendId": "3f2a9c",
+    "conversationId": "c0ffee00c0ffee00",
+    "limit": 50
+  },
+  "library.list": {},
+  "skills.list": {},
+  "skills.setEnabled": {
+    "name": "weekly-report",
+    "enabled": false
+  },
+  "skills.remove": {
+    "name": "weekly-report"
+  },
+  "skills.undo": {
+    "messageId": "0mh8x2k1f0abcdefghijkl"
+  },
+  "vault.list": {},
+  "vault.set": {
+    "name": "shop",
+    "kind": "login",
+    "site": "shop.example.com",
+    "username": "lee",
+    "password": "hunter2-pass",
+    "messageId": "0mh8x2k1f0abcdefghijkl"
+  },
+  "vault.remove": {
+    "name": "shop"
+  },
+  "connections.list": {},
+  "connections.setPermission": {
+    "id": "imap",
+    "permission": "send",
+    "value": "deny"
+  },
+  "connections.setEnabled": {
+    "id": "apple_calendar",
+    "enabled": true
+  },
+  "connections.removeAccount": {
+    "id": "imap",
+    "accountId": "0mh8x2k1j0abcdefghijkl",
+    "passcode": "1234"
+  },
+  "connections.disconnect": {
+    "id": "apple_reminders"
+  },
+  "connectors.list": {},
+  "connectors.add": {
+    "url": "https://notes.example.com/mcp",
+    "name": "Notes",
+    "messageId": "0mh8x2k1f0abcdefghijkl"
+  },
+  "connectors.signIn": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
+  "connectors.addAccount": {
+    "id": "0mh8x2k1d0abcdefghijkl",
+    "messageId": "0mh8x2k1f0abcdefghijkl"
+  },
+  "connectors.completeSignIn": {
+    "callbackUrl": "krewbot://oauth/callback?code=abc&state=x.y"
+  },
+  "connectors.setEnabled": {
+    "id": "0mh8x2k1d0abcdefghijkl",
+    "enabled": false
+  },
+  "connectors.setToolAllowed": {
+    "id": "0mh8x2k1d0abcdefghijkl",
+    "tool": "search",
+    "allowed": true
+  },
+  "connectors.setPermission": {
+    "id": "0mh8x2k1d0abcdefghijkl",
+    "tool": "create_issue",
+    "permission": "deny"
+  },
+  "connectors.remove": {
+    "id": "0mh8x2k1d0abcdefghijkl"
+  },
+  "apps.directory": {
+    "query": "notes"
+  },
+  "apps.logo": {
+    "key": "0f3c9a1b2c3d4e5f60718293a4b5c6d7"
+  },
+  "apps.connect": {
+    "id": "airtable",
+    "values": {
+      "generic_api_key": "pat_example"
+    },
+    "messageId": "0mh8x2k1f0abcdefghijkl"
+  },
+  "apps.setComposioKey": {
+    "key": "ak_example_composio"
+  },
+  "apps.setUpComposio": {},
+  "apps.signOutComposio": {},
+  "browsers.list": {},
+  "browser.watch": {
+    "id": "b1",
+    "video": {
+      "width": 1170
+    }
+  },
+  "browser.unwatch": {
+    "id": "b1"
+  },
+  "browser.takeOver": {
+    "id": "b1"
+  },
+  "browser.handBack": {
+    "id": "b1"
+  },
+  "browser.input": {
+    "id": "b1",
+    "kind": "click",
+    "x": 640,
+    "y": 400
+  },
+  "browser.close": {
+    "id": "b1"
+  },
+  "browser.login": {
+    "messageId": "0mh8x2k1f0abcdefghijkl",
+    "username": "lee",
+    "password": "hunter2-pass",
+    "saveAs": "shop-example-com"
+  },
+  "browser.access": {
+    "messageId": "0mh8x2k1f0abcdefghijkl",
+    "action": "retry"
+  },
+  "browser.chooseProfile": {
+    "messageId": "0mh8x2k1f0abcdefghijkl",
+    "profiles": ["Profile 2", "Default"]
+  },
+  "browser.answerSiteLogin": {
+    "messageId": "0mh8x2k1f0abcdefghijkl",
+    "browser": "chrome",
+    "profile": "Profile 4",
+    "always": true
+  },
+  "browser.importCookies": {
+    "messageId": "0mh8x2k1f0abcdefghijkl",
+    "browser": "chrome",
+    "site": "linkedin.com",
+    "cookies": [
+      {
+        "name": "li_at",
+        "value": "v",
+        "domain": ".linkedin.com",
+        "path": "/",
+        "expires": 1800000000,
+        "httpOnly": true,
+        "secure": true,
+        "sameSite": "None"
+      }
+    ]
+  },
+  "mac.register": {
+    "tools": ["mac_contacts_search", "mac_messages_search", "mac_message_send"],
+    "messageId": "0mh8x2k1f0abcdefghijkl"
+  },
+  "mac.result": {
+    "callId": "k3j2h1g0f9e8",
+    "text": "Lee Park <lee@example.com>"
+  },
+  "library.delete": {
+    "id": "reports/q3-summary.md"
+  },
+  "devices.list": {},
+  "devices.opened": {},
+  "devices.remove": {
+    "deviceId": "0mh8x2k1e0abcdefghijkl"
+  },
+  "devices.setPushToken": {
+    "token": "abababababababababababababababababababababababababababababababab",
+    "environment": "production",
+    "topic": "com.example.krewbot"
+  },
+  "push.setKey": {
+    "keyId": "ABC123DEFG",
+    "teamId": "TEAM123456",
+    "key": "-----BEGIN PRIVATE KEY-----\nexample-not-a-real-key-example-not-a-real-key-example-not-a-real-key-example-not-a-real-key\n-----END PRIVATE KEY-----"
+  },
+  "account.status": {},
+  "relay.status": {},
+  "relay.registerDevice": {
+    "deviceCheck": "AgAAAJbS7uFjTk5Y"
+  },
+  "relay.enroll": {
+    "publicJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "4ntVx-5Sn7s2PyuEuH4KCxWBhPXGOGkVnvHMrYDDuA8",
+      "y": "eYJX807jRxncjdE3CvZWlvW1Dd7CuhOdNPFk1Nb191s"
+    },
+    "proof": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLXByb29mIiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoiNG50VngtNVNuN3MyUHl1RXVINEtDeFdCaFBYR09Ha1ZudkhNcllERHVBOCIsInkiOiJlWUpYODA3alJ4bmNqZEUzQ3ZaV2x2VzFEZDdDdWhPZE5QRmsxTmIxOTFzIn19.eyJkaWQiOiJVNXZ6VnNJM25IU285NWNNRjBpT2pudmltOU1XV19tSmRjTWx0WlZOWVlRIiwiYWlkIjoia1MzaHpUdHZkV0hxeF96TzVVcXJtYmZ3dExSUHJuaEtuVnBQQUZoN3Z5YyIsIm5vbmNlIjoiZW5yb2xsOjAxZGV2aWNlMDAwMDAwMDAwMDAwMDAiLCJpYXQiOjE3OTQ0NzA0MDB9.zVIPAAh6BI2SwwrB2f4jS4tzMXJSSvnLxmegCT5Y9X8wWoqSaiOarIkzecs9Q58bVh_qz1UawfnKOvm3e7XHfg"
+  },
+  "push.test": {},
+  "server.erase": {
+    "confirm": "erase"
+  },
+  "pairing.create": {},
+  "settings.setModel": {
+    "provider": "claude-subscription",
+    "token": "sk-ant-oat01-example-token",
+    "model": "claude-opus-5-5",
+    "voiceModel": "claude-sonnet-5-5"
+  },
+  "settings.signIn.start": {
+    "provider": "chatgpt-subscription",
+    "here": false
+  },
+  "settings.signIn.status": {
+    "id": "k3J9xQ2mPz7a"
+  },
+  "settings.signIn.code": {
+    "id": "k3J9xQ2mPz7a",
+    "code": "Xy12AbCd#state34"
+  },
+  "settings.signIn.cancel": {
+    "id": "k3J9xQ2mPz7a"
+  },
+  "settings.listModels": {
+    "provider": "opencode-free"
+  },
+  "settings.modelHosting": {
+    "provider": "openrouter",
+    "model": "deepseek/deepseek-chat-v3.1"
+  },
+  "settings.setAssistantName": {
+    "name": "Muse"
+  },
+  "settings.suggestAssistantName": {
+    "avoid": ["Juno", "Ada"]
+  },
+  "settings.setUserName": {
+    "name": "Alex"
+  },
+  "settings.setAppearance": {
+    "theme": "dark",
+    "avatarColor": "ocean"
+  },
+  "settings.setVoice": {
+    "voice": "george",
+    "cellularDownload": false
+  },
+  "settings.setBrowser": {
+    "engine": "chrome"
+  },
+  "settings.setFullAccess": {
+    "enabled": true,
+    "passcode": "2468"
+  },
+  "settings.setShareConversations": {
+    "enabled": false
+  },
+  "settings.setBugReports": {
+    "enabled": false
+  },
+  "settings.setAlpha": {
+    "id": "friends",
+    "enabled": true
+  },
+  "system.willSleep": {},
+  "system.didWake": {},
+  "settings.setPower": {
+    "keepAwake": true
+  },
+  "mac.setLocked": {
+    "locked": true
+  },
+  "mac.permissions": {},
+  "mac.access": {
+    "messageId": "0mh8x2k1f0abcdefghijkl",
+    "action": "remind"
+  },
+  "setup.finish": {},
+  "migration.status": {},
+  "migration.connectCredentials": {},
+  "migration.cloud.start": {
+    "maxDevices": {
+      "mac": 2,
+      "mobile": 2
+    },
+    "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
+    "storageQuotaBytes": 10737418240
+  },
+  "migration.cloud.cancel": {},
+  "migration.cloud.answer": {
+    "status": 202,
+    "body": {
+      "request": "6f1c2b9e-4d3a-4f5e-8a7b-1c2d3e4f5a6b",
+      "secret": "c2VjcmV0"
+    }
+  },
+  "settings.setSearchKey": {
+    "service": "tavily",
+    "key": "tvly-example"
+  },
+  "settings.setCheckIn": {
+    "enabled": true,
+    "startHour": 7,
+    "endHour": 22,
+    "everyHours": 2
+  },
+  "memory.get": {
+    "page": "soul"
+  },
+  "memory.set": {
+    "page": "memory",
+    "text": "# MEMORY.md\n\n- Vegetarian\n\n## Feed\n- humanoid robots\n"
+  },
+  "memory.undo": {
+    "page": "soul"
+  },
+  "memory.list": {},
+  "files.list": {
+    "path": "memory"
+  },
+  "files.get": {
+    "path": "memory/USER.md"
+  },
+  "files.set": {
+    "path": "skills/notes.md",
+    "text": "# Notes\n\n- Ask before booking.\n",
+    "modifiedAt": 1794207200000
+  },
+  "files.delete": {
+    "path": "storage/trip-video.mov"
+  },
+  "tailscale.status": {},
+  "tailscale.login": {
+    "authKey": "tskey-auth-example"
+  },
+  "tailscale.setEnabled": {
+    "enabled": true
+  },
+  "passcode.set": {
+    "code": "2468",
+    "current": "1357"
+  },
+  "passcode.clear": {
+    "current": "2468"
+  },
+  "passcode.verify": {
+    "code": "2468"
+  },
+  "passcode.reset": {},
+  "settings.undo": {
+    "messageId": "0mh8x2k1f0abcdefghijkl"
+  },
+  "secrets.submit": {
+    "messageId": "0mh8x2k1f0abcdefghijkl",
+    "value": "abcd-efgh-ijkl-mnop",
+    "confirmServers": true
+  },
+  "usage.get": {},
+  "settings.setMetricsToken": { "token": "prom-example-token" }
+}

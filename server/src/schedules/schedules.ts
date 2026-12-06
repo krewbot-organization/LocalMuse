@@ -1,0 +1,421 @@
+import type { ChatStore } from "../chats/chat-store.ts";
+import { RpcError } from "../core/errors.ts";
+import type { EventHub } from "../core/events.ts";
+import { newId } from "../core/ids.ts";
+import { logger } from "../core/log.ts";
+import type { Db } from "../db/database.ts";
+import { ErrorCodes } from "../protocol/methods.ts";
+import type { Schedule, ScheduleWhen } from "../protocol/models.ts";
+import { nextRun, shortestGapMs, upcoming, validateWhen } from "./recurrence.ts";
+
+const log = logger("schedules");
+/** How many future fire times a reminder carries for clients to schedule as local notifications. */
+const UPCOMING = 20;
+const MAX_TIMER_MS = 60_000;
+/** How far ahead schedules are compared with each other (the hosted minimum): any weekly pattern. */
+const LOOK_AHEAD_MS = 8 * 86_400_000;
+
+/** A schedule's fire times over the next 8 days (at most 2,000). */
+function fireTimes(when: ScheduleWhen, tz: string, afterMs: number): number[] {
+  const out: number[] = [];
+  const until = afterMs + LOOK_AHEAD_MS;
+  for (let t = nextRun(when, tz, afterMs); t !== undefined && t < until && out.length < 2000; t = nextRun(when, tz, t)) {
+    out.push(t);
+    if ("at" in when) break;
+  }
+  return out;
+}
+
+/** The closest two times from two sorted lists come to each other. */
+function closestGap(a: number[], b: number[]): number | undefined {
+  let best: number | undefined;
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    const d = Math.abs(a[i]! - b[j]!);
+    if (best === undefined || d < best) best = d;
+    if (a[i]! < b[j]!) i++;
+    else j++;
+  }
+  return best;
+}
+
+interface Row {
+  id: string;
+  kind: Schedule["kind"];
+  title: string;
+  prompt: string | null;
+  chat_id: string;
+  time_zone: string;
+  spec: string;
+  paused: number;
+  next_run_at: number | null;
+  last_run_at: number | null;
+  last_result: string | null;
+  created_at: number;
+  owed_at: number | null;
+  agent_change: "created" | "changed" | null;
+  /** A task not run since it was made or its instructions or timing changed: that run is never quiet (#21). */
+  first_run: number;
+}
+
+/** The part of the turn runner a scheduled task needs. */
+export interface TaskTurns {
+  /**
+   * A task's run as its own worker session. Resolves when it ends, with its result in a few words and
+   * `told`: settled once the chat's agent has answered it (at once for a quiet run).
+   */
+  runScheduled(
+    chatId: string,
+    scheduleId: string,
+    title: string,
+    brief: string,
+    /** Its first run (since it was made or changed): the result always reaches the chat, never quiet. */
+    first?: boolean,
+  ): Promise<{ result: string; told: Promise<void> }>;
+}
+
+export interface NewSchedule {
+  kind: Schedule["kind"];
+  title: string;
+  prompt?: string;
+  chatId: string;
+  timeZone: string;
+  when: ScheduleWhen;
+}
+
+export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "when" | "timeZone">> & { paused?: boolean };
+
+/**
+ * Schedules and reminders (design §12). Reminders are notification-only: the server keeps their next
+ * fire times and clients schedule local notifications from them. Tasks run their prompt as a turn in the
+ * chat they were created from and alert when done. A recurring task missed several times (the Mac was
+ * off) runs once. One-time schedules are removed after they fire. A task run cut off by a server stop runs
+ * again at the next start, told to check what the cut-off run already did.
+ */
+export class Schedules {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private running = new Set<string>();
+  private stopped = false;
+  /** Task runs one at a time per chat, chats in parallel (decided 2026-11-23): one hung run holds back only its chat's. */
+  private taskChains = new Map<string, Promise<unknown>>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly events: EventHub,
+    private readonly chats: ChatStore,
+    private readonly turns: TaskTurns,
+    private readonly now: () => number = Date.now,
+    /** Before a task runs: on a hosted assistant, a moment for the Mac to come (MacArrival). */
+    private readonly beforeRun: (what: string) => Promise<unknown> = async () => {},
+    /** Due schedules fired and their task runs finished: the hosted clock may sleep sooner (Cost 3). */
+    private readonly afterRun: () => void = () => {},
+    /** The shortest a recurring schedule may repeat (hosted: 15 minutes); undefined: no limit. */
+    private readonly minIntervalMs: () => number | undefined = () => undefined,
+  ) {}
+
+  /**
+   * Refuses a schedule that would run closer than the hosted minimum: to itself (a recurrence shorter than
+   * it), or to any of the assistant's other schedules not paused, looked at over the next 8 days. Each run
+   * wakes the machine, so the minimum holds for all of them together. Says what to do instead.
+   */
+  private checkInterval(when: ScheduleWhen, timeZone: string, self?: string): void {
+    const min = this.minIntervalMs();
+    if (min === undefined) return;
+    const minutes = Math.round(min / 60_000);
+    const apart = (gap: number) => Math.max(1, Math.round(gap / 60_000));
+    const now = this.now();
+    const gap = shortestGapMs(when, timeZone, now);
+    if (gap !== undefined && gap < min)
+      throw new RpcError(
+        ErrorCodes.InvalidParams,
+        `On a hosted assistant a repeating schedule runs at most every ${minutes} minutes, and this one would run ${apart(gap)} minutes apart. Choose ${minutes} minutes or longer.`,
+      );
+    const mine = fireTimes(when, timeZone, now);
+    const others = this.db.query("SELECT * FROM schedules WHERE paused = 0 AND id IS NOT ?").all(self ?? null) as Row[];
+    for (const r of others) {
+      const theirs = fireTimes(JSON.parse(r.spec) as ScheduleWhen, r.time_zone, now);
+      const closest = closestGap(mine, theirs);
+      if (closest !== undefined && closest < min)
+        throw new RpcError(
+          ErrorCodes.InvalidParams,
+          `On a hosted assistant schedules run at least ${minutes} minutes apart, all of them together, and this one would run ${closest < 60_000 ? "at the same time as" : `${apart(closest)} minutes from`} "${r.title}". Move it ${minutes} minutes or more away from it, or change or delete "${r.title}".`,
+        );
+    }
+  }
+
+  /** Starts firing schedules on time. Tests call tick() directly instead. */
+  start(): void {
+    this.stopped = false;
+    this.resumeOwed();
+    void this.tick();
+  }
+
+  /** Runs again the tasks whose last run was cut off before it finished. */
+  resumeOwed(): Promise<void> {
+    const owed = this.db.query("SELECT * FROM schedules WHERE owed_at IS NOT NULL").all() as Row[];
+    for (const r of owed) log.info("running a scheduled task again: its last run didn't finish", { id: r.id });
+    return Promise.all(owed.map((r) => this.runTask(this.toSchedule(r), { resumed: true }))).then(() => {
+      if (owed.length && !this.stopped) this.afterRun();
+    });
+  }
+
+  stop(): void {
+    this.stopped = true;
+    clearTimeout(this.timer);
+  }
+
+  list(): Schedule[] {
+    return (this.db.query("SELECT * FROM schedules ORDER BY created_at").all() as Row[]).map((r) => this.toSchedule(r));
+  }
+
+  get(id: string): Schedule {
+    return this.toSchedule(this.row(id));
+  }
+
+  create(s: NewSchedule): Schedule {
+    const error = validateWhen(s.when, s.timeZone);
+    if (error) throw new RpcError(ErrorCodes.InvalidParams, error);
+    this.checkInterval(s.when, s.timeZone);
+    if (s.kind === "task" && !s.prompt?.trim()) throw new RpcError(ErrorCodes.InvalidParams, "A scheduled task needs a prompt");
+    const next = nextRun(s.when, s.timeZone, this.now());
+    if (next === undefined) throw new RpcError(ErrorCodes.InvalidParams, "That time has already passed");
+    const id = newId();
+    this.db
+      .query(
+        `INSERT INTO schedules (id, kind, title, prompt, chat_id, time_zone, spec, paused, next_run_at, created_at, creator, first_run)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        s.kind,
+        s.title,
+        s.kind === "task" ? s.prompt!.trim() : null,
+        s.chatId,
+        s.timeZone,
+        JSON.stringify(s.when),
+        next,
+        this.now(),
+        // Its runs use the Mac of whoever asked for it (security #15).
+        this.chats.exists(s.chatId) ? this.chats.askerOf(s.chatId) : "",
+        s.kind === "task" ? 1 : 0,
+      );
+    return this.publish(id);
+  }
+
+  update(id: string, change: ScheduleChange): Schedule {
+    const current = this.get(id);
+    const when = change.when ?? current.when;
+    const timeZone = change.timeZone ?? current.timeZone;
+    const error = validateWhen(when, timeZone);
+    if (error) throw new RpcError(ErrorCodes.InvalidParams, error);
+    const paused = change.paused ?? current.paused;
+    if (!paused && (change.when || change.timeZone || current.paused)) this.checkInterval(when, timeZone, id);
+    let next = current.nextRunAt ?? null;
+    if (change.when || change.timeZone || (current.paused && !paused)) next = nextRun(when, timeZone, this.now()) ?? null;
+    if (next === null && !paused) throw new RpcError(ErrorCodes.InvalidParams, "That time has already passed");
+    const prompt = current.kind === "task" ? (change.prompt ?? current.prompt ?? null) : null;
+    // New instructions or timing: its next run is a first run again (never quiet, #21).
+    const rerun = current.kind === "task" && (prompt !== (current.prompt ?? null) || !!change.when || !!change.timeZone);
+    if (rerun) this.db.query("UPDATE schedules SET first_run = 1 WHERE id = ?").run(id);
+    this.db
+      .query("UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ? WHERE id = ?")
+      .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, id);
+    const s = this.publish(id);
+    this.reschedule();
+    return s;
+  }
+
+  /**
+   * The agent created or changed a task (security review 2026-12-03 #21): the chat it came from shows it whole, with
+   * Delete, and Schedules highlights it until the user opens it there.
+   */
+  announce(id: string, change: "created" | "changed", chatId: string): void {
+    const r = this.row(id);
+    if (r.kind !== "task") return;
+    // Still unopened since it was created: it stays "new".
+    this.db.query("UPDATE schedules SET agent_change = ? WHERE id = ?").run(r.agent_change === "created" ? "created" : change, id);
+    const s = this.publish(id);
+    const runs = s.nextRunAt === undefined ? [] : [s.nextRunAt, ...("cron" in s.when ? upcoming(s.when, s.timeZone, s.nextRunAt, 2) : [])];
+    // A worker's schedule shows in the chat the worker belongs to, where the user is.
+    const chat = this.chats.exists(chatId) ? (this.chats.parentOf(chatId) ?? chatId) : this.chats.mainChatId();
+    this.chats.addMessage(chat, "system", [
+      {
+        type: "card",
+        card: "schedule_changed",
+        schedule: { id, title: s.title, prompt: s.prompt ?? "", repeats: "cron" in s.when, runs, timeZone: s.timeZone, change },
+      },
+    ]);
+  }
+
+  /** The user opened the task in Schedules: no longer highlighted. */
+  markSeen(id: string): Schedule {
+    this.row(id);
+    this.db.query("UPDATE schedules SET agent_change = NULL WHERE id = ?").run(id);
+    return this.publish(id);
+  }
+
+  delete(id: string): void {
+    this.row(id);
+    this.db.query("DELETE FROM schedules WHERE id = ?").run(id);
+    this.events.publish({ type: "schedule.deleted", scheduleId: id });
+  }
+
+  /** "Run now" on the Schedules screen: runs a task immediately without changing its timing. */
+  runNow(id: string): void {
+    const s = this.get(id);
+    if (s.kind !== "task") throw new RpcError(ErrorCodes.InvalidParams, "Only scheduled tasks can run now");
+    void this.runTask(s);
+  }
+
+  /** When a schedule next fires (WakeClock). A task run that hasn't finished is due since it came due. */
+  nextDueAt(): number | undefined {
+    const r = this.db
+      .query("SELECT MIN(t) AS t FROM (SELECT next_run_at AS t FROM schedules WHERE paused = 0 UNION ALL SELECT owed_at FROM schedules)")
+      .get() as { t: number | null };
+    return r.t ?? undefined;
+  }
+
+  /** Fires everything due; then sets a timer for the next one (at most a minute away). */
+  async tick(): Promise<void> {
+    clearTimeout(this.timer);
+    const now = this.now();
+    const due = this.db.query("SELECT * FROM schedules WHERE paused = 0 AND next_run_at <= ?").all(now) as Row[];
+    const runs: Promise<void>[] = [];
+    // Hosted: a repeating task less than the minimum after the previous scheduled run waits until the minimum
+    // has passed, then runs (delayed, not skipped, decided 2026-11-13): it covers schedules made before the
+    // limit, carried over from self-hosting, or two tasks close together. Nothing is lost, only shifted.
+    const min = this.minIntervalMs();
+    let lastRun = (this.db.query("SELECT MAX(last_run_at) AS t FROM schedules WHERE kind = 'task'").get() as { t: number | null }).t;
+    for (const row of due) {
+      const s = this.toSchedule(row);
+      const recurring = !("at" in s.when);
+      if (s.kind === "task" && recurring && min !== undefined && lastRun !== null && now - lastRun < min) {
+        log.info("delaying a scheduled run: too soon after the previous one (hosted)", { id: s.id });
+        this.db.query("UPDATE schedules SET next_run_at = ? WHERE id = ?").run(lastRun + min, s.id);
+        this.publish(s.id);
+        continue;
+      }
+      const task = s.kind === "task";
+      if (task) lastRun = now;
+      // Advance first, past any missed runs, so a schedule missed many times fires once. A task is
+      // marked owed until its run finishes; a finished one-time task is removed then (finishRun).
+      const next = nextRun(s.when, s.timeZone, now);
+      if (next === undefined && !task) {
+        this.db.query("DELETE FROM schedules WHERE id = ?").run(s.id);
+        this.events.publish({ type: "schedule.deleted", scheduleId: s.id });
+      } else {
+        this.db
+          .query("UPDATE schedules SET next_run_at = ?, last_run_at = ?, owed_at = ? WHERE id = ?")
+          .run(next ?? null, now, task ? row.next_run_at : null, s.id);
+        this.publish(s.id);
+      }
+      if (task) runs.push(this.runTask(s));
+    }
+    this.reschedule();
+    await Promise.all(runs);
+    if (due.length && !this.stopped) this.afterRun();
+  }
+
+  private reschedule() {
+    clearTimeout(this.timer);
+    if (this.stopped) return;
+    const row = this.db.query("SELECT MIN(next_run_at) AS t FROM schedules WHERE paused = 0").get() as { t: number | null };
+    const wait = row.t === null ? MAX_TIMER_MS : Math.max(0, Math.min(MAX_TIMER_MS, row.t - this.now()));
+    this.timer = setTimeout(() => void this.tick(), wait);
+  }
+
+  /** `resumed`: its last run was cut off, so the agent first checks what that run already did. */
+  private runTask(s: Schedule, opts: { resumed?: boolean } = {}): Promise<void> {
+    if (this.running.has(s.id)) return Promise.resolve();
+    this.running.add(s.id);
+    // The next task waits for this run only, not for the chat's agent answering it (results batch).
+    let told: Promise<void> = Promise.resolve();
+    const key = this.chats.exists(s.chatId) ? s.chatId : this.chats.mainChatId();
+    const run = (this.taskChains.get(key) ?? Promise.resolve()).then(async () => {
+      told = (await this.runTaskNow(s, opts)).told; // wrapped: a returned promise would be waited for here
+    });
+    this.taskChains.set(key, run);
+    void run.then(() => this.taskChains.get(key) === run && this.taskChains.delete(key));
+    return run.then(() => told);
+  }
+
+  private async runTaskNow(s: Schedule, opts: { resumed?: boolean }): Promise<{ told: Promise<void> }> {
+    let told: Promise<void> = Promise.resolve();
+    try {
+      await this.beforeRun(`scheduled task ${s.id}`);
+      const chatId = this.chats.exists(s.chatId) ? s.chatId : this.chats.mainChatId();
+      // Nothing in the chat for the run itself: it's a row in Schedules and Workers, and its result reaches the chat's
+      // agent, which says something only when it's worth telling. The task's prompt goes to the run only.
+      const resumed = opts.resumed
+        ? " Its last run was cut off before it finished (the server stopped). First check its chat and anything it may have sent or changed, and don't repeat what's already done."
+        : "";
+      const first =
+        (this.db.query("SELECT first_run FROM schedules WHERE id = ?").get(s.id) as { first_run: number } | null)?.first_run === 1;
+      const run = await this.turns.runScheduled(
+        chatId,
+        s.id,
+        s.title,
+        `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}`,
+        first,
+      );
+      told = run.told;
+      if (first) this.db.query("UPDATE schedules SET first_run = 0 WHERE id = ?").run(s.id);
+      // Its Schedules row says how it went.
+      if (this.db.query("UPDATE schedules SET last_result = ? WHERE id = ? RETURNING id").get(run.result, s.id)) this.publish(s.id);
+    } catch (err) {
+      log.error("scheduled task failed", { id: s.id, error: String(err) });
+    } finally {
+      this.running.delete(s.id);
+      // Stopping the server cuts the turn off: it stays owed and runs again at the next start.
+      if (!this.stopped) this.finishRun(s.id);
+    }
+    return { told };
+  }
+
+  /** A run ended (even in error: it isn't retried): no longer owed; a one-time task with no run left goes. */
+  private finishRun(id: string) {
+    const r = this.db.query("SELECT * FROM schedules WHERE id = ?").get(id) as Row | null;
+    if (!r || r.owed_at === null) return;
+    if (r.next_run_at === null && r.paused === 0 && nextRun(JSON.parse(r.spec) as ScheduleWhen, r.time_zone, this.now()) === undefined) {
+      this.db.query("DELETE FROM schedules WHERE id = ?").run(id);
+      this.events.publish({ type: "schedule.deleted", scheduleId: id });
+    } else {
+      this.db.query("UPDATE schedules SET owed_at = NULL WHERE id = ?").run(id);
+    }
+  }
+
+  private publish(id: string): Schedule {
+    const s = this.get(id);
+    this.events.publish({ type: "schedule.upserted", schedule: s });
+    return s;
+  }
+
+  private row(id: string): Row {
+    const r = this.db.query("SELECT * FROM schedules WHERE id = ?").get(id) as Row | null;
+    if (!r) throw new RpcError(ErrorCodes.NotFound, "No such schedule");
+    return r;
+  }
+
+  private toSchedule(r: Row): Schedule {
+    const when = JSON.parse(r.spec) as ScheduleWhen;
+    const paused = r.paused === 1;
+    return {
+      id: r.id,
+      kind: r.kind,
+      title: r.title,
+      ...(r.prompt ? { prompt: r.prompt } : {}),
+      chatId: r.chat_id,
+      timeZone: r.time_zone,
+      when,
+      paused,
+      ...(r.next_run_at !== null ? { nextRunAt: r.next_run_at } : {}),
+      ...(r.last_run_at !== null ? { lastRunAt: r.last_run_at } : {}),
+      ...(r.last_result !== null ? { lastResult: r.last_result } : {}),
+      upcoming:
+        r.kind === "reminder" && !paused && r.next_run_at !== null
+          ? [r.next_run_at, ...upcoming(when, r.time_zone, r.next_run_at, UPCOMING - 1)]
+          : [],
+      createdAt: r.created_at,
+      ...(r.agent_change ? { agentChange: r.agent_change } : {}),
+    };
+  }
+}

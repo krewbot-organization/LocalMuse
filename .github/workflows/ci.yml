@@ -1,0 +1,139 @@
+# The checks: the server (lint, format, types, tests on Linux) and the tailscale helper, plus the apps (Swift
+# package tests against a real server, Mac and iPhone builds) when asked.
+#
+# - Every pull request into main runs the server and tailscale-helper jobs; they must pass to merge.
+# - release.yml runs the same checks on the release commit before anything is signed.
+# - By hand: gh workflow run ci.yml --ref <branch> [-f apps=true] (macOS minutes cost about ten times more).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "Also test and build the apps (macOS, slower and costlier)"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to check (release.yml passes the release's)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      # xvfb: the browser always has a window (never headless), so the tests give it a virtual screen. xdotool
+      # parks its pointer (below).
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep xvfb xdotool
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run format:check
+      - run: bun run typecheck
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('server/bun.lock') }}
+      - name: Install the browser for the browser tests
+        timeout-minutes: 10
+        # Playwright's CDN sometimes stalls mid-download: give each try 3 minutes.
+        run: |
+          for i in 1 2 3; do
+            timeout 180 bun node_modules/playwright-core/cli.js install --with-deps chromium && exit 0
+            echo "retrying ($i)"
+          done
+          exit 1
+      # Ubuntu 24.04 blocks the unprivileged user namespaces Chromium's sandbox needs (AppArmor), so it
+      # exits at once. The server's check must see that (it then runs Chromium without the sandbox)...
+      - run: bun test/support/chrome-sandbox-check.ts off
+      # ...and see it work once allowed. The tests then run Chromium with its sandbox, as on a desktop.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: bun test/support/chrome-sandbox-check.ts on
+      # In parallel, one worker per core, the slowest files first (test/timings.json). Every worker inherits
+      # xvfb-run's DISPLAY: their browsers share the one virtual screen, as several windows on one desktop.
+      # The screen's pointer starts in its centre, inside every browser window: when windows come and go, Chrome
+      # gets a move from it with no button held, which ends a drag the test is making (browser-clipboard's "a drag
+      # selects text" failed about half the time under load, 2026-12-04). So it's parked in the bottom-right corner,
+      # below the windows, and -noreset keeps it there (Xvfb resets, pointer centred, when its last client leaves).
+      - run: xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' bash -c 'xdotool mousemove 1279 1023 && bun run test'
+        env:
+          # Server warnings in the log, so a hung turn shows what the server saw.
+          KREWBOT_LOG: warn
+
+  tailscale-helper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tailscale-helper
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: tailscale-helper/go.mod
+          cache-dependency-path: tailscale-helper/go.sum
+      - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build ./...
+
+  # Only when asked (-f apps=true): macOS minutes cost about ten times Linux ones.
+  apps:
+    if: github.event_name == 'workflow_dispatch' && inputs.apps
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: tailscale-helper/go.mod
+          cache-dependency-path: tailscale-helper/go.sum
+      - run: sudo xcode-select -s /Applications/Xcode_16.4.app
+      - run: brew install xcodegen ninja
+      # LocalMuseCore's WebRTC library (libdatachannel + mbedTLS), built from source once per script version.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/Library/Caches/krewbot
+          key: libdatachannel-${{ hashFiles('apps/scripts/build-libdatachannel.sh') }}
+      - run: apps/scripts/build-libdatachannel.sh
+      - run: bun install --frozen-lockfile
+        working-directory: server
+      - name: Server tests that need the macOS sandbox
+        working-directory: server
+        run: bun test test/e2e/permissions.test.ts test/e2e/opencode.test.ts
+      - run: apps/scripts/swift-test.sh
+      - run: xcodegen
+        working-directory: apps
+      - name: Build the Mac app
+        working-directory: apps
+        run: xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseMac -destination platform=macOS build CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Build the iPhone app
+        working-directory: apps
+        run: xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseiOS -destination "generic/platform=iOS Simulator" build CODE_SIGNING_ALLOWED=NO -quiet

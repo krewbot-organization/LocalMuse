@@ -1,0 +1,514 @@
+// A call's audio (design §16): the microphone through Apple's voice processing (echo cancellation, so you can
+// talk over the assistant), into a listener that hears what you say and when you've finished, and sentences spoken
+// through one player on the same engine. Two of each: FluidAudio's (Parakeet, PocketTTS) on Apple Silicon in English,
+// Apple's own speech elsewhere (Intel Macs, other languages). Nothing here leaves the device.
+import AVFoundation
+import Foundation
+import FluidAudio
+import os
+import Speech
+
+let voiceLog = Logger(subsystem: "com.krewbot", category: "voice")
+
+/// Hears what's said. `onPartial`: the words so far; `onTurn`: the speaker finished, with what they said.
+public protocol CallListener: AnyObject, Sendable {
+    var onPartial: (@Sendable (String) -> Void)? { get set }
+    var onTurn: (@Sendable (String) -> Void)? { get set }
+    func feed(_ buffer: AVAudioPCMBuffer)
+    /// Forget what's been heard (after a turn, or when the assistant is cut in on).
+    func reset()
+    func stop()
+}
+
+/// Turns a sentence into audio to play.
+public protocol CallSpeaker: AnyObject, Sendable {
+    func audio(for sentence: String) async throws -> [AVAudioPCMBuffer]
+}
+
+public enum CallAudioEvent: Sendable, Equatable {
+    case partial(String)
+    case turn(String)
+    /// The microphone's level, 0…1, for the waveform.
+    case level(Float)
+    /// Everything queued has been said.
+    case doneSpeaking
+    case failed(String)
+}
+
+/// What the microphone has sent since it started: a call that hears nothing at all is broken, not quiet (TestFlight
+/// 2026-12-01: "Listening", a flat bar, no reply).
+public struct MicHealth: Sendable, Equatable {
+    public var buffers = 0
+    public var peak: Float = 0
+    /// Real rooms are never exactly silent; nothing or digital zeros mean the input isn't working.
+    public var heardSound: Bool { buffers > 0 && peak > 1e-6 }
+}
+
+/// What a call does about a microphone that's been on for a few seconds.
+public enum MicCheck: Equatable, Sendable {
+    case fine
+    /// Nothing heard with echo cancellation: start the microphone again without it.
+    case retryWithoutVoiceProcessing
+    /// Nothing heard either way: end the call and say so.
+    case giveUp
+
+    public static func decide(_ health: MicHealth, retried: Bool) -> MicCheck {
+        if health.heardSound { return .fine }
+        return retried ? .giveUp : .retryWithoutVoiceProcessing
+    }
+
+    public static let noSound = "The microphone isn't sending any sound. Check that no other app is using it, then call again."
+}
+
+/// Every microphone buffer becomes this before anything reads it (16 kHz mono floats, what Parakeet hears), whatever
+/// the device sends: echo cancellation can hand out other sample formats and several channels.
+public enum MicFormat {
+    public static let listen = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+
+    /// Converts one buffer; keeps the converter for the next one in the same format.
+    public final class Converter: @unchecked Sendable {
+        private var converter: AVAudioConverter?
+        private var from: AVAudioFormat?
+        public init() {}
+
+        public func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+            if buffer.format == MicFormat.listen { return buffer }
+            if from != buffer.format {
+                from = buffer.format
+                converter = AVAudioConverter(from: buffer.format, to: MicFormat.listen)
+                // Several channels: keep the first (the voice-processed one), don't sum them.
+                if buffer.format.channelCount > 1 { converter?.channelMap = [0] }
+            }
+            guard let converter else { return nil }
+            let ratio = MicFormat.listen.sampleRate / buffer.format.sampleRate
+            let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 32
+            guard let out = AVAudioPCMBuffer(pcmFormat: MicFormat.listen, frameCapacity: capacity) else { return nil }
+            var given = false
+            var error: NSError?
+            let status = converter.convert(to: out, error: &error) { _, s in
+                if given { s.pointee = .noDataNow; return nil }
+                given = true
+                s.pointee = .haveData
+                return buffer
+            }
+            guard status != .error, error == nil else { return nil }
+            return out
+        }
+    }
+}
+
+public final class CallAudio: @unchecked Sendable {
+    public let events: AsyncStream<CallAudioEvent>
+    private let continuation: AsyncStream<CallAudioEvent>.Continuation
+    private var engine = AVAudioEngine()
+    private var player = AVAudioPlayerNode()
+    private let mic = MicFormat.Converter()
+    private var _health = MicHealth()
+    private let listener: CallListener
+    private let speaker: CallSpeaker
+    private let lock = NSLock()
+    private var queue: [String] = []
+    private var speakingTask: Task<Void, Never>?
+    private var toneTask: Task<Void, Never>?
+    private var generation = 0
+    private var _muted = false
+    private var _speaking = false
+    private let playFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+
+    public init(listener: CallListener, speaker: CallSpeaker) {
+        self.listener = listener
+        self.speaker = speaker
+        (events, continuation) = AsyncStream.makeStream(of: CallAudioEvent.self, bufferingPolicy: .bufferingNewest(256))
+        listener.onPartial = { [weak self] in self?.continuation.yield(.partial($0)) }
+        listener.onTurn = { [weak self] in self?.continuation.yield(.turn($0)) }
+    }
+
+    /// Whether the microphone is off (what's heard is dropped).
+    public var muted: Bool {
+        get { lock.withLock { _muted } }
+        set { lock.withLock { _muted = newValue } }
+    }
+
+    /// Whether a sentence is being said or waits to be.
+    public var speaking: Bool { lock.withLock { _speaking } }
+
+    /// What the microphone has sent since it (re)started.
+    public var health: MicHealth { lock.withLock { _health } }
+
+    /// Starts the microphone and the player. On the iPhone the audio session is CallKit's, already active.
+    /// `voiceProcessing` off is the fallback when the echo-cancelled input sends nothing.
+    public func start(voiceProcessing: Bool = true) throws {
+        let input = engine.inputNode
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+        // Voice processing after the playback path exists, on both ends: enabled first, the microphone sent nothing
+        // (0 buffers on the iPhone and the Simulator, 2026-12-01) and calls fell back to no echo cancellation.
+        if voiceProcessing {
+            try input.setVoiceProcessingEnabled(true)
+            if !engine.outputNode.isVoiceProcessingEnabled { try engine.outputNode.setVoiceProcessingEnabled(true) }
+        }
+        let format = input.outputFormat(forBus: 0)
+        voiceLog.notice("mic start: vp=\(voiceProcessing, privacy: .public) format=\(format.description, privacy: .public) \(Self.sessionDescription(), privacy: .public)")
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw MicError.noInput }
+        lock.withLock { _health = MicHealth() }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            guard let self, let heard = self.mic.convert(buffer) else { return }
+            let level = Self.level(heard)
+            self.lock.withLock {
+                self._health.buffers += 1
+                self._health.peak = max(self._health.peak, Self.peak(heard))
+            }
+            guard !self.muted else { return }
+            self.listener.feed(heard)
+            self.continuation.yield(.level(level))
+        }
+        engine.prepare()
+        try engine.start()
+        player.play()
+    }
+
+    /// Starts the microphone again on a new engine, without echo cancellation (the input sent nothing with it).
+    public func restartWithoutVoiceProcessing() throws {
+        stopSpeaking()
+        teardown()
+        engine = AVAudioEngine()
+        player = AVAudioPlayerNode()
+        try start(voiceProcessing: false)
+    }
+
+    public func stop() {
+        stopSpeaking()
+        setWorking(false)
+        teardown()
+        listener.stop()
+        continuation.finish()
+    }
+
+    private func teardown() {
+        engine.inputNode.removeTap(onBus: 0)
+        // Voice processing off before the engine stops (the other order can crash on iOS 18).
+        if engine.inputNode.isVoiceProcessingEnabled { try? engine.inputNode.setVoiceProcessingEnabled(false) }
+        engine.stop()
+    }
+
+    public enum MicError: LocalizedError {
+        case noInput
+        public var errorDescription: String? { "no microphone input is available" }
+    }
+
+    static func sessionDescription() -> String {
+        #if os(iOS)
+        let s = AVAudioSession.sharedInstance()
+        let inputs = s.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ",")
+        let outputs = s.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+        return "session=\(s.category.rawValue)/\(s.mode.rawValue) inputAvailable=\(s.isInputAvailable) in=[\(inputs)] out=[\(outputs)] rate=\(s.sampleRate)"
+        #else
+        return ""
+        #endif
+    }
+
+    /// Say a sentence after the ones already queued.
+    public func say(_ sentence: String) {
+        lock.withLock {
+            queue.append(sentence)
+            _speaking = true
+        }
+        setWorking(false)
+        pump()
+    }
+
+    /// Stop talking now and drop what's queued (the user cut in).
+    public func stopSpeaking() {
+        lock.withLock {
+            queue.removeAll()
+            generation += 1
+            _speaking = false
+        }
+        speakingTask?.cancel()
+        speakingTask = nil
+        player.stop()
+        player.play()
+    }
+
+    /// Forget what's been heard so far.
+    public func resetListening() { listener.reset() }
+
+    /// A soft low bubble every few seconds while the assistant works and says nothing.
+    public func setWorking(_ on: Bool) {
+        toneTask?.cancel()
+        toneTask = nil
+        guard on else { return }
+        toneTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(WorkingTone.every * 1_000_000_000))
+                guard let self, !Task.isCancelled, !self.speaking else { continue }
+                self.player.scheduleBuffer(self.tone(), completionHandler: nil)
+            }
+        }
+    }
+
+    private func pump() {
+        guard speakingTask == nil else { return }
+        let gen = lock.withLock { generation }
+        speakingTask = Task { [weak self] in
+            while let self, let next = self.lock.withLock({ self.queue.isEmpty ? nil : self.queue.removeFirst() }) {
+                do {
+                    let buffers = try await self.speaker.audio(for: next)
+                    guard !Task.isCancelled, self.lock.withLock({ self.generation }) == gen else { return }
+                    for b in buffers { await self.play(b) }
+                } catch {
+                    if !Task.isCancelled { self.continuation.yield(.failed("Couldn't speak: \(error.localizedDescription)")) }
+                }
+                guard !Task.isCancelled, self.lock.withLock({ self.generation }) == gen else { return }
+            }
+            guard let self else { return }
+            let done = self.lock.withLock { () -> Bool in
+                guard self.generation == gen else { return false }
+                self._speaking = false
+                return true
+            }
+            self.speakingTask = nil
+            if done { self.continuation.yield(.doneSpeaking) }
+        }
+    }
+
+    private func play(_ buffer: AVAudioPCMBuffer) async {
+        let b = buffer.format == playFormat ? buffer : (Self.convert(buffer, to: playFormat) ?? buffer)
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            player.scheduleBuffer(b, completionCallbackType: .dataPlayedBack) { _ in c.resume() }
+        }
+    }
+
+    private func tone() -> AVAudioPCMBuffer {
+        let samples = WorkingTone.samples(rate: playFormat.sampleRate)
+        let n = AVAudioFrameCount(samples.count)
+        let b = AVAudioPCMBuffer(pcmFormat: playFormat, frameCapacity: n)!
+        b.frameLength = n
+        samples.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+        return b
+    }
+
+    static func peak(_ buffer: AVAudioPCMBuffer) -> Float {
+        guard let data = buffer.floatChannelData?[0] else { return 0 }
+        var p: Float = 0
+        for i in 0..<Int(buffer.frameLength) { p = max(p, abs(data[i])) }
+        return p
+    }
+
+    static func level(_ buffer: AVAudioPCMBuffer) -> Float {
+        guard let data = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+        var sum: Float = 0
+        for i in 0..<Int(buffer.frameLength) { sum += data[i] * data[i] }
+        let rms = (sum / Float(buffer.frameLength)).squareRoot()
+        return min(1, max(0, (20 * log10(max(rms, 1e-6)) + 60) / 60))
+    }
+
+    static func convert(_ buffer: AVAudioPCMBuffer, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        guard let converter = AVAudioConverter(from: buffer.format, to: format) else { return nil }
+        let ratio = format.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
+        var given = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if given { status.pointee = .endOfStream; return nil }
+            given = true
+            status.pointee = .haveData
+            return buffer
+        }
+        return error == nil ? out : nil
+    }
+}
+
+/// The sound while the assistant works (picked by ear 2026-12-02): a soft low bubble, two rounded notes (A2,
+/// then C♯3) that rise a touch and fade out over about two seconds, every four seconds.
+public enum WorkingTone {
+    public static let every: TimeInterval = 4
+
+    public static func samples(rate: Double) -> [Float] {
+        let notes: [(freq: Double, start: Double, length: Double, decay: Double, amp: Double, overtone: Double)] = [
+            (110, 0, 2.0, 0.45, 0.24, 0.18), (138.6, 0.22, 2.2, 0.55, 0.20, 0.15),
+        ]
+        var out = [Float](repeating: 0, count: Int(rate * 2.42))
+        for n in notes {
+            var phase = 0.0
+            let first = Int(n.start * rate)
+            for i in 0..<Int(n.length * rate) where first + i < out.count {
+                let t = Double(i) / rate
+                phase += 2 * .pi * n.freq * (1 + 0.05 * min(1, t / 0.12)) / rate
+                let envelope = min(1, t / 0.03) * exp(-max(0, t - 0.03) / n.decay) * min(1, (n.length - t) / 0.3)
+                out[first + i] += Float(n.amp * envelope * (sin(phase) + n.overtone * sin(2 * phase)))
+            }
+        }
+        return out
+    }
+}
+
+// MARK: - FluidAudio: Parakeet listens, PocketTTS speaks
+
+public final class ParakeetListener: CallListener, @unchecked Sendable {
+    public var onPartial: (@Sendable (String) -> Void)?
+    public var onTurn: (@Sendable (String) -> Void)?
+    private let asr: StreamingEouAsrManager
+    private let stream: AsyncStream<AVAudioPCMBuffer>
+    private let input: AsyncStream<AVAudioPCMBuffer>.Continuation
+    private var task: Task<Void, Never>?
+
+    public init(asr: StreamingEouAsrManager) async {
+        self.asr = asr
+        (stream, input) = AsyncStream.makeStream(of: AVAudioPCMBuffer.self, bufferingPolicy: .bufferingNewest(64))
+        await asr.reset()
+        await asr.setPartialCallback { [weak self] text in self?.onPartial?(text) }
+        await asr.setEouCallback { [weak self] text in
+            guard let self else { return }
+            let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !said.isEmpty { self.onTurn?(said) }
+            Task { try? await self.asr.rearm(keepTranscript: false) }
+        }
+        task = Task { [asr, stream] in
+            for await buffer in stream { _ = try? await asr.process(audioBuffer: buffer) }
+        }
+    }
+
+    public func feed(_ buffer: AVAudioPCMBuffer) {
+        // The tap reuses its buffer: copy it before it crosses threads.
+        guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return }
+        copy.frameLength = buffer.frameLength
+        let channels = Int(buffer.format.channelCount)
+        if let src = buffer.floatChannelData, let dst = copy.floatChannelData {
+            for c in 0..<channels { dst[c].update(from: src[c], count: Int(buffer.frameLength)) }
+        }
+        input.yield(copy)
+    }
+
+    public func reset() { Task { try? await asr.rearm(keepTranscript: false) } }
+
+    public func stop() {
+        input.finish()
+        task?.cancel()
+    }
+}
+
+public final class PocketSpeaker: CallSpeaker, @unchecked Sendable {
+    private let tts: PocketTtsManager
+    private let voice: String
+
+    public init(tts: PocketTtsManager, voice: String) {
+        self.tts = tts
+        self.voice = voice
+    }
+
+    public func audio(for sentence: String) async throws -> [AVAudioPCMBuffer] {
+        let r = try await tts.synthesizeDetailed(text: sentence, voice: voice)
+        let format = AVAudioFormat(standardFormatWithSampleRate: Double(PocketTtsConstants.audioSampleRate), channels: 1)!
+        guard let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(r.samples.count)) else { return [] }
+        b.frameLength = AVAudioFrameCount(r.samples.count)
+        r.samples.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: r.samples.count) }
+        return [b]
+    }
+}
+
+// MARK: - Apple's speech: Intel Macs and languages Parakeet doesn't know
+
+/// On-device recognition; you've finished when the words stop changing for `pause` seconds.
+public final class AppleListener: CallListener, @unchecked Sendable {
+    public var onPartial: (@Sendable (String) -> Void)?
+    public var onTurn: (@Sendable (String) -> Void)?
+    private let recognizer: SFSpeechRecognizer
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var latest = ""
+    private var timer: DispatchWorkItem?
+    private let pause: TimeInterval
+
+    public init?(pause: TimeInterval = 1.0) {
+        guard let r = SFSpeechRecognizer(), r.isAvailable, r.supportsOnDeviceRecognition else { return nil }
+        recognizer = r
+        self.pause = pause
+    }
+
+    public func feed(_ buffer: AVAudioPCMBuffer) {
+        let req = lock.withLock { () -> SFSpeechAudioBufferRecognitionRequest in
+            if let request { return request }
+            let r = SFSpeechAudioBufferRecognitionRequest()
+            r.requiresOnDeviceRecognition = true
+            r.shouldReportPartialResults = true
+            r.addsPunctuation = true
+            request = r
+            task = recognizer.recognitionTask(with: r) { [weak self] result, _ in
+                guard let self, let text = result?.bestTranscription.formattedString, !text.isEmpty else { return }
+                self.heard(text)
+            }
+            return r
+        }
+        req.append(buffer)
+    }
+
+    private func heard(_ text: String) {
+        lock.withLock {
+            latest = text
+            timer?.cancel()
+            let item = DispatchWorkItem { [weak self] in self?.finishTurn() }
+            timer = item
+            DispatchQueue.global().asyncAfter(deadline: .now() + pause, execute: item)
+        }
+        onPartial?(text)
+    }
+
+    private func finishTurn() {
+        let said = lock.withLock { latest }
+        reset()
+        if !said.isEmpty { onTurn?(said) }
+    }
+
+    public func reset() {
+        lock.withLock {
+            timer?.cancel()
+            timer = nil
+            latest = ""
+            request?.endAudio()
+            task?.cancel()
+            request = nil
+            task = nil
+        }
+    }
+
+    public func stop() { reset() }
+}
+
+/// Apple's voices, rendered into the call's player (so echo cancellation knows what's playing).
+public final class AppleSpeaker: CallSpeaker, @unchecked Sendable {
+    private let synth = AVSpeechSynthesizer()
+
+    public init() {}
+
+    public func audio(for sentence: String) async throws -> [AVAudioPCMBuffer] {
+        let utterance = AVSpeechUtterance(string: sentence)
+        return await withCheckedContinuation { c in
+            var out: [AVAudioPCMBuffer] = []
+            var done = false
+            synth.write(utterance) { buffer in
+                guard !done else { return }
+                if let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 {
+                    out.append(pcm)
+                } else {
+                    done = true
+                    c.resume(returning: out)
+                }
+            }
+        }
+    }
+}
+
+public enum CallEngines {
+    /// Parakeet needs Apple Silicon (it runs on the Neural Engine); it and PocketTTS speak English.
+    public static var fluidAudioSupported: Bool {
+        #if arch(arm64)
+        let english = Locale.current.language.languageCode?.identifier == "en"
+        return english
+        #else
+        return false
+        #endif
+    }
+}

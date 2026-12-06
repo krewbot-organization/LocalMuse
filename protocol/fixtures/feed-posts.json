@@ -1,0 +1,40 @@
+[
+ {
+  "id": "0mw7feed01",
+  "title": "Dentist moved to Thu 15:00",
+  "body": "Dr. Lee's office moved your cleaning from Wednesday to Thursday 15:00, same place.",
+  "sourceType": "gmail",
+  "sourceRef": "gmail:18c2f0a9",
+  "sourceUrl": "https://mail.google.com/mail/?authuser=me%40example.com#all/18c2f0a9",
+  "sourceLabel": "Lee Dental",
+  "status": "active",
+  "createdAt": 1794200000000,
+  "updatedAt": 1794207200000
+ },
+ {
+  "id": "0mw7feed02",
+  "title": "Board meeting cancelled",
+  "body": "Tomorrow's 09:00 board meeting was cancelled by the organizer.",
+  "sourceType": "calendar",
+  "sourceRef": "cal:board",
+  "sourceUrl": "https://www.google.com/calendar/event?eid=board",
+  "sourceLabel": "me@example.com",
+  "status": "hidden",
+  "feedback": "less",
+  "createdAt": 1794200000000,
+  "updatedAt": 1794200000000
+ },
+ {
+  "id": "0mw7feed09",
+  "title": "Figure ships humanoid to a second carmaker",
+  "body": "A second automaker signed on for a pilot; relevant to your robotics interest.",
+  "sourceType": "web",
+  "sourceRef": "web:example-news.com/robotics/figure-second-carmaker",
+  "sourceUrl": "https://www.example-news.com/robotics/figure-second-carmaker?utm_source=x",
+  "sourceLabel": "example-news.com",
+  "status": "active",
+  "searchQuery": "humanoid robot deployments this week",
+  "createdAt": 1794207200000,
+  "updatedAt": 1794207200000
+ }
+]

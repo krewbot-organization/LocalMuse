@@ -1,0 +1,63 @@
+{
+ "serverId": "0mh8x2k1f0abcdefghijkl",
+ "assistantName": "KrewBot",
+ "userName": "Alex",
+ "appearance": {
+  "theme": "system",
+  "avatarColor": "ocean"
+ },
+ "version": "0.1.0",
+ "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+ "addresses": [
+  "wss://192.168.1.20:47111",
+  "wss://krewbot1.example.tailnet.ts.net"
+ ],
+ "fullAccess": false,
+ "shareConversations": true,
+ "alpha": [
+  {
+   "id": "friends",
+   "title": "Friends",
+   "description": "Your assistant talks with friends' assistants to plan things, sharing only what you choose.",
+   "enabled": false
+  }
+ ],
+ "setupDone": true,
+ "headless": false,
+ "macLocked": true,
+ "hosted": false,
+ "size": "plus",
+ "model": {
+  "provider": "anthropic",
+  "model": "claude-opus-5-5",
+  "fastModel": "claude-haiku-5-5",
+  "voiceModel": "claude-sonnet-5-5",
+  "status": "ok"
+ },
+ "tailscale": {
+  "state": "running",
+  "dnsName": "krewbot1.example.tailnet.ts.net"
+ },
+ "checkIn": {
+  "enabled": true,
+  "startHour": 7,
+  "endHour": 22,
+  "everyHours": 2,
+  "lastRunAt": 1762534800000
+ },
+ "passcode": {
+  "set": true,
+  "version": 3
+ },
+ "appLock": {
+  "afterMinutes": 5
+ },
+ "power": {
+   "keepAwake": false,
+   "keepDiskAwake": false
+ },
+ "webSearch": {
+  "service": "Anthropic web search",
+  "tavilyKey": false
+ }
+}

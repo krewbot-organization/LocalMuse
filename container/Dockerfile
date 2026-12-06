@@ -1,0 +1,163 @@
+# The KrewBot server, headless (design §1, §4, §6, §9). Build from the repo root:
+#   docker build -f container/Dockerfile -t krewbot .
+# Run (the data volume is required; TS_AUTHKEY and KREWBOT_SECRET_KEY are optional):
+#   docker run -d --name krewbot -v krewbot:/data krewbot && docker logs -f krewbot
+
+FROM golang:1.27.4-bookworm AS helper
+WORKDIR /src
+COPY tailscale-helper/ .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /krewbot-tailscale .
+
+# JuiceFS for the hosted storage folder (container/storage.sh): v1.4.2 (pinned by commit), with only what it uses
+# (S3 and SQLite; the release's lite build tags but SQLite). 43 MB instead of the release's 120: a cold boot reads it
+# from disk, at ~17 MB/s on Base (measured 2026-12-04: the storage step 5.9 s with the release's binary).
+FROM golang:1.27.4-bookworm AS juicefs
+RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/juicedata/juicefs 46af7afa9f819b8c9ddafd475fb828d22fe9dd17 \
+ && git checkout -q FETCH_HEAD
+WORKDIR /src
+RUN go build -trimpath -ldflags="-s -w" -o /juicefs \
+    -tags nogateway,nowebdav,nocos,nobos,nohdfs,noibmcos,noobs,nooss,noqingstor,nosftp,noswift,noazure,nogs,noufile,nob2,nonfs,nodragonfly,nomysql,nopg,notikv,nobadger,noetcd,nocifs,nostorj,noqiniu,notos,noks3 . \
+ && /juicefs version
+
+# ffmpeg for a hosted assistant's live browser as video (server/src/browser/screen-video.ts): only what it uses (the
+# screen through XCB, libx264, the mpdecimate and scale filters, FLV out to a pipe), v7.1.2 pinned by commit, built on
+# the runtime's base so its libraries match. The libraries the runtime lacks (libx264, libxcb-shm) go in their own folder
+# (make install fills lib/ with static libraries the image doesn't need).
+FROM oven/bun:1.4.5 AS ffmpeg
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential nasm pkg-config git ca-certificates libx264-dev libxcb1-dev libxcb-shm0-dev
+RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/FFmpeg/FFmpeg f893221c8d89cb798b829bebe71d55e1a3f242fd \
+ && git checkout -q FETCH_HEAD
+WORKDIR /src
+RUN ./configure --prefix=/opt/ffmpeg --disable-everything --disable-autodetect --disable-doc --disable-network --disable-ffplay \
+      --disable-ffprobe --enable-gpl --enable-libx264 --enable-libxcb --enable-libxcb-shm --enable-indev=xcbgrab \
+      --enable-decoder=rawvideo --enable-encoder=libx264 --enable-muxer=flv --enable-protocol=pipe \
+      --enable-filter=buffer,buffersink,format,null,scale,mpdecimate \
+ && make -j"$(nproc)" && make install \
+ && mkdir /opt/ffmpeg/runtime-lib && ldd /opt/ffmpeg/bin/ffmpeg | awk '/libx264|libxcb-shm/ {print $3}' | xargs -I{} cp -L {} /opt/ffmpeg/runtime-lib/ \
+ && /opt/ffmpeg/bin/ffmpeg -hide_banner -buildconf >/dev/null
+# Their licenses go with them (NOTICE.md): FFmpeg's GPL-2.0 text from this checkout, and the Debian copyright files
+# of the libraries copied next to it (x264, GPL-2.0; libxcb-shm), as the image's own packages keep theirs.
+RUN cp COPYING.GPLv2 /opt/ffmpeg/COPYING \
+ && for d in /usr/share/doc/libx264-[0-9]* /usr/share/doc/libxcb-shm0; do \
+      mkdir -p "/opt/ffmpeg/doc/${d##*/}" && cp -L "$d/copyright" "/opt/ffmpeg/doc/${d##*/}/copyright"; done \
+ && ls /opt/ffmpeg/doc/libx264-*/copyright
+
+FROM oven/bun:1.4.5
+# Xvfb: a virtual screen, so the browser runs with a real window (headless Chrome is what bot checks flag);
+# xauth: its cookie, so only the server user can use it.
+# curl: the vault's plain sends run /usr/bin/curl (server/src/vault/plain-send.ts).
+# Docs, man pages and translations are never read (no LANG is set; copyright files stay): removed in the
+# same layer as the install, or they stay in the image. The same for the Chromium deps below.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb xauth nftables fuse3 fonts-liberation fonts-noto-color-emoji \
+ && rm -rf /var/lib/apt/lists/* /usr/share/man/* /usr/share/info/* \
+ && find /usr/share/doc -type f ! -name copyright -delete \
+ && find /usr/share/locale -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+
+WORKDIR /opt/krewbot
+COPY server/package.json server/bun.lock ./
+# Fixed paths for the engine binaries, so sudo can allow exactly these two. Only the variants they point at
+# stay: the others (musl, baseline) are never run, and are about 1 GB. bun's install cache is hard links to
+# node_modules: it goes in the same layer, or the removed variants stay in the image.
+RUN set -e; bun install --frozen-lockfile --production; rm -rf /root/.bun/install/cache; mkdir bin; \
+    arch="$(uname -m)"; [ "$arch" = x86_64 ] && arch=x64; [ "$arch" = aarch64 ] && arch=arm64; \
+    ln -s "/opt/krewbot/node_modules/@anthropic-ai/claude-agent-sdk-linux-$arch/claude" bin/claude; \
+    oc="node_modules/@opencode/cli-linux-$arch/bin/opencode"; [ -e "$oc" ] || oc="node_modules/@opencode/cli-linux-$arch-baseline/bin/opencode"; \
+    ln -s "/opt/krewbot/$oc" bin/opencode; \
+    for d in node_modules/@anthropic-ai/claude-agent-sdk-linux-* node_modules/@opencode/cli-linux-*; do \
+      case "$(readlink bin/claude) $(readlink bin/opencode)" in *"/opt/krewbot/$d/"*) ;; *) rm -rf "$d" ;; esac; \
+    done; test -x bin/claude && test -x bin/opencode
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+# The full Chromium only: it runs with a window on the virtual screen, so the headless shell is never used,
+# and Playwright's ffmpeg (VP8, for its recordings) is never used either: the live view's is built above.
+RUN bun node_modules/playwright-core/cli.js install --with-deps --no-shell chromium \
+ && rm -rf /opt/ms-playwright/ffmpeg-* /var/lib/apt/lists/* /usr/share/man/* /usr/share/info/* \
+ && find /usr/share/doc -type f ! -name copyright -delete \
+ && find /usr/share/locale -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+# KrewBot's browser never opens local files (security audit 2026-12-03): it runs as the server user, which
+# can read the secrets. Chrome for Testing (what Playwright installs on x86_64), Chromium (arm64) and Chrome each
+# read their own policy folder.
+RUN for d in /etc/opt/chrome_for_testing /etc/chromium /etc/opt/chrome; do \
+      mkdir -p "$d/policies/managed" && printf '{"URLBlocklist": ["file://*"]}\n' > "$d/policies/managed/krewbot.json"; \
+    done
+COPY server/tsconfig.json ./
+COPY server/src ./src
+# The release's version (src/core/version.ts): image.yml passes the tag.
+ARG KREWBOT_VERSION=dev
+ENV KREWBOT_VERSION=$KREWBOT_VERSION
+COPY --from=helper /krewbot-tailscale bin/krewbot-tailscale
+COPY container/firewall.sh bin/firewall.sh
+COPY container/storage.sh bin/storage.sh
+COPY --from=juicefs /juicefs /usr/local/bin/juicefs
+COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
+COPY --from=ffmpeg /opt/ffmpeg/runtime-lib/ /usr/local/lib/
+COPY --from=ffmpeg /opt/ffmpeg/COPYING /opt/ffmpeg/COPYING
+COPY --from=ffmpeg /opt/ffmpeg/doc/ /usr/share/doc/
+RUN ldconfig && ffmpeg -hide_banner -version >/dev/null && test -s /opt/ffmpeg/COPYING && ls /usr/share/doc/libx264-*/copyright
+
+# The server runs as `krewbot`; the engines (and so the agent's commands) as `agent`. They share only
+# the folders the agent works in, through `lmshare` (design §9: the container has no sandbox). The agent's
+# home is /data/home (the server creates it), so what it installs for itself survives upgrades. Only
+# processes running as `agent` get its ~/.local/bin on PATH (secure_path, and profile.d for login
+# shells), never the server's.
+RUN groupadd -g 2000 lmshare \
+ && useradd -r -m -d /home/krewbot -s /usr/sbin/nologin -G lmshare krewbot \
+ && useradd -r -M -d /data/home -s /bin/bash -G lmshare agent \
+ && printf '%s\n' \
+    'Defaults:krewbot umask=0007, umask_override, !lecture' \
+    'Defaults>agent secure_path="/data/home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' \
+    'krewbot ALL=(agent) NOPASSWD:SETENV: /opt/krewbot/bin/claude, /opt/krewbot/bin/opencode' \
+    > /etc/sudoers.d/krewbot && chmod 0440 /etc/sudoers.d/krewbot \
+ && printf '%s\n' '#!/bin/sh' \
+    '# Started as root (a fresh volume can mount /data owned by root): hand /data to the server user, then run as it.' \
+    'if [ "$(id -u)" = 0 ]; then' \
+    '  # Hosted (a gateway policy names the gateway): the firewall goes up first, or nothing starts.' \
+    '  # A hosted machine (the cloud sets KREWBOT_HOSTED=1) never starts without its gateway policy, so never without the firewall.' \
+    '  if [ "${KREWBOT_HOSTED:-}" = 1 ] && ! grep -qs "\"gateway\"" /run/krewbot/policy.json; then echo "hosted, but no gateway policy: not starting" >&2; exit 1; fi' \
+    '  if grep -qs "\"gateway\"" /run/krewbot/policy.json; then sh /opt/krewbot/bin/firewall.sh || exit 1; fi' \
+    '  # Hosted: a connection kept from before a suspend is dead after it (unanswered, no reset). Linux gives up on unacknowledged data after about 3 s instead of about 15 min, so the engine retries on a fresh one.' \
+    '  if [ "${KREWBOT_HOSTED:-}" = 1 ]; then echo 3 > /proc/sys/net/ipv4/tcp_retries2 || echo "warning: can'"'"'t set tcp_retries2" >&2; fi' \
+    '  # Delivered keys (written root-owned and world-readable by some hosts) are the server user'"'"'s alone, never the agent'"'"'s, the cloud move'"'"'s transfer key and code too; the policy and generation are root'"'"'s, readable.' \
+    '  for f in /run/secrets/krewbot_identity /run/secrets/krewbot_key /run/secrets/krewbot_attest /run/secrets/krewbot_move; do' \
+    '    if [ -e "$f" ] && ! { chown krewbot:krewbot "$f" && chmod 0400 "$f"; }; then' \
+    '      if [ "${KREWBOT_HOSTED:-}" = 1 ]; then echo "can'"'"'t make $f private: not starting" >&2; exit 1; fi' \
+    '      echo "warning: can'"'"'t make $f private (a read-only mount?): make sure only its owner can read it" >&2' \
+    '    fi' \
+    '  done' \
+    '  # Hosted: the storage folder. Without it the server still starts; the folder stays unwritable.' \
+    '  if [ -e /run/secrets/krewbot_files ] && ! sh /opt/krewbot/bin/storage.sh; then echo "warning: no storage folder" >&2; fi' \
+    '  for f in /run/krewbot/policy.json /run/krewbot/generation; do' \
+    '    if [ -e "$f" ] && ! { chown root:root "$f" && chmod 0444 "$f"; } && [ "${KREWBOT_HOSTED:-}" = 1 ]; then exit 1; fi' \
+    '  done' \
+    '  chown krewbot:krewbot /data && chmod 0711 /data' \
+    '  HOME=$(getent passwd krewbot | cut -d: -f6) exec setpriv --reuid=krewbot --regid=krewbot --init-groups "$0" "$@"' \
+    'fi' \
+    '# serve: start a virtual screen for the browser, big enough for its 1280x832 page and toolbar (a stale lock survives a container restart).' \
+    'if [ "${1:-serve}" = serve ] && [ -z "$DISPLAY" ] && command -v Xvfb >/dev/null; then' \
+    '  # Only the server user may use it (an X client can watch and drive the browser window): a fresh cookie in its own Xauthority, 0600.' \
+    '  export XAUTHORITY="$HOME/.Xauthority"' \
+    '  rm -f /tmp/.X99-lock "$XAUTHORITY"' \
+    '  (umask 077 && xauth -q -f "$XAUTHORITY" add :99 . "$(od -An -N16 -tx1 /dev/urandom | tr -d " \n")") || exit 1' \
+    '  Xvfb :99 -auth "$XAUTHORITY" -screen 0 1280x1024x24 -nolisten tcp >/dev/null 2>&1 &' \
+    '  export DISPLAY=:99' \
+    'fi' \
+    'exec bun /opt/krewbot/src/main.ts "$@"' > /usr/local/bin/krewbot && chmod 755 /usr/local/bin/krewbot \
+ && printf '%s\n' '# The agent'"'"'s own tools (/data/home/.local/bin) in its login shells too: /etc/profile resets PATH.' \
+    'if [ "$(id -un)" = agent ]; then PATH="$HOME/.local/bin:$PATH"; fi' > /etc/profile.d/krewbot-agent.sh \
+ && mkdir /data && chown krewbot:krewbot /data && chmod 0711 /data
+
+ENV KREWBOT_DATA_DIR=/data \
+    KREWBOT_SECRETS=file \
+    KREWBOT_ENGINE_USER=agent \
+    KREWBOT_SHARED_GID=2000 \
+    KREWBOT_CLAUDE_BIN=/opt/krewbot/bin/claude \
+    KREWBOT_OPENCODE_BIN=/opt/krewbot/bin/opencode \
+    KREWBOT_TAILSCALE_HELPER=/opt/krewbot/bin/krewbot-tailscale \
+    NPM_CONFIG_PREFIX=/data/home/.local
+VOLUME /data
+EXPOSE 47111
+# Starts as root only to take ownership of /data; the krewbot command drops to the krewbot user.
+# -s: on Fly the platform's init is PID 1, so tini registers as a subreaper to reap the tools' orphaned children.
+ENTRYPOINT ["tini", "-s", "--", "krewbot"]
+CMD ["serve"]

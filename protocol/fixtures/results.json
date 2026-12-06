@@ -1,0 +1,3196 @@
+{
+  "server.info": {
+    "serverId": "0mh8x2k1f0abcdefghijkl",
+    "assistantName": "KrewBot",
+    "appearance": {
+      "theme": "system",
+      "avatarColor": "coral"
+    },
+    "version": "0.1.0",
+    "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "addresses": [
+      "wss://192.168.1.20:47111",
+      "wss://krewbot1.example.tailnet.ts.net"
+    ],
+    "fullAccess": false,
+    "shareConversations": true,
+    "setupDone": true,
+    "headless": false,
+    "hosted": false,
+    "model": {
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "fastModel": "claude-haiku-5-5",
+      "status": "ok"
+    },
+    "tailscale": {
+      "state": "running",
+      "dnsName": "krewbot1.example.tailnet.ts.net"
+    },
+    "checkIn": {
+      "enabled": true,
+      "startHour": 7,
+      "endHour": 22,
+      "everyHours": 2,
+      "lastRunAt": 1762534800000
+    },
+    "passcode": {
+      "set": true
+    },
+    "appLock": {
+      "afterMinutes": 5
+    },
+    "power": {
+      "keepAwake": false,
+      "keepDiskAwake": false
+    },
+    "webSearch": {
+      "service": "Anthropic web search",
+      "tavilyKey": false
+    }
+  },
+  "sync.since": {
+    "events": [
+      {
+        "type": "chat.upserted",
+        "seq": 41,
+        "chat": {
+          "id": "0mh8x2k1a0abcdefghijkl",
+          "kind": "main",
+          "title": "Main",
+          "createdAt": 1762531200000,
+          "lastActivityAt": 1762534800000,
+          "archived": false,
+          "unreadCount": 0,
+          "busy": true
+        }
+      },
+      {
+        "type": "part.delta",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "messageId": "0mh8x2k1b0abcdefghijkl",
+        "partIndex": 0,
+        "offset": 0,
+        "text": "Hel"
+      },
+      {
+        "type": "chat.deleted",
+        "seq": 42,
+        "chatId": "0mh8x2k1a0abcdefghijkl"
+      }
+    ],
+    "resync": false,
+    "seq": 43
+  },
+  "workers.list": {
+    "workers": [
+      {
+        "id": "0mh8x2k1w0abcdefghijkl",
+        "title": "Compare flights to Lisbon",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "state": "running",
+        "startedAt": 1762534800000
+      },
+      {
+        "id": "0mh8x2k1x0abcdefghijkl",
+        "title": "Check the gripper benchmark",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "scheduleId": "0mh8x2k1s0abcdefghijkl",
+        "state": "done",
+        "startedAt": 1762531200000,
+        "endedAt": 1762531500000
+      }
+    ]
+  },
+  "workers.stop": {
+    "ok": true
+  },
+  "workers.watch": {
+    "ok": true
+  },
+  "chats.list": {
+    "chats": [
+      {
+        "id": "0mh8x2k1a0abcdefghijkl",
+        "kind": "side",
+        "title": "Trip to Lisbon",
+        "createdAt": 1762531200000,
+        "lastActivityAt": 1762534800000,
+        "archived": false,
+        "unreadCount": 2,
+        "busy": false
+      }
+    ]
+  },
+  "chats.create": {
+    "chat": {
+      "id": "0mh8x2k1a0abcdefghijkl",
+      "kind": "side",
+      "title": "Trip to Lisbon",
+      "createdAt": 1762531200000,
+      "lastActivityAt": 1762534800000,
+      "archived": false,
+      "unreadCount": 2,
+      "busy": false
+    }
+  },
+  "chats.rename": {
+    "chat": {
+      "id": "0mh8x2k1a0abcdefghijkl",
+      "kind": "side",
+      "title": "Trip to Lisbon",
+      "createdAt": 1762531200000,
+      "lastActivityAt": 1762534800000,
+      "archived": false,
+      "unreadCount": 2,
+      "busy": false
+    }
+  },
+  "chats.archive": {
+    "chat": {
+      "id": "0mh8x2k1a0abcdefghijkl",
+      "kind": "side",
+      "title": "Trip to Lisbon",
+      "createdAt": 1762531200000,
+      "lastActivityAt": 1762534800000,
+      "archived": false,
+      "unreadCount": 2,
+      "busy": false
+    }
+  },
+  "chats.delete": {
+    "ok": true
+  },
+  "chats.markRead": {
+    "chat": {
+      "id": "0mh8x2k1a0abcdefghijkl",
+      "kind": "side",
+      "title": "Trip to Lisbon",
+      "createdAt": 1762531200000,
+      "lastActivityAt": 1762534800000,
+      "archived": false,
+      "unreadCount": 2,
+      "busy": false
+    }
+  },
+  "messages.list": {
+    "messages": [
+      {
+        "id": "0mh8x2k1b0abcdefghijkl",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "author": "agent",
+        "createdAt": 1762534800000,
+        "status": "complete",
+        "parts": [
+          {
+            "type": "text",
+            "text": "I checked your calendar."
+          },
+          {
+            "type": "attachment",
+            "attachmentId": "0mh8x2k1c0abcdefghijkl",
+            "name": "photo.png",
+            "mime": "image/png",
+            "size": 2048,
+            "kind": "image"
+          },
+          {
+            "type": "tool",
+            "toolCallId": "toolu_01",
+            "name": "Run a command",
+            "rawName": "Bash",
+            "status": "awaiting_approval",
+            "summary": "git push origin main",
+            "approvalId": 3,
+            "input": "{\"command\":\"git push origin main\"}",
+            "output": "queued as #3"
+          },
+          {
+            "type": "card",
+            "card": "tailscale_signin"
+          }
+        ]
+      },
+      {
+        "id": "0mh8x2k1d0abcdefghijkl",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "author": "agent",
+        "createdAt": 1762534800000,
+        "status": "error",
+        "parts": [],
+        "error": "No model is set up. Add a model token in Settings → Model."
+      }
+    ],
+    "hasMore": true
+  },
+  "messages.send": {
+    "message": {
+      "id": "0mh8x2k1b0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "agent",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "text",
+          "text": "I checked your calendar."
+        },
+        {
+          "type": "attachment",
+          "attachmentId": "0mh8x2k1c0abcdefghijkl",
+          "name": "photo.png",
+          "mime": "image/png",
+          "size": 2048,
+          "kind": "image"
+        },
+        {
+          "type": "tool",
+          "toolCallId": "toolu_01",
+          "name": "Run a command",
+          "rawName": "Bash",
+          "status": "awaiting_approval",
+          "summary": "git push origin main",
+          "approvalId": 3,
+          "input": "{\"command\":\"git push origin main\"}",
+          "output": "queued as #3"
+        },
+        {
+          "type": "card",
+          "card": "tailscale_signin"
+        }
+      ]
+    }
+  },
+  "turn.cancel": {
+    "cancelled": true
+  },
+  "search.query": {
+    "hits": [
+      {
+        "kind": "chat",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "chatTitle": "Vendors",
+        "messageId": "0mh8x2k1b0abcdefghijkl",
+        "snippet": "Acme quoted 12k for the [gripper]",
+        "createdAt": 1762534800000
+      },
+      {
+        "kind": "library",
+        "item": {
+          "id": "ws:notes/lisbon.md",
+          "source": "workspace",
+          "name": "lisbon.md",
+          "path": "notes/lisbon.md",
+          "mime": "text/markdown",
+          "size": 812,
+          "kind": "file",
+          "modifiedAt": 1762534800000
+        }
+      },
+      {
+        "kind": "feed",
+        "post": {
+          "id": "0mw7feed01",
+          "title": "Dentist moved to Thu 15:00",
+          "body": "Dr. Lee's office moved your cleaning from Wednesday to Thursday 15:00, same place.",
+          "sourceType": "gmail",
+          "sourceRef": "gmail:18c2f0a9",
+          "sourceUrl": "https://mail.google.com/mail/?authuser=me%40example.com#all/18c2f0a9",
+          "sourceLabel": "Lee Dental",
+          "status": "active",
+          "createdAt": 1794200000000,
+          "updatedAt": 1794207200000
+        }
+      },
+      {
+        "kind": "tracking",
+        "item": {
+          "id": "0mh8x2k1i0abcdefghijkl",
+          "title": "Gripper quote from Acme",
+          "status": "Waiting for the revised quote",
+          "state": "open",
+          "urgent": true,
+          "dueDate": "2026-11-13",
+          "sourceRef": "gmail:t1",
+          "sourceUrl": "https://mail.google.com/mail/u/0/#all/t1",
+          "sourceLabel": "Email from Anna",
+          "wikiPage": "vendors/acme.md",
+          "chatId": "0mh8x2k1a0abcdefghijkl",
+          "createdAt": 1762534800000,
+          "updatedAt": 1762538400000
+        }
+      }
+    ]
+  },
+  "approvals.list": {
+    "approvals": [
+      {
+        "id": 3,
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "tool": "Bash",
+        "action": "git push origin main",
+        "status": "pending",
+        "createdAt": 1762534800000,
+        "expiresAt": 1762794000000
+      },
+      {
+        "id": 4,
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "tool": "run_outside_sandbox",
+        "action": "Run outside the sandbox: brew install whisper-cpp (speech-to-text for the reel)",
+        "status": "pending",
+        "createdAt": 1762534800000,
+        "expiresAt": 1762794000000,
+        "kind": "run-outside",
+        "scope": "",
+        "kindLabel": "Run a command outside the sandbox",
+        "offersFullAccess": true
+      },
+      {
+        "id": 5,
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "tool": "mail_send",
+        "action": "Send email from me@example.com to ana@example.com “Lunch”: See you at noon.",
+        "status": "pending",
+        "createdAt": 1762534800000,
+        "expiresAt": 1762794000000,
+        "kind": "connection",
+        "scope": "gmail/send",
+        "kindLabel": "Gmail: Send emails",
+        "offersAlways": true,
+        "alwaysWarning": "Not recommended: messages would go out in your name with no check, including ones written while you're away."
+      },
+      {
+        "id": 6,
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "tool": "friend_send_answer",
+        "action": "Marco's assistant asks: \"Is Alice free Thursday?\". Send this answer?",
+        "status": "pending",
+        "createdAt": 1762534800000,
+        "expiresAt": 1762794000000,
+        "kind": "friend-answer",
+        "kindLabel": "Answer a friend's assistant",
+        "draft": "Thursday works, after 7."
+      },
+      {
+        "id": 7,
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "tool": "Bash",
+        "action": "Use the vault secret “gh” with api.github.com in this command: curl -s -H \"Authorization: Bearer {{vault:gh}}\" https://api.github.com/user | jq .login",
+        "status": "pending",
+        "createdAt": 1762534800000,
+        "expiresAt": 1762794000000,
+        "kind": "vault-send",
+        "scope": "gh → api.github.com",
+        "kindLabel": "Use “gh” in commands that mention api.github.com",
+        "offersAlways": true,
+        "alwaysLabel": "Always use “gh” in commands that mention api.github.com"
+      }
+    ]
+  },
+  "approvals.decide": {
+    "approval": {
+      "id": 3,
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "tool": "Bash",
+      "action": "git push origin main",
+      "status": "approved",
+      "createdAt": 1762534800000,
+      "expiresAt": 1762794000000,
+      "decidedAt": 1762535000000,
+      "kind": "push-code",
+      "scope": "",
+      "kindLabel": "Push code",
+      "offersAlways": true
+    }
+  },
+  "always.list": {
+    "always": [
+      {
+        "kind": "delete-files",
+        "scope": "~/Downloads",
+        "label": "Delete folders in ~/Downloads",
+        "createdAt": 1762535000000
+      }
+    ]
+  },
+  "always.backToAsk": {
+    "always": []
+  },
+  "schedules.list": {
+    "schedules": [
+      {
+        "id": "0mh8x2k1g0abcdefghijkl",
+        "kind": "reminder",
+        "title": "Call the dentist",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "timeZone": "Europe/Rome",
+        "when": {
+          "at": "2026-11-08T09:30"
+        },
+        "paused": false,
+        "nextRunAt": 1794126600000,
+        "upcoming": [1794126600000],
+        "createdAt": 1762534800000
+      },
+      {
+        "id": "0mh8x2k1h0abcdefghijkl",
+        "kind": "task",
+        "title": "Morning inbox summary",
+        "prompt": "Summarize unread email and today's calendar.",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "timeZone": "America/New_York",
+        "when": {
+          "cron": "0 8 * * 1-5"
+        },
+        "paused": false,
+        "nextRunAt": 1794142800000,
+        "lastRunAt": 1794056400000,
+        "upcoming": [1794142800000, 1794229200000],
+        "createdAt": 1762534800000
+      }
+    ]
+  },
+  "schedules.setPaused": {
+    "schedule": {
+      "id": "0mh8x2k1h0abcdefghijkl",
+      "kind": "task",
+      "title": "Morning inbox summary",
+      "prompt": "Summarize unread email and today's calendar.",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "timeZone": "America/New_York",
+      "when": {
+        "cron": "0 8 * * 1-5"
+      },
+      "paused": true,
+      "nextRunAt": 1794142800000,
+      "lastRunAt": 1794056400000,
+      "upcoming": [1794142800000, 1794229200000],
+      "createdAt": 1762534800000
+    }
+  },
+  "schedules.delete": {
+    "ok": true
+  },
+  "schedules.runNow": {
+    "ok": true
+  },
+  "schedules.markSeen": {
+    "schedule": {
+      "id": "0mh8x2k1h0abcdefghijkl",
+      "kind": "task",
+      "title": "Morning inbox summary",
+      "prompt": "Summarize unread email and today's calendar.",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "timeZone": "America/New_York",
+      "when": {
+        "cron": "0 8 * * 1-5"
+      },
+      "paused": false,
+      "nextRunAt": 1794142800000,
+      "upcoming": [],
+      "createdAt": 1762534800000
+    }
+  },
+  "tracking.list": {
+    "items": [
+      {
+        "id": "0mh8x2k1i0abcdefghijkl",
+        "title": "Gripper quote from Acme",
+        "status": "Waiting for the revised quote",
+        "state": "open",
+        "urgent": true,
+        "dueDate": "2026-11-13",
+        "sourceRef": "gmail:t1",
+        "sourceUrl": "https://mail.google.com/mail/u/0/#all/t1",
+        "sourceLabel": "Email from Anna",
+        "wikiPage": "vendors/acme.md",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "createdAt": 1762534800000,
+        "updatedAt": 1762538400000
+      }
+    ]
+  },
+  "tracking.setDone": {
+    "item": {
+      "id": "0mh8x2k1i0abcdefghijkl",
+      "title": "Gripper quote from Acme",
+      "status": "Waiting for the revised quote",
+      "state": "done",
+      "urgent": true,
+      "dueDate": "2026-11-13",
+      "sourceRef": "gmail:t1",
+      "sourceUrl": "https://mail.google.com/mail/u/0/#all/t1",
+      "sourceLabel": "Email from Anna",
+      "wikiPage": "vendors/acme.md",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "createdAt": 1762534800000,
+      "updatedAt": 1762538400000,
+      "closedAt": 1762540000000
+    }
+  },
+  "tracking.snooze": {
+    "item": {
+      "id": "0mh8x2k1i0abcdefghijkl",
+      "title": "Gripper quote from Acme",
+      "status": "Waiting for the revised quote",
+      "state": "open",
+      "urgent": true,
+      "dueDate": "2026-11-13",
+      "sourceRef": "gmail:t1",
+      "sourceUrl": "https://mail.google.com/mail/u/0/#all/t1",
+      "sourceLabel": "Email from Anna",
+      "wikiPage": "vendors/acme.md",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "createdAt": 1762534800000,
+      "updatedAt": 1762538400000,
+      "snoozedUntil": 1762620000000
+    }
+  },
+  "tracking.dismiss": {
+    "item": {
+      "id": "0mh8x2k1i0abcdefghijkl",
+      "title": "Gripper quote from Acme",
+      "status": "Waiting for the revised quote",
+      "state": "dismissed",
+      "urgent": true,
+      "dueDate": "2026-11-13",
+      "sourceRef": "gmail:t1",
+      "sourceUrl": "https://mail.google.com/mail/u/0/#all/t1",
+      "sourceLabel": "Email from Anna",
+      "wikiPage": "vendors/acme.md",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "createdAt": 1762534800000,
+      "updatedAt": 1762538400000,
+      "closedAt": 1762540000000
+    }
+  },
+  "accounts.list": {
+    "accounts": [
+      {
+        "id": "0mh8x2k1j0abcdefghijkl",
+        "provider": "imap",
+        "email": "me@icloud.com",
+        "status": "needs_reconnect",
+        "connectedAt": 1762531200000
+      }
+    ]
+  },
+  "accounts.connectMail": {
+    "account": {
+      "id": "0mh8x2k1k0abcdefghijkl",
+      "provider": "imap",
+      "email": "me@icloud.com",
+      "status": "ok",
+      "connectedAt": 1762531200000
+    }
+  },
+  "accounts.remove": {
+    "ok": true
+  },
+  "friends.list": {
+    "friends": [
+      {
+        "id": "3f2a9c",
+        "name": "Marco",
+        "theirName": "Marco Rossi",
+        "status": "friends",
+        "sharing": {
+          "mode": "on-request",
+          "calendar": "free-busy",
+          "spaces": ["trips"],
+          "note": "Happy to share plans",
+          "label": "Marco"
+        },
+        "createdAt": 1794296400000,
+        "updatedAt": 1794296400000,
+        "activity": { "lastAt": 1794300000000, "askedYou": 3, "youAsked": 1 }
+      }
+    ]
+  },
+  "friends.createInvite": {
+    "link": "krewbot://friend?a=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&k=e30&t=x.y.z&s=secret&r=wss%3A%2F%2Frelay.example&n=Muse",
+    "expiresAt": 1794296400000
+  },
+  "friends.useInvite": {
+    "friend": {
+      "id": "3f2a9c",
+      "name": "Marco",
+      "theirName": "Marco Rossi",
+      "status": "invited",
+      "sharing": {},
+      "createdAt": 1794296400000,
+      "updatedAt": 1794296400000
+    }
+  },
+  "friends.rename": {
+    "friend": {
+      "id": "3f2a9c",
+      "name": "Marco R.",
+      "theirName": "Marco Rossi",
+      "status": "friends",
+      "sharing": {
+        "mode": "on-request",
+        "calendar": "free-busy",
+        "spaces": ["trips"],
+        "note": "Happy to share plans",
+        "label": "Marco"
+      },
+      "createdAt": 1794296400000,
+      "updatedAt": 1794296400000
+    }
+  },
+  "friends.remove": { "ok": true },
+  "friends.invites": {
+    "invites": [
+      {
+        "id": "friend:7d1f0c2e-0000-4000-8000-000000000001",
+        "label": "Marco",
+        "createdAt": 1794200000000,
+        "expiresAt": 1794286400000
+      }
+    ]
+  },
+  "friends.cancelInvite": { "ok": true },
+  "friends.ask": {
+    "conversation": {
+      "id": "c0ffee00c0ffee00",
+      "friendId": "3f2a9c",
+      "direction": "out",
+      "state": "open",
+      "turns": 0,
+      "request": "Is Marco free Thursday evening?",
+      "createdAt": 1794296400000,
+      "updatedAt": 1794296460000
+    }
+  },
+  "friends.conversations": {
+    "conversations": [
+      {
+        "id": "c0ffee00c0ffee00",
+        "friendId": "3f2a9c",
+        "direction": "out",
+        "state": "done",
+        "turns": 2,
+        "request": "Is Marco free Thursday evening?",
+        "result": "Marco's free Thursday after 7.",
+        "createdAt": 1794296400000,
+        "updatedAt": 1794296460000
+      }
+    ]
+  },
+  "friends.setSharing": {
+    "friend": {
+      "id": "3f2a9c",
+      "name": "Marco",
+      "theirName": "Marco Rossi",
+      "status": "friends",
+      "sharing": {
+        "mode": "on-request",
+        "calendar": "free-busy",
+        "spaces": ["trips"],
+        "note": "Happy to share plans",
+        "label": "Marco"
+      },
+      "createdAt": 1794296400000,
+      "updatedAt": 1794296400000
+    }
+  },
+  "friends.messages": {
+    "messages": [
+      {
+        "id": "9b1c0d2e",
+        "friendId": "3f2a9c",
+        "conversationId": "c0ffee00c0ffee00",
+        "direction": "out",
+        "kind": "ask",
+        "text": "Is Marco free Thursday evening?",
+        "createdAt": 1794210200000,
+        "delivered": true
+      },
+      {
+        "id": "3f2a9c.77aa88bb99",
+        "friendId": "3f2a9c",
+        "conversationId": "c0ffee00c0ffee00",
+        "direction": "in",
+        "kind": "reply",
+        "text": "Yes, free after 7.",
+        "createdAt": 1794210200000,
+        "delivered": true
+      }
+    ]
+  },
+  "spaces.list": {
+    "spaces": [
+      {
+        "name": "reading-list",
+        "title": "Reading list",
+        "pinned": true,
+        "updatedAt": 1794210100000,
+        "pageUpdatedAt": 1794210000000,
+        "size": 4210
+      }
+    ]
+  },
+  "spaces.get": {
+    "space": {
+      "name": "reading-list",
+      "title": "Reading list",
+      "pinned": true,
+      "updatedAt": 1794210100000,
+      "pageUpdatedAt": 1794210000000,
+      "size": 4210
+    },
+    "html": "<!doctype html><title>Reading list</title><body><ul id=l></ul><script>window.krewbot.load().then(s => {})</script>",
+    "state": "{\"done\":[\"b2\"]}"
+  },
+  "spaces.saveState": {
+    "space": {
+      "name": "reading-list",
+      "title": "Reading list",
+      "pinned": true,
+      "updatedAt": 1794210100000,
+      "pageUpdatedAt": 1794210000000,
+      "size": 4210
+    }
+  },
+  "spaces.setPinned": {
+    "space": {
+      "name": "reading-list",
+      "title": "Reading list",
+      "pinned": true,
+      "updatedAt": 1794210100000,
+      "pageUpdatedAt": 1794210000000,
+      "size": 4210
+    }
+  },
+  "spaces.delete": {
+    "ok": true
+  },
+  "library.list": {
+    "items": [
+      {
+        "id": "ws:notes/lisbon.md",
+        "source": "workspace",
+        "name": "lisbon.md",
+        "path": "notes/lisbon.md",
+        "mime": "text/markdown",
+        "size": 812,
+        "kind": "file",
+        "modifiedAt": 1762534800000
+      },
+      {
+        "id": "att:0mh8x2k1c0abcdefghijkl",
+        "source": "attachment",
+        "name": "photo.png",
+        "mime": "image/png",
+        "size": 2048,
+        "kind": "image",
+        "modifiedAt": 1762534800000
+      }
+    ]
+  },
+  "library.delete": {
+    "ok": true
+  },
+  "devices.list": {
+    "devices": [
+      {
+        "id": "0mh8x2k1e0abcdefghijkl",
+        "name": "Alex's iPhone",
+        "platform": "iphone",
+        "isHost": false,
+        "pairedAt": 1762531200000,
+        "lastSeenAt": 1762534800000,
+        "connected": true,
+        "relay": true
+      }
+    ]
+  },
+  "devices.opened": {
+    "ok": true
+  },
+  "devices.remove": {
+    "ok": true
+  },
+  "devices.setPushToken": {
+    "ok": true
+  },
+  "push.setKey": {
+    "ok": true
+  },
+  "account.status": {
+    "publicJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+      "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
+    },
+    "owner": {
+      "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
+      "root": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+      "setAt": 1762531200,
+      "hosted": true,
+      "autoJoin": false
+    },
+    "guests": [
+      {
+        "oh": "Zq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2B",
+        "grantedAt": 1762534800
+      }
+    ],
+    "devices": [
+      {
+        "deviceId": "0mh8x2k1e0abcdefghijkm",
+        "name": "Alex's iPhone",
+        "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
+        "joinedVia": "account",
+        "joinIat": 1762531200
+      },
+      {
+        "deviceId": "0mh8x2k1e0abcdefghijkl",
+        "name": "Sam's iPhone",
+        "oh": "Zq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2B",
+        "joinedVia": "invite",
+        "joinIat": 1762534800
+      }
+    ],
+    "log": [
+      {
+        "oh": "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
+        "cursor": "42",
+        "syncedAt": 1762534860
+      }
+    ],
+    "removed": 1
+  },
+  "relay.status": {
+    "url": "wss://relay.example.com",
+    "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+    "registeredBy": "device",
+    "link": "ready",
+    "attest": {
+      "kind": "devicecheck",
+      "exp": 1771000000
+    },
+    "retry": {
+      "at": 1770000000,
+      "error": "apple_unavailable"
+    },
+    "maxDevices": {
+      "mac": 1,
+      "mobile": 1
+    }
+  },
+  "relay.enroll": {
+    "url": "wss://relay.example.com",
+    "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+    "key": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "DWr32F0fr_sI5cEiBASKZ0cSPfmNnOJYAGUGRKr51jU",
+      "y": "LIjqHomoxYrRtdNSLxgHlolRtXE8vTflIvaneYr13Yg"
+    },
+    "pass": "eyJhbGciOiJFUzI1NiJ9.e30.c2ln"
+  },
+  "relay.registerDevice": {
+    "url": "wss://relay.example.com",
+    "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+    "registeredBy": "device",
+    "link": "ready"
+  },
+  "push.test": {
+    "sent": 1,
+    "errors": []
+  },
+  "server.erase": {
+    "ok": true
+  },
+  "pairing.create": {
+    "code": "abc123",
+    "expiresAt": 1762535400000,
+    "link": "krewbot://pair?d=eyJ2IjoxLCJzZXJ2ZXJJZCI6IjBtaDh4MmsxZjBhYmNkZWZnaGlqa2wiLCJuYW1lIjoiS3Jld0JvdCIsImFkZHJlc3NlcyI6WyJ3c3M6Ly8xOTIuMTY4LjEuMjA6NDcxMTEiXSwiZmluZ2VycHJpbnQiOiI5Zjg2ZDA4MTg4NGM3ZDY1OWEyZmVhYTBjNTVhZDAxNWEzYmY0ZjFiMmIwYjgyMmNkMTVkNmMxNWIwZjAwYTA4IiwiY29kZSI6ImFiYzEyMyJ9"
+  },
+  "settings.setModel": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "settings.signIn.start": {
+    "id": "k3J9xQ2mPz7a",
+    "state": {
+      "phase": "waiting",
+      "url": "https://auth.openai.com/codex/device",
+      "userCode": "ABCD-1234",
+      "canPasteCode": false
+    }
+  },
+  "settings.signIn.status": {
+    "state": {
+      "phase": "done",
+      "provider": "chatgpt-subscription",
+      "model": "gpt-6.1-terra"
+    }
+  },
+  "settings.signIn.code": {
+    "state": {
+      "phase": "waiting",
+      "url": "https://claude.com/cai/oauth/authorize?code=true&client_id=x",
+      "canPasteCode": true
+    }
+  },
+  "settings.signIn.cancel": {
+    "ok": true
+  },
+  "settings.listModels": {
+    "models": [
+      {
+        "id": "big-pickle",
+        "name": "Big Pickle",
+        "free": true,
+        "privacy": {
+          "keepsData": true,
+          "note": "OpenCode may use what you send to improve the model."
+        },
+        "hostedIn": ["US", "EU"]
+      },
+      {
+        "id": "some-new-model",
+        "name": "Some New Model",
+        "free": true
+      }
+    ]
+  },
+  "settings.modelHosting": {
+    "hosting": {
+      "countries": ["SG", "US"],
+      "hosts": [
+        {
+          "name": "DeepInfra",
+          "countries": ["US"]
+        },
+        {
+          "name": "Moonshot AI",
+          "countries": ["SG"]
+        },
+        {
+          "name": "Unlisted Host",
+          "countries": []
+        }
+      ]
+    }
+  },
+  "settings.suggestAssistantName": {
+    "name": "Remy"
+  },
+  "settings.setAssistantName": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "setup.finish": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "settings.setFullAccess": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "settings.setShareConversations": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": false,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "settings.setBugReports": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": false,
+      "bugReports": false,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "settings.setAlpha": {
+    "info": {
+      "alpha": [
+        {
+          "id": "friends",
+          "title": "Friends",
+          "description": "Your assistant talks with friends' assistants to plan things, sharing only what you choose.",
+          "enabled": true
+        }
+      ],
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": false,
+      "bugReports": false,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "system.willSleep": {
+    "ok": true
+  },
+  "system.didWake": {
+    "ok": true
+  },
+  "settings.setPower": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": false,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": true,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "mac.setLocked": {
+    "ok": true
+  },
+  "mac.permissions": {
+    "connected": true,
+    "permissions": [
+      {
+        "id": "accessibility",
+        "name": "Accessibility",
+        "purpose": "Clicks Chrome's “Allow remote debugging?” for you.",
+        "state": "on",
+        "howTo": "System Settings → Privacy & Security → Accessibility → KrewBot: on or off.",
+        "settingsUrl": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+      },
+      {
+        "id": "contacts",
+        "name": "Contacts",
+        "purpose": "Looks people up when you ask.",
+        "state": "not-asked",
+        "howTo": "Allow here the first time; after that, System Settings → Privacy & Security → Contacts → KrewBot: on or off.",
+        "settingsUrl": "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts",
+        "canRequest": true
+      },
+      {
+        "id": "automation-messages",
+        "name": "Automation: Messages",
+        "purpose": "Sends the messages you approve.",
+        "state": "unknown",
+        "detail": "macOS tells only while Messages is open.",
+        "howTo": "System Settings → Privacy & Security → Automation → KrewBot → Messages: on or off."
+      },
+      {
+        "id": "keychain-browsers",
+        "name": "Keychain: browsers' Safe Storage",
+        "purpose": "Imports a site's cookies from Chrome.",
+        "state": "asks",
+        "howTo": "macOS asks each time; Always Allow stops the question, and Keychain Access removes it."
+      },
+      {
+        "id": "login-item",
+        "name": "Start at login",
+        "purpose": "Starts KrewBot when you log in.",
+        "state": "off",
+        "howTo": "This switch, or System Settings → General → Login Items → KrewBot.",
+        "canToggle": true
+      }
+    ]
+  },
+  "mac.access": {
+    "message": {
+      "id": "0mh8x2k1f0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "mac_access",
+          "access": {
+            "kind": "automation-notes",
+            "reason": "Search Notes: macOS needs your OK on your Mac first.",
+            "state": "not-asked"
+          }
+        }
+      ]
+    }
+  },
+  "memory.get": {
+    "text": "# SOUL.md\n\nYou're not a chatbot. You're becoming someone.\n\n- Use metric units.\n",
+    "changedAt": 1794207200000,
+    "lastAgentChange": {
+      "at": 1794207200000,
+      "summary": "Added “- Use metric units.”"
+    }
+  },
+  "memory.set": {
+    "text": "# MEMORY.md\n\n- Vegetarian\n\n## Feed\n- humanoid robots\n",
+    "changedAt": 1794207260000
+  },
+  "memory.undo": {
+    "text": "# SOUL.md\n\nYou're not a chatbot. You're becoming someone.\n",
+    "changedAt": 1794207300000
+  },
+  "memory.list": {
+    "pages": [
+      {
+        "page": "pages/anna.md",
+        "title": "Anna: the user's sister, a nurse in Milan. Also: sorella"
+      },
+      {
+        "page": "pages/climbing.md",
+        "title": "climbing"
+      }
+    ]
+  },
+  "files.list": {
+    "files": [
+      { "name": "pages", "path": "memory/pages", "folder": true, "modifiedAt": 1794207200000, "items": 2 },
+      { "name": "MEMORY.md", "path": "memory/MEMORY.md", "folder": false, "modifiedAt": 1794207200000, "size": 982 },
+      { "name": "SOUL.md", "path": "memory/SOUL.md", "folder": false, "modifiedAt": 1794207100000, "size": 795 }
+    ]
+  },
+  "files.get": {
+    "path": "memory/USER.md",
+    "size": 43,
+    "modifiedAt": 1794207200000,
+    "text": "# USER.md\n\n- Prefers window seats when flying\n",
+    "editable": true
+  },
+  "files.set": {
+    "path": "skills/notes.md",
+    "size": 31,
+    "modifiedAt": 1794207260000,
+    "text": "# Notes\n\n- Ask before booking.\n",
+    "editable": true
+  },
+  "files.delete": {
+    "ok": true
+  },
+  "tailscale.status": {
+    "state": "running",
+    "dnsName": "krewbot1.example.tailnet.ts.net",
+    "enabled": true
+  },
+  "tailscale.setEnabled": {
+    "state": "starting",
+    "via": "bundled",
+    "enabled": true
+  },
+  "tailscale.login": {
+    "state": "needs_login",
+    "loginUrl": "https://login.tailscale.com/a/abc"
+  },
+  "settings.setCheckIn": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "feed.list": {
+    "posts": [
+      {
+        "id": "0mw7feed01",
+        "title": "Dentist moved to Thu 15:00",
+        "body": "Dr. Lee's office moved your cleaning from Wednesday to Thursday 15:00, same place.",
+        "sourceType": "gmail",
+        "sourceRef": "gmail:18c2f0a9",
+        "sourceUrl": "https://mail.google.com/mail/?authuser=me%40example.com#all/18c2f0a9",
+        "sourceLabel": "Lee Dental",
+        "status": "active",
+        "createdAt": 1794200000000,
+        "updatedAt": 1794207200000
+      }
+    ],
+    "lastSeenAt": 1794200000000
+  },
+  "feed.markSeen": {
+    "lastSeenAt": 1794210000000
+  },
+  "feed.hide": {
+    "post": {
+      "id": "0mw7feed01",
+      "title": "Dentist moved to Thu 15:00",
+      "body": "Dr. Lee's office moved your cleaning from Wednesday to Thursday 15:00, same place.",
+      "sourceType": "gmail",
+      "sourceRef": "gmail:18c2f0a9",
+      "sourceUrl": "https://mail.google.com/mail/?authuser=me%40example.com#all/18c2f0a9",
+      "sourceLabel": "Lee Dental",
+      "status": "hidden",
+      "createdAt": 1794200000000,
+      "updatedAt": 1794207200000
+    }
+  },
+  "feed.lessLikeThis": {
+    "post": {
+      "id": "0mw7feed01",
+      "title": "Dentist moved to Thu 15:00",
+      "body": "Dr. Lee's office moved your cleaning from Wednesday to Thursday 15:00, same place.",
+      "sourceType": "gmail",
+      "sourceRef": "gmail:18c2f0a9",
+      "sourceUrl": "https://mail.google.com/mail/?authuser=me%40example.com#all/18c2f0a9",
+      "sourceLabel": "Lee Dental",
+      "status": "hidden",
+      "createdAt": 1794200000000,
+      "updatedAt": 1794207200000,
+      "feedback": "less"
+    }
+  },
+  "feed.track": {
+    "post": {
+      "id": "0mw7feed01",
+      "title": "Dentist moved to Thu 15:00",
+      "body": "Dr. Lee's office moved your cleaning from Wednesday to Thursday 15:00, same place.",
+      "sourceType": "gmail",
+      "sourceRef": "gmail:18c2f0a9",
+      "sourceUrl": "https://mail.google.com/mail/?authuser=me%40example.com#all/18c2f0a9",
+      "sourceLabel": "Lee Dental",
+      "status": "tracked",
+      "createdAt": 1794200000000,
+      "updatedAt": 1794207200000,
+      "trackingItemId": "0mh8x2k1i0abcdefghijkl"
+    },
+    "item": {
+      "id": "0mh8x2k1i0abcdefghijkl",
+      "title": "Gripper quote from Acme",
+      "status": "Waiting for the revised quote",
+      "state": "done",
+      "urgent": true,
+      "dueDate": "2026-11-13",
+      "sourceRef": "gmail:t1",
+      "sourceUrl": "https://mail.google.com/mail/u/0/#all/t1",
+      "sourceLabel": "Email from Anna",
+      "wikiPage": "vendors/acme.md",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "createdAt": 1762534800000,
+      "updatedAt": 1762538400000,
+      "closedAt": 1762540000000
+    }
+  },
+  "settings.setSearchKey": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Tavily",
+        "tavilyKey": true
+      }
+    }
+  },
+  "skills.list": {
+    "skills": [
+      {
+        "name": "weekly-report",
+        "description": "Write the user's weekly report from their Tracking items",
+        "enabled": true
+      },
+      {
+        "name": "trip-packing",
+        "description": "Make a packing list for a trip",
+        "enabled": false
+      }
+    ]
+  },
+  "skills.setEnabled": {
+    "skills": [
+      {
+        "name": "weekly-report",
+        "description": "Write the user's weekly report from their Tracking items",
+        "enabled": true
+      },
+      {
+        "name": "trip-packing",
+        "description": "Make a packing list for a trip",
+        "enabled": false
+      }
+    ]
+  },
+  "skills.remove": {
+    "skills": [
+      {
+        "name": "weekly-report",
+        "description": "Write the user's weekly report from their Tracking items",
+        "enabled": true
+      }
+    ]
+  },
+  "skills.undo": {
+    "message": {
+      "id": "0mh8x2k1d0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "skill_created",
+          "skill": "trip-packing",
+          "undone": true
+        }
+      ]
+    }
+  },
+  "vault.list": {
+    "entries": [
+      {
+        "name": "bank",
+        "kind": "login",
+        "site": "bank.example.com",
+        "createdAt": 1762534800000,
+        "updatedAt": 1762534800000
+      },
+      {
+        "name": "gh-token",
+        "kind": "secret",
+        "site": "github.com",
+        "createdAt": 1762534800000,
+        "updatedAt": 1762534800000,
+        "lastUsedAt": 1762538400000
+      }
+    ]
+  },
+  "vault.set": {
+    "entries": [
+      {
+        "name": "bank",
+        "kind": "login",
+        "site": "bank.example.com",
+        "createdAt": 1762534800000,
+        "updatedAt": 1762534800000
+      },
+      {
+        "name": "gh-token",
+        "kind": "secret",
+        "site": "github.com",
+        "createdAt": 1762534800000,
+        "updatedAt": 1762534800000,
+        "lastUsedAt": 1762538400000
+      }
+    ]
+  },
+  "vault.remove": {
+    "entries": [
+      {
+        "name": "bank",
+        "kind": "login",
+        "site": "bank.example.com",
+        "createdAt": 1762534800000,
+        "updatedAt": 1762534800000
+      }
+    ]
+  },
+  "connections.list": {
+    "connections": [
+      {
+        "id": "apple_calendar",
+        "name": "Apple Calendar",
+        "group": "device",
+        "summary": "Every calendar set up on the Mac (iCloud, Exchange and others).",
+        "available": true,
+        "connected": false,
+        "usesAccounts": false,
+        "accounts": [],
+        "permissions": [
+          {
+            "id": "read_events",
+            "title": "Read events",
+            "kind": "read",
+            "value": "allow",
+            "choices": ["allow", "ask", "deny"]
+          }
+        ]
+      },
+      {
+        "id": "imap",
+        "name": "iCloud, Yahoo and other mail",
+        "group": "productivity",
+        "summary": "Mail over IMAP with an app password, and CalDAV calendars.",
+        "available": true,
+        "connected": true,
+        "usesAccounts": true,
+        "accounts": [
+          {
+            "id": "0mh8x2k1j0abcdefghijkl",
+            "provider": "imap",
+            "email": "me@icloud.com",
+            "status": "ok",
+            "connectedAt": 1762531200000,
+            "services": ["imap"]
+          }
+        ],
+        "permissions": [
+          {
+            "id": "send",
+            "title": "Send emails",
+            "kind": "write",
+            "value": "ask",
+            "choices": ["allow", "ask", "deny"],
+            "warning": "Not recommended: messages would go out in your name with no check, including ones written while you're away."
+          }
+        ]
+      }
+    ]
+  },
+  "connections.setPermission": {
+    "connection": {
+      "id": "imap",
+      "name": "iCloud, Yahoo and other mail",
+      "group": "productivity",
+      "summary": "Mail over IMAP with an app password, and CalDAV calendars.",
+      "available": true,
+      "connected": true,
+      "usesAccounts": true,
+      "accounts": [
+        {
+          "id": "0mh8x2k1j0abcdefghijkl",
+          "provider": "imap",
+          "email": "me@icloud.com",
+          "status": "ok",
+          "connectedAt": 1762531200000,
+          "services": ["imap"]
+        }
+      ],
+      "permissions": [
+        {
+          "id": "send",
+          "title": "Send emails",
+          "kind": "write",
+          "value": "deny",
+          "choices": ["ask", "deny"],
+          "note": "Sending always waits for your OK."
+        }
+      ]
+    }
+  },
+  "connections.setEnabled": {
+    "connection": {
+      "id": "apple_calendar",
+      "name": "Apple Calendar",
+      "group": "device",
+      "summary": "Every calendar set up on the Mac (iCloud, Exchange and others).",
+      "available": true,
+      "connected": false,
+      "usesAccounts": false,
+      "accounts": [],
+      "permissions": [
+        {
+          "id": "read_events",
+          "title": "Read events",
+          "kind": "read",
+          "value": "allow",
+          "choices": ["allow", "ask", "deny"]
+        }
+      ]
+    }
+  },
+  "connections.removeAccount": {
+    "connection": {
+      "id": "imap",
+      "name": "iCloud, Yahoo and other mail",
+      "group": "productivity",
+      "summary": "Mail over IMAP with an app password, and CalDAV calendars.",
+      "available": true,
+      "connected": true,
+      "usesAccounts": true,
+      "accounts": [
+        {
+          "id": "0mh8x2k1j0abcdefghijkl",
+          "provider": "imap",
+          "email": "me@icloud.com",
+          "status": "ok",
+          "connectedAt": 1762531200000,
+          "services": ["imap"]
+        }
+      ],
+      "permissions": [
+        {
+          "id": "send",
+          "title": "Send emails",
+          "kind": "write",
+          "value": "ask",
+          "choices": ["allow", "ask", "deny"],
+          "warning": "Not recommended: messages would go out in your name with no check, including ones written while you're away."
+        }
+      ]
+    }
+  },
+  "connections.disconnect": {
+    "connection": {
+      "id": "apple_calendar",
+      "name": "Apple Calendar",
+      "group": "device",
+      "summary": "Every calendar set up on the Mac (iCloud, Exchange and others).",
+      "available": true,
+      "connected": false,
+      "usesAccounts": false,
+      "accounts": [],
+      "permissions": [
+        {
+          "id": "read_events",
+          "title": "Read events",
+          "kind": "read",
+          "value": "allow",
+          "choices": ["allow", "ask", "deny"]
+        }
+      ]
+    }
+  },
+  "connectors.list": {
+    "connectors": [
+      {
+        "id": "0mh8x2k1e0abcdefghijkl",
+        "name": "Linear",
+        "url": "https://mcp.linear.app/mcp",
+        "enabled": true,
+        "status": "ok",
+        "tools": [
+          {
+            "name": "create_issue",
+            "title": "Create issue",
+            "description": "Create an issue",
+            "readOnly": false,
+            "permission": "ask",
+            "allowed": false
+          },
+          {
+            "name": "list_issues",
+            "title": "List issues",
+            "description": "List open issues",
+            "readOnly": true,
+            "permission": "allow",
+            "allowed": true
+          }
+        ],
+        "createdAt": 1762534800000
+      }
+    ]
+  },
+  "connectors.add": {
+    "connector": {
+      "id": "0mh8x2k1e0abcdefghijkl",
+      "name": "Linear",
+      "url": "https://mcp.linear.app/mcp",
+      "enabled": true,
+      "status": "needs_signin",
+      "tools": [],
+      "createdAt": 1762534800000
+    },
+    "authUrl": "https://mcp.linear.app/authorize?client_id=c1&redirect_uri=krewbot%3A%2F%2Foauth%2Fcallback"
+  },
+  "connectors.addAccount": {
+    "connector": {
+      "id": "0mh8x2k1e0abcdefghijkl",
+      "name": "Gmail",
+      "url": "composio:gmail",
+      "enabled": true,
+      "status": "ok",
+      "kind": "composio",
+      "tools": [],
+      "accounts": [
+        { "id": "0mh8x2k1e0abcdefghijkl", "label": "me@gmail.com", "status": "ok" },
+        { "id": "0mh8x2k1e0abcdefghijkm", "label": "Gmail 2", "status": "needs_signin" }
+      ],
+      "createdAt": 1762621200000
+    },
+    "authUrl": "https://connect.composio.dev/link/lk_example"
+  },
+  "connectors.signIn": {
+    "connector": {
+      "id": "0mh8x2k1e0abcdefghijkl",
+      "name": "Linear",
+      "url": "https://mcp.linear.app/mcp",
+      "enabled": true,
+      "status": "ok",
+      "tools": [
+        {
+          "name": "create_issue",
+          "title": "Create issue",
+          "description": "Create an issue",
+          "readOnly": false,
+          "permission": "ask",
+          "allowed": false
+        },
+        {
+          "name": "list_issues",
+          "title": "List issues",
+          "description": "List open issues",
+          "readOnly": true,
+          "permission": "allow",
+          "allowed": true
+        }
+      ],
+      "createdAt": 1762534800000
+    }
+  },
+  "connectors.completeSignIn": {
+    "connector": {
+      "id": "0mh8x2k1e0abcdefghijkl",
+      "name": "Linear",
+      "url": "https://mcp.linear.app/mcp",
+      "enabled": true,
+      "status": "ok",
+      "tools": [
+        {
+          "name": "create_issue",
+          "title": "Create issue",
+          "description": "Create an issue",
+          "readOnly": false,
+          "permission": "ask",
+          "allowed": false
+        },
+        {
+          "name": "list_issues",
+          "title": "List issues",
+          "description": "List open issues",
+          "readOnly": true,
+          "permission": "allow",
+          "allowed": true
+        }
+      ],
+      "createdAt": 1762534800000
+    }
+  },
+  "connectors.setEnabled": {
+    "connector": {
+      "id": "0mh8x2k1e0abcdefghijkl",
+      "name": "Linear",
+      "url": "https://mcp.linear.app/mcp",
+      "enabled": false,
+      "status": "ok",
+      "tools": [
+        {
+          "name": "create_issue",
+          "title": "Create issue",
+          "description": "Create an issue",
+          "readOnly": false,
+          "permission": "ask",
+          "allowed": false
+        },
+        {
+          "name": "list_issues",
+          "title": "List issues",
+          "description": "List open issues",
+          "readOnly": true,
+          "permission": "allow",
+          "allowed": true
+        }
+      ],
+      "createdAt": 1762534800000
+    }
+  },
+  "connectors.setToolAllowed": {
+    "connector": {
+      "id": "0mh8x2k1e0abcdefghijkl",
+      "name": "Linear",
+      "url": "https://mcp.linear.app/mcp",
+      "enabled": true,
+      "status": "ok",
+      "tools": [
+        {
+          "name": "create_issue",
+          "title": "Create issue",
+          "description": "Create an issue",
+          "readOnly": false,
+          "permission": "ask",
+          "allowed": false
+        },
+        {
+          "name": "list_issues",
+          "title": "List issues",
+          "description": "List open issues",
+          "readOnly": true,
+          "permission": "allow",
+          "allowed": true
+        }
+      ],
+      "createdAt": 1762534800000
+    }
+  },
+  "connectors.setPermission": {
+    "connector": {
+      "id": "0mh8x2k1e0abcdefghijkl",
+      "name": "Linear",
+      "url": "https://mcp.linear.app/mcp",
+      "enabled": true,
+      "status": "ok",
+      "tools": [
+        {
+          "name": "create_issue",
+          "title": "Create issue",
+          "description": "Create an issue",
+          "readOnly": false,
+          "permission": "deny",
+          "choice": "deny",
+          "allowed": false
+        },
+        {
+          "name": "list_issues",
+          "title": "List issues",
+          "description": "List open issues",
+          "readOnly": true,
+          "permission": "allow",
+          "allowed": true
+        }
+      ],
+      "createdAt": 1762534800000
+    }
+  },
+  "connectors.remove": {
+    "ok": true
+  },
+  "apps.directory": {
+    "apps": [
+      {
+        "id": "notion",
+        "name": "Notion",
+        "description": "Pages, databases and comments",
+        "kind": "mcp",
+        "url": "https://mcp.notion.com/mcp",
+        "logo": "notion",
+        "tested": true,
+        "added": false
+      },
+      {
+        "id": "io.example/notes",
+        "name": "Example Notes",
+        "description": "Your notes",
+        "kind": "mcp",
+        "url": "https://notes.example.com/mcp",
+        "logoKey": "0f3c9a1b2c3d4e5f60718293a4b5c6d7",
+        "tested": false,
+        "added": false
+      },
+      {
+        "id": "github",
+        "name": "GitHub",
+        "description": "GitHub via Composio",
+        "kind": "composio",
+        "url": "composio:github",
+        "logoKey": "0f3c9a1b2c3d4e5f60718293a4b5c6d8",
+        "tested": true,
+        "added": false,
+        "needsComposio": true
+      }
+    ]
+  },
+  "apps.logo": {
+    "mime": "image/svg+xml",
+    "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
+  },
+  "apps.connect": {
+    "fields": [
+      {
+        "name": "generic_api_key",
+        "label": "API key",
+        "secret": true,
+        "required": true
+      }
+    ]
+  },
+  "apps.setComposioKey": {
+    "info": {
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "shareConversations": true,
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "webSearch": {
+        "service": "Tavily",
+        "tavilyKey": true
+      }
+    }
+  },
+  "apps.setUpComposio": {
+    "authUrl": "https://connect.composio.dev/oauth/authorize?client_id=example&state=example"
+  },
+  "apps.signOutComposio": {
+    "info": {
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "shareConversations": true,
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "webSearch": {
+        "service": "Tavily",
+        "tavilyKey": true
+      }
+    }
+  },
+  "browsers.list": {
+    "browsers": [
+      {
+        "id": "b1",
+        "chatId": "0mh8x2k1a0abcdefghijkl",
+        "url": "https://shop.example.com/cart",
+        "title": "Cart",
+        "takenOver": false,
+        "lastUsedAt": 1762534800000
+      }
+    ]
+  },
+  "browser.watch": {
+    "ok": true,
+    "video": {
+      "width": 1280,
+      "height": 832
+    }
+  },
+  "browser.unwatch": {
+    "ok": true
+  },
+  "browser.input": {
+    "ok": true,
+    "typing": true,
+    "selected": true,
+    "copied": "Order #4417"
+  },
+  "browser.answerSiteLogin": {
+    "message": {
+      "id": "0mh8x2k1f0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "site_login",
+          "siteLogin": {
+            "site": "amazon.com",
+            "profiles": [
+              {
+                "browser": "chrome",
+                "dir": "Profile 4",
+                "name": "Work",
+                "email": "lee@example.com"
+              },
+              {
+                "browser": "brave",
+                "dir": "Default",
+                "name": "Personal"
+              }
+            ],
+            "chosen": "Work",
+            "always": true,
+            "imported": 14
+          },
+          "done": true
+        }
+      ]
+    }
+  },
+  "browser.importCookies": {
+    "imported": 12
+  },
+  "mac.register": {
+    "ok": true
+  },
+  "mac.result": {
+    "ok": true
+  },
+  "migration.status": {
+    "phase": "ready",
+    "target": "root@203.0.113.7",
+    "detail": "Ready to switch over",
+    "checks": [
+      {
+        "name": "Records",
+        "ok": true,
+        "detail": "18 tables match"
+      },
+      {
+        "name": "Relay",
+        "ok": true,
+        "detail": "relay.krewbot.app, registered"
+      }
+    ]
+  },
+  "migration.cloud.start": {
+    "status": {
+      "phase": "requested",
+      "target": "KrewBot cloud",
+      "detail": "Waiting for approval. You'll get an email, and it shows here.",
+      "checks": [
+        {
+          "name": "Devices",
+          "ok": true,
+          "detail": "3 devices, within your plan"
+        },
+        {
+          "name": "Mac tools",
+          "ok": true,
+          "detail": "These use this Mac's own apps and will run only while this Mac is awake: Morning texts"
+        }
+      ]
+    },
+    "send": {
+      "move": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLW1vdmUifQ.eyJhaWQiOiJrUzNoelR0dmRXSHF4X3pPNVVxcm1iZnd0TFJQcm5oS25WcFBBRmg3dnljIiwiaWF0IjoxNzk0NDcwNDAwLCJub25jZSI6Im4tMSJ9.c2ln",
+      "key": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "4ntVx-5Sn7s2PyuEuH4KCxWBhPXGOGkVnvHMrYDDuA8",
+        "y": "eYJX807jRxncjdE3CvZWlvW1Dd7CuhOdNPFk1Nb191s"
+      }
+    }
+  },
+  "migration.cloud.cancel": {
+    "status": {
+      "phase": "approved",
+      "target": "KrewBot cloud",
+      "detail": "Approved. Start the move when you're ready.",
+      "checks": []
+    }
+  },
+  "migration.cloud.answer": {
+    "status": {
+      "phase": "requested",
+      "target": "KrewBot cloud",
+      "detail": "Waiting for approval. You'll get an email, and it shows here.",
+      "checks": [
+        {
+          "name": "Devices",
+          "ok": true,
+          "detail": "3 devices, within your plan"
+        },
+        {
+          "name": "Mac tools",
+          "ok": true,
+          "detail": "These use this Mac's own apps and will run only while this Mac is awake: Morning texts"
+        }
+      ]
+    }
+  },
+  "migration.connectCredentials": {
+    "serverId": "0mh8x2k1f0abcdefghijkl",
+    "name": "KrewBot",
+    "link": "krewbot://pair?d=eyJ2IjoxfQ&a=aid-example&k=e30&t=ticket.example&s=secret-example&r=wss%3A%2F%2Frelay.example"
+  },
+  "browser.close": {
+    "ok": true
+  },
+  "browser.takeOver": {
+    "browser": {
+      "id": "b1",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "url": "https://shop.example.com/cart",
+      "title": "Cart",
+      "takenOver": true,
+      "lastUsedAt": 1762534800000
+    }
+  },
+  "browser.handBack": {
+    "browser": {
+      "id": "b1",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "url": "https://shop.example.com/cart",
+      "title": "Cart",
+      "takenOver": false,
+      "lastUsedAt": 1762534800000
+    }
+  },
+  "browser.login": {
+    "message": {
+      "id": "0mh8x2k1f0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "browser_login",
+          "login": {
+            "browserId": "b1",
+            "site": "shop.example.com",
+            "saved": "shop"
+          },
+          "done": true
+        }
+      ]
+    }
+  },
+  "browser.access": {
+    "message": {
+      "id": "0mh8x2k1f0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "browser_access",
+          "chrome": {
+            "problem": "setup",
+            "missing": [],
+            "outcome": "ready"
+          },
+          "done": true
+        }
+      ]
+    }
+  },
+  "browser.chooseProfile": {
+    "message": {
+      "id": "0mh8x2k1f0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "browser_profile",
+          "profile": {
+            "profiles": [
+              {
+                "dir": "Profile 2",
+                "name": "Work",
+                "email": "lee@example.com"
+              },
+              {
+                "dir": "Default",
+                "name": "Personal"
+              }
+            ],
+            "chosen": "Work"
+          },
+          "done": true
+        }
+      ]
+    }
+  },
+  "passcode.set": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "passcode.clear": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "passcode.reset": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "settings.undo": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "passcode.verify": {
+    "ok": true
+  },
+  "secrets.submit": {
+    "message": {
+      "id": "0mh8x2k1d0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "secret_request",
+          "secret": {
+            "kind": "mail-password",
+            "reason": "So I can read your iCloud mail",
+            "email": "alex@icloud.com",
+            "preset": "icloud",
+            "critical": false
+          },
+          "done": true
+        },
+        {
+          "type": "card",
+          "card": "secret_request",
+          "secret": {
+            "kind": "mail-password",
+            "reason": "So I can read your work mail",
+            "email": "alex@example.org",
+            "servers": {
+              "imap": { "host": "imap.example.org", "port": 993, "secure": true },
+              "smtp": { "host": "smtp.example.org", "port": 587, "secure": false }
+            },
+            "previousServers": {
+              "imap": { "host": "mail.example.org", "port": 993, "secure": true },
+              "smtp": { "host": "mail.example.org", "port": 465, "secure": true },
+              "caldav": "https://dav.example.org"
+            },
+            "critical": false
+          }
+        }
+      ]
+    }
+  },
+  "settings.setUserName": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "system",
+        "avatarColor": "coral"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      },
+      "userName": "Alex"
+    }
+  },
+  "settings.setAppearance": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "dark",
+        "avatarColor": "ocean"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "settings.setVoice": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "dark",
+        "avatarColor": "ocean"
+      },
+      "voice": {
+        "voice": "george",
+        "cellularDownload": false
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      }
+    }
+  },
+  "settings.setBrowser": {
+    "info": {
+      "serverId": "0mh8x2k1f0abcdefghijkl",
+      "assistantName": "KrewBot",
+      "appearance": {
+        "theme": "dark",
+        "avatarColor": "ocean"
+      },
+      "version": "0.1.0",
+      "certFingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "addresses": [
+        "wss://192.168.1.20:47111",
+        "wss://krewbot1.example.tailnet.ts.net"
+      ],
+      "fullAccess": false,
+      "shareConversations": true,
+      "setupDone": true,
+      "headless": false,
+      "hosted": false,
+      "model": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fastModel": "claude-haiku-5-5",
+        "status": "ok"
+      },
+      "tailscale": {
+        "state": "running",
+        "dnsName": "krewbot1.example.tailnet.ts.net"
+      },
+      "checkIn": {
+        "enabled": true,
+        "startHour": 7,
+        "endHour": 22,
+        "everyHours": 2,
+        "lastRunAt": 1762534800000
+      },
+      "passcode": {
+        "set": true
+      },
+      "appLock": {
+        "afterMinutes": 5
+      },
+      "power": {
+        "keepAwake": false,
+        "keepDiskAwake": false
+      },
+      "webSearch": {
+        "service": "Anthropic web search",
+        "tavilyKey": false
+      },
+      "browser": {
+        "engine": "chrome"
+      }
+    }
+  },
+  "cards.retry": {
+    "message": {
+      "id": "0mh8x2k1f0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "stuck",
+          "stuck": {
+            "on": "waiting for the model to answer"
+          },
+          "done": true
+        }
+      ]
+    }
+  },
+  "bugReport.preview": {
+    "report": {
+      "messages": [
+        {
+          "author": "user",
+          "at": "2026-11-17T09:41:00.000Z",
+          "text": "Book the 7pm table at Nonna's"
+        },
+        {
+          "author": "agent",
+          "at": "2026-11-17T09:41:30.000Z",
+          "text": "[browser_open: nonnas.com (error)]\nThe page never finished loading."
+        }
+      ],
+      "log": [
+        "2026-11-17T09:41:29.000Z WARN [browser] the page didn't load in 30 s {\"url\":\"https://nonnas.com/book?[…]\"}"
+      ]
+    }
+  },
+  "bugReport.send": {
+    "message": {
+      "id": "0mh8x2k1f0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "bug_report",
+          "bugReport": {
+            "problem": "chrome-connect-failed",
+            "summary": "Connecting to the user's Chrome failed three times with \"not allowed\" although Accessibility is on.",
+            "reference": "R-7F3K2A9C"
+          },
+          "done": true
+        }
+      ]
+    }
+  },
+  "cards.decline": {
+    "message": {
+      "id": "0mh8x2k1f0abcdefghijkl",
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "author": "system",
+      "createdAt": 1762534800000,
+      "status": "complete",
+      "parts": [
+        {
+          "type": "card",
+          "card": "mac_access",
+          "access": {
+            "kind": "messages",
+            "reason": "So I can read and reply to your iMessages"
+          },
+          "done": true,
+          "declined": true
+        }
+      ]
+    }
+  },
+  "usage.get": {
+    "today": [
+      {
+        "engine": "claude",
+        "model": "claude-opus-5-5",
+        "name": "Claude Opus 5.5",
+        "input": 1200,
+        "output": 3400,
+        "cacheRead": 152000,
+        "cacheWrite": 8000
+      }
+    ],
+    "month": [
+      {
+        "engine": "claude",
+        "model": "claude-opus-5-5",
+        "input": 42000,
+        "output": 91000,
+        "cacheRead": 5100000,
+        "cacheWrite": 260000
+      }
+    ],
+    "chats": [
+      {
+        "chatId": "c_trip",
+        "title": "Trip plans",
+        "engine": "claude",
+        "model": "claude-opus-5-5",
+        "tokens": 142000,
+        "compactions": 3,
+        "compactAt": 180000,
+        "updatedAt": 1795000000000
+      }
+    ],
+    "friends": {
+      "today": {
+        "input": 300,
+        "output": 120,
+        "cacheRead": 9000,
+        "cacheWrite": 400,
+        "runs": 2
+      },
+      "month": {
+        "input": 5200,
+        "output": 1900,
+        "cacheRead": 140000,
+        "cacheWrite": 6100,
+        "runs": 31
+      }
+    },
+    "compactAt": 200000,
+    "metricsHost": "prometheus.example.com"
+  },
+  "settings.setMetricsToken": { "ok": true }
+}

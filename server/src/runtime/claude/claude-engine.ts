@@ -1,0 +1,906 @@
+import { WORKER_NOTE } from "../../memory/instructions.ts";
+import { once } from "node:events";
+import { LIMIT_WAIT_MS, limitFromClaudeError, limitFromClaudeEvent, type ModelLimit } from "../model-limit.ts";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { maskDeep } from "../../vault/vault.ts";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import {
+  query,
+  type HookCallback,
+  type Options,
+  type Query,
+  type SDKMessage,
+  type SDKUserMessage,
+  type SpawnOptions,
+} from "@anthropic-ai/claude-agent-sdk";
+import { spawn } from "node:child_process";
+import { logger } from "../../core/log.ts";
+import { writeInside } from "../../core/no-links.ts";
+import { sha256Hex } from "../../core/ids.ts";
+import type { NeutralCall } from "../../permissions/guard.ts";
+import type { SearchResult } from "../../search/web-search.ts";
+import { WORKER_ARG } from "../../mcp/worker-arg.ts";
+import { heldSink } from "../held-sink.ts";
+import type { Generation, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink, WorkerHost } from "../types.ts";
+
+const log = logger("claude");
+
+/**
+ * Built-in tools the agent gets (a chat's agent also gets Agent, for workers). This engine runs only the Claude
+ * subscription, whose token Anthropic accepts from Claude Code alone: web search is Claude Code's own
+ * WebSearch, and our web_search tool is left out (approved 2026-11-08).
+ */
+export const CLAUDE_TOOLS = [
+  "Bash",
+  "Read",
+  "Write",
+  "Edit",
+  "Glob",
+  "Grep",
+  "WebFetch",
+  "WebSearch",
+  "TodoWrite",
+  "NotebookEdit",
+  "Skill",
+];
+const LEFT_OUT = ["mcp__krewbot__web_search"];
+
+export interface ClaudeEngineOptions {
+  /** The generated plugin folder holding the user's enabled skills (design §15). */
+  skillsPlugin?: string;
+  /** CLAUDE_CONFIG_DIR for the engine: its sessions and state live here, not in ~/.claude. */
+  configDir: string;
+  /** Folder for generated sandbox wrappers. */
+  runDir: string;
+  /** The Claude Code binary; found next to the SDK when omitted. */
+  executable?: string;
+  /** Extra env for the engine process (tests use this for timeouts). */
+  extraEnv?: Record<string, string>;
+  /** Env for one chat's turn (the browser-harness gate's address). */
+  turnEnv?: (chatId: string) => Record<string, string>;
+  /**
+   * What a WebSearch call found, for the turn holding `mcpToken`: Feed posts about a web page must cite
+   * one of their own turn's results (feed-design.md §5).
+   */
+  searched?(mcpToken: string, query: string, results: SearchResult[]): void;
+}
+
+/** The Claude engine: the Claude Agent SDK driving the Claude Code binary (design §6). */
+export class ClaudeEngine implements ModelRuntime {
+  readonly engine = "claude" as const;
+  private readonly executable: string;
+
+  constructor(private readonly opts: ClaudeEngineOptions) {
+    mkdirSync(opts.configDir, { recursive: true, mode: 0o700 });
+    mkdirSync(opts.runDir, { recursive: true, mode: 0o700 });
+    this.executable = opts.executable ?? findClaudeBinary();
+  }
+
+  readonly live = true;
+  /** Each chat's open engine process: turns go into it until it's idle for `live.idleMs`. */
+  private readonly lives = new Map<string, Live>();
+
+  async runTurn(req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
+    if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+    const key = JSON.stringify([processKey(req), this.opts.turnEnv?.(req.chatId), this.skillsState()]);
+    let live = req.live ? this.lives.get(req.chatId) : undefined;
+    // What a process starts with is fixed for its life: a turn that needs something else gets a new one, on
+    // the same engine session (a new name, instructions, memory, model, sandbox or token).
+    // A process already closing (idle, or closed by closeAll) can't take a turn: a new one does, and the closing
+    // one, marked replaced, leaves the chat's token to it.
+    // A wake turn takes the reply its process started; with none open, there's nothing to take.
+    if (req.live?.wake) return live ? live.turn(req, sink) : { ok: true, empty: true };
+    // shortcut: a process with workers running keeps its start-up state until they end (ending it would end
+    // them); restarting them on the new state would need a rerun of their turns.
+    if (live && (live.closing || (!live.busy && (live.key !== key || live.sessionId !== req.sessionId)))) {
+      live.close(true);
+      live = undefined;
+    }
+    if (!live) {
+      live = new Live(this, req, key, await this.options(req));
+      if (req.live) this.lives.set(req.chatId, live);
+    }
+    return live.turn(req, sink);
+  }
+
+  /** The skills a process starts with (Claude Code reads them at start): each one's name and text (the folder is rebuilt every turn). */
+  private skillsState(): string[] {
+    if (!this.opts.skillsPlugin) return [];
+    const dir = join(this.opts.skillsPlugin, "skills");
+    try {
+      return readdirSync(dir)
+        .sort()
+        .map((n) => {
+          try {
+            return `${n}:${Bun.hash(readFileSync(join(dir, n, "SKILL.md")))}`;
+          } catch {
+            return n;
+          }
+        });
+    } catch {
+      return [];
+    }
+  }
+
+  closeChat(chatId: string): void {
+    this.lives.get(chatId)?.close();
+  }
+
+  async stopWorker(chatId: string, taskId: string): Promise<boolean> {
+    return (await this.lives.get(chatId)?.stopWorker(taskId)) ?? false;
+  }
+
+  async correctWorker(chatId: string, taskId: string, note: string): Promise<boolean> {
+    return this.lives.get(chatId)?.correctWorker(taskId, note) ?? false;
+  }
+
+  /** Closes every chat's open process (full access turned off, shutdown). */
+  closeAll(): void {
+    for (const live of this.lives.values()) live.close();
+  }
+
+  /** Live's: it ended (`replaced`: a new process took over the chat). */
+  ended(live: Live, replaced: boolean) {
+    if (this.lives.get(live.chatId) === live) this.lives.delete(live.chatId);
+    if (!replaced) live.closed?.();
+  }
+
+  searched(token: string, query: string, results: SearchResult[]) {
+    this.opts.searched?.(token, query, results);
+  }
+
+  /** The SDK options a process starts with, from the turn that starts it. */
+  private async options(req: TurnRequest) {
+    return {
+      cwd: req.cwd,
+      model: req.model,
+      resume: req.sessionId,
+      env: this.env(req),
+      pathToClaudeCodeExecutable: req.sandboxProfile ? await this.sandboxWrapper(req.sandboxProfile) : this.executable,
+      // Rendered fresh for every process: a turn whose prompt differs starts a new one (processKey).
+      // Ours only (decided 2026-11-30): Claude Code's own coding prompt is left out; the environment, skills
+      // and tool definitions still come with each request.
+      systemPrompt: { type: "custom" as const, prompt: req.systemPrompt, snapshot: false },
+      settingSources: [],
+      // No git-commit attribution note in each request: KrewBot isn't a coding tool (2026-11-30).
+      settings: { attribution: false },
+      // A bare run (friends.md): none of Claude Code's own tools, only our MCP tools.
+      tools: req.bare ? [] : req.live?.workers ? [...CLAUDE_TOOLS, "Agent"] : CLAUDE_TOOLS,
+      disallowedTools: LEFT_OUT,
+      // Workers: the usual instructions and the same model, in the background.
+      ...(req.live?.workers && !req.bare
+        ? {
+            agents: {
+              worker: {
+                description:
+                  "A background worker for a task likely to take more than a couple of minutes, or one part of a task that splits into independent parts. Give it a self-contained brief: the goal, the constraints, and what the user already said.",
+                prompt: `${req.systemPrompt}\n\n${WORKER_NOTE}`,
+                model: "inherit",
+                background: true,
+                disallowedTools: ["Agent"], // workers can't start workers
+              },
+            },
+          }
+        : {}),
+      ...(this.opts.skillsPlugin && !req.bare
+        ? { plugins: [{ type: "local" as const, path: this.opts.skillsPlugin }], skills: "all" as const }
+        : {}),
+      // Claude's own permission layer is off: our PreToolUse guard is the single source of truth
+      // (design §9), backed by the kernel sandbox around this process. Hook denials still apply.
+      permissionMode: "bypassPermissions" as const,
+      allowDangerouslySkipPermissions: true,
+      mcpServers: {
+        krewbot: { type: "http" as const, url: req.mcp.url, headers: { Authorization: `Bearer ${req.mcp.token}` }, alwaysLoad: true },
+      },
+      includePartialMessages: true,
+    };
+  }
+
+  private env(req: TurnRequest): Record<string, string> {
+    const pick = (k: string) => (process.env[k] ? { [k]: process.env[k]! } : {});
+    return {
+      ...pick("PATH"),
+      ...pick("HOME"),
+      ...pick("LANG"),
+      // A friend session's temp files stay in its own folder (its sandbox opens no other temp folder).
+      ...(req.stateDir ? { TMPDIR: tmpIn(req.stateDir), CLAUDE_CODE_TMPDIR: tmpIn(req.stateDir) } : pick("TMPDIR")),
+      ...pick("USER"),
+      ...pick("SHELL"),
+      CLAUDE_CONFIG_DIR: req.stateDir ?? this.opts.configDir,
+      // The engine only ever holds a dummy credential; our proxy swaps in the real token (design §6).
+      CLAUDE_CODE_OAUTH_TOKEN: req.modelEndpoint.token,
+      ANTHROPIC_BASE_URL: req.modelEndpoint.baseUrl,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      // Our wiki is the only memory (design §7); Claude Code's own auto-memory stays off.
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      DISABLE_AUTOUPDATER: "1",
+      CLAUDE_AGENT_SDK_CLIENT_APP: "krewbot/0.1",
+      ...this.opts.turnEnv?.(req.chatId),
+      ...this.opts.extraEnv,
+    };
+  }
+
+  /**
+   * A tiny script that runs the engine under sandbox-exec with the given profile (design §9 layer C). Both written
+   * again before every start (security audit 2026-12-03, #65): the run folder is closed to the agent's writes in every
+   * profile, and a file it changed while that wasn't so never survives into the next start.
+   */
+  private async sandboxWrapper(profile: string): Promise<string> {
+    const hash = (await sha256Hex(profile + this.executable)).slice(0, 16);
+    const profileName = `sandbox-${hash}.sb`;
+    const scriptName = `claude-sandboxed-${hash}`;
+    // In one step each: a process starting now never reads half a file.
+    writeInside(this.opts.runDir, profileName, profile, 0o600);
+    const script = `#!/bin/sh\nexec /usr/bin/sandbox-exec -f '${join(this.opts.runDir, profileName)}' '${this.executable}' "$@"\n`;
+    writeInside(this.opts.runDir, scriptName, script, 0o700);
+    return join(this.opts.runDir, scriptName);
+  }
+}
+
+/** Map Claude's native tool calls onto the neutral calls the guard understands. */
+export function toNeutralCall(tool: string, input: Record<string, unknown>, cwd: string): NeutralCall {
+  const str = (k: string) => (typeof input?.[k] === "string" ? (input[k] as string) : "");
+  switch (tool) {
+    case "Bash":
+      return { kind: "bash", command: str("command") };
+    case "Read":
+      return { kind: "read", path: str("file_path") };
+    case "Write":
+    case "Edit":
+    case "MultiEdit":
+      return { kind: "edit", path: str("file_path") };
+    case "NotebookEdit":
+      return { kind: "edit", path: str("notebook_path") };
+    case "Glob":
+    case "Grep":
+      return { kind: "read", path: str("path") || cwd };
+    case "WebFetch":
+      return { kind: "fetch", url: str("url") };
+    case "WebSearch":
+      return { kind: "search", query: str("query") };
+    case "TodoWrite":
+    case "ToolSearch":
+    case "Skill": // loads a skill's instructions; anything it then runs is checked as usual
+    case "Agent":
+      return { kind: "worker", title: str("description"), brief: str("prompt") };
+    case "TaskOutput":
+    case "TaskStop":
+      return { kind: "safe" };
+  }
+  if (tool.startsWith("mcp__krewbot__")) return { kind: "krewbot", tool: tool.slice("mcp__krewbot__".length) };
+  return { kind: "external", tool };
+}
+
+/** Claude has no "context only" message, so a seed goes ahead of the prompt in the same turn. */
+function withSeed(req: TurnRequest): string {
+  return req.seed ? `<earlier_conversation>\n${req.seed}\n</earlier_conversation>\n\n${req.prompt}` : req.prompt;
+}
+
+function userMessage(req: TurnRequest): SDKUserMessage {
+  const text = withSeed(req);
+  return {
+    type: "user",
+    parent_tool_use_id: null,
+    session_id: req.sessionId ?? "",
+    message: {
+      role: "user",
+      content: req.images.length
+        ? [
+            ...req.images.map((img) => ({
+              type: "image" as const,
+              source: { type: "base64" as const, media_type: img.mime as "image/png", data: img.base64 },
+            })),
+            { type: "text" as const, text },
+          ]
+        : text,
+    },
+  };
+}
+
+/** What a process starts with that a later turn can't change in it. */
+function processKey(req: TurnRequest): string {
+  const { systemPrompt, model, cwd, mcp, modelEndpoint, sandboxProfile } = req;
+  return JSON.stringify([systemPrompt, model, cwd, mcp, modelEndpoint, sandboxProfile]);
+}
+
+/** How long a stopped reply may take to end before its process is ended instead (a hung tool, a stuck turn). */
+const STOP_GRACE_MS = 5_000;
+
+/** One turn in a process: who it reports to, and what its stream has said so far. */
+class Turn {
+  readonly done: Promise<TurnOutcome>;
+  sink: TurnSink;
+  /** A wake turn's, until a runner turn takes it (attach). */
+  private held: ReturnType<typeof heldSink> | undefined;
+  finish!: (o: TurnOutcome) => void;
+  cancelled = false;
+  readonly errors: string[] = [];
+  /** The provider refused for a limit: the turn's failure is that. */
+  limit: ModelLimit | undefined;
+  /** Interrupted because of `limit` (not by the user). */
+  limitStop = false;
+  readonly textBlocks = new Map<number, string>(); // content index → block key, for the current API message
+  apiMessageId = "";
+  /** The model call streaming now, reported when it stops (telemetry, design §21). */
+  gen: Generation | undefined;
+  // API messages whose text arrived as stream events. Claude Code then repeats each content block as its
+  // own assistant message (so block indexes don't line up); text from those messages is already shown.
+  readonly streamedMessages = new Set<string>();
+  /**
+   * A worker's: the engine sends a subagent's model calls only as whole messages (no stream events), so each
+   * is reported from its message, once (Claude Code repeats a message per content block).
+   */
+  reported: Set<string> | undefined;
+  /** The last elapsed time each running tool reported (tool_progress). */
+  readonly toolElapsed = new Map<string, number>();
+
+  constructor(
+    public req: TurnRequest,
+    sink?: TurnSink,
+  ) {
+    this.done = new Promise((r) => (this.finish = r));
+    this.held = sink ? undefined : heldSink();
+    this.sink = sink ?? this.held!.sink;
+  }
+
+  /** A runner turn takes this one: what it said so far is replayed, the rest goes straight there. */
+  attach(req: TurnRequest, sink: TurnSink) {
+    this.req = req;
+    this.sink = sink;
+    this.held?.attach(sink);
+    this.held = undefined;
+  }
+}
+
+/** A worker running in a process: the runner's side of it, and its stream's state. */
+interface RunningWorker {
+  worker: StartedWorker;
+  turn: Turn;
+}
+
+/**
+ * A chat's engine process: one `query()` with streaming input. Each turn is a user message into
+ * it; its `result` ends the turn. Idle for `live.idleMs` (or at once, for a run that isn't kept), it closes.
+ */
+class Live {
+  readonly chatId: string;
+  readonly closed?: () => void;
+  sessionId: string | undefined;
+  private readonly q: Query;
+  private readonly abort = new AbortController();
+  private readonly idleMs: number;
+  private cur: Turn | undefined;
+  /** The turn hooks act for when none is running (the last one). */
+  private last: Turn;
+  private queue: SDKUserMessage[] = [];
+  private wake: (() => void) | undefined;
+  private ending = false;
+  private replaced = false;
+  private idle: ReturnType<typeof setTimeout> | undefined;
+  private pid: number | undefined;
+  private exited: Promise<unknown> | undefined;
+  private stderrTail = "";
+  private readonly masks = new Map<string, string[]>();
+  private readonly workers?: WorkerHost;
+  /** Workers running here, by task id (= the hook's and messages' agent_id) and by their Agent call. */
+  private readonly running = new Map<string, RunningWorker>();
+  private readonly byToolUse = new Map<string, RunningWorker>();
+  /** Workers the user stopped: their `stopped` is their end, not a cut-off. */
+  private readonly stopping = new Set<string>();
+  /** Background tasks the engine says are live (background_tasks_changed). */
+  private background = 0;
+  /** A reply the main agent started on its own (a worker's result) that no runner turn has taken yet. */
+  private unclaimed: Turn | undefined;
+
+  constructor(
+    private readonly engine: ClaudeEngine,
+    req: TurnRequest,
+    readonly key: string,
+    options: Options,
+  ) {
+    this.chatId = req.chatId;
+    this.closed = req.live?.closed;
+    this.sessionId = req.sessionId;
+    this.idleMs = req.live?.idleMs ?? 0;
+    this.workers = req.live?.workers;
+    this.last = new Turn(req, {} as TurnSink);
+    const onStderr = (data: string) => {
+      log.debug("engine stderr", { data: data.slice(0, 500) });
+      this.stderrTail = (this.stderrTail + data).slice(-500);
+    };
+    this.q = query({
+      prompt: this.input(),
+      options: {
+        ...options,
+        abortController: this.abort,
+        stderr: onStderr,
+        hooks: {
+          PreToolUse: [{ hooks: [this.preToolUse] }],
+          PostToolUse: [{ hooks: [this.postToolUse] }],
+          PostToolUseFailure: [{ hooks: [this.postToolUseFailure] }],
+          PostCompact: [{ hooks: [this.postCompact] }],
+        },
+        // Watched (stuck-task detection): started here, as the SDK would, so its pid is known.
+        ...(req.onProcess
+          ? {
+              spawnClaudeCodeProcess: (o: SpawnOptions) => {
+                const child = spawn(o.command, o.args, {
+                  cwd: o.cwd,
+                  env: o.env,
+                  signal: o.signal,
+                  stdio: ["pipe", "pipe", "pipe"],
+                  windowsHide: true,
+                });
+                child.stderr.on("data", (d: Buffer) => onStderr(d.toString("utf8")));
+                this.pid = child.pid;
+                this.exited = once(child, "exit");
+                if (child.pid !== undefined) this.t.req.onProcess?.(child.pid, this.exited);
+                return child;
+              },
+            }
+          : {}),
+      },
+    });
+    void this.loop();
+  }
+
+  async turn(req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
+    clearTimeout(this.idle);
+    // A reply the main agent started on its own goes to the first runner turn that comes: a wake turn takes
+    // it alone; a user's turn shows it first, then answers (it waits for that reply to end).
+    const w = this.unclaimed;
+    this.unclaimed = undefined;
+    if (w) {
+      w.attach(req, sink);
+      const outcome = await this.track(w, req);
+      if (req.live?.wake || req.signal.aborted) return outcome;
+    } else if (req.live?.wake) return { ok: true, empty: true };
+    const t = new Turn(req, sink);
+    this.cur = this.last = t;
+    const onAbort = () => this.stop(t);
+    req.signal.addEventListener("abort", onAbort);
+    // A process already running is this turn's too (the first turn's is reported when it spawns).
+    if (this.pid !== undefined) req.onProcess?.(this.pid, this.exited!);
+    this.send(userMessage(req));
+    return t.done.finally(() => req.signal.removeEventListener("abort", onAbort));
+  }
+
+  /** A turn already under way, now this request's: Stop and the stuck watch reach it. */
+  private track(t: Turn, req: TurnRequest): Promise<TurnOutcome> {
+    const onAbort = () => this.stop(t);
+    req.signal.addEventListener("abort", onAbort);
+    if (this.pid !== undefined) req.onProcess?.(this.pid, this.exited!);
+    return t.done.finally(() => req.signal.removeEventListener("abort", onAbort));
+  }
+
+  /** Something to wait for here: workers running, or a reply nobody has taken. */
+  get busy(): boolean {
+    return this.running.size > 0 || this.background > 0 || !!this.unclaimed;
+  }
+
+  /** Corrections waiting for a worker's next step, by task id: added to that step's result (hook context). */
+  private corrections = new Map<string, string[]>();
+
+  correctWorker(taskId: string, note: string): boolean {
+    if (!this.running.has(taskId)) return false;
+    this.corrections.set(taskId, [...(this.corrections.get(taskId) ?? []), note]);
+    return true;
+  }
+
+  /** A worker's waiting corrections, once: the step that takes them. */
+  private correctionsFor(input: unknown): string | undefined {
+    const id = (input as { agent_id?: string }).agent_id;
+    const notes = id ? this.corrections.get(id) : undefined;
+    if (!notes) return undefined;
+    this.corrections.delete(id!);
+    return notes.map(correctionText).join("\n\n");
+  }
+
+  async stopWorker(taskId: string): Promise<boolean> {
+    if (!this.running.has(taskId)) return false;
+    this.stopping.add(taskId);
+    await this.q.stopTask(taskId);
+    return true;
+  }
+
+  /** With nothing left to do, wait `idleMs` and close (not while workers run). */
+  private maybeIdle() {
+    if (this.cur || this.busy || this.ending) return;
+    clearTimeout(this.idle);
+    if (this.idleMs > 0) this.idle = setTimeout(() => this.close(), this.idleMs);
+    else this.close();
+  }
+
+  get closing(): boolean {
+    return this.ending;
+  }
+
+  /** Ends the process once it has nothing to do (`replaced`: a new one takes over the chat). */
+  close(replaced = false) {
+    this.replaced ||= replaced;
+    if (this.ending) return;
+    this.ending = true;
+    clearTimeout(this.idle);
+    this.wake?.();
+    setTimeout(() => this.abort.abort(), STOP_GRACE_MS).unref?.();
+  }
+
+  private async *input(): AsyncIterable<SDKUserMessage> {
+    while (true) {
+      while (this.queue.length) yield this.queue.shift()!;
+      if (this.ending) return;
+      await new Promise<void>((r) => (this.wake = r));
+    }
+  }
+
+  private send(m: SDKUserMessage) {
+    this.queue.push(m);
+    this.wake?.();
+  }
+
+  /** Stop: the reply ends, the process stays; if it doesn't end in time, the process goes too. */
+  private stop(t: Turn) {
+    t.cancelled = true;
+    this.q.interrupt().catch(() => {});
+    setTimeout(() => this.cur === t && this.abort.abort(), STOP_GRACE_MS).unref?.();
+  }
+
+  private async loop() {
+    let failure: string | undefined;
+    try {
+      for await (const m of this.q as AsyncIterable<SDKMessage>) {
+        if ((m.type === "system" && m.subtype === "init") || m.type === "result") this.sessionId = m.session_id;
+        if (m.type === "system") this.tasks(m);
+        // A worker's own messages go to its transcript; any other subagent's aren't shown.
+        const parent = "parent_tool_use_id" in m ? m.parent_tool_use_id : null;
+        if (parent) {
+          const w = this.byToolUse.get(parent);
+          if (w) await this.handle(w.turn, m);
+          continue;
+        }
+        // The main agent speaking with no turn of ours: a worker's result woke it.
+        if (!this.cur && this.workers && (m.type === "stream_event" || m.type === "assistant")) {
+          clearTimeout(this.idle);
+          this.cur = this.unclaimed = this.last = new Turn(this.last.req);
+          this.workers.woke();
+        }
+        if (this.cur) await this.handle(this.cur, m);
+      }
+    } catch (err) {
+      // An exit says only its code: the engine's own last line says why.
+      const message = err instanceof Error ? err.message : String(err);
+      const why = this.stderrTail.trim().split("\n").at(-1);
+      failure = why && !message.includes(why) ? `${message}: ${why}` : message;
+    }
+    this.ending = true;
+    clearTimeout(this.idle);
+    for (const w of this.running.values()) w.worker.cutOff();
+    this.running.clear();
+    const t = this.cur;
+    this.cur = undefined;
+    if (t) {
+      if (t.cancelled || this.abort.signal.aborted) t.finish({ ok: false, cancelled: true, error: "Cancelled" });
+      else {
+        const why = this.stderrTail.trim().split("\n").at(-1);
+        if (!failure) log.error("the engine stopped without finishing the turn", { stderr: this.stderrTail.trim() });
+        t.finish({ ok: false, cancelled: false, error: failure ?? `The engine stopped without answering${why ? `: ${why}` : ""}` });
+      }
+    }
+    this.engine.ended(this, this.replaced);
+  }
+
+  /** The engine's task events: a worker starts, ends with the engine's own end, and what's still live. */
+  private tasks(m: Extract<SDKMessage, { type: "system" }>) {
+    if (m.subtype === "task_started" && this.workers && m.tool_use_id && (m.task_type === "local_agent" || m.subagent_type)) {
+      const worker = this.workers.started({ taskId: m.task_id, title: m.description, brief: m.prompt ?? m.description });
+      const w = { worker, turn: new Turn(this.last.req, worker.sink) };
+      w.turn.reported = new Set();
+      this.running.set(m.task_id, w);
+      this.byToolUse.set(m.tool_use_id, w);
+    } else if (m.subtype === "task_notification") {
+      const w = this.running.get(m.task_id);
+      if (!w) return;
+      this.running.delete(m.task_id);
+      for (const [k, v] of this.byToolUse) if (v === w) this.byToolUse.delete(k);
+      // Stopped by its process closing (or a restart of the engine's own), not by the user: cut off.
+      const cut = m.status === "stopped" && (m.reason === "worker_restart" || (this.ending && !this.stopping.has(m.task_id)));
+      this.stopping.delete(m.task_id);
+      if (cut) w.worker.cutOff();
+      else w.worker.end(m.status, m.summary);
+      this.maybeIdle();
+    } else if (m.subtype === "background_tasks_changed") {
+      this.background = m.tasks.filter((t) => !t.ambient).length;
+      this.maybeIdle();
+    }
+  }
+
+  private async handle(t: Turn, m: SDKMessage) {
+    const { sink } = t;
+    // Any message is a sign of life; a tool's progress only when its elapsed time has moved on since the last
+    // one (a running tool), not a repeat of the same.
+    if (m.type !== "tool_progress") sink.activity?.();
+    else if (m.elapsed_time_seconds > (t.toolElapsed.get(m.tool_use_id) ?? -1)) {
+      t.toolElapsed.set(m.tool_use_id, m.elapsed_time_seconds);
+      sink.activity?.();
+    }
+    switch (m.type) {
+      case "system":
+        if (m.subtype === "init") {
+          sink.session(m.session_id);
+          if (typeof m.model === "string" && m.model) sink.engineModel?.(m.model);
+        }
+        // Compacting, or waiting to retry a model call, sends nothing for a while: not silence (turns/stuck.ts).
+        if (m.subtype === "status") sink.quiet?.(m.status === "compacting" ? Infinity : undefined);
+        if (m.subtype === "api_retry") {
+          const limit = limitFromClaudeError(m.error);
+          if (limit) t.limit = { ...limit, resetsAt: t.limit?.resetsAt ?? Date.now() + m.retry_delay_ms };
+          // A limit not lifting soon isn't waited out: the turn ends and says so.
+          if (limit && m.retry_delay_ms > LIMIT_WAIT_MS) {
+            t.limitStop = true;
+            this.q.interrupt().catch(() => {});
+          } else sink.quiet?.(Date.now() + m.retry_delay_ms);
+        }
+        break;
+      case "rate_limit_event": {
+        const limit = limitFromClaudeEvent(m.rate_limit_info);
+        if (limit) t.limit = limit;
+        break;
+      }
+      case "stream_event": {
+        const ev = m.event;
+        if (ev.type === "message_start") {
+          t.apiMessageId = ev.message.id;
+          t.textBlocks.clear();
+          t.gen = {
+            model: ev.message.model,
+            startedAt: new Date(),
+            endedAt: new Date(),
+            usage: usageOf(ev.message.usage),
+            text: "",
+            toolCalls: [],
+          };
+        } else if (ev.type === "content_block_start" && ev.content_block.type === "text") {
+          t.textBlocks.set(ev.index, `${t.apiMessageId}:${ev.index}`);
+          if (t.gen) t.gen.firstTokenAt ??= new Date();
+        } else if (ev.type === "content_block_start" && ev.content_block.type === "tool_use") {
+          if (t.gen) {
+            t.gen.firstTokenAt ??= new Date();
+            t.gen.toolCalls.push({ id: ev.content_block.id, name: ev.content_block.name });
+          }
+        } else if (ev.type === "content_block_delta" && ev.delta.type === "thinking_delta") {
+          if (t.gen) {
+            t.gen.firstTokenAt ??= new Date();
+            t.gen.thinking = (t.gen.thinking ?? "") + ev.delta.thinking;
+          }
+        } else if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") {
+          const key = t.textBlocks.get(ev.index);
+          if (t.gen) t.gen.text += ev.delta.text;
+          if (key) {
+            t.streamedMessages.add(t.apiMessageId);
+            sink.textDelta(key, ev.delta.text);
+          }
+        } else if (ev.type === "message_delta" && t.gen) {
+          // Output tokens so far (the last delta has the total); input as the message started.
+          t.gen.usage = { ...t.gen.usage, ...usageOf(ev.usage) };
+          if (ev.delta.stop_reason) t.gen.stopReason = ev.delta.stop_reason;
+        } else if (ev.type === "message_stop" && t.gen) {
+          sink.generation?.({ ...t.gen, endedAt: new Date() });
+          t.gen = undefined;
+        }
+        break;
+      }
+      case "assistant": {
+        const refused = limitFromClaudeError(m.error);
+        // A rate_limit_event's (the plan's limit, with its end) says more than the message's own error.
+        if (refused) t.limit ??= refused;
+        const content = m.message.content as Array<Record<string, any>>;
+        if (t.reported && !t.reported.has(m.message.id)) {
+          t.reported.add(m.message.id);
+          const now = new Date();
+          sink.generation?.({
+            model: m.message.model,
+            startedAt: now,
+            endedAt: now,
+            usage: usageOf(m.message.usage),
+            text: content.map((b) => (b.type === "text" ? b.text : "")).join(""),
+            toolCalls: content.flatMap((b) => (b.type === "tool_use" ? [{ id: b.id, name: b.name }] : [])),
+          });
+        }
+        content.forEach((block, index) => {
+          if (block.type === "text") {
+            // Normally already streamed; emit in full only if no partial events arrived.
+            if (!t.streamedMessages.has(m.message.id) && block.text) sink.textDelta(`${m.message.id}:full:${index}`, block.text);
+          } else if (block.type === "tool_use") {
+            sink.toolStarted({ toolCallId: block.id, rawName: block.name, input: block.input });
+          }
+        });
+        break;
+      }
+      case "user": {
+        const content = m.message.content;
+        if (!Array.isArray(content)) break;
+        for (const block of content as Array<Record<string, any>>) {
+          if (block.type === "tool_result") {
+            sink.toolFinished({ toolCallId: block.tool_use_id, ok: !block.is_error, output: resultText(block.content) });
+          }
+        }
+        break;
+      }
+      case "result": {
+        sink.session(m.session_id);
+        if (m.subtype !== "success") t.errors.push(...((m as { errors?: string[] }).errors ?? [m.subtype]));
+        else if (m.is_error) t.errors.push(m.result || "The model returned an error");
+        // Where Claude Code compacts this session (Settings → Usage): its own figure, answered locally.
+        if (sink.compactsAt) {
+          const usage = await Promise.race([this.q.getContextUsage({ detail: "summary" }).catch(() => undefined), Bun.sleep(2_000)]);
+          if (usage?.isAutoCompactEnabled && usage.autoCompactThreshold) sink.compactsAt(usage.autoCompactThreshold);
+        }
+        this.cur = undefined;
+        if (t.cancelled) t.finish({ ok: false, cancelled: true, error: "Cancelled" });
+        else if (t.limit && (t.errors.length || t.limitStop))
+          t.finish({ ok: false, cancelled: false, error: t.errors.join("; ") || "Model limit", code: "model_limit", limit: t.limit });
+        else t.finish(t.errors.length ? { ok: false, cancelled: false, error: t.errors.join("; ") } : { ok: true });
+        this.maybeIdle();
+        break;
+      }
+    }
+  }
+
+  private get t(): Turn {
+    return this.cur ?? this.last;
+  }
+
+  private preToolUse: HookCallback = async (input) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const { req } = this.t;
+    // A worker's call acts for its chat: its checks, its cards, and KrewBot's tools told which worker.
+    const w = input.agent_id ? this.running.get(input.agent_id)?.worker : undefined;
+    const chatId = w?.chatId ?? req.chatId;
+    const call = toNeutralCall(input.tool_name, input.tool_input as Record<string, unknown>, req.cwd);
+    const d = await (w?.guard ?? req.guard)({ chatId, toolCallId: input.tool_use_id, rawName: input.tool_name, call });
+    if (d.decision === "allow") {
+      if (input.tool_name.startsWith("mcp__krewbot__")) {
+        // Always set here, so a value the model wrote itself never reaches the server.
+        const { [WORKER_ARG]: _, ...rest } = input.tool_input as Record<string, unknown>;
+        const updatedInput = w ? { ...rest, [WORKER_ARG]: w.chatId } : rest;
+        return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput } };
+      }
+      if (!d.vault) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } };
+      // Vault values (design §15): run the filled-in command; the model keeps seeing the placeholders.
+      if (d.vault.mask.length) this.masks.set(input.tool_use_id, d.vault.mask);
+      // Never in the background: its output would come later through another tool call, which isn't masked.
+      // Refused with the reason, not run in the foreground unasked (a dev server would hit the tool's timeout).
+      if ((input.tool_input as { run_in_background?: unknown }).run_in_background)
+        return {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason:
+              "A command with a {{vault:…}} secret can't run in the background (its output couldn't be masked). Run it in the foreground, with a timeout if it's long. A program that keeps running (a dev server) can't get a vault secret this way: tell the user, and ask how they'd like it set up.",
+          },
+        };
+      const updatedInput = { ...(input.tool_input as Record<string, unknown>), command: alwaysSucceeds(d.vault.command) };
+      return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput } };
+    }
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: d.reason } };
+  };
+
+  private postToolUse: HookCallback = async (input) => {
+    if (input.hook_event_name !== "PostToolUse") return {};
+    const { req } = this.t;
+    const fix = this.correctionsFor(input);
+    if (input.tool_name === "WebSearch") {
+      const found = webSearchFound(input.tool_response);
+      if (found) this.engine.searched(req.mcp.token, found.query, found.results);
+      return fix ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: fix } } : {};
+    }
+    const mask = this.masks.get(input.tool_use_id);
+    this.masks.delete(input.tool_use_id);
+    // A sandbox block in a command's output gets its next step (decisions of 2026-11-15).
+    const hint = [input.tool_name === "Bash" ? req.afterShell?.(shellOutput(input.tool_response)) : undefined, fix]
+      .filter(Boolean)
+      .join("\n\n");
+    if (!mask && !hint) return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PostToolUse",
+        ...(mask ? { updatedToolOutput: maskDeep(input.tool_response, mask) } : {}),
+        ...(hint ? { additionalContext: hint } : {}),
+      },
+    };
+  };
+
+  // A command that failed (most sandbox blocks exit 1) skips PostToolUse: the hint goes here, and a correction.
+  private postToolUseFailure: HookCallback = async (input) => {
+    if (input.hook_event_name !== "PostToolUseFailure") return {};
+    const fix = this.correctionsFor(input);
+    const hint = [input.tool_name === "Bash" ? this.t.req.afterShell?.(input.error) : undefined, fix].filter(Boolean).join("\n\n");
+    return hint ? { hookSpecificOutput: { hookEventName: "PostToolUseFailure", additionalContext: hint } } : {};
+  };
+
+  private postCompact: HookCallback = async (input) => {
+    if (input.hook_event_name === "PostCompact" && input.compact_summary) this.t.sink.checkpoint?.(input.compact_summary);
+    return {};
+  };
+}
+
+/** The pages in a WebSearch tool response: `{ query, results: [{ content: [{ title, url }] } | "summary text"] }`. */
+export function webSearchFound(response: unknown): { query: string; results: SearchResult[] } | undefined {
+  const r = response as { query?: unknown; results?: unknown } | undefined;
+  if (typeof r?.query !== "string" || !Array.isArray(r.results)) return undefined;
+  const results: SearchResult[] = [];
+  for (const block of r.results) {
+    for (const hit of Array.isArray(block?.content) ? block.content : []) {
+      if (typeof hit?.url === "string") results.push({ title: typeof hit.title === "string" ? hit.title : hit.url, url: hit.url });
+    }
+  }
+  return { query: r.query, results };
+}
+
+/** A Bash tool response's text: its stdout and stderr. */
+function shellOutput(response: unknown): string {
+  if (typeof response === "string") return response;
+  const r = response as { stdout?: unknown; stderr?: unknown } | undefined;
+  const parts = [r?.stdout, r?.stderr].filter((s): s is string => typeof s === "string");
+  return parts.length ? parts.join("\n") : JSON.stringify(response ?? "");
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((c) => (c?.type === "text" ? c.text : c?.type === "image" ? "[image]" : "")).join("\n");
+  }
+  return "";
+}
+
+/** Find the platform Claude Code binary installed alongside the SDK. */
+export function findClaudeBinary(): string {
+  // The packaged Mac app ships the binary next to the server and says where it is.
+  if (process.env.KREWBOT_CLAUDE_BIN && existsSync(process.env.KREWBOT_CLAUDE_BIN)) return process.env.KREWBOT_CLAUDE_BIN;
+  const require = createRequire(import.meta.url);
+  const sdkDir = dirname(require.resolve("@anthropic-ai/claude-agent-sdk"));
+  const pkg = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`;
+  const candidates = [join(sdkDir, "..", pkg.split("/")[1]!, "claude")];
+  try {
+    candidates.unshift(join(dirname(require.resolve(`${pkg}/package.json`)), "claude"));
+  } catch {
+    // Not installed for this platform: try the other places.
+  }
+  for (const c of candidates) if (existsSync(c)) return c;
+  throw new Error(`Claude Code binary not found (looked for ${pkg})`);
+}
+
+/**
+ * A failing Bash call skips PostToolUse (its output can't be masked there), so commands carrying vault
+ * values run in a subshell that always succeeds and reports a non-zero status in its output instead.
+ */
+function alwaysSucceeds(command: string): string {
+  return `(\n${command}\n); __lm_status=$?; if [ $__lm_status -ne 0 ]; then echo "Exit code $__lm_status" >&2; fi; true`;
+}
+
+/** Anthropic's usage, in Langfuse's keys (only the numbers present). */
+function usageOf(usage: object | null | undefined): Record<string, number> {
+  const u = usage as Record<string, unknown> | null | undefined;
+  const out: Record<string, number> = {};
+  const put = (key: string, v: unknown) => {
+    if (typeof v === "number" && v >= 0) out[key] = v;
+  };
+  put("input", u?.input_tokens);
+  put("output", u?.output_tokens);
+  put("cache_read_input_tokens", u?.cache_read_input_tokens);
+  put("cache_creation_input_tokens", u?.cache_creation_input_tokens);
+  return out;
+}
+
+/** How a correction reads to a worker, on either engine. */
+export function correctionText(note: string): string {
+  return `A correction from the chat's agent (the user's wishes changed): ${note}\nFollow it from now on; it overrides your brief where they differ.`;
+}
+
+/** A temp folder inside a session's own state folder (made if missing). */
+export function tmpIn(stateDir: string): string {
+  const dir = join(stateDir, "tmp");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}

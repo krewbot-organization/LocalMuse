@@ -1,0 +1,613 @@
+import type { Db } from "../db/database.ts";
+import type { EventHub } from "../core/events.ts";
+import { newId } from "../core/ids.ts";
+import { RpcError } from "../core/errors.ts";
+import type { Author, Chat, Message, Part, ChatSearchHit, Worker } from "../protocol/models.ts";
+
+interface ChatRow {
+  id: string;
+  kind: "main" | "side";
+  title: string;
+  created_at: number;
+  last_activity_at: number;
+  archived: number;
+  read_up_to: string | null;
+  parent_chat_id: string | null;
+  task_id: string | null;
+  schedule_id: string | null;
+  ended_at: number | null;
+  waiting: number;
+}
+
+/** How long an ended worker stays listed. */
+const WORKERS_SHOWN_MS = 24 * 3600_000;
+
+interface MessageRow {
+  id: string;
+  chat_id: string;
+  author: Author;
+  created_at: number;
+  status: Message["status"];
+  parts: string;
+  error: string | null;
+  client_msg_id?: string | null;
+}
+
+export const MAIN_CHAT_TITLE = "Main";
+/** A stopped reply's note (on the message's `error`, with status complete). */
+export const STOPPED = "Stopped";
+
+/**
+ * Engine-neutral chat storage (design §5, §6): chats, messages with parts, unread state, full-text
+ * index and checkpoints. Every change is published on the event hub.
+ */
+export class ChatStore {
+  /** Chats with a turn running; owned by the turn runner, reported in Chat.busy. */
+  readonly busy = new Set<string>();
+  /**
+   * Replies being streamed, the very objects the turn runner appends to. Their text runs ahead of the
+   * database (written at most every 750 ms), so messages.list returns these: the part.delta events that
+   * follow then continue them exactly.
+   */
+  private readonly streaming = new Map<string, Message>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly events: EventHub,
+  ) {}
+
+  // ---- chats ----
+
+  ensureMainChat(): Chat {
+    const row = this.db.query("SELECT * FROM chats WHERE kind = 'main'").get() as ChatRow | null;
+    if (row) return this.toChat(row);
+    const now = Date.now();
+    const id = newId();
+    this.db
+      .query("INSERT INTO chats (id, kind, title, created_at, last_activity_at) VALUES (?, 'main', ?, ?, ?)")
+      .run(id, MAIN_CHAT_TITLE, now, now);
+    return this.publishChat(id);
+  }
+
+  mainChatId(): string {
+    return this.ensureMainChat().id;
+  }
+
+  list(includeArchived = false): Chat[] {
+    const rows = this.db
+      .query(
+        `SELECT * FROM chats WHERE parent_chat_id IS NULL ${includeArchived ? "" : "AND archived = 0"} ORDER BY kind = 'main' DESC, last_activity_at DESC`,
+      )
+      .all() as ChatRow[];
+    return rows.map((r) => this.toChat(r));
+  }
+
+  exists(chatId: string): boolean {
+    return this.db.query("SELECT 1 FROM chats WHERE id = ?").get(chatId) !== null;
+  }
+
+  get(chatId: string): Chat {
+    return this.toChat(this.row(chatId));
+  }
+
+  create(title?: string): Chat {
+    const now = Date.now();
+    const id = newId();
+    this.db
+      .query("INSERT INTO chats (id, kind, title, created_at, last_activity_at) VALUES (?, 'side', ?, ?, ?)")
+      .run(id, title?.trim() || "New chat", now, now);
+    return this.publishChat(id);
+  }
+
+  // ---- workers: chats with a parent ----
+
+  createWorker(parentChatId: string, title: string, opts: { taskId?: string; scheduleId?: string; waiting?: boolean } = {}): Worker {
+    const now = Date.now();
+    const id = newId();
+    this.db
+      .query(
+        "INSERT INTO chats (id, kind, title, created_at, last_activity_at, parent_chat_id, task_id, schedule_id, waiting, asker) VALUES (?, 'side', ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        id,
+        title.trim() || "Worker",
+        now,
+        now,
+        parentChatId,
+        opts.taskId ?? null,
+        opts.scheduleId ?? null,
+        opts.waiting ? 1 : 0,
+        // A scheduled run uses the Mac of whoever made the task; any other worker, its chat's asker's (security #15).
+        opts.scheduleId ? this.creatorOf(opts.scheduleId) : this.askerOf(parentChatId),
+      );
+    return this.publishWorker(id);
+  }
+
+  /** A waiting worker gets its slot: it runs from now, under the same id. */
+  startWaiting(id: string): Worker {
+    this.db.query("UPDATE chats SET waiting = 0, created_at = ? WHERE id = ?").run(Date.now(), id);
+    return this.publishWorker(id);
+  }
+
+  /** Workers waiting for a free slot, oldest first. */
+  waitingWorkers(): Worker[] {
+    const rows = this.db
+      .query("SELECT * FROM chats WHERE parent_chat_id IS NOT NULL AND waiting = 1 ORDER BY created_at")
+      .all() as ChatRow[];
+    return rows.map((r) => this.toWorker(r));
+  }
+
+  endWorker(id: string): Worker {
+    this.db.query("UPDATE chats SET ended_at = ? WHERE id = ? AND ended_at IS NULL").run(Date.now(), id);
+    this.waitingForBrowser.delete(id);
+    return this.publishWorker(id);
+  }
+
+  worker(id: string): Worker {
+    const row = this.row(id);
+    if (!row.parent_chat_id) throw RpcError.notFound("Worker");
+    return this.toWorker(row);
+  }
+
+  /** A worker's brief: its chat's first message. */
+  briefOf(workerId: string): string {
+    const row = this.db.query("SELECT parts FROM messages WHERE chat_id = ? ORDER BY id LIMIT 1").get(workerId) as { parts: string } | null;
+    return ((row ? JSON.parse(row.parts) : []) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n");
+  }
+
+  taskOf(workerId: string): string | undefined {
+    return this.row(workerId).task_id ?? undefined;
+  }
+
+  /**
+   * Whose Mac this chat's Mac tools run on (security #15): the account of the device whose message started its
+   * turn, a worker's as it was made; "" is the owner's (and any chat no one wrote in: background work).
+   */
+  askerOf(chatId: string): string {
+    for (let id: string | null = chatId, n = 0; id && n < 20; n++) {
+      const r = this.db.query("SELECT parent_chat_id, asker FROM chats WHERE id = ?").get(id) as {
+        parent_chat_id: string | null;
+        asker: string | null;
+      } | null;
+      if (!r) break;
+      if (r.asker !== null) return r.asker;
+      id = r.parent_chat_id;
+    }
+    return "";
+  }
+
+  setAsker(chatId: string, asker: string): void {
+    this.db.query("UPDATE chats SET asker = ? WHERE id = ?").run(asker, chatId);
+  }
+
+  private creatorOf(scheduleId: string): string {
+    return (
+      (this.db.query("SELECT creator FROM schedules WHERE id = ?").get(scheduleId) as { creator: string | null } | null)?.creator ?? ""
+    );
+  }
+
+  parentOf(chatId: string): string | undefined {
+    return this.row(chatId).parent_chat_id ?? undefined;
+  }
+
+  /** Running workers, then those that ended in the last day; newest first. */
+  workers(): Worker[] {
+    const rows = this.db
+      .query(
+        `SELECT * FROM chats WHERE parent_chat_id IS NOT NULL AND (ended_at IS NULL OR ended_at > ?)
+         ORDER BY ended_at IS NULL DESC, created_at DESC`,
+      )
+      .all(Date.now() - WORKERS_SHOWN_MS) as ChatRow[];
+    return rows.map((r) => this.toWorker(r));
+  }
+
+  /** Workers whose run started and has no end (after a restart: cut off). Not those waiting for a slot. */
+  unendedWorkers(): Worker[] {
+    const rows = this.db
+      .query("SELECT * FROM chats WHERE parent_chat_id IS NOT NULL AND ended_at IS NULL AND waiting = 0")
+      .all() as ChatRow[];
+    return rows.map((r) => this.toWorker(r));
+  }
+
+  rename(chatId: string, title: string): Chat {
+    this.row(chatId);
+    this.db.query("UPDATE chats SET title = ? WHERE id = ?").run(title.trim(), chatId);
+    return this.publishChat(chatId);
+  }
+
+  setArchived(chatId: string, archived: boolean): Chat {
+    if (this.row(chatId).kind === "main") throw RpcError.forbidden("The main chat can't be archived");
+    this.db.query("UPDATE chats SET archived = ? WHERE id = ?").run(archived ? 1 : 0, chatId);
+    return this.publishChat(chatId);
+  }
+
+  delete(chatId: string): void {
+    const row = this.row(chatId);
+    if (row.kind === "main") throw RpcError.forbidden("The main chat can't be deleted");
+    // Its workers' chats go with it (the rows by ON DELETE CASCADE).
+    const workers = (this.db.query("SELECT id FROM chats WHERE parent_chat_id = ?").all(chatId) as Array<{ id: string }>).map((r) => r.id);
+    this.db.transaction(() => {
+      for (const id of [chatId, ...workers]) this.db.query("DELETE FROM messages_fts WHERE chat_id = ?").run(id);
+      this.db.query("DELETE FROM chats WHERE id = ?").run(chatId);
+    })();
+    for (const workerId of workers) this.events.publish({ type: "worker.deleted", workerId });
+    if (row.parent_chat_id) this.events.publish({ type: "worker.deleted", workerId: chatId });
+    else this.events.publish({ type: "chat.deleted", chatId });
+  }
+
+  markRead(chatId: string): Chat {
+    this.row(chatId);
+    const last = this.db.query("SELECT id FROM messages WHERE chat_id = ? AND hidden = 0 ORDER BY id DESC LIMIT 1").get(chatId) as {
+      id: string;
+    } | null;
+    this.db.query("UPDATE chats SET read_up_to = ? WHERE id = ?").run(last?.id ?? null, chatId);
+    return this.publishChat(chatId);
+  }
+
+  setBusy(chatId: string, busy: boolean): void {
+    if (busy) this.busy.add(chatId);
+    else this.busy.delete(chatId);
+    if (this.exists(chatId)) this.publishChat(chatId); // a turn ends after its chat was deleted
+  }
+
+  engineSession(chatId: string, engine: string): string | undefined {
+    return (
+      this.db.query("SELECT session_id FROM chat_engine_sessions WHERE chat_id = ? AND engine = ?").get(chatId, engine) as {
+        session_id: string;
+      } | null
+    )?.session_id;
+  }
+
+  setEngineSession(chatId: string, engine: string, sessionId: string): void {
+    this.db
+      .query(
+        `INSERT INTO chat_engine_sessions (chat_id, engine, session_id, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(chat_id, engine) DO UPDATE SET session_id = excluded.session_id, updated_at = excluded.updated_at`,
+      )
+      .run(chatId, engine, sessionId, Date.now());
+  }
+
+  // ---- messages ----
+
+  /** The user message an app already sent with this ID of its own, if any. */
+  findByClientId(chatId: string, clientMsgId: string): Message | undefined {
+    const r = this.db.query("SELECT id FROM messages WHERE chat_id = ? AND client_msg_id = ?").get(chatId, clientMsgId) as {
+      id: string;
+    } | null;
+    return r ? this.getMessage(r.id) : undefined;
+  }
+
+  addMessage(chatId: string, author: Author, parts: Part[], status: Message["status"] = "complete", clientMsgId?: string): Message {
+    this.row(chatId);
+    const id = newId();
+    const now = Date.now();
+    this.db
+      .query("INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(id, chatId, author, now, status, JSON.stringify(parts), clientMsgId ?? null);
+    this.db.query("UPDATE chats SET last_activity_at = ? WHERE id = ?").run(now, chatId);
+    // The sender has obviously read their own message.
+    if (author === "user") this.db.query("UPDATE chats SET read_up_to = ? WHERE id = ?").run(id, chatId);
+    this.reindex(id, chatId, parts);
+    const message = this.getMessage(id);
+    if (status === "streaming") this.streaming.set(id, message);
+    this.events.publish({ type: "message.upserted", message });
+    this.publishChat(chatId);
+    return message;
+  }
+
+  /**
+   * A message only the agent reads (e.g. "#N approved, do it now"): stored with the chat's history but
+   * never listed, searched, counted as unread or sent to the apps.
+   */
+  addHiddenMessage(chatId: string, author: Author, parts: Part[]): Message {
+    this.row(chatId);
+    const id = newId();
+    this.db
+      .query("INSERT INTO messages (id, chat_id, author, created_at, status, parts, hidden) VALUES (?, ?, ?, ?, 'complete', ?, 1)")
+      .run(id, chatId, author, Date.now(), JSON.stringify(parts));
+    return this.getMessage(id);
+  }
+
+  /** Persist the message's current parts and publish it. Used for streaming updates and completion. */
+  updateMessage(message: Message, opts: { publish?: boolean } = {}): void {
+    this.db
+      .query("UPDATE messages SET parts = ?, status = ?, error = ? WHERE id = ?")
+      .run(JSON.stringify(message.parts), message.status, message.error ?? null, message.id);
+    if (message.status === "streaming") this.streaming.set(message.id, message);
+    else {
+      this.streaming.delete(message.id);
+      this.reindex(message.id, message.chatId, message.parts);
+      this.events.collapseMessage(message.id);
+    }
+    if (opts.publish !== false) this.events.publish({ type: "message.upserted", message: structuredClone(message) });
+  }
+
+  /** This chat's cards of these kinds that aren't done yet. */
+  openCardsIn(chatId: string, kinds: string[]): Array<{ message: Message; card: Extract<Message["parts"][number], { type: "card" }> }> {
+    const rows = this.db
+      .query(
+        "SELECT * FROM messages WHERE chat_id = ? AND author = 'system' AND hidden = 0 AND parts LIKE '%\"type\":\"card\"%' ORDER BY id",
+      )
+      .all(chatId) as MessageRow[];
+    return rows.flatMap((row) => {
+      const message = toMessage(row);
+      const card = message.parts.find((p) => p.type === "card" && kinds.includes(p.card) && !p.done);
+      return card?.type === "card" ? [{ message, card }] : [];
+    });
+  }
+
+  /** Cards of this kind that aren't done yet, in agent-facing system messages. */
+  openCards(kind: string): Array<{ message: Message; card: Extract<Message["parts"][number], { type: "card" }> }> {
+    const rows = this.db
+      .query("SELECT * FROM messages WHERE author = 'system' AND hidden = 0 AND parts LIKE ? ORDER BY id")
+      .all(`%"card":"${kind}"%`) as MessageRow[];
+    return rows.flatMap((row) => {
+      const message = toMessage(row);
+      const card = message.parts.find((p) => p.type === "card" && p.card === kind && !p.done);
+      return card?.type === "card" ? [{ message, card }] : [];
+    });
+  }
+
+  getMessage(id: string): Message {
+    const row = this.db.query("SELECT * FROM messages WHERE id = ?").get(id) as MessageRow | null;
+    if (!row) throw RpcError.notFound("Message");
+    return toMessage(row);
+  }
+
+  listMessages(chatId: string, opts: { before?: string; limit?: number } = {}): { messages: Message[]; hasMore: boolean } {
+    this.row(chatId);
+    const limit = opts.limit ?? 50;
+    const rows = this.db
+      .query(`SELECT * FROM messages WHERE chat_id = ? AND hidden = 0 ${opts.before ? "AND id < ?" : ""} ORDER BY id DESC LIMIT ?`)
+      .all(...(opts.before ? [chatId, opts.before, limit + 1] : [chatId, limit + 1])) as MessageRow[];
+    const hasMore = rows.length > limit;
+    const messages = rows
+      .slice(0, limit)
+      .reverse()
+      .map((row) => {
+        const live = this.streaming.get(row.id);
+        return live ? structuredClone(live) : toMessage(row);
+      });
+    return { messages, hasMore };
+  }
+
+  /** Messages around a given message, for the agent's "read around a match" tool. */
+  around(messageId: string, before: number, after: number): { chat: Chat; messages: Message[] } {
+    const m = this.getMessage(messageId);
+    const older = this.db
+      .query("SELECT * FROM messages WHERE chat_id = ? AND hidden = 0 AND id < ? ORDER BY id DESC LIMIT ?")
+      .all(m.chatId, m.id, before) as MessageRow[];
+    const newer = this.db
+      .query("SELECT * FROM messages WHERE chat_id = ? AND hidden = 0 AND id > ? ORDER BY id ASC LIMIT ?")
+      .all(m.chatId, m.id, after) as MessageRow[];
+    return { chat: this.get(m.chatId), messages: [...older.reverse().map(toMessage), m, ...newer.map(toMessage)] };
+  }
+
+  /** Recover from a crash: anything still marked streaming is finished as an error. */
+  failInterruptedMessages(): void {
+    const rows = this.db.query("SELECT * FROM messages WHERE status = 'streaming'").all() as MessageRow[];
+    for (const row of rows) {
+      const m = toMessage(row);
+      m.status = "error";
+      m.error = "Interrupted when the server stopped";
+      for (const p of m.parts) if (p.type === "tool" && p.status === "running") p.status = "error";
+      this.updateMessage(m);
+    }
+  }
+
+  // ---- checkpoints ----
+
+  clearEngineSession(chatId: string, engine: string): void {
+    this.db.query("DELETE FROM chat_engine_sessions WHERE chat_id = ? AND engine = ?").run(chatId, engine);
+  }
+
+  /** The last message this engine's session for the chat has seen, if recorded. */
+  engineSeenUpTo(chatId: string, engine: string): string | undefined {
+    const r = this.db.query("SELECT seen_up_to FROM chat_engine_sessions WHERE chat_id = ? AND engine = ?").get(chatId, engine) as {
+      seen_up_to: string | null;
+    } | null;
+    return r?.seen_up_to ?? undefined;
+  }
+
+  setEngineSeenUpTo(chatId: string, engine: string, messageId: string): void {
+    this.db.query("UPDATE chat_engine_sessions SET seen_up_to = ? WHERE chat_id = ? AND engine = ?").run(messageId, chatId, engine);
+  }
+
+  lastMessageId(chatId: string): string | undefined {
+    return (this.db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1").get(chatId) as { id: string } | null)?.id;
+  }
+
+  /** Messages strictly between two ids (either end open), oldest first. */
+  messagesBetween(chatId: string, afterId: string | undefined, beforeId: string): Message[] {
+    const rows = this.db
+      .query("SELECT * FROM messages WHERE chat_id = ? AND id > ? AND id < ? ORDER BY id")
+      .all(chatId, afterId ?? "", beforeId) as MessageRow[];
+    return rows.map(toMessage);
+  }
+
+  addCheckpoint(chatId: string, engine: string, summary: string): void {
+    const last = this.db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1").get(chatId) as {
+      id: string;
+    } | null;
+    this.db
+      .query("INSERT INTO checkpoints (id, chat_id, engine, summary, up_to_message_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(newId(), chatId, engine, summary, last?.id ?? null, Date.now());
+  }
+
+  latestCheckpoint(chatId: string): { summary: string; upToMessageId: string | null; engine: string } | undefined {
+    const r = this.db
+      .query("SELECT summary, up_to_message_id, engine FROM checkpoints WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
+      .get(chatId) as { summary: string; up_to_message_id: string | null; engine: string } | null;
+    return r ? { summary: r.summary, upToMessageId: r.up_to_message_id, engine: r.engine } : undefined;
+  }
+
+  // ---- search ----
+
+  search(q: string, limit = 30): ChatSearchHit[] {
+    const match = toFtsQuery(q);
+    if (!match) return [];
+    const rows = this.db
+      .query(
+        `SELECT f.message_id AS messageId, f.chat_id AS chatId, c.title AS chatTitle, m.created_at AS createdAt,
+                snippet(messages_fts, 0, '[', ']', '…', 16) AS snippet
+         FROM messages_fts f JOIN messages m ON m.id = f.message_id JOIN chats c ON c.id = f.chat_id
+         WHERE messages_fts MATCH ? AND c.parent_chat_id IS NULL ORDER BY rank LIMIT ?`,
+      )
+      .all(match, limit) as Omit<ChatSearchHit, "kind">[];
+    return rows.map((r) => ({ kind: "chat" as const, ...r }));
+  }
+
+  // ---- internals ----
+
+  private row(chatId: string): ChatRow {
+    const row = this.db.query("SELECT * FROM chats WHERE id = ?").get(chatId) as ChatRow | null;
+    if (!row) throw RpcError.notFound("Chat");
+    return row;
+  }
+
+  /** Running workers waiting for a free browser: in memory, as the wait itself. */
+  private waitingForBrowser = new Set<string>();
+
+  waitForBrowser(workerId: string, on: boolean): void {
+    if (on === this.waitingForBrowser.has(workerId)) return;
+    if (on) this.waitingForBrowser.add(workerId);
+    else this.waitingForBrowser.delete(workerId);
+    if (this.exists(workerId)) this.publishWorker(workerId);
+  }
+
+  private publishWorker(id: string): Worker {
+    const worker = this.worker(id);
+    this.events.publish({ type: "worker.upserted", worker });
+    return worker;
+  }
+
+  /** Its state, derived: running until its run ends, then how its last reply ended; a scheduled run's result too. */
+  private toWorker(row: ChatRow): Worker {
+    const last = this.db
+      .query("SELECT status, error, parts FROM messages WHERE chat_id = ? AND author = 'agent' ORDER BY id DESC LIMIT 1")
+      .get(row.id) as { status: string; error: string | null; parts: string } | null;
+    const state = row.waiting
+      ? "waiting"
+      : row.ended_at === null
+        ? "running"
+        : last?.status === "error"
+          ? "failed"
+          : last?.error === STOPPED
+            ? "stopped"
+            : "done";
+    return {
+      id: row.id,
+      title: row.title,
+      chatId: row.parent_chat_id!,
+      ...(row.schedule_id ? { scheduleId: row.schedule_id } : {}),
+      state,
+      startedAt: row.created_at,
+      ...(row.ended_at !== null ? { endedAt: row.ended_at } : {}),
+      ...(row.ended_at === null && this.waitingForBrowser.has(row.id) ? { waitingFor: "browser" as const } : {}),
+      ...(row.schedule_id && row.ended_at !== null && state !== "waiting" ? { result: runResult(state, last) } : {}),
+    };
+  }
+
+  private toChat(row: ChatRow): Chat {
+    const unread = this.db
+      .query(
+        `SELECT COUNT(*) AS n FROM messages WHERE chat_id = ? AND hidden = 0 AND author != 'user' AND status != 'streaming'
+         AND id > COALESCE(?, '')`,
+      )
+      .get(row.id, row.read_up_to) as { n: number };
+    return {
+      id: row.id,
+      kind: row.kind,
+      title: row.title,
+      createdAt: row.created_at,
+      lastActivityAt: row.last_activity_at,
+      archived: row.archived === 1,
+      unreadCount: unread.n,
+      busy: this.busy.has(row.id),
+      ...this.preview(row.id),
+    };
+  }
+
+  /** The last text of the last user or assistant message, as one short line, for chat lists. */
+  private preview(chatId: string): { preview?: string } {
+    const last = this.db
+      .query(
+        `SELECT parts FROM messages WHERE chat_id = ? AND hidden = 0 AND author != 'system' AND parts LIKE '%"type":"text"%'
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId) as { parts: string } | null;
+    if (!last) return {};
+    const parts = JSON.parse(last.parts) as Part[];
+    // A reply can have several text parts around its tool calls; the last one is where it ended up.
+    const lastText = parts.findLast((p) => p.type === "text");
+    const text = (lastText?.type === "text" ? lastText.text : "")
+      .replace(/[#*_`>[\]]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return text ? { preview: text.length > 120 ? `${text.slice(0, 119)}…` : text } : {};
+  }
+
+  publishChat(chatId: string): Chat {
+    const chat = this.get(chatId);
+    // A worker's chat is published as the worker: apps never list it as a chat.
+    if (this.row(chatId).parent_chat_id) {
+      this.publishWorker(chatId);
+      return chat;
+    }
+    this.events.publish({ type: "chat.upserted", chat });
+    return chat;
+  }
+
+  private reindex(messageId: string, chatId: string, parts: Part[]) {
+    const text = parts
+      .map((p) => (p.type === "text" ? p.text : p.type === "attachment" ? p.name : ""))
+      .filter(Boolean)
+      .join("\n");
+    this.db.query("DELETE FROM messages_fts WHERE message_id = ?").run(messageId);
+    if (text) this.db.query("INSERT INTO messages_fts (text, message_id, chat_id) VALUES (?, ?, ?)").run(text, messageId, chatId);
+  }
+
+  /** Search rows whose text holds the words (forget's plan). */
+  indexedMatching(matches: (s: string) => boolean): number[] {
+    return (this.db.query("SELECT rowid AS id, text FROM messages_fts").all() as Array<{ id: number; text: string }>)
+      .filter((r) => matches(r.text))
+      .map((r) => r.id);
+  }
+
+  /** Forget (design §7): the matching messages leave chat search; the chats themselves stay readable. */
+  unindex(matches: (s: string) => boolean): number {
+    const ids = this.indexedMatching(matches);
+    for (const id of ids) this.db.query("DELETE FROM messages_fts WHERE rowid = ?").run(id);
+    return ids.length;
+  }
+}
+
+function toMessage(row: MessageRow): Message {
+  const m: Message = {
+    id: row.id,
+    chatId: row.chat_id,
+    author: row.author,
+    createdAt: row.created_at,
+    status: row.status,
+    parts: JSON.parse(row.parts),
+  };
+  if (row.error) m.error = row.error;
+  if (row.client_msg_id) m.clientMsgId = row.client_msg_id;
+  return m;
+}
+
+/**
+ * A scheduled run's result: its report's `Result:` line once done ("done" without one), "stopped", or "failed"
+ * with the line if it gave one. Shown in its Schedules row.
+ */
+export function runResult(state: Worker["state"], last: { error: string | null; parts: string } | null): string {
+  const text = last ? (JSON.parse(last.parts) as Part[]).map((p) => (p.type === "text" ? p.text : "")).join("\n") || last.error || "" : "";
+  const said = /^\s*result:\s*(.+)$/im.exec(text)?.[1]?.trim().slice(0, 80);
+  return state === "done" ? said || "done" : state === "stopped" ? "stopped" : `failed${said ? `: ${said}` : ""}`;
+}
+
+/** Turn free text into a safe FTS5 query: each word becomes a quoted prefix term. */
+export function toFtsQuery(q: string): string {
+  const words = q.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  return words.map((w) => `"${w}"*`).join(" ");
+}

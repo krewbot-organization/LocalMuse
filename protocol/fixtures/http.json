@@ -1,0 +1,56 @@
+{
+ "pairRequest": {
+  "code": "abc123",
+  "name": "Alex's iPhone",
+  "platform": "iphone",
+  "deviceKey": {
+   "kty": "EC",
+   "crv": "P-256",
+   "x": "4ntVx-5Sn7s2PyuEuH4KCxWBhPXGOGkVnvHMrYDDuA8",
+   "y": "eYJX807jRxncjdE3CvZWlvW1Dd7CuhOdNPFk1Nb191s"
+  },
+  "proof": "eyJhbGciOiJFUzI1NiIsInR5cCI6ImxtLXByb29mIiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoiNG50VngtNVNuN3MyUHl1RXVINEtDeFdCaFBYR09Ha1ZudkhNcllERHVBOCIsInkiOiJlWUpYODA3alJ4bmNqZEUzQ3ZaV2x2VzFEZDdDdWhPZE5QRmsxTmIxOTFzIn19.eyJkaWQiOiJVNXZ6VnNJM25IU285NWNNRjBpT2pudmltOU1XV19tSmRjTWx0WlZOWVlRIiwiYWlkIjoia1MzaHpUdHZkV0hxeF96TzVVcXJtYmZ3dExSUHJuaEtuVnBQQUZoN3Z5YyIsIm5vbmNlIjoicGFpcjo2Y2ExM2Q1MmNhNzBjODgzZTBmMGJiMTAxZTQyNWE4OWU4NjI0ZGU1MWRiMmQyMzkyNTkzYWY2YTg0MTE4MDkwIiwiaWF0IjoxNzk0NDcwNDAwfQ.bGUKPXj_JPeMzyaa3QUtPKBYUCfvIo35AvQiNjuzrVhZwKODmznCXKkdyZmVJFdiOKwbyZGHmD7fbzbHeHoF-g"
+ },
+ "pairResponse": {
+  "device": {
+   "id": "0mh8x2k1e0abcdefghijkl",
+   "name": "Alex's iPhone",
+   "platform": "iphone",
+   "isHost": false,
+   "pairedAt": 1762531200000,
+   "lastSeenAt": 1762534800000,
+   "connected": true
+  },
+  "token": "lm_dev_0123456789abcdef",
+  "serverId": "0mh8x2k1f0abcdefghijkl",
+  "assistantName": "KrewBot",
+  "relay": {
+   "url": "wss://relay.example.com",
+   "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",
+   "key": {
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "DWr32F0fr_sI5cEiBASKZ0cSPfmNnOJYAGUGRKr51jU",
+    "y": "LIjqHomoxYrRtdNSLxgHlolRtXE8vTflIvaneYr13Yg"
+   },
+   "pass": "eyJhbGciOiJFUzI1NiJ9.e30.c2ln"
+  }
+ },
+ "uploadResponse": {
+  "attachment": {
+   "id": "0mh8x2k1c0abcdefghijkl",
+   "name": "photo.png",
+   "mime": "image/png",
+   "size": 2048,
+   "kind": "image",
+   "createdAt": 1762534800000
+  }
+ },
+ "health": {
+  "ok": true,
+  "serverId": "0mh8x2k1f0abcdefghijkl"
+ },
+ "error": {
+  "error": "Attachments are limited to 25 MB"
+ }
+}

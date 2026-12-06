@@ -1,0 +1,201 @@
+// Joining the account's assistants (the cloud's protocol): signed in with
+// Apple, this device joins every assistant on the account that it doesn't have yet, all at once, each through the
+// relay with an lm-join and, inside the end-to-end channel, its Apple token and approval chain. Only hosted assistants
+// are on an account; one this device has already (matched by the assistant's key) isn't joined twice. Shared by
+// the iPhone and Mac apps: the first run's "Connecting your assistants…", the switcher's rows, and Settings.
+import Foundation
+import os
+
+@MainActor
+@Observable
+public final class AccountJoin {
+    nonisolated static let log = Logger(subsystem: "app.krewbot", category: "account-join")
+    /// An assistant on the account that isn't on this device (yet).
+    public enum State: Equatable, Sendable {
+        case joining
+        /// Waiting for an approved device to allow this one.
+        case approval
+        /// Not reachable yet (asleep, waking, offline): "Waking your assistant…" (the account holds only hosted
+        /// assistants, so never "Waiting for your Mac", the words for a Mac's).
+        case waking
+        /// Its device cap is reached: the words say so.
+        case full(String)
+        /// This device's Apple sign-in is stale and it isn't approved (an approved one joins without it), or the
+        /// assistant refused it (bad_token, not_fresh, removed_key): "Add your assistant Bo" (owner 2026-12-02), one Face ID.
+        case needsApple
+        /// It isn't on the account any more (forgotten, the owner removed it).
+        case gone
+    }
+
+    /// The account's assistants that aren't on this device, by aid.
+    public private(set) var states: [String: State] = [:]
+    /// The first run's "Connecting your assistants…".
+    public private(set) var connecting = false
+    /// A row's tap is under way (Apple's sheet, then the joins).
+    public private(set) var adding = false
+    /// A join is under way: the rows don't take taps (one join per assistant at a time).
+    public var busy: Bool { connecting || adding }
+    public let account: KrewBotAccount
+    /// The assistants this device has (set by the app).
+    public var have: () -> [ServerCredentials] = { [] }
+    /// Set by the app: keep a joined assistant and put it in the switcher (not in front).
+    public var onJoined: ((ServerCredentials) -> Void)?
+    /// Set by the app: bring this one (an aid) to the front (the one used most recently on the account).
+    public var onOpen: ((String) -> Void)?
+    /// This Mac's own assistant (set by the Mac app once its server says): never joined, it's here already.
+    public var ownAid: String?
+    /// One join (tests: a stand-in).
+    var join: @Sendable (_ assistant: AccountStatus.Assistant, _ oh: String, _ proof: AccountProof) async throws -> ServerCredentials
+
+    public static let shared = AccountJoin(account: .shared)
+
+    public init(account: KrewBotAccount) {
+        self.account = account
+        join = { a, oh, proof in
+            guard let url = URL(string: a.relayUrl) else { throw RelayError.badRelayURL }
+            var creds = try await Self.relayJoin(relayURL: url, aid: a.aid, key: a.publicJwk, oh: oh, proof: proof, hello: await RelayHello.thisDevice,
+                                                 tok: await account.tokenId, voucher: { did in try await account.voucher(did: did) })
+            // Hosted: its gateway, asked for a voucher past the relay's monthly limit later, by the pass.
+            creds.relay?.gatewayURL = a.gatewayUrl.flatMap(URL.init(string:)).flatMap(RelayPairingLink.gatewayURL)
+            return creds
+        }
+    }
+
+    /// The account's hosted assistants that aren't on this device, matched by the assistant's key (aid). An
+    /// older cloud's Mac or shared entries aren't joined.
+    public static func missing(_ assistants: [AccountStatus.Assistant], have: [ServerCredentials]) -> [AccountStatus.Assistant] {
+        let here = Set(have.compactMap(\.relay?.aid))
+        return assistants.filter { $0.place == "hosted" && !here.contains($0.aid) }
+    }
+
+    /// What a join's failure leaves the assistant in.
+    public static func state(after error: Error) -> State {
+        switch error {
+        case RelayError.refused("approval_needed"): return .approval
+        case RelayError.tooManyDevices: return .full(error.localizedDescription)
+        // The account's vouchers this month are used: the words say until when.
+        case let e as AccountError where e.code == "device_limit": return .full(e.localizedDescription)
+        case RelayError.refused(let c) where ["not_fresh", "bad_token", "removed_key"].contains(c): return .needsApple
+        case RelayError.refused(let c) where ["account_off", "wrong_account", "unknown_assistant", "bad_pass", "unknown_device"].contains(c):
+            return .gone
+        case let e as AccountError where e == .cancelled: return .needsApple
+        default: return .waking // asleep, offline, the relay or the network: it joins when it's next up
+        }
+    }
+
+    /// The switcher's rows: each assistant on the account not here, with why, in the account's order.
+    public var rows: [(assistant: AccountStatus.Assistant, state: State)] {
+        let here = Set(have().compactMap(\.relay?.aid) + [ownAid].compactMap { $0 })
+        return (account.status?.assistants ?? []).compactMap { a in
+            guard !here.contains(a.aid), let s = states[a.aid], s != .gone else { return nil }
+            return (a, s)
+        }
+    }
+
+    /// What a row says.
+    public static func text(_ state: State, name: String) -> String? {
+        switch state {
+        case .joining: "Connecting…"
+        case .approval: "Waiting for approval on your other devices"
+        case .waking: "Waking your assistant…"
+        case .full(let words): words
+        case .needsApple: "Add your assistant \(name)"
+        case .gone: nil
+        }
+    }
+
+    /// Joins every assistant on the account not here yet, each with the fresh token this device has for it (made
+    /// for that assistant); without one, an approved device joins on its key alone (a server bought or added long
+    /// after the sign-in joins with no sheet), and any other's wait as "Add your assistant" rows. Asks for approval
+    /// when one says it's needed, then tries those again with the same tokens (the assistant keeps them an hour).
+    /// Then the most recently used comes to the front.
+    public func joinAll() async {
+        guard let status = account.status, let oh = account.accountHash, !connecting else { return }
+        let todo = Self.missing(status.assistants, have: have()).filter { states[$0.aid] != .gone && $0.aid != ownAid }
+        var tokens: [String: String] = [:]
+        for a in todo { tokens[a.aid] = account.freshJoinToken(aid: a.aid) }
+        let ready = todo.filter { tokens[$0.aid] != nil || account.approved }
+        for a in todo where tokens[a.aid] == nil && !account.approved && states[a.aid] == nil { states[a.aid] = .needsApple }
+        guard !ready.isEmpty else {
+            if !todo.isEmpty { Self.log.info("no fresh Apple token and not approved: \(todo.count) wait for a sign-in") }
+            return
+        }
+        connecting = true
+        defer { connecting = false }
+        await run(ready, oh: oh, tokens: tokens)
+        let waiting = ready.filter { states[$0.aid] == .approval }
+        if !waiting.isEmpty, !account.approved {
+            do {
+                try await account.askForApproval()
+                await run(waiting, oh: oh, tokens: tokens)
+            } catch {}
+        }
+        openMostRecent(status.assistants)
+    }
+
+    /// A row's tap: one Face ID if the sign-in is stale, then that assistant (and any other waiting). Nothing while a join
+    /// is under way: it carries on (2026-12-02, taps on a connecting row started more).
+    public func add(_ aid: String) async throws {
+        guard !busy else { return }
+        adding = true
+        defer { adding = false }
+        do { _ = try await account.joinToken(aid: aid) } catch {
+            Self.log.error("add \(aid, privacy: .public): no Apple token: \(String(describing: error), privacy: .public)")
+            throw error
+        }
+        if states[aid] == .gone || states[aid] == .needsApple { states[aid] = nil }
+        await joinAll()
+    }
+
+    /// Signed out: nothing waits any more.
+    public func reset() { states = [:] }
+
+    private func run(_ todo: [AccountStatus.Assistant], oh: String, tokens: [String: String]) async {
+        let chain = account.chain
+        for a in todo { states[a.aid] = .joining }
+        let join = self.join
+        await withTaskGroup(of: (String, Result<ServerCredentials, Error>).self) { group in
+            for a in todo {
+                group.addTask {
+                    do { return (a.aid, .success(try await join(a, oh, AccountProof(apple: tokens[a.aid], chain: chain)))) } catch {
+                        return (a.aid, .failure(error))
+                    }
+                }
+            }
+            for await (aid, result) in group {
+                switch result {
+                case .success(let creds):
+                    states[aid] = nil
+                    onJoined?(creds)
+                case .failure(let error):
+                    states[aid] = Self.state(after: error)
+                    Self.log.error("join \(aid, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                    // Refused (2026-12-02: bad_token seven times in a row): a new token next, not this one again.
+                    if let token = tokens[aid], error is RelayError, states[aid] == .needsApple { account.dropJoinToken(token) }
+                }
+            }
+        }
+    }
+
+    private func openMostRecent(_ assistants: [AccountStatus.Assistant]) {
+        let here = Set(have().compactMap(\.relay?.aid))
+        if let recent = assistants.filter({ here.contains($0.aid) }).max(by: { ($0.lastUsedAt ?? 0) < ($1.lastUsedAt ?? 0) }) {
+            onOpen?(recent.aid)
+        }
+    }
+
+    /// Joins one assistant through the relay, then asks it who it is: the credentials to keep.
+    /// Past the relay's monthly limit, `voucher` (the account's) lets the device in.
+    public nonisolated static func relayJoin(relayURL: URL, aid: String, key: PublicJWK, oh: String, proof: AccountProof,
+                                             hello: RelayHello, tok: String? = nil, client: RelayClient? = nil,
+                                             voucher: (@Sendable (String) async throws -> String)? = nil) async throws -> ServerCredentials {
+        let client = try client ?? RelayClient(identity: DeviceIdentity.load())
+        let (relay, conn) = try await Pairing.whileWaking {
+            try await client.join(relayURL: relayURL, aid: aid, assistantKey: key, oh: oh, proof: proof, hello: hello, tok: tok, voucher: voucher)
+        }
+        defer { conn.close() }
+        let info = try await conn.serverInfo()
+        return ServerCredentials(serverId: info.serverId, name: info.assistantName, token: "", addresses: [], fingerprint: "",
+                                 deviceId: relay.deviceId, relay: relay)
+    }
+}

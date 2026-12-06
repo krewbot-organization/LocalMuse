@@ -1,0 +1,452 @@
+// "Add an assistant" on the Mac (owner, 2026-12-02): the rail's + opens a card with two ways: connect one you run (the
+// pairing card) or get a private server, which is a page of its own (owner, same day, "try it as a page"): Sign in
+// with Apple first, then what a private server is, then the purchase. The Mac app is a Developer ID build, so it
+// can't use StoreKit: it sells the same subscription through Stripe, whose Checkout opens in a sheet in the app
+//. Paid, the cloud places the server and the app nudges it until it's there; the last step's Set it up
+// brings it to the front, where its first run asks its name and its AI.
+#if os(macOS)
+import LocalMuseCore
+import SwiftUI
+
+/// The Mac's purchase: Stripe's Checkout in a sheet, then the server, asked for until it's placed. One for
+/// the app, so the paused banner's Resubscribe and the page share it.
+@MainActor
+@Observable
+final class MacCheckout {
+    static let shared = MacCheckout(backend: UITestServer.checkoutStandIn() ?? .account(.shared))
+    /// Base's price, from which the plans start (no tax collected for now; the free week is on the button).
+    static let price = "From \(CloudTier.base.price)/month"
+
+    enum Phase: Equatable { case idle, opening, creating, ready(aid: String), failed(String), alreadyHave }
+
+    /// What it runs on: the account and Stripe's sheet (a stand-in in UI tests).
+    struct Backend {
+        var link: @MainActor (CloudTier) async throws -> URL
+        var sheet: @MainActor (URL) async -> StripeReturn
+        /// cloud/checkout/done: the server's aid once it's placed.
+        var done: @MainActor (_ session: String) async throws -> String?
+        /// The status read again: the hosted assistant a live subscription pays for, once there is one.
+        var readStatus: @MainActor () async -> String?
+
+        static func account(_ account: KrewBotAccount) -> Backend {
+            Backend(link: { try await account.checkoutURL(tier: $0) }, sheet: { await StripeSheet.open($0) }, done: { session in
+                let aid = try await account.checkoutDone(session: session)
+                if aid != nil { try? await account.refresh() }
+                return aid
+            }, readStatus: {
+                try? await account.refresh()
+                return account.status?.hostedAssistants.first { $0.subscription.map { !$0.ended } ?? false }?.aid
+            })
+        }
+    }
+
+    private(set) var phase: Phase = .idle
+    let backend: Backend
+    /// Paid: the cloud nudged this often for `nudgeFor`, then the status read every `statusEvery` until `giveUpAfter`.
+    @ObservationIgnored var nudgeEvery: Duration = .seconds(2)
+    @ObservationIgnored var nudgeFor: Duration = .seconds(20)
+    @ObservationIgnored var statusEvery: Duration = .seconds(5)
+    @ObservationIgnored var giveUpAfter: Duration = .seconds(120)
+    /// The paid Checkout, kept so Try again asks for its server instead of paying again.
+    @ObservationIgnored private var session: String?
+
+    init(backend: Backend) { self.backend = backend }
+
+    /// Whether Stripe sells `tier` here (the status's `sellable.stripe`; an older cloud: Base only).
+    nonisolated static func sold(_ tier: CloudTier, _ status: AccountStatus?) -> Bool {
+        (status?.sellable?.stripe ?? [CloudTier.base.rawValue]).contains(tier.rawValue)
+    }
+
+    /// "Start your free trial now", or "Resubscribe" for an account that had a subscription (one free week).
+    nonisolated static func buyTitle(_ status: AccountStatus?) -> String { status?.subscription != nil ? "Resubscribe" : "Start your free trial now" }
+
+    /// Checkout in its sheet; paid, the server. Closed without paying: back where it was. Paid already (Try again): the
+    /// server only.
+    func buy(_ tier: CloudTier = .base) async {
+        guard phase != .opening, phase != .creating else { return }
+        if let session { return await create(session) }
+        phase = .opening
+        do {
+            let url = try await backend.link(tier)
+            guard case .paid(let paid) = await backend.sheet(url) else { phase = .idle; return }
+            session = paid
+            await create(paid)
+        } catch let e as AccountError where e.code == "one_per_account" {
+            // It has its server already (bought on another device meanwhile): the page says so.
+            _ = await backend.readStatus()
+            phase = .alreadyHave
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Done with it (Set it up, Not now): the next visit starts afresh.
+    func reset() {
+        guard phase != .opening, phase != .creating else { return }
+        phase = .idle
+        session = nil
+    }
+
+    private func create(_ session: String) async {
+        phase = .creating
+        let clock = ContinuousClock(), start = clock.now
+        while clock.now - start < giveUpAfter {
+            let nudging = clock.now - start < nudgeFor
+            do {
+                if let aid = nudging ? try await backend.done(session) : await backend.readStatus() {
+                    self.session = nil
+                    phase = .ready(aid: aid)
+                    return
+                }
+            } catch let e as AccountError where e.code == "one_per_account" {
+                // A second subscription for an account that has its server: the cloud cancels it.
+                _ = await backend.readStatus()
+                self.session = nil
+                phase = .alreadyHave
+                return
+            } catch let e as AccountError where e.code != nil && e.code != "try_later" {
+                phase = .failed(e.localizedDescription)
+                return
+            } catch {} // not reached, or not answered in time: asked again
+            try? await Task.sleep(for: nudging ? nudgeEvery : statusEvery)
+        }
+        phase = .failed("Your payment went through, but your server isn't ready yet. Try again in a minute.")
+    }
+}
+
+/// The + at the foot of the rail: add an assistant.
+struct AddAssistantRailButton: View {
+    let session: Session
+    @State private var open = false
+
+    var body: some View {
+        RailIcon(title: "Add an assistant", symbol: "plus", identifier: "rail.addAssistant") { open = true }
+            .sheet(isPresented: $open) { AddAssistantCard { open = false } }
+    }
+}
+
+/// The + card: the two ways to add an assistant.
+struct AddAssistantCard: View {
+    let close: () -> Void
+    @Environment(\.museAssistants) private var assistants
+    @Environment(\.museNavigate) private var navigate
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 26, height: 26) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Close")
+            }
+            .padding([.top, .horizontal], 12)
+            VStack(spacing: 18) {
+                VStack(spacing: 6) {
+                    Text("Add an assistant").font(MuseTheme.title)
+                    Text("Another assistant, with its own chats, memory and devices.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+                VStack(spacing: 10) {
+                    AddWay(symbol: "lock.shield", title: "Get a private server",
+                           detail: "We run it for you, 24/7, even when this Mac is off.", note: MacCheckout.price,
+                           id: "addAssistant.buy") {
+                        close()
+                        navigate?(.privateServer)
+                    }
+                    AddWay(symbol: "link", title: "Connect your own",
+                           detail: "A Mac or server you run yourself: paste its pairing link.", note: nil,
+                           id: "addAssistant.connect") {
+                        close()
+                        // The pairing card (Connect your own: paste its krewbot://pair link).
+                        assistants?.onAdd?()
+                    }
+                }
+            }
+            .padding(.horizontal, 36).padding(.bottom, 32)
+        }
+        .frame(width: 460)
+        .background(MuseTheme.canvas)
+        // A container: its id doesn't replace its two ways' own (addAssistant.buy, .connect).
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("addAssistant.sheet")
+    }
+}
+
+/// The private server's page: sign in, what you get, checkout (Stripe's, in a sheet), creating, ready.
+struct PrivateServerPage: View {
+    let session: Session
+    var account: KrewBotAccount = .shared
+    var checkout: MacCheckout = .shared
+    @Environment(\.museAssistants) private var assistants
+    @Environment(\.museNavigate) private var navigate
+
+    enum Step: Equatable { case signIn, explain, alreadyHave }
+    @State private var step: Step = .signIn
+    /// The plan to buy (Base preselected).
+    @State private var tier: CloudTier = .base
+    /// Set it up, on its way to this Mac (joined from the account): the ready page waits on it, then says why not.
+    @State private var adding = false
+
+    var body: some View {
+        ScrollView {
+            Group {
+                switch checkout.phase {
+                case .creating: creating
+                case .ready(let aid): ready(aid)
+                case .failed(let error): failed(error)
+                case .alreadyHave: alreadyHave
+                case .idle, .opening:
+                    switch step {
+                    case .signIn: signIn
+                    case .explain: explain
+                    case .alreadyHave: alreadyHave
+                    }
+                }
+            }
+            .frame(maxWidth: 620)
+            .padding(.horizontal, 32).padding(.vertical, 40)
+            .frame(maxWidth: .infinity)
+            .transition(.opacity)
+        }
+        .background(MuseTheme.canvas)
+        .navigationTitle("Private server")
+        .animation(.snappy, value: step)
+        .animation(.snappy, value: checkout.phase)
+        .onAppear { step = start }
+        .accessibilityIdentifier("privateServer.page")
+    }
+
+    private var start: Step {
+        #if DEBUG
+        // UI tests and screenshots: a step to start on (signIn, explain, alreadyHave).
+        if let name = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_PRIVATE_SERVER_STEP"] {
+            switch name {
+            case "explain": return .explain
+            case "alreadyHave": return .alreadyHave
+            default: return .signIn
+            }
+        }
+        #endif
+        if account.status?.hasRunningHostedAssistant == true { return .alreadyHave }
+        return account.signedIn ? .explain : .signIn
+    }
+
+    /// Back to the main chat (Not now, OK).
+    private func leave() {
+        checkout.reset()
+        if let main = session.mainChat { navigate?(.chat(main.id)) }
+    }
+
+    /// The new server in front: its first run (FirstRunView: name, then the AI and its key) shows at once. Not on
+    /// this Mac yet, it's joined from the account first (AccountJoin), which brings it to the front.
+    /// The ready page stays until it's here: a join that fails says why (its switcher row's words) and offers it again,
+    /// instead of falling back to the buy page.
+    private func setUp(_ aid: String) {
+        if let s = assistants?.session(for: aid) {
+            checkout.reset()
+            assistants?.activate(s.credentials.serverId)
+            return
+        }
+        let list = assistants
+        adding = true
+        Task {
+            try? await AccountJoin.shared.add(aid)
+            adding = false
+            if let s = list?.session(for: aid) {
+                checkout.reset()
+                list?.activate(s.credentials.serverId)
+            }
+        }
+    }
+
+    /// Why the new server isn't on this Mac yet, after Set it up (its switcher row's words), or nil.
+    private func notAdded(_ aid: String) -> String? {
+        guard let row = AccountJoin.shared.rows.first(where: { $0.assistant.aid == aid }) else { return nil }
+        return AccountJoin.text(row.state, name: row.assistant.displayName)
+    }
+
+    // MARK: - the steps
+
+    private var hero: some View {
+        Image(systemName: "lock.shield.fill")
+            .font(.system(size: 38))
+            .foregroundStyle(.white)
+            .frame(width: 84, height: 84)
+            .background(MuseTheme.glow, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .shadow(color: MuseTheme.accent.opacity(0.25), radius: 16, y: 6)
+    }
+
+    private var signIn: some View {
+        VStack(spacing: 16) {
+            hero
+            Text("Get your private server").font(MuseTheme.display).multilineTextAlignment(.center)
+            Text("First, sign in with Apple. Your server belongs to your Apple ID, so all your devices can reach it.")
+                .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            AppleSignInButton(account: account) { step = account.status?.hasRunningHostedAssistant == true ? .alreadyHave : .explain }
+                .padding(.top, 8)
+            Button("Not now", action: leave).buttonStyle(.plain).foregroundStyle(.secondary)
+        }
+    }
+
+    private var explain: some View {
+        VStack(spacing: 28) {
+            VStack(spacing: 12) {
+                hero
+                Text("Your private server").font(MuseTheme.display)
+                Text("\(session.info?.assistantName ?? "Your assistant") gets a server of its own, run by KrewBot.")
+                    .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 14)], spacing: 14) {
+                Benefit(symbol: "clock.arrow.circlepath", title: "Always on",
+                        detail: "It keeps working 24/7, even when this Mac is asleep or closed.")
+                Benefit(symbol: "lock", title: "Private",
+                        detail: "Its own server, encrypted. Only your devices can reach it.")
+                Benefit(symbol: "iphone.and.arrow.forward", title: "Everywhere",
+                        detail: "Your Mac and iPhone connect to it from anywhere.")
+                Benefit(symbol: "xmark.circle", title: "Cancel any time",
+                        detail: "Stop whenever you like. Nothing is deleted until you say so.")
+            }
+            VStack(spacing: 10) {
+                // The plans; one Stripe doesn't sell here yet says so and can't be chosen.
+                PlanView(price: { "\($0.price)/month" }, selection: $tier,
+                         unavailable: { MacCheckout.sold($0, account.status) ? nil : "Not yet available on the Mac" })
+                    .frame(maxWidth: 460)
+                    .padding(.bottom, 6)
+                Button { Task { await checkout.buy(tier) } } label: {
+                    HStack(spacing: 8) {
+                        if checkout.phase == .opening { ProgressView().controlSize(.small) }
+                        Text(MacCheckout.buyTitle(account.status))
+                    }
+                }
+                .buttonStyle(MusePrimaryButtonStyle())
+                .controlSize(.large)
+                .disabled(checkout.phase == .opening)
+                .accessibilityIdentifier("privateServer.checkout")
+                Button("Not now", action: leave).buttonStyle(.plain).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Link("Terms", destination: CloudSetupFlow.termsURL)
+                    Text("·")
+                    Link("Privacy", destination: CloudSetupFlow.privacyURL)
+                }
+                .font(.caption).foregroundStyle(.secondary).tint(.secondary)
+            }
+        }
+    }
+
+    private var creating: some View {
+        VStack(spacing: 16) {
+            MuseAvatar(size: 96, mood: .thinking)
+            Text("Creating your private server…").font(MuseTheme.display).multilineTextAlignment(.center)
+                .accessibilityIdentifier("privateServer.creating")
+            Text("This takes about a minute.").font(.title3).foregroundStyle(.secondary)
+            ProgressView().padding(.top, 4)
+        }
+    }
+
+    private func ready(_ aid: String) -> some View {
+        // Resubscribed: the paused assistant already on this Mac is back as it was.
+        let back = assistants?.session(for: aid) != nil
+        return VStack(spacing: 16) {
+            MuseAvatar(size: 96, mood: .happy, lively: true)
+            Text(back ? "Your assistant is back" : "Your private server is ready").font(MuseTheme.display).multilineTextAlignment(.center)
+            Text(back ? "It picks up where it left off, with its memory and chats."
+                 : "Next, give your new assistant a name and choose the AI it uses. Your iPhone connects to it on its own.")
+                .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button(back ? "Open it" : notAdded(aid) == nil ? "Set it up" : "Try again") { setUp(aid) }
+                .buttonStyle(MusePrimaryButtonStyle()).controlSize(.large)
+                .disabled(adding)
+                .accessibilityIdentifier("privateServer.setUp")
+            if adding {
+                ProgressView().controlSize(.small)
+            } else if let why = notAdded(aid) {
+                Text(why).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center)
+                    .accessibilityIdentifier("privateServer.notAdded")
+            }
+        }
+    }
+
+    private func failed(_ error: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 44)).foregroundStyle(MuseTheme.danger)
+            Text("Something went wrong").font(MuseTheme.display)
+            Text(error).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .accessibilityIdentifier("privateServer.error")
+            Button("Try again") { Task { await checkout.buy() } }
+                .buttonStyle(MusePrimaryButtonStyle()).controlSize(.large)
+                .accessibilityIdentifier("privateServer.retry")
+            Button("Not now", action: leave).buttonStyle(.plain).foregroundStyle(.secondary)
+        }
+    }
+
+    private var alreadyHave: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "checkmark.shield.fill").font(.system(size: 44)).foregroundStyle(MuseTheme.sage)
+            Text("You have a private server").font(MuseTheme.display)
+            // The words for "Get another private server" when there's already one.
+            Text("At the moment you can only have one hosted server.")
+                .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button("OK", action: leave).buttonStyle(MusePrimaryButtonStyle())
+        }
+    }
+}
+
+/// One way to add an assistant: an icon, what it is, a line about it (and its price), as a card.
+private struct AddWay: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    let note: String?
+    let id: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(MuseTheme.accent)
+                    .frame(width: 40, height: 40)
+                    .background(MuseTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.semibold)).foregroundStyle(MuseTheme.ink)
+                    Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let note { Text(note).font(.caption.weight(.semibold)).foregroundStyle(MuseTheme.accent).padding(.top, 2) }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MuseTheme.surface))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(hovering ? MuseTheme.accent.opacity(0.4) : MuseTheme.line))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// One thing a private server gives you, as a card on its page.
+private struct Benefit: View {
+    let symbol: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(MuseTheme.accent)
+                .frame(width: 36, height: 36)
+                .background(MuseTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(title).font(.headline)
+            Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+        .museCard()
+        .accessibilityElement(children: .combine)
+    }
+}
+#endif

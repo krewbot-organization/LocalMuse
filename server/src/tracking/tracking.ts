@@ -1,0 +1,249 @@
+import type { ChatStore } from "../chats/chat-store.ts";
+import { RpcError } from "../core/errors.ts";
+import type { EventHub } from "../core/events.ts";
+import { newId } from "../core/ids.ts";
+import type { Db } from "../db/database.ts";
+import { ErrorCodes } from "../protocol/methods.ts";
+import type { TrackingItem } from "../protocol/models.ts";
+
+/** Closed items are kept this long (for history and source dedupe), then removed. */
+const CLOSED_RETENTION_MS = 30 * 86_400_000;
+
+interface Row {
+  id: string;
+  title: string;
+  status: string;
+  state: TrackingItem["state"];
+  urgent: number;
+  due_date: string | null;
+  snoozed_until: number | null;
+  source_ref: string | null;
+  source_url: string | null;
+  source_label: string | null;
+  wiki_page: string | null;
+  chat_id: string;
+  created_at: number;
+  updated_at: number;
+  closed_at: number | null;
+  agent_told: number;
+}
+
+export interface TrackInput {
+  title: string;
+  status: string;
+  urgent?: boolean;
+  dueDate?: string | null;
+  sourceRef?: string;
+  sourceUrl?: string;
+  sourceLabel?: string;
+  wikiPage?: string | null;
+}
+
+export type TrackChange = Partial<Omit<TrackInput, "sourceRef" | "sourceUrl" | "sourceLabel">> & { state?: TrackingItem["state"] };
+
+/** Hears about urgent items (the server alerts on them). */
+export type UrgentListener = (item: TrackingItem) => void;
+
+/**
+ * Tracking (design §11): the short, curated list of open loops. The agent manages it through MCP tools;
+ * the user ticks items done, snoozes or dismisses them. What the user did is told to the agent at the
+ * start of its next turn in the item's chat, so it doesn't re-add or chase closed items.
+ */
+export class Tracking {
+  private urgentListeners = new Set<UrgentListener>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly events: EventHub,
+    private readonly chats: ChatStore,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  onUrgent(l: UrgentListener): () => void {
+    this.urgentListeners.add(l);
+    return () => this.urgentListeners.delete(l);
+  }
+
+  /** Open items plus those closed in the last day (so a tick can be undone). */
+  list(): TrackingItem[] {
+    const since = this.now() - 86_400_000;
+    const rows = this.db
+      .query(
+        "SELECT * FROM tracking_items WHERE state = 'open' OR closed_at >= ? ORDER BY state = 'open' DESC, due_date IS NULL, due_date, created_at",
+      )
+      .all(since) as Row[];
+    return rows.map(toItem);
+  }
+
+  get(id: string): TrackingItem {
+    return toItem(this.row(id));
+  }
+
+  /** The open item with this source, if any (Feed refuses posts for tracked sources). */
+  openBySource(sourceRef: string): TrackingItem | undefined {
+    const r = this.db.query("SELECT * FROM tracking_items WHERE source_ref = ? AND state = 'open'").get(sourceRef) as Row | null;
+    return r ? toItem(r) : undefined;
+  }
+
+  /** Adds an item, or updates the open item with the same source. */
+  track(chatId: string, input: TrackInput): { item: TrackingItem; created: boolean } {
+    validateDue(input.dueDate);
+    const existing = input.sourceRef ? this.openBySource(input.sourceRef) : undefined;
+    if (existing) return { item: this.update(existing.id, input), created: false };
+    const id = newId();
+    const now = this.now();
+    this.db
+      .query(
+        `INSERT INTO tracking_items (id, title, status, urgent, due_date, source_ref, source_url, source_label, wiki_page, chat_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.title,
+        input.status,
+        input.urgent ? 1 : 0,
+        input.dueDate ?? null,
+        input.sourceRef ?? null,
+        input.sourceUrl ?? null,
+        input.sourceLabel ?? null,
+        input.wikiPage ?? null,
+        chatId,
+        now,
+        now,
+      );
+    const item = this.publish(id);
+    if (item.urgent) for (const l of this.urgentListeners) l(item);
+    return { item, created: true };
+  }
+
+  /** The agent's changes. Closing an item here doesn't create a note back to the agent. */
+  update(id: string, change: TrackChange): TrackingItem {
+    const cur = this.row(id);
+    validateDue(change.dueDate);
+    const state = change.state ?? cur.state;
+    const wasUrgent = cur.urgent === 1;
+    this.db
+      .query(
+        `UPDATE tracking_items SET title = ?, status = ?, urgent = ?, due_date = ?, wiki_page = ?, state = ?, closed_at = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        change.title ?? cur.title,
+        change.status ?? cur.status,
+        (change.urgent ?? wasUrgent) ? 1 : 0,
+        change.dueDate === undefined ? cur.due_date : change.dueDate,
+        change.wikiPage === undefined ? cur.wiki_page : change.wikiPage,
+        state,
+        state === "open" ? null : (cur.closed_at ?? this.now()),
+        this.now(),
+        id,
+      );
+    const item = this.publish(id);
+    if (item.urgent && !wasUrgent && item.state === "open") for (const l of this.urgentListeners) l(item);
+    return item;
+  }
+
+  // ---- the user's actions (Tracking screen) ----
+
+  setDone(id: string, done: boolean): TrackingItem {
+    return this.userClose(id, done ? "done" : "open");
+  }
+
+  dismiss(id: string): TrackingItem {
+    return this.userClose(id, "dismissed");
+  }
+
+  snooze(id: string, until: number): TrackingItem {
+    this.row(id);
+    this.db.query("UPDATE tracking_items SET snoozed_until = ?, updated_at = ? WHERE id = ?").run(until, this.now(), id);
+    return this.publish(id);
+  }
+
+  private userClose(id: string, state: TrackingItem["state"]): TrackingItem {
+    const cur = this.row(id);
+    if (cur.state === state) return toItem(cur);
+    this.db
+      .query("UPDATE tracking_items SET state = ?, closed_at = ?, updated_at = ?, agent_told = 0 WHERE id = ?")
+      .run(state, state === "open" ? null : this.now(), this.now(), id);
+    return this.publish(id);
+  }
+
+  /** What the user did to items from this chat since the agent last heard; marks them told. */
+  takeAgentNotes(chatId: string): string[] {
+    const rows = this.db.query("SELECT * FROM tracking_items WHERE chat_id = ? AND agent_told = 0").all(chatId) as Row[];
+    if (!rows.length) return [];
+    this.db.query("UPDATE tracking_items SET agent_told = 1 WHERE chat_id = ? AND agent_told = 0").run(chatId);
+    return rows.map((r) => {
+      const what = r.state === "done" ? "marked done" : r.state === "dismissed" ? "dismissed (don't re-add it)" : "reopened";
+      return `The user ${what} To-do item "${r.title}" [${r.id}].`;
+    });
+  }
+
+  /** Title and status search for the user's search box. */
+  search(q: string, limit = 20): TrackingItem[] {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const rows = this.db.query("SELECT * FROM tracking_items ORDER BY state = 'open' DESC, updated_at DESC").all() as Row[];
+    return rows
+      .map(toItem)
+      .filter((i) => words.every((w) => `${i.title} ${i.status}`.toLowerCase().includes(w)))
+      .slice(0, limit);
+  }
+
+  /** Removes items closed more than 30 days ago. */
+  prune(): void {
+    const old = this.db
+      .query("SELECT id FROM tracking_items WHERE state != 'open' AND closed_at < ?")
+      .all(this.now() - CLOSED_RETENTION_MS) as Array<{ id: string }>;
+    for (const { id } of old) {
+      this.db.query("DELETE FROM tracking_items WHERE id = ?").run(id);
+      this.events.publish({ type: "tracking.deleted", itemId: id });
+    }
+  }
+
+  /** Items for the agent: open ones (snoozed ones say so). */
+  openItems(): TrackingItem[] {
+    return (this.db.query("SELECT * FROM tracking_items WHERE state = 'open' ORDER BY created_at").all() as Row[]).map(toItem);
+  }
+
+  chatOf(id: string): string {
+    const chatId = this.row(id).chat_id;
+    return this.chats.exists(chatId) ? chatId : this.chats.mainChatId();
+  }
+
+  private publish(id: string): TrackingItem {
+    const item = this.get(id);
+    this.events.publish({ type: "tracking.upserted", item });
+    return item;
+  }
+
+  private row(id: string): Row {
+    const r = this.db.query("SELECT * FROM tracking_items WHERE id = ?").get(id) as Row | null;
+    if (!r) throw new RpcError(ErrorCodes.NotFound, "No such To-do item");
+    return r;
+  }
+}
+
+function validateDue(due: string | null | undefined) {
+  if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due))
+    throw new RpcError(ErrorCodes.InvalidParams, `Due date must look like 2026-11-14, got "${due}"`);
+}
+
+function toItem(r: Row): TrackingItem {
+  return {
+    id: r.id,
+    title: r.title,
+    status: r.status,
+    state: r.state,
+    urgent: r.urgent === 1,
+    ...(r.due_date ? { dueDate: r.due_date } : {}),
+    ...(r.snoozed_until ? { snoozedUntil: r.snoozed_until } : {}),
+    ...(r.source_ref ? { sourceRef: r.source_ref } : {}),
+    ...(r.source_url ? { sourceUrl: r.source_url } : {}),
+    ...(r.source_label ? { sourceLabel: r.source_label } : {}),
+    ...(r.wiki_page ? { wikiPage: r.wiki_page } : {}),
+    chatId: r.chat_id,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    ...(r.closed_at ? { closedAt: r.closed_at } : {}),
+  };
+}

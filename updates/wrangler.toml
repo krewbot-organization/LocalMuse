@@ -1,0 +1,10 @@
+# The Mac app's update server: https://krewbot-updates.threenineosevenllc.workers.dev (docs/releasing.md).
+# Deploy once (and after changing worker.js): cd updates && npx wrangler@4 deploy
+name = "krewbot-updates"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[r2_buckets]]
+binding = "UPDATES"
+bucket_name = "krewbot-updates"

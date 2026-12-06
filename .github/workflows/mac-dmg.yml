@@ -1,0 +1,159 @@
+# The Mac app as a .dmg (KrewBot.dmg), uploaded as an artifact of the run for 14 days. Universal (Apple silicon and
+# Intel). Signed with the Developer ID whenever the signing secrets are set (Keychain, DeviceCheck; see
+# docs/release-signing.md), ad-hoc signed otherwise; notarized only when asked (a release always is): a test DMG
+# skips Apple's wait.
+# Called by release.yml (a release, which needs the signing; its secrets are in the release environment).
+name: Mac DMG
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The app's version, like 1.2.3 (empty keeps project.yml's)
+        type: string
+        default: ""
+      ref:
+        description: What to build (empty for the commit that triggered the run)
+        type: string
+        default: ""
+      artifact:
+        description: The name of the uploaded artifact
+        type: string
+        default: KrewBot-mac
+      require-signing:
+        description: Fail when the signing secrets aren't set (and notarize)
+        type: boolean
+        default: false
+      notarize:
+        description: Notarize the DMG (about 4 minutes more)
+        type: boolean
+        default: false
+      updates:
+        description: An official build that checks for updates (the update key in the app; release.yml)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  mac-dmg:
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: release
+    env:
+      SIGN: ${{ secrets.MAC_DEVELOPER_ID_P12 != '' && secrets.ASC_KEY_P8 != '' }}
+      NOTARIZE: ${{ (inputs.notarize || inputs.require-signing) && secrets.MAC_DEVELOPER_ID_P12 != '' && secrets.ASC_KEY_P8 != '' }}
+      VERSION: ${{ inputs.version }}
+      DMG: KrewBot.dmg
+      # The public half of the update key (docs/releasing.md, "Updates in the app"); its private half is the
+      # SPARKLE_ED_PRIVATE_KEY secret. Only official builds carry it: other builds never check for updates.
+      UPDATE_KEY: ${{ inputs.updates && 'AYeuRVvW5hd9DpbdBdxMtCOxhGpGqjtSPQ5tHmGv+Pk=' || '' }}
+    steps:
+      - name: A release must be signed and notarized
+        if: inputs.require-signing && env.SIGN != 'true'
+        run: |
+          echo "The signing secrets aren't set in this repository (docs/release-signing.md)." >&2
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: tailscale-helper/go.mod
+          # No caches in a job that signs (security review 2026-12-03 #29): another job of the run could have
+          # written them.
+          cache: false
+      - run: sudo xcode-select -s /Applications/Xcode_16.4.app
+      - run: brew install xcodegen ninja
+      # LocalMuseCore's WebRTC library (libdatachannel + mbedTLS), built from source at pinned commits every time.
+      - run: apps/scripts/build-libdatachannel.sh
+      - run: xcodegen
+        working-directory: apps
+      - name: Build the Mac app (Release, with the server inside)
+        working-directory: apps
+        run: |
+          # A generic destination and both ARCHS: `platform=macOS` alone built only the runner's chip (arm64), so
+          # v0.1.0-dev.5 wouldn't open on an Intel Mac.
+          xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseMac -configuration Release -destination 'generic/platform=macOS' \
+            -derivedDataPath build ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+            ${VERSION:+MARKETING_VERSION=$VERSION} ${UPDATE_KEY:+KREWBOT_UPDATE_KEY=$UPDATE_KEY} \
+            CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" build -quiet
+          if [ -n "$VERSION" ]; then
+            built="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Build/Products/Release/KrewBot.app/Contents/Info.plist)"
+            [ "$built" = "$VERSION" ] || { echo "The app says version $built, not $VERSION." >&2; exit 1; }
+          fi
+          key="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' build/Build/Products/Release/KrewBot.app/Contents/Info.plist)"
+          [ "$key" = "$UPDATE_KEY" ] || { echo "The app's update key is '$key', not '$UPDATE_KEY'." >&2; exit 1; }
+      - name: Every binary in the app runs on Apple silicon and Intel
+        run: apps/scripts/check-universal.sh apps/build/Build/Products/Release/KrewBot.app
+      - name: Import the Developer ID certificate
+        if: env.SIGN == 'true'
+        env:
+          P12: ${{ secrets.MAC_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.MAC_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/signing.keychain-db"; kc_pw="$(openssl rand -hex 16)"
+          security create-keychain -p "$kc_pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kc_pw" "$kc"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kc_pw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$kc" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')"
+          test -n "$identity" || { echo "no Developer ID Application identity in MAC_DEVELOPER_ID_P12" >&2; exit 1; }
+          # Never in the logs: the "Signed by KrewBot's team" step below checks who it is.
+          echo "::add-mask::$identity"
+          echo "MAC_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      # The Developer ID provisioning profile gives the app its App ID (team + bundle), which DeviceCheck needs.
+      - name: Sign with the Developer ID
+        if: env.SIGN == 'true'
+        env:
+          PROFILE: ${{ secrets.MAC_PROVISIONING_PROFILE }}
+        run: |
+          profile=""
+          if [ -n "$PROFILE" ]; then
+            profile="$RUNNER_TEMP/LocalMuse.provisionprofile"
+            printf '%s' "$PROFILE" | base64 --decode > "$profile"
+          fi
+          apps/scripts/sign-mac-app.sh apps/build/Build/Products/Release/KrewBot.app "$MAC_SIGN_IDENTITY" $profile
+      # Only KrewBot's Developer ID signs what we ship (docs/release-signing.md): its team and the company's
+      # name, never another team's certificate (which could carry a person's name into every copy).
+      - name: Signed by KrewBot's team
+        if: env.SIGN == 'true'
+        run: |
+          info="$(codesign -dv --verbose=2 apps/build/Build/Products/Release/KrewBot.app 2>&1)"
+          team="$(sed -n 's/^TeamIdentifier=//p' <<<"$info")"
+          authority="$(sed -n 's/^Authority=//p' <<<"$info" | head -1)"
+          [ "$team" = "$KREWBOT_TEAM_ID" ] || { echo "KrewBot.app is signed by team '$team', not $KREWBOT_TEAM_ID." >&2; exit 1; }
+          [ "$authority" = "$KREWBOT_SIGNER" ] || { echo "KrewBot.app is signed by '$authority', not '$KREWBOT_SIGNER'." >&2; exit 1; }
+        env:
+          KREWBOT_TEAM_ID: 6AQ67LPTC4
+          KREWBOT_SIGNER: "Developer ID Application: THREE NINE O SEVEN LLC (6AQ67LPTC4)"
+      # After signing, so it also checks the server still starts under the hardened runtime.
+      - name: Open the built app and check its bundled server starts
+        run: apps/scripts/smoke-app.sh apps/build/Build/Products/Release/KrewBot.app
+      - name: Make the DMG
+        run: apps/scripts/make-dmg.sh apps/build/Build/Products/Release/KrewBot.app "$DMG"
+      - name: Sign and notarize the DMG
+        if: env.NOTARIZE == 'true'
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          codesign --force --timestamp --sign "$MAC_SIGN_IDENTITY" "$DMG"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc.p8"
+          ASC_KEY_PATH="$RUNNER_TEMP/asc.p8" apps/scripts/notarize.sh "$DMG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ env.DMG }}
+          retention-days: 14
+          if-no-files-found: error

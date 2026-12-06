@@ -1,0 +1,70 @@
+#!/bin/bash
+# The fake machine's docker for migration tests. `run` starts the real KrewBot server (bun src/main.ts)
+# with the container's environment; state lives in $FAKE_HOST_ROOT.
+here="$(cd "$(dirname "$0")" && pwd)"
+root="${FAKE_HOST_ROOT:?}"
+mkdir -p "$root"
+echo "docker $*" >> "$root/docker.log"
+cmd="$1"; shift
+case "$cmd" in
+  version) echo "fake docker" ;;
+  pull|login) cat >/dev/null 2>&1 </dev/null; echo "ok" ;;
+  ps) [ -f "$root/container.pid" ] && echo krewbot; true ;;
+  run)
+    port=""; code=""; name=""
+    while [ $# -gt 1 ]; do
+      case "$1" in
+        -p) port="${2#127.0.0.1:}"; port="${port%%:*}"; shift 2 ;;
+        -e) case "$2" in KREWBOT_TRANSFER_CODE=*) code="${2#*=}" ;; esac; shift 2 ;;
+        --name) name="$2"; shift 2 ;;
+        -v|--restart) shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    mkdir -p "$root/volume" "$root/home"
+    # Detached, with nothing of ssh's stdio: the "container" outlives this command. Its own process group
+    # (pid = group id), so `rm` stops it with everything it started (engine, Tailscale helper, Chromium).
+    cd "$here/../../.."
+    # No browser is ever started (no-browser.ts, preloaded): no test opens a window on the Mac.
+    # This machine's Chromium (the image has its own): Playwright's default folder for the real HOME, which
+    # the HOME below hides. Without it the "container" downloads Chromium during the check, which can take
+    # minutes (or stall) on a CI runner.
+    if [ -z "$PLAYWRIGHT_BROWSERS_PATH" ]; then
+      case "$(uname -s)" in
+        Darwin) PLAYWRIGHT_BROWSERS_PATH="$HOME/Library/Caches/ms-playwright" ;;
+        *) PLAYWRIGHT_BROWSERS_PATH="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright" ;;
+      esac
+    fi
+    export PLAYWRIGHT_BROWSERS_PATH
+    HOME="$root/home" KREWBOT_NOT_MAC=1 KREWBOT_SECRETS=file KREWBOT_DATA_DIR="$root/volume" \
+      KREWBOT_PORT=0 KREWBOT_LAN_PORT=0 KREWBOT_TAILNET_PORT="${FAKE_TAILNET_PORT:?}" \
+      KREWBOT_TRANSFER_CODE="$code" KREWBOT_TRANSFER_PORT="$port" KREWBOT_LOG=info \
+      KREWBOT_MODEL_UPSTREAM="${FAKE_MODEL_URL:?}" KREWBOT_TAILSCALE_HELPER="$here/tailscale" KREWBOT_DEFAULT_RELAY= KREWBOT_DEFAULT_TELEMETRY= \
+      nohup perl -e 'setpgrp(0, 0); exec @ARGV or die "exec: $!"' bun --preload "$here/no-browser.ts" src/main.ts serve </dev/null >"$root/container.log" 2>&1 &
+    echo $! > "$root/container.pid"
+    echo "fakecontainerid"
+    ;;
+  rm)
+    if [ -f "$root/container.pid" ]; then
+      pid="$(cat "$root/container.pid")"
+      kill -TERM -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null
+      for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.5; done
+      kill -KILL -- "-$pid" 2>/dev/null
+    fi
+    rm -f "$root/container.pid" ;;
+  volume) rm -rf "$root/volume" ;;
+  exec)
+    # `docker exec krewbot <command…>`: run here, with the container's /data at the volume.
+    shift
+    if [ "$1" = krewbot ]; then
+      # The image's CLI, against the running "container" (its internal port is in its log).
+      shift
+      port="$(grep -o '"internal":[0-9]*' "$root/container.log" | tail -1 | cut -d: -f2)"
+      cd "$here/../../.."
+      HOME="$root/home" KREWBOT_NOT_MAC=1 KREWBOT_SECRETS=file KREWBOT_DATA_DIR="$root/volume" KREWBOT_PORT="${port:-1}" \
+        exec bun --preload "$here/no-browser.ts" src/main.ts "$@" </dev/null
+    fi
+    args=(); for a in "$@"; do args+=("${a//\/data/$root/volume}"); done
+    "${args[@]}" ;;
+  *) echo "fake docker: $cmd not supported" >&2; exit 1 ;;
+esac
