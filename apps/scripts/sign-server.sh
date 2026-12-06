@@ -36,7 +36,7 @@ for bin in "$dir"/*; do
   case "$(basename "$bin")" in
     # Go: no JIT, no extra entitlements. The server's native addons: signed by the same team, which library
     # validation (on: no disable-library-validation, audit #28) requires before krewbot-server may load them.
-    krewbot-tailscale | *.node) codesign --force ${runtime[@]+"${runtime[@]}"} "$timestamp" --sign "$identity" "$bin" ;;
+    krewbot-tailscale | krewbot-disclaim | *.node) codesign --force ${runtime[@]+"${runtime[@]}"} "$timestamp" --sign "$identity" "$bin" ;;
     # Bun-compiled (krewbot-server, opencode): JavaScriptCore's JIT and Bun's FFI need the entitlements.
     *) codesign --force ${runtime[@]+"${runtime[@]}"} "$timestamp" --entitlements "$server_entitlements" --sign "$identity" "$bin" ;;
   esac

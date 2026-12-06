@@ -24,6 +24,7 @@ import type { SearchResult } from "../../search/web-search.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { heldSink } from "../held-sink.ts";
 import type { Generation, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink, WorkerHost } from "../types.ts";
+import { disclaimed } from "../disclaim.ts";
 
 const log = logger("claude");
 
@@ -233,7 +234,11 @@ export class ClaudeEngine implements ModelRuntime {
     const scriptName = `claude-sandboxed-${hash}`;
     // In one step each: a process starting now never reads half a file.
     writeInside(this.opts.runDir, profileName, profile, 0o600);
-    const script = `#!/bin/sh\nexec /usr/bin/sandbox-exec -f '${join(this.opts.runDir, profileName)}' '${this.executable}' "$@"\n`;
+    // Through krewbot-disclaim on a Mac: the engine doesn't inherit KrewBot.app's macOS permissions.
+    const exec = disclaimed(["/usr/bin/sandbox-exec", "-f", join(this.opts.runDir, profileName), this.executable])
+      .map((w) => `'${w}'`)
+      .join(" ");
+    const script = `#!/bin/sh\nexec ${exec} "$@"\n`;
     writeInside(this.opts.runDir, scriptName, script, 0o700);
     return join(this.opts.runDir, scriptName);
   }

@@ -12,6 +12,7 @@ import { expandHome } from "../../permissions/policy.ts";
 import { withApproval } from "../approval.ts";
 import { copyInside } from "../../core/no-links.ts";
 import { defineTool, type ToolResult } from "../endpoint.ts";
+import { disclaimed } from "../../runtime/disclaim.ts";
 
 export { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL };
 
@@ -258,7 +259,8 @@ function clip(s: string): string {
 async function runInLoginShell(command: string, cwd: string, profile?: string) {
   // A login shell, so Homebrew and the user's PATH are there, as in their own Terminal (zsh on a Mac).
   const shell = existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh";
-  const argv = profile ? ["/usr/bin/sandbox-exec", "-p", profile, shell, "-lc", command] : [shell, "-lc", command];
+  // Outside the sandbox, but not with KrewBot.app's macOS permissions: those are for KrewBot's own Mac tools.
+  const argv = disclaimed(profile ? ["/usr/bin/sandbox-exec", "-p", profile, shell, "-lc", command] : [shell, "-lc", command]);
   const p = Bun.spawn(lowPriority(argv), { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   let timedOut = false;
   const timer = setTimeout(() => {
