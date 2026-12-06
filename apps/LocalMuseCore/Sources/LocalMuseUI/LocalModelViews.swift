@@ -172,13 +172,16 @@ struct LocalModelSections: View {
     }
 }
 
-/// Your model server's address and key. Connect saves them, so its models can be listed.
+/// Your model server's address and key. Connect only tests them and lists the models; the sheet's Save keeps
+/// them. In Settings, with the server in use, the button saves them once they work.
 struct ModelServerFields: View {
     let session: Session
     @Binding var url: String
     @Binding var key: String
-    /// The saved server's address once it listed its models (nil: none listed).
-    var listed: ((String?) -> Void)? = nil
+    /// Settings: the button saves them once they work.
+    var saves = false
+    /// The address whose models were listed, and those models (nil: none listed).
+    var listed: ((String?, [CatalogModel]) -> Void)? = nil
     @State private var saving = false
     @State private var error: String?
 
@@ -195,13 +198,13 @@ struct ModelServerFields: View {
             .accessibilityIdentifier("modelServer.url")
             .task(id: server?.url) {
                 guard let listed else { return }
-                guard let url = server?.url else { return listed(nil) }
+                guard let url = server?.url else { return listed(nil, []) }
                 let models = await session.listModels(.modelServer)
-                listed(models.isEmpty ? nil : url)
+                listed(models.isEmpty ? nil : url, models)
             }
         museSecureField(server?.hasKey == true ? "Key saved (paste to replace)" : "Key (optional)", text: $key)
         HStack(spacing: 10) {
-            Button("Connect") { connect() }
+            Button(saves ? "Save" : "Connect") { connect() }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .disabled(saving || !changed || url.trimmingCharacters(in: .whitespaces).isEmpty || !session.isConnected)
                 .accessibilityIdentifier("modelServer.connect")
@@ -222,8 +225,18 @@ struct ModelServerFields: View {
         Task {
             defer { saving = false }
             do {
-                try await ModelChoice(provider: .modelServer, serverURL: url, serverKey: key).saveServer(to: session)
-                key = ""
+                let address = url.trimmingCharacters(in: .whitespaces), typed = key.filter { !$0.isWhitespace }
+                // The saved key goes only to the saved address: a new one gets the key typed, if any.
+                let models = try await session.listServerModels(url: address, key: typed.isEmpty ? nil : typed)
+                guard !models.isEmpty else {
+                    listed?(nil, [])
+                    return error = "No models found there. Check the address and the key."
+                }
+                listed?(address, models)
+                if saves {
+                    try await ModelChoice(provider: .modelServer, serverURL: url, serverKey: key).saveServer(to: session)
+                    key = ""
+                }
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -237,7 +250,7 @@ struct ModelServerSection: View {
 
     var body: some View {
         Section("Your model server") {
-            ModelServerFields(session: session, url: $url, key: $key)
+            ModelServerFields(session: session, url: $url, key: $key, saves: true)
         }
         .task(id: session.info?.localModel?.server?.url) { url = session.info?.localModel?.server?.url ?? "" }
     }

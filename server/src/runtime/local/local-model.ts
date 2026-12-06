@@ -295,7 +295,15 @@ export async function serverModels(
     });
     if (!res.ok) return [];
     const body = (await res.json()) as { data?: Array<{ id?: unknown }> };
-    return (body.data ?? []).flatMap((m) => (typeof m.id === "string" ? [{ id: m.id, name: m.id, free: true }] : []));
+    // llama-server names a model by its file's path: shown by the file's name, sent by the whole id.
+    const name = (id: string) =>
+      /^(\/|~|\.{1,2}\/)|\.gguf$/i.test(id)
+        ? id
+            .split(/[\\/]/)
+            .at(-1)!
+            .replace(/\.gguf$/i, "")
+        : id;
+    return (body.data ?? []).flatMap((m) => (typeof m.id === "string" ? [{ id: m.id, name: name(m.id), free: true }] : []));
   } catch {
     return [];
   }

@@ -554,6 +554,11 @@ public extension Connection {
     func listModels(_ provider: ModelProvider) async throws -> [CatalogModel] {
         try await call("settings.listModels", ["provider": provider.rawValue], as: ModelsResult.self).models
     }
+    /// Your model server's models at an address not saved yet (Connect); `key` nil: none.
+    func listServerModels(url: String, key: String?) async throws -> [CatalogModel] {
+        try await call("settings.listModels", ServerModelsParams(provider: ModelProvider.modelServer.rawValue, url: url, key: key),
+                       as: ModelsResult.self).models
+    }
     /// Where a listed model may run (OpenRouter's); nil when the server can't tell.
     func modelHosting(_ provider: ModelProvider, model: String) async throws -> ModelHosting? {
         try await call("settings.modelHosting", ["provider": provider.rawValue, "model": model], as: ModelHostingResult.self).hosting
@@ -803,6 +808,7 @@ struct AlphaParams: Encodable { let id: String; let enabled: Bool }
 struct BugReportParams: Encodable { let messageId: String; let note: String? }
 struct PowerParams: Encodable { let keepAwake: Bool?; let keepDiskAwake: Bool? }
 struct ModelServerParams: Encodable { let url: String; let key: String? }
+struct ServerModelsParams: Encodable { let provider: String; let url: String; let key: String? }
 
 struct SearchKeyParams: Encodable {
     let service: String

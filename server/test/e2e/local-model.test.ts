@@ -150,6 +150,48 @@ describe("Run on this Mac", () => {
     expect(t.app.services.settings.file.value.localModel?.url).toBe("http://ollama:11434");
   }, 30_000);
 
+  test("your model server: Connect only lists its models; Save switches to it and says so in the chat", async () => {
+    const auth: Array<string | null> = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: (req) => {
+        auth.push(req.headers.get("authorization"));
+        return Response.json({ data: [{ id: "/Users/lee/models/Qwen3.5-9B-Q4_K_M.gguf" }, { id: "llama3" }] });
+      },
+    });
+    const url = `http://127.0.0.1:${server.port}`;
+    const notices = async () =>
+      (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.flatMap((m) =>
+        m.parts.flatMap((p) =>
+          p.type === "card" && p.card === "notice" && p.notice?.text.includes("model server at") ? [p.notice.text] : [],
+        ),
+      );
+    try {
+      const { models } = await t.host.call("settings.listModels", { provider: "model-server", url: `${url}/`, key: "sk-new" });
+      expect(models.map((m) => [m.id, m.name])).toEqual([
+        ["/Users/lee/models/Qwen3.5-9B-Q4_K_M.gguf", "Qwen3.5-9B-Q4_K_M"],
+        ["llama3", "llama3"],
+      ]);
+      // Only the key typed goes to a new address, never the saved one.
+      await t.host.call("settings.listModels", { provider: "model-server", url });
+      expect(auth).toEqual(["Bearer sk-new", null]);
+      await expect(t.host.call("settings.listModels", { provider: "model-server", url: "http://models.example.com" })).rejects.toThrow(
+        "https",
+      );
+      expect(t.app.services.settings.file.value.localModel?.url).toBe("http://ollama:11434");
+      expect(await notices()).toEqual([]);
+
+      // Save: the address, then the provider (as the apps do); one notice.
+      await t.host.call("localModel.setServer", { url, key: "sk-new" });
+      await t.host.call("settings.setModel", { provider: "model-server", model: "/Users/lee/models/Qwen3.5-9B-Q4_K_M.gguf" });
+      expect(await notices()).toEqual([`The model is now your model server at 127.0.0.1:${server.port}.`]);
+      await t.host.call("settings.setModel", { provider: "model-server", model: "llama3" });
+      expect((await notices()).length).toBe(1);
+    } finally {
+      server.stop(true);
+    }
+  }, 30_000);
+
   test("switching to another provider unloads the model", async () => {
     await t.host.call("settings.setModel", { provider: "opencode-free" });
     await until(async () => (await info()).state === "idle");

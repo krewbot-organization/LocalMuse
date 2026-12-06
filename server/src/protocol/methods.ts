@@ -804,7 +804,13 @@ export const Methods = {
    * plan's once signed in. None: type the model's ID.
    */
   "settings.listModels": {
-    params: Type.Object({ provider: ProviderId }),
+    params: Type.Object({
+      provider: ProviderId,
+      // Your model server: these instead of the saved ones (Connect tests them before Save); the saved key goes
+      // only to the saved address.
+      url: Type.Optional(Type.String({ maxLength: 500 })),
+      key: Type.Optional(Type.String({ maxLength: 2000 })),
+    }),
     result: Type.Object({
       models: Type.Array(
         Type.Object({

@@ -1948,6 +1948,10 @@ public final class Session {
     public func setTavilyKey(_ key: String?) async throws { info = try await conn().setTavilyKey(key) }
     /// The provider's models for the picker; none when it doesn't list them or the server can't be reached.
     public func listModels(_ provider: ModelProvider) async -> [CatalogModel] { (try? await conn().listModels(provider)) ?? [] }
+    /// Your model server's models at an address not saved yet: Connect tests it, Save keeps it.
+    public func listServerModels(url: String, key: String?) async throws -> [CatalogModel] {
+        try await conn().listServerModels(url: url, key: key)
+    }
     /// Settings → Usage; nil when the server can't be reached.
     public func usage() async -> UsageInfo? { try? await conn().usage() }
     /// Where a listed model may run, for the picker's flags; nil when it can't be told or reached.

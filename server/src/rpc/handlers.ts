@@ -33,6 +33,18 @@ const log = logger("rpc");
 
 export function buildRouter(s: Services): RpcRouter {
   const r = new RpcRouter();
+  /** Your model server's address as typed, checked; without the trailing slashes. */
+  const modelServerUrl = (url: string) => {
+    const trimmed = url.trim().replace(/\/+$/, "");
+    const problem = modelServerUrlProblem(trimmed);
+    if (problem) throw RpcError.invalidParams(problem);
+    return trimmed;
+  };
+  /** The chat's notice when the model becomes your model server, or its address changes while in use. */
+  const modelServerNotice = () => {
+    const url = s.settings.file.value.localModel?.url;
+    if (url && s.settings.setupDone) s.notify(`The model is now your model server at ${new URL(url).host}.`, "info");
+  };
 
   r.on("server.info", () => s.info());
   r.on("server.erase", async ({ passcode, confirm }, { device }) => {
@@ -380,6 +392,7 @@ export function buildRouter(s: Services): RpcRouter {
 
   r.on("settings.setModel", async ({ provider, token, model, fastModel, voiceModel }, { device }) => {
     s.critical.announce(device, "Changing the model");
+    const before = s.settings.file.value.model?.provider;
     const local = PROVIDERS[provider].local;
     // Run on this Mac: one model does everything; none named is this Mac's pick. Its download starts on its own.
     if (local === "mac") model = fastModel = s.localModel.choose(model);
@@ -399,6 +412,7 @@ export function buildRouter(s: Services): RpcRouter {
     // A local provider takes no token: the cloud one saved stays for switching back.
     await s.settings.setModel(provider, local ? undefined : token, { model, fastModel, ...(local === "mac" ? {} : { voiceModel }) });
     if (local === "mac") s.localModel.prepare();
+    if (local === "server" && before !== provider) modelServerNotice();
     return { info: s.info() };
   });
   r.on("settings.signIn.start", async ({ provider, here }, { device }) => {
@@ -419,11 +433,13 @@ export function buildRouter(s: Services): RpcRouter {
     s.signIn.cancel(id);
     return { ok: true as const };
   });
-  r.on("settings.listModels", async ({ provider }) => {
+  r.on("settings.listModels", async ({ provider, url: asked, key }) => {
     if (provider === "mac-local") return { models: s.localModel.info().models.map((m) => ({ id: m.id, name: m.name, free: true })) };
     if (provider === "model-server") {
-      const url = s.settings.file.value.localModel?.url;
-      return { models: url ? await serverModels(url, await s.settings.modelServerKey()) : [] };
+      const saved = s.settings.file.value.localModel?.url;
+      const url = asked === undefined ? saved : modelServerUrl(asked);
+      if (url !== saved) return { models: await serverModels(url!, key?.trim() || undefined) };
+      return { models: url ? await serverModels(url, key?.trim() || (await s.settings.modelServerKey())) : [] };
     }
     return { models: await s.modelCatalog.list(provider) };
   });
@@ -437,11 +453,11 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("localModel.setServer", async ({ url, key }, { device }) => {
     if (s.settings.file.value.gateway?.url) throw RpcError.forbidden("A hosted assistant can't use a model server of its own.");
-    const trimmed = url.trim().replace(/\/+$/, "");
-    const problem = trimmed ? modelServerUrlProblem(trimmed) : undefined;
-    if (problem) throw RpcError.invalidParams(problem);
+    const trimmed = url.trim() ? modelServerUrl(url) : "";
     s.critical.announce(device, "Changing the model server");
+    const changed = trimmed !== s.settings.file.value.localModel?.url;
     await s.settings.setModelServer(trimmed, key);
+    if (changed && trimmed && s.settings.file.value.model?.provider === "model-server") modelServerNotice();
     return { info: s.info() };
   });
   r.on("settings.modelHosting", async ({ provider, model }) => {

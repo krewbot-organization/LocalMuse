@@ -475,8 +475,9 @@ struct ModelChoice {
     /// Your model server: its address, and a key typed to replace the saved one (empty: kept).
     var serverURL = ""
     var serverKey = ""
-    /// The model server whose models were listed (its Connect succeeded): only then are its models picked.
+    /// The model server whose models were listed (its Connect succeeded), and those: only then are its models picked.
     var listedServer: String?
+    var serverModels: [CatalogModel] = []
     /// The models picked for the providers switched away from: one provider's model ids don't run on another.
     var parked: [ModelProvider: (model: String, fastModel: String)] = [:]
 
@@ -538,6 +539,9 @@ struct ModelFields: View {
     /// The first run (2026-11-30): Claude and ChatGPT plans as two rows that sign in at once; the API keys under
     /// "Other options"; no free models (the step before offers them). Settings keeps every provider as tiles.
     var simple = false
+
+    /// Your model server's models, listed by Connect before its address is saved.
+    private var listedModels: [CatalogModel]? { choice.provider == .modelServer && choice.serverConnected ? choice.serverModels : nil }
     /// The first run's choice: nothing yet (the two rows), a plan being signed in to, or the other options.
     @State private var shown: Shown = .plans
     enum Shown { case plans, plan, others }
@@ -650,7 +654,7 @@ struct ModelFields: View {
                 LocalModelList(info: local, selected: choice.model) { choice.model = $0 }
             }
         } else if choice.provider == .modelServer, let session {
-            ModelServerFields(session: session, url: $choice.serverURL, key: $choice.serverKey) { choice.listedServer = $0 }
+            ModelServerFields(session: session, url: $choice.serverURL, key: $choice.serverKey) { choice.listedServer = $0; choice.serverModels = $1 }
         }
         if choice.provider.signsIn, let session {
             // A subscription connects by signing in; the Claude token can still be pasted (a Mac without a browser).
@@ -679,11 +683,12 @@ struct ModelFields: View {
             // A model server's models once it's connected and has listed them; its list is asked again then.
             Group {
                 ModelSearchField(session: session, provider: choice.provider, model: $choice.model,
-                                 placeholder: choice.provider.defaultModel.map { "Model for chats (default \($0))" } ?? "Model for chats, e.g. gpt-5 or vendor/model")
+                                 placeholder: choice.provider.defaultModel.map { "Model for chats (default \($0))" } ?? "Model for chats, e.g. gpt-5 or vendor/model",
+                                 listed: listedModels)
                 ModelSearchField(session: session, provider: choice.provider, model: $choice.fastModel,
-                                 placeholder: "Model for check-ins, Feed and titles (optional)")
+                                 placeholder: "Model for check-ins, Feed and titles (optional)", listed: listedModels)
             }
-            .id(session?.info?.localModel?.server?.url)
+            .id(choice.provider == .modelServer ? choice.listedServer : nil)
         }
         if let note = choice.provider == .claudeSubscription
             ? (session == nil ? "\(Self.setupTokenHint) " : "") + "Using a subscription in third-party apps is at your own risk under Anthropic's terms."
@@ -788,6 +793,8 @@ struct ModelSearchField: View {
     let placeholder: String
     /// Settings saves a pick at once (a listed model tapped, or an ID typed and Return); the provider sheet doesn't.
     var onPick: ((String) -> Void)? = nil
+    /// Models already listed (your model server's, at an address not saved yet) instead of asking the server.
+    var listed: [CatalogModel]? = nil
     @State private var catalog: [CatalogModel] = []
     /// OpenRouter models' hosting, by ID, asked as they come on screen.
     @State private var hosting: [String: ModelHosting] = [:]
@@ -867,7 +874,7 @@ struct ModelSearchField: View {
         }
         .task(id: provider) {
             hosting = [:]
-            catalog = await session?.listModels(provider) ?? []
+            if let listed { catalog = listed } else { catalog = await session?.listModels(provider) ?? [] }
         }
         .task(id: toAsk) {
             guard let session else { return }
