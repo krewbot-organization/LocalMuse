@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.1.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.0...v1.1.1) (2026-12-06)
+
+
+### Features
+
+* **hosted:** run a throttled assistant's browser on a browser machine ([#17](https://github.com/krewbot-organization/LocalMuse/issues/17)) ([53e0bda](https://github.com/krewbot-organization/LocalMuse/commit/53e0bdaf306add855923f0402a41ced740b64e04))
+* live view at 15 fps and pauses when quiet; Try again on expired page approvals; one quota notice at 90% ([#7](https://github.com/krewbot-organization/LocalMuse/issues/7)) ([5e28ff9](https://github.com/krewbot-organization/LocalMuse/commit/5e28ff92e3c46a9b3f7353d8c41918ae0f0f5f75))
+* tighter approvals for Mac tools, guests, full access and outside commands ([#20](https://github.com/krewbot-organization/LocalMuse/issues/20)) ([b698741](https://github.com/krewbot-organization/LocalMuse/commit/b698741cd27b48fce19b186af14e0d345ffede75))
+
+
+### Bug Fixes
+
+* harden file access, command checks and passcode attempts ([#15](https://github.com/krewbot-organization/LocalMuse/issues/15)) ([8b2e588](https://github.com/krewbot-organization/LocalMuse/commit/8b2e588ec7d7e0cd244ab1495f3ae006a8a1f523))
+* **server:** run the work the server starts below it on Linux ([#5](https://github.com/krewbot-organization/LocalMuse/issues/5)) ([7b1510b](https://github.com/krewbot-organization/LocalMuse/commit/7b1510bf4b6d0aefec9ae5009033e9ebf75da2d0))
+
+
+### Miscellaneous Chores
+
+* keep the next release on 1.1.x ([#21](https://github.com/krewbot-organization/LocalMuse/issues/21)) ([5035fd5](https://github.com/krewbot-organization/LocalMuse/commit/5035fd58b836c06d1f207198db18639743d7d63e))
+
 ## [1.1.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.1.0...v1.1.0) (2026-12-06)
 
 
