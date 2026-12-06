@@ -7,6 +7,7 @@ import { timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { logger } from "../core/log.ts";
+import { lowPriority } from "../core/low-priority.ts";
 import { resolvePaths, type Paths } from "../core/paths.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
 import type { App } from "../app.ts";
@@ -102,7 +103,11 @@ export function receiveTransfer(o: ReceiverOptions): Promise<RunningApp> {
             // Extracted as it comes in, never kept whole first: a Mac's storage folder goes straight
             // into the cloud storage folder, and can be bigger than the volume.
             mkdirSync(roots[area], { recursive: true });
-            const x = Bun.spawn([systemBin("tar"), "-xf", "-", "-C", roots[area]], { stdin: req, stdout: "ignore", stderr: "pipe" });
+            const x = Bun.spawn(lowPriority([systemBin("tar"), "-xf", "-", "-C", roots[area]]), {
+              stdin: req,
+              stdout: "ignore",
+              stderr: "pipe",
+            });
             const code = await x.exited;
             if (code !== 0) throw new Error(`tar: ${(await new Response(x.stderr).text()).slice(0, 300)}`);
             return json({ ok: true });

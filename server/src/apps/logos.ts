@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { logger } from "../core/log.ts";
+import { lowPriority } from "../core/low-priority.ts";
 import { isPublicAddress } from "../net/public-address.ts";
 import { cleanSvg } from "./svg.ts";
 
@@ -263,7 +264,7 @@ export function svgToPng(data: Buffer): Promise<Buffer | undefined> {
 }
 
 async function render(svg: string, mode: "width" | "height"): Promise<Buffer | undefined> {
-  const proc = Bun.spawn(rendererCommand(mode, RENDER_SIDE), {
+  const proc = Bun.spawn(lowPriority(rendererCommand(mode, RENDER_SIDE)), {
     // Written and closed by hand: a buffer given as stdin sometimes never reached the renderer's end of
     // input (a render started outside a request waited for it until it was killed).
     stdin: "pipe",

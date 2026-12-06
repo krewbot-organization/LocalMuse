@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { logger } from "../core/log.ts";
+import { lowPriority, raiseToWork } from "../core/low-priority.ts";
 import type { Cookie } from "../protocol/models.ts";
 import { treeOf } from "../turns/process-tree.ts";
 import { Cdp, endpointFrom } from "./cdp.ts";
@@ -210,13 +211,15 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
   const args = chromeArgs(profileDir, o, pipe);
   // Started through `open -g -j` (in the background, hidden), a windowed Chrome doesn't take focus.
   const app = !pipe && process.platform === "darwin" ? o.exe.match(/^(.*?\.app)\/Contents\/MacOS\//)?.[1] : undefined;
+  // Work below the server, with every process Chrome starts (renderers, GPU, zygote).
+  const [exe, ...argv] = lowPriority([o.exe, ...args]);
   // The pipe: Chrome reads commands on its fd 3 and writes on its fd 4.
-  const child = pipe ? spawn(o.exe, args, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }) : undefined;
+  const child = pipe ? spawn(exe!, argv, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }) : undefined;
   const proc = child
     ? undefined
     : app
       ? Bun.spawn([systemBin("open"), "-n", "-g", "-j", "-a", app, "--args", ...args], { stdout: "ignore", stderr: "ignore" })
-      : Bun.spawn([o.exe, ...args], { stdout: "ignore", stderr: "ignore" });
+      : Bun.spawn([exe!, ...argv], { stdout: "ignore", stderr: "ignore" });
   let exited = false;
   // Through `open`, Chrome isn't our child: its pid comes from Chrome once connected.
   if (child) child.on("exit", () => (exited = true));
@@ -262,6 +265,9 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
       cdp = await Cdp.connect(endpoint, 15_000);
     }
     pid ??= await browserPid(cdp);
+    // Chrome puts its browser process and zygotes back at the server's oom_score_adj (and its renderers at 300): up
+    // again, so out of memory the kernel still kills the browser before the server.
+    if (!app && pid) raiseToWork(treeOf([pid]));
     log.info("chrome started", { exe: o.exe });
     const closeHandlers = new Set<() => void>();
     cdp.onClose(() => {
