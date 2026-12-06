@@ -107,6 +107,16 @@ final class UILogicTests: XCTestCase {
         XCTAssertTrue(server.isComplete)
     }
 
+    /// Seen on a test Mac: a test model set with launchctl setenv never reached the server the app starts.
+    func testLocalModelTestingHooksReachTheServer() {
+        let env = ["KREWBOT_LOCAL_MODEL_URL": "http://127.0.0.1:8000/m.gguf", "KREWBOT_LOCAL_MODEL_SHA256": "ab",
+                   "KREWBOT_LOCAL_MODEL_SIZE": "12", "KREWBOT_LOCAL_MODEL_CONTEXT": "65536",
+                   "KREWBOT_LOCAL_MODEL_BASE_URL": "http://127.0.0.1:8000/", "KREWBOT_LLAMA_SERVER_BIN": "/tmp/llama-server",
+                   "SECRET": "x", "PATH": "/bin"]
+        XCTAssertEqual(LocalModelInfo.testingEnvironment(env), env.filter { $0.key.hasPrefix("KREWBOT_") })
+        XCTAssertEqual(LocalModelInfo.testingEnvironment(["PATH": "/bin"]), [:])
+    }
+
     /// Seen live: a reply that said "I'll re-save it now:" and then wrote a long tool call kept its last words
     /// faded for minutes. The fade is for words arriving, not for a message that's merely still going.
     /// Seen on the iPhone: every photo was "Photo.jpeg", and Ask about this sent only that name, so the agent couldn't

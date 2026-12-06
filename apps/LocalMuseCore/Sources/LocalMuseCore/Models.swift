@@ -1042,6 +1042,13 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
         }
     }
 
+    /// Testing hooks the Mac app hands its server when set (e.g. by `launchctl setenv`): a test model instead of
+    /// the listed ones, another place to download from, another llama-server.
+    public static func testingEnvironment(_ env: [String: String]) -> [String: String] {
+        let keys = ["URL", "SHA256", "SIZE", "CONTEXT", "BASE_URL"].map { "KREWBOT_LOCAL_MODEL_\($0)" } + ["KREWBOT_LLAMA_SERVER_BIN"]
+        return env.filter { keys.contains($0.key) }
+    }
+
     /// "about 12 min", "about 1 h 5 min", "less than a minute".
     static func about(_ seconds: Double) -> String {
         if seconds < 60 { return "less than a minute" }
