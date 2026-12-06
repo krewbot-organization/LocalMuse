@@ -52,6 +52,8 @@ export async function startTestServer(
     liveToken?: string;
     /** The model provider set up in Settings → Model (default: the Claude subscription). */
     provider?: "claude-subscription" | "anthropic";
+    /** Run on this Mac: the machine as seen, and llama-server (test/support/fake-llama-server.ts). */
+    localModel?: AppOptions["localModel"];
     /** Tavily's API origin (a fake). */
     tavilyUrl?: string;
     /** Exa's MCP server; unreachable unless a test gives a fake (never the real one). */
@@ -214,6 +216,7 @@ export async function startTestServer(
     opencode: opts.opencode,
     turnEnv: opts.turnEnv,
     modelCatalog: opts.modelCatalog,
+    localModel: opts.localModel,
   };
   const move = opts.cloudMove;
   const app = move

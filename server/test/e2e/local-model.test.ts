@@ -1,0 +1,141 @@
+// "Run on this Mac" end to end: the real OpenCode on the mac-local provider, KrewBot's download (from a local file
+// server, with ranges), checksum, llama-server lifecycle and queue, with test/support/fake-llama-server.ts as the
+// only stand-in (it answers as llama-server b13024 does). The Mac is a 24 GB Apple Silicon one, as the server sees it.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+
+const weights = randomBytes(256 * 1024);
+const sha = createHash("sha256").update(weights).digest("hex");
+let ranges = 0;
+const files = Bun.serve({
+  port: 0,
+  fetch(req) {
+    const range = req.headers.get("range")?.match(/bytes=(\d+)-/);
+    if (!range) return new Response(weights);
+    ranges++;
+    const from = Number(range[1]);
+    return new Response(weights.subarray(from), {
+      status: 206,
+      headers: { "content-range": `bytes ${from}-${weights.length - 1}/${weights.length}` },
+    });
+  },
+});
+
+let t: TestServer;
+const modelsDir = () => join(t.dirs.dataDir, "models");
+const llamaLog = () =>
+  existsSync(join(modelsDir(), "fake-llama.jsonl"))
+    ? readFileSync(join(modelsDir(), "fake-llama.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l))
+    : [];
+const info = async () => (await t.host.call("server.info", {})).localModel!;
+async function until(what: () => Promise<boolean>, ms = 20_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) if (await what()) return;
+  throw new Error("timed out");
+}
+
+beforeAll(async () => {
+  process.env.KREWBOT_LOCAL_MODEL_URL = `http://127.0.0.1:${files.port}/models/tiny.gguf`;
+  process.env.KREWBOT_LOCAL_MODEL_SHA256 = sha;
+  process.env.KREWBOT_LOCAL_MODEL_SIZE = String(weights.length);
+  t = await startTestServer({
+    configureModel: false,
+    localModel: {
+      hardware: { appleSilicon: true, memoryGB: 24, gpuLimitBytes: 16 * 2 ** 30 },
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    },
+  });
+}, 30_000);
+afterAll(async () => {
+  await t?.stop();
+  files.stop(true);
+  delete process.env.KREWBOT_LOCAL_MODEL_URL;
+}, 30_000);
+
+describe("Run on this Mac", () => {
+  test("offered with this Mac's pick; choosing it downloads, checks and loads the model without waiting", async () => {
+    const before = await info();
+    expect(before).toMatchObject({ available: true, memoryGB: 24, recommended: "test", state: "idle", keepLoaded: true });
+    expect(before.models).toEqual([expect.objectContaining({ id: "test", downloaded: false, fits: true, advised: true })]);
+    // A half-finished download from an earlier run is resumed with a range.
+    await Bun.write(join(modelsDir(), "tiny.gguf.part"), weights.subarray(0, 1000));
+
+    const { info: set } = await t.host.call("settings.setModel", { provider: "mac-local" });
+    expect(set.model).toMatchObject({ provider: "mac-local", model: "test" });
+    await until(async () => (await info()).state === "ready");
+    expect(ranges).toBe(1);
+    expect((await info()).models[0]!.downloaded).toBe(true);
+    const started = llamaLog().find((e) => e.started)!.started as string[];
+    expect(started).toEqual(expect.arrayContaining(["--host", "127.0.0.1", "--jinja", "-np", "1", "--slot-save-path", "-m"]));
+    // The key isn't on its command line.
+    expect(started.join(" ")).not.toContain("api-key");
+  }, 60_000);
+
+  test("a chat turn runs on the Mac's model through the queue, with its notes after the message", async () => {
+    const reply = await t.ask(t.mainChatId, "hello there");
+    expect(reply.status).toBe("complete");
+    expect(textOf(reply)).toBe("Hello from the Mac.");
+    const call = llamaLog().findLast((e) => e.body)!.body;
+    expect(call).toMatchObject({ id_slot: 0, cache_prompt: true, return_progress: true, model: "test", stream: true });
+    // Cache-friendly: the turn's notes close the message.
+    const last = JSON.stringify(call.messages.at(-1).content);
+    expect(last.indexOf("hello there")).toBeLessThan(last.indexOf("<context>"));
+    expect(last).toContain("Where the user is:\\n- Writing from their Mac");
+    expect((await t.host.call("server.info", {})).model.status).toBe("ok");
+  }, 60_000);
+
+  test("a memory change reaches the model as a note, not as changed instructions", async () => {
+    const system = () => JSON.stringify(llamaLog().findLast((e) => e.body)!.body.messages[0]);
+    const before = system();
+    await Bun.write(join(t.dirs.userDir, "memory/MEMORY.md"), "# MEMORY.md\n\n- Likes green tea\n");
+    await t.ask(t.mainChatId, "noted?");
+    expect(system()).toBe(before);
+    const last = JSON.stringify(
+      llamaLog()
+        .findLast((e) => e.body)!
+        .body.messages.at(-1).content,
+    );
+    expect(last).toContain("Memory updated: MEMORY.md");
+    expect(last).toContain("+ - Likes green tea");
+  }, 60_000);
+
+  test("another chat takes the slot: the first chat's cache is saved, and restored when it comes back", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Other" });
+    await t.ask(chat.id, "hi from another chat");
+    await t.ask(t.mainChatId, "back here");
+    const slots = llamaLog().filter((e) => e.action);
+    const saved = slots.filter((s) => s.action === "save").map((s) => s.filename);
+    const restored = slots.filter((s) => s.action === "restore").map((s) => s.filename);
+    expect(saved.length).toBeGreaterThanOrEqual(2);
+    expect(restored).toContain(saved[0]);
+  }, 60_000);
+
+  test("a crash is restarted once, silently; a second one ends the turn with our words", async () => {
+    const reply = await t.ask(t.mainChatId, "please crash-now");
+    expect(reply.status).toBe("error");
+    expect(reply.error).toContain("ran out of memory");
+    expect(llamaLog().filter((e) => e.started).length).toBeGreaterThanOrEqual(2);
+  }, 90_000);
+
+  test("Settings: the model in use can't be deleted; keep loaded; a model server's address is checked", async () => {
+    await expect(t.host.call("localModel.delete", { id: "test" })).rejects.toThrow("in use");
+    const { info: kept } = await t.host.call("localModel.setKeepLoaded", { on: false });
+    expect(kept.localModel?.keepLoaded).toBe(false);
+    await expect(t.host.call("localModel.setServer", { url: "http://models.example.com" })).rejects.toThrow("https");
+    const { info: server } = await t.host.call("localModel.setServer", { url: "http://ollama:11434/", key: "sk-local" });
+    expect(server.localModel?.server).toEqual({ url: "http://ollama:11434", hasKey: true });
+    // The agent can never change it.
+    expect(t.app.services.settings.file.value.localModel?.url).toBe("http://ollama:11434");
+  }, 30_000);
+
+  test("switching to another provider unloads the model", async () => {
+    await t.host.call("settings.setModel", { provider: "opencode-free" });
+    await until(async () => (await info()).state === "idle");
+    rmSync(join(modelsDir(), "fake-llama.jsonl"), { force: true });
+  }, 30_000);
+});

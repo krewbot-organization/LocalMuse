@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildSystemInstructions, jobSystemPrompt, setupStepsHere } from "../../src/memory/instructions.ts";
+import { buildSystemInstructions, jobSystemPrompt, memory as memorySection, setupStepsHere } from "../../src/memory/instructions.ts";
+import { MemorySnapshot } from "../../src/memory/snapshot.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
 
 async function memory() {
@@ -173,4 +174,27 @@ test("on a Mac or the person's own server the storage folder gets the same instr
   expect(build(wiki, dir, { runsOn: "hosted", storageDir: "/data/files/storage" }).replace(/\s+/g, " ")).toContain(
     "the storage has the limit of the user's plan",
   );
+});
+
+test("a model the person runs gets a memory snapshot and changes as notes; cloud models read memory live, as before", async () => {
+  const { dir, wiki } = await memory();
+  writeFileSync(join(dir, "MEMORY.md"), "# MEMORY.md\n\n- Vegetarian\n");
+  // Cloud: no snapshot given, the same text as one built with memory read now.
+  expect(build(wiki, dir)).toBe(build(wiki, dir, { memory: memorySection(wiki) }));
+  const snap = new MemorySnapshot(
+    wiki,
+    () => memorySection(wiki),
+    () => ["USER.md", "MEMORY.md", "NOW.md", "INDEX.md"],
+  );
+  const local = () => build(wiki, dir, { memory: snap.text() });
+  const before = local();
+  writeFileSync(join(dir, "MEMORY.md"), "# MEMORY.md\n\n- Vegetarian\n- Lives in Rome\n");
+  expect(local()).toBe(before);
+  expect(build(wiki, dir)).toContain("Lives in Rome");
+  expect(snap.notes("chat")).toEqual(["Memory updated: MEMORY.md\n+ - Lives in Rome"]);
+  expect(snap.notes("chat")).toEqual([]); // told once
+  expect(snap.notes("other")).toHaveLength(1); // each chat is told
+  snap.refresh();
+  expect(local()).toContain("Lives in Rome");
+  expect(snap.notes("chat")).toEqual([]);
 });

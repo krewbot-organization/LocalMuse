@@ -1,0 +1,164 @@
+// Run on this Mac's pieces: the tiers and GPU limit, the model server's address rule, the download (resume,
+// checksum, disk), the queue's order, the memory notes, and OpenCode's provider entry.
+import { afterAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { advised, fits, gpuLimit, LOCAL_MODELS, recommended } from "../../src/runtime/local/models.ts";
+import { modelServerUrlProblem } from "../../src/runtime/local/local-model.ts";
+import { download, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
+import { LocalGate } from "../../src/runtime/local/gate.ts";
+import { lineDiff } from "../../src/memory/snapshot.ts";
+import { opencodeProviderConfig } from "../../src/runtime/opencode/opencode-engine.ts";
+import { PROVIDERS } from "../../src/runtime/providers.ts";
+
+const GB = 2 ** 30;
+const mac = (memoryGB: number) => ({ appleSilicon: true, memoryGB, gpuLimitBytes: gpuLimit(memoryGB * GB) });
+
+describe("tiers", () => {
+  test("the GPU gets two thirds of memory up to 36 GB, three quarters above, or iogpu.wired_limit_mb", () => {
+    expect(gpuLimit(24 * GB)).toBe(16 * GB);
+    expect(gpuLimit(64 * GB)).toBe(48 * GB);
+    expect(gpuLimit(16 * GB, 12_000)).toBe(12_000 * 2 ** 20);
+  });
+
+  test("each Mac gets the biggest pick of its tier that fits; bigger ones fit or not, never advised", () => {
+    expect(recommended(LOCAL_MODELS, mac(16))?.minMemoryGB).toBe(16);
+    expect(recommended(LOCAL_MODELS, mac(24))?.id).toBe("gemma-4-26b-a4b");
+    expect(recommended(LOCAL_MODELS, mac(128))?.minMemoryGB).toBe(32);
+    expect(recommended(LOCAL_MODELS, mac(8))).toBeUndefined();
+    const big = LOCAL_MODELS.find((m) => m.minMemoryGB === 32)!;
+    expect([fits(big, mac(24)), advised(big, mac(24))]).toEqual([false, false]);
+    expect([fits(big, mac(32)), advised(big, mac(32))]).toEqual([true, true]);
+  });
+});
+
+test("a model server's address: http only to this machine or a private network", () => {
+  for (const ok of [
+    "http://ollama:11434",
+    "http://localhost:8080",
+    "http://127.0.0.1:1",
+    "http://192.168.1.5",
+    "http://10.0.0.2",
+    "http://172.20.0.3",
+    "http://100.101.1.1",
+    "http://[fd12::1]:80",
+    "http://studio.local:8080",
+    "https://models.example.com",
+  ])
+    expect([ok, modelServerUrlProblem(ok)]).toEqual([ok, undefined]);
+  for (const bad of ["http://models.example.com", "http://8.8.8.8", "http://172.32.0.1", "ftp://x", "nonsense", "https://u:p@example.com"])
+    expect(modelServerUrlProblem(bad)).toBeString();
+});
+
+describe("download", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lm-download-"));
+  const data = Buffer.from("weights ".repeat(5000));
+  const sha = createHash("sha256").update(data).digest("hex");
+  const seen: string[] = [];
+  const srv = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const from = Number(req.headers.get("range")?.match(/bytes=(\d+)-/)?.[1] ?? 0);
+      seen.push(req.headers.get("range") ?? "");
+      return new Response(data.subarray(from), { status: from ? 206 : 200 });
+    },
+  });
+  afterAll(() => srv.stop(true));
+  const url = () => `http://127.0.0.1:${srv.port}/m.gguf`;
+  const opts = (sha256 = sha, free = () => 100 * GB) => ({
+    sha256,
+    size: data.length,
+    signal: new AbortController().signal,
+    onProgress() {},
+    free,
+  });
+
+  test("resumes a part file with a range, and checks the whole file's SHA-256", async () => {
+    const dest = join(dir, "a.gguf");
+    writeFileSync(`${dest}.part`, data.subarray(0, 1234));
+    await download(url(), dest, opts());
+    expect(seen.at(-1)).toBe("bytes=1234-");
+    expect(readFileSync(dest)).toEqual(data);
+    expect(existsSync(`${dest}.part`)).toBe(false);
+  });
+
+  test("a file that doesn't match is deleted", async () => {
+    const dest = join(dir, "b.gguf");
+    await expect(download(url(), dest, opts("00".repeat(32)))).rejects.toThrow("checksum");
+    expect(existsSync(dest) || existsSync(`${dest}.part`)).toBe(false);
+  });
+
+  test("not started without room for the model and 2 GB", async () => {
+    const err = await download(
+      url(),
+      join(dir, "c.gguf"),
+      opts(sha, () => data.length + DISK_HEADROOM - 1),
+    ).catch((e) => e);
+    expect(err).toBeInstanceOf(LowDiskError);
+  });
+});
+
+test("the queue: one slot; the person's chat goes before background calls; waiting is said", async () => {
+  const order: string[] = [];
+  const waits: Array<[string | undefined, boolean]> = [];
+  let release!: () => void;
+  const upstream = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
+      const body = (await req.json()) as { tag: string; id_slot: number };
+      order.push(body.tag);
+      if (body.tag === "first") await new Promise<void>((r) => (release = r));
+      return Response.json({ ok: true, slot: body.id_slot });
+    },
+  });
+  const gate = new LocalGate({
+    ready: async () => ({ url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1 }),
+    crashed: async () => {},
+    first: (s) => s === "person",
+    activity: (s, w) => void waits.push([s, w]),
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  const call = (tag: string, session?: string) =>
+    gate.handle(
+      new Request("http://x/v1/chat/completions", {
+        method: "POST",
+        headers: session ? { "x-opencode-session": session } : {},
+        body: JSON.stringify({ tag }),
+      }),
+      "/v1/chat/completions",
+    );
+  const first = call("first");
+  await Bun.sleep(50);
+  const background = call("background", "bg");
+  const person = call("person", "person");
+  await Bun.sleep(50);
+  expect(waits).toContainEqual(["bg", true]);
+  release();
+  await Promise.all([first, background, person].map(async (p) => (await p).text()));
+  expect(order).toEqual(["first", "person", "background"]);
+  expect(gate.busy).toBe(false);
+  upstream.stop(true);
+});
+
+test("a memory note says the lines added and removed", () => {
+  expect(lineDiff("# M\n- a\n- b\n", "# M\n- a\n- c\n")).toBe("+ - c\n- - b");
+});
+
+test("OpenCode gets a local provider as an OpenAI-compatible one, with each model's limits and no call time limit", () => {
+  const config = opencodeProviderConfig(PROVIDERS["mac-local"], { baseUrl: "http://127.0.0.1:1/model", token: "dummy" }, [
+    "gemma-4-26b-a4b",
+    "gemma-4-26b-a4b",
+  ]);
+  expect(config).toEqual({
+    "mac-local": {
+      name: "Run on this Mac",
+      package: "@ai-sdk/openai-compatible",
+      settings: { baseURL: "http://127.0.0.1:1/model/v1", apiKey: "dummy", timeout: false, headerTimeout: false },
+      models: { "gemma-4-26b-a4b": { name: "gemma-4-26b-a4b", limit: { context: 65_536, output: 8192 }, capabilities: { tools: true } } },
+    },
+  });
+});
