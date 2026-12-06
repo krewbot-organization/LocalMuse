@@ -59,7 +59,7 @@ struct LocalModelList: View {
                                       systemImage: "exclamationmark.triangle.fill")
                                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                             }
-                            if let note = m.note {
+                            if let note = m.note, m.advised {
                                 Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -136,7 +136,7 @@ struct LocalModelCard: View {
     let info: LocalModelInfo
 
     var body: some View {
-        MuseChatCard(title: info.download?.paused != nil ? "Download paused" : info.download != nil ? "Downloading the model" : "Getting the model ready",
+        MuseChatCard(title: info.download?.paused != nil ? "Download paused" : "Getting the model ready",
                      symbol: info.download != nil ? "arrow.down.circle" : "cpu") {
             LocalModelProgress(session: session, info: info)
             Text("Messages you send now wait, and are answered once it's ready.")
