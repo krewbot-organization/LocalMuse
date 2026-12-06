@@ -258,6 +258,9 @@ struct SettingsPageView: View {
     @State private var userName = ""
     @State private var message: String?
     @State private var error: String?
+    /// Run on this Mac: the model asked about before it's deleted, and what went wrong there.
+    @State private var deletingLocalModel: LocalModelInfo.Model?
+    @State private var localModelError: String?
 
     var body: some View {
         Form {
@@ -418,7 +421,7 @@ struct SettingsPageView: View {
         }
         if currentProvider == .macLocal {
             // One model does everything there: its list instead of the menus.
-            LocalModelSections(session: session)
+            localModelSections
         } else if let p = currentProvider {
             if p == .modelServer { ModelServerSection(session: session) }
             Section {
@@ -812,6 +815,53 @@ struct SettingsPageView: View {
         case .unknown: Text("Not used yet")
         case .notConfigured, nil: Text("No token").foregroundStyle(.secondary)
         }
+    }
+
+    /// Run on this Mac in use: its models and whether it stays loaded. Declared here, in the form, like every other
+    /// section: their footers then sit where the others' do.
+    @ViewBuilder private var localModelSections: some View {
+        if let local = session.info?.localModel {
+            let mac = session.thisDeviceIsHost ? "this Mac" : "your Mac"
+            Section {
+                if !local.available {
+                    Label(local.reason ?? "This Mac can't run a model.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.secondary)
+                }
+                if local.isPreparing { LocalModelProgress(info: local) }
+                if local.state == "error", let e = local.error {
+                    Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
+                }
+                LocalModelList(info: local, selected: session.info?.model.model, pick: { id in
+                    runLocal { try await session.setModel(.macLocal, token: nil, model: id) }
+                }, delete: { deletingLocalModel = $0 })
+                .confirmationDialog("Delete \(deletingLocalModel?.name ?? "the model")?",
+                                    isPresented: Binding(get: { deletingLocalModel != nil }, set: { if !$0 { deletingLocalModel = nil } }),
+                                    titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) {
+                        if let m = deletingLocalModel { runLocal { try await session.deleteLocalModel(m.id) } }
+                    }
+                } message: {
+                    Text("It frees \(deletingLocalModel.map { LocalModelInfo.size($0.sizeBytes) } ?? "its space") on \(mac). You can download it again here.")
+                }
+                if let localModelError { Text(localModelError).foregroundStyle(MuseTheme.danger) }
+            } header: {
+                Text("Models on \(mac)")
+            } footer: {
+                Text("Tested with KrewBot and picked for \(mac)'s memory (\(Int(local.memoryGB)) GB). One model does everything: chats, check-ins, Feed and titles.")
+            }
+            Section {
+                Toggle("Keep the model loaded", isOn: Binding(get: { local.keepLoaded },
+                                                              set: { on in runLocal { try await session.setLocalModelKeepLoaded(on) } }))
+                    .disabled(!session.isConnected)
+                    .accessibilityIdentifier("localModel.keepLoaded")
+            } footer: {
+                Text("Replies start at once. Off: the model leaves memory after 10 minutes without use, and the next reply waits while it loads again.")
+            }
+        }
+    }
+
+    private func runLocal(_ work: @escaping () async throws -> Void) {
+        localModelError = nil
+        Task { do { try await work() } catch { localModelError = error.localizedDescription } }
     }
 
     private func run(_ work: @escaping () async throws -> Void) {

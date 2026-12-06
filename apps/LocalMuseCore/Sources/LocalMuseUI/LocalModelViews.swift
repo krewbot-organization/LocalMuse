@@ -120,65 +120,6 @@ struct LocalModelCard: View {
     }
 }
 
-/// Settings → Model with "Run on this Mac" in use: the models, the download, keep loaded.
-struct LocalModelSections: View {
-    let session: Session
-    @State private var deleting: LocalModelInfo.Model?
-    @State private var error: String?
-
-    private var mac: String { session.thisDeviceIsHost ? "this Mac" : "your Mac" }
-
-    var body: some View {
-        if let local = session.info?.localModel {
-            Section {
-                if !local.available {
-                    Label(local.reason ?? "This Mac can't run a model.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.secondary)
-                }
-                if local.isPreparing { LocalModelProgress(info: local) }
-                if local.state == "error", let e = local.error {
-                    Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
-                }
-                LocalModelList(info: local, selected: session.info?.model.model, pick: { id in
-                    run { try await session.setModel(.macLocal, token: nil, model: id) }
-                }, delete: { deleting = $0 })
-                if let error { Text(error).foregroundStyle(MuseTheme.danger) }
-            } header: {
-                Text("Models on \(mac)")
-            } footer: {
-                Text("Tested with KrewBot and picked for \(mac)'s memory (\(Int(local.memoryGB)) GB). One model does everything: chats, check-ins, Feed and titles.")
-                    .leadingFooter()
-            }
-            .confirmationDialog("Delete \(deleting?.name ?? "the model")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                                titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    if let m = deleting { run { try await session.deleteLocalModel(m.id) } }
-                }
-            } message: {
-                Text("It frees \(deleting.map { LocalModelInfo.size($0.sizeBytes) } ?? "its space") on \(mac). You can download it again here.")
-            }
-            Section {
-                Toggle("Keep the model loaded", isOn: Binding(get: { local.keepLoaded },
-                                                              set: { on in run { try await session.setLocalModelKeepLoaded(on) } }))
-                    .disabled(!session.isConnected)
-                    .accessibilityIdentifier("localModel.keepLoaded")
-            } footer: {
-                Text("Replies start at once. Off: the model leaves memory after 10 minutes without use, and the next reply waits while it loads again.")
-                    .leadingFooter()
-            }
-        }
-    }
-
-    private func run(_ work: @escaping () async throws -> Void) {
-        error = nil
-        Task { do { try await work() } catch { self.error = error.localizedDescription } }
-    }
-}
-
-private extension Text {
-    /// These sections come from a view of their own, where Settings centred their footers: left, like the others.
-    func leadingFooter() -> some View { multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
-}
-
 /// Your model server's address and key. Connect only tests them and lists the models; the sheet's Save keeps
 /// them. In Settings, with the server in use, the button saves them once they work.
 struct ModelServerFields: View {
