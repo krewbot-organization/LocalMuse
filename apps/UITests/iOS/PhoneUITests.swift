@@ -47,7 +47,7 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
         app.waitFor("Used 3 tools", timeout: 20).tap()
         app.waitFor("Open a browser")
-        XCTAssertTrue(app.buttons["Approve"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Allow once"].waitForExistence(timeout: 15))
         // Opening the group at the end of the chat keeps the end in view, above the message box.
         let end = app.waitFor("Friday at 7:30 is free in the quiet room", timeout: 5)
         let composer = app.composer
