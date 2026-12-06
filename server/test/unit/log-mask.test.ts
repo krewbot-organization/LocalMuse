@@ -1,0 +1,40 @@
+// The printed log is masked (design §21, settings.json `logs.mask`): secrets and personal data with a shape never
+// reach stdout, where a hosted assistant's provider keeps it; ordinary log text is left alone.
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { logger, setPrintMask } from "../../src/core/log.ts";
+import { maskSecrets } from "../../src/telemetry/mask.ts";
+
+afterEach(() => setPrintMask((t) => maskSecrets(t)));
+
+test("emails, phone numbers and IBANs are masked; times, ids, ports and versions aren't", () => {
+  const masked = maskSecrets(
+    [
+      "mail to ana.rossi+work@example.co.uk failed",
+      "call +39 333 123 4567, +1 (415) 555-0132, (212) 555-0199 or 646.555.0123",
+      "IBAN IT60 X054 2811 1010 0000 0123 456 and DE89370400440532013000",
+      "2026-12-05T18:47:41.123Z WARN [relay] linked on :8443 after 1500 ms, v1.2.2, trace 4bf92f3577b34da6a3ce929d0e0e4736 R-4BF92F35",
+      "card 4111 1111 1111 1111",
+    ].join("\n"),
+  );
+  expect(masked).toContain("mail to [EMAIL] failed");
+  expect(masked).toContain("call [PHONE], [PHONE], [PHONE] or [PHONE]");
+  expect(masked).toContain("IBAN [IBAN] and [IBAN]");
+  expect(masked).toContain(
+    "2026-12-05T18:47:41.123Z WARN [relay] linked on :8443 after 1500 ms, v1.2.2, trace 4bf92f3577b34da6a3ce929d0e0e4736 R-4BF92F35",
+  );
+  expect(masked).toContain("card [CARD]");
+});
+
+test("the printed log is masked until logs.mask is turned off", () => {
+  const out = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    logger("test").error("send to bob@example.com failed", { token: "Bearer abcdefghijklmnopqrstuvwxyz" });
+    expect(String(out.mock.calls.at(-1)?.[0])).toContain("send to [EMAIL] failed");
+    expect(String(out.mock.calls.at(-1)?.[0])).toContain("Bearer [TOKEN]");
+    setPrintMask((t) => t); // what the app sets while logs.mask is false
+    logger("test").error("send to bob@example.com failed");
+    expect(String(out.mock.calls.at(-1)?.[0])).toContain("send to bob@example.com failed");
+  } finally {
+    out.mockRestore();
+  }
+});

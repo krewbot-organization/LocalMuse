@@ -1,4 +1,6 @@
 // Minimal structured logger. Quiet in tests unless KREWBOT_LOG is set.
+import { maskSecrets } from "../telemetry/mask.ts";
+
 type Level = "debug" | "info" | "warn" | "error";
 const order: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 const threshold: Level = (process.env.KREWBOT_LOG as Level) ?? (process.env.NODE_ENV === "test" ? "error" : "info");
@@ -14,6 +16,12 @@ export function redact(text: string): string {
     .replace(/\b[A-Za-z0-9+/_-]{32,}={0,2}/g, "[redacted]");
 }
 
+/** What the printed log goes through (design §21): masked from the start; the app then follows `logs.mask`. */
+let printMask = (text: string) => maskSecrets(text);
+export function setPrintMask(mask: (text: string) => string) {
+  printMask = mask;
+}
+
 export function recentProblems(limit = 50): string[] {
   return recent.slice(-limit);
 }
@@ -26,7 +34,7 @@ function emit(level: Level, scope: string, msg: string, extra?: Record<string, u
     if (recent.length > KEEP) recent.shift();
   }
   if (order[level] < order[threshold]) return;
-  (level === "error" || level === "warn" ? console.error : console.log)(line + rest);
+  (level === "error" || level === "warn" ? console.error : console.log)(printMask(line + rest));
 }
 
 export function logger(scope: string) {

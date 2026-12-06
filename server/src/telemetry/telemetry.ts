@@ -15,7 +15,7 @@ import { LangfuseSpanProcessor } from "@langfuse/otel";
 import { setLangfuseTracerProvider } from "@langfuse/tracing";
 import { logger } from "../core/log.ts";
 import { base64url, sign, type Identity } from "../relay/signed.ts";
-import { maskJson } from "./mask.ts";
+import { maskJson, maskSecrets } from "./mask.ts";
 
 const log = logger("telemetry");
 
@@ -72,6 +72,11 @@ export class Telemetry {
 
   get enabled(): boolean {
     return this.o.enabled();
+  }
+
+  /** A printed log line masked like an upload, the vault's values included (settings.json `logs.mask`). */
+  mask(text: string): string {
+    return maskSecrets(text, this.known);
   }
 
   /** Secret values a command used (the vault's): masked in every later upload. */

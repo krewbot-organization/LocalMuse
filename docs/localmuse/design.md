@@ -2908,5 +2908,12 @@ ingestor. The cloud and relay parts are in their own design records.
   up to 4,000 characters, the chat as the session), all through that redaction.
 - **Bug reports** go through that redaction too, and attachments are described by kind and size ("photo,
   1 KB") instead of their file names.
+- **The printed log is masked too** (2026-12-05): every line the server prints (stdout and stderr, which a hosted
+  assistant's provider keeps and the team can read) goes through the same masking as an upload: the vault's
+  values, credential shapes, card numbers, and the redaction's patterns (email addresses, phone numbers, IBANs;
+  built). Names, addresses and the NER model stay with the upload redaction above. On by default everywhere;
+  `logs.mask: false` in `settings.json` turns it off for debugging one's own server. Only the user turns it off:
+  the assistant's change is an Ask-only card. The agent's own view of the log (`krewbot_status`'s recent
+  problems) is unchanged.
 - **Telemetry resource:** the OTel resource sets `service.name` explicitly, so the default
   `unknown_service:<argv0>` (which can carry a path) never leaves the machine.

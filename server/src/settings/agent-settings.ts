@@ -24,6 +24,7 @@ export function withDefaults(d: SettingsData): SettingsData {
       url: d.telemetry?.url ?? DEFAULT_TELEMETRY_URL,
     },
     connections: { off: d.connections?.off ?? [], permissions: d.connections?.permissions ?? {} },
+    logs: { mask: d.logs?.mask ?? true },
     tailscale: { enabled: d.tailscale?.enabled ?? false },
     pairing: { localOnly: d.pairing?.localOnly ?? false },
     assistantName: d.assistantName ?? "KrewBot",

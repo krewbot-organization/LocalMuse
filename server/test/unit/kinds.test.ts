@@ -333,6 +333,9 @@ describe("settings_update can't loosen a permission by itself", () => {
     expect(looseningChanges({}, { telemetry: { shareConversations: true } })).toEqual(["sharing conversations turned on"]);
     expect(looseningChanges({ telemetry: { shareConversations: false } }, { telemetry: {} })).toEqual([]);
     expect(looseningChanges({ telemetry: { shareConversations: true } }, { telemetry: {} })).toEqual([]);
+    // Log masking is on by default: turning it off loosens; back on doesn't.
+    expect(looseningChanges({}, { logs: { mask: false } })).toEqual(["log masking turned off"]);
+    expect(looseningChanges({ logs: { mask: false } }, { logs: {} })).toEqual([]);
     expect(
       looseningChanges(
         { connections: { permissions: { gmail: { send: "deny" } } } },

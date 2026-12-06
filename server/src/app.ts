@@ -14,7 +14,7 @@ import { AttachmentStore } from "./attachments/attachment-store.ts";
 import { ChatStore } from "./chats/chat-store.ts";
 import { completeCard, findCard, takeSkippedNotes } from "./chats/cards.ts";
 import { EventHub } from "./core/events.ts";
-import { logger } from "./core/log.ts";
+import { logger, setPrintMask } from "./core/log.ts";
 import { resolvePaths, storageFolders, type Paths } from "./core/paths.ts";
 import { eraseData } from "./core/erase.ts";
 import { kvGet, kvSet, openDatabase, type Db } from "./db/database.ts";
@@ -556,6 +556,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...opts.telemetry,
   });
   telemetry.start();
+  setPrintMask((text) => (settings.maskLogs ? telemetry.mask(text) : text));
   const relay = new RelayRegistration({
     identity,
     db,

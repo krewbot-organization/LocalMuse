@@ -126,6 +126,19 @@ export const SettingsSchema = Type.Object(
         { additionalProperties: false },
       ),
     ),
+    logs: Type.Optional(
+      Type.Object(
+        {
+          mask: Type.Optional(
+            Type.Boolean({
+              description:
+                "The server's printed log (stdout/stderr, which a hosted assistant's provider keeps) has secrets, card numbers, email addresses, phone numbers and IBANs masked (default true). false prints them as they are, for debugging your own server; only the user turns it off",
+            }),
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
     skills: Type.Optional(
       Type.Object(
         { disabled: Type.Optional(Type.Array(Type.String(), { description: "Skill folder names turned off" })) },

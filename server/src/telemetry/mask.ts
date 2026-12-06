@@ -33,12 +33,20 @@ function luhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
-/** The text with secrets replaced: the known values (longest first), then every credential shape. */
+/** Personal data with a shape, after cards (a card's digits aren't a phone number). */
+const EMAIL = /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/gu;
+const IBAN = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b/g;
+/** International (+39 333 123 4567, +393331234567) or North American ((555) 123-4567, 555.123.4567): 8–15 digits. */
+const PHONE = /(?:\+\d+(?:[ .-]?\(\d{1,4}\))?(?:[ .-]\d+){1,5}|\+\d{8,15}|\(\d{3}\) ?\d{3}[ .-]\d{4}|\b\d{3}[.-]\d{3}[.-]\d{4})\b/g;
+
+/** The text with secrets and personal data replaced: the known values (longest first), then every shape. */
 export function maskSecrets(text: string, known: Iterable<string> = []): string {
   let out = text;
   for (const v of [...known].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length)) out = out.split(v).join("[SECRET]");
   for (const [re, by] of PATTERNS) out = out.replace(re, by);
-  return out.replace(CARD, (m) => (luhn(m.replace(/\D/g, "")) ? "[CARD]" : m));
+  out = out.replace(CARD, (m) => (luhn(m.replace(/\D/g, "")) ? "[CARD]" : m));
+  out = out.replace(EMAIL, "[EMAIL]").replace(IBAN, "[IBAN]");
+  return out.replace(PHONE, (m) => (/^\d{8,15}$/.test(m.replace(/\D/g, "")) ? "[PHONE]" : m));
 }
 
 /**

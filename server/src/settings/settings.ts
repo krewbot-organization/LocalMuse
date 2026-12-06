@@ -128,6 +128,11 @@ export class Settings {
     return this.file.value.telemetry?.shareConversations ?? false;
   }
 
+  /** The printed log is masked (design §21): on unless the user turns it off. */
+  get maskLogs(): boolean {
+    return this.file.value.logs?.mask ?? true;
+  }
+
   /** The assistant may offer bug reports (design §21): on unless turned off. */
   get bugReports(): boolean {
     return this.file.value.telemetry?.bugReports ?? true;

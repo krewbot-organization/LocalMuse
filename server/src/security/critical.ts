@@ -197,6 +197,10 @@ const LOOSENING: SettingsRule[] = [
     changes: (p, n) =>
       when(n.telemetry?.shareConversations === true && p.telemetry?.shareConversations !== true, () => "sharing conversations turned on"),
   },
+  {
+    what: "logs.mask turned off",
+    changes: (p, n) => when(n.logs?.mask === false && p.logs?.mask !== false, () => "log masking turned off"),
+  },
   // An alpha feature turned on (docs/localmuse/alpha-features.md): only the user does it; turning one off isn't.
   { what: "alpha: a feature turned on", changes: (p, n) => alphaTurnedOn(p, n) },
   {
