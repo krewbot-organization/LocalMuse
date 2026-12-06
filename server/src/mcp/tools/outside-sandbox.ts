@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import type { Stats } from "node:fs";
 import { basename, extname, isAbsolute, join, normalize, resolve } from "node:path";
 import { z } from "zod";
 import type { Approvals } from "../../approvals/approvals.ts";
@@ -7,6 +8,7 @@ import { evaluate, type GuardContext } from "../../permissions/guard.ts";
 import { outsideAsk } from "../../permissions/kinds.ts";
 import { expandHome } from "../../permissions/policy.ts";
 import { withApproval } from "../approval.ts";
+import { copyInside } from "../../core/no-links.ts";
 import { defineTool, type ToolResult } from "../endpoint.ts";
 
 export { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL };
@@ -104,38 +106,91 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
       handler: async (ctx, { path, reason }): Promise<ToolResult> => {
         const g = d.guard();
         const expanded = expandHome(path, g.policy.home);
-        const file = normalize(isAbsolute(expanded) ? expanded : resolve(d.cwd, expanded));
-        const verdict = evaluate({ kind: "read", path: file }, { ...g, sandboxRoots: undefined });
-        if (verdict.tier === "deny")
-          return { text: `Refused: ${verdict.reason}. It's on the forbidden list, so no card can allow it.`, isError: true };
-        if (!existsSync(file)) return { text: `There's no file at ${file}.`, isError: true };
-        if (!statSync(file).isFile())
+        const given = normalize(isAbsolute(expanded) ? expanded : resolve(d.cwd, expanded));
+        // The file itself, with every link resolved: what's checked, shown and copied (a link in the workspace
+        // never reaches a file the forbidden list refuses).
+        let file: string;
+        try {
+          file = realpathSync(given);
+        } catch {
+          return { text: `There's no file at ${given}.`, isError: true };
+        }
+        for (const p of new Set([given, file])) {
+          const verdict = evaluate({ kind: "read", path: p }, { ...g, sandboxRoots: undefined });
+          if (verdict.tier === "deny")
+            return { text: `Refused: ${verdict.reason}. It's on the forbidden list, so no card can allow it.`, isError: true };
+        }
+        const stat = statSync(file);
+        if (!stat.isFile())
           return {
             text: `${file} is a folder: use_file takes one file. For a folder, use run_outside_sandbox (e.g. to copy it into your workspace).`,
             isError: true,
           };
         if (free(ctx.chatId, USE_FILE_TOOL, { path, reason })) return { text: `You have full access: read ${file} where it is.` };
         const act = async (): Promise<ToolResult> => {
-          const copy = copyInto(join(d.cwd, "files"), file);
+          const data = readSame(file, stat);
+          if (!data) return { text: `${file} changed since it was approved: ask again.`, isError: true };
+          const copy = copyInto(d.cwd, data, basename(file));
+          if (!copy) return { text: "Your workspace's files folder isn't a plain folder: the file wasn't copied.", isError: true };
           return { text: `Copied ${file} into your workspace: ${copy}. Read it there.` };
         };
-        return withApproval(d.approvals, ctx, USE_FILE_TOOL, { path, reason }, `Use this file: ${file} (${reason})`, act, {
-          kind: "use-files",
-        });
+        // The approval is for this very file: another one put at the same path before the copy isn't.
+        return withApproval(
+          d.approvals,
+          ctx,
+          USE_FILE_TOOL,
+          { path, reason, file, id: identity(stat) },
+          `Use this file: ${file} (${reason})`,
+          act,
+          {
+            kind: "use-files",
+          },
+        );
       },
     }),
   ];
 }
 
-/** Copies a file into a folder under its own name, or "name (2)" and so on when that's taken. */
-function copyInto(dir: string, file: string): string {
-  mkdirSync(dir, { recursive: true });
-  const ext = extname(file);
-  const stem = basename(file, ext);
-  let target = join(dir, basename(file));
-  for (let i = 2; existsSync(target); i++) target = join(dir, `${stem} (${i})${ext}`);
-  copyFileSync(file, target);
-  return target;
+/** A file's identity: another file put at its path has another. */
+function identity(s: Stats): string {
+  return `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}`;
+}
+
+/** The file's bytes, when it's still the approved one (no link in the way); else undefined. */
+function readSame(file: string, approved: Stats): Buffer | undefined {
+  let fd: number;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const now = fstatSync(fd);
+    return now.isFile() && identity(now) === identity(approved) ? readFileSync(fd) : undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Writes a file into the workspace's files/ under its own name, or "name (2)" and so on when that's taken. Never
+ * through a link: a files/ that's a link (or anything but a folder) gets nothing, and undefined is returned.
+ */
+function copyInto(workspace: string, data: Buffer, name: string): string | undefined {
+  const dir = join(workspace, "files");
+  const there = lstatSync(dir, { throwIfNoEntry: false });
+  if (!there) mkdirSync(dir);
+  else if (!there.isDirectory()) return undefined;
+  const ext = extname(name);
+  const stem = basename(name, ext);
+  for (let i = 1; ; i++) {
+    const file = i === 1 ? name : `${stem} (${i})${ext}`;
+    try {
+      if (copyInside(workspace, `files/${file}`, data)) return join(dir, file);
+    } catch {
+      return undefined;
+    }
+  }
 }
 
 function clip(s: string): string {
