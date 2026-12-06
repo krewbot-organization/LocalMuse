@@ -198,3 +198,10 @@ test("a model the person runs gets a memory snapshot and changes as notes; cloud
   expect(local()).toContain("Lives in Rome");
   expect(snap.notes("chat")).toEqual([]);
 });
+
+test("every model: the Mac's apps through mac_* tools, and 'keep an eye on' means tracking (seen 2026-12-06: local models missed both)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { paired: ["mac"], runsOn: "mac" });
+  expect(text).toContain("For reminders, calendar, notes and the Mac's other apps, use mac_* tools, not shell or osascript.");
+  expect(text).toContain('"Keep an eye on X" or "watch X" means tracking it: call track.');
+});
