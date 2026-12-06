@@ -444,10 +444,6 @@ export function buildRouter(s: Services): RpcRouter {
     await s.settings.setModelServer(trimmed, key);
     return { info: s.info() };
   });
-  r.on("localModel.resumeDownload", () => {
-    s.localModel.resumeDownload();
-    return { info: s.info() };
-  });
   r.on("settings.modelHosting", async ({ provider, model }) => {
     const hosting = await s.modelCatalog.hosting(provider, model);
     return hosting ? { hosting } : {};

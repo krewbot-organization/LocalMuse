@@ -997,8 +997,6 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
         public var received: Int64
         public var total: Int64
         public var etaSeconds: Double?
-        /// "expensive_network" (it asks before going on) or "low_disk"; a string so newer reasons decode.
-        public var paused: String?
     }
     /// The person's own OpenAI-compatible model server (settings.json `localModel.url`).
     public struct Server: Codable, Hashable, Sendable {
@@ -1026,7 +1024,7 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
         return models.first { $0.id == id }
     }
 
-    /// Getting the model ready: downloading (or paused) or loading. The chat shows a card meanwhile.
+    /// Getting the model ready: downloading or loading. The chat shows a card meanwhile.
     public var isPreparing: Bool { state == "downloading" || state == "loading" || download != nil }
 
     /// The download in one line: "Downloading Gemma 4 26B · 6.2 of 14.4 GB · about 12 min".
@@ -1034,12 +1032,7 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
         guard let d = download else { return nil }
         let name = models.first { $0.id == d.modelId }?.name ?? d.modelId
         let amount = String(format: "%.1f of %.1f GB", Double(d.received) / 1e9, Double(d.total) / 1e9)
-        switch d.paused {
-        case "expensive_network": return "Paused on a metered network · \(name) · \(amount)"
-        case "low_disk": return "Paused: not enough free space on the Mac · \(name) · \(amount)"
-        case _?: return "Paused · \(name) · \(amount)"
-        case nil: return "Downloading \(name) · \(amount)" + (d.etaSeconds.map { " · \(Self.about($0))" } ?? "")
-        }
+        return "Downloading \(name) · \(amount)" + (d.etaSeconds.map { " · \(Self.about($0))" } ?? "")
     }
 
     /// Testing hooks the Mac app hands its server when set (e.g. by `launchctl setenv`): a test model instead of

@@ -845,8 +845,6 @@ export const Methods = {
     params: Type.Object({ url: Type.String({ maxLength: 500 }), key: Type.Optional(Type.String({ maxLength: 2000 })) }),
     result: Info,
   },
-  /** The download paused on an expensive network goes on anyway (the person said yes). */
-  "localModel.resumeDownload": { params: Type.Object({}), result: Info },
   "settings.setAssistantName": { params: Type.Object({ name: Type.String({ minLength: 1, maxLength: 60 }) }), result: Info },
   /**
    * A generated name to offer ("Another name" in setup), not saved. `avoid`: the names of the device's other

@@ -622,10 +622,6 @@ public extension Connection {
     func setLocalModelServer(url: String, key: String?) async throws -> ServerInfo {
         try await call("localModel.setServer", ModelServerParams(url: url, key: key), as: InfoResult.self).info
     }
-    /// "Download anyway": the person said yes to downloading on a metered network.
-    func resumeLocalModelDownload() async throws -> ServerInfo {
-        try await call("localModel.resumeDownload", EmptyParams(), as: InfoResult.self).info
-    }
     /// The Mac app's screen locked or unlocked, on the connection that registered the Mac tools.
     func macSetLocked(_ locked: Bool) async throws {
         _ = try await call("mac.setLocked", ["locked": locked], as: OkResult.self)

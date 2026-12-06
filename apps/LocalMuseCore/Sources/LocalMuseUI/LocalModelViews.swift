@@ -85,62 +85,34 @@ struct LocalModelList: View {
     }
 }
 
-/// The download (with "Download anyway" when it waits on a metered network) or the loading.
+/// The download or the loading.
 struct LocalModelProgress: View {
-    let session: Session
     let info: LocalModelInfo
-    @State private var resuming = false
-    @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let d = info.download {
                 Text(info.downloadLine ?? "").font(.callout).fixedSize(horizontal: false, vertical: true)
                 ProgressView(value: Double(d.received), total: Double(max(d.total, d.received, 1)))
-                    .tint(d.paused == nil ? MuseTheme.accent : .orange)
-                switch d.paused {
-                case "expensive_network":
-                    Text("This network is marked as metered or Low Data, so the download waits for another one.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button("Download anyway") { resume() }
-                        .buttonStyle(MusePrimaryButtonStyle())
-                        .disabled(resuming || !session.isConnected)
-                        .accessibilityIdentifier("localModel.downloadAnyway")
-                case "low_disk":
-                    Text("Free up space on the Mac to go on: the model needs \(LocalModelInfo.size(d.total)) and 2 GB to spare.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                default:
-                    EmptyView()
-                }
+                    .tint(MuseTheme.accent)
             } else if info.state == "loading" {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Loading the model…").font(.callout)
                 }
             }
-            if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
-        }
-    }
-
-    private func resume() {
-        resuming = true
-        error = nil
-        Task {
-            defer { resuming = false }
-            do { try await session.resumeLocalModelDownload() } catch { self.error = error.localizedDescription }
         }
     }
 }
 
 /// The chat's card while the model on the Mac downloads or loads: messages sent meanwhile wait for it.
 struct LocalModelCard: View {
-    let session: Session
     let info: LocalModelInfo
 
     var body: some View {
-        MuseChatCard(title: info.download?.paused != nil ? "Download paused" : "Getting the model ready",
+        MuseChatCard(title: "Getting the model ready",
                      symbol: info.download != nil ? "arrow.down.circle" : "cpu") {
-            LocalModelProgress(session: session, info: info)
+            LocalModelProgress(info: info)
             Text("Messages you send now wait, and are answered once it's ready.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -162,7 +134,7 @@ struct LocalModelSections: View {
                 if !local.available {
                     Label(local.reason ?? "This Mac can't run a model.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.secondary)
                 }
-                if local.isPreparing { LocalModelProgress(session: session, info: local) }
+                if local.isPreparing { LocalModelProgress(info: local) }
                 if local.state == "error", let e = local.error {
                     Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
                 }

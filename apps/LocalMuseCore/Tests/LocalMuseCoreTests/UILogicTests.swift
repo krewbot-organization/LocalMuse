@@ -88,8 +88,7 @@ final class UILogicTests: XCTestCase {
         local.available = false
         local.reason = "Needs an Apple Silicon Mac with 16 GB of memory or more"
         XCTAssertEqual(local.pitch, local.reason)
-        local.download?.paused = "expensive_network"
-        XCTAssertEqual(local.downloadLine, "Paused on a metered network · Gemma 4 26B · 6.2 of 14.4 GB")
+        XCTAssertEqual(local.downloadLine, "Downloading Gemma 4 26B · 6.2 of 14.4 GB · about 12 min", "on any network: no pause")
         XCTAssertEqual(LocalModelInfo.about(30), "less than a minute")
         XCTAssertEqual(LocalModelInfo.about(3900), "about 1 h 5 min")
         XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, the free models, or a model on your Mac or your own server.")

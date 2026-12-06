@@ -45,11 +45,6 @@ export interface LocalModelDeps {
   /** The bundled llama-server, if this build has one. */
   binary?: string;
   hardware?: Hardware;
-  /**
-   * The Mac's network is one macOS marks expensive or Low Data: a download waits for the person's yes.
-   * TODO: ask the Mac app (it knows NWPath.isExpensive / isConstrained); until then downloads never pause for it.
-   */
-  expensiveNetwork?(): Promise<boolean>;
   first(session: string | undefined): boolean;
   activity(session: string | undefined, waiting: boolean): void;
   now?(): number;
@@ -66,9 +61,6 @@ export class LocalModel {
   private progress?: NonNullable<LocalModelInfo["download"]> & { startedAt: number; startedFrom: number };
   private loaded?: { spec: LocalModelSpec; llama: Loaded; target: GateTarget };
   private pending?: Promise<GateTarget>;
-  /** Set while a download waits for the person's yes on an expensive network. */
-  private resume?: () => void;
-  private allowExpensive = false;
   private lastCrash = 0;
   private lastUsed = 0;
   private stopping = new WeakSet<Loaded>();
@@ -217,49 +209,24 @@ export class LocalModel {
     const startedAt = this.now();
     this.progress = { modelId: m.id, received: 0, total: m.sizeBytes, startedAt, startedFrom: 0 };
     this.set("downloading");
-    if (!this.allowExpensive && (await this.d.expensiveNetwork?.())) await this.pause("expensive_network");
-    for (;;) {
-      try {
-        await download(modelUrl(m), this.file(m), {
-          sha256: m.sha256,
-          size: m.sizeBytes,
-          signal: new AbortController().signal,
-          onProgress: (received, total) => {
-            const p = this.progress!;
-            if (!p.received && received) p.startedFrom = received; // resumed: the speed counts from here
-            const rate = (received - p.startedFrom) / Math.max(1, (this.now() - p.startedAt) / 1000);
-            this.progress = { ...p, received, total, ...(rate > 0 && total ? { etaSeconds: Math.round((total - received) / rate) } : {}) };
-            this.d.changed();
-          },
-        });
-        break;
-      } catch (err) {
-        if (!(err instanceof LowDiskError)) throw err;
-        await this.pause("low_disk");
-      }
+    // On any network: the card's size and time say what it takes. Without room it ends in NO_ROOM, tried again
+    // with the next message.
+    try {
+      await download(modelUrl(m), this.file(m), {
+        sha256: m.sha256,
+        size: m.sizeBytes,
+        signal: new AbortController().signal,
+        onProgress: (received, total) => {
+          const p = this.progress!;
+          if (!p.received && received) p.startedFrom = received; // resumed: the speed counts from here
+          const rate = (received - p.startedFrom) / Math.max(1, (this.now() - p.startedAt) / 1000);
+          this.progress = { ...p, received, total, ...(rate > 0 && total ? { etaSeconds: Math.round((total - received) / rate) } : {}) };
+          this.d.changed();
+        },
+      });
+    } finally {
+      this.progress = undefined;
     }
-    this.progress = undefined;
-  }
-
-  /** The download waits until localModel.resumeDownload (the person's yes, or room made on the disk). */
-  private async pause(why: "expensive_network" | "low_disk") {
-    this.progress = { ...this.progress!, paused: why };
-    if (why === "low_disk") this.error = NO_ROOM;
-    this.d.changed();
-    await new Promise<void>((r) => (this.resume = r));
-    this.error = undefined;
-    const { paused: _, ...p } = this.progress!;
-    this.progress = p as typeof this.progress;
-    this.d.changed();
-  }
-
-  /** "Download anyway" (an expensive network), or try again after freeing disk space. */
-  resumeDownload() {
-    this.allowExpensive = true;
-    const r = this.resume;
-    this.resume = undefined;
-    r?.();
-    if (!r) this.prepare();
   }
 
   private async crashed(target: GateTarget): Promise<void> {

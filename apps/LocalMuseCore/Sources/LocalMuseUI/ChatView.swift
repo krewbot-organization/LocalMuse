@@ -215,7 +215,7 @@ struct ChatView: View {
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         if let local = preparingModel {
-                            LocalModelCard(session: session, info: local)
+                            LocalModelCard(info: local)
                                 .frame(maxWidth: 420, alignment: .leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.top, 10)

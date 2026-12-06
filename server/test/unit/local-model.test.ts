@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advised, fits, gpuLimit, LOCAL_MODELS, recommended } from "../../src/runtime/local/models.ts";
-import { LocalModel, modelServerUrlProblem } from "../../src/runtime/local/local-model.ts";
+import { LocalModel, modelServerUrlProblem, NO_ROOM } from "../../src/runtime/local/local-model.ts";
 import { startLlama } from "../../src/runtime/local/llama-server.ts";
 import { download, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
 import { LocalGate } from "../../src/runtime/local/gate.ts";
@@ -240,6 +240,33 @@ test("a call that waited for the load: the model shows as loading until that cal
     for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
   }
 }, 30_000);
+
+// The download runs on any network; without room on the disk it ends in an error the next message tries again
+// (it used to pause for an answer the apps had no button for).
+test("a download without room on the disk ends in an error, not a pause", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-room-"));
+  const env = { URL: "http://127.0.0.1:1/big.gguf", SHA256: "00".repeat(32), SIZE: String(1e17) };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  const lm = new LocalModel({
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: { appleSilicon: true, memoryGB: 24, gpuLimitBytes: 1e18 },
+    first: () => true,
+    activity() {},
+  });
+  try {
+    expect(await Promise.race([lm.ready().catch((e: Error) => e.message), Bun.sleep(2000).then(() => "still waiting")])).toBe(NO_ROOM);
+    expect([lm.info().state, lm.info().download]).toEqual(["error", undefined]);
+  } finally {
+    lm.stop();
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+});
 
 // Seen with Qwen 3.5 9B on a test Mac: thinking on, a reply ended with a stray "</think>" and a broken tool call.
 test("Qwen 3.5 9B starts with thinking off; the others keep their template's default", async () => {

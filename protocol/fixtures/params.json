@@ -530,6 +530,5 @@
   "localModel.setServer": {
     "url": "http://ollama:11434",
     "key": "sk-local-example"
-  },
-  "localModel.resumeDownload": {}
+  }
 }

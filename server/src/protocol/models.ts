@@ -1269,11 +1269,6 @@ export const LocalModelInfo = Type.Object({
       received: Type.Integer(),
       total: Type.Integer(),
       etaSeconds: Type.Optional(Type.Integer()),
-      paused: Type.Optional(
-        Type.Union([Type.Literal("expensive_network"), Type.Literal("low_disk")], {
-          description: "expensive_network: waits for localModel.resumeDownload (the person said yes) or another network",
-        }),
-      ),
     }),
   ),
   keepLoaded: Type.Boolean({ description: "settings.json localModel.keepLoaded (default true); false: unloaded after 10 minutes unused" }),
