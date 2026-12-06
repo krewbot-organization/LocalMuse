@@ -2,7 +2,7 @@
 // what's put there runs later outside the sandbox. Installs go through run_outside_sandbox's card, and the agent is
 // told so when one is blocked. Run under the real profile (macOS only), with a throwaway file name, removed after.
 import { describe, expect, test } from "bun:test";
-import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sandboxHint } from "../../src/permissions/access.ts";
@@ -41,6 +41,10 @@ describe.skipIf(process.platform !== "darwin")("the install folders, sandboxed",
         expect(existsSync(`${dir}/${name}`)).toBe(false);
       }
       expect(run(`echo x > '${tmpdir()}/${name}'`).exitCode).toBe(0);
+      // ~/Applications (an Always by path covers apps there) is in the home folder, closed too.
+      mkdirSync(join(home, "Applications"));
+      expect(run(`echo x > '${home}/Applications/${name}'`).exitCode).not.toBe(0);
+      expect(existsSync(join(home, "Applications", name))).toBe(false);
       expect(tried).toBeGreaterThan(0); // /Users/Shared is writable on every Mac
     } finally {
       for (const folder of INSTALL_FOLDERS) for (const d of [folder, `${folder}/bin`]) rmSync(`${d}/${name}`, { force: true });
