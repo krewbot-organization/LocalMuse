@@ -50,13 +50,12 @@ struct VaultCard: View {
                 }
             }
         }
-        // The vault is the owner's on a shared assistant (security review 2026-12-06).
+        Button("Add to the vault…", systemImage: "plus") { adding = true }
+            .buttonStyle(MuseSecondaryButtonStyle())
+            .disabled(!session.isConnected)
+        // A guest adds its own; replacing or removing what's saved is the owner's (security review 2026-12-06).
         if session.isGuestHere {
-            Text("This assistant is shared with you: only its owner changes the vault.").font(.caption).foregroundStyle(.secondary)
-        } else {
-            Button("Add to the vault…", systemImage: "plus") { adding = true }
-                .buttonStyle(MuseSecondaryButtonStyle())
-                .disabled(!session.isConnected)
+            Text("This assistant is shared with you: only its owner replaces or removes what's saved.").font(.caption).foregroundStyle(.secondary)
         }
         if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
     }
@@ -88,8 +87,6 @@ struct VaultRequestCard: View {
                 if let reason = req.reason { Text(reason).foregroundStyle(.secondary) }
                 if card.done == true {
                     Label("Saved", systemImage: "checkmark.circle").foregroundStyle(MuseTheme.sage)
-                } else if session.isGuestHere {
-                    Text("This assistant is shared with you: only its owner can add this to the vault.").foregroundStyle(.secondary)
                 } else {
                     Button(req.kind == .login ? "Enter login…" : "Enter secret…") { open = true }
                         .buttonStyle(MusePrimaryButtonStyle())

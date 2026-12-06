@@ -12,8 +12,12 @@ beforeAll(async () => {
     addDevice(name: string, platform: string, isHost: boolean): Promise<{ token: string }>;
   };
   guest = await t.connect(t.baseUrl, (await devices.addDevice("Guest's iPhone", "iphone", false)).token);
-  const account = t.app.services.account as unknown as { roleOf: (d: { name?: string }) => string | undefined };
+  const account = t.app.services.account as unknown as {
+    roleOf: (d: { name?: string }) => string | undefined;
+    macAccount: (d: { name?: string }) => string;
+  };
   account.roleOf = (d) => (d.name === "Guest's iPhone" ? "guest" : "owner");
+  account.macAccount = (d) => (d.name === "Guest's iPhone" ? "guest-account" : "");
   await t.host.call("settings.setAlpha", { id: "friends", enabled: true });
 }, 30_000);
 afterAll(async () => {
@@ -22,14 +26,16 @@ afterAll(async () => {
 
 const OWNER_ONLY = "only its owner can do that";
 
-test("a guest can't change the model, keys, vault, sharing or turn full access on", async () => {
+test("a guest can't change the model provider, keys, the owner's vault, sharing or turn full access on", async () => {
+  await t.host.call("vault.set", { name: "owners-key", kind: "secret", value: "v" });
   const calls: Array<[string, Record<string, unknown>]> = [
     ["settings.setModel", { provider: "anthropic", token: "sk-ant-api03-guest-test" }],
+    ["settings.setModel", { provider: "openrouter" }],
     ["settings.signIn.start", { provider: "claude-subscription", here: true }],
     ["settings.setSearchKey", { service: "tavily", key: "tvly-guest-test-key" }],
     ["settings.setMetricsToken", { token: "metrics-guest-test-token" }],
-    ["vault.set", { name: "x", kind: "secret", site: "example.com", value: "v" }],
-    ["vault.remove", { name: "x" }],
+    ["vault.set", { name: "owners-key", kind: "secret", value: "replaced" }],
+    ["vault.remove", { name: "owners-key" }],
     ["friends.createInvite", { label: "Sam" }],
     ["friends.setSharing", { friendId: "f1", sharing: {} }],
     ["friends.remove", { friendId: "f1" }],
@@ -38,6 +44,37 @@ test("a guest can't change the model, keys, vault, sharing or turn full access o
   for (const [method, params] of calls) await expect(guest.call(method as never, params as never), method).rejects.toThrow(OWNER_ONLY);
   // Turning it off is anyone's: it only narrows.
   await guest.call("settings.setFullAccess", { enabled: false });
+  // A guest picks the model within the owner's provider, and saves its own logins.
+  const provider = (await t.host.call("server.info", {})).model.provider!;
+  await expect(guest.call("settings.setModel", { provider: provider as never, model: "guest-picked-model" })).resolves.toBeDefined();
+  expect(
+    (await guest.call("vault.set", { name: "guests-shop", kind: "login", site: "shop.example", username: "g", password: "p" })).entries.map(
+      (e) => e.name,
+    ),
+  ).toContain("guests-shop");
+});
+
+test("a model key asked for in a guest's chat goes to the owner, who alone can fill it", async () => {
+  const chatId = (await guest.call("chats.create", {})).chat.id;
+  const tool = {
+    name: "mcp__krewbot__request_secret",
+    input: { kind: "model-token", provider: "anthropic", reason: "The key stopped working" },
+  };
+  t.fake.enqueue({ tools: [tool] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+  const { message } = await guest.call("messages.send", { chatId, text: "why don't you answer?" });
+  await t.host.waitFor(
+    (e) => e.type === "message.upserted" && e.message.chatId === chatId && e.message.id !== message.id && e.message.status === "complete",
+    60_000,
+  );
+  await t.app.services.turns.idle(chatId);
+  const cardIn = (id: string) =>
+    t.app.services.chats
+      .listMessages(id, { limit: 200 })
+      .messages.find((m) => m.parts.some((p) => p.type === "card" && p.card === "secret_request"));
+  expect(cardIn(chatId)).toBeUndefined();
+  const card = cardIn(t.mainChatId)!;
+  expect(card).toBeDefined();
+  await expect(guest.call("secrets.submit", { messageId: card.id, value: "sk-ant-api03-guest-test" })).rejects.toThrow(OWNER_ONLY);
 });
 
 test("a guest answers a card, Always included, but can't turn full access on from it", async () => {

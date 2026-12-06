@@ -411,7 +411,7 @@ struct SettingsPageView: View {
                 }
             }
             if session.isGuestHere {
-                Text("This assistant is shared with you: only its owner changes the model.")
+                Text("This assistant is shared with you: only its owner changes the provider and its key.")
                     .font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("model.ownerOnly")
             }
@@ -448,7 +448,6 @@ struct SettingsPageView: View {
                 Text(p == .chatgptSubscription ? "Used in your chats."
                      : p.picksFromList ? "Used in your chats. Opus is the most capable and uses your plan faster; Haiku is the quickest."
                      : modelMenusAbove ? "Used in your chats. Search by name and pick one, or type a model's ID and press Return."
-                     : session.isGuestHere ? "Used in your chats."
                      : "Used in your chats. Change it with Change… above.")
             }
             Section {
@@ -768,7 +767,7 @@ struct SettingsPageView: View {
 
     /// The provider in use is signed in or has its key saved: its models are picked here, from a menu (a short list:
     /// Anthropic's, a ChatGPT plan's) or a searched list (owner, 2026-12-02: every provider has one).
-    private var modelMenusAbove: Bool { currentProvider != nil && session.info?.model.status != .notConfigured && !session.isGuestHere }
+    private var modelMenusAbove: Bool { currentProvider != nil && session.info?.model.status != .notConfigured }
 
     /// The model menus start from what the assistant uses, and follow it when it changes (Change…, another device).
     private func syncModelChoice() {

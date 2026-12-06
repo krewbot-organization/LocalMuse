@@ -162,7 +162,11 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
         if (unencrypted) return { text: `${unencrypted}.`, isError: true };
         const saved = servers && s.mailAccounts.savedServers(a.email!);
         const previousServers = saved && !sameServers(saved, servers) ? saved : undefined;
-        s.chats.addMessage(ctx.chatId, "system", [
+        // The model's key and the search key are the owner's (security review 2026-12-06): asked in a guest's chat,
+        // the card goes to the owner's main chat, with a notification.
+        const toOwner = (a.kind === "model-token" || a.kind === "tavily-key") && s.chats.askerOf(ctx.chatId) !== "";
+        const chatId = toOwner ? s.chats.mainChatId() : ctx.chatId;
+        s.chats.addMessage(chatId, "system", [
           {
             type: "card",
             card: "secret_request",
@@ -180,6 +184,20 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
             },
           },
         ]);
+        if (toOwner) {
+          s.events.publish({
+            type: "alert",
+            chatId,
+            title: s.settings.assistantName,
+            body:
+              a.kind === "model-token"
+                ? "A guest's chat needs a new model key: open the card."
+                : "A guest's chat needs the Tavily key: open the card.",
+          });
+          return {
+            text: `A guest can't set the ${a.kind}: the card went to the assistant's owner. Tell the user their owner was asked to fix it.`,
+          };
+        }
         return {
           text: `A card for the ${a.kind} is showing in the chat. Carry on; check krewbot_status later.`,
         };

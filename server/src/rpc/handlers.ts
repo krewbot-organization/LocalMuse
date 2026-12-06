@@ -403,7 +403,8 @@ export function buildRouter(s: Services): RpcRouter {
   });
 
   r.on("settings.setModel", async ({ provider, token, model, fastModel, voiceModel }, { device }) => {
-    ownerOnly(device);
+    // A guest picks models, the owner the provider and its key.
+    if (provider !== s.settings.file.value.model?.provider || token?.trim()) ownerOnly(device);
     s.critical.announce(device, "Changing the model");
     if (!model && PROVIDERS[provider].engine === "opencode" && !PROVIDERS[provider].defaultModel)
       throw new RpcError(-32602, `Choose a model for ${PROVIDERS[provider].label}`);
@@ -553,6 +554,9 @@ export function buildRouter(s: Services): RpcRouter {
   // Request cards tell the agent when the user finishes them, so it can carry on (never with the values).
   const tellAgent = (chatId: string, text: string) => void s.turns.sendSystem(chatId, text, { hidden: true });
   r.on("secrets.submit", async ({ messageId, value, confirmServers }, { device }) => {
+    // The model's key and the search key are the owner's; a guest's mail password is its own.
+    const kind = findCard(s.chats, messageId, "secret_request").card.secret?.kind;
+    if (kind === "model-token" || kind === "tavily-key") ownerOnly(device);
     const message = await submitSecret(s, device, messageId, value, confirmServers);
     const secret = message.parts.find((p) => p.type === "card" && p.card === "secret_request");
     const what = secret?.type === "card" ? secretLabel(secret.secret) : "the secret";
@@ -836,7 +840,8 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("vault.list", () => ({ entries: s.vault.list() }));
   r.on("vault.set", async ({ messageId, ...p }, { device }) => {
-    ownerOnly(device);
+    // A guest adds its own logins and secrets; replacing one already saved is the owner's.
+    if (s.vault.list().some((e) => e.name === p.name)) ownerOnly(device);
     // Check first: a bad card id saves nothing.
     const card = messageId ? findCard(s.chats, messageId, "vault_request") : undefined;
     const input: VaultInput =
