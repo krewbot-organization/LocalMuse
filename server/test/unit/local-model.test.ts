@@ -2,11 +2,11 @@
 // checksum, disk), the queue's order, the memory notes, and OpenCode's provider entry.
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advised, fits, gpuLimit, LOCAL_MODELS, recommended } from "../../src/runtime/local/models.ts";
-import { modelServerUrlProblem } from "../../src/runtime/local/local-model.ts";
+import { LocalModel, modelServerUrlProblem } from "../../src/runtime/local/local-model.ts";
 import { download, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
 import { LocalGate } from "../../src/runtime/local/gate.ts";
 import { lineDiff } from "../../src/memory/snapshot.ts";
@@ -146,6 +146,48 @@ test("the queue: one slot; the person's chat goes before background calls; waiti
   expect(gate.busy).toBe(false);
   upstream.stop(true);
 });
+
+// Seen on a base M2: the card went once llama-server had loaded, and the first reply then read KrewBot's prompt
+// for minutes behind only typing dots.
+test("a call that waited for the load: the model shows as loading until that call is done", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-load-"));
+  const weights = Buffer.from("tiny weights");
+  mkdirSync(join(dataDir, "models"));
+  writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+  const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  const lm = new LocalModel({
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: { appleSilicon: true, memoryGB: 24, gpuLimitBytes: 16 * GB },
+    first: () => true,
+    activity() {},
+  });
+  try {
+    const res = await lm.gate.handle(
+      new Request("http://x/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "test", stream: true, messages: [{ role: "user", content: "hi" }] }),
+      }),
+      "/v1/chat/completions",
+    );
+    expect(lm.info().state).toBe("loading");
+    expect(await res.text()).toContain("Hello from the Mac.");
+    expect(lm.info().state).toBe("ready");
+    // Loaded with no call waiting (picked in Settings): ready at once.
+    lm.unload();
+    await lm.ready();
+    expect(lm.info().state).toBe("ready");
+  } finally {
+    lm.stop();
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+}, 30_000);
 
 test("a memory note says the lines added and removed", () => {
   expect(lineDiff("# M\n- a\n- b\n", "# M\n- a\n- c\n")).toBe("+ - c\n- - b");

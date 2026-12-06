@@ -83,7 +83,10 @@ export class LocalModel {
       first: d.first,
       activity: d.activity,
       slotsDir: join(this.dir, "slots"),
-      used: () => (this.lastUsed = this.now()),
+      used: () => {
+        this.lastUsed = this.now();
+        if (this.loaded && this.state === "loading") this.set("ready");
+      },
     });
     this.timer = setInterval(() => this.idleCheck(), 60_000);
     this.timer.unref?.();
@@ -199,7 +202,9 @@ export class LocalModel {
         this.loaded = undefined;
         this.set("idle");
       });
-      this.set("ready");
+      // A call waited for the load: it first reads KrewBot's whole prompt (minutes on a base chip), so the chat's
+      // card says the model is loading until that call is done.
+      this.set(this.gate.busy ? "loading" : "ready");
       return target;
     } catch (err) {
       this.error = err instanceof LowDiskError ? NO_ROOM : err instanceof Error ? err.message : String(err);

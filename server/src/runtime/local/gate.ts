@@ -44,6 +44,8 @@ export class LocalGate {
   private queue: Waiter[] = [];
   /** The llama-server these slots belong to: a new one starts empty. */
   private target?: GateTarget;
+  /** Calls waiting for the download or the load. */
+  private waiting = 0;
 
   constructor(private readonly d: GateDeps) {}
 
@@ -52,11 +54,14 @@ export class LocalGate {
     const session = req.headers.get("x-opencode-session") ?? undefined;
     this.d.activity(session, true);
     let target: GateTarget;
+    this.waiting++;
     try {
       target = await this.d.ready();
     } catch (err) {
       this.d.activity(session, false);
       return modelError(err instanceof Error ? err.message : String(err));
+    } finally {
+      this.waiting--;
     }
     if (req.method !== "POST") return this.forward(target, path, req.method, undefined);
     const body = (await req.json()) as Record<string, unknown>;
@@ -218,9 +223,9 @@ export class LocalGate {
     });
   }
 
-  /** A call runs or waits for a slot. */
+  /** A call runs, or waits for the model or a slot. */
   get busy(): boolean {
-    return this.queue.length > 0 || this.slots.some((s) => s.busy);
+    return this.waiting > 0 || this.queue.length > 0 || this.slots.some((s) => s.busy);
   }
 
   /** The slot caches are llama-server's: a new one (another model) starts without them. */

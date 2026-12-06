@@ -105,7 +105,15 @@ struct ChatView: View {
     /// Muse is working and her reply isn't the last message (none yet, or a notice or card came after it), or a
     /// message is on its way to her: her thinking dots at the bottom.
     private var waiting: Bool { typing == .bottom }
-    private var typing: Typing { Self.typing(messages, busy: chat.busy, sending: session.isSending(in: chat.id)) }
+    private var typing: Typing {
+        Self.typing(messages, busy: chat.busy, sending: session.isSending(in: chat.id), preparing: preparingModel != nil)
+    }
+    /// The model on the Mac downloading or loading: what's sent meanwhile waits for it, and its card says so.
+    private var preparingModel: LocalModelInfo? {
+        guard !readOnly, session.info?.model.provider == ModelProvider.macLocal.rawValue,
+              let local = session.info?.localModel, local.isPreparing else { return nil }
+        return local
+    }
 
     /// Where the reply's one set of typing dots goes.
     enum Typing: Equatable { case none, bottom, inMessage(String) }
@@ -114,7 +122,10 @@ struct ChatView: View {
     /// mid-reply goes after the reply's agent message, which is still streaming with no text yet; that message
     /// kept its own dots after its tool group while the bottom ones showed too). Only the last message shows
     /// them itself: an agent message still streaming with no text yet.
-    static func typing(_ messages: [Message], busy: Bool, sending: Bool) -> Typing {
+    /// While the model on the Mac gets ready, its card is the sign: no dots (seen on a test Mac: dots for minutes
+    /// under the download read as the assistant typing all that time).
+    static func typing(_ messages: [Message], busy: Bool, sending: Bool, preparing: Bool = false) -> Typing {
+        if preparing { return .none }
         if let last = messages.last, last.author == .agent, last.status == .streaming {
             return last.text.isEmpty ? .inMessage(last.id) : .none
         }
@@ -203,9 +214,7 @@ struct ChatView: View {
                                 .padding(.top, messages.last?.author == .user ? 0 : 10)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-                        // The model on the Mac downloading or loading: what's sent meanwhile waits for it.
-                        if !readOnly, session.info?.model.provider == ModelProvider.macLocal.rawValue,
-                           let local = session.info?.localModel, local.isPreparing {
+                        if let local = preparingModel {
                             LocalModelCard(session: session, info: local)
                                 .frame(maxWidth: 420, alignment: .leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)

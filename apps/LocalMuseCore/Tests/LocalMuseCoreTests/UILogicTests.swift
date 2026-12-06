@@ -296,6 +296,10 @@ final class UILogicTests: XCTestCase {
         // Not started yet, or done.
         XCTAssertEqual(ChatView.typing([ask], busy: true, sending: false), .bottom)
         XCTAssertEqual(ChatView.typing([ask, m("a1", .agent, text: "Done")], busy: false, sending: false), .none)
+        // The model on the Mac downloading or loading: its card instead, and the empty reply isn't shown.
+        XCTAssertEqual(ChatView.typing([ask], busy: true, sending: true, preparing: true), .none)
+        XCTAssertEqual(ChatView.typing([ask, reply], busy: true, sending: false, preparing: true), .none)
+        XCTAssertEqual(ChatView.shown([ask, reply], typing: .none).map(\.id), ["u1"])
     }
 
     /// Seen 2026-11-25 on the iPhone: a reply with no word yet showed as an empty bubble above a scheduled task's
