@@ -571,6 +571,8 @@ public struct VaultEntry: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: Int64
     public var updatedAt: Int64
     public var lastUsedAt: Int64?
+    /// A guest's device can't replace or remove it: the owner's, or another guest's.
+    public var readOnly: Bool?
     public var id: String { name }
 }
 

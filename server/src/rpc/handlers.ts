@@ -30,6 +30,8 @@ import { COMPACT_AT, modelName, type ModelUsage } from "../telemetry/usage.ts";
 /** Wire every protocol method to the services. Kept thin: logic lives in the services. */
 const log = logger("rpc");
 
+import type { VaultEntry } from "../protocol/models.ts";
+
 export function buildRouter(s: Services): RpcRouter {
   const r = new RpcRouter();
   /**
@@ -838,27 +840,30 @@ export function buildRouter(s: Services): RpcRouter {
       throw RpcError.notFound("Mac tool call");
     return { ok: true as const };
   });
-  r.on("vault.list", () => ({ entries: s.vault.list() }));
+  // A guest's device sees which entries it can't replace or remove: the owner's and other guests' (security review
+  // 2026-12-06).
+  const vaultFor = (device: { account?: string }, entries: VaultEntry[]) => {
+    const by = s.account.macAccount(device);
+    return by ? entries.map((e) => (s.vault.canChange(e.name, by) ? e : { ...e, readOnly: true })) : entries;
+  };
+  r.on("vault.list", (_, { device }) => ({ entries: vaultFor(device, s.vault.list()) }));
   r.on("vault.set", async ({ messageId, ...p }, { device }) => {
-    // A guest adds its own logins and secrets; replacing one already saved is the owner's.
-    if (s.vault.list().some((e) => e.name === p.name)) ownerOnly(device);
     // Check first: a bad card id saves nothing.
     const card = messageId ? findCard(s.chats, messageId, "vault_request") : undefined;
     const input: VaultInput =
       p.kind === "secret"
         ? { name: p.name, kind: "secret", site: p.site, value: p.value ?? "" }
         : { name: p.name, kind: "login", site: p.site, username: p.username ?? "", password: p.password ?? "" };
-    const entries = await s.vault.set(input);
+    const entries = vaultFor(device, await s.vault.set(input, s.account.macAccount(device)));
     if (card && !card.card.done) {
       completeCard(s.chats, card);
       tellAgent(card.message.chatId, `The user saved "${input.name}" to the vault (${input.kind}). Carry on.`);
     }
     return { entries };
   });
-  r.on("vault.remove", async ({ name }, { device }) => {
-    ownerOnly(device);
-    return { entries: await s.vault.remove(name) };
-  });
+  r.on("vault.remove", async ({ name }, { device }) => ({
+    entries: vaultFor(device, await s.vault.remove(name, s.account.macAccount(device))),
+  }));
   r.on("usage.get", () => {
     const named = (rows: ModelUsage[]) =>
       rows.map((m) => {

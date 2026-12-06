@@ -434,6 +434,14 @@ final class FixtureTests: XCTestCase {
         }
     }
 
+    /// A guest's device sees which vault entries it can't replace or remove (security review 2026-12-06).
+    func testVaultEntryReadOnly() throws {
+        let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
+        let data = try JSONSerialization.data(withJSONObject: raw["vault.list"]!)
+        let entries = try JSONDecoder().decode(VaultResult.self, from: data).entries
+        XCTAssertEqual(entries.map(\.readOnly), [true, nil])
+    }
+
     /// After a move to the cloud, migration.connectCredentials may name the moved assistant to join with this Mac's
     /// Apple sign-in (lm-join), instead of a link.
     func testConnectCredentialsJoin() throws {

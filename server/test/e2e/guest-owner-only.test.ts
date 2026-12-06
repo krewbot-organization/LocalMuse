@@ -54,6 +54,21 @@ test("a guest can't change the model provider, keys, the owner's vault, sharing 
   ).toContain("guests-shop");
 });
 
+test("a guest replaces and removes only the vault entries it saved; the owner any (security review 2026-12-06)", async () => {
+  await guest.call("vault.set", { name: "guests-own", kind: "secret", value: "first" });
+  await t.host.call("vault.set", { name: "owners-other", kind: "secret", value: "o" });
+  const list = (await guest.call("vault.list", {})).entries;
+  expect(list.find((e) => e.name === "guests-own")?.readOnly).toBeUndefined();
+  expect(list.find((e) => e.name === "owners-other")?.readOnly).toBe(true);
+  // The host (the owner) sees nothing read-only.
+  expect((await t.host.call("vault.list", {})).entries.some((e) => e.readOnly)).toBe(false);
+  await guest.call("vault.set", { name: "guests-own", kind: "secret", value: "second" });
+  await expect(guest.call("vault.set", { name: "owners-other", kind: "secret", value: "x" })).rejects.toThrow(OWNER_ONLY);
+  await expect(guest.call("vault.remove", { name: "owners-other" })).rejects.toThrow(OWNER_ONLY);
+  await guest.call("vault.remove", { name: "guests-own" });
+  await t.host.call("vault.remove", { name: "owners-other" });
+});
+
 test("a model key asked for in a guest's chat goes to the owner, who alone can fill it", async () => {
   const chatId = (await guest.call("chats.create", {})).chat.id;
   const tool = {

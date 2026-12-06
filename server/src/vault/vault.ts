@@ -4,6 +4,7 @@ import type { Db } from "../db/database.ts";
 import type { VaultEntry, VaultKind } from "../protocol/models.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
 import { plainCommand, plainSendHosts, readPlainSend, shellWords, unencryptedSites } from "./plain-send.ts";
+import { GUEST_OWNER_ONLY } from "../devices/device-registry.ts";
 
 export const VAULT_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 /** `{{vault:name}}`, `{{vault:name.username}}` or `{{vault:name.password}}` in a command. */
@@ -25,6 +26,8 @@ interface Row {
   created_at: number;
   updated_at: number;
   last_used_at: number | null;
+  /** The guest account that saved it; null: the owner's. */
+  saved_by: string | null;
 }
 
 /** What the guard runs instead of a command with vault placeholders, and the values to hide in its output. */
@@ -55,8 +58,13 @@ export class Vault {
     return (this.db.query("SELECT * FROM vault_entries ORDER BY name").all() as Row[]).map(toEntry);
   }
 
-  async set(input: VaultInput): Promise<VaultEntry[]> {
+  /**
+   * Saves an entry for `by`: "" the owner (or anyone on a self-hosted assistant), else a guest's account
+   * (security review 2026-12-06). A guest replaces only an entry it saved; a new one is recorded as its own.
+   */
+  async set(input: VaultInput, by = ""): Promise<VaultEntry[]> {
     input = { ...input, name: input.name.trim().toLowerCase() };
+    this.mayChange(input.name, by);
     if (!VAULT_NAME.test(input.name)) throw RpcError.conflict("Names use letters, digits, - and _ (up to 64)");
     const values: Values =
       input.kind === "secret"
@@ -67,21 +75,35 @@ export class Vault {
     const now = this.now();
     this.db
       .query(
-        `INSERT INTO vault_entries (name, kind, site, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO vault_entries (name, kind, site, created_at, updated_at, saved_by) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(name) DO UPDATE SET kind = excluded.kind, site = excluded.site, hosts = NULL, updated_at = excluded.updated_at`,
       )
-      .run(input.name, input.kind, input.site?.trim() || null, now, now);
+      .run(input.name, input.kind, input.site?.trim() || null, now, now, by || null);
     this.events.publish({ type: "vault.changed" });
     return this.list();
   }
 
-  async remove(name: string): Promise<VaultEntry[]> {
+  async remove(name: string, by = ""): Promise<VaultEntry[]> {
     name = name.toLowerCase();
     if (!this.get(name)) throw RpcError.notFound("Vault entry");
+    this.mayChange(name, by);
     await this.secrets.delete(key(name));
     this.db.query("DELETE FROM vault_entries WHERE name = ?").run(name);
     this.events.publish({ type: "vault.changed" });
     return this.list();
+  }
+
+  /** Whether `by` ("" the owner, else a guest's account) may replace or remove the entry named `name`. */
+  canChange(name: string, by: string): boolean {
+    if (!by) return true;
+    const row = this.db.query("SELECT saved_by FROM vault_entries WHERE name = ?").get(name.toLowerCase()) as {
+      saved_by: string | null;
+    } | null;
+    return !row || row.saved_by === by;
+  }
+
+  private mayChange(name: string, by: string): void {
+    if (!this.canChange(name, by)) throw RpcError.forbidden(GUEST_OWNER_ONLY);
   }
 
   get(name: string): VaultEntry | undefined {

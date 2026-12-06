@@ -43,7 +43,7 @@ struct VaultCard: View {
                     Text(detail(e)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if !session.isGuestHere {
+                if e.readOnly != true {
                     Button(role: .destructive) { confirmRemove = e } label: { Image(systemName: "trash").museIconTarget() }
                         .buttonStyle(.borderless)
                         .accessibilityLabel("Remove \(e.name)")
@@ -55,7 +55,7 @@ struct VaultCard: View {
             .disabled(!session.isConnected)
         // A guest adds its own; replacing or removing what's saved is the owner's (security review 2026-12-06).
         if session.isGuestHere {
-            Text("This assistant is shared with you: only its owner replaces or removes what's saved.").font(.caption).foregroundStyle(.secondary)
+            Text("This assistant is shared with you: you replace or remove only what you saved.").font(.caption).foregroundStyle(.secondary)
         }
         if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
     }

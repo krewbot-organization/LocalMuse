@@ -1802,7 +1802,8 @@
         "kind": "login",
         "site": "bank.example.com",
         "createdAt": 1762534800000,
-        "updatedAt": 1762534800000
+        "updatedAt": 1762534800000,
+        "readOnly": true
       },
       {
         "name": "gh-token",

@@ -547,6 +547,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE approvals ADD COLUMN retried_at INTEGER;
   UPDATE approvals SET retried_at = COALESCE(decided_at, 1) WHERE expired_reason LIKE 'the page was closed%';
   `,
+  // 2026-12-06 (security review): who saved each vault entry, a guest's account; NULL is the owner's (entries saved
+  // before count as the owner's). A guest replaces or removes only its own.
+  `
+  ALTER TABLE vault_entries ADD COLUMN saved_by TEXT;
+  `,
 ];
 
 export type Db = Database;
