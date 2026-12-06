@@ -1,6 +1,7 @@
 import { HOSTED_INVITE_APPLE } from "../devices/device-registry.ts";
 import { randomToken, sha256Hex } from "../core/ids.ts";
 import type { Server } from "bun";
+import { createHmac } from "node:crypto";
 import type { Services } from "../app.ts";
 import { httpStatusOf, RpcError } from "../core/errors.ts";
 import { logger } from "../core/log.ts";
@@ -107,6 +108,8 @@ export class HttpServers {
   /** Called with the number of connected devices whenever one connects or goes (a hosted machine's wake clock). */
   onConnectedChanged?: (count: number) => void;
   ports: { internal: number; lan?: number; tailnet?: number } = { internal: 0 };
+  /** The host device's token, as written to the data folder (the Mac app's challenge is answered with it). */
+  hostToken: () => string | undefined = () => undefined;
 
   constructor(
     private readonly s: Services,
@@ -266,7 +269,14 @@ export class HttpServers {
       }
       // A migration target checking its copy serves no devices until the handoff (design §17).
       if (this.s.standby && kind !== "internal") return Response.json({ error: "not_ready" }, { status: 503 });
-      if (path === "/health") return Response.json({ ok: true, serverId: this.s.settings.serverId });
+      if (path === "/health") {
+        // The Mac app's question to the server on its port: answered only from this Mac, with the host token it
+        // can't have without reading the data folder (an HMAC of the app's nonce, never the token).
+        const challenge = kind === "internal" ? url.searchParams.get("challenge") : null;
+        const token = challenge && challenge.length <= 128 ? this.hostToken() : undefined;
+        const proof = token ? createHmac("sha256", token).update(challenge!).digest("hex") : undefined;
+        return Response.json({ ok: true, serverId: this.s.settings.serverId, ...(proof ? { proof } : {}) });
+      }
       if (path === "/pair" && req.method === "POST") {
         if (!this.s.reach.pairing) return Response.json({ error: "pairing_unavailable" }, { status: 404 });
         return await this.pair(req);

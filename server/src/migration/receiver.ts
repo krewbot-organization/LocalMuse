@@ -13,6 +13,7 @@ import type { App } from "../app.ts";
 import { AREAS, areaRoots, describe, listFiles, tableCounts, type Area, type Manifest } from "./manifest.ts";
 import { runDiagnostics, type Check } from "./diagnostics.ts";
 import { checkSettings, type SettingsData } from "../settings/settings-file.ts";
+import { systemBin } from "../core/system-bin.ts";
 
 const log = logger("transfer");
 export const TRANSFER_PORT = 47111;
@@ -101,7 +102,7 @@ export function receiveTransfer(o: ReceiverOptions): Promise<RunningApp> {
             // Extracted as it comes in, never kept whole first: a Mac's storage folder goes straight
             // into the cloud storage folder, and can be bigger than the volume.
             mkdirSync(roots[area], { recursive: true });
-            const x = Bun.spawn(["tar", "-xf", "-", "-C", roots[area]], { stdin: req, stdout: "ignore", stderr: "pipe" });
+            const x = Bun.spawn([systemBin("tar"), "-xf", "-", "-C", roots[area]], { stdin: req, stdout: "ignore", stderr: "pipe" });
             const code = await x.exited;
             if (code !== 0) throw new Error(`tar: ${(await new Response(x.stderr).text()).slice(0, 300)}`);
             return json({ ok: true });

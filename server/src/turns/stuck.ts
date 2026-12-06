@@ -11,6 +11,7 @@
 // Network isn't read per process (Linux keeps no per-process byte counts readable across users); a task moving
 // data uses some CPU too.
 import { readdirSync, readFileSync } from "node:fs";
+import { systemBin } from "../core/system-bin.ts";
 
 /** How long a task must show no sign of life to be stopped. */
 export const STUCK_AFTER_MS = 30 * 60_000;
@@ -48,7 +49,7 @@ let clockTicks: number | undefined;
 function ticksPerSecond(): number {
   if (clockTicks === undefined) {
     try {
-      const r = Bun.spawnSync(["getconf", "CLK_TCK"], { stdout: "pipe", stderr: "ignore" });
+      const r = Bun.spawnSync([systemBin("getconf"), "CLK_TCK"], { stdout: "pipe", stderr: "ignore" });
       const n = Number(r.stdout.toString().trim());
       clockTicks = Number.isInteger(n) && n > 0 ? n : 100;
     } catch {

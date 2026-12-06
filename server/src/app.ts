@@ -6,7 +6,7 @@ import { LogoCache, type Resolver } from "./apps/logos.ts";
 import { McpRegistry } from "./apps/registry.ts";
 import { ComposioClient } from "./apps/composio.ts";
 import { DEFAULT_PORTS, encodePairingLink, type PublicJwk } from "./protocol/http.ts";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Approvals } from "./approvals/approvals.ts";
@@ -169,6 +169,7 @@ import { bugReportTools } from "./mcp/tools/bug-report.ts";
 import { BugReports } from "./telemetry/bug-reports.ts";
 import { Telemetry } from "./telemetry/telemetry.ts";
 import { VERSION } from "./core/version.ts";
+import { systemBin } from "./core/system-bin.ts";
 
 /** How long a task's browser stays open after the assistant last used it, once its reply ended. */
 const KEEP_AFTER_REPLY_MS = 10 * 60_000;
@@ -2064,6 +2065,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
 
   // ---- host device ----
   const hostTokenPath = join(paths.dataDir, "host-token");
+  servers.hostToken = () => {
+    try {
+      return readFileSync(hostTokenPath, "utf8").trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const host = await devices.ensureHostDevice(onMac ? "This Mac" : "This server", onMac ? "mac" : "cli");
   if (host) writeFileSync(hostTokenPath, host.token, { mode: 0o600 });
   else if (!existsSync(hostTokenPath)) {
@@ -2184,7 +2192,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
 /** This Mac's Bonjour host name (System Settings → Sharing → Local hostname), or undefined elsewhere. */
 function bonjourName(): string | undefined {
   if (process.platform !== "darwin") return undefined;
-  const r = Bun.spawnSync(["scutil", "--get", "LocalHostName"], { stdout: "pipe", stderr: "ignore" });
+  const r = Bun.spawnSync([systemBin("scutil"), "--get", "LocalHostName"], { stdout: "pipe", stderr: "ignore" });
   const name = r.stdout.toString().trim();
   return r.exitCode === 0 && /^[A-Za-z0-9-]+$/.test(name) ? name : undefined;
 }

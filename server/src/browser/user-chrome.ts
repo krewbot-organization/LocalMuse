@@ -10,6 +10,7 @@ import { Cdp } from "./cdp.ts";
 import type { Engine } from "./chrome.ts";
 import { CHROME_DATA } from "./profile-import.ts";
 import { Tab } from "./tab.ts";
+import { systemBin } from "../core/system-bin.ts";
 
 const log = logger("browser");
 
@@ -174,7 +175,7 @@ function run() {
 }`;
 
 async function jxa(script: string, timeoutMs: number): Promise<{ out: string; err: string; code: number }> {
-  const p = Bun.spawn(["osascript", "-l", "JavaScript", "-"], { stdin: new Blob([script]), stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn([systemBin("osascript"), "-l", "JavaScript", "-"], { stdin: new Blob([script]), stdout: "pipe", stderr: "pipe" });
   const timer = setTimeout(() => p.kill(), timeoutMs);
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   clearTimeout(timer);
@@ -199,7 +200,7 @@ export async function clickAllow(): Promise<AllowResult> {
 }
 
 function chromeRunning(): boolean {
-  return Bun.spawnSync(["pgrep", "-x", "Google Chrome"]).exitCode === 0;
+  return Bun.spawnSync([systemBin("pgrep"), "-x", "Google Chrome"]).exitCode === 0;
 }
 
 /**
@@ -214,7 +215,7 @@ export async function connectUserChrome(o: UserChromeOptions): Promise<Engine> {
   if (!endpoint && o.chromeData === CHROME_DATA && !chromeRunning()) {
     // Started like the user would: their windows and startup pages, nothing special.
     log.info("starting the user's Chrome");
-    Bun.spawnSync(["open", "-g", "-a", app]);
+    Bun.spawnSync([systemBin("open"), "-g", "-a", app]);
     for (let i = 0; i < 60 && !endpoint; i++) {
       await Bun.sleep(250);
       endpoint = await liveEndpoint(o.chromeData, o.readPortFile);

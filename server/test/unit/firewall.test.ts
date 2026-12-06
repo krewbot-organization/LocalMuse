@@ -57,6 +57,18 @@ describe("the hosted machine's firewall", () => {
     expect(named.rules).not.toContain("elements = { 10.");
   });
 
+  test("an IPv6 gateway is hex digits and colons only: anything else stops the boot and writes no rules", () => {
+    for (const bad of ["fdaa::1;}", "fdaa::1}accept", "fe80::1%eth0"]) {
+      const viaEnv = run(policy("http://10.1.2.3:8081"), { FIREWALL_GATEWAY: bad });
+      expect(viaEnv.ok).toBe(false);
+      expect(viaEnv.rules).toBe("");
+    }
+    const viaPolicy = run(policy("http://[fdaa::1;}accept]:8081"));
+    expect(viaPolicy.ok).toBe(false);
+    expect(viaPolicy.rules).toBe("");
+    expect(run(policy("http://10.1.2.3:8081"), { FIREWALL_GATEWAY: "fdaa:0:1::3 10.1.2.3" }).ok).toBe(true);
+  });
+
   test("FIREWALL_GATEWAY gives the addresses instead; a name there, or no gateway.url at all, stops the boot", () => {
     expect(run({}, { FIREWALL_GATEWAY: "fdaa::3 10.0.0.5" }).rules).toContain("elements = { 10.0.0.5 }");
     expect(run({}, { FIREWALL_GATEWAY: "gateway.internal" }).ok).toBe(false);

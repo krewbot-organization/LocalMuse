@@ -341,9 +341,15 @@ export function expandHome(s: string, home: string): string {
   return s.replace(/(^|[\s=:'"])~(?=\/|$|\s)/g, `$1${home}`).replace(/\$HOME|\$\{HOME\}/g, home);
 }
 
-/** OpenCode-style wildcard: `*` matches anything (including `/` and spaces); the whole string must match. */
+/**
+ * OpenCode-style wildcard: `*` matches anything (including `/` and spaces); the whole string must match. Except a
+ * `*` alone between two slashes: one folder's name (the wiping rule's top-level folder, not every path ending in "/").
+ */
 export function globToRegExp(glob: string): RegExp {
-  const escaped = glob.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*/g, "[\\s\\S]*");
+  const escaped = glob
+    .split("/*/")
+    .map((part) => part.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*/g, "[\\s\\S]*"))
+    .join("/[^/\\s]+/");
   return new RegExp(`^${escaped}$`);
 }
 
