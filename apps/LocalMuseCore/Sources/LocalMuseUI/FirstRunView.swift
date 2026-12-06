@@ -378,7 +378,7 @@ private struct ShareCheckbox: View {
                     .foregroundStyle(on ? MuseTheme.accent : Color.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Share my conversations to help improve KrewBot").font(.callout.weight(.medium))
-                    Text("Sent to the KrewBot team with secrets and card numbers hidden. You can change this any time in Settings.")
+                    Text("Sent to the KrewBot team with secrets and personal details like names, emails and phone numbers hidden. You can change this any time in Settings.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)

@@ -17,6 +17,10 @@ describe("the card", () => {
     t.app.services.chats.addMessage(t.mainChatId, "system", [
       { type: "text", text: "From the side chat with Marco's assistant:\n> Marco's surprise party plans", from: "friend" },
     ]);
+    // An attachment leaves as its kind and size, never its name (design §21, "Bug reports").
+    t.app.services.chats.addMessage(t.mainChatId, "user", [
+      { type: "attachment", attachmentId: crypto.randomUUID(), name: "Passport scan.jpeg", mime: "image/jpeg", size: 1500, kind: "image" },
+    ]);
     await call({ action: "may_ask", problem: "browser-stuck" }, "my browser task hung");
     logger("browser").warn("the browser task timed out", { account: "lee@example.com", url: "https://example.com/cb?code=abc123" });
     const opened = await call(
@@ -39,6 +43,8 @@ describe("the card", () => {
     expect(shown.log.find((l) => l.includes("timed out"))).toContain("[EMAIL]");
     expect(shown.messages.some((x) => x.text === "[a friend's reply, not included]")).toBe(true);
     expect(JSON.stringify(shown.messages)).not.toContain("surprise party");
+    expect(shown.messages.some((x) => x.text === "[attachment: photo, 1 KB]")).toBe(true);
+    expect(JSON.stringify(shown.messages)).not.toContain("Passport");
     expect(uploads.flat()).toHaveLength(0);
 
     // The ingestor is down: the card stays, so Send can be pressed again.

@@ -8,6 +8,7 @@ import DeviceCheck
 import EventKit
 import Foundation
 import LocalMuseCore
+import NaturalLanguage
 import PDFKit
 import SQLite3
 
@@ -39,6 +40,9 @@ final class MacToolsHost: MacHost {
         // Not an agent tool: what a site's copy button put on this Mac's clipboard while the user was in the
         // browser from the iPhone, for the iPhone's clipboard (the count alone unless it changed).
         "mac_pasteboard",
+        // Not an agent tool: the names in an upload to the KrewBot team, so the server masks them before it leaves
+        // (design §21, "Redaction"). Only the server this app runs asks.
+        "mac_find_names",
     ]
     /// What each tool needs from macOS (a mac_access kind). Checked before it runs: without it the tool
     /// doesn't run and the server asks with a card, rather than macOS prompting mid-task (design §13).
@@ -124,7 +128,7 @@ final class MacToolsHost: MacHost {
         do {
             var result = try await dispatch(tool, Args(args))
             // Keep answers to a size the agent can use (and the socket takes).
-            if result.text.count > Self.maxText, tool != "mac_cookies_read", tool != "mac_cookie_profiles" {
+            if result.text.count > Self.maxText, tool != "mac_cookies_read", tool != "mac_cookie_profiles", tool != "mac_find_names" {
                 result.text = String(result.text.prefix(Self.maxText)) + "\n… (cut: \(result.text.count) characters in all)"
             }
             return result
@@ -159,6 +163,12 @@ final class MacToolsHost: MacHost {
             let cookies = try await readCookies(from: browser, site: site, profile: a.optional("profile"))
             let json = try JSONEncoder().encode(cookies)
             return MacToolResult(text: String(decoding: json, as: UTF8.self))
+        case "mac_find_names":
+            guard case .array(let list)? = a.values["texts"] else { throw ToolError("Missing texts.") }
+            let texts = list.compactMap(\.string)
+            let people = contactNamesForRedaction()
+            let found = await Task.detached { NameFinder.names(in: texts, known: people) }.value
+            return MacToolResult(text: String(decoding: try JSONEncoder().encode(found), as: UTF8.self))
         case "mac_cookie_profiles":
             let site = try a.site()
             let found = try await Task.detached { try CookieReader.profileCookies(site: site) }.value
@@ -375,6 +385,22 @@ final class MacToolsHost: MacHost {
             parts += c.phoneNumbers.map { $0.value.stringValue }
             return "- " + parts.joined(separator: " · ")
         }.joined(separator: "\n")
+    }
+
+    private var contactNamesCache: (at: Date, names: [String])?
+
+    /// Every contact's full, given and family name, for redaction: none unless KrewBot may already read Contacts
+    /// (never asks). Read again at most every 10 minutes.
+    private func contactNamesForRedaction() -> [String] {
+        guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else { return [] }
+        if let c = contactNamesCache, c.at.timeIntervalSinceNow > -600 { return c.names }
+        var names = Set<String>()
+        try? contacts.enumerateContacts(with: CNContactFetchRequest(keysToFetch: Self.contactKeys)) { c, _ in
+            let full = [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+            for n in [full, c.givenName, c.familyName] where n.count >= 3 { names.insert(n) }
+        }
+        contactNamesCache = (Date(), Array(names))
+        return contactNamesCache!.names
     }
 
     /// The phone numbers and emails of the contacts matching a name (for Messages).
@@ -931,5 +957,28 @@ extension Process {
             }
             return String(decoding: o, as: UTF8.self).trimmingCharacters(in: .newlines)
         }.value
+    }
+}
+
+/// Names in text for redaction (design §21, "Redaction"): people, places and organisations NaturalLanguage's tagger
+/// finds, and the known names (Contacts) that appear as whole words.
+enum NameFinder {
+    static func names(in texts: [String], known: [String]) -> [String] {
+        var found = Set<String>()
+        let tagger = NLTagger(tagSchemes: [.nameType])
+        let kinds: Set<NLTag> = [.personalName, .placeName, .organizationName]
+        for text in texts {
+            tagger.string = text
+            tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .nameType,
+                                 options: [.omitWhitespace, .omitPunctuation, .joinNames]) { tag, range in
+                if let tag, kinds.contains(tag) { found.insert(String(text[range])) }
+                return true
+            }
+            let words = Set(text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+            for name in known where !found.contains(name) {
+                if name.contains(" ") ? text.contains(name) : words.contains(name) { found.insert(name) }
+            }
+        }
+        return Array(found)
     }
 }

@@ -28,6 +28,7 @@ beforeAll(async () => {
     telemetryUrl: "http://127.0.0.1:9",
     telemetry: {
       immediate: true,
+      retryMs: 200,
       // The ingestor's checks (the telemetry service's), done here: the aid's key, signed over this body.
       fetch: (async (input: string | URL, init?: RequestInit) => {
         const url = String(input);
@@ -136,6 +137,33 @@ test("secrets in a message never leave the machine", async () => {
   expect(body).toContain("[ANTHROPIC KEY]");
 }, 60_000);
 
+test("names leave masked: the user's own, and those the Mac app running the server finds", async () => {
+  await t.host.call("settings.setUserName", { name: "Lorenzo Verdi" });
+  const texts: string[] = [];
+  const off = t.host.onEvent((e) => {
+    if (e.type !== "mac.call" || e.tool !== "mac_find_names") return;
+    texts.push(...(e.args as { texts: string[] }).texts);
+    const found = (e.args as { texts: string[] }).texts.flatMap((x) => x.match(/Giulia Neri|Trastevere/g) ?? []);
+    void t.host.call("mac.result", { callId: e.callId, text: JSON.stringify(found) });
+  });
+  try {
+    await t.host.call("mac.register", { tools: ["mac_find_names"] });
+    t.fake.enqueue({ text: "Sure, Lorenzo: I'll ask Giulia Neri about the flat in Trastevere." });
+    await t.ask(t.mainChatId, "I'm Lorenzo. Ask Giulia Neri (giulia@example.com) about the Trastevere flat");
+    await until("the turn's trace", () => named("chat-turn").length === 1, 10_000);
+    const body = uploads.map((u) => u.body).join("\n");
+    expect(body).not.toMatch(/Lorenzo|Giulia|Neri|Trastevere|giulia@/);
+    expect(body).toContain("[NAME]");
+    expect(body).toContain("[EMAIL]");
+    // The Mac app reads the text with the patterns and known names already masked.
+    expect(texts.join("\n")).not.toMatch(/Lorenzo|giulia@/);
+  } finally {
+    off();
+    await t.host.call("mac.register", { tools: [] });
+    await t.host.call("settings.setUserName", { name: "" });
+  }
+});
+
 test("turned off in Settings, nothing is sent", async () => {
   const { info } = await t.host.call("settings.setShareConversations", { enabled: false });
   expect(info.shareConversations).toBe(false);
@@ -196,7 +224,7 @@ test("a batch over the ingestor's limit is split to fit (smaller without an lm-a
       enabled: () => true,
       release: "test",
       environment: "development",
-      known: () => [],
+      redact: async (v) => v,
       ...(attest ? { attest: () => attest } : {}),
       fetch: (async (_u: string | URL, init?: RequestInit) => {
         sizes.push({ bytes: (init!.body as Uint8Array).byteLength, attest: (init!.headers as Record<string, string>)["lm-attest"] });
@@ -238,4 +266,52 @@ test("a batch over the ingestor's limit is split to fit (smaller without an lm-a
   expect(await exported(make(), [span(100_000), span(1_000)])).toBe(0);
   expect(sizes.length).toBe(1);
   expect(sizes[0]!.bytes).toBeLessThan(MAX_UNVERIFIED_UPLOAD_BYTES);
+});
+
+test("names the finder sees are masked; while it can't look, spans wait and go with the next batch, redacted", async () => {
+  const { BasicTracerProvider } = await import("@opentelemetry/sdk-trace-base");
+  const { Telemetry, TraceUploader } = await import("../../src/telemetry/telemetry.ts");
+  const { generateIdentity } = await import("../../src/relay/signed.ts");
+  const identity = await generateIdentity();
+  const bodies: string[] = [];
+  let canLook = false;
+  let busy = false;
+  const options = {
+    busy: () => busy,
+    identity,
+    url: () => "http://ingestor.test",
+    enabled: () => true,
+    release: "test",
+    environment: "development",
+    names: () => ["Lorenzo Verdi"],
+    finder: () => async (texts: string[]) => (canLook ? texts.flatMap((t) => t.match(/Giulia Neri|Roma/g) ?? []) : undefined),
+    fetch: (async (_u: string | URL, init?: RequestInit) => {
+      bodies.push(new TextDecoder().decode(init!.body as Uint8Array));
+      return new Response(null, { status: 202 });
+    }) as typeof fetch,
+  };
+  const telemetry = new Telemetry(options);
+  const uploader = new TraceUploader({ ...options, redact: (v) => telemetry.redact(v) });
+  const tracer = new BasicTracerProvider().getTracer("t");
+  const span = (text: string) => {
+    const s = tracer.startSpan("s");
+    s.setAttribute("text", text);
+    s.end();
+    return s as unknown as import("@opentelemetry/sdk-trace-base").ReadableSpan;
+  };
+  const exported = (spans: ReturnType<typeof span>[]) => new Promise<number>((resolve) => uploader.export(spans, (r) => resolve(r.code)));
+
+  expect(await exported([span("Lorenzo Verdi met Giulia Neri in Roma")])).toBe(0);
+  expect(bodies).toEqual([]); // held: never sent with only the patterns and known names masked
+  canLook = true;
+  busy = true; // a chat turn running: names aren't looked for, the upload waits
+  expect(await exported([span("still Giulia Neri")])).toBe(0);
+  expect(bodies).toEqual([]);
+  busy = false;
+  expect(await exported([span("call giulia.neri@example.com")])).toBe(0);
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toContain("[NAME] met [NAME] in [NAME]");
+  expect(bodies[0]).toContain("call [EMAIL]");
+  expect(bodies[0]).toContain("still [NAME]");
+  expect(bodies[0]).not.toMatch(/Lorenzo|Giulia|Roma/);
 });

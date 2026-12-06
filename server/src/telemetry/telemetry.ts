@@ -2,7 +2,8 @@
 // sent to the KrewBot team's Langfuse project so it can be improved. Off unless the user turns it on (Settings,
 // `telemetry.shareConversations`).
 //
-// The path: Langfuse's span processor (batching) → TraceUploader here, which masks secrets, signs the upload with
+// The path: Langfuse's span processor (batching) → TraceUploader here, which redacts (secrets and personal data,
+// design §21 "Redaction"), signs the upload with
 // this assistant's identity key (lm-trace) and posts it to the telemetry ingestor (KrewBot's own service, apart
 // from the relay so a problem there only stops telemetry). The ingestor holds the Langfuse keys and stamps the
 // sender (the aid becomes Langfuse's user ID): an install never carries a key that could read anyone's traces.
@@ -15,7 +16,7 @@ import { LangfuseSpanProcessor } from "@langfuse/otel";
 import { setLangfuseTracerProvider } from "@langfuse/tracing";
 import { logger } from "../core/log.ts";
 import { base64url, sign, type Identity } from "../relay/signed.ts";
-import { maskJson } from "./mask.ts";
+import { jsonStrings, maskJson, maskSecrets } from "./mask.ts";
 
 const log = logger("telemetry");
 
@@ -34,11 +35,25 @@ export interface TelemetryOptions {
    * this upload as from an admitted assistant; without it the upload goes as unverified.
    */
   attest?: () => string | undefined;
+  /** The names of people the assistant knows (the user, friends): masked in every upload and printed log line. */
+  names?: () => Iterable<string>;
+  /** What finds the other names in an upload's text, where this server has one (design §21, "Redaction"). */
+  finder?: () => NameFinder | undefined;
+  /** A chat turn is running: names aren't looked for then (the upload waits), so the assistant never slows down. */
+  busy?: () => boolean;
   /** Tests: how uploads are sent. */
   fetch?: typeof fetch;
   /** Tests: send each span at once instead of in batches. */
   immediate?: boolean;
+  /** Tests: how soon spans that waited for redaction are tried again (default 30 s). */
+  retryMs?: number;
 }
+
+/**
+ * The names in these texts (people, places, organisations), or undefined when it can't look now (too little free
+ * memory, the Mac app busy): the upload then waits, and is never sent with only the patterns masked.
+ */
+export type NameFinder = (texts: string[]) => Promise<string[] | undefined>;
 
 /** The secret values to mask that the vault used this run, at most this many (the newest kept). */
 const MAX_KNOWN = 500;
@@ -54,7 +69,7 @@ export class Telemetry {
     if (this.provider) return;
     // Trace context follows async work (a turn's tools and generations nest under its observation).
     context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
-    const exporter = new TraceUploader({ ...this.o, known: () => this.known });
+    const exporter = new TraceUploader({ ...this.o, redact: (v) => this.redact(v) });
     this.provider = new BasicTracerProvider({
       spanProcessors: [
         new LangfuseSpanProcessor({
@@ -72,6 +87,11 @@ export class Telemetry {
 
   get enabled(): boolean {
     return this.o.enabled();
+  }
+
+  /** A printed log line masked like an upload, the vault's values included (settings.json `logs.mask`). */
+  mask(text: string): string {
+    return maskSecrets(text, this.known, this.o.names?.() ?? []);
   }
 
   /** Secret values a command used (the vault's): masked in every later upload. */
@@ -100,13 +120,43 @@ export class Telemetry {
 
   /** What `report` would send now, masked and fitted the same way: the card's "See what's sent". */
   async preview(r: BugReportUpload): Promise<unknown> {
-    return maskJson((await this.fit(r)).input, this.known);
+    return this.redactNow((await this.fit(r)).input);
+  }
+
+  /**
+   * A JSON upload redacted in place (design §21, "Redaction"): secrets, shapes and the known names, then the names
+   * the finder sees in what's left. Undefined when the finder can't look now: then it isn't sent.
+   */
+  async redact<T>(value: T): Promise<T | undefined> {
+    const masked = maskJson(value, this.known, this.o.names?.() ?? []);
+    const finder = this.o.finder?.();
+    if (!finder) return masked;
+    if (this.o.busy?.()) return undefined;
+    const found = await finder(jsonStrings(masked)).catch((err: unknown) => {
+      log.debug("finding names failed", { error: String(err) });
+      return undefined;
+    });
+    return (
+      found &&
+      maskJson(
+        masked,
+        [],
+        found.filter((n) => !n.includes("[")),
+      )
+    );
+  }
+
+  /** A bug report redacted now (the user is waiting): when names can't be looked for, it says to try again. */
+  private async redactNow<T>(value: T): Promise<T> {
+    const r = await this.redact(value);
+    if (r === undefined) throw new Error("KrewBot is busy right now and can't prepare the report. Try again in a minute.");
+    return r;
   }
 
   /** The report with as few parts left out as fits one upload once masked. */
   private async fit(r: BugReportUpload) {
     const attest = this.o.attest?.();
-    const uploader = new TraceUploader({ ...this.o, known: () => this.known });
+    const uploader = new TraceUploader({ ...this.o, redact: (v) => this.redactNow(v) });
     for (let drop = 0; ; drop++) {
       const input = r.input(drop);
       if (input === undefined) throw new Error("The report is too large to send.");
@@ -133,7 +183,7 @@ export class Telemetry {
       span.setAttribute("langfuse.trace.metadata.reference", r.reference(traceId));
       span.end();
       await provider.shutdown();
-      const body = uploader.encode(spans, attest);
+      const body = await uploader.encode(spans, attest);
       if (body) return { body, traceId, attest, uploader, input };
     }
   }
@@ -168,10 +218,15 @@ const POST_TIMEOUT_MS = 30_000;
 export const MAX_UNVERIFIED_UPLOAD_BYTES = 64 * 1024;
 
 /** OTLP/JSON spans, masked and signed, to the telemetry ingestor's /v1/traces. */
+/** Spans waiting for their names to be looked for (low memory), at most this many: the oldest are dropped, unsent. */
+const MAX_WAITING = 500;
+
 export class TraceUploader implements SpanExporter {
   private warned = false;
+  private waiting: ReadableSpan[] = [];
+  private retry?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly o: TelemetryOptions & { known: () => Iterable<string> }) {}
+  constructor(private readonly o: TelemetryOptions & { redact: (value: unknown) => Promise<unknown> }) {}
 
   export(spans: ReadableSpan[], done: (r: ExportResult) => void): void {
     this.send(spans).then(done, (err) => {
@@ -182,11 +237,15 @@ export class TraceUploader implements SpanExporter {
 
   private async send(spans: ReadableSpan[]): Promise<ExportResult> {
     const ok: ExportResult = { code: ExportResultCode.SUCCESS };
-    // Turned off, or no ingestor: the spans are dropped here, never sent.
-    if (!spans.length || !this.o.enabled()) return ok;
+    // Turned off, or no ingestor: the spans (and any waiting) are dropped here, never sent.
+    if (!this.o.enabled() || !this.o.url()) this.waiting = [];
+    if (!spans.length && !this.waiting.length) return ok;
     const url = this.o.url();
-    if (!url) return ok;
-    return this.upload(url, spans, this.o.attest?.());
+    if (!url || !this.o.enabled()) return ok;
+    // Spans that waited go first, with this batch (the next round: design §21, "Redaction").
+    const all = [...this.waiting, ...spans];
+    this.waiting = [];
+    return this.upload(url, all, this.o.attest?.());
   }
 
   /**
@@ -197,7 +256,17 @@ export class TraceUploader implements SpanExporter {
     const ok: ExportResult = { code: ExportResultCode.SUCCESS };
     const raw = JsonTraceSerializer.serializeRequest(spans);
     if (!raw) return ok;
-    const request = maskJson(JSON.parse(new TextDecoder().decode(raw)) as unknown, this.o.known());
+    const request = await this.o.redact(JSON.parse(new TextDecoder().decode(raw)) as unknown);
+    if (request === undefined) {
+      this.waiting = [...this.waiting, ...spans].slice(-MAX_WAITING);
+      // Tried again on its own, not only with the next batch: a turn's spans end while it's still running.
+      this.retry ??= setTimeout(() => {
+        this.retry = undefined;
+        this.send([]).catch(() => {});
+      }, this.o.retryMs ?? 30_000);
+      this.retry.unref?.();
+      return ok;
+    }
     const body = new TextEncoder().encode(JSON.stringify(request));
     if (body.byteLength > (attest ? MAX_UPLOAD_BYTES : MAX_UNVERIFIED_UPLOAD_BYTES)) {
       if (spans.length === 1) {
@@ -220,11 +289,11 @@ export class TraceUploader implements SpanExporter {
     return { code: ExportResultCode.FAILED, error: new Error(`the ingestor answered ${res.status}`) };
   }
 
-  /** These spans as one masked upload, or undefined when that's too large. */
-  encode(spans: ReadableSpan[], attest: string | undefined): Uint8Array<ArrayBuffer> | undefined {
+  /** These spans as one redacted upload, or undefined when that's too large. */
+  async encode(spans: ReadableSpan[], attest: string | undefined): Promise<Uint8Array<ArrayBuffer> | undefined> {
     const raw = JsonTraceSerializer.serializeRequest(spans);
     if (!raw) throw new Error("Nothing to send.");
-    const body = new TextEncoder().encode(JSON.stringify(maskJson(JSON.parse(new TextDecoder().decode(raw)) as unknown, this.o.known())));
+    const body = new TextEncoder().encode(JSON.stringify(await this.o.redact(JSON.parse(new TextDecoder().decode(raw)) as unknown)));
     return body.byteLength > (attest ? MAX_UPLOAD_BYTES : MAX_UNVERIFIED_UPLOAD_BYTES) ? undefined : body;
   }
 
@@ -247,6 +316,8 @@ export class TraceUploader implements SpanExporter {
     });
   }
 
-  async shutdown(): Promise<void> {}
+  async shutdown(): Promise<void> {
+    clearTimeout(this.retry);
+  }
   async forceFlush(): Promise<void> {}
 }

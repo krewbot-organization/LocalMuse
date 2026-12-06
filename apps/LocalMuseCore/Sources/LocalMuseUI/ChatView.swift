@@ -1769,7 +1769,7 @@ struct BugReportCard: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                Text("Sent to the KrewBot team: this summary, your note, this chat's last 20 messages with their steps and errors, KrewBot's warnings and errors from the last hour, and the version and model. Passwords, keys and card numbers are removed first.")
+                Text("Sent to the KrewBot team: this summary, your note, this chat's last 20 messages with their steps and errors, KrewBot's warnings and errors from the last hour, and the version and model. Passwords, keys, card numbers and personal details (names, emails, phone numbers, addresses) are removed first.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 DisclosureGroup("See what's sent", isExpanded: $showContents) { contentsView }
                     .font(.caption)

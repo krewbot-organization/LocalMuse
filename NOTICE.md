@@ -49,6 +49,17 @@ Debian publishes. In the image, FFmpeg's GPL-2.0 text is at `/opt/ffmpeg/COPYING
 license at `/usr/share/doc/libx264-*/copyright` (kept by the image's cleanup, which removes only other docs).
 Neither is in the Mac or iPhone apps.
 
+## The name-finding model (the container image)
+
+The container image (`container/Dockerfile`) includes
+[distilbert-base-multilingual-cased-ner-hrl](https://huggingface.co/Davlan/distilbert-base-multilingual-cased-ner-hrl)
+by David Adelani (Academic Free License 3.0), in the int8 ONNX conversion
+[Xenova/distilbert-base-multilingual-cased-ner-hrl](https://huggingface.co/Xenova/distilbert-base-multilingual-cased-ner-hrl)
+(the Dockerfile names the revision), unmodified. It finds names in what's shared with the KrewBot team, so
+they're masked before it leaves. It runs with [onnxruntime](https://github.com/microsoft/onnxruntime) (MIT)
+through [Transformers.js](https://github.com/huggingface/transformers.js) (Apache-2.0). Neither the model nor
+these are in the Mac or iPhone apps.
+
 ## libsrtp
 
 The apps' WebRTC library (libdatachannel) is built with media support, which includes

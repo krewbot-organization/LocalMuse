@@ -2947,20 +2947,36 @@ the assistant. Apart from sharing conversations: numbers only, and on whatever t
 - **The switch:** Settings → Privacy & Security → "Offer to send bug reports" (`telemetry.bugReports`, default
   on). The assistant may turn it off, never back on (a forbidden change, §9).
 
-### Privacy decisions of 2026-11-25 (designed, not built)
+### Privacy decisions of 2026-11-25 (redaction built 2026-12-05; the rest designed, not built)
 
 Decided by the owner one question at a time, after a data inventory of the server, cloud, relay and telemetry
 ingestor. The cloud and relay parts are in their own design records.
 
 - **Conversation sharing stays opt-in for everyone** (`telemetry.shareConversations`, off by default), with
   local PII redaction before anything is uploaded.
-- **Redaction, before upload, on the user's machine:** patterns (emails, phone numbers, IBANs, addresses,
-  ID numbers) plus every name KrewBot already knows (contacts, mail and calendar people, friends, accounts, the
-  user). On the Mac, Apple's NaturalLanguage `NLTagger` (names, places, organisations; built in, no download)
-  as well. In the container and on hosted assistants, a small NER model (DistilBERT-NER int8, about 65 MB, via
-  onnxruntime) loaded only while redacting an upload and released after. When free memory is low the upload
-  waits for the next round; it's never sent unredacted. **Before building:** measure peak memory on a staging
-  hosted machine (agent and Chrome under load; a Base plan's hosted machine has 2 shared CPUs and 2 GB).
+- **Redaction, before upload, on the user's machine** (built 2026-12-05, `server/src/telemetry/mask.ts`,
+  `telemetry.ts`, `ner.ts`): secrets, patterns (emails, phone numbers, IBANs, street addresses, ID numbers: SSN and
+  codice fiscale) and every name KrewBot already knows (the user, friends; each whole and by part) become
+  `[EMAIL]`, `[NAME]` and so on. Then the names still in the text are looked for:
+  - On the Mac, by the Mac app running the server (`mac_find_names`, not an agent tool): Apple's NaturalLanguage
+    `NLTagger` (names, places, organisations; built in, no download), plus every Contacts name that appears, when
+    KrewBot may already read Contacts (it never asks for this). The app gets the text with the rest already masked.
+  - In the container and on hosted assistants, a small NER model (multilingual DistilBERT NER, int8, 129 MB, in
+    the image; the English-only one missed Italian names) run in its own process at the lowest CPU priority (nice
+    19) on one thread, one run at a time; the process exits after, so all its memory comes back. It starts only
+    with 512 MB free (`MemAvailable`): its peak is ~290 MB, plus a 200 MB margin. Measured 2026-12-05: 99% of
+    hosted Base samples over 7 days had that much; on the worst evening the upload waits instead.
+- **Never slower, never unredacted** (2026-12-05): names aren't looked for while a chat turn is running, nor with
+  too little memory. Then the upload waits and is tried again 30 s later and with each new batch (up to 500 spans
+  held, the oldest dropped unsent; all dropped if sharing is turned off). A bug report says to try again in a
+  minute. Nothing leaves with only the patterns masked where a name finder exists.
+  - A Mac server whose app hasn't connected (the CLI), or a container without the model: patterns and known
+    names only.
+- **The printed log is masked too:** every line the server prints (stdout and stderr, which a hosted
+  assistant's provider keeps and the team can read) goes through the secrets, the patterns and the known names
+  (not the name finders: they're too slow per line). On by default everywhere; `logs.mask: false` in
+  `settings.json` turns it off for debugging one's own server. Only the user turns it off: the assistant's change
+  is an Ask-only card.
 - **Hosted conversations are encrypted at rest** with the assistant's data key, the same AES-256-GCM as the
   secrets file (`KREWBOT_SECRET_KEY`): the conversations database and the files on the volume. The cloud keeps
   its sealed copy of the data key, so rebuilds stay invisible; this protects a copied volume or
@@ -2969,7 +2985,7 @@ ingestor. The cloud and relay parts are in their own design records.
 - **Langfuse keeps the aid as its user ID**, and the Langfuse project keeps traces **30 days**.
 - **What a shared conversation carries is unchanged** (messages, replies, thinking, tool inputs and outputs
   up to 4,000 characters, the chat as the session), all through that redaction.
-- **Bug reports** go through that redaction too, and attachments are described by kind and size ("photo,
-  1 KB") instead of their file names.
+- **Bug reports** go through that redaction too (built), and attachments are described by kind and size ("photo,
+  1 KB") instead of their file names (built). When names can't be looked for (low memory), Send says to try again.
 - **Telemetry resource:** the OTel resource sets `service.name` explicitly, so the default
   `unknown_service:<argv0>` (which can carry a path) never leaves the machine.

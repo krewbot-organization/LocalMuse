@@ -33,12 +33,49 @@ function luhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
-/** The text with secrets replaced: the known values (longest first), then every credential shape. */
-export function maskSecrets(text: string, known: Iterable<string> = []): string {
+/** Personal data with a shape, after cards (a card's digits aren't a phone number). */
+const EMAIL = /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/gu;
+const IBAN = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b/g;
+/** International (+39 333 123 4567, +393331234567) or North American ((555) 123-4567, 555.123.4567): 8–15 digits. */
+const PHONE = /(?:\+\d+(?:[ .-]?\(\d{1,4}\))?(?:[ .-]\d+){1,5}|\+\d{8,15}|\(\d{3}\) ?\d{3}[ .-]\d{4}|\b\d{3}[.-]\d{3}[.-]\d{4})\b/g;
+
+/** Street addresses: "221 Baker Street", "1600 Pennsylvania Ave", "Via Roma 12", "Piazza San Marco, 1". */
+const ADDRESS =
+  /(?:\b\d{1,5} (?:[A-Z][\p{L}']* ){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Way|Terrace)\b\.?|\b(?:Via|Viale|Piazza|Corso|Vicolo|Largo|Rue|Calle|Avenida|Straße|Strasse) (?:[\p{Lu}\d][\p{L}'.]* ){0,3}[\p{Lu}][\p{L}']*,? \d{1,4}[A-Za-z]?\b)/gu;
+/** ID numbers: a US Social Security number, an Italian codice fiscale. */
+const ID_NUMBER = /\b(?:\d{3}-\d{2}-\d{4}|[A-Z]{6}\d{2}[A-EHLMPR-T]\d{2}[A-Z]\d{3}[A-Z])\b/g;
+
+/** Names as one pattern, longest first, whole words only (case kept: "Will" the name, not "will"); kept per list. */
+const namePatterns = new Map<string, RegExp>();
+function namePattern(names: Iterable<string>): RegExp | undefined {
+  const list = [...new Set([...names].map((n) => n.trim()).filter((n) => n.length >= 3))].sort((a, b) => b.length - a.length);
+  if (!list.length) return undefined;
+  const key = list.join("\n");
+  let re = namePatterns.get(key);
+  if (!re) {
+    re = new RegExp(
+      `(?<![\\p{L}\\p{N}])(?:${list.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}])`,
+      "gu",
+    );
+    if (namePatterns.size >= 8) namePatterns.delete(namePatterns.keys().next().value!);
+    namePatterns.set(key, re);
+  }
+  return re;
+}
+
+/**
+ * The text with secrets and personal data replaced: the known secret values (longest first), every shape, then
+ * the names (people the assistant knows, and those found in the text: design §21, "Redaction").
+ */
+export function maskSecrets(text: string, known: Iterable<string> = [], names: Iterable<string> = []): string {
   let out = text;
   for (const v of [...known].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length)) out = out.split(v).join("[SECRET]");
   for (const [re, by] of PATTERNS) out = out.replace(re, by);
-  return out.replace(CARD, (m) => (luhn(m.replace(/\D/g, "")) ? "[CARD]" : m));
+  out = out.replace(CARD, (m) => (luhn(m.replace(/\D/g, "")) ? "[CARD]" : m));
+  out = out.replace(EMAIL, "[EMAIL]").replace(IBAN, "[IBAN]").replace(ID_NUMBER, "[ID]").replace(ADDRESS, "[ADDRESS]");
+  out = out.replace(PHONE, (m) => (/^\d{8,15}$/.test(m.replace(/\D/g, "")) ? "[PHONE]" : m));
+  const re = namePattern(names);
+  return re ? out.replace(re, "[NAME]") : out;
 }
 
 /**
@@ -48,10 +85,11 @@ export function maskSecrets(text: string, known: Iterable<string> = []): string 
 const ID_KEYS = new Set(["traceId", "spanId", "parentSpanId", "startTimeUnixNano", "endTimeUnixNano", "timeUnixNano"]);
 
 /** Every string in a JSON value (an OTLP request) masked in place; IDs and times are left alone. Returns the value. */
-export function maskJson<T>(value: T, known: Iterable<string> = []): T {
+export function maskJson<T>(value: T, known: Iterable<string> = [], names: Iterable<string> = []): T {
   const knownList = [...known];
+  const nameList = [...names];
   const walk = (v: unknown): unknown => {
-    if (typeof v === "string") return maskSecrets(v, knownList);
+    if (typeof v === "string") return maskSecrets(v, knownList, nameList);
     if (Array.isArray(v)) {
       for (let i = 0; i < v.length; i++) v[i] = walk(v[i]);
       return v;
@@ -64,4 +102,16 @@ export function maskJson<T>(value: T, known: Iterable<string> = []): T {
     return v;
   };
   return walk(value) as T;
+}
+
+/** Every string in a JSON value that `maskJson` would mask (IDs and times left out): what a name finder reads. */
+export function jsonStrings(value: unknown): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown) => {
+    if (typeof v === "string") out.push(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!ID_KEYS.has(k)) walk(x);
+  };
+  walk(value);
+  return out;
 }
