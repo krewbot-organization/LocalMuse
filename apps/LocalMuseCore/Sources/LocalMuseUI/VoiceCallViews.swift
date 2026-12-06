@@ -194,6 +194,10 @@ public final class VoiceCallController {
         audio.muted = muted
         self.audio = audio
         phase = .listening
+        if let line = CheckIn.opening(provider: session?.info?.model.provider) {
+            say(line)
+            phase = .speaking
+        }
         tasks.append(Task { [weak self] in
             for await event in audio.events { self?.handle(event) }
         })
