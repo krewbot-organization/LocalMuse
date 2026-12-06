@@ -29,8 +29,8 @@ export const MIN_MEMORY_GB = 16;
 export const UNAVAILABLE = "Needs an Apple Silicon Mac with 16 GB of memory or more";
 
 // Tiers from the base-M2 benchmark and public ones: per tier, the strongest tool-caller that stays responsive and
-// leaves memory for macOS, Chrome and KrewBot. Files and SHA-256s are the publishers' GGUFs (Hugging Face LFS ids).
-// Every model is trained for 128k tokens or more, so llama-server doesn't cap the 64k context.
+// leaves memory for macOS, Chrome and KrewBot, kept loaded with two conversations at once. Files and SHA-256s are
+// the publishers' GGUFs (Hugging Face LFS ids). Every model is trained for 128k tokens or more, so llama-server doesn't cap the 64k context.
 export const LOCAL_MODELS: LocalModelSpec[] = [
   {
     id: "qwen3.5-9b",
@@ -40,7 +40,7 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     sizeBytes: 5_680_522_464,
     minMemoryGB: 16,
     context: 65_536,
-    slots: 1,
+    slots: 2,
     note: "A lighter model: it may struggle with long tasks of many steps.",
     // Thinking on (llama-server's default for its template), it sometimes closed its thinking twice mid-answer: a
     // stray "</think>" in the reply, then a broken tool call. Off, it answers at once, also faster on a 16 GB Mac.
@@ -55,7 +55,7 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     sizeBytes: 12_109_566_624,
     minMemoryGB: 24,
     context: 65_536,
-    slots: 1,
+    slots: 2,
   },
   {
     // Google's QAT q4_0: the Q4_K_M quant (16.95 GB) is bigger for no gain. On 24 GB it leaves only ~5 GB.
@@ -66,16 +66,27 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     sizeBytes: 14_439_363_584,
     minMemoryGB: 32,
     context: 65_536,
-    slots: 1,
+    slots: 2,
   },
   {
-    // Dense: the strongest tool-caller here, but it reads and writes ~5x slower than the mixture-of-experts
-    // models on a base chip (unusable on 24 GB); Max/Ultra memory bandwidth makes it responsive.
+    // Dense, like Muse Glimmer: about as strong, a pick for 64 GB and up rather than the recommended one.
     id: "qwen3.8-27b",
     name: "Qwen 3.8 27B",
     file: "Qwen3.8-27B-UD-Q4_K_M.gguf",
     sha256: "1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529",
     sizeBytes: 16_564_259_744,
+    minMemoryGB: 64,
+    context: 65_536,
+    slots: 2,
+  },
+  {
+    // Dense and agent-leaning: reads and writes ~5x slower than the mixture-of-experts models on a base chip
+    // (unusable on 24 GB); the bigger Macs' memory bandwidth makes it responsive. Last of its tier: the pick.
+    id: "muse-glimmer-30b",
+    name: "Muse Glimmer 30B",
+    file: "Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
+    sha256: "82bece304887a313ece08400bc030f6066c7bff5b906b0cd40308ec8a409fd38",
+    sizeBytes: 15_878_222_368,
     minMemoryGB: 64,
     context: 65_536,
     slots: 2,

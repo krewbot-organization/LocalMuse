@@ -26,7 +26,10 @@ describe("tiers", () => {
 
   test("each Mac gets the biggest pick of its tier that fits; bigger ones fit or not, never advised", () => {
     const picks = [16, 24, 32, 48, 64, 128].map((gb) => recommended(LOCAL_MODELS, mac(gb))?.id);
-    expect(picks).toEqual(["qwen3.5-9b", "gpt-oss-20b", "gemma-4-26b-a4b", "gemma-4-26b-a4b", "qwen3.8-27b", "qwen3.8-27b"]);
+    expect(picks).toEqual(["qwen3.5-9b", "gpt-oss-20b", "gemma-4-26b-a4b", "gemma-4-26b-a4b", "muse-glimmer-30b", "muse-glimmer-30b"]);
+    // Qwen 3.8 27B: listed for 64 GB and up as a pick of its own, without a warning.
+    const qwen = LOCAL_MODELS.find((m) => m.id === "qwen3.8-27b")!;
+    expect([fits(qwen, mac(64)), advised(qwen, mac(64))]).toEqual([true, true]);
     expect(recommended(LOCAL_MODELS, mac(8))).toBeUndefined();
     expect(recommended(LOCAL_MODELS, mac(24))?.sizeBytes).toBe(12_109_566_624);
     const gemma = LOCAL_MODELS.find((m) => m.minMemoryGB === 32)!;
@@ -34,7 +37,8 @@ describe("tiers", () => {
     const big = LOCAL_MODELS.find((m) => m.minMemoryGB === 64)!;
     expect([fits(big, mac(16)), fits(big, mac(24)), advised(big, mac(48))]).toEqual([false, true, false]);
     expect([fits(big, mac(64)), advised(big, mac(64))]).toEqual([true, true]);
-    for (const m of LOCAL_MODELS) expect([m.id, m.sha256, m.context]).toEqual([m.id, expect.stringMatching(/^[0-9a-f]{64}$/), 65_536]);
+    for (const m of LOCAL_MODELS)
+      expect([m.id, m.sha256, m.context, m.slots]).toEqual([m.id, expect.stringMatching(/^[0-9a-f]{64}$/), 65_536, 2]);
   });
 });
 
@@ -254,7 +258,8 @@ test("Qwen 3.5 9B starts with thinking off; the others keep their template's def
     return (JSON.parse(log.at(-1)!) as { started: string[] }).started.join(" ");
   };
   expect(await started("qwen3.5-9b")).toContain("--reasoning off");
-  for (const id of ["gpt-oss-20b", "gemma-4-26b-a4b", "qwen3.8-27b"]) expect(await started(id)).not.toContain("--reasoning");
+  for (const id of ["gpt-oss-20b", "gemma-4-26b-a4b", "qwen3.8-27b", "muse-glimmer-30b"])
+    expect(await started(id)).not.toContain("--reasoning");
 }, 30_000);
 
 test("a memory note says the lines added and removed", () => {
