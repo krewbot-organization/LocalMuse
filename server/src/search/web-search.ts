@@ -231,6 +231,8 @@ const NATIVE_LABEL: Record<ProviderId, string> = {
   google: "Google Search (Gemini)",
   openrouter: "Exa",
   "opencode-free": "Exa",
+  "mac-local": "Exa",
+  "model-server": "Exa",
 };
 
 /** Exa's results: blocks split by "---", each with "Title:", "URL:" and "Highlights:" (or "Text:") lines. */

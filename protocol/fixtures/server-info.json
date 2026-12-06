@@ -56,6 +56,53 @@
    "keepAwake": false,
    "keepDiskAwake": false
  },
+ "localModel": {
+   "available": true,
+   "memoryGB": 24,
+   "recommended": "gemma-4-26b-a4b",
+   "models": [
+     {
+       "id": "qwen3.5-9b",
+       "name": "Qwen 3.5 9B",
+       "sizeBytes": 5900000000,
+       "minMemoryGB": 16,
+       "downloaded": true,
+       "fits": true,
+       "advised": true
+     },
+     {
+       "id": "gemma-4-26b-a4b",
+       "name": "Gemma 4 26B",
+       "sizeBytes": 14440000000,
+       "minMemoryGB": 24,
+       "downloaded": false,
+       "fits": true,
+       "advised": true
+     },
+     {
+       "id": "glimmer-30b",
+       "name": "Muse Glimmer 30B",
+       "sizeBytes": 18000000000,
+       "minMemoryGB": 32,
+       "downloaded": false,
+       "fits": false,
+       "advised": false,
+       "note": "Too big for this Mac's graphics memory"
+     }
+   ],
+   "state": "downloading",
+   "download": {
+     "modelId": "gemma-4-26b-a4b",
+     "received": 6200000000,
+     "total": 14440000000,
+     "etaSeconds": 720
+   },
+   "keepLoaded": true,
+   "server": {
+     "url": "http://ollama:11434",
+     "hasKey": false
+   }
+ },
  "webSearch": {
   "service": "Anthropic web search",
   "tavilyKey": false

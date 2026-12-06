@@ -185,6 +185,10 @@ export const PROVIDER_IDS = [
   "openrouter",
   "google",
   "opencode-free",
+  // "Run on this Mac": a model the Mac runs itself (llama.cpp), Apple Silicon only.
+  "mac-local",
+  // "Your model server": an OpenAI-compatible server the person runs (Ollama, llama.cpp…), not on a hosted assistant.
+  "model-server",
 ] as const;
 export const ProviderId = Type.Union(PROVIDER_IDS.map((p) => Type.Literal(p)));
 export type ProviderId = (typeof PROVIDER_IDS)[number];
@@ -1232,6 +1236,51 @@ export const AlphaFeature = Type.Object({
 });
 export type AlphaFeature = Static<typeof AlphaFeature>;
 
+/** One model of the tested list for "Run on this Mac" (Settings → Model). */
+export const LocalModelEntry = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  sizeBytes: Type.Integer({ description: "The download's size" }),
+  minMemoryGB: Type.Integer({ description: "The smallest Mac (memory) it's picked for" }),
+  downloaded: Type.Boolean(),
+  fits: Type.Boolean({ description: "Its weights fit this Mac's GPU memory limit; false: it can't be picked" }),
+  advised: Type.Boolean({ description: "This Mac's tier's pick or a smaller one; false: picking it gets a warning" }),
+  note: Type.Optional(Type.String()),
+});
+export type LocalModelEntry = Static<typeof LocalModelEntry>;
+
+/** "Run on this Mac" and "Your model server" (Settings → Model, first run). Absent from older servers. */
+export const LocalModelInfo = Type.Object({
+  available: Type.Boolean({ description: "This server can run mac-local (an Apple Silicon Mac with enough memory)" }),
+  reason: Type.Optional(Type.String({ description: "Why it can't, in words for the person" })),
+  memoryGB: Type.Integer(),
+  recommended: Type.Optional(Type.String({ description: "The model id picked for this Mac" })),
+  models: Type.Array(LocalModelEntry),
+  state: Type.Union([Type.Literal("idle"), Type.Literal("downloading"), Type.Literal("loading"), Type.Literal("ready"), Type.Literal("error")]),
+  download: Type.Optional(
+    Type.Object({
+      modelId: Type.String(),
+      received: Type.Integer(),
+      total: Type.Integer(),
+      etaSeconds: Type.Optional(Type.Integer()),
+      paused: Type.Optional(
+        Type.Union([Type.Literal("expensive_network"), Type.Literal("low_disk")], {
+          description: "expensive_network: waits for localModel.resumeDownload (the person said yes) or another network",
+        }),
+      ),
+    }),
+  ),
+  keepLoaded: Type.Boolean({ description: "settings.json localModel.keepLoaded (default true); false: unloaded after 10 minutes unused" }),
+  error: Type.Optional(Type.String()),
+  server: Type.Optional(
+    Type.Object(
+      { url: Type.String(), hasKey: Type.Boolean() },
+      { description: "Your model server (settings.json localModel.url), when set" },
+    ),
+  ),
+});
+export type LocalModelInfo = Static<typeof LocalModelInfo>;
+
 export const ServerInfo = Type.Object({
   serverId: Id,
   assistantName: Type.String(),
@@ -1314,6 +1363,7 @@ export const ServerInfo = Type.Object({
     ),
     tavilyKey: Type.Boolean({ description: "A Tavily key is saved (the fallback service)" }),
   }),
+  localModel: Type.Optional(LocalModelInfo),
   apps: Type.Optional(
     Type.Object({
       composioKey: Type.Boolean({ description: "A Composio key is saved: More apps come through Composio (design §15)" }),

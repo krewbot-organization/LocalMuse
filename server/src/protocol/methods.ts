@@ -833,6 +833,20 @@ export const Methods = {
       ),
     }),
   },
+  /** "Run on this Mac": deletes a downloaded model (not the one in use). */
+  "localModel.delete": { params: Type.Object({ id: Type.String({ maxLength: 100 }) }), result: Info },
+  /** settings.json localModel.keepLoaded: false unloads the model after 10 minutes without model calls. */
+  "localModel.setKeepLoaded": { params: Type.Object({ on: Type.Boolean() }), result: Info },
+  /**
+   * "Your model server": its address (http only to this machine or a private network, https otherwise) and an optional
+   * key. Refused on a hosted assistant. An empty url forgets it.
+   */
+  "localModel.setServer": {
+    params: Type.Object({ url: Type.String({ maxLength: 500 }), key: Type.Optional(Type.String({ maxLength: 2000 })) }),
+    result: Info,
+  },
+  /** The download paused on an expensive network goes on anyway (the person said yes). */
+  "localModel.resumeDownload": { params: Type.Object({}), result: Info },
   "settings.setAssistantName": { params: Type.Object({ name: Type.String({ minLength: 1, maxLength: 60 }) }), result: Info },
   /**
    * A generated name to offer ("Another name" in setup), not saved. `avoid`: the names of the device's other

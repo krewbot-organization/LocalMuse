@@ -392,6 +392,17 @@
     "provider": "openrouter",
     "model": "deepseek/deepseek-chat-v3.1"
   },
+  "localModel.delete": {
+    "id": "qwen3.5-9b"
+  },
+  "localModel.setKeepLoaded": {
+    "on": false
+  },
+  "localModel.setServer": {
+    "url": "http://ollama:11434",
+    "key": "sk-local-example"
+  },
+  "localModel.resumeDownload": {},
   "settings.setAssistantName": {
     "name": "Muse"
   },
