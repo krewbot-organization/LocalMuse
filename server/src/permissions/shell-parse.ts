@@ -13,7 +13,14 @@ export interface ParsedCommand {
 }
 
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
-const PREFIX_WORDS = new Set(["command", "exec", "nohup", "time", "nice", "builtin", "caffeinate"]);
+const PREFIX_WORDS = new Set(["command", "exec", "nohup", "time", "nice", "builtin", "caffeinate", "timeout", "arch"]);
+/** A wrapper's options that take a value as the next word (`exec -a name`, `nice -n 5`, `timeout -s KILL`). */
+const PREFIX_VALUE_OPTIONS: Record<string, Set<string>> = {
+  exec: new Set(["-a"]),
+  nice: new Set(["-n"]),
+  caffeinate: new Set(["-t", "-w"]),
+  timeout: new Set(["-s", "-k", "--signal", "--kill-after"]),
+};
 
 export function parseShell(input: string, depth = 0): ParsedCommand {
   const out: ParsedCommand = { commands: [], opaque: [] };
@@ -32,16 +39,19 @@ export function parseShell(input: string, depth = 0): ParsedCommand {
     // A command named by a variable (`$X …`, so `eval $X` too) can't be seen: it asks.
     if (cmd.startsWith("$") || cmd.startsWith("`")) out.opaque.push("a command in a variable");
     if (SHELLS.has(cmd)) {
-      const i = words.indexOf("-c");
+      const i = shellCodeAt(words);
       if (i >= 0 && words[i + 1] !== undefined) merge(out, parseShell(words[i + 1]!, depth + 1));
+      else if (i >= 0) out.opaque.push(`${cmd} -c with no command`);
     } else if (cmd === "source" || cmd === ".") {
       out.opaque.push(cmd);
     } else if (cmd === "eval" && words.length > 1) {
       merge(out, parseShell(words.slice(1).join(" "), depth + 1));
+    } else if (cmd === "env" && envSplit(words) !== undefined) {
+      merge(out, parseShell(envSplit(words)!, depth + 1));
     } else if (cmd === "xargs" || cmd === "env" || cmd === "sudo" || cmd === "doas") {
       // The rest of the line is itself a command: check it too.
-      // Skip options, VAR=value and placeholder words to find the command being run.
-      const rest = words.slice(1);
+      // Skip options (and env's that take a value), VAR=value and placeholder words to find the command being run.
+      const rest = cmd === "env" ? withoutValueOptions(words.slice(1), ENV_VALUE_OPTIONS) : words.slice(1);
       const firstCmd = rest.findIndex((w) => !w.startsWith("-") && !/^\w+=/.test(w) && w !== "{}" && !/^\d+$/.test(w));
       if (firstCmd >= 0) merge(out, parseShell(quoteWords(rest.slice(firstCmd)), depth + 1));
     } else if (cmd === "find") {
@@ -50,6 +60,40 @@ export function parseShell(input: string, depth = 0): ParsedCommand {
     }
   }
   return out;
+}
+
+/**
+ * Where a shell's inline code is: the word after `-c`, or after an option cluster with c in it (`-lc`, `-ec`, `-xc`);
+ * -1 when the shell runs a script file or nothing. Options before it (`-o name`, `-l`) are skipped.
+ */
+function shellCodeAt(words: string[]): number {
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i]!;
+    if (w === "--" || !/^[-+]/.test(w)) return -1;
+    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(w)) return i;
+    if (/^[-+][A-Za-z]*[oO]$/.test(w) || w === "--rcfile" || w === "--init-file") i++;
+  }
+  return -1;
+}
+
+/** env's options that take a value as the next word (`env -u NAME cmd`). */
+const ENV_VALUE_OPTIONS = new Set(["-u", "--unset", "-C", "--chdir", "-P"]);
+
+/** The words without the given options and their values. */
+function withoutValueOptions(words: string[], options: Set<string>): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    if (options.has(words[i]!)) i++;
+    else out.push(words[i]!);
+  }
+  return out;
+}
+
+/** `env -S "cmd args" more…`: the command line env splits and runs; undefined without -S. */
+function envSplit(words: string[]): string | undefined {
+  const i = words.findIndex((w) => w === "-S" || w === "--split-string");
+  if (i < 0 || words[i + 1] === undefined) return undefined;
+  return [words[i + 1]!, quoteWords(words.slice(i + 2))].filter(Boolean).join(" ");
 }
 
 function merge(into: ParsedCommand, from: ParsedCommand) {
@@ -70,7 +114,13 @@ function stripPrefixes(words: string[]): string[] {
   let i = 0;
   while (i < words.length) {
     const w = words[i]!;
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || PREFIX_WORDS.has(w) || w === "(" || w === "{" || w === "!") i++;
+    if (PREFIX_WORDS.has(w)) {
+      // The wrapper's own options (and their values), and timeout's duration, aren't the command it runs.
+      i++;
+      while (i < words.length && words[i]!.startsWith("-") && words[i] !== "--") i += PREFIX_VALUE_OPTIONS[w]?.has(words[i]!) ? 2 : 1;
+      if (words[i] === "--") i++;
+      if (w === "timeout" && i < words.length) i++;
+    } else if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || w === "(" || w === "{" || w === "!") i++;
     else break;
   }
   return words.slice(i).filter((w) => w !== ")" && w !== "}");
@@ -97,7 +147,8 @@ function split(input: string): { segments: string[][]; substitutions: string[]; 
   const endSegment = (pipe = false) => {
     endWord();
     if (words.length) {
-      if (afterPipe && SHELLS.has(basename(stripPrefixes(words)[0] ?? "")) && !words.includes("-c")) pipedIntoShell = true;
+      const run = stripPrefixes(words);
+      if (afterPipe && SHELLS.has(basename(run[0] ?? "")) && shellCodeAt(run) < 0) pipedIntoShell = true;
       segments.push(words);
     }
     words = [];
