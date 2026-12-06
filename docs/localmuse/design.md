@@ -2403,7 +2403,7 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     `save(state)`, which the app passes to the server. Pictures go inside the page.
   - **As built (2026-11-08):** `~/KrewBot/spaces/<name>/` holds `index.html`, `state.json` and
     `meta.json` (title, pinned). Agent tools `space_save` (keeps the saved state unless asked to reset it),
-    `space_list` and `space_read` (HTML and state); deleting is the user's (Library or the page's toolbar).
+    `space_list` and `space_read` (HTML and state); deleting and pinning are the user's (Library or the page's toolbar).
     The server refuses pages that load anything from elsewhere (scripts, styles, fonts, pictures, frames,
     fetch/WebSocket), with the reason; pages up to 2 MB, state up to 256 KB. The apps show the page with
     the content policy put first, a web view that keeps no data, and every navigation cancelled; a tapped

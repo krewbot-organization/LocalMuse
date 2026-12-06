@@ -80,6 +80,9 @@ public struct RootView: View {
     @State private var chatsOpen = false
     /// The Mac's side-by-side chat (Muse's): the last chat beside a page that isn't a chat.
     @State private var sideChatOpen = false
+    /// What's pushed on the Mac's open page (a Space opened from the Library). Cleared when another page opens: only
+    /// the Library shows a Space, so a Space left on the stack showed SwiftUI's empty page with a ⚠.
+    @State private var macPath = NavigationPath()
     /// The chat last open, for the side-by-side chat.
     @State private var lastChat: String?
     #if os(macOS)
@@ -524,6 +527,7 @@ public struct RootView: View {
         // Approvals, Schedules and Workers (Background) are the assistant's: they open in its panel (from a notification, the chat's
         // "needs you" tray, anywhere), not as a page.
         .onChange(of: selection) { _, d in
+            macPath = NavigationPath()
             // The chats column is the chats' (Muse's): leaving them for any other page closes it.
             if case .chat(let id) = d { lastChat = id } else if chatsOpen { withAnimation(.snappy) { chatsOpen = false } }
             guard d == .approvals || d == .schedules || d == .workers else { return }
@@ -556,7 +560,7 @@ public struct RootView: View {
     /// chat's column whatever the window's width (macOS centers a toolbar's middle item on the window, not the column).
     private var pages: some View {
         let chat = openChatNow
-        return NavigationStack {
+        return NavigationStack(path: $macPath) {
             Group {
                 if selection == .search {
                     VStack(spacing: 0) {
