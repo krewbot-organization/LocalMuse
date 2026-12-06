@@ -104,7 +104,12 @@ describe("run_outside_sandbox", () => {
     expect(git).toMatchObject({ kind: "edit-git-config", offersAlways: true });
     await t.host.call("approvals.decide", { id: git.id, decision: "reject" });
     // A file in a folder macOS guards is copied from KrewBot's side, with no card: the engine doesn't have
-    // KrewBot's macOS permissions.
+    // KrewBot's macOS permissions. (Only where the engine is sandboxed: macOS.)
+    if (process.platform === "darwin") await guardedFolderCopy();
+    await t.host.call("settings.setFullAccess", { enabled: false });
+  }, 120_000);
+
+  async function guardedFolderCopy() {
     mkdirSync(join(t.home, "Documents"), { recursive: true });
     writeFileSync(join(t.home, "Documents", "report.txt"), "the report");
     t.fake.enqueue({ tools: [tool("use_file", { path: "~/Documents/report.txt", reason: "a test" })] }, (req) => ({
@@ -115,8 +120,7 @@ describe("run_outside_sandbox", () => {
     writeFileSync(other, "elsewhere");
     t.fake.enqueue({ tools: [tool("use_file", { path: other, reason: "a test" })] }, (req) => ({ text: lastResult(req) }));
     expect(textOf(await t.ask(t.mainChatId, "read my notes"))).toContain("where it is.");
-    await t.host.call("settings.setFullAccess", { enabled: false });
-  }, 120_000);
+  }
 
   test("what's refused stays refused, and only this card can turn full access on", async () => {
     expect(await agentCalls({ command: "sudo rm -rf /tmp/x", reason: "a test" })).toContain(
