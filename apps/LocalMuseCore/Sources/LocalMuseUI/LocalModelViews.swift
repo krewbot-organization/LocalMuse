@@ -146,6 +146,7 @@ struct LocalModelSections: View {
                 Text("Models on \(mac)")
             } footer: {
                 Text("Tested with KrewBot and picked for \(mac)'s memory (\(Int(local.memoryGB)) GB). One model does everything: chats, check-ins, Feed and titles.")
+                    .leadingFooter()
             }
             .confirmationDialog("Delete \(deleting?.name ?? "the model")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible) {
@@ -162,6 +163,7 @@ struct LocalModelSections: View {
                     .accessibilityIdentifier("localModel.keepLoaded")
             } footer: {
                 Text("Replies start at once. Off: the model leaves memory after 10 minutes without use, and the next reply waits while it loads again.")
+                    .leadingFooter()
             }
         }
     }
@@ -170,6 +172,11 @@ struct LocalModelSections: View {
         error = nil
         Task { do { try await work() } catch { self.error = error.localizedDescription } }
     }
+}
+
+private extension Text {
+    /// These sections come from a view of their own, where Settings centred their footers: left, like the others.
+    func leadingFooter() -> some View { multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
 }
 
 /// Your model server's address and key. Connect only tests them and lists the models; the sheet's Save keeps
