@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.0](https://github.com/krewbot-organization/LocalMuse/compare/v0.1.0...v1.1.0) (2026-12-06)
+
+
+### Bug Fixes
+
+* **apps:** a chat draws all its messages, so it can't go blank until scrolled (iOS 27) ([#2](https://github.com/krewbot-organization/LocalMuse/issues/2)) ([16a5e5f](https://github.com/krewbot-organization/LocalMuse/commit/16a5e5f652ffdbae18ce42d0455f40577363c2b6))
+* **apps:** settings names line up, whatever each icon's width ([#3](https://github.com/krewbot-organization/LocalMuse/issues/3)) ([40b2b84](https://github.com/krewbot-organization/LocalMuse/commit/40b2b841de45f71b9ce584cc37cbef15cb63407b))
+* **apps:** the account's assistants show in the switcher after a sign-in and on launch ([#4](https://github.com/krewbot-organization/LocalMuse/issues/4)) ([532e11d](https://github.com/krewbot-organization/LocalMuse/commit/532e11df57fa07f8831b1a9f85ac90e21251460d))
+
+
+### Miscellaneous Chores
+
+* release 0.1.0 ([#9](https://github.com/krewbot-organization/LocalMuse/issues/9)) ([154251f](https://github.com/krewbot-organization/LocalMuse/commit/154251fe28ae9f32b10979a41a4fccc157b9dbdf))
+* release 1.1.0 ([#13](https://github.com/krewbot-organization/LocalMuse/issues/13)) ([8095a8c](https://github.com/krewbot-organization/LocalMuse/commit/8095a8cc2413d0048d5e3918d97d862d8dd5cbe2))
+
 ## [0.1.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.6.1...v0.1.0) (2026-12-06)
 
 
