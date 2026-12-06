@@ -86,6 +86,8 @@ public struct FirstRunView: View {
             }
             .id(step)
             .transition(.opacity.combined(with: .move(edge: .trailing)))
+            // Above the choices, so it shows without scrolling (under them it was below a small window's fold).
+            if let error { Text(error).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center).frame(maxWidth: 520) }
             Group {
                 switch step {
                 case .name:
@@ -131,7 +133,6 @@ public struct FirstRunView: View {
             }
             .disabled(busy)
             .frame(maxWidth: 520)
-            if let error { Text(error).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center).frame(maxWidth: 520) }
             if step == .name {
                 HStack(spacing: 12) {
                     Button("Skip") { skipName() }
