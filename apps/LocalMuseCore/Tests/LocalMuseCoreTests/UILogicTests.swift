@@ -81,7 +81,8 @@ final class UILogicTests: XCTestCase {
         XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: info))
         XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: info))
         var local = try XCTUnwrap(info.localModel)
-        XCTAssertTrue(local.pitch.hasPrefix("Private and free. Needs a "), local.pitch)
+        XCTAssertEqual(local.pitch, "Private and free. Needs a 14.4 GB download.")
+        XCTAssertEqual(LocalModelInfo.size(12_109_566_624), "12.1 GB", "one decimal everywhere")
         local.models[1].downloaded = true
         XCTAssertEqual(local.pitch, "Private and free. Runs on this Mac.")
         local.available = false

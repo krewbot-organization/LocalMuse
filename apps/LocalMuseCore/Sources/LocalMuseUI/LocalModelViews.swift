@@ -21,7 +21,8 @@ extension LocalModelInfo {
         return "Private and free. Needs a \(Self.size(m.sizeBytes)) download."
     }
 
-    static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+    /// "12.1 GB": one decimal, like the download line (the file formatter says "12.11 GB").
+    static func size(_ bytes: Int64) -> String { String(format: "%.1f GB", Double(bytes) / 1e9) }
 }
 
 /// The tested models, the one in use ticked. One too big for the Mac's memory can't be picked; a bigger one than
