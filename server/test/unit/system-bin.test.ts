@@ -44,3 +44,14 @@ describe("systemBin", () => {
     expect(bare).toEqual([]);
   });
 });
+
+test("the Tailscale command line is never one found on PATH", () => {
+  const planted = mkdtempSync(join(tmpdir(), "krewbot-path-"));
+  writeFileSync(join(planted, "tailscale"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(planted, "tailscale"), 0o755);
+  const p = Bun.spawnSync(
+    ["bun", "-e", `import { tailscaleCli } from "${join(SRC, "tailscale/system-cert.ts")}"; console.log(String(tailscaleCli()))`],
+    { env: { ...process.env, PATH: `${planted}:${process.env.PATH}` }, stdout: "pipe" },
+  );
+  expect(p.stdout.toString().trim()).not.toBe(join(planted, "tailscale"));
+});
