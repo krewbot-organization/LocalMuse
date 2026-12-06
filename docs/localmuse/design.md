@@ -1795,6 +1795,43 @@ Messages and container behaviour:
   - Mac: the trackpad and the mouse wheel scroll the page under the pointer.
   - Snapshots start with the focused field and open dialogs, which pages often put at their very end (past
     the 30,000-character cut).
+- **The browser machine** (hosted only; owner, 2026-12-05): a hosted assistant's shared CPU runs out of burst on
+  heavy pages, and then the browser, the live view and the assistant itself crawl. So a hosted assistant has a
+  second machine with a dedicated CPU, made by the cloud the first time it's needed, where a browser session can run.
+  - **By default Chrome runs on the assistant.** A **new** session (one life of the browser engine: it starts with
+    the first page and stops when none is left; workers' pages are in it too) runs on the browser machine only if
+    the assistant was throttled in the last 60 minutes (CPU steal ≥ 30% of a 10-second window, read from its own
+    `/proc/stat`; the time is kept on the volume, so a sleep counts towards the hour), browser credit remains, and
+    no start failed in the last 10 minutes. A session never moves: no reloads, no broken connections, no change of
+    outbound address while a page is open. The person's own Chrome (a Mac) is never involved; a Mac is unchanged.
+  - **Asked through the gateway link**: `lm-browser-start` (`open`: `new` or `resume`, with a one-time key the
+    grant is encrypted to: the machine's private address, its generation and a per-assistant key),
+    `lm-browser-idle` (`done` when the session ended), and each heartbeat's `browser: {sessionId, active}`, whose
+    answer carries the credit. **Any failure** (a refusal, 25 s without an answer, the machine's agent silent for
+    15 s, a refused key): the session runs on the assistant, silently, and the server counts it in its metrics.
+  - **The agent** on the browser machine listens on its private address, port 8801, and refuses every request not
+    signed with the per-assistant key (HMAC over the assistant, generation, method, path, time and a one-time
+    nonce; the key never crosses the network and lives in the server's own state, never readable by the agent's
+    shell). It drives Chromium over a pipe and relays CDP message for message; the pipe outlives the connection,
+    so when the assistant's sockets die (its own suspend) the server reconnects and the pages, targets and
+    session ids are still there. 30 s without a connection: the session is lost, and the agent's next browser
+    call says so.
+  - **Logins stay on the assistant.** At the start the login files (cookies, local storage, IndexedDB, saved
+    passwords and autofill; never the cache, history or Chromium's lock files) and the running Chromium's cookies
+    (session cookies included) are copied into the browser machine's memory (a tmpfs: nothing lands on its disk);
+    they come back before every suspend and at the end, taken only if their version is newer (never by file times).
+    Both Chromiums keep cookie values under the fixed `basic` key so either can read them.
+  - **Idle a minute** (no CDP call from the agent or the browsers, no live view running): the logins come back and
+    the cloud is asked to suspend the machine (pages kept, no credit used); the next call resumes it first. Before
+    the assistant itself sleeps, the same happens first. A page held for the person (30 minutes) sleeps there too.
+  - **Live view**: encoded next to Chromium over there (the same encoder and rates), forwarded through the
+    assistant to the device's video track; the rate is chosen on the assistant from the device's NACKs and the
+    browser machine's own timer lag.
+  - **Firewalls**: on the assistant only the server's user may reach its browser machine's one address, on port
+    8801 (set at run time by a root helper, `krewbot-netd`, which takes nothing but one private address); the
+    browser machine lets in only its assistant and reaches no private address at all.
+  - Credit used up: new sessions run on the assistant; a session under way finishes there, capped at 30 more
+    active minutes (the cloud's count; the heartbeat's answer ends it).
 - **Logins:**
   - A card with username and password fields; **the server fills them into the page**, and the agent never
     sees the values.

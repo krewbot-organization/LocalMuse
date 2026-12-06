@@ -5,7 +5,9 @@
 #   inbound:  replies to connections this machine opened; nothing else, not even from the gateway
 #   outbound: the internet except port 25 (465 and 587 stay open); not other private addresses (Fly's 6PN,
 #             RFC 1918, CGNAT) or metadata endpoints, except the gateway and the DNS resolvers in
-#             /etc/resolv.conf (port 53)
+#             /etc/resolv.conf (port 53), and the assistant's own browser machine (design §14) on its port 8801, for
+#             the server's user only (never `agent`): the set `browser6` starts empty, and its one element is set at
+#             run time by the root helper krewbot-netd (container/netd), when the server is granted the machine
 # The gateway's address is fixed, never resolved here: FIREWALL_GATEWAY (space-separated addresses), else the
 # host of the policy file's gateway.url when it's an address (a pool's private gateway: its Flycast IP). A name
 # there is a public gateway, reached as any internet host.
@@ -27,6 +29,10 @@ for a in $gw; do
   esac
 done
 dns=$(awk '/^nameserver/ {print $2}' /etc/resolv.conf | tr '\n' ' ')
+# The server's user: the only one that may reach the browser machine. Without that user there's no such rule.
+srv=$(id -u "${KREWBOT_SERVER_USER:-krewbot}" 2>/dev/null || true)
+browser=""
+[ -n "$srv" ] && browser="meta skuid $srv ip6 daddr @browser6 tcp dport 8801 accept"
 
 v4=""; v6=""
 for a in $gw; do case "$a" in *:*) v6="$v6${v6:+, }$a" ;; *) v4="$v4${v4:+, }$a" ;; esac; done
@@ -42,6 +48,7 @@ table inet krewbot {
   set gw6 { type ipv6_addr; $(set4 x "$v6") }
   set dns4 { type ipv4_addr; $(set4 x "$d4") }
   set dns6 { type ipv6_addr; $(set4 x "$d6") }
+  set browser6 { type ipv6_addr; }
 
   chain input {
     type filter hook input priority 0; policy drop;
@@ -54,6 +61,7 @@ table inet krewbot {
   chain output {
     type filter hook output priority 0; policy accept;
     oif lo accept
+    $browser
     tcp dport 25 reject with tcp reset
     ip daddr @gw4 accept
     ip6 daddr @gw6 accept

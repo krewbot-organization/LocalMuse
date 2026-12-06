@@ -4,7 +4,7 @@
 import type { JWK } from "jose";
 import { verify, type Claims, type Kind } from "../../src/relay/signed.ts";
 
-export type MessageKind = "lm-heartbeat" | "lm-devices" | "lm-idle" | "lm-goodbye";
+export type MessageKind = "lm-heartbeat" | "lm-devices" | "lm-idle" | "lm-goodbye" | "lm-browser-start" | "lm-browser-idle";
 export interface HostedAssistant {
   aid: string;
   publicJwk: JWK;
@@ -13,6 +13,8 @@ export interface HostedAssistant {
 }
 
 const KEY_ID = /^[A-Za-z0-9_-]{43}$/;
+/** A browser session's id: a UUID the assistant makes. */
+const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const dueTime = (t: unknown) => t === null || Number.isSafeInteger(t);
 /** `lastUseAt`: optional for older assistants, else null or seconds. */
 const lastUse = (t: unknown) => t === undefined || dueTime(t);
@@ -35,9 +37,26 @@ export async function checkEnvelope(
   const { generation, nonce } = claims;
   if (!Number.isSafeInteger(generation)) return "bad_request";
   if (generation !== a.generation && generation !== a.pendingGeneration) return "stale_generation";
-  if (kind === "lm-heartbeat") return lastHeartbeat !== undefined && claims.iat! <= lastHeartbeat ? "stale" : claims;
+  if (kind === "lm-heartbeat") {
+    // The browser machine's session, when one is open (design §14): its id and whether it was used in the last minute.
+    const b = claims.browser as { sessionId?: unknown; active?: unknown } | undefined;
+    if (b !== undefined && (!b || !SESSION.test(String(b.sessionId)) || typeof b.active !== "boolean")) return "bad_request";
+    return lastHeartbeat !== undefined && claims.iat! <= lastHeartbeat ? "stale" : claims;
+  }
   if (typeof nonce !== "string" || nonce.length < 1 || nonce.length > 128) return "bad_request";
   if (kind === "lm-goodbye") return claims;
+  if (kind === "lm-browser-start") {
+    const k = claims.resultKey as Record<string, unknown> | undefined;
+    const key = !!k && k.kty === "EC" && k.crv === "P-256" && typeof k.x === "string" && typeof k.y === "string";
+    return SESSION.test(String(claims.sessionId)) && (claims.open === "new" || claims.open === "resume") && key ? claims : "bad_request";
+  }
+  if (kind === "lm-browser-idle")
+    return SESSION.test(String(claims.sessionId)) &&
+      typeof claims.done === "boolean" &&
+      dueTime(claims.lastActivityAt) &&
+      claims.lastActivityAt !== null
+      ? claims
+      : "bad_request";
   if (kind === "lm-idle")
     return [claims.nextDueAt, claims.nextUserDueAt].every(dueTime) && lastUse(claims.lastUseAt) ? claims : "bad_request";
   const { dids, removed, guests } = claims;

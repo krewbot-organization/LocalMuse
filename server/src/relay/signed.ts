@@ -13,6 +13,8 @@ export type Kind =
   | "lm-idle"
   | "lm-goodbye"
   | "lm-heartbeat"
+  | "lm-browser-start"
+  | "lm-browser-idle"
   | "lm-pushgrant"
   | "lm-forget"
   | "lm-register"

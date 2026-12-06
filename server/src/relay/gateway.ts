@@ -12,9 +12,12 @@ const log = logger("gateway");
 /** Where the cloud writes this machine's generation: the number alone. */
 export const GENERATION_FILE = "/run/krewbot/generation";
 
-export type GatewayKind = "lm-heartbeat" | "lm-devices" | "lm-idle" | "lm-goodbye";
+export type GatewayKind = "lm-heartbeat" | "lm-devices" | "lm-idle" | "lm-goodbye" | "lm-browser-start" | "lm-browser-idle";
 const PATHS: Record<GatewayKind, string> = {
   "lm-heartbeat": "/v1/vm/heartbeat",
+  // The browser machine (design §14): a grant to use it, and word that it may be suspended.
+  "lm-browser-start": "/v1/vm/browser-start",
+  "lm-browser-idle": "/v1/vm/browser-idle",
   "lm-devices": "/v1/vm/devices",
   "lm-idle": "/v1/vm/idle",
   "lm-goodbye": "/v1/vm/goodbye",
@@ -24,7 +27,15 @@ const PATHS: Record<GatewayKind, string> = {
 export const DELETED_WITH_ACCOUNT = "This assistant was deleted with its account.";
 
 /** The gateway's answer: its body, or its error code (`network`: no answer; `not_hosted`, `no_generation`: not sent). */
-export type GatewayAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; error: string };
+export type GatewayAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; error: string; body?: Record<string, unknown> };
+
+/** The browser credit a heartbeat's answer carries (seconds; `resetsAt` in seconds since 1970). */
+export interface BrowserCredit {
+  usedSeconds: number;
+  creditSeconds: number;
+  capSeconds: number;
+  resetsAt: number;
+}
 
 /** This machine's generation, or undefined when the file isn't there (not hosted) or isn't a number. */
 export function readGeneration(file = GENERATION_FILE): number | undefined {
@@ -48,6 +59,8 @@ export interface GatewayOptions {
    * (`hours: {used, budget}`; older gateways don't send it).
    */
   onHours?: (hours: { used: number; budget: number }) => void;
+  /** The browser machine's credit, when a heartbeat's answer carries it (`browser`). */
+  onBrowserCredit?: (credit: BrowserCredit) => void;
   /** Seconds. */
   now?: () => number;
   fetch?: typeof fetch;
@@ -80,7 +93,7 @@ export class Gateway {
   }
 
   /** Signs and sends one message; once more at once when the gateway asks for a fresh iat, nonce or a later iat. */
-  async send(kind: GatewayKind, claims: Record<string, unknown> = {}): Promise<GatewayAnswer> {
+  async send(kind: GatewayKind, claims: Record<string, unknown> = {}, timeoutMs = 10_000): Promise<GatewayAnswer> {
     const url = this.o.url();
     if (!url) return { ok: false, error: "not_hosted" };
     if (this.stopped) return { ok: false, error: this.stopped };
@@ -106,7 +119,7 @@ export class Gateway {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ jws }),
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         status = r.status;
         const parsed: unknown = await r.json().catch(() => ({}));
@@ -120,6 +133,8 @@ export class Gateway {
         if ((kind === "lm-heartbeat" || kind === "lm-devices") && body.goodbye === true) void this.sayGoodbye();
         const hours = (kind === "lm-heartbeat" || kind === "lm-devices") && hoursOf(body.hours);
         if (hours) this.o.onHours?.(hours);
+        const credit = kind === "lm-heartbeat" && creditOf(body.browser);
+        if (credit) this.o.onBrowserCredit?.(credit);
         return { ok: true, body };
       }
       const error = typeof body.error === "string" ? body.error : `http_${status}`;
@@ -133,7 +148,8 @@ export class Gateway {
       const again = error === "bad_signature" || error === "replayed" || (error === "stale" && typeof body.iat === "number");
       if (again && attempt === 0) continue;
       if (error === "bad_request") log.error("the gateway refused a malformed message", { kind });
-      return { ok: false, error };
+      // A browser-machine start's refusal carries the credit.
+      return kind === "lm-browser-start" ? { ok: false, error, body } : { ok: false, error };
     }
   }
 
@@ -165,4 +181,14 @@ export function hoursOf(v: unknown): { used: number; budget: number } | undefine
   const { used, budget } = v as Record<string, unknown>;
   const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
   return ok(used) && ok(budget) ? { used, budget } : undefined;
+}
+
+/** A `browser` credit object, when all four are finite, non-negative numbers. */
+export function creditOf(v: unknown): BrowserCredit | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const { usedSeconds, creditSeconds, capSeconds, resetsAt } = v as Record<string, unknown>;
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  return ok(usedSeconds) && ok(creditSeconds) && ok(capSeconds) && ok(resetsAt)
+    ? { usedSeconds, creditSeconds, capSeconds, resetsAt }
+    : undefined;
 }

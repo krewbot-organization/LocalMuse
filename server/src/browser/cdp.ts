@@ -17,6 +17,9 @@ type Listener = (params: any, sessionId?: string) => void;
  */
 export const CALL_TIMEOUT_MS = 60_000;
 
+/** The other end of a reconnecting connection is gone for good (no use trying again). */
+export class GoneError extends Error {}
+
 export class CdpError extends Error {
   constructor(
     readonly method: string,
@@ -39,7 +42,83 @@ export class Cdp {
   private taps = new Set<(method: string, params: unknown, sessionId?: string) => void>();
   closed = false;
 
+  /** Why the connection ended, for the calls it fails (default: it closed). */
+  private closedReason = "the browser connection closed";
+  /** Each call as it's sent (the browser machine's activity). */
+  onSend?: (method: string) => void;
+
   private constructor(private readonly out: { send(text: string): void; close(): void }) {}
+
+  /**
+   * A connection that outlives its WebSocket (the browser machine, design §14): when the socket closes under it, a
+   * new one is opened (`open`), and calls made meanwhile wait for it; in-flight calls stay pending, since the other
+   * end keeps their answers. Only when no socket could be opened for `graceMs` (or `open` says the other end is gone
+   * for good, `GoneError`) does the connection count as closed. `park()` closes the socket on purpose (the machine is
+   * about to be suspended): the next call opens a new one.
+   */
+  static reconnecting(
+    open: () => Promise<WebSocket>,
+    o: { graceMs?: number; retryMs?: number; closedReason?: string } = {},
+  ): Cdp & { park(): void } {
+    let ws: WebSocket | undefined;
+    let queue: string[] = [];
+    let opening: Promise<void> | undefined;
+    let parked = false;
+    let ended = false;
+    const grace = o.graceMs ?? 30_000;
+    const flush = () => {
+      for (const t of queue) ws!.send(t);
+      queue = [];
+    };
+    const connect = (): Promise<void> =>
+      (opening ??= (async () => {
+        const deadline = Date.now() + grace;
+        while (!ended) {
+          try {
+            const sock = await open();
+            if (ended) return void sock.close();
+            ws = sock;
+            parked = false;
+            sock.onmessage = (e) => cdp.receive(String(e.data));
+            sock.onclose = () => {
+              if (ws !== sock) return;
+              ws = undefined;
+              if (!parked && !ended) void connect();
+            };
+            sock.onerror = () => {};
+            flush();
+            return;
+          } catch (err) {
+            const lastError = err instanceof Error ? err.message : String(err);
+            if (err instanceof GoneError || Date.now() >= deadline) {
+              cdp.shutdown(o.closedReason ? `${o.closedReason} (${lastError})` : undefined);
+              return;
+            }
+            await Bun.sleep(Math.min(o.retryMs ?? 1000, Math.max(0, deadline - Date.now())));
+          }
+        }
+      })().finally(() => (opening = undefined)));
+    const cdp = new Cdp({
+      send: (text) => {
+        if (ws && ws.readyState === WebSocket.OPEN) return ws.send(text);
+        queue.push(text);
+        void connect();
+      },
+      close: () => {
+        ended = true;
+        const s = ws;
+        ws = undefined;
+        s?.close();
+      },
+    }) as Cdp & { park(): void };
+    cdp.park = () => {
+      parked = true;
+      const s = ws;
+      ws = undefined;
+      s?.close();
+    };
+    return cdp;
+  }
 
   private static overWebSocket(ws: WebSocket): Cdp {
     const cdp = new Cdp(ws);
@@ -98,8 +177,9 @@ export class Cdp {
   }
 
   send<T = any>(method: string, params: Params = {}, sessionId?: string): Promise<T> {
-    if (this.closed) return Promise.reject(new CdpError(method, -1, "the browser connection is closed"));
+    if (this.closed) return Promise.reject(new CdpError(method, -1, this.closedReason));
     const id = ++this.next;
+    this.onSend?.(method);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (!this.pending.delete(id)) return;
@@ -171,12 +251,19 @@ export class Cdp {
     }
   }
 
-  private shutdown() {
+  /** Ends the connection with this reason for the calls it fails, and for later ones. */
+  end(reason: string): void {
+    this.closedReason = reason;
+    this.close();
+  }
+
+  private shutdown(reason?: string) {
     if (this.closed) return;
     this.closed = true;
+    if (reason) this.closedReason = reason;
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
-      p.reject(new CdpError(p.method, -1, "the browser connection closed"));
+      p.reject(new CdpError(p.method, -1, this.closedReason));
     }
     this.pending.clear();
     for (const fn of this.closedHandlers) fn();

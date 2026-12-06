@@ -128,8 +128,10 @@ import { skillTools } from "./mcp/tools/skills.ts";
 import { vaultTools } from "./mcp/tools/vault.ts";
 import { Vault } from "./vault/vault.ts";
 import { Connectors } from "./connectors/connectors.ts";
-import { Browsers } from "./browser/browsers.ts";
+import { Browsers, VIEWPORT } from "./browser/browsers.ts";
 import { FfmpegScreenVideo } from "./browser/screen-video.ts";
+import { BrowserMachines, netdAllow } from "./browser/browser-machine.ts";
+import { ThrottleMeter } from "./core/throttle.ts";
 import { chromeSandboxWorks, debugPorts, leftoverDebugPort } from "./browser/chrome.ts";
 import { ChromeSetup, openAccessibilitySettings } from "./browser/chrome-access.ts";
 import { chromeAccess, ProfilePicker } from "./browser/profile-pick.ts";
@@ -202,6 +204,10 @@ export interface Interfaces {
     goodnight: () => Promise<void>;
     /** Resumed after a suspend: sends the up report. */
     resumed: () => void;
+    /** Before the machine sleeps (after goodnight): the browser machine's logins back, and its suspend. */
+    beforeSleep?: () => Promise<void>;
+    /** Claims every heartbeat carries (the browser machine's session). */
+    heartbeatClaims?: () => Record<string, unknown>;
     /** Parking: the last use for each idle hand-over, and the gateway's answer to it. */
     parking?: Pick<Parking, "lastUseAt" | "idleAnswered">;
     idleMs?: number;
@@ -219,13 +225,15 @@ export const DEFAULT_INTERFACES: Interfaces = {
     const key = () => settings.apnsKey();
     return new RoutedNotifier(new ApnsNotifier(new ApnsSender(apnsHosts), key), new RelayPushNotifier(relay), key);
   },
-  wakeClock: ({ settings, gateway, link, goodnight, resumed, parking, idleMs, heartbeatMs }) => {
+  wakeClock: ({ settings, gateway, link, goodnight, resumed, beforeSleep, heartbeatClaims, parking, idleMs, heartbeatMs }) => {
     if (!settings.value.gateway?.url) return new InProcessClock();
     return new GatewayClock({
       gateway,
       link,
       goodnight,
       resumed,
+      beforeSleep,
+      heartbeatClaims,
       lastUseAt: parking && (() => parking.lastUseAt()),
       idleAnswered: parking && ((a) => parking.idleAnswered(a)),
       heartbeatMs,
@@ -679,6 +687,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const gateway = new Gateway({
     identity,
     onHours: (h) => (monthHours = h),
+    onBrowserCredit: (c) => browserMachines.creditUpdate(c),
     url: () => settingsFile.value.gateway?.url,
     generation: readGeneration(opts.generationFile),
     // In the main chat, and an alert: a notification on the apps that are open, pushed to the others.
@@ -692,6 +701,22 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   // Parking: the last use goes with each idle hand-over; the answers bring the park date
   // and whether it's parked; the day before, the devices are told through the normal push path (an alert).
+  // The browser machine (design §14): a hosted assistant's new browser sessions run there after its CPU was throttled.
+  const browserMachines = new BrowserMachines({
+    file: join(paths.dataDir, "browser-machine.json"),
+    profileDir: join(paths.dataDir, "browser"),
+    scratch: join(paths.dataDir, "browser-pack"),
+    aid: identity.id,
+    hosted: () => !!settingsFile.value.gateway?.url,
+    gateway,
+    allowAddress: (address) => netdAllow(address),
+    viewport: VIEWPORT,
+    now: opts.clock,
+  });
+  const throttle = new ThrottleMeter({
+    statFile: () => test?.procStatFile ?? "/proc/stat",
+    onThrottled: (at) => browserMachines.throttled(at),
+  });
   const parking = new Parking({
     db,
     runMissedMorning: () => services.checkIn.runMissedMorning(),
@@ -750,6 +775,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     gateway,
     link: relayLink,
     goodnight: async () => void (await late.http?.sleeping()),
+    beforeSleep: () => browserMachines.beforeSleep(),
+    heartbeatClaims: () => browserMachines.heartbeatClaims(),
     resumed: () => {
       gatewayMirror.push();
       // The account log, before any device joins after the sleep.
@@ -822,6 +849,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     now: opts.clock,
     hosted: () => !!settingsFile.value.gateway?.url,
     screenVideo,
+    machine: browserMachines,
     blockedPorts: () => {
       const p = late.http?.ports;
       // Chrome's DevTools ports and your-chrome's switch too (closedPorts).
@@ -1332,6 +1360,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     release: VERSION,
     url: () => settings.metricsUrl,
     token: () => settings.metricsToken(),
+    browserMachineFailures: () => browserMachines.failures,
     ...opts.metrics,
   });
   // Friends' answers and side chats' results: posted as quoted notes that start no turn, and handed to the
@@ -2127,6 +2156,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     parking.start();
     quotas.start();
     browsers.start();
+    // Only a hosted Linux machine can be throttled by its host (CPU steal).
+    if (settingsFile.value.gateway?.url && process.platform === "linux") throttle.start();
   }
 
   log.info("KrewBot server started", { ports, dataDir: paths.dataDir, sandbox: useSandbox });
@@ -2162,6 +2193,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (nightTimer) clearInterval(nightTimer);
       await step("chrome setup", () => chromeSetup.close());
       await step("mac access", () => macAccess.close());
+      throttle.stop();
       await step("browsers", () => browsers.stop());
       await step("turns", () => services.turns.shutdown());
       await step("mcp", () => mcp.stop());

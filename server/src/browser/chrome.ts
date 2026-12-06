@@ -7,6 +7,7 @@ import { lowPriority, raiseToWork } from "../core/low-priority.ts";
 import type { Cookie } from "../protocol/models.ts";
 import { treeOf } from "../turns/process-tree.ts";
 import { Cdp, endpointFrom } from "./cdp.ts";
+import type { ScreenVideo } from "./screen-video.ts";
 import { Tab } from "./tab.ts";
 import { systemBin } from "../core/system-bin.ts";
 
@@ -76,6 +77,8 @@ export interface Engine {
   close(): Promise<void>;
   /** It went away under us (closed, crashed). */
   onClose(fn: () => void): void;
+  /** Its screen as video, when it runs elsewhere (the browser machine): used instead of this machine's. */
+  readonly screenVideo?: ScreenVideo;
 }
 
 export interface ChromeOptions {
@@ -183,6 +186,9 @@ export function chromeArgs(profileDir: string, o: ChromeOptions, pipe: boolean, 
     // performance-2x Machine (2026-12-05) pch.com idle took 30 CPU-seconds a minute, 24 of them the GPU process;
     // with compositing in software, 8 (WebGL still on SwiftShader). A Mac composites on its real GPU.
     ...(platform === "linux" ? ["--disable-gpu-compositing"] : []),
+    // Cookie values under Chromium's fixed "basic" key, never a keyring's (a container has none, and a desktop's
+    // would differ): the logins pack moves between the assistant and its browser machine, which must both read them.
+    ...(platform === "linux" ? ["--password-store=basic"] : []),
     // Where the sandbox can't work (chromeSandboxWorks), the server turns it off.
     ...(platform === "linux" && o.sandbox === false ? ["--no-sandbox"] : []),
     "about:blank",
@@ -291,6 +297,9 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
       setCookies: (cookies) => setCookies(cdp, cookies),
       async close() {
         await cdp.send("Browser.close").catch(() => {});
+        // Started here on its pipe (Linux): it gets a few seconds to write its cookies and local storage and quit by
+        // itself (killed at once, the last ones were lost: the logins that move to a browser machine, 2026-12-06).
+        if (child) for (let i = 0; i < 50 && !exited; i++) await Bun.sleep(100);
         cdp.close();
         await kill();
       },

@@ -44,3 +44,18 @@ jobs:
             --build-only --push --remote-only --image-label "$label" --build-arg "KREWBOT_VERSION=$KREWBOT_VERSION"
           echo "### Hosted assistant image" >> "$GITHUB_STEP_SUMMARY"
           echo "\`registry.fly.io/krewbot-assistants:$label\`: not rolled out. Roll out from the console or with startRollout." >> "$GITHUB_STEP_SUMMARY"
+      # The browser machine's image (container/browser.Dockerfile, design §14) under the same label, in the browsers
+      # app's registry: every assistant image has a browser image with the same Chromium, so a profile never goes to an
+      # older one. Its own deploy token; until the browsers app exists, a warning and no image (browser machines can't
+      # start: sessions run on the assistants).
+      - name: Build and push the browser machine's image
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_BROWSERS_DEPLOY_TOKEN }}
+        run: |
+          [ -n "$FLY_API_TOKEN" ] || { echo "::warning::FLY_BROWSERS_DEPLOY_TOKEN isn't set: no browser machine image for this release"; exit 0; }
+          label=$(git rev-parse --short=12 HEAD)
+          config=$(mktemp -d)/fly.toml
+          printf 'app = "krewbot-browsers"\nprimary_region = "iad"\n' > "$config"
+          flyctl deploy . --config "$config" --dockerfile container/browser.Dockerfile --app krewbot-browsers \
+            --build-only --push --remote-only --image-label "$label"
+          echo "\`registry.fly.io/krewbot-browsers:$label\`: the browser machines' image for this release." >> "$GITHUB_STEP_SUMMARY"

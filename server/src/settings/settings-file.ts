@@ -785,6 +785,13 @@ export const PolicyTestSchema = Type.Object(
     ),
     idleSeconds: Type.Optional(Seconds("Replaces gateway.idleMinutes: nothing running this long, the machine asks to be suspended")),
     heartbeatSeconds: Type.Optional(Seconds("Replaces the 60 s heartbeat")),
+    procStatFile: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 512,
+        description: "Reads the CPU times (steal: the browser machine's throttle signal) from this file instead of /proc/stat",
+      }),
+    ),
     upReportRetrySeconds: Type.Optional(
       Seconds("Replaces the device list's (up report's) first retry, 30 s; it doubles up to 20 times this"),
     ),
