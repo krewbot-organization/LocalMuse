@@ -67,7 +67,19 @@ RUN set -e; bun install --frozen-lockfile --production; rm -rf /root/.bun/instal
     ln -s "/opt/krewbot/$oc" bin/opencode; \
     for d in node_modules/@anthropic-ai/claude-agent-sdk-linux-* node_modules/@opencode/cli-linux-*; do \
       case "$(readlink bin/claude) $(readlink bin/opencode)" in *"/opt/krewbot/$d/"*) ;; *) rm -rf "$d" ;; esac; \
-    done; test -x bin/claude && test -x bin/opencode
+    done; test -x bin/claude && test -x bin/opencode; \
+    # onnxruntime (the name-finding model, src/telemetry/ner.ts) ships every platform's library: only this one stays.
+    for d in node_modules/onnxruntime-node/bin/napi-v3/*/*; do \
+      [ "$d" = "node_modules/onnxruntime-node/bin/napi-v3/linux/$arch" ] || rm -rf "$d"; \
+    done; test -e "node_modules/onnxruntime-node/bin/napi-v3/linux/$arch/onnxruntime_binding.node"
+# The name-finding model for redaction before anything is shared (src/telemetry/ner.ts, design §21, "Redaction"):
+# multilingual DistilBERT NER, int8 (129 MB), pinned by revision and checksum. NOTICE.md has its license.
+RUN set -e; m=/opt/krewbot/ner/distilbert-base-multilingual-cased-ner-hrl; mkdir -p "$m/onnx"; \
+    base=https://huggingface.co/Xenova/distilbert-base-multilingual-cased-ner-hrl/resolve/c2a4dbf593c57f47004c5bc2d3770d311aee9c43; \
+    for f in config.json tokenizer.json tokenizer_config.json special_tokens_map.json onnx/model_quantized.onnx; do \
+      curl -fsSL --retry 3 -o "$m/$f" "$base/$f"; \
+    done; \
+    echo "24a0b98f4dd4cd92842f5a541272f86f760225a64a29928eddef14bdb2edb986  $m/onnx/model_quantized.onnx" | sha256sum -c -
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 # The full Chromium only: it runs with a window on the virtual screen, so the headless shell is never used,
 # and Playwright's ffmpeg (VP8, for its recordings) is never used either: the live view's is built above.

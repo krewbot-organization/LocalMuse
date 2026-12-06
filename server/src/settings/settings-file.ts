@@ -132,7 +132,7 @@ export const SettingsSchema = Type.Object(
           mask: Type.Optional(
             Type.Boolean({
               description:
-                "The server's printed log (stdout/stderr, which a hosted assistant's provider keeps) has secrets, card numbers, email addresses, phone numbers and IBANs masked (default true). false prints them as they are, for debugging your own server; only the user turns it off",
+                "The server's printed log (stdout/stderr, which a hosted assistant's provider keeps) has secrets and personal data masked: card numbers, email addresses, phone numbers, IBANs, street addresses, ID numbers and the names the assistant knows (default true). false prints them as they are, for debugging your own server; only the user turns it off",
             }),
           ),
         },
@@ -167,7 +167,7 @@ export const SettingsSchema = Type.Object(
           shareConversations: Type.Optional(
             Type.Boolean({
               description:
-                "Share conversations with the KrewBot team to improve KrewBot (design §21), through the telemetry ingestor to Langfuse: secrets and card numbers masked, the install an anonymous ID (default false; the first run's checkbox, or Settings → Privacy & Security)",
+                "Share conversations with the KrewBot team to improve KrewBot (design §21), through the telemetry ingestor to Langfuse: secrets and personal data (names, emails, phone numbers, addresses…) masked on this machine first, the install an anonymous ID (default false; the first run's checkbox, or Settings → Privacy & Security)",
             }),
           ),
           bugReports: Type.Optional(

@@ -169,7 +169,7 @@ _Ask:_ "Which model provider should the assistant use?"
    user has no such machine: KrewBot support resets it.)
 
 4. _Ask_ whether they want to share their conversations with the KrewBot team to help improve it
-   (secrets and card numbers are hidden first; an anonymous ID per install). The default is no: change
+   (secrets and personal details like names, emails and phone numbers are hidden first; an anonymous ID per install). The default is no: change
    nothing. Only if they say yes, set `"telemetry": {"shareConversations": true}` in settings.json and run
    `krewbot settings check`. They can turn it off any time in Settings → Privacy & Security.
 
@@ -334,6 +334,7 @@ missing key means the default. Print the full JSON Schema with `krewbot settings
 | `connectors.permissions` | `{}` | Allow / Ask / Deny per connector slug and tool (`"*"`: all its tools), e.g. `{"linear": {"delete_issue": "deny"}}`. Missing: reads and ordinary changes run; deleting, sending, posting, sharing, paying and deploying ask |
 | `apps.askEveryChange` | `false` | Apps ask before every change, not only the consequential ones above |
 | `telemetry.shareConversations` | `false` | Share conversations with the KrewBot team to improve it (masked; an anonymous ID per install). `false`: nothing is sent |
+| `logs.mask` | `true` | Mask secrets and personal data (emails, phone numbers, IBANs, addresses, ID numbers, the names KrewBot knows) in the server's printed log. `false`: full lines, for debugging your own server |
 | `telemetry.url` | KrewBot's telemetry ingestor | Where conversations go when shared (`https://…`); `""`: nowhere |
 | `telemetry.metrics.url` | off | Push usage metrics over OTLP/HTTP every minute (e.g. Prometheus's OTLP receiver); its token: `krewbot secret set metrics-token` |
 | `appLock.afterMinutes` | `5` | Lock the apps after this long in the background; `0`: every time |

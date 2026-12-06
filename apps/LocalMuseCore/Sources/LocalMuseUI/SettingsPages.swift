@@ -587,7 +587,7 @@ struct SettingsPageView: View {
                     get: { session.info?.shareConversations ?? false },
                     set: { on in run { try await session.setShareConversations(on) } }))
                     .disabled(session.info?.shareConversations == nil)
-                Text("Your conversations with the assistant go to the KrewBot team, so they can see what people ask and where it falls short. Passwords, keys and card numbers are removed first. Your name and email aren't added (this assistant is an anonymous ID), but what you write can mention people and things. Off: nothing is shared.")
+                Text("Your conversations with the assistant go to the KrewBot team, so they can see what people ask and where it falls short. Passwords, keys, card numbers and personal details (names, emails, phone numbers, addresses) are removed on this device first. Your name and email aren't added (this assistant is an anonymous ID), but a detail it doesn't recognise can still get through. Off: nothing is shared.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             // Absent when this server can't send reports (or is older): nothing to switch.

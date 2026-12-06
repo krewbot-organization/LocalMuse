@@ -149,7 +149,7 @@ import { CHROME_DATA, ProfileChoice } from "./browser/profile-import.ts";
 import { loginsFromMac } from "./browser/mac-logins.ts";
 import { allLocalProfiles, localProfileCookies, SiteLogins } from "./browser/site-logins.ts";
 import { browserTools } from "./mcp/tools/browser.ts";
-import { DEVICECHECK_TOOL, MacBridge } from "./mac/mac-bridge.ts";
+import { DEVICECHECK_TOOL, MacBridge, NAMES_TOOL } from "./mac/mac-bridge.ts";
 import { MacAccess } from "./mac/mac-access.ts";
 import { MacArrival } from "./mac/mac-arrival.ts";
 import { macTools } from "./mcp/tools/mac.ts";
@@ -167,7 +167,8 @@ import { MEMORY, SOUL } from "./memory/wiki.ts";
 import { feedTools } from "./mcp/tools/feed.ts";
 import { bugReportTools } from "./mcp/tools/bug-report.ts";
 import { BugReports } from "./telemetry/bug-reports.ts";
-import { Telemetry } from "./telemetry/telemetry.ts";
+import { nerFinder } from "./telemetry/ner.ts";
+import { Telemetry, type NameFinder } from "./telemetry/telemetry.ts";
 import { VERSION } from "./core/version.ts";
 
 /** How long a task's browser stays open after the assistant last used it, once its reply ended. */
@@ -240,7 +241,9 @@ export interface AppOptions {
   /** The relay when settings.json doesn't set relay.url: the KrewBot relay; null: none (tests). */
   defaultRelayUrl?: string | null;
   /** Tests: how trace uploads are sent, and whether each span goes at once (design §21). */
-  telemetry?: { fetch?: typeof fetch; immediate?: boolean };
+  telemetry?: { fetch?: typeof fetch; immediate?: boolean; retryMs?: number };
+  /** Tests: what finds names in an upload where there's no Mac app (instead of the NER model). */
+  nameFinder?: NameFinder;
   /** Tests: how usage metrics are pushed, and how often. */
   metrics?: { fetch?: typeof fetch; intervalMs?: number };
   /** Tests: how long a chat's engine stays open, in ms (settings.json has minutes). */
@@ -480,7 +483,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const events = new EventHub(db);
   const onMac = opts.onMac;
   // Set once the listeners start, further down; what reads them earlier (closures) must wait for that.
-  const late: { http?: HttpServers; internalBase?: string; friends?: Friends } = {};
+  const late: { http?: HttpServers; internalBase?: string; friends?: Friends; turns?: TurnRunner } = {};
   const internalBaseUrl = () => {
     if (late.internalBase === undefined) throw new Error("The server's internal address isn't known until it listens");
     return late.internalBase;
@@ -545,7 +548,34 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...(opts.attestFile ? { file: opts.attestFile } : {}),
     now: opts.clock,
   });
+  // The people the assistant knows (design §21, "Redaction"): the user and friends, whole and by each capitalised
+  // part ("Ana Rossi", "Ana", "Rossi"). Friends are read again at most once a minute: every printed line uses them.
+  let friendNames: { at: number; list: string[] } = { at: -Infinity, list: [] };
+  const knownNames = () => {
+    if (Date.now() - friendNames.at > 60_000)
+      friendNames = { at: Date.now(), list: (late.friends?.list() ?? []).flatMap((f) => [f.name, f.theirName]) };
+    const whole = [settingsFile.value.user?.name ?? "", ...friendNames.list].map((n) => n.trim()).filter(Boolean);
+    return [...whole, ...whole.flatMap((n) => n.split(/\s+/).filter((p) => /^\p{Lu}/u.test(p)))];
+  };
+  // What finds the other names in an upload: the Mac app running this server (its NaturalLanguage tagger and
+  // Contacts), or elsewhere the NER model. A Mac server whose app hasn't connected has neither: patterns and the
+  // known names only.
+  const findNames = async (texts: string[]): Promise<string[] | undefined> => {
+    const found: string[] = [];
+    // A batch at a time, so each call fits the app's socket.
+    for (const batch of batches(texts, 30_000)) {
+      const r = await relayLate.mac!.call(NAMES_TOOL, { texts: batch });
+      if (r.isError) return undefined;
+      found.push(...(JSON.parse(r.text) as string[]));
+    }
+    return found;
+  };
+  const ner = opts.nameFinder ?? (onMac ? undefined : nerFinder());
   const telemetry = new Telemetry({
+    names: knownNames,
+    finder: () => (relayLate.mac?.hostHas(NAMES_TOOL) ? findNames : ner),
+    // Names wait while a chat turn runs: redaction never slows the assistant (decision of 2026-12-05).
+    busy: () => (late.turns?.busyCount() ?? 0) > 0,
     identity,
     attest: () => attestation.current(),
     url: () => telemetryUrlOf(settingsFile.value, defaultTelemetry),
@@ -1657,6 +1687,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   answerer.friends = friends;
   services.friends = friends;
   late.friends = friends;
+  late.turns = services.turns;
   // Messages to friends that weren't delivered before the server stopped (and again whenever the link is back).
   if (mayLink()) friends.flushAll();
   // Friends turned on or off (Settings → Alpha features, or settings.json): it wakes up or goes dormant, and the
@@ -2211,4 +2242,19 @@ function remotePort(baseUrl: string): { port: number } | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Texts in batches of at most `chars` characters (a longer text alone in its own). */
+function batches(texts: string[], chars: number): string[][] {
+  const out: string[][] = [[]];
+  let size = 0;
+  for (const t of texts) {
+    if (size + t.length > chars && out.at(-1)!.length) {
+      out.push([]);
+      size = 0;
+    }
+    out.at(-1)!.push(t);
+    size += t.length;
+  }
+  return out.filter((b) => b.length);
 }

@@ -53,6 +53,13 @@ const clip = (s: string, n = MAX_TEXT) => (s.length > n ? `${s.slice(0, n)}… (
 const scrub = (line: string) =>
   line.replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/gu, "[EMAIL]").replace(/(https?:\/\/[^\s?"]+)\?[^\s"]*/g, "$1?[…]");
 
+const attachmentKind = (mime: string) =>
+  mime === "application/pdf"
+    ? "PDF"
+    : (({ image: "photo", video: "video", audio: "audio", text: "text" } as Record<string, string>)[mime.split("/")[0]!] ?? "file");
+const size = (bytes: number) =>
+  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1).replace(/\.0$/, "")} MB`;
+
 /** "Chrome connect failed!" → "chrome-connect-failed": the same problem gets the same name however it's written. */
 /** What the person quotes to the team: "R-" and the trace id's first 8 hex digits, also kept in the trace. */
 export const reference = (traceId: string) => `R-${traceId.slice(0, 8).toUpperCase()}`;
@@ -228,7 +235,8 @@ export class BugReports {
           .map((p) => {
             // A friend's assistant's words never leave in a report (friends.md, 2026-11-25).
             if (p.type === "text") return p.from === "friend" ? "[a friend's reply, not included]" : p.text;
-            if (p.type === "attachment") return `[attachment: ${p.name}]`;
+            // Its kind and size, never its file name (design §21, "Bug reports"): "[attachment: photo, 1 KB]".
+            if (p.type === "attachment") return `[attachment: ${attachmentKind(p.mime)}, ${size(p.size)}]`;
             if (p.type === "tool") return `[${p.name}: ${p.summary} (${p.status})]`;
             if (p.type === "card") return `[card: ${p.card}${p.done ? ", done" : ""}]`;
             return "";

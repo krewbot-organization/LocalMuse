@@ -11,6 +11,12 @@ export const MAC_CALL_TIMEOUT_MS = 30_000;
  */
 export const DEVICECHECK_TOOL = "mac_devicecheck_token";
 /**
+ * Not an agent tool: the names (people, places, organisations) the Mac app's NaturalLanguage tagger and the user's
+ * Contacts find in some texts, for redacting an upload before it leaves (design §21, "Redaction"). Answers a JSON
+ * array of strings. Only the app running this server lists it.
+ */
+export const NAMES_TOOL = "mac_find_names";
+/**
  * Whose Mac (security #15, UX item 15): the Apple account a device is on, as `Account.macAccount` names it. The
  * owner's devices (and every device of an assistant on no account) share OWNER; a guest's are its own account.
  */
