@@ -26,37 +26,52 @@ export const MODEL_BASE_URL = "https://models.krewbot.com/llm/";
 export const MIN_MEMORY_GB = 16;
 export const UNAVAILABLE = "Needs an Apple Silicon Mac with 16 GB of memory or more";
 
-// TODO(release): sha256 and sizeBytes from the files copied to our bucket; context and slots per tier from the M2 benchmark.
-// Tiers: 16, 24, 32–48, 64–96, 128 GB+. The 64–96 and 128 GB tiers get the 32 GB pick until their own are tested.
+// Tiers from the base-M2 benchmark and public ones: per tier, the strongest tool-caller that stays responsive and
+// leaves memory for macOS, Chrome and KrewBot. Files and SHA-256s are the publishers' GGUFs (Hugging Face LFS ids).
+// Every model is trained for 128k tokens or more, so llama-server doesn't cap the 64k context.
 export const LOCAL_MODELS: LocalModelSpec[] = [
   {
     id: "qwen3.5-9b",
     name: "Qwen 3.5 9B",
-    file: "qwen3.5-9b-q4_k_m.gguf",
-    sha256: "TODO",
-    sizeBytes: 5_900_000_000,
+    file: "Qwen3.5-9B-Q4_K_M.gguf",
+    sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+    sizeBytes: 5_680_522_464,
     minMemoryGB: 16,
     context: 65_536,
     slots: 1,
+    note: "A lighter model: it may struggle with long tasks of many steps.",
   },
   {
-    id: "gemma-4-26b-a4b",
-    name: "Gemma 4 26B",
-    // Google's QAT q4_0 (14.44 GB): the Q4_K_M quant (16.95 GB) leaves no headroom on a 24 GB Mac.
-    file: "gemma-4-26b-a4b-it-qat-q4_0.gguf",
-    sha256: "TODO",
-    sizeBytes: 14_440_000_000,
+    // Mixture of experts: as fast as a 4B model per word, with 9.5 GB left on a 24 GB Mac.
+    id: "gpt-oss-20b",
+    name: "gpt-oss 20B",
+    file: "gpt-oss-20b-MXFP4.gguf",
+    sha256: "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+    sizeBytes: 12_109_566_624,
     minMemoryGB: 24,
     context: 65_536,
     slots: 1,
   },
   {
-    id: "muse-glimmer-30b",
-    name: "Muse Glimmer 30B",
-    file: "muse-glimmer-30b-q4_k_m.gguf",
-    sha256: "TODO",
-    sizeBytes: 18_000_000_000,
+    // Google's QAT q4_0: the Q4_K_M quant (16.95 GB) is bigger for no gain. On 24 GB it leaves only ~5 GB.
+    id: "gemma-4-26b-a4b",
+    name: "Gemma 4 26B",
+    file: "gemma-4-26B_q4_0-it.gguf",
+    sha256: "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d",
+    sizeBytes: 14_439_363_584,
     minMemoryGB: 32,
+    context: 65_536,
+    slots: 1,
+  },
+  {
+    // Dense: the strongest tool-caller here, but it reads and writes ~5x slower than the mixture-of-experts
+    // models on a base chip (unusable on 24 GB); Max/Ultra memory bandwidth makes it responsive.
+    id: "qwen3.8-27b",
+    name: "Qwen 3.8 27B",
+    file: "Qwen3.8-27B-UD-Q4_K_M.gguf",
+    sha256: "1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529",
+    sizeBytes: 16_564_259_744,
+    minMemoryGB: 64,
     context: 65_536,
     slots: 2,
   },

@@ -24,13 +24,16 @@ describe("tiers", () => {
   });
 
   test("each Mac gets the biggest pick of its tier that fits; bigger ones fit or not, never advised", () => {
-    expect(recommended(LOCAL_MODELS, mac(16))?.minMemoryGB).toBe(16);
-    expect(recommended(LOCAL_MODELS, mac(24))?.id).toBe("gemma-4-26b-a4b");
-    expect(recommended(LOCAL_MODELS, mac(128))?.minMemoryGB).toBe(32);
+    const picks = [16, 24, 32, 48, 64, 128].map((gb) => recommended(LOCAL_MODELS, mac(gb))?.id);
+    expect(picks).toEqual(["qwen3.5-9b", "gpt-oss-20b", "gemma-4-26b-a4b", "gemma-4-26b-a4b", "qwen3.8-27b", "qwen3.8-27b"]);
     expect(recommended(LOCAL_MODELS, mac(8))).toBeUndefined();
-    const big = LOCAL_MODELS.find((m) => m.minMemoryGB === 32)!;
-    expect([fits(big, mac(24)), advised(big, mac(24))]).toEqual([false, false]);
-    expect([fits(big, mac(32)), advised(big, mac(32))]).toEqual([true, true]);
+    expect(recommended(LOCAL_MODELS, mac(24))?.sizeBytes).toBe(12_109_566_624);
+    const gemma = LOCAL_MODELS.find((m) => m.minMemoryGB === 32)!;
+    expect([fits(gemma, mac(24)), advised(gemma, mac(24))]).toEqual([true, false]);
+    const big = LOCAL_MODELS.find((m) => m.minMemoryGB === 64)!;
+    expect([fits(big, mac(16)), fits(big, mac(24)), advised(big, mac(48))]).toEqual([false, true, false]);
+    expect([fits(big, mac(64)), advised(big, mac(64))]).toEqual([true, true]);
+    for (const m of LOCAL_MODELS) expect([m.id, m.sha256, m.context]).toEqual([m.id, expect.stringMatching(/^[0-9a-f]{64}$/), 65_536]);
   });
 });
 
