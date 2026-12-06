@@ -42,6 +42,12 @@ const WINDOW_MS = 2000;
 const UP_AFTER_MS = 8000;
 /** The server's timers this late (its CPU starved): one step down. */
 const LAG_MS = 150;
+/**
+ * ffmpeg writing frames all along (a moving page) at under this share of its tier's rate for STARVE_MS: it's starved
+ * of CPU (work runs below the server, so the server's own timers stay on time while it falls behind). One step down.
+ */
+const STARVED = 0.6;
+const STARVE_MS = 5000;
 /** At most one encoder restart (a key frame, a step) this often. */
 const RESTART_MS = 1000;
 
@@ -125,7 +131,7 @@ export class FfmpegScreenVideo implements ScreenVideo {
       const now = performance.now();
       const lag = now - tick - 500;
       tick = now;
-      if (adapt.step(now, track.packets, lag)) {
+      if (adapt.step(now, track.packets, lag, track.frames)) {
         log.info("live video: rate changed", { ...TIERS[adapt.tier]!, lagMs: Math.round(lag) });
         restart();
       }
@@ -149,7 +155,7 @@ export class FfmpegScreenVideo implements ScreenVideo {
   }
 }
 
-/** Picks the tier from the device's loss (its NACKs over the packets sent) and the server's lag. */
+/** Picks the tier from the device's loss (its NACKs over the packets sent), the server's lag and ffmpeg's own rate. */
 export class Adapter {
   tier = 0;
   private nacks: { at: number; n: number }[] = [];
@@ -157,29 +163,56 @@ export class Adapter {
   private cleanSince: number | undefined;
   private changedAt = 0;
   private lagging = 0;
+  /** Frames ffmpeg wrote so far, at each step (the last STARVE_MS). */
+  private written: { at: number; n: number }[] = [];
 
   nacked(n: number, at = performance.now()) {
     this.nacks.push({ at, n });
   }
 
-  /** The tier changed (the encoder restarts with it). `packets`: sent so far; `lag`: how late the timer fired. */
-  step(now: number, packets: number, lag: number): boolean {
+  /**
+   * The tier changed (the encoder restarts with it). `packets`: sent so far; `lag`: how late the timer fired;
+   * `frames`: frames ffmpeg wrote so far.
+   */
+  step(now: number, packets: number, lag: number, frames?: number): boolean {
     this.sent.push({ at: now, n: packets });
     while (this.sent.length > 1 && this.sent[0]!.at < now - WINDOW_MS) this.sent.shift();
     while (this.nacks.length && this.nacks[0]!.at < now - WINDOW_MS) this.nacks.shift();
     const sent = packets - this.sent[0]!.n;
     const loss = sent > 20 ? this.nacks.reduce((a, b) => a + b.n, 0) / sent : 0;
     this.lagging = lag > LAG_MS ? this.lagging + 1 : 0;
+    const starved = this.starved(now, frames);
     const settled = now - this.changedAt > WINDOW_MS;
-    if (settled && (loss > LOSS_DOWN || this.lagging >= 2) && this.tier < TIERS.length - 1) return this.change(now, this.tier + 1);
-    if (loss > LOSS_UP || this.lagging) this.cleanSince = undefined;
+    if (settled && (loss > LOSS_DOWN || this.lagging >= 2 || starved) && this.tier < TIERS.length - 1) return this.change(now, this.tier + 1);
+    if (loss > LOSS_UP || this.lagging || starved) this.cleanSince = undefined;
     else this.cleanSince ??= now;
     if (this.tier > 0 && this.cleanSince !== undefined && now - this.cleanSince > UP_AFTER_MS) return this.change(now, this.tier - 1);
     return false;
   }
 
+  /**
+   * ffmpeg wrote frames every second of the last STARVE_MS (the page is moving: a still one's are dropped by
+   * mpdecimate, which says nothing about the CPU), but under STARVED of its tier's rate.
+   */
+  private starved(now: number, frames: number | undefined): boolean {
+    if (frames === undefined) return false;
+    const w = this.written;
+    w.push({ at: now, n: frames });
+    while (w.length > 1 && w[1]!.at <= now - STARVE_MS) w.shift();
+    const first = w[0]!;
+    if (now - first.at < STARVE_MS) return false;
+    let j = 0;
+    for (const e of w) {
+      if (e.at > now - 1000) break;
+      while (w[j]!.at < e.at + 1000) j++;
+      if (w[j]!.n <= e.n) return false;
+    }
+    return (frames - first.n) / ((now - first.at) / 1000) < STARVED * TIERS[this.tier]!.fps;
+  }
+
   private change(now: number, tier: number) {
     this.tier = tier;
+    this.written = [];
     this.changedAt = now;
     this.cleanSince = undefined;
     this.nacks = [];

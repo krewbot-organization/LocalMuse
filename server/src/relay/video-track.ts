@@ -30,6 +30,8 @@ export interface VideoTrack {
   sendFrame(nals: Buffer[], ms: number): void;
   /** Packets sent so far (the denominator of the loss the device's NACKs say). */
   readonly packets: number;
+  /** Frames sent so far (the encoder's real rate: a starved one sends fewer than its tier's). */
+  readonly frames?: number;
   onFeedback?: (f: VideoFeedback) => void;
 }
 
@@ -49,6 +51,7 @@ export function addVideoTrack(pc: Pc): VideoTrack {
   let seq = randomInt(0, 0x10000);
   let rtxSeq = randomInt(0, 0x10000);
   let packets = 0;
+  let frames = 0;
   const kept = new Map<number, Buffer>();
   const send = (p: Buffer) => {
     try {
@@ -64,7 +67,11 @@ export function addVideoTrack(pc: Pc): VideoTrack {
     get packets() {
       return packets;
     },
+    get frames() {
+      return frames;
+    },
     sendFrame(nals, ms) {
+      frames++;
       const ts = Math.round(ms * 90) >>> 0;
       const payloads = nals.flatMap((n) => fragment(n));
       payloads.forEach((payload, i) => {
