@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advised, fits, gpuLimit, LOCAL_MODELS, recommended } from "../../src/runtime/local/models.ts";
 import { LocalModel, modelServerUrlProblem } from "../../src/runtime/local/local-model.ts";
+import { startLlama } from "../../src/runtime/local/llama-server.ts";
 import { download, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
 import { LocalGate } from "../../src/runtime/local/gate.ts";
 import { lineDiff } from "../../src/memory/snapshot.ts";
@@ -234,6 +235,26 @@ test("a call that waited for the load: the model shows as loading until that cal
     lm.stop();
     for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
   }
+}, 30_000);
+
+// Seen with Qwen 3.5 9B on a test Mac: thinking on, a reply ended with a stray "</think>" and a broken tool call.
+test("Qwen 3.5 9B starts with thinking off; the others keep their template's default", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lm-args-"));
+  writeFileSync(join(dir, "m.gguf"), "x");
+  const started = async (id: string) => {
+    const l = await startLlama({
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      model: LOCAL_MODELS.find((m) => m.id === id)!,
+      file: join(dir, "m.gguf"),
+      slotsDir: join(dir, "slots"),
+    });
+    l.stop();
+    await l.exited;
+    const log = readFileSync(join(dir, "fake-llama.jsonl"), "utf8").trim().split("\n");
+    return (JSON.parse(log.at(-1)!) as { started: string[] }).started.join(" ");
+  };
+  expect(await started("qwen3.5-9b")).toContain("--reasoning off");
+  for (const id of ["gpt-oss-20b", "gemma-4-26b-a4b", "qwen3.8-27b"]) expect(await started(id)).not.toContain("--reasoning");
 }, 30_000);
 
 test("a memory note says the lines added and removed", () => {

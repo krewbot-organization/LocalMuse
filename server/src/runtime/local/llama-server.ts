@@ -46,6 +46,7 @@ export async function startLlama(o: {
     "--port",
     String(port),
     "--jinja",
+    ...(o.model.reasoning ? ["--reasoning", o.model.reasoning] : []),
     // llama-server splits the context across its slots: each conversation gets `context`.
     "-c",
     String(o.model.context * o.model.slots),

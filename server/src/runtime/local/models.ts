@@ -18,6 +18,8 @@ export interface LocalModelSpec {
   /** Conversations llama-server keeps at once (its slots). */
   slots: number;
   note?: string;
+  /** llama-server's --reasoning: "off" answers without thinking first. */
+  reasoning?: "off";
 }
 
 /** Where the weights are downloaded from; KREWBOT_LOCAL_MODEL_BASE_URL overrides it (testing, e.g. a Hugging Face resolve URL). */
@@ -40,6 +42,9 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     context: 65_536,
     slots: 1,
     note: "A lighter model: it may struggle with long tasks of many steps.",
+    // Thinking on (llama-server's default for its template), it sometimes closed its thinking twice mid-answer: a
+    // stray "</think>" in the reply, then a broken tool call. Off, it answers at once, also faster on a 16 GB Mac.
+    reasoning: "off",
   },
   {
     // Mixture of experts: as fast as a 4B model per word, with 9.5 GB left on a 24 GB Mac.
