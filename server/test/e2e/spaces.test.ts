@@ -32,7 +32,9 @@ describe("Spaces", () => {
       { text: "Made it." },
     );
     await t.ask(t.mainChatId, "make me a reading list page");
-    expect(results(before)[0]).toBe("Created the Space reading-list (“Reading list”).");
+    expect(results(before)[0]).toBe(
+      "Created the Space reading-list (“Reading list”). It's in Library → Spaces, not pinned (only the user pins a Space to the sidebar).",
+    );
     await upserted;
     expect(readFileSync(join(t.dirs.userDir, "spaces/reading-list/index.html"), "utf8")).toBe(PAGE);
 
@@ -70,8 +72,10 @@ describe("Spaces", () => {
     );
     await t.ask(t.mainChatId, "make a big page");
     const r = results(before);
-    expect(r[0]).toBe("Created the Space big (“Big”).");
-    expect(r[1]).toBe("Created the Space big-abs (“Big”).");
+    expect(r[0]).toBe("Created the Space big (“Big”). It's in Library → Spaces, not pinned (only the user pins a Space to the sidebar).");
+    expect(r[1]).toBe(
+      "Created the Space big-abs (“Big”). It's in Library → Spaces, not pinned (only the user pins a Space to the sidebar).",
+    );
     expect(r[2]).toContain("isn't in your workspace");
     expect(r[3]).toContain("isn't in your workspace");
     expect(r[4]).toContain("There's no file at pages/nope.html");

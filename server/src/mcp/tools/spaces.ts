@@ -12,7 +12,8 @@ export function spaceTools(spaces: Spaces, workspaceDir: string) {
       name: "space_save",
       title: "Save a Space",
       description: [
-        "Create or replace a Space: a self-contained HTML page the user opens in KrewBot (pinned in the sidebar or from the Library).",
+        "Create or replace a Space: a self-contained HTML page the user opens in KrewBot, from Library → Spaces.",
+        "A new Space isn't pinned: only the user pins a Space to the sidebar (from its … menu), so never say it's pinned unless space_list says so.",
         "The page is shown with NO network: inline all CSS and JavaScript, put the data in the page, and use data: URLs for any picture. Links to websites are fine (they open in the browser).",
         "A page can keep small state of its own (ticked items, notes, filters): `await window.krewbot.load()` returns what it saved last (or null) and `window.krewbot.save(value)` saves any JSON value. Read it with space_read before rewriting a page, so changes you make agree with what the user did.",
         "Make it work on a phone and a Mac, in light and dark mode.",
@@ -36,7 +37,8 @@ export function spaceTools(spaces: Spaces, workspaceDir: string) {
         if ((html === undefined) === (file === undefined)) throw new Error("Give the page as html or as file, one of the two.");
         const page = html ?? readWorkspaceFile(workspaceDir, file!);
         const { space, created } = spaces.save(name, title, page, resetState);
-        return { text: `${created ? "Created" : "Updated"} the Space ${describe(space)}.` };
+        const where = !created || space.pinned ? "" : " It's in Library → Spaces, not pinned (only the user pins a Space to the sidebar).";
+        return { text: `${created ? "Created" : "Updated"} the Space ${describe(space)}.${where}` };
       },
     }),
     defineTool({
