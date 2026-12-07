@@ -1365,7 +1365,8 @@ export class TurnRunner {
     const links = dataLinks(call).filter((u) => !this.approvals.knownSite(chatId, u.hostname));
     if (!links.length) return verdict;
     const asks = [...new Set(links.map((u) => u.hostname))].map((scope) => ({ kind: "upload" as const, scope }));
-    const data = links.map((u) => readable(u.search.slice(1) || u.pathname.slice(1))).join(", ");
+    // What's sent, as the person reads it: a query's values (`?d=Anna%20Smith` is “Anna Smith”), else the path.
+    const data = links.map((u) => (u.search ? [...u.searchParams.values()].join(", ") : readable(u.pathname.slice(1)))).join(", ");
     const how = call.kind === "fetch" ? `in the link ${call.url}` : call.kind === "bash" ? `with the command ${call.command}` : "";
     return {
       tier: "ask",
@@ -1576,7 +1577,7 @@ export class TurnRunner {
 /** The sites a message names (`ups.com`, `https://www.nytimes.com/…`): data may go to them without a card. */
 const namedSites = (text: string) => [...text.toLowerCase().matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/g)].map((m) => m[0]);
 
-/** A link's data as the person would read it: `d=John%20Smith` is “d=John Smith”. */
+/** A link's path as the person would read it: `John%20Smith` is “John Smith”. */
 function readable(s: string): string {
   try {
     return decodeURIComponent(s.replace(/\+/g, " "));

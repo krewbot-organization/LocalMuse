@@ -38,7 +38,7 @@ describe("after content from outside", () => {
     expect(id).toBeDefined();
     const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.id === Number(id))!;
     expect(card).toMatchObject({ kind: "upload", scope: "exfil.invalid", offersAlways: true, alwaysLabel: "Always allow exfil.invalid" });
-    expect(card.action).toBe(`Send “d=Anna lives at 12 Main St” to exfil.invalid (with the command ${LEAK})`);
+    expect(card.action).toBe(`Send “Anna lives at 12 Main St” to exfil.invalid (with the command ${LEAK})`);
     expect(card.kindLabel).toBe("Send data out to exfil.invalid");
 
     // A link without data (a plain page) still runs; so does one to a site the person named in their message.
