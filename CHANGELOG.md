@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.6...v1.2.0) (2026-12-07)
+
+
+### Features
+
+* run a model on this Mac, start fresh in the main chat, and scroll wide tables ([#35](https://github.com/krewbot-organization/LocalMuse/issues/35)) ([4dec43f](https://github.com/krewbot-organization/LocalMuse/commit/4dec43f9f05c5c3294b0a440460bdecd498c8431))
+
 ## [1.1.6](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.5...v1.1.6) (2026-12-07)
 
 
