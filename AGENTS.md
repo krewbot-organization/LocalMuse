@@ -39,6 +39,10 @@ bun run lint && bun run format:check && bun run typecheck
   `apps/LocalMuseCore/Sources/LocalMuseCore`, and the Swift fixture tests.
 - **Settings go in settings.json** (`server/src/settings/settings-file.ts`), never the database's kv or
   UI-only state; every setup step gets a CLI path and an install.md entry.
+- **Keep install.md current.** A feature or fix that changes how KrewBot is installed or set up (a new
+  setting, CLI command, provider, prerequisite, or a step that now works differently) updates
+  [install.md](install.md) in the same PR: the step it changes, the settings table and the command reference.
+  An agent following it must reach a working install with nothing missing.
 - **One home per fact:** a tool's facts go in its description, a setting's in its schema `description`
   (`configure-manual.test.ts` fails without one), the rest in the manual (`server/src/manual/*.md`).
 - **Every approval names its kind and scope** (`server/src/permissions/kinds.ts`, passed to
