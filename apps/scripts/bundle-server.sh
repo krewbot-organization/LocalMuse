@@ -7,6 +7,7 @@
 #   opencode             the OpenCode binary from the @opencode/cli platform packages
 #   krewbot-tailscale  the tsnet helper
 #   krewbot-disclaim   starts the agent's processes without KrewBot.app's macOS permissions
+#   llama/             llama.cpp's llama-server and its dylibs, arm64 only ("Run on this Mac")
 # Usage: bundle-server.sh <output dir>
 # KREWBOT_ARCHS="arm64" or "x64" builds one chip only (quick local builds); the default is both.
 set -euo pipefail
@@ -81,9 +82,33 @@ join claude "${claude[@]}"
 join opencode "${opencode[@]}"
 join krewbot-tailscale "${tailscale[@]}"
 
+# "Run on this Mac": llama.cpp's llama-server, its official macOS arm64 release (Apple Silicon only: Intel Macs report
+# the feature unavailable), checked against its pinned SHA-256. The binary loads its dylibs from its own folder
+# (@rpath = @loader_path), so llama/ holds it and exactly the ten it links, symlinks resolved.
+llama_version=b13024
+llama_sha256=275b536fe986487c7f69520e4f1e7296069da98a462576ff74ea340c4ab42ad1
+llama_libs=(libggml.1.dylib libggml-base.1.dylib libggml-blas.1.dylib libggml-cpu.1.dylib libggml-metal.1.dylib
+  libggml-rpc.1.dylib libllama.1.dylib libllama-common.1.dylib libllama-server-impl.dylib libmtmd.1.dylib)
+if [[ " ${archs[*]} " == *" arm64 "* ]]; then
+  tarball="$cache/llama-$llama_version-macos-arm64.tgz"
+  sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+  if [ ! -f "$tarball" ] || [ "$(sum "$tarball")" != "$llama_sha256" ]; then
+    curl -fsSL --retry 3 "https://github.com/ggml-org/llama.cpp/releases/download/$llama_version/llama-$llama_version-bin-macos-arm64.tar.gz" -o "$tarball.part"
+    [ "$(sum "$tarball.part")" = "$llama_sha256" ] || { rm -f "$tarball.part"; echo "llama.cpp $llama_version doesn't match its pinned SHA-256" >&2; exit 1; }
+    mv "$tarball.part" "$tarball"
+  fi
+  echo "$tarball" >>"$work/used"
+  mkdir -p "$work/llama"
+  tar -xzf "$tarball" -C "$work/llama"
+  rm -rf "$out/llama"
+  mkdir -p "$out/llama"
+  for f in llama-server LICENSE "${llama_libs[@]}"; do cp -L "$work/llama/llama-$llama_version/$f" "$out/llama/$f"; done
+  chmod +x "$out/llama/llama-server"
+fi
+
 # Only what this build used stays cached: an older version left behind by a lockfile change goes.
 for f in "$cache"/*.tgz; do grep -qxF "$f" "$work/used" || rm -f "$f"; done
 
 chmod +x "$out"/*
-for bin in "$out"/*; do echo "$(basename "$bin"): $(lipo -archs "$bin")"; done
+for bin in "$out"/* "$out"/llama/llama-server; do if [ -f "$bin" ]; then echo "$(basename "$bin"): $(lipo -archs "$bin")"; fi; done
 echo "bundled server into $out"

@@ -59,6 +59,12 @@ const FORBIDDEN: SettingsRule[] = [
   },
   // How devices joining through the KrewBot account are checked (whose keys, which apps, how old a token).
   { what: "account", changes: (p, n) => when(!same(p.account, n.account), () => "the KrewBot account settings changed") },
+  // Where model calls go: a server of the agent's choosing would read every conversation.
+  {
+    what: "localModel",
+    changes: (p, n) =>
+      when(!same(p.localModel, n.localModel), () => `the local model settings changed to ${JSON.stringify(n.localModel ?? {})}`),
+  },
   {
     what: "telemetry.url",
     changes: (p, n) =>

@@ -1,6 +1,7 @@
 // The small pieces of screen logic that decide what the user sees: reminder notifications, snooze times,
 // Feed day titles and Tracking order. Real schedule JSON from the protocol fixtures.
 import XCTest
+import SwiftUI
 import UserNotifications
 @testable import LocalMuseCore
 @testable import LocalMuseUI
@@ -24,6 +25,13 @@ final class UILogicTests: XCTestCase {
         Schedule(id: id, kind: kind, title: "Call the bank \(id)", prompt: nil, chatId: "c1", timeZone: TimeZone.current.identifier,
                  when: .cron("0 9 * * *"), paused: paused, nextRunAt: nil, lastRunAt: nil,
                  upcoming: upcoming.map { Int64($0.timeIntervalSince1970 * 1000) }, createdAt: 0)
+    }
+
+    /// The main chat's divider after Start fresh says so, with the day it happened.
+    func testStartedFreshDividerSaysWhen() {
+        let day = Date(timeIntervalSince1970: 1_796_644_800) // 2026-12-07
+        XCTAssertEqual(StartedFreshDivider.label(day), "Started fresh · \(day.formatted(date: .abbreviated, time: .omitted))")
+        XCTAssertTrue(StartedFreshDivider.label(day).contains("2026"))
     }
 
     /// Beta feedback, 2026-11-25: after a pause the recognizer starts a new segment with only the new words;
@@ -86,6 +94,79 @@ final class UILogicTests: XCTestCase {
         choice.voiceModel = "claude-haiku-5-5"
         choice.provider = .openai
         XCTAssertNil(choice.voiceModelToSend)
+    }
+
+    /// "Run on this Mac": offered only where a Mac runs the assistant, never hosted; greyed with the reason on a
+    /// Mac that can't run it, not shown by a build without its runtime; the first run says the download's size; a model server needs its address.
+    func testLocalModelChoices() throws {
+        var info = try JSONDecoder().decode(ServerInfo.self, from: Data(contentsOf: FixtureTests.dir.appendingPathComponent("server-info.json")))
+        XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: info))
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: info))
+        var local = try XCTUnwrap(info.localModel)
+        XCTAssertEqual(local.pitch, "Private and free. Needs a 14.4 GB download.")
+        XCTAssertEqual(LocalModelInfo.size(12_109_566_624), "12.1 GB", "one decimal everywhere")
+        local.models[1].downloaded = true
+        XCTAssertEqual(local.pitch, "Private and free. Runs on this Mac.")
+        // Context length: this Mac greys what its memory has no room for; your model server's are all open.
+        XCTAssertEqual(local.context, 65536)
+        XCTAssertEqual(local.contextChoices(onThisMac: true).map { "\($0.label) \($0.open)" }, ["64K true", "128K false"])
+        XCTAssertEqual(local.contextChoices(onThisMac: false).map(\.open), [true, true])
+        var small = info
+        small.localModel?.available = false
+        small.localModel?.reason = "Needs an Apple Silicon Mac with 32 GB of memory or more"
+        XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: small), "an Intel Mac or one under 32 GB: shown greyed")
+        XCTAssertEqual(small.localModel?.pitch, "Needs an Apple Silicon Mac with 32 GB of memory or more")
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: small), "your model server, whatever the Mac's memory")
+        small.localModel?.reason = nil
+        XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: small), "a build without the runtime: not shown")
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: small))
+        XCTAssertEqual(local.downloadLine, "Downloading Gemma 4 26B · 6.2 of 14.4 GB · about 12 min", "on any network: no pause")
+        XCTAssertEqual(LocalModelInfo.about(30), "less than a minute")
+        XCTAssertEqual(LocalModelInfo.about(3900), "about 1 h 5 min")
+        XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, the free models, or a model on your Mac or your own server.")
+        XCTAssertEqual(LocalModelInfo.privacyNote, "Private and free: the model runs on this Mac.", "the card's words: search and apps go online")
+        info.headless = true
+        XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: info), "a container has no Mac")
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: info))
+        XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, the free models, or your own model server.")
+        info.hosted = true
+        XCTAssertFalse(LocalModelInfo.offers(.modelServer, in: info), "never on a hosted assistant")
+        XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, or the free models.")
+        info.localModel = nil
+        info.hosted = false
+        XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: info), "a server from before it")
+
+        XCTAssertTrue(ModelChoice(provider: .macLocal).isComplete, "no key; no model: the recommended one")
+        var server = ModelChoice(provider: .modelServer, model: "qwen3:8b")
+        XCTAssertFalse(server.isComplete, "needs the server's address")
+        server.serverURL = "http://ollama:11434"
+        XCTAssertFalse(server.isComplete, "not connected yet: Save would switch to a server that may not answer")
+        server.listedServer = "http://other:11434"
+        XCTAssertFalse(server.isComplete, "another server listed its models, not this one")
+        server.listedServer = "http://ollama:11434"
+        XCTAssertTrue(server.isComplete)
+    }
+
+    /// Seen on a test Mac: Run on this Mac's model "test" showed in the model server's fields, ready to be saved.
+    func testAnotherProviderStartsOnItsOwnModels() {
+        var choice = ModelChoice(provider: .macLocal, model: "test", fastModel: "test")
+        choice.pick(.modelServer)
+        XCTAssertEqual([choice.model, choice.fastModel], ["", ""])
+        choice.model = "qwen3:8b"
+        choice.pick(.macLocal)
+        XCTAssertEqual([choice.model, choice.fastModel], ["test", "test"], "its own come back")
+        choice.pick(.modelServer)
+        XCTAssertEqual(choice.model, "qwen3:8b")
+    }
+
+    /// Seen on a test Mac: a test model set with launchctl setenv never reached the server the app starts.
+    func testLocalModelTestingHooksReachTheServer() {
+        let env = ["KREWBOT_LOCAL_MODEL_URL": "http://127.0.0.1:8000/m.gguf", "KREWBOT_LOCAL_MODEL_SHA256": "ab",
+                   "KREWBOT_LOCAL_MODEL_SIZE": "12",
+                   "KREWBOT_LOCAL_MODEL_BASE_URL": "http://127.0.0.1:8000/", "KREWBOT_LLAMA_SERVER_BIN": "/tmp/llama-server",
+                   "SECRET": "x", "PATH": "/bin"]
+        XCTAssertEqual(LocalModelInfo.testingEnvironment(env), env.filter { $0.key.hasPrefix("KREWBOT_") })
+        XCTAssertEqual(LocalModelInfo.testingEnvironment(["PATH": "/bin"]), [:])
     }
 
     /// Seen live: a reply that said "I'll re-save it now:" and then wrote a long tool call kept its last words
@@ -205,6 +286,38 @@ final class UILogicTests: XCTestCase {
         guard case .paragraph("Prices from last night.") = blocks[2] else { return XCTFail("expected the closing paragraph, got \(blocks[2])") }
     }
 
+    /// Models like gpt-oss break lines in a cell with `<br>`: a line break, not the tag as text.
+    func testBrInATableCellIsALineBreak() {
+        guard case .table(let header, _, let rows) = MuseMarkdown.blocks("""
+        | Plan | Notes |
+        |---|---|
+        | Base | Fast<br>Cheap <br/> Open |
+        | Pro | One<BR />two |
+        """).first else { return XCTFail("expected a table") }
+        XCTAssertEqual(header, ["Plan", "Notes"])
+        XCTAssertEqual(rows, [["Base", "Fast\nCheap\nOpen"], ["Pro", "One\ntwo"]])
+        // Outside a table, a paragraph is left as written.
+        guard case .paragraph("a<br>b") = MuseMarkdown.blocks("a<br>b").first else { return XCTFail("expected a paragraph") }
+    }
+
+    #if os(macOS)
+    /// A table wider than the bubble scrolls sideways (it was cut off at the bubble's edge); one that fits doesn't.
+    @MainActor func testOnlyAWideTableScrollsSideways() {
+        func scrollViews(_ text: String) -> [NSScrollView] {
+            let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = NSHostingView(rootView: MuseMarkdown(text: text).frame(width: 400))
+            window.contentView?.layoutSubtreeIfNeeded()
+            func all(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(all) }
+            return all(window.contentView!)
+        }
+        let long = String(repeating: "Runs on this Mac with no network ", count: 3)
+        let wide = scrollViews("| Option | What it does |\n|---|---|\n| Local | \(long) |")
+        XCTAssertEqual(wide.count, 1)
+        XCTAssertGreaterThan(wide.first?.documentView?.frame.width ?? 0, 400, "the cell keeps its natural width, on one line")
+        XCTAssertEqual(scrollViews("| A | B |\n|---|---|\n| 1 | 2 |").count, 0)
+    }
+    #endif
+
     func testPipesWithoutADelimiterRowStayText() {
         let blocks = MuseMarkdown.blocks("Choose red | green | blue\nthen tell me.\n\n---")
         guard case .paragraph("Choose red | green | blue\nthen tell me.") = blocks[0] else { return XCTFail("expected a paragraph, got \(blocks[0])") }
@@ -266,6 +379,10 @@ final class UILogicTests: XCTestCase {
         // Not started yet, or done.
         XCTAssertEqual(ChatView.typing([ask], busy: true, sending: false), .bottom)
         XCTAssertEqual(ChatView.typing([ask, m("a1", .agent, text: "Done")], busy: false, sending: false), .none)
+        // The model on the Mac downloading or loading: its card instead, and the empty reply isn't shown.
+        XCTAssertEqual(ChatView.typing([ask], busy: true, sending: true, preparing: true), .none)
+        XCTAssertEqual(ChatView.typing([ask, reply], busy: true, sending: false, preparing: true), .none)
+        XCTAssertEqual(ChatView.shown([ask, reply], typing: .none).map(\.id), ["u1"])
     }
 
     /// Seen 2026-11-25 on the iPhone: a reply with no word yet showed as an empty bubble above a scheduled task's

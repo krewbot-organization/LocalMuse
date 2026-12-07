@@ -322,7 +322,7 @@ switch (command) {
     break;
   }
   case "secret": {
-    const names = ["model-token", "tavily-key", "composio", "metrics-token"];
+    const names = ["model-token", "tavily-key", "composio", "metrics-token", "model-server-key"];
     if (args[0] !== "set" || !names.includes(args[1] ?? ""))
       fail(`Usage: krewbot secret set <${names.join("|")}>\n(krewbot secret --help says more)`, 2);
     const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
@@ -330,6 +330,7 @@ switch (command) {
       "tavily-key": "Tavily key (hidden): ",
       composio: "Composio API key (hidden): ",
       "metrics-token": "Metrics endpoint token (hidden): ",
+      "model-server-key": "Model server key (hidden): ",
     };
     const value = await readSecret(prompts[args[1]!] ?? "Token or API key (hidden): ");
     if (!value) fail(interactive() ? "Nothing typed; nothing saved." : "Nothing on stdin; nothing saved.", 2);
@@ -340,6 +341,11 @@ switch (command) {
       await c.call("settings.setMetricsToken", { token: value });
     } else if (args[1] === "composio") {
       await c.call("apps.setComposioKey", { key: value });
+    } else if (args[1] === "model-server-key") {
+      const file = join(dirs.dataDir, "settings.json");
+      const url = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as SettingsData).localModel?.url : undefined;
+      if (!url) fail('Set the model server first: "localModel": {"url": "http://…"} in settings.json.', 2);
+      await c.call("localModel.setServer", { url, key: value });
     } else {
       const file = join(dirs.dataDir, "settings.json");
       const saved = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as SettingsData).model : undefined;
@@ -548,6 +554,13 @@ switch (command) {
     } else {
       console.log((await c.call("server.info", {})).assistantName);
     }
+    c.close();
+    break;
+  }
+  case "start-fresh": {
+    const c = await localClient();
+    await c.call("chats.startFresh", {});
+    console.log("Started fresh: the assistant no longer has the main chat in mind. Its messages stay.");
     c.close();
     break;
   }

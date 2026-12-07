@@ -42,3 +42,12 @@ for bin in "$dir"/*; do
   esac
   echo "signed $(basename "$bin")"
 done
+
+# llama-server ("Run on this Mac", arm64 only): its dylibs first, then the binary that loads them, all with the app's
+# team (library validation), plain hardened runtime (no JIT).
+if [ -d "$dir/llama" ]; then
+  for lib in "$dir"/llama/*.dylib "$dir/llama/llama-server"; do
+    codesign --force ${runtime[@]+"${runtime[@]}"} "$timestamp" --sign "$identity" "$lib"
+  done
+  echo "signed llama/"
+fi

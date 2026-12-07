@@ -110,6 +110,10 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 36), [])
         XCTAssertEqual(f.update(messages: m, approvals: [], now: t0 + 37), [.status(CheckIn.line(1))])
         XCTAssertNotEqual(CheckIn.line(0), CheckIn.line(1))
+        // A call on the Mac's model starts by saying replies may be slow; on any other, straight to listening.
+        XCTAssertEqual(CheckIn.opening(provider: "mac-local"), "Replies may be slow on this Mac's model.")
+        XCTAssertNil(CheckIn.opening(provider: "anthropic"))
+        XCTAssertNil(CheckIn.opening(provider: nil))
         // Waiting on the user's OK isn't working: no check-ins.
         XCTAssertEqual(f.update(messages: m, approvals: [approval(7, "Pay")], now: t0 + 90).filter { if case .status = $0 { true } else { false } }, [])
     }

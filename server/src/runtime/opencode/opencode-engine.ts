@@ -10,6 +10,7 @@ import { lowPriority } from "../../core/low-priority.ts";
 import type { NeutralCall } from "../../permissions/guard.ts";
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
+import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
 import type { GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
@@ -81,6 +82,8 @@ export interface OpenCodeEngineOptions {
   provider(): ProviderId | undefined;
   /** Fast model for OpenCode's own small tasks (titles); falls back to the main model. */
   fastModel(): string | undefined;
+  /** A model the person runs: tokens per chat (settings.json localModel.context). */
+  localContext?(): number;
   /** An MCP token that can list our tools (calls are re-sent with each turn's own token). */
   mcpCatalogToken: string;
   /** How long the guard plugin has to check in (tests); GUARD_READY_MS by default. */
@@ -213,9 +216,27 @@ export const GUARD_OFF_ERROR = "KrewBot couldn't turn on its safety checks, so i
  * OpenCode's `providers` setting. The engine only ever holds the dummy credential; our proxy swaps in the real
  * key (design §6). A keyless provider (OpenCode's free models) is reached by OpenCode itself.
  */
-export function opencodeProviderConfig(provider: ProviderSpec, endpoint: { baseUrl: string; token: string }): object {
+export function opencodeProviderConfig(
+  provider: ProviderSpec,
+  endpoint: { baseUrl: string; token: string },
+  models: string[] = [],
+  context: number = DEFAULT_CONTEXT,
+): object {
   if (provider.keyless) return {};
-  return { [provider.opencodeProvider!]: { settings: { baseURL: `${endpoint.baseUrl}${provider.basePath}`, apiKey: endpoint.token } } };
+  const settings = { baseURL: `${endpoint.baseUrl}${provider.basePath}`, apiKey: endpoint.token };
+  if (!provider.local) return { [provider.opencodeProvider!]: { settings } };
+  // A model the person runs: OpenCode's bundled OpenAI-compatible provider, told each model's limits (with none it
+  // never compacts). No time limit on a call: it may wait for the download, the load or a slot (runtime/local/gate.ts).
+  return {
+    [provider.opencodeProvider!]: {
+      name: provider.label,
+      package: "@ai-sdk/openai-compatible",
+      settings: { ...settings, timeout: false, headerTimeout: false },
+      models: Object.fromEntries(
+        [...new Set(models)].map((id) => [id, { name: id, limit: localModelLimits(context), capabilities: { tools: true } }]),
+      ),
+    },
+  };
 }
 
 /**
@@ -242,6 +263,8 @@ export class OpenCodeEngine implements ModelRuntime {
   private workers = new Map<string, OpenWorker>(); // by child session id
   /** Turns waiting to restart the process with new settings once no other turn runs (decisions of 2026-11-15). */
   private idleWaiters: Array<() => void> = [];
+  /** Summaries asked for with compact(), by session: told when OpenCode ends one. */
+  private compactions = new Map<string, (r: { ok: true; summary: string } | { ok: false; error: string }) => void>();
   /** Turns using the process, from the moment they have it (before their session is set up) to their end. */
   private busy = 0;
   private mcpUpstream = "";
@@ -538,6 +561,29 @@ export class OpenCodeEngine implements ModelRuntime {
     );
   }
 
+  async compact(req: TurnRequest): Promise<{ ok: true; summary: string } | { ok: false; error: string }> {
+    const sessionID = req.sessionId!;
+    let oc: Running;
+    try {
+      oc = await this.ensureRunning(req);
+    } catch (err) {
+      return { ok: false, error: describeError(err) };
+    }
+    // Counted as a turn: no other one restarts the process under it.
+    this.busy++;
+    try {
+      const done = new Promise<{ ok: true; summary: string } | { ok: false; error: string }>((r) => this.compactions.set(sessionID, r));
+      await oc.client.session.compact({ sessionID });
+      return await Promise.race([done, oc.proc.exited.then(() => ({ ok: false as const, error: "OpenCode stopped" }))]);
+    } catch (err) {
+      return { ok: false, error: describeError(err) };
+    } finally {
+      this.compactions.delete(sessionID);
+      this.busy--;
+      if (this.busy === 0) for (const r of this.idleWaiters.splice(0)) r();
+    }
+  }
+
   /** The chat was deleted: its reply and its workers stop. */
   closeChat(chatId: string): void {
     for (const chat of this.chats.values()) {
@@ -635,7 +681,7 @@ export class OpenCodeEngine implements ModelRuntime {
       model: `${id}/${model}`,
       small_model: `${id}/${fast}`,
       enabled_providers: [id],
-      providers: opencodeProviderConfig(provider, req.modelEndpoint),
+      providers: opencodeProviderConfig(provider, req.modelEndpoint, [model, fast], this.opts.localContext?.()),
       plugins: [this.opts.pluginDir],
       ...(this.opts.skillsPath ? { skills: [this.opts.skillsPath] } : {}),
       mcp: {
@@ -943,6 +989,9 @@ export class OpenCodeEngine implements ModelRuntime {
       if (e.data.parentID) this.workerFor(sessionId, e.data.parentID, e.data.title);
       return;
     }
+    const compaction = this.compactions.get(sessionId);
+    if (compaction && e.type === "session.compaction.ended") compaction({ ok: true, summary: e.data.text.trim() });
+    if (compaction && e.type === "session.compaction.failed") compaction({ ok: false, error: e.data.error.message });
     let turn = this.turns.get(sessionId);
     // The main session starting a run with no turn of ours: a worker's result woke it.
     const chat = turn ? undefined : this.chats.get(sessionId);

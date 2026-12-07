@@ -18,7 +18,8 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(chat.preview, "Booked the 9:40 flight; hotel next.")
 
         let message = try JSONDecoder().decode(Message.self, from: load("message.json"))
-        XCTAssertEqual(message.parts.count, 26)
+        XCTAssertEqual(message.parts.count, 27)
+        guard case .card(let fresh) = message.parts[26], fresh.card == .startedFresh else { return XCTFail("expected a started_fresh divider") }
         // A friend's answer (2026-11-27): the whole note as text, and its pieces for the message from their assistant.
         guard case .text(let friendNote) = message.parts[24] else { return XCTFail("expected a friend's note") }
         XCTAssertEqual(friendNote.from, "friend")
@@ -74,7 +75,7 @@ final class FixtureTests: XCTestCase {
         guard case .card(let free) = message.parts[22], free.card == .freeLimit else { return XCTFail("expected a free-limit card") }
         guard case .card(let limit) = message.parts[23], limit.card == .modelLimit else { return XCTFail("expected a model-limit card") }
         XCTAssertEqual(limit.limit, ModelLimitInfo(provider: "ChatGPT plan", kind: "usage", resetsAt: 1796011200000))
-        guard case .card(let task) = message.parts.last, task.card == .scheduleChanged else { return XCTFail("expected a schedule card (#21)") }
+        guard case .card(let task) = message.parts[25], task.card == .scheduleChanged else { return XCTFail("expected a schedule card (#21)") }
         XCTAssertEqual(task.schedule?.prompt, "Summarize unread email and today's calendar.")
         XCTAssertEqual(task.schedule?.runs.count, 3)
         XCTAssertEqual(task.schedule?.change, .created)
@@ -125,6 +126,15 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(info.alpha?.first?.enabled, false)
         XCTAssertEqual(info.macLocked, true, "the Mac's screen is locked")
         XCTAssertEqual(info.power, PowerInfo(keepAwake: false, keepDiskAwake: false))
+        // The model on the Mac: the tested list, the pick for this Mac, the download.
+        let local = try XCTUnwrap(info.localModel)
+        XCTAssertTrue(local.available)
+        XCTAssertEqual(local.model(nil)?.name, "Gemma 4 26B", "none chosen: the recommended one")
+        XCTAssertEqual(local.models.map(\.fits), [true, true, true, false])
+        XCTAssertEqual(local.models.map(\.advised), [true, true, false, false])
+        XCTAssertEqual(local.models[2].note, "Slower on this Mac")
+        XCTAssertTrue(local.isPreparing)
+        XCTAssertEqual(local.downloadLine, "Downloading Gemma 4 26B · 6.2 of 14.4 GB · about 12 min")
         // The Mac's permissions; a state from a newer server reads as unknown.
         let perms = try JSONDecoder().decode([String: MacPermissionsResult].self,
                                              from: JSONSerialization.data(withJSONObject: ["r": (JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any])["mac.permissions"]!]))["r"]!
@@ -178,6 +188,7 @@ final class FixtureTests: XCTestCase {
             ("migration.cloud.answer", AccountAnswer(status: 202, body: ["request": .string("6f1c2b9e-4d3a-4f5e-8a7b-1c2d3e4f5a6b"),
                                                                         "secret": .string("c2VjcmV0")])),
             ("chats.archive", ArchiveParams(chatId: C, archived: true)),
+            ("chats.startFresh", EmptyParams()),
             ("messages.list", MessagesParams(chatId: C, before: M, limit: 50)),
             ("messages.send", SendParams(chatId: C, text: "Hi", attachmentIds: [], timeZone: "Europe/Rome")),
             ("approvals.decide", DecideParams(id: 4, decision: "approve", passcode: nil, fullAccess: nil, always: true)),
@@ -238,6 +249,10 @@ final class FixtureTests: XCTestCase {
             ("settings.modelHosting", ["provider": "openrouter", "model": "deepseek/deepseek-chat-v3.1"]),
             ("settings.setFullAccess", FullAccessParams(enabled: true, passcode: "2468")),
             ("settings.setPower", PowerParams(keepAwake: true, keepDiskAwake: nil)),
+            ("localModel.delete", ["id": "qwen-3.5-9b"]),
+            ("localModel.setKeepLoaded", ["on": false]),
+            ("localModel.setContext", ["tokens": 131072]),
+            ("localModel.setServer", ModelServerParams(url: "http://ollama:11434", key: "sk-local-example")),
             ("server.erase", EraseParams(confirm: "erase")),
             ("passcode.set", PasscodeSetParams(code: "2468", current: "1357")),
             ("settings.undo", ["messageId": M]),
@@ -270,6 +285,7 @@ final class FixtureTests: XCTestCase {
             "chats.rename": decode(ChatResult.self),
             "chats.archive": decode(ChatResult.self),
             "chats.delete": decode(OkResult.self),
+            "chats.startFresh": decode(OkResult.self),
             "chats.markRead": decode(ChatResult.self),
             "workers.list": decode(WorkersResult.self),
             "workers.stop": decode(OkResult.self),
@@ -354,6 +370,10 @@ final class FixtureTests: XCTestCase {
             "system.didWake": decode(OkResult.self),
             "mac.setLocked": decode(OkResult.self),
             "settings.setPower": decode(InfoResult.self),
+            "localModel.delete": decode(InfoResult.self),
+            "localModel.setKeepLoaded": decode(InfoResult.self),
+            "localModel.setContext": decode(InfoResult.self),
+            "localModel.setServer": decode(InfoResult.self),
             "passcode.set": decode(InfoResult.self),
             "passcode.clear": decode(InfoResult.self),
             "passcode.reset": decode(InfoResult.self),

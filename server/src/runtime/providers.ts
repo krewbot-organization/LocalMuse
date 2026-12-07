@@ -35,6 +35,12 @@ export interface ProviderSpec {
   defaultFastModel?: string;
   /** The memory pass's model (design §7, decided 2026-12-02); undefined: the fast model. */
   memoryModel?: string;
+  /**
+   * A model the person runs, OpenAI-compatible, picked without a key: `mac` is "Run on this Mac" (llama-server, which
+   * KrewBot runs and queues calls to: runtime/local), `server` is "Your model server" (settings.json localModel.url).
+   * Their calls still go through our proxy; their instructions are kept cache-friendly (memory/instructions.ts).
+   */
+  local?: "mac" | "server";
 }
 
 const bearer = (token: string): [string, string] => ["authorization", `Bearer ${token}`];
@@ -119,7 +125,31 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     defaultModel: "deepseek-v4.1-flash-free",
     defaultFastModel: "deepseek-v4.1-flash-free",
   },
+  // Upstream: the llama-server KrewBot runs (runtime/local), or the person's model server (settings.json localModel.url).
+  "mac-local": {
+    id: "mac-local",
+    label: "Run on this Mac",
+    engine: "opencode",
+    upstream: "",
+    basePath: "/v1",
+    authHeader: bearer,
+    opencodeProvider: "mac-local",
+    local: "mac",
+  },
+  "model-server": {
+    id: "model-server",
+    label: "Your model server",
+    engine: "opencode",
+    upstream: "",
+    basePath: "/v1",
+    authHeader: bearer,
+    opencodeProvider: "model-server",
+    local: "server",
+  },
 };
+
+/** A provider whose model the person runs: a cache-friendly prompt, no key to pick it. */
+export const isLocal = (provider: ProviderId | undefined): boolean => !!provider && !!PROVIDERS[provider]?.local;
 
 /** Headers an engine may carry the dummy credential in, depending on its provider SDK. */
 export const CREDENTIAL_HEADERS = ["authorization", "x-api-key", "x-goog-api-key"];

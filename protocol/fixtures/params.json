@@ -20,6 +20,7 @@
   "chats.delete": {
     "chatId": "0mh8x2k1a0abcdefghijkl"
   },
+  "chats.startFresh": {},
   "chats.markRead": {
     "chatId": "0mh8x2k1a0abcdefghijkl"
   },
@@ -524,5 +525,18 @@
     "confirmServers": true
   },
   "usage.get": {},
-  "settings.setMetricsToken": { "token": "prom-example-token" }
+  "settings.setMetricsToken": { "token": "prom-example-token" },
+  "localModel.delete": {
+    "id": "qwen-3.5-9b"
+  },
+  "localModel.setKeepLoaded": {
+    "on": false
+  },
+  "localModel.setContext": {
+    "tokens": 131072
+  },
+  "localModel.setServer": {
+    "url": "http://ollama:11434",
+    "key": "sk-local-example"
+  }
 }

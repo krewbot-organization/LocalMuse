@@ -14,6 +14,7 @@ const log = logger("settings");
 const MODEL_TOKEN = "model-token";
 const TAVILY_KEY = "search-tavily-key";
 const METRICS_TOKEN = "metrics-token";
+const MODEL_SERVER_KEY = "model-server-key";
 /** The user's Composio project key (design §15). */
 const COMPOSIO_KEY = "composio";
 const APNS_KEY = "apns-key";
@@ -228,6 +229,30 @@ export class Settings {
   async setMetricsToken(token: string | undefined) {
     if (token) await this.secrets.set(METRICS_TOKEN, token.trim());
     else await this.secrets.delete(METRICS_TOKEN);
+  }
+
+  /** Your model server's key (settings.json localModel.url), if it needs one. */
+  modelServerKey(): Promise<string | undefined> {
+    return this.secrets.get(MODEL_SERVER_KEY);
+  }
+
+  get hasModelServerKey(): boolean {
+    return kvGet(this.db, "localModel.key") === "1";
+  }
+
+  /** Your model server's address and key; an empty url forgets both. */
+  async setModelServer(url: string, key: string | undefined) {
+    // No key given keeps the saved one for the same address; a new address never gets the old key.
+    if (!url || key !== undefined || url !== this.file.value.localModel?.url) {
+      if (url && key?.trim()) await this.secrets.set(MODEL_SERVER_KEY, key.trim());
+      else await this.secrets.delete(MODEL_SERVER_KEY);
+      kvSet(this.db, "localModel.key", url && key?.trim() ? "1" : "");
+    }
+    this.file.update((d) => {
+      const { url: _, ...rest } = d.localModel ?? {};
+      d.localModel = url ? { ...rest, url } : rest;
+    });
+    this.changed();
   }
 
   /** The Composio key: More apps come through the user's own Composio project (design §15). */

@@ -213,6 +213,9 @@ export class MacAccess {
   }
 
   private done(found: { message: Message; card: CardPart }): Message {
+    // The Mac's check after Allow and the watch can both see it on: the first one resumes the agent.
+    const now = this.d.chats.getMessage(found.message.id);
+    if (now.parts.some((p) => p.type === "card" && p.card === "mac_access" && p.done)) return now;
     this.asked.delete(found.message.id);
     this.stopWatching(found.message.id);
     const kind = found.card.access!.kind;

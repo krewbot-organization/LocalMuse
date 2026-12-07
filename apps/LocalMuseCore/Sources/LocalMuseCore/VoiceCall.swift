@@ -116,6 +116,11 @@ public enum CheckIn {
 
     /// The `n`th check-in of a turn (0 first): never the same line twice in a row.
     public static func line(_ n: Int) -> String { lines[n % lines.count] }
+
+    /// Said once as a call starts on the model of the Mac (`provider`, the one in use): its replies take a while.
+    public static func opening(provider: String?) -> String? {
+        provider == ModelProvider.macLocal.rawValue ? "Replies may be slow on this Mac's model." : nil
+    }
 }
 
 // MARK: - Cutting in

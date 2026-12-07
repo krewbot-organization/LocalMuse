@@ -197,6 +197,8 @@ public struct FeedTrackResult: Decodable, Sendable { public let post: FeedPost; 
 public enum ModelProvider: String, Codable, CaseIterable, Sendable {
     case claudeSubscription = "claude-subscription", chatgptSubscription = "chatgpt-subscription", anthropic, openai, openrouter, google
     case opencodeFree = "opencode-free"
+    /// A model on the Mac running KrewBot (llama.cpp), and the person's own OpenAI-compatible model server.
+    case macLocal = "mac-local", modelServer = "model-server"
 
     /// Mirrors the labels and defaults in server/src/runtime/providers.ts.
     public var label: String {
@@ -208,6 +210,8 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
         case .openrouter: "OpenRouter"
         case .google: "Google Gemini"
         case .opencodeFree: "Free models (OpenCode)"
+        case .macLocal: "Run on this Mac"
+        case .modelServer: "Your model server"
         }
     }
 
@@ -217,6 +221,7 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
         switch self {
         case .claudeSubscription, .chatgptSubscription, .anthropic, .openai, .google: ["US"]
         case .openrouter, .opencodeFree: nil
+        case .macLocal, .modelServer: nil // local: nowhere else
         }
     }
 
@@ -228,10 +233,12 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
         case .anthropic: "claude-opus-5-5"
         case .openai, .openrouter, .google: nil
         case .opencodeFree: "deepseek-v4.1-flash-free"
+        case .macLocal: nil // the one picked for the Mac (`localModel.recommended`)
+        case .modelServer: nil
         }
     }
 
-    public var needsModel: Bool { !signsIn && defaultModel == nil }
+    public var needsModel: Bool { !signsIn && defaultModel == nil && self != .macLocal }
     /// The model for background work when none is chosen (server/src/runtime/providers.ts defaultFastModel).
     public var defaultFastModel: String? {
         switch self {
@@ -259,8 +266,11 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
     /// Leaving the chats' model at Default is a choice: the engine or the provider picks. Not on a ChatGPT plan,
     /// which always names one (the sign-in picks it).
     public var offersDefaultModel: Bool { self != .chatgptSubscription }
-    /// OpenCode's free models take no token or key; a ChatGPT plan is connected by signing in.
-    public var needsToken: Bool { self != .opencodeFree && self != .chatgptSubscription }
+    /// OpenCode's free models and a local model take no token or key (a model server's optional key is set with its
+    /// address); a ChatGPT plan is connected by signing in.
+    public var needsToken: Bool { ![.opencodeFree, .chatgptSubscription, .macLocal, .modelServer].contains(self) }
+    /// Runs on the person's own hardware: never offered on a hosted assistant.
+    public var isLocal: Bool { self == .macLocal || self == .modelServer }
     /// Connected with "Sign in with …" (settings.signIn.*): a Claude or ChatGPT subscription.
     public var signsIn: Bool { self == .claudeSubscription || self == .chatgptSubscription }
 }
@@ -289,6 +299,9 @@ public extension Connection {
     }
     func deleteChat(_ chatId: String) async throws {
         _ = try await call("chats.delete", ["chatId": chatId], as: OkResult.self)
+    }
+    func startFresh() async throws {
+        _ = try await call("chats.startFresh", EmptyParams(), as: OkResult.self)
     }
     func markRead(_ chatId: String) async throws -> Chat {
         try await call("chats.markRead", ["chatId": chatId], as: ChatResult.self).chat
@@ -548,6 +561,11 @@ public extension Connection {
     func listModels(_ provider: ModelProvider) async throws -> [CatalogModel] {
         try await call("settings.listModels", ["provider": provider.rawValue], as: ModelsResult.self).models
     }
+    /// Your model server's models at an address not saved yet (Connect); `key` nil: none.
+    func listServerModels(url: String, key: String?) async throws -> [CatalogModel] {
+        try await call("settings.listModels", ServerModelsParams(provider: ModelProvider.modelServer.rawValue, url: url, key: key),
+                       as: ModelsResult.self).models
+    }
     /// Where a listed model may run (OpenRouter's); nil when the server can't tell.
     func modelHosting(_ provider: ModelProvider, model: String) async throws -> ModelHosting? {
         try await call("settings.modelHosting", ["provider": provider.rawValue, "model": model], as: ModelHostingResult.self).hosting
@@ -604,6 +622,20 @@ public extension Connection {
     }
     func setPower(keepAwake: Bool? = nil, keepDiskAwake: Bool? = nil) async throws -> ServerInfo {
         try await call("settings.setPower", PowerParams(keepAwake: keepAwake, keepDiskAwake: keepDiskAwake), as: InfoResult.self).info
+    }
+    // The model on the Mac (settings.setModel picks it, and starts its download) and the person's own model server.
+    func deleteLocalModel(_ id: String) async throws -> ServerInfo {
+        try await call("localModel.delete", ["id": id], as: InfoResult.self).info
+    }
+    func setLocalModelContext(_ tokens: Int) async throws -> ServerInfo {
+        try await call("localModel.setContext", ["tokens": tokens], as: InfoResult.self).info
+    }
+    func setLocalModelKeepLoaded(_ on: Bool) async throws -> ServerInfo {
+        try await call("localModel.setKeepLoaded", ["on": on], as: InfoResult.self).info
+    }
+    /// `key` nil: the saved key (if any) is kept.
+    func setLocalModelServer(url: String, key: String?) async throws -> ServerInfo {
+        try await call("localModel.setServer", ModelServerParams(url: url, key: key), as: InfoResult.self).info
     }
     /// The Mac app's screen locked or unlocked, on the connection that registered the Mac tools.
     func macSetLocked(_ locked: Bool) async throws {
@@ -785,6 +817,8 @@ struct EnabledParams: Encodable { let enabled: Bool }
 struct AlphaParams: Encodable { let id: String; let enabled: Bool }
 struct BugReportParams: Encodable { let messageId: String; let note: String? }
 struct PowerParams: Encodable { let keepAwake: Bool?; let keepDiskAwake: Bool? }
+struct ModelServerParams: Encodable { let url: String; let key: String? }
+struct ServerModelsParams: Encodable { let provider: String; let url: String; let key: String? }
 
 struct SearchKeyParams: Encodable {
     let service: String

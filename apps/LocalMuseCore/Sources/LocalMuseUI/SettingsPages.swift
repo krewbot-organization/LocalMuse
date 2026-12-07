@@ -258,6 +258,9 @@ struct SettingsPageView: View {
     @State private var userName = ""
     @State private var message: String?
     @State private var error: String?
+    /// Run on this Mac: the model asked about before it's deleted, and what went wrong there.
+    @State private var deletingLocalModel: LocalModelInfo.Model?
+    @State private var localModelError: String?
 
     var body: some View {
         Form {
@@ -429,7 +432,14 @@ struct SettingsPageView: View {
                 }
             }
         }
-        if let p = currentProvider {
+        if currentProvider == .macLocal {
+            // One model does everything there: its list instead of the menus.
+            localModelSections
+        } else if let p = currentProvider {
+            if p == .modelServer {
+                ModelServerSection(session: session)
+                contextSection(onThisMac: false)
+            }
             Section {
                 if modelMenusAbove && p.picksFromList {
                     ModelMenu(session: session, provider: p, title: "Chats", model: applyingAtOnce(\.model),
@@ -441,6 +451,7 @@ struct SettingsPageView: View {
                     ModelSearchField(session: session, provider: p, model: $modelChoice.model,
                                      placeholder: p.defaultModel.map { "Model for chats (default \($0))" } ?? "Model for chats",
                                      onPick: { pickedAtOnce(\.model, $0) })
+                        .id(session.info?.localModel?.server?.url) // a model server's list, asked again for a new address
                 } else {
                     LabeledContent("Chats", value: chosenName(session.info?.model.model, default: p.defaultModel))
                 }
@@ -460,6 +471,7 @@ struct SettingsPageView: View {
                                         .map { "Model for check-ins, Feed and titles (default \(ModelProvider.displayName($0)))" }
                                         ?? "Model for check-ins, Feed and titles",
                                      onPick: { pickedAtOnce(\.fastModel, $0) })
+                        .id(session.info?.localModel?.server?.url)
                 } else {
                     LabeledContent("Check-ins, Feed and titles", value: chosenName(session.info?.model.fastModel, default: p.defaultFastModel))
                 }
@@ -778,6 +790,7 @@ struct SettingsPageView: View {
         modelChoice.model = session.info?.model.model ?? ""
         modelChoice.fastModel = session.info?.model.fastModel ?? ""
         modelChoice.voiceModel = session.info?.model.voiceModel ?? ""
+        modelChoice.serverURL = session.info?.localModel?.server?.url ?? ""
     }
 
     /// The provider the assistant uses now.
@@ -825,12 +838,107 @@ struct SettingsPageView: View {
         }
     }
 
+    /// Run on this Mac in use: its models and whether it stays loaded. Declared here, in the form, like every other
+    /// section: their footers then sit where the others' do.
+    @ViewBuilder private var localModelSections: some View {
+        if let local = session.info?.localModel {
+            let mac = session.thisDeviceIsHost ? "this Mac" : "your Mac"
+            Section {
+                if !local.available {
+                    Label(local.reason ?? "This Mac can't run a model.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.secondary)
+                }
+                if local.isPreparing { LocalModelProgress(info: local) }
+                if local.state == "error", let e = local.error {
+                    Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
+                }
+                LocalModelList(info: local, selected: session.info?.model.model, pick: { id in
+                    runLocal { try await session.setModel(.macLocal, token: nil, model: id) }
+                }, delete: { deletingLocalModel = $0 })
+                .confirmationDialog("Delete \(deletingLocalModel?.name ?? "the model")?",
+                                    isPresented: Binding(get: { deletingLocalModel != nil }, set: { if !$0 { deletingLocalModel = nil } }),
+                                    titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) {
+                        if let m = deletingLocalModel { runLocal { try await session.deleteLocalModel(m.id) } }
+                    }
+                } message: {
+                    Text("It frees \(deletingLocalModel.map { LocalModelInfo.size($0.sizeBytes) } ?? "its space") on \(mac). You can download it again here.")
+                }
+                if let localModelError { Text(localModelError).foregroundStyle(MuseTheme.danger) }
+            } header: {
+                Text("Models on \(mac)")
+            } footer: {
+                Text("Tested with KrewBot and picked for \(mac)'s memory (\(Int(local.memoryGB)) GB). One model does everything: chats, check-ins, Feed and titles.")
+                    .leadingFooter()
+            }
+            Section {
+                Toggle("Keep the model loaded", isOn: Binding(get: { local.keepLoaded },
+                                                              set: { on in runLocal { try await session.setLocalModelKeepLoaded(on) } }))
+                    .disabled(!session.isConnected)
+                    .accessibilityIdentifier("localModel.keepLoaded")
+            } footer: {
+                Text("Replies start at once. Off: the model leaves memory after 10 minutes without use, and the next reply waits while it loads again.")
+                    .leadingFooter()
+            }
+            contextSection(onThisMac: true)
+        }
+    }
+
+    /// How much of a chat this Mac's model or your model server keeps in mind (settings.json localModel.context).
+    @ViewBuilder private func contextSection(onThisMac: Bool) -> some View {
+        if let local = session.info?.localModel, let current = local.context {
+            let choices = local.contextChoices(onThisMac: onThisMac)
+            Section {
+                Picker("Context length", selection: Binding(get: { current }, set: { tokens in
+                    guard choices.contains(where: { $0.tokens == tokens && $0.open }) else { return }
+                    runLocal { try await session.setLocalModelContext(tokens) }
+                })) {
+                    ForEach(choices, id: \.tokens) { c in Text(c.label).tag(c.tokens).disabled(!c.open) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!session.isConnected || local.summarizing == true)
+                .accessibilityIdentifier("localModel.context")
+                if local.summarizing == true {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Summarizing long chats…").font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if let problem = local.contextError {
+                    Text(problem).font(.caption).foregroundStyle(MuseTheme.danger)
+                }
+                let closed = choices.filter { !$0.open }.map(\.label)
+                if !closed.isEmpty {
+                    Text("\(closed.joined(separator: ", ")): \(LocalModelInfo.contextTooBig)").font(.caption).foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("How much of a chat the model keeps in mind before summarizing it. Longer uses more memory and slows each reply.")
+                    .leadingFooter()
+            }
+        }
+    }
+
+    private func runLocal(_ work: @escaping () async throws -> Void) {
+        localModelError = nil
+        Task { do { try await work() } catch { localModelError = error.localizedDescription } }
+    }
+
     private func run(_ work: @escaping () async throws -> Void) {
         error = nil
         message = nil
         Task {
             do { try await work() } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+private extension Text {
+    /// A footer whose lines start at the rows' text, on the Mac too, where a grouped form lays a footer of several
+    /// short lines out on the right. The inset is the form's for row content. iOS lays them out so already.
+    @ViewBuilder func leadingFooter() -> some View {
+        #if os(macOS)
+        multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10)
+        #else
+        self
+        #endif
     }
 }
 
@@ -1010,6 +1118,17 @@ struct ProviderSheet: View {
     @State private var error: String?
     @State private var saving = false
 
+    /// The choices this assistant offers: a model on the Mac and your own model server only where they can run.
+    static func heading(_ info: ServerInfo?) -> String {
+        if LocalModelInfo.offers(.macLocal, in: info) {
+            return "Your Claude or ChatGPT plan, an API key, the free models, or a model on your Mac or your own server."
+        }
+        if LocalModelInfo.offers(.modelServer, in: info) {
+            return "Your Claude or ChatGPT plan, an API key, the free models, or your own model server."
+        }
+        return "Your Claude or ChatGPT plan, an API key, or the free models."
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -1018,7 +1137,7 @@ struct ProviderSheet: View {
                     ModelFields(choice: $choice, storage: session.keyStorageNote, session: session,
                                 onSignedIn: { done("Signed in. The assistant now uses your plan.") }, menusAbove: true)
                 } header: {
-                    Text("Your Claude or ChatGPT plan, an API key, or the free models.").textCase(nil)
+                    Text(Self.heading(session.info)).textCase(nil)
                 }
                 if let error { Text(error).foregroundStyle(MuseTheme.danger) }
             }

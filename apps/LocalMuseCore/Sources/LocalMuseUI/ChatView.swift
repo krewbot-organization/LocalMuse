@@ -105,7 +105,15 @@ struct ChatView: View {
     /// Muse is working and her reply isn't the last message (none yet, or a notice or card came after it), or a
     /// message is on its way to her: her thinking dots at the bottom.
     private var waiting: Bool { typing == .bottom }
-    private var typing: Typing { Self.typing(messages, busy: chat.busy, sending: session.isSending(in: chat.id)) }
+    private var typing: Typing {
+        Self.typing(messages, busy: chat.busy, sending: session.isSending(in: chat.id), preparing: preparingModel != nil)
+    }
+    /// The model on the Mac downloading or loading: what's sent meanwhile waits for it, and its card says so.
+    private var preparingModel: LocalModelInfo? {
+        guard !readOnly, session.info?.model.provider == ModelProvider.macLocal.rawValue,
+              let local = session.info?.localModel, local.isPreparing else { return nil }
+        return local
+    }
 
     /// Where the reply's one set of typing dots goes.
     enum Typing: Equatable { case none, bottom, inMessage(String) }
@@ -114,7 +122,10 @@ struct ChatView: View {
     /// mid-reply goes after the reply's agent message, which is still streaming with no text yet; that message
     /// kept its own dots after its tool group while the bottom ones showed too). Only the last message shows
     /// them itself: an agent message still streaming with no text yet.
-    static func typing(_ messages: [Message], busy: Bool, sending: Bool) -> Typing {
+    /// While the model on the Mac gets ready, its card is the sign: no dots (seen on a test Mac: dots for minutes
+    /// under the download read as the assistant typing all that time).
+    static func typing(_ messages: [Message], busy: Bool, sending: Bool, preparing: Bool = false) -> Typing {
+        if preparing { return .none }
         if let last = messages.last, last.author == .agent, last.status == .streaming {
             return last.text.isEmpty ? .inMessage(last.id) : .none
         }
@@ -202,6 +213,14 @@ struct ChatView: View {
                                 .id(item.id)
                                 .padding(.top, messages.last?.author == .user ? 0 : 10)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                        if let local = preparingModel {
+                            LocalModelCard(info: local)
+                                .frame(maxWidth: 420, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 10)
+                                .id("local-model")
+                                .transition(.opacity)
                         }
                         // The browsers this chat has open, live, as Muse's card (owner, 2026-12-03): at the end while
                         // they're open; every one is in the panel's Browser tab too.
@@ -1052,6 +1071,7 @@ struct PartView: View {
             case .freeLimit: FreeLimitCard(session: session, messageId: messageId)
             case .modelLimit: ModelLimitCard(session: session, messageId: messageId, card: card)
             case .scheduleChanged: ScheduleChangedCard(session: session, card: card)
+            case .startedFresh: StartedFreshDivider(date: message.createdAt.date)
             }
             }
         case .unknown:
@@ -1061,6 +1081,24 @@ struct PartView: View {
 
     private var sentAt: String { message.createdAt.date.formatted(date: .abbreviated, time: .shortened) }
 
+}
+
+/// Where the user started the main chat fresh: a thin line with "Started fresh · <date>". The assistant doesn't see
+/// what's above it; the person still can.
+struct StartedFreshDivider: View {
+    let date: Date
+
+    static func label(_ date: Date) -> String { "Started fresh · \(date.formatted(date: .abbreviated, time: .omitted))" }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(MuseTheme.line).frame(height: 1)
+            Text(Self.label(date)).font(.caption).foregroundStyle(.secondary).fixedSize()
+            Rectangle().fill(MuseTheme.line).frame(height: 1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat.startedFresh")
+    }
 }
 
 extension Message {

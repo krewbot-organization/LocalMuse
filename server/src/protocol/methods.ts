@@ -197,6 +197,12 @@ export const Methods = {
   "chats.archive": { params: Type.Object({ chatId: Id, archived: Type.Boolean() }), result: one("chat", Chat) },
   "chats.delete": { params: Type.Object({ chatId: Id }), result: Ok },
   "chats.markRead": { params: Type.Object({ chatId: Id }), result: one("chat", Chat) },
+  /**
+   * Start fresh in the main chat: its reply under way stops, and its next turn starts a new engine session with
+   * nothing carried over (no summary). A started_fresh divider marks the place; the messages stay, in search too.
+   * Memory, workers and schedules are untouched. Refused while the chat's workers run (they report to its session).
+   */
+  "chats.startFresh": { params: Empty, result: Ok },
   /** The workers list (the apps show running ones in their chat): running workers, then those that ended in the last day; newest first. */
   "workers.list": { params: Empty, result: list("workers", Worker) },
   /** Stop on a worker's row: ends that worker only. */
@@ -815,7 +821,13 @@ export const Methods = {
    * plan's once signed in. None: type the model's ID.
    */
   "settings.listModels": {
-    params: Type.Object({ provider: ProviderId }),
+    params: Type.Object({
+      provider: ProviderId,
+      // Your model server: these instead of the saved ones (Connect tests them before Save); the saved key goes
+      // only to the saved address.
+      url: Type.Optional(Type.String({ maxLength: 500 })),
+      key: Type.Optional(Type.String({ maxLength: 2000 })),
+    }),
     result: Type.Object({
       models: Type.Array(
         Type.Object({
@@ -843,6 +855,23 @@ export const Methods = {
         }),
       ),
     }),
+  },
+  /** "Run on this Mac": deletes a downloaded model (not the one in use). */
+  "localModel.delete": { params: Type.Object({ id: Type.String({ maxLength: 100 }) }), result: Info },
+  /** settings.json localModel.keepLoaded: false unloads the model after 10 minutes without model calls. */
+  "localModel.setKeepLoaded": { params: Type.Object({ on: Type.Boolean() }), result: Info },
+  /** Tokens per chat for this Mac's model or your model server (settings.json localModel.context). */
+  "localModel.setContext": {
+    params: Type.Object({ tokens: Type.Union([Type.Literal(65_536), Type.Literal(131_072)]) }),
+    result: Info,
+  },
+  /**
+   * "Your model server": its address (http only to this machine or a private network, https otherwise) and an optional
+   * key. Refused on a hosted assistant. An empty url forgets it.
+   */
+  "localModel.setServer": {
+    params: Type.Object({ url: Type.String({ maxLength: 500 }), key: Type.Optional(Type.String({ maxLength: 2000 })) }),
+    result: Info,
   },
   "settings.setAssistantName": { params: Type.Object({ name: Type.String({ minLength: 1, maxLength: 60 }) }), result: Info },
   /**

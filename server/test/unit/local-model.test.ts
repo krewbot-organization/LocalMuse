@@ -1,0 +1,681 @@
+// Run on this Mac's pieces: the tiers and GPU limit, the model server's address rule, the download (resume,
+// checksum, disk), the queue's order, the memory notes, and OpenCode's provider entry.
+import { afterAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { advised, CONTEXT_CHOICES, fits, gpuLimit, LOCAL_MODELS, recommended, UNAVAILABLE } from "../../src/runtime/local/models.ts";
+import {
+  LocalModel,
+  MODEL_STOPPED,
+  modelServerUrlProblem,
+  NO_ROOM,
+  NO_ROOM_FOR_CONTEXT,
+  UNREACHABLE,
+} from "../../src/runtime/local/local-model.ts";
+import { startLlama } from "../../src/runtime/local/llama-server.ts";
+import { download, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
+import { LocalGate } from "../../src/runtime/local/gate.ts";
+import { lineDiff } from "../../src/memory/snapshot.ts";
+import { opencodeProviderConfig } from "../../src/runtime/opencode/opencode-engine.ts";
+import { PROVIDERS } from "../../src/runtime/providers.ts";
+
+const GB = 2 ** 30;
+const mac = (memoryGB: number) => ({ appleSilicon: true, memoryGB, gpuLimitBytes: gpuLimit(memoryGB * GB) });
+
+describe("tiers", () => {
+  test("the GPU gets two thirds of memory up to 36 GB, three quarters above, or iogpu.wired_limit_mb", () => {
+    expect(gpuLimit(24 * GB)).toBe(16 * GB);
+    expect(gpuLimit(64 * GB)).toBe(48 * GB);
+    expect(gpuLimit(16 * GB, 12_000)).toBe(12_000 * 2 ** 20);
+  });
+
+  test("each Mac gets the biggest pick of its tier that fits; bigger ones fit or not, never advised", () => {
+    const picks = [16, 24, 32, 48, 64, 128].map((gb) => recommended(LOCAL_MODELS, mac(gb))?.id);
+    expect(picks).toEqual(["qwen3.5-9b", "gpt-oss-20b", "gemma-4-26b-a4b", "gemma-4-26b-a4b", "muse-glimmer-30b", "muse-glimmer-30b"]);
+    // 64 GB and up: Muse Glimmer 30B only (Qwen 3.8 27B was dropped).
+    expect(LOCAL_MODELS.filter((m) => m.minMemoryGB === 64).map((m) => m.id)).toEqual(["muse-glimmer-30b"]);
+    expect(recommended(LOCAL_MODELS, mac(8))).toBeUndefined();
+    expect(recommended(LOCAL_MODELS, mac(24))?.sizeBytes).toBe(12_109_566_624);
+    const gemma = LOCAL_MODELS.find((m) => m.minMemoryGB === 32)!;
+    // With its 64k context for two chats (18.1 GB measured), Gemma doesn't fit a 24 GB Mac's GPU limit.
+    expect([fits(gemma, mac(24)), fits(gemma, mac(32)), advised(gemma, mac(24))]).toEqual([false, true, false]);
+    const big = LOCAL_MODELS.find((m) => m.minMemoryGB === 64)!;
+    expect([fits(big, mac(24)), fits(big, mac(32)), advised(big, mac(48))]).toEqual([false, true, false]);
+    expect([fits(big, mac(64)), advised(big, mac(64))]).toEqual([true, true]);
+    for (const m of LOCAL_MODELS) expect([m.id, m.sha256, m.slots]).toEqual([m.id, expect.stringMatching(/^[0-9a-f]{64}$/), 2]);
+  });
+});
+
+test("a model server's address: http only to this machine or a private network", () => {
+  for (const ok of [
+    "http://ollama:11434",
+    "http://localhost:8080",
+    "http://127.0.0.1:1",
+    "http://192.168.1.5",
+    "http://10.0.0.2",
+    "http://172.20.0.3",
+    "http://100.101.1.1",
+    "http://[fd12::1]:80",
+    "http://studio.local:8080",
+    "https://models.example.com",
+  ])
+    expect([ok, modelServerUrlProblem(ok)]).toEqual([ok, undefined]);
+  for (const bad of ["http://models.example.com", "http://8.8.8.8", "http://172.32.0.1", "ftp://x", "nonsense", "https://u:p@example.com"])
+    expect(modelServerUrlProblem(bad)).toBeString();
+});
+
+describe("download", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lm-download-"));
+  const data = Buffer.from("weights ".repeat(5000));
+  const sha = createHash("sha256").update(data).digest("hex");
+  const seen: string[] = [];
+  const srv = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const from = Number(req.headers.get("range")?.match(/bytes=(\d+)-/)?.[1] ?? 0);
+      seen.push(req.headers.get("range") ?? "");
+      return new Response(data.subarray(from), { status: from ? 206 : 200 });
+    },
+  });
+  afterAll(() => srv.stop(true));
+  const url = () => `http://127.0.0.1:${srv.port}/m.gguf`;
+  const opts = (sha256 = sha, free = () => 100 * GB) => ({
+    sha256,
+    size: data.length,
+    signal: new AbortController().signal,
+    onProgress() {},
+    free,
+  });
+
+  test("resumes a part file with a range, and checks the whole file's SHA-256", async () => {
+    const dest = join(dir, "a.gguf");
+    writeFileSync(`${dest}.part`, data.subarray(0, 1234));
+    await download(url(), dest, opts());
+    expect(seen.at(-1)).toBe("bytes=1234-");
+    expect(readFileSync(dest)).toEqual(data);
+    expect(existsSync(`${dest}.part`)).toBe(false);
+  });
+
+  test("a file that doesn't match is deleted", async () => {
+    const dest = join(dir, "b.gguf");
+    await expect(download(url(), dest, opts("00".repeat(32)))).rejects.toThrow("checksum");
+    expect(existsSync(dest) || existsSync(`${dest}.part`)).toBe(false);
+  });
+
+  test("not started without room for the model and 2 GB", async () => {
+    const err = await download(
+      url(),
+      join(dir, "c.gguf"),
+      opts(sha, () => data.length + DISK_HEADROOM - 1),
+    ).catch((e) => e);
+    expect(err).toBeInstanceOf(LowDiskError);
+  });
+});
+
+test("the queue: one slot; the person's chat goes before background calls; waiting is said", async () => {
+  const order: string[] = [];
+  const waits: Array<[string | undefined, boolean]> = [];
+  let release!: () => void;
+  const upstream = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
+      const body = (await req.json()) as { tag: string; id_slot: number };
+      order.push(body.tag);
+      if (body.tag === "first") await new Promise<void>((r) => (release = r));
+      return Response.json({ ok: true, slot: body.id_slot });
+    },
+  });
+  const target = { url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1 };
+  const gate = new LocalGate({
+    ready: async () => target,
+    current: () => target,
+    crashed: async () => {},
+    first: (s) => s === "person",
+    activity: (s, w) => void waits.push([s, w]),
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  const call = (tag: string, session?: string) =>
+    gate.handle(
+      new Request("http://x/v1/chat/completions", {
+        method: "POST",
+        headers: session ? { "x-opencode-session": session } : {},
+        body: JSON.stringify({ tag }),
+      }),
+      "/v1/chat/completions",
+    );
+  const first = call("first");
+  await Bun.sleep(50);
+  const background = call("background", "bg");
+  const person = call("person", "person");
+  await Bun.sleep(50);
+  expect(waits).toContainEqual(["bg", true]);
+  release();
+  await Promise.all([first, background, person].map(async (p) => (await p).text()));
+  expect(order).toEqual(["first", "person", "background"]);
+  expect(gate.busy).toBe(false);
+  upstream.stop(true);
+});
+
+// Seen on a base M2: with Keep loaded off, llama-server stayed loaded long after the last call. A call whose caller
+// went away (its turn stopped, OpenCode exited) without reading its answer to the end kept its slot busy, so the
+// idle unload never ran.
+test("a call whose caller goes away frees its slot at once, and stops llama-server's answer", async () => {
+  let upstreamCancelled = false;
+  const upstream = Bun.serve({
+    port: 0,
+    fetch(req) {
+      if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
+      return new Response(
+        new ReadableStream({
+          async pull(c) {
+            await Bun.sleep(50);
+            c.enqueue(new TextEncoder().encode('data: {"choices":[]}\n\n'));
+          },
+          cancel() {
+            upstreamCancelled = true;
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  });
+  let used = 0;
+  const target = { url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1 };
+  const gate = new LocalGate({
+    ready: async () => target,
+    current: () => target,
+    crashed: async () => {},
+    first: () => true,
+    activity() {},
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used: () => void used++,
+  });
+  const caller = new AbortController();
+  const res = await gate.handle(
+    new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ stream: true }), signal: caller.signal }),
+    "/v1/chat/completions",
+  );
+  expect(res.ok).toBe(true);
+  expect(gate.busy).toBe(true);
+  caller.abort(); // its answer is never read
+  await Bun.sleep(300);
+  expect(gate.busy).toBe(false);
+  expect(used).toBe(1);
+  expect(upstreamCancelled).toBe(true);
+  upstream.stop(true);
+});
+
+// A call that waited for a slot while another model or context loaded went to the stopped llama-server, and its
+// failure counted as a crash (two of them: "ran out of memory"). The crash restart was taken for silence.
+test("a call that waited for a slot goes to the llama-server loaded now; a crash restart is waiting", async () => {
+  let release!: () => void;
+  const serve = (name: string) =>
+    Bun.serve({
+      port: 0,
+      async fetch(req) {
+        if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
+        const { tag } = (await req.json()) as { tag: string };
+        if (tag === "first") await new Promise<void>((r) => (release = r));
+        return new Response(name);
+      },
+    });
+  const a = serve("a"),
+    b = serve("b");
+  const ta = { url: `http://127.0.0.1:${a.port}`, key: "k", slots: 1 };
+  const tb = { url: `http://127.0.0.1:${b.port}`, key: "k", slots: 1 };
+  let now = ta;
+  const crashes: boolean[] = [];
+  let waiting = false;
+  const gate = new LocalGate({
+    ready: async () => now,
+    current: () => now,
+    crashed: async () => void crashes.push(waiting),
+    first: () => true,
+    activity: (_, w) => void (waiting = w),
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  const call = (tag: string) =>
+    gate.handle(new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ tag }) }), "/v1/chat/completions");
+  const first = call("first");
+  await Bun.sleep(50);
+  const second = call("second");
+  await Bun.sleep(50);
+  now = tb; // another context loaded while "second" waited for the slot
+  release();
+  expect(await (await first).text()).toBe("a");
+  a.stop(true);
+  expect(await (await second).text()).toBe("b");
+  expect(crashes).toEqual([]);
+  // A crash: the restart counts as waiting.
+  b.stop(true);
+  const c = serve("c");
+  const tc = { url: `http://127.0.0.1:${c.port}`, key: "k", slots: 1 };
+  const dead = tb;
+  now = dead;
+  const gate2 = new LocalGate({
+    ready: async () => now,
+    current: () => now,
+    crashed: async () => {
+      crashes.push(waiting);
+      now = tc;
+    },
+    first: () => true,
+    activity: (_, w) => void (waiting = w),
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  const third = await gate2.handle(
+    new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ tag: "third" }) }),
+    "/v1/chat/completions",
+  );
+  expect(await third.text()).toBe("c");
+  expect(crashes).toEqual([true]);
+  expect(waiting).toBe(false);
+  c.stop(true);
+});
+
+// Seen on a base M2: the card went once llama-server had loaded, and the first reply then read KrewBot's prompt
+// for minutes behind only typing dots.
+test("a call that waited for the load: the model shows as loading until that call is done", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-load-"));
+  const weights = Buffer.from("tiny weights");
+  mkdirSync(join(dataDir, "models"));
+  writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+  const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  const lm = new LocalModel({
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => 65_536,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+    first: () => true,
+    activity() {},
+  });
+  try {
+    const res = await lm.gate.handle(
+      new Request("http://x/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "test", stream: true, messages: [{ role: "user", content: "hi" }] }),
+      }),
+      "/v1/chat/completions",
+    );
+    expect(lm.info().state).toBe("loading");
+    expect(await res.text()).toContain("Hello from the Mac.");
+    expect(lm.info().state).toBe("ready");
+    // Loaded with no call waiting (picked in Settings): ready at once.
+    lm.unload();
+    const old = await lm.ready();
+    expect(lm.info().state).toBe("ready");
+    // A call to a llama-server we stopped (another context, idle) isn't a crash: twice isn't "out of memory".
+    lm.unload();
+    const crashed = (t: unknown) => (lm as unknown as { crashed(t: unknown): Promise<void> }).crashed(t);
+    await crashed(old);
+    await crashed(old);
+  } finally {
+    lm.stop();
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+}, 30_000);
+
+test("Run on this Mac can be picked only on Apple Silicon with 32 GB or more; there, every model stays listed", () => {
+  const on = (hardware: { appleSilicon: boolean; memoryGB: number; gpuLimitBytes: number }) =>
+    new LocalModel({
+      dataDir: mkdtempSync(join(tmpdir(), "lm-offer-")),
+      runsOn: () => "mac",
+      active: () => false,
+      modelId: () => undefined,
+      keepLoaded: () => true,
+      context: () => 65_536,
+      changed() {},
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      hardware,
+      first: () => true,
+      activity() {},
+    });
+  for (const hw of [mac(24), { ...mac(64), appleSilicon: false }]) {
+    const lm = on(hw);
+    // Greyed in the apps with this reason; refused if picked anyway.
+    expect([lm.info().available, lm.info().reason]).toEqual([false, UNAVAILABLE]);
+    expect(() => lm.choose(undefined)).toThrow(UNAVAILABLE);
+    lm.stop();
+  }
+  // A build without the runtime: no reason, so the apps don't show it at all.
+  const bare = new LocalModel({
+    dataDir: mkdtempSync(join(tmpdir(), "lm-offer-")),
+    runsOn: () => "mac",
+    active: () => false,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => 65_536,
+    changed() {},
+    hardware: mac(32),
+    first: () => true,
+    activity() {},
+  });
+  expect([bare.info().available, bare.info().reason]).toEqual([false, undefined]);
+  bare.stop();
+  const lm = on(mac(32));
+  expect([lm.info().available, lm.info().recommended, lm.info().models.length]).toEqual([true, "gemma-4-26b-a4b", LOCAL_MODELS.length]);
+  expect(lm.choose("qwen3.5-9b")).toBe("qwen3.5-9b");
+  lm.stop();
+});
+
+// The download runs on any network; without room on the disk it ends in an error the next message tries again
+// (it used to pause for an answer the apps had no button for).
+test("a download without room on the disk ends in an error, not a pause", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-room-"));
+  const env = { URL: "http://127.0.0.1:1/big.gguf", SHA256: "00".repeat(32), SIZE: String(1e17) };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  const lm = new LocalModel({
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => 65_536,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 1e18 },
+    first: () => true,
+    activity() {},
+  });
+  try {
+    expect(await Promise.race([lm.ready().catch((e: Error) => e.message), Bun.sleep(2000).then(() => "still waiting")])).toBe(NO_ROOM);
+    expect([lm.info().state, lm.info().download]).toEqual(["error", undefined]);
+  } finally {
+    lm.stop();
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+});
+
+// Seen in Settings: Bun's own fetch error, and "llama-server exited (1)".
+test("a download that can't connect, or a model that stops while loading, says so in our words", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-words-"));
+  const weights = Buffer.from("tiny weights");
+  const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  const lm = new LocalModel({
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => 65_536,
+    changed() {},
+    binary: "/bin/false",
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+    first: () => true,
+    activity() {},
+  });
+  try {
+    expect(await lm.ready().catch((e: Error) => e.message)).toBe(UNREACHABLE);
+    writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+    expect(await lm.ready().catch((e: Error) => e.message)).toBe(MODEL_STOPPED);
+    expect(lm.info().error).toBe(MODEL_STOPPED);
+    // Another provider chosen: the error was this Mac's model's, not the new one's.
+    lm.leave();
+    expect([lm.info().state, lm.info().error]).toEqual(["idle", undefined]);
+  } finally {
+    lm.stop();
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+}, 30_000);
+
+// Seen in review: a download never stopped. Choosing another context (or model) got the old one's promise, and
+// switching away or deleting the model left it running.
+test("another context, another provider or Delete stops the download under way", async () => {
+  const weights = Buffer.alloc(64 * 1024, 7);
+  let requests = 0;
+  let cancelled = 0;
+  let finish = false;
+  const files = Bun.serve({
+    port: 0,
+    fetch(req) {
+      requests++;
+      const from = Number(req.headers.get("range")?.match(/bytes=(\d+)-/)?.[1] ?? 0);
+      let sent = from;
+      req.signal.addEventListener("abort", () => cancelled++);
+      return new Response(
+        new ReadableStream({
+          async pull(c) {
+            while (!finish && sent >= 1024 && !req.signal.aborted) await Bun.sleep(20);
+            if (sent >= weights.length || req.signal.aborted) return c.close();
+            const n = finish ? weights.length - sent : 1024;
+            c.enqueue(weights.subarray(sent, sent + n));
+            sent += n;
+          },
+        }),
+        { status: from ? 206 : 200 },
+      );
+    },
+  });
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-cancel-"));
+  const env = {
+    URL: `http://127.0.0.1:${files.port}/tiny.gguf`,
+    SHA256: createHash("sha256").update(weights).digest("hex"),
+    SIZE: String(weights.length),
+  };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  let context = 65_536;
+  let active = true;
+  const lm = new LocalModel({
+    dataDir,
+    runsOn: () => "mac",
+    active: () => active,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => context,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+    first: () => true,
+    activity() {},
+  });
+  const until = async (ok: () => boolean) => {
+    for (const end = Date.now() + 5000; !ok(); await Bun.sleep(20)) if (Date.now() > end) throw new Error("timed out");
+    await Bun.sleep(50);
+  };
+  try {
+    const first = lm.ready();
+    await until(() => requests === 1);
+    context = 131_072; // chosen while the first download runs
+    const second = lm.ready();
+    await until(() => requests === 2);
+    await until(() => cancelled === 1);
+    expect(requests).toBe(2);
+    finish = true;
+    // Both calls get the model at the context chosen last.
+    expect(await first).toBe(await second);
+    expect(lm.info().context).toBe(131_072);
+
+    // Switching away mid-download stops it: no error shown.
+    lm.unload();
+    rmSync(join(dataDir, "models", "tiny.gguf"));
+    finish = false;
+    const third = lm.ready().catch((e: Error) => e.message);
+    await until(() => requests === 3);
+    active = false;
+    lm.leave();
+    expect(await third).toBeString();
+    await until(() => cancelled === 2);
+    expect([lm.info().state, lm.info().error]).toEqual(["idle", undefined]);
+
+    // Delete while one is downloading (not the model in use): stopped first, then its part is gone.
+    active = true;
+    void lm.ready().catch(() => {});
+    await until(() => requests === 4);
+    active = false;
+    await lm.delete("test");
+    await until(() => cancelled === 3);
+    expect(existsSync(join(dataDir, "models", "tiny.gguf.part"))).toBe(false);
+  } finally {
+    lm.stop();
+    files.stop(true);
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+}, 30_000);
+
+// Seen in review: changing the context (or model) stopped llama-server under a reply being written.
+test("another context waits for the reply being written, then loads", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-switch-"));
+  const weights = Buffer.from("tiny weights");
+  mkdirSync(join(dataDir, "models"));
+  writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+  const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  let context = 65_536;
+  const lm = new LocalModel({
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => context,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+    first: () => true,
+    activity() {},
+  });
+  try {
+    const old = await lm.ready();
+    const res = await lm.gate.handle(
+      new Request("http://x/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "test", stream: true, messages: [{ role: "user", content: "slow-reply" }] }),
+      }),
+      "/v1/chat/completions",
+    );
+    context = 131_072;
+    const next = lm.ready();
+    expect(await res.text()).toContain("Hello from the Mac.");
+    expect(await next).not.toBe(old);
+  } finally {
+    lm.stop();
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+}, 30_000);
+
+// Seen in review: the Mac app kills a server that takes over 4 s to stop, and llama-server (a plain child
+// process) outlived it, holding the model's memory.
+test("a llama-server a killed run left behind is stopped at the next start; another process isn't", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-leftover-"));
+  const dir = join(dataDir, "models");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "m.gguf"), "x");
+  const left = await startLlama({
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    model: LOCAL_MODELS[0]!,
+    context: 65_536,
+    file: join(dir, "m.gguf"),
+    slotsDir: join(dir, "slots"),
+    pidFile: join(dir, "llama-server.pid"),
+  });
+  const lm = () =>
+    new LocalModel({
+      dataDir,
+      runsOn: () => "mac",
+      active: () => false,
+      modelId: () => undefined,
+      keepLoaded: () => true,
+      context: () => 65_536,
+      changed() {},
+      hardware: mac(32),
+      first: () => true,
+      activity() {},
+    });
+  lm().stop();
+  expect(await Promise.race([left.exited.then(() => "stopped"), Bun.sleep(3000).then(() => "running")])).toBe("stopped");
+  // The pid now someone else's: left alone.
+  const other = Bun.spawn(["sleep", "30"]);
+  writeFileSync(join(dir, "llama-server.pid"), String(other.pid));
+  lm().stop();
+  await Bun.sleep(200);
+  expect(other.exitCode).toBeNull();
+  other.kill();
+}, 30_000);
+
+// Seen with Qwen 3.5 9B on a test Mac: thinking on, a reply ended with a stray "</think>" and a broken tool call.
+test("Qwen 3.5 9B starts with thinking off; the others keep their template's default", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lm-args-"));
+  writeFileSync(join(dir, "m.gguf"), "x");
+  const started = async (id: string) => {
+    const l = await startLlama({
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      model: LOCAL_MODELS.find((m) => m.id === id)!,
+      context: 65_536,
+      file: join(dir, "m.gguf"),
+      slotsDir: join(dir, "slots"),
+    });
+    l.stop();
+    await l.exited;
+    const log = readFileSync(join(dir, "fake-llama.jsonl"), "utf8").trim().split("\n");
+    return (JSON.parse(log.at(-1)!) as { started: string[] }).started.join(" ");
+  };
+  expect(await started("qwen3.5-9b")).toContain("--reasoning off");
+  // The context setting (64k here), for each of its two slots.
+  expect(await started("qwen3.5-9b")).toContain("-c 131072 -np 2");
+  for (const id of ["gpt-oss-20b", "gemma-4-26b-a4b", "muse-glimmer-30b"]) expect(await started(id)).not.toContain("--reasoning");
+}, 30_000);
+
+test("the context setting: offered where the model in use fits it, refused where it doesn't", () => {
+  const gemma = LOCAL_MODELS.find((m) => m.id === "gemma-4-26b-a4b")!;
+  // Gemma 4 26B at 2×64k measured 18.1 GB: on a 32 GB Mac (21.3 GB for the GPU) 128k fits; on a smaller limit not.
+  expect(CONTEXT_CHOICES.map((c) => fits(gemma, mac(32), c))).toEqual([true, true]);
+  const tight = { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 19 * GB };
+  expect(CONTEXT_CHOICES.map((c) => fits(gemma, tight, c))).toEqual([true, false]);
+  let context = 65_536;
+  const lm = new LocalModel({
+    dataDir: mkdtempSync(join(tmpdir(), "lm-ctx-")),
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => "gemma-4-26b-a4b",
+    keepLoaded: () => true,
+    context: () => context,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: tight,
+    first: () => true,
+    activity() {},
+  });
+  expect(lm.info().contexts).toEqual([
+    { tokens: 65_536, fits: true },
+    { tokens: 131_072, fits: false },
+  ]);
+  expect(() => lm.checkContext(131_072)).toThrow(NO_ROOM_FOR_CONTEXT);
+  lm.checkContext(65_536);
+  context = 131_072;
+  expect(lm.info().context).toBe(131_072);
+  lm.stop();
+});
+
+test("a memory note says the lines added and removed", () => {
+  expect(lineDiff("# M\n- a\n- b\n", "# M\n- a\n- c\n")).toBe("+ - c\n- - b");
+});
+
+test("OpenCode gets a local provider as an OpenAI-compatible one, with the context setting and no call time limit", () => {
+  const config = opencodeProviderConfig(
+    PROVIDERS["mac-local"],
+    { baseUrl: "http://127.0.0.1:1/model", token: "dummy" },
+    ["gemma-4-26b-a4b", "gemma-4-26b-a4b"],
+    131_072,
+  );
+  expect(config).toEqual({
+    "mac-local": {
+      name: "Run on this Mac",
+      package: "@ai-sdk/openai-compatible",
+      settings: { baseURL: "http://127.0.0.1:1/model/v1", apiKey: "dummy", timeout: false, headerTimeout: false },
+      models: { "gemma-4-26b-a4b": { name: "gemma-4-26b-a4b", limit: { context: 131_072, output: 8192 }, capabilities: { tools: true } } },
+    },
+  });
+});

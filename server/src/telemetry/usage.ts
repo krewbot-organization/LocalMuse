@@ -148,6 +148,18 @@ export class Usage {
     for (const l of this.listeners) l.turn(engine, result, seconds, source);
   }
 
+  /** Chats (archived ones too; not workers') whose context on `engine` is over `tokens`. */
+  longerThan(engine: EngineId, tokens: number): string[] {
+    return (
+      this.db
+        .query(
+          `SELECT c.chat_id AS chatId FROM chat_context c JOIN chats ON chats.id = c.chat_id
+           WHERE c.engine = ? AND c.tokens > ? AND chats.parent_chat_id IS NULL`,
+        )
+        .all(engine, tokens) as Array<{ chatId: string }>
+    ).map((r) => r.chatId);
+  }
+
   context(chatId: string): ChatContext | undefined {
     return (this.db.query(`${CONTEXTS} WHERE c.chat_id = ?`).get(chatId) as ChatContext | null) ?? undefined;
   }

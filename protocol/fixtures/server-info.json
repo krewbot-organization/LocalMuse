@@ -59,5 +59,62 @@
  "webSearch": {
   "service": "Anthropic web search",
   "tavilyKey": false
+ },
+ "localModel": {
+  "available": true,
+  "memoryGB": 32,
+  "recommended": "gemma-4-26b-a4b",
+  "models": [
+   {
+    "id": "qwen-3.5-9b",
+    "name": "Qwen 3.5 9B",
+    "sizeBytes": 5800000000,
+    "minMemoryGB": 16,
+    "downloaded": true,
+    "fits": true,
+    "advised": true
+   },
+   {
+    "id": "gemma-4-26b-a4b",
+    "name": "Gemma 4 26B",
+    "sizeBytes": 14400000000,
+    "minMemoryGB": 24,
+    "downloaded": false,
+    "fits": true,
+    "advised": true
+   },
+   {
+    "id": "muse-glimmer-30b",
+    "name": "Muse Glimmer 30B",
+    "sizeBytes": 17600000000,
+    "minMemoryGB": 32,
+    "downloaded": false,
+    "fits": true,
+    "advised": false,
+    "note": "Slower on this Mac"
+   },
+   {
+    "id": "qwen-3.8-72b",
+    "name": "Qwen 3.8 72B",
+    "sizeBytes": 42000000000,
+    "minMemoryGB": 64,
+    "downloaded": false,
+    "fits": false,
+    "advised": false
+   }
+  ],
+  "state": "downloading",
+  "download": {
+   "modelId": "gemma-4-26b-a4b",
+   "received": 6200000000,
+   "total": 14400000000,
+   "etaSeconds": 720
+  },
+  "keepLoaded": true,
+  "context": 65536,
+  "contexts": [
+   { "tokens": 65536, "fits": true },
+   { "tokens": 131072, "fits": false }
+  ]
  }
 }

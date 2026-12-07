@@ -1,0 +1,102 @@
+#!/usr/bin/env bun
+// A stand-in for llama.cpp's llama-server in tests, with the parts KrewBot uses, shaped as the real one (b13024)
+// answers: --port, the key from LLAMA_API_KEY, /health, streamed /v1/chat/completions with prompt_progress chunks
+// (return_progress), and /slots/<id>?action=save|restore into --slot-save-path. It logs each request it gets to
+// fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does ("crash-once": the first time); "slow-reply" takes 1.5 s.
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+const arg = (name: string) => process.argv[process.argv.indexOf(name) + 1]!;
+const port = Number(arg("--port"));
+const slotsDir = arg("--slot-save-path");
+const model = arg("-m");
+const key = process.env.LLAMA_API_KEY;
+const logFile = join(dirname(model), "fake-llama.jsonl");
+const log = (entry: unknown) => appendFileSync(logFile, JSON.stringify(entry) + "\n");
+log({ started: process.argv.slice(2) });
+
+const enc = new TextEncoder();
+const chunk = (o: unknown) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);
+const base = { id: "chatcmpl-fake", object: "chat.completion.chunk", created: 1, model };
+
+Bun.serve({
+  hostname: "127.0.0.1",
+  port,
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === "/health") return Response.json({ status: "ok" });
+    if (req.headers.get("authorization") !== `Bearer ${key}`)
+      return Response.json({ error: { code: 401, message: "Invalid API Key", type: "authentication_error" } }, { status: 401 });
+    const slot = url.pathname.match(/^\/slots\/(\d+)$/);
+    if (slot && req.method === "POST") {
+      const { filename } = (await req.json()) as { filename: string };
+      const action = url.searchParams.get("action");
+      log({ slot: Number(slot[1]), action, filename });
+      const file = join(slotsDir, filename);
+      if (action === "save") writeFileSync(file, "kv");
+      else if (!existsSync(file)) return Response.json({ error: { code: 400, message: "failed to restore" } }, { status: 400 });
+      return Response.json({ id_slot: Number(slot[1]), filename });
+    }
+    if (url.pathname === "/v1/chat/completions") {
+      const body = (await req.json()) as { messages: Array<{ role: string; content: unknown }>; stream?: boolean };
+      log({ body: { ...body, session: req.headers.get("x-opencode-session") } });
+      const last = JSON.stringify(body.messages.at(-1)?.content ?? "");
+      if (last.includes("crash-now")) process.exit(1);
+      // "crash-once": the first such call only (the marker is kept next to the model).
+      if (last.includes("crash-once") && !existsSync(join(dirname(model), "crashed-once"))) {
+        writeFileSync(join(dirname(model), "crashed-once"), "");
+        process.exit(1);
+      }
+      // "paste-skill": a reply with a loaded skill pasted into it, as gpt-oss 20B did.
+      // OpenCode's compaction asks for its summary template, and checks the headings.
+      const summary = [
+        "## Objective",
+        "## Requirements",
+        "## Decisions",
+        "## Work State",
+        "### Completed",
+        "### Active",
+        "### Blocked",
+        "## Next Move",
+        "## Relevant Files",
+        "## Important Context",
+      ]
+        .map((h) => `${h}\n- (none)`)
+        .join("\n\n");
+      // A "bad-summary" file next to the model: summaries that don't follow the template (the compaction fails).
+      const text =
+        (last.includes("structured summary") || last.includes("summary template")) && !existsSync(join(dirname(model), "bad-summary"))
+          ? summary
+          : last.includes("paste-skill")
+            ? 'Hello.\n\n<skill_content name="krewbot-setup">\n(setup instructions)\n</skill_content>\n\nWant me to watch your mail?'
+            : "Hello from the Mac.";
+      if (!body.stream)
+        return Response.json({
+          ...base,
+          object: "chat.completion",
+          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: text } }],
+        });
+      return new Response(
+        new ReadableStream({
+          async start(c) {
+            c.enqueue(
+              chunk({
+                ...base,
+                choices: [{ index: 0, finish_reason: null, delta: { role: "assistant", content: null } }],
+                prompt_progress: { total: 100, cache: 0, processed: 50, time_ms: 5 },
+              }),
+            );
+            await Bun.sleep(last.includes("slow-reply") ? 1500 : 20);
+            c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: null, delta: { content: text } }] }));
+            c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: "stop", delta: {} }] }));
+            c.enqueue(chunk({ ...base, choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 } }));
+            c.enqueue(enc.encode("data: [DONE]\n\n"));
+            c.close();
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  },
+});

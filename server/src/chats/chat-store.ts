@@ -434,6 +434,17 @@ export class ChatStore {
       .run(newId(), chatId, engine, summary, last?.id ?? null, Date.now());
   }
 
+  /**
+   * Start fresh: every engine's session for the chat goes, and an empty checkpoint at the divider seeds the next
+   * one with nothing from before it. The messages stay.
+   */
+  startFresh(chatId: string): Message {
+    const divider = this.addMessage(chatId, "system", [{ type: "card", card: "started_fresh" }]);
+    this.db.query("DELETE FROM chat_engine_sessions WHERE chat_id = ?").run(chatId);
+    this.addCheckpoint(chatId, "", "");
+    return divider;
+  }
+
   latestCheckpoint(chatId: string): { summary: string; upToMessageId: string | null; engine: string } | undefined {
     const r = this.db
       .query("SELECT summary, up_to_message_id, engine FROM checkpoints WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
