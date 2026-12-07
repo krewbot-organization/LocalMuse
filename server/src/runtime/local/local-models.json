@@ -1,5 +1,5 @@
 {
-  "comment": "Run on this Mac's tested models (docs/releasing.md, \"Local models\"). Per tier, the strongest tool-caller that stays responsive and leaves memory for macOS, Chrome and KrewBot, kept loaded with two conversations at once. Files and SHA-256s are the publishers' GGUFs. Fields the app doesn't know (like comment) are ignored.",
+  "comment": "Run on this Mac's tested models (docs/releasing.md, \"Local models\"). Per tier, the strongest tool-caller that stays responsive and leaves memory for macOS, Chrome and KrewBot, kept loaded with two conversations at once. Files and SHA-256s are the publishers' GGUFs. Every model is trained for 128k tokens or more, so llama-server doesn't cap the context. Fields the app doesn't know (like comment) are ignored.",
   "schema": 1,
   "models": [
     {
