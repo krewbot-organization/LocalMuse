@@ -1252,7 +1252,9 @@ export type LocalModelEntry = Static<typeof LocalModelEntry>;
 /** "Run on this Mac" and "Your model server" (Settings → Model, first run). Absent from older servers. */
 export const LocalModelInfo = Type.Object({
   available: Type.Boolean({ description: "This server can run mac-local (an Apple Silicon Mac with enough memory)" }),
-  reason: Type.Optional(Type.String({ description: "Why it can't, in words for the person" })),
+  reason: Type.Optional(
+    Type.String({ description: "Why this Mac can't, in words for the person (the apps grey the option); none: not shown (no runtime)" }),
+  ),
   memoryGB: Type.Integer(),
   recommended: Type.Optional(Type.String({ description: "The model id picked for this Mac" })),
   models: Type.Array(LocalModelEntry),

@@ -1005,7 +1005,8 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     }
     /// This server's Mac can run the model.
     public var available: Bool
-    /// Why it can't ("Run on this Mac needs an Apple Silicon Mac with 32 GB of memory or more."); the apps then hide it.
+    /// Why this Mac can't ("Needs an Apple Silicon Mac with 32 GB of memory or more"): shown greyed. None while
+    /// unavailable: a build without the runtime, where it isn't shown.
     public var reason: String?
     public var memoryGB: Double
     /// The model picked for this Mac.

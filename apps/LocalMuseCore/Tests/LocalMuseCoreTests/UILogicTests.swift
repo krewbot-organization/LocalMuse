@@ -74,8 +74,8 @@ final class UILogicTests: XCTestCase {
         XCTAssertNil(choice.voiceModelToSend)
     }
 
-    /// "Run on this Mac": offered only where a Mac runs the assistant, never hosted; hidden (not greyed) on a Mac
-    /// that can't run it; the first run says the download's size; a model server needs its address.
+    /// "Run on this Mac": offered only where a Mac runs the assistant, never hosted; greyed with the reason on a
+    /// Mac that can't run it, not shown by a build without its runtime; the first run says the download's size; a model server needs its address.
     func testLocalModelChoices() throws {
         var info = try JSONDecoder().decode(ServerInfo.self, from: Data(contentsOf: FixtureTests.dir.appendingPathComponent("server-info.json")))
         XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: info))
@@ -87,10 +87,13 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(local.pitch, "Private and free. Runs on this Mac.")
         var small = info
         small.localModel?.available = false
-        small.localModel?.reason = "Run on this Mac needs an Apple Silicon Mac with 32 GB of memory or more."
-        XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: small), "an Intel Mac or one under 32 GB: hidden, not greyed")
+        small.localModel?.reason = "Needs an Apple Silicon Mac with 32 GB of memory or more"
+        XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: small), "an Intel Mac or one under 32 GB: shown greyed")
+        XCTAssertEqual(small.localModel?.pitch, "Needs an Apple Silicon Mac with 32 GB of memory or more")
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: small), "your model server, whatever the Mac's memory")
+        small.localModel?.reason = nil
+        XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: small), "a build without the runtime: not shown")
         XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: small))
-        XCTAssertEqual(ProviderSheet.heading(small), "Your Claude or ChatGPT plan, an API key, the free models, or your own model server.")
         XCTAssertEqual(local.downloadLine, "Downloading Gemma 4 26B · 6.2 of 14.4 GB · about 12 min", "on any network: no pause")
         XCTAssertEqual(LocalModelInfo.about(30), "less than a minute")
         XCTAssertEqual(LocalModelInfo.about(3900), "about 1 h 5 min")

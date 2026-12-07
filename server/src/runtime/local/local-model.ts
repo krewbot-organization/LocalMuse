@@ -114,7 +114,8 @@ export class LocalModel {
     const pick = recommended(this.models(), this.hw);
     return {
       available: !reason,
-      ...(reason ? { reason } : {}),
+      // Only this Mac's reason: the apps grey the option with it. Without the runtime they don't show it.
+      ...(reason === UNAVAILABLE ? { reason } : {}),
       memoryGB: this.hw.memoryGB,
       ...(pick && !reason ? { recommended: pick.id } : {}),
       models: this.models().map((m) => ({
