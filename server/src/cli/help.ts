@@ -81,6 +81,14 @@ export const COMMANDS: Record<string, CommandHelp> = {
       "anthropic, openai, openrouter, google), or it's told from the token's form where that's clear.",
     ],
   },
+  "sign-in": {
+    summary: "connect a ChatGPT Plus or Pro plan as the model (it has no token to paste)",
+    usage: [
+      "krewbot sign-in chatgpt",
+      "Prints a link and a code: open the link on any device, sign in to ChatGPT and enter the code. It waits until",
+      "that's done (up to 15 minutes), then the plan is the model.",
+    ],
+  },
   passcode: {
     summary: "set the 4-digit passcode, or forget a forgotten one",
     usage: ["krewbot passcode set", "krewbot passcode reset", "set asks for the 4 digits (hidden); piped, it reads them from stdin."],
