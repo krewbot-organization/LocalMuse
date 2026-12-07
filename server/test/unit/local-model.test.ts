@@ -2,7 +2,7 @@
 // checksum, disk), the queue's order, the memory notes, and OpenCode's provider entry.
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advised, CONTEXT_CHOICES, fits, gpuLimit, LOCAL_MODELS, recommended, UNAVAILABLE } from "../../src/runtime/local/models.ts";
@@ -417,6 +417,94 @@ test("a download that can't connect, or a model that stops while loading, says s
     expect(lm.info().error).toBe(MODEL_STOPPED);
   } finally {
     lm.stop();
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+}, 30_000);
+
+// Seen in review: a download never stopped. Choosing another context (or model) got the old one's promise, and
+// switching away or deleting the model left it running.
+test("another context, another provider or Delete stops the download under way", async () => {
+  const weights = Buffer.alloc(64 * 1024, 7);
+  let requests = 0;
+  let cancelled = 0;
+  let finish = false;
+  const files = Bun.serve({
+    port: 0,
+    fetch(req) {
+      requests++;
+      const from = Number(req.headers.get("range")?.match(/bytes=(\d+)-/)?.[1] ?? 0);
+      let sent = from;
+      return new Response(
+        new ReadableStream({
+          async pull(c) {
+            while (!finish && sent >= 1024) await Bun.sleep(20);
+            if (sent >= weights.length) return c.close();
+            const n = finish ? weights.length - sent : 1024;
+            c.enqueue(weights.subarray(sent, sent + n));
+            sent += n;
+          },
+          cancel() {
+            cancelled++;
+          },
+        }),
+        { status: from ? 206 : 200 },
+      );
+    },
+  });
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-cancel-"));
+  const env = { URL: `http://127.0.0.1:${files.port}/tiny.gguf`, SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: String(weights.length) };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  let context = 65_536;
+  let active = true;
+  const lm = new LocalModel({
+    dataDir,
+    runsOn: () => "mac",
+    active: () => active,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => context,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+    first: () => true,
+    activity() {},
+  });
+  try {
+    const first = lm.ready();
+    await Bun.sleep(200);
+    context = 131_072; // chosen while the first download runs
+    const second = lm.ready();
+    await Bun.sleep(300);
+    expect(cancelled).toBe(1);
+    expect(requests).toBe(2);
+    finish = true;
+    // Both calls get the model at the context chosen last.
+    expect(await first).toBe(await second);
+    expect(lm.info().context).toBe(131_072);
+
+    // Switching away mid-download stops it: no error shown.
+    lm.unload();
+    rmSync(join(dataDir, "models", "tiny.gguf"));
+    finish = false;
+    const third = lm.ready().catch((e: Error) => e.message);
+    await Bun.sleep(200);
+    active = false;
+    lm.leave();
+    expect(await third).toBeString();
+    expect(cancelled).toBe(2);
+    expect([lm.info().state, lm.info().error]).toEqual(["idle", undefined]);
+
+    // Delete while one is downloading (not the model in use): stopped first, then its part is gone.
+    active = true;
+    void lm.ready().catch(() => {});
+    await Bun.sleep(200);
+    active = false;
+    await lm.delete("test");
+    expect(cancelled).toBe(3);
+    expect(existsSync(join(dataDir, "models", "tiny.gguf.part"))).toBe(false);
+  } finally {
+    lm.stop();
+    files.stop(true);
     for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
   }
 }, 30_000);

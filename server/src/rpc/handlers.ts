@@ -446,8 +446,8 @@ export function buildRouter(s: Services): RpcRouter {
     }
     return { models: await s.modelCatalog.list(provider) };
   });
-  r.on("localModel.delete", ({ id }) => {
-    s.localModel.delete(id);
+  r.on("localModel.delete", async ({ id }) => {
+    await s.localModel.delete(id);
     return { info: s.info() };
   });
   r.on("localModel.setKeepLoaded", ({ on }) => {

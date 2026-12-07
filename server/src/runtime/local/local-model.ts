@@ -67,7 +67,8 @@ export class LocalModel {
   private error?: string;
   private progress?: NonNullable<LocalModelInfo["download"]> & { startedAt: number; startedFrom: number };
   private loaded?: { spec: LocalModelSpec; context: number; llama: Loaded; target: GateTarget };
-  private pending?: Promise<GateTarget>;
+  /** The model and context being got ready, and how to stop it (another one chosen, or none). */
+  private pending?: { key: string; abort: AbortController; promise: Promise<GateTarget> };
   private lastCrash = 0;
   private lastUsed = 0;
   private stopping = new WeakSet<Loaded>();
@@ -178,11 +179,39 @@ export class LocalModel {
     const m = this.current();
     if (this.loaded && this.loaded.spec.id === m?.id && this.loaded.context === this.d.context())
       return Promise.resolve(this.loaded.target);
-    this.pending ??= this.getReady().finally(() => (this.pending = undefined));
-    return this.pending;
+    // Another model or context than the one being got ready: that one's download or load stops first.
+    const key = `${m?.id}@${this.d.context()}`;
+    if (this.pending?.key !== key || this.pending.abort.signal.aborted) {
+      const before = this.pending;
+      before?.abort.abort();
+      const abort = new AbortController();
+      const next = {
+        key,
+        abort,
+        promise: (before?.promise.catch(() => {}) ?? Promise.resolve())
+          .then(() => this.getReady(abort.signal))
+          .finally(() => {
+            if (this.pending === next) this.pending = undefined;
+          }),
+      };
+      this.pending = next;
+    }
+    const p = this.pending;
+    // Calls waiting for the one stopped wait for the one chosen instead.
+    return p.promise.catch((err: unknown) => {
+      if (p.abort.signal.aborted && this.d.active()) return this.ready();
+      throw err;
+    });
   }
 
-  private async getReady(): Promise<GateTarget> {
+  /** Not the chosen provider any more: its download or load stops, and it unloads. */
+  leave() {
+    this.pending?.abort.abort();
+    this.unload();
+  }
+
+  private async getReady(signal: AbortSignal): Promise<GateTarget> {
+    signal.throwIfAborted();
     const reason = this.unavailable();
     if (reason) throw new Error(reason);
     if (!this.d.active()) throw new Error("Run on this Mac isn't the chosen model.");
@@ -199,11 +228,13 @@ export class LocalModel {
     try {
       mkdirSync(this.dir, { recursive: true });
       downloading = !existsSync(this.file(m));
-      if (downloading) await this.download(m);
+      if (downloading) await this.download(m, signal);
       downloading = false;
       this.set("loading");
       // Checked before every load: a changed file never runs.
-      if ((await sha256File(this.file(m))) !== m.sha256) {
+      const sum = await sha256File(this.file(m));
+      signal.throwIfAborted();
+      if (sum !== m.sha256) {
         rmSync(this.file(m), { force: true });
         throw new WordsError("The model file was damaged, so it was deleted. Choose the model again to download it.");
       }
@@ -215,6 +246,10 @@ export class LocalModel {
         slotsDir: join(this.dir, "slots"),
         runDir: this.d.runDir,
       });
+      if (signal.aborted) {
+        llama.stop();
+        signal.throwIfAborted();
+      }
       const target = { url: llama.url, key: llama.key, slots: m.slots };
       this.loaded = { spec: m, context, llama, target };
       this.lastUsed = this.now();
@@ -229,6 +264,10 @@ export class LocalModel {
       this.set(this.gate.busy ? "loading" : "ready");
       return target;
     } catch (err) {
+      if (signal.aborted) {
+        this.set("idle");
+        throw err;
+      }
       // Our words, never a raw error (that one goes to the log).
       log.warn("the model couldn't get ready", { error: String(err) });
       this.error =
@@ -246,7 +285,7 @@ export class LocalModel {
     }
   }
 
-  private async download(m: LocalModelSpec) {
+  private async download(m: LocalModelSpec, signal: AbortSignal) {
     const startedAt = this.now();
     this.progress = { modelId: m.id, received: 0, total: m.sizeBytes, startedAt, startedFrom: 0 };
     this.set("downloading");
@@ -256,7 +295,7 @@ export class LocalModel {
       await download(modelUrl(m), this.file(m), {
         sha256: m.sha256,
         size: m.sizeBytes,
-        signal: new AbortController().signal,
+        signal,
         onProgress: (received, total) => {
           const p = this.progress!;
           if (!p.received && received) p.startedFrom = received; // resumed: the speed counts from here
@@ -292,11 +331,16 @@ export class LocalModel {
     this.set("idle");
   }
 
-  /** Settings → Model's Delete: not the model in use. */
-  delete(id: string) {
+  /** Settings → Model's Delete: not the model in use. One still downloading stops first. */
+  async delete(id: string) {
     const m = this.models().find((x) => x.id === id);
     if (!m) throw RpcError.invalidParams(`There's no model named ${id}`);
     if (this.d.active() && this.current()?.id === id) throw RpcError.conflict(`${m.name} is the model in use: choose another one first.`);
+    const p = this.pending;
+    if (p?.key.startsWith(`${id}@`)) {
+      p.abort.abort();
+      await p.promise.catch(() => {});
+    }
     rmSync(this.file(m), { force: true });
     rmSync(`${this.file(m)}.part`, { force: true });
     this.d.changed();

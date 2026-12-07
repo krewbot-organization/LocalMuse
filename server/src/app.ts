@@ -1355,7 +1355,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // Run on this Mac: another provider unloads the model at once; choosing it (or another of its models) starts
     // its download and load without waiting for a message.
     if (next.model?.provider !== "mac-local") {
-      localModel.unload();
+      localModel.leave();
       // Its chats' caches go too: they'd be read by no one, or by a llama-server reading changed chats.
       if (prev.model?.provider === "mac-local") localModel.gate.forget();
     } else if (prev.model?.provider !== "mac-local" || next.model.model !== prev.model?.model) localModel.prepare();
