@@ -132,6 +132,8 @@ _Ask:_ "Which model provider should the assistant use?"
 | `openrouter`          | An OpenRouter key; also set `model`         | openrouter.ai → Keys                                                                                                                                                                                           |
 | `google`              | A Gemini API key; also set `model`          | aistudio.google.com → API keys                                                                                                                                                                                 |
 | `opencode-free`       | Nothing: OpenCode's free models, no account | No token: skip step 2. Default model `deepseek-v4.1-flash-free`, whose provider keeps no data; OpenCode's other free models may keep or train on prompts (opencode.ai/docs/zen), and each is free for a limited time |
+| `mac-local`           | A Mac with Apple Silicon and 32 GB or more  | No token: skip step 2. KrewBot downloads the model this Mac can run and runs it with llama.cpp on the Mac (`model`: empty for the Mac's pick); conversations never leave it. Mac app only, not in a container |
+| `model-server`        | Their own OpenAI-compatible model server    | Set `"localModel": {"url": "http://host:port"}` and `model` (its model id). A key, if it needs one: `krewbot secret set model-server-key`. Not on hosted machines |
 
 1. Write the provider (and, if needed, the model) into `settings.json`. You can skip this:
    `krewbot secret set model-token --provider <provider> [--model <model>]` sets both, and without
@@ -320,10 +322,13 @@ missing key means the default. Print the full JSON Schema with `krewbot settings
 | Key | Default | What |
 | --- | --- | --- |
 | `assistantName` | a generated name | What the assistant is called, everywhere; set at its first start |
-| `model.provider` | none | `claude-subscription`, `anthropic`, `openai`, `openrouter`, `google`, `opencode-free` |
+| `model.provider` | none | `claude-subscription`, `anthropic`, `openai`, `openrouter`, `google`, `opencode-free`, `mac-local`, `model-server` |
 | `model.model` / `model.fastModel` | provider default | Model ids; the token is a secret (`krewbot secret set model-token`) |
 | `model.voiceModel` | the chats' model | Voice calls (alpha `voiceCalls`): the model that answers on a call, same provider |
 | `model.keepOpenMinutes` | `5` | Minutes a chat's engine stays open after its last reply (0: closes at once) |
+| `localModel.url` | none | Provider `model-server`: the person's own OpenAI-compatible model server (`http://…` only on this machine or a private network; else `https://`). Its key, if any: `krewbot secret set model-server-key`. The agent can't change it |
+| `localModel.keepLoaded` | `true` | Provider `mac-local`: keep the model loaded while KrewBot runs; `false` unloads it after 10 idle minutes |
+| `localModel.context` | `65536` | Providers `mac-local` and `model-server`: tokens of a chat the model keeps in mind before summarizing it: `65536` or `131072`. On this Mac only a value its memory leaves room for (Settings → Model greys the others); changing it restarts the model (about 30 s) |
 | `workers.max` | `4` | Workers (background agents) running at once, across chats, 1–10; one slot is kept for scheduled tasks; one more waits its turn |
 | `fullAccess` | `false` | The agent works outside its sandbox (Mac). In a container it's always on |
 | `checkIn.enabled` | `true` | Background check-ins |
@@ -385,7 +390,7 @@ What is **not** in `settings.json`:
 | `krewbot status`                                                                     | What's set up and what's left                                                                                               |
 | `krewbot settings path\|check\|schema`                                               | Where `settings.json` is, whether it's valid, its JSON Schema                                                               |
 | `krewbot help [<command>]`, `krewbot <command> --help`                             | The commands, or how to use one                                                                                             |
-| `krewbot secret set model-token [--provider <p>] [--model <m>]\|tavily-key\|composio\|metrics-token` | Store a secret, encrypted: asked for (hidden) at a terminal, or read from stdin                                             |
+| `krewbot secret set model-token [--provider <p>] [--model <m>]\|tavily-key\|composio\|metrics-token\|model-server-key` | Store a secret, encrypted: asked for (hidden) at a terminal, or read from stdin                                             |
 | `krewbot passcode set\|reset`                                                        | Set the 4-digit passcode (hidden prompt, or stdin) / forget a forgotten one                                                 |
 | `krewbot finish-setup`                                                               | First-run greeting; checks the model works                                                                                  |
 | `krewbot pair [--valid 48h]`                                                         | A QR code and link for a new device (5 minutes, or `--valid`'s time, up to 30d); at a terminal it waits and refreshes it   |

@@ -2,7 +2,15 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildSystemInstructions, jobSystemPrompt, setupStepsHere } from "../../src/memory/instructions.ts";
+import { BUILTIN_SKILLS } from "../../src/skills/skills.ts";
+import {
+  buildSystemInstructions,
+  FIRST_RUN_NOTE,
+  jobSystemPrompt,
+  memory as memorySection,
+  setupStepsHere,
+} from "../../src/memory/instructions.ts";
+import { MemorySnapshot } from "../../src/memory/snapshot.ts";
 import { Wiki } from "../../src/memory/wiki.ts";
 
 async function memory() {
@@ -125,6 +133,16 @@ test("the guided setup's steps that apply where the assistant runs and where the
   expect(setupStepsHere({ runsOn: "server", paired: [] })).toEqual(["mail and calendar", "iPhone", "web search", "Tailscale"]);
 });
 
+test("the setup skill: the step's tool first, in the same reply; the mail step leads with its action", () => {
+  expect(BUILTIN_SKILLS["krewbot-setup"]).toContain("call the step's tool (below) first, in the same reply");
+  // Then (seen 2026-12-07) it also called offer_setup for iCloud twice: one tool per service.
+  expect(BUILTIN_SKILLS["krewbot-setup"]).toContain("- **Mail and calendar.** One call per service they name, and only that one:");
+  expect(BUILTIN_SKILLS["krewbot-setup"]).toContain(
+    "- Gmail, Google Calendar or Outlook → `connector_request` with that name. Nothing else for it.",
+  );
+  expect(BUILTIN_SKILLS["krewbot-setup"]).toContain("Never for Gmail, Google Calendar or Outlook.");
+});
+
 test("the agent points down to a card, which shows under its reply (seen 2026-12-01: 'look just above this reply')", async () => {
   const { dir, wiki } = await memory();
   expect(build(wiki, dir)).toContain("A card a tool shows appears under your reply in the chat: point the user down to it, never up.");
@@ -172,5 +190,48 @@ test("on a Mac or the person's own server the storage folder gets the same instr
   }
   expect(build(wiki, dir, { runsOn: "hosted", storageDir: "/data/files/storage" }).replace(/\s+/g, " ")).toContain(
     "the storage has the limit of the user's plan",
+  );
+});
+
+test("a model the person runs gets a memory snapshot and changes as notes; cloud models read memory live, as before", async () => {
+  const { dir, wiki } = await memory();
+  writeFileSync(join(dir, "MEMORY.md"), "# MEMORY.md\n\n- Vegetarian\n");
+  // Cloud: no snapshot given, the same text as one built with memory read now.
+  expect(build(wiki, dir)).toBe(build(wiki, dir, { memory: memorySection(wiki) }));
+  const snap = new MemorySnapshot(
+    wiki,
+    () => memorySection(wiki),
+    () => ["USER.md", "MEMORY.md", "NOW.md", "INDEX.md"],
+  );
+  const local = () => build(wiki, dir, { memory: snap.text() });
+  const before = local();
+  writeFileSync(join(dir, "MEMORY.md"), "# MEMORY.md\n\n- Vegetarian\n- Lives in Rome\n");
+  expect(local()).toBe(before);
+  expect(build(wiki, dir)).toContain("Lives in Rome");
+  expect(snap.notes("chat")).toEqual(["Memory updated: MEMORY.md\n+ - Lives in Rome"]);
+  expect(snap.notes("chat")).toEqual([]); // told once
+  expect(snap.notes("other")).toHaveLength(1); // each chat is told
+  snap.refresh();
+  expect(local()).toContain("Lives in Rome");
+  expect(snap.notes("chat")).toEqual([]);
+});
+
+test("every model: the Mac's apps through mac_* tools, and 'keep an eye on' means tracking (seen 2026-12-06: local models missed both)", async () => {
+  const { dir, wiki } = await memory();
+  const text = build(wiki, dir, { paired: ["mac"], runsOn: "mac" });
+  expect(text).toContain("For reminders, calendar, notes and the Mac's other apps, use mac_* tools, not shell or osascript.");
+  expect(text).toContain('"Keep an eye on X" or "watch X" means tracking it: call track.');
+});
+
+test("a local model's greeting asks the first setup question itself, with no tool (seen 2026-12-06: gpt-oss pasted the setup skill into it)", () => {
+  expect(FIRST_RUN_NOTE).toContain(
+    "ask in one line whether they'd like you to keep an eye on their mail and calendar. Call no tool in this message.",
+  );
+  expect(FIRST_RUN_NOTE).not.toMatch(/then use the krewbot-setup skill/);
+  // Seen 2026-12-07: answered "Yes please, I use Gmail.", it said it would set it up and stopped.
+  // Then it also loaded the skill and added two iCloud cards: one call, nothing else (worded as a step: as
+  // "your whole answer is one call" it wrote the call's arguments out as its reply).
+  expect(FIRST_RUN_NOTE).toContain(
+    "If they say yes and name Gmail, Google Calendar or Outlook, call connector_request with that name; then write one short sentence saying the card below connects it. No other tool.",
   );
 });

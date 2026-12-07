@@ -66,6 +66,8 @@ struct ConnectionIcon: View {
         case "gemini": ("sparkle", .blue, .white)
         case "openrouter": ("arrow.triangle.branch", .white, .indigo)
         case "opencode": ("gift.fill", .white, .black)
+        case "mac-local": ("laptopcomputer", .white, .teal)
+        case "model-server": ("server.rack", .white, .gray)
         case "imap": ("at", .white, .gray)
         default: ("puzzlepiece.extension.fill", .white, .purple)
         }

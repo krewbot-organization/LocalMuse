@@ -77,6 +77,15 @@ describe("chatting", () => {
     expect(chats.find((c) => c.id === chat.id)?.preview).toBe("Moved it to Thursday at 10.");
   }, 60_000);
 
+  test("a reply that is only a tool call's arguments written out is dropped; other text stays (seen with gpt-oss 20B)", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Echoed call" });
+    const input = { pattern: "*.md" };
+    t.fake.enqueue({ text: JSON.stringify(input), tools: [{ name: "Glob", input }] });
+    t.fake.enqueue({ text: '{"pattern":"*.txt"}' });
+    const reply = await t.ask(chat.id, "Find my notes");
+    expect(reply.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text)).toEqual(['{"pattern":"*.txt"}']);
+  }, 60_000);
+
   test("the engine session is resumed: the second turn carries the first", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Resume" });
     t.fake.enqueue({ text: "First answer." }, { text: "Second answer." });

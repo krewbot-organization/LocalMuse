@@ -46,6 +46,18 @@ describe("OpenCode engine", () => {
     expect(info.model).toMatchObject({ provider: "anthropic", status: "ok" });
   }, 60_000);
 
+  test("a cloud model's prompt is as before: the turn's notes open the message, memory and the device are in the instructions", async () => {
+    writeFileSync(join(t.dirs.userDir, "memory/MEMORY.md"), "# MEMORY.md\n\n- Plays the cello\n");
+    t.fake.enqueue({ text: "Noted." });
+    await t.ask(t.mainChatId, "what do I play?");
+    const req = t.fake.mainRequests.at(-1)!;
+    expect(req.lastUser).toMatch(/^<context>\nCurrent time: [\s\S]*<\/context>\n\nwhat do I play\?$/);
+    expect(req.lastUser).not.toContain("Memory updated");
+    const system = JSON.stringify(req.body.system);
+    expect(system).toContain("Plays the cello");
+    expect(system).toContain("(right now from their");
+  }, 60_000);
+
   test("tools run in the workspace, show as tool activity, and the session resumes on the next turn", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Files" });
     t.fake.enqueue(

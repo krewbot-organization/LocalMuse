@@ -496,14 +496,33 @@ struct ModelChoice {
     /// The provider the assistant uses now, already signed in or with its key saved (Settings): choosing another of
     /// its models keeps that token or key, nothing to paste.
     var saved: ModelProvider?
+    /// Your model server: its address, and a key typed to replace the saved one (empty: kept).
+    var serverURL = ""
+    var serverKey = ""
+    /// The model server whose models were listed (its Connect succeeded), and those: only then are its models picked.
+    var listedServer: String?
+    var serverModels: [CatalogModel] = []
+    /// The models picked for the providers switched away from: one provider's model ids don't run on another.
+    var parked: [ModelProvider: (model: String, fastModel: String)] = [:]
 
     var keepsToken: Bool { saved == provider }
+    var serverConnected: Bool { listedServer != nil && listedServer == serverURL.trimmingCharacters(in: .whitespaces) }
+
+    /// Another provider's tile: it starts on its own models (seen: Run on this Mac's "test" in the model server's
+    /// fields), and this one's come back when it's picked again.
+    mutating func pick(_ p: ModelProvider) {
+        guard p != provider else { return }
+        parked[provider] = (model, fastModel)
+        (model, fastModel) = parked[p] ?? ("", "")
+        provider = p
+    }
 
     var isComplete: Bool {
         // A ChatGPT plan is connected by signing in (that saves it); once it is, another of its models is a choice.
         (provider != .chatgptSubscription || (keepsToken && !model.trimmingCharacters(in: .whitespaces).isEmpty))
             && (!provider.needsToken || token.trimmingCharacters(in: .whitespaces).count >= 10 || keepsToken)
             && !(provider.needsModel && model.trimmingCharacters(in: .whitespaces).isEmpty)
+            && (provider != .modelServer || serverConnected)
     }
 
     /// The voice calls' model to save: it belongs to the provider in use, so another provider starts on its chats' model.
@@ -517,7 +536,15 @@ struct ModelChoice {
         // Copied from Terminal, a token often comes with a line break in the middle: none belong in a key.
         let key = token.filter { !$0.isWhitespace }
         let send = provider.needsToken && !key.isEmpty ? key : nil
+        if provider == .modelServer { try await saveServer(to: session) }
         try await session.setModel(provider, token: send, model: m.isEmpty ? nil : m, fastModel: f.isEmpty ? nil : f, voiceModel: voiceModelToSend)
+    }
+
+    /// The model server's address and key, when they changed (the server checks the address).
+    func saveServer(to session: Session) async throws {
+        let url = serverURL.trimmingCharacters(in: .whitespaces), key = serverKey.filter { !$0.isWhitespace }
+        guard await url != session.info?.localModel?.server?.url || !key.isEmpty else { return }
+        try await session.setLocalModelServer(url: url, key: key.isEmpty ? nil : key)
     }
 }
 
@@ -536,6 +563,9 @@ struct ModelFields: View {
     /// The first run (2026-11-30): Claude and ChatGPT plans as two rows that sign in at once; the API keys under
     /// "Other options"; no free models (the step before offers them). Settings keeps every provider as tiles.
     var simple = false
+
+    /// Your model server's models, listed by Connect before its address is saved.
+    private var listedModels: [CatalogModel]? { choice.provider == .modelServer && choice.serverConnected ? choice.serverModels : nil }
     /// The first run's choice: nothing yet (the two rows), a plan being signed in to, or the other options.
     @State private var shown: Shown = .plans
     enum Shown { case plans, plan, others }
@@ -597,10 +627,18 @@ struct ModelFields: View {
         .accessibilityIdentifier("model.plan.\(p.rawValue)")
     }
 
-    /// The providers this view offers: in the first run's other options, the API keys only.
+    /// The providers this view offers (the local ones only where they can run): in the first run's other options, the
+    /// API keys and a model server (its first screen offers the free models and this Mac).
     private var providers: [ModelProvider] {
-        guard simple else { return ModelProvider.allCases }
-        return shown == .others ? ModelProvider.allCases.filter { ![.claudeSubscription, .chatgptSubscription, .opencodeFree].contains($0) } : []
+        let offered = ModelProvider.allCases.filter { !$0.isLocal || LocalModelInfo.offers($0, in: session?.info) }
+        guard simple else { return offered }
+        return shown == .others ? offered.filter { ![.claudeSubscription, .chatgptSubscription, .opencodeFree, .macLocal].contains($0) } : []
+    }
+
+    /// This Mac can't run a model: its tile is greyed, with the reason.
+    private var macUnavailable: String? {
+        guard let local = session?.info?.localModel, !local.available else { return nil }
+        return local.reason ?? "This Mac can't run a model."
     }
 
     @ViewBuilder private var fields: some View {
@@ -610,7 +648,7 @@ struct ModelFields: View {
         if !providers.isEmpty {
         LazyVGrid(columns: Self.columns, spacing: 8) {
             ForEach(providers, id: \.self) { p in
-                Button { choice.provider = p } label: {
+                Button { choice.pick(p) } label: {
                     HStack(spacing: 8) {
                         ConnectionIcon(id: p.logo, size: 24)
                         Text(p.label).font(.callout).lineLimit(2).multilineTextAlignment(.leading)
@@ -624,10 +662,23 @@ struct ModelFields: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(p == .macLocal && macUnavailable != nil)
+                .opacity(p == .macLocal && macUnavailable != nil ? 0.5 : 1)
                 .accessibilityLabel(p.label)
                 .accessibilityAddTraits(choice.provider == p ? .isSelected : [])
             }
         }
+        if providers.contains(.macLocal), let macUnavailable {
+            Text("\(ModelProvider.macLocal.label): \(macUnavailable)").font(.caption).foregroundStyle(.secondary)
+        }
+        }
+        if choice.provider == .macLocal, let local = session?.info?.localModel {
+            // Picked here (the provider sheet), saved with Save; the page lists them once it's in use.
+            if !(menusAbove && choice.keepsToken) {
+                LocalModelList(info: local, selected: choice.model) { choice.model = $0 }
+            }
+        } else if choice.provider == .modelServer, let session {
+            ModelServerFields(session: session, url: $choice.serverURL, key: $choice.serverKey) { choice.listedServer = $0; choice.serverModels = $1 }
         }
         if choice.provider.signsIn, let session {
             // A subscription connects by signing in; the Claude token can still be pasted (a Mac without a browser).
@@ -652,17 +703,23 @@ struct ModelFields: View {
                       offersDefault: choice.provider.offersDefaultModel)
             ModelMenu(session: session, provider: choice.provider, title: "Check-ins, Feed and titles", model: $choice.fastModel,
                       defaultModel: choice.provider.fastModelDefault(chats: choice.model), defaultNote: nil)
-        } else if !choice.provider.signsIn {
-            ModelSearchField(session: session, provider: choice.provider, model: $choice.model,
-                             placeholder: choice.provider.defaultModel.map { "Model for chats (default \($0))" } ?? "Model for chats, e.g. gpt-5 or vendor/model")
-            ModelSearchField(session: session, provider: choice.provider, model: $choice.fastModel,
-                             placeholder: "Model for check-ins, Feed and titles (optional)")
+        } else if !choice.provider.signsIn && choice.provider != .macLocal && (choice.provider != .modelServer || choice.serverConnected) {
+            // A model server's models once it's connected and has listed them; its list is asked again then.
+            Group {
+                ModelSearchField(session: session, provider: choice.provider, model: $choice.model,
+                                 placeholder: choice.provider.defaultModel.map { "Model for chats (default \($0))" } ?? "Model for chats, e.g. gpt-5 or vendor/model",
+                                 listed: listedModels)
+                ModelSearchField(session: session, provider: choice.provider, model: $choice.fastModel,
+                                 placeholder: "Model for check-ins, Feed and titles (optional)", listed: listedModels)
+            }
+            .id(choice.provider == .modelServer ? choice.listedServer : nil)
         }
         if let note = choice.provider == .claudeSubscription
             ? (session == nil ? "\(Self.setupTokenHint) " : "") + "Using a subscription in third-party apps is at your own risk under Anthropic's terms."
             : choice.provider == .chatgptSubscription
             ? "A ChatGPT Plus or Pro plan. Using it in third-party apps is at your own risk under OpenAI's terms."
             : choice.provider == .opencodeFree ? ModelProvider.freeModelsNote
+            : choice.provider == .macLocal ? LocalModelInfo.privacyNote
             : storage {
             // Markdown, so `claude setup-token` shows as code rather than with its backticks.
             Text(LocalizedStringKey(note)).font(.caption).foregroundStyle(.secondary)
@@ -760,6 +817,8 @@ struct ModelSearchField: View {
     let placeholder: String
     /// Settings saves a pick at once (a listed model tapped, or an ID typed and Return); the provider sheet doesn't.
     var onPick: ((String) -> Void)? = nil
+    /// Models already listed (your model server's, at an address not saved yet) instead of asking the server.
+    var listed: [CatalogModel]? = nil
     @State private var catalog: [CatalogModel] = []
     /// OpenRouter models' hosting, by ID, asked as they come on screen.
     @State private var hosting: [String: ModelHosting] = [:]
@@ -839,7 +898,7 @@ struct ModelSearchField: View {
         }
         .task(id: provider) {
             hosting = [:]
-            catalog = await session?.listModels(provider) ?? []
+            if let listed { catalog = listed } else { catalog = await session?.listModels(provider) ?? [] }
         }
         .task(id: toAsk) {
             guard let session else { return }
@@ -1401,6 +1460,8 @@ extension ModelProvider {
         case .openrouter: "openrouter"
         case .google: "gemini"
         case .opencodeFree: "opencode"
+        case .macLocal: "mac-local"
+        case .modelServer: "model-server"
         }
     }
 }

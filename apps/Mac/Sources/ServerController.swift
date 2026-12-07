@@ -201,6 +201,7 @@ final class ServerController {
             "KREWBOT_PORT": "\(Self.port)",
         ]
         if let tmp = ProcessInfo.processInfo.environment["TMPDIR"] { env["TMPDIR"] = tmp }
+        env.merge(LocalModelInfo.testingEnvironment(ProcessInfo.processInfo.environment)) { $1 }
         let bundled = Bundle.main.resourceURL!.appendingPathComponent("server")
         let serverBinary = bundled.appendingPathComponent("krewbot-server")
         if FileManager.default.isExecutableFile(atPath: serverBinary.path) {

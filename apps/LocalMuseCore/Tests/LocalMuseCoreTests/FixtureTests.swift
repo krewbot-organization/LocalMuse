@@ -125,6 +125,15 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(info.alpha?.first?.enabled, false)
         XCTAssertEqual(info.macLocked, true, "the Mac's screen is locked")
         XCTAssertEqual(info.power, PowerInfo(keepAwake: false, keepDiskAwake: false))
+        // The model on the Mac: the tested list, the pick for this Mac, the download.
+        let local = try XCTUnwrap(info.localModel)
+        XCTAssertTrue(local.available)
+        XCTAssertEqual(local.model(nil)?.name, "Gemma 4 26B", "none chosen: the recommended one")
+        XCTAssertEqual(local.models.map(\.fits), [true, true, true, false])
+        XCTAssertEqual(local.models.map(\.advised), [true, true, false, false])
+        XCTAssertEqual(local.models[2].note, "Slower on this Mac")
+        XCTAssertTrue(local.isPreparing)
+        XCTAssertEqual(local.downloadLine, "Downloading Gemma 4 26B · 6.2 of 14.4 GB · about 12 min")
         // The Mac's permissions; a state from a newer server reads as unknown.
         let perms = try JSONDecoder().decode([String: MacPermissionsResult].self,
                                              from: JSONSerialization.data(withJSONObject: ["r": (JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any])["mac.permissions"]!]))["r"]!
@@ -238,6 +247,10 @@ final class FixtureTests: XCTestCase {
             ("settings.modelHosting", ["provider": "openrouter", "model": "deepseek/deepseek-chat-v3.1"]),
             ("settings.setFullAccess", FullAccessParams(enabled: true, passcode: "2468")),
             ("settings.setPower", PowerParams(keepAwake: true, keepDiskAwake: nil)),
+            ("localModel.delete", ["id": "qwen-3.5-9b"]),
+            ("localModel.setKeepLoaded", ["on": false]),
+            ("localModel.setContext", ["tokens": 131072]),
+            ("localModel.setServer", ModelServerParams(url: "http://ollama:11434", key: "sk-local-example")),
             ("server.erase", EraseParams(confirm: "erase")),
             ("passcode.set", PasscodeSetParams(code: "2468", current: "1357")),
             ("settings.undo", ["messageId": M]),
@@ -354,6 +367,10 @@ final class FixtureTests: XCTestCase {
             "system.didWake": decode(OkResult.self),
             "mac.setLocked": decode(OkResult.self),
             "settings.setPower": decode(InfoResult.self),
+            "localModel.delete": decode(InfoResult.self),
+            "localModel.setKeepLoaded": decode(InfoResult.self),
+            "localModel.setContext": decode(InfoResult.self),
+            "localModel.setServer": decode(InfoResult.self),
             "passcode.set": decode(InfoResult.self),
             "passcode.clear": decode(InfoResult.self),
             "passcode.reset": decode(InfoResult.self),

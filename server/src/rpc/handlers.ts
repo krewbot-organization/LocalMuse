@@ -14,6 +14,9 @@ import type { PublicJwk } from "../protocol/http.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
+import { modelServerUrlProblem, serverModels } from "../runtime/local/local-model.ts";
+import { DEFAULT_CONTEXT, localModelLimits } from "../runtime/local/models.ts";
+import { opencodeCompactPoint } from "../runtime/opencode/opencode-engine.ts";
 import { finishSetup } from "../settings/first-run.ts";
 import { drawAssistantName } from "../settings/assistant-names.ts";
 import { applyChange, submitSecret, undoChange } from "../settings/agent-settings.ts";
@@ -41,6 +44,18 @@ export function buildRouter(s: Services): RpcRouter {
   const ownerOnly = (device: { account?: string }) => {
     if (s.account.roleOf(device) === "guest") throw RpcError.forbidden(GUEST_OWNER_ONLY);
   };
+  /** Your model server's address as typed, checked; without the trailing slashes. */
+  const modelServerUrl = (url: string) => {
+    const trimmed = url.trim().replace(/\/+$/, "");
+    const problem = modelServerUrlProblem(trimmed);
+    if (problem) throw RpcError.invalidParams(problem);
+    return trimmed;
+  };
+  /** The chat's notice when the model becomes your model server, or its address changes while in use. */
+  const modelServerNotice = () => {
+    const url = s.settings.file.value.localModel?.url;
+    if (url && s.settings.setupDone) s.notify(`The model is now your model server at ${new URL(url).host}.`, "info");
+  };
 
   r.on("server.info", () => s.info());
   r.on("server.erase", async ({ passcode, confirm }, { device }) => {
@@ -63,7 +78,9 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("chats.rename", ({ chatId, title }) => ({ chat: s.chats.rename(chatId, title) }));
   r.on("chats.archive", ({ chatId, archived }) => ({ chat: s.chats.setArchived(chatId, archived) }));
   r.on("chats.delete", ({ chatId }) => {
-    // Its workers stop with its process, and their chats go with it.
+    // Its workers stop with its process, and their chats go with it; so does its cache on this Mac's model.
+    const session = s.chats.engineSession(chatId, "opencode");
+    if (session) s.localModel.gate.drop(session);
     s.turns.forget(chatId);
     s.chats.delete(chatId);
     return { ok: true as const };
@@ -96,6 +113,9 @@ export function buildRouter(s: Services): RpcRouter {
     s.browsers.handBackForMessage(chatId);
     // A call's message only while calls are on (off is dormant: no prompt text about them).
     const call = via === "call" && alphaOn(s.settings.file.value, "voiceCalls") ? ("call" as const) : undefined;
+    // A long read on a Mac's model would be seconds of silence on a call.
+    if (call && s.settings.model.provider === "mac-local")
+      throw RpcError.conflict("Voice calls don't run on the model on this Mac. Choose a cloud model in Settings → Model to call.");
     const message = s.turns.send(
       chatId,
       text,
@@ -408,16 +428,27 @@ export function buildRouter(s: Services): RpcRouter {
     // A guest picks models, the owner the provider and its key.
     if (provider !== s.settings.file.value.model?.provider || token?.trim()) ownerOnly(device);
     s.critical.announce(device, "Changing the model");
+    const before = s.settings.file.value.model?.provider;
+    const local = PROVIDERS[provider].local;
+    // Run on this Mac: one model does everything; none named is this Mac's pick. Its download starts on its own.
+    if (local === "mac") model = fastModel = s.localModel.choose(model);
+    if (local === "server") {
+      if (s.settings.file.value.gateway?.url) throw RpcError.forbidden("A hosted assistant can't use a model server of its own.");
+      if (!s.settings.file.value.localModel?.url) throw RpcError.conflict("Add your model server's address first.");
+    }
     if (!model && PROVIDERS[provider].engine === "opencode" && !PROVIDERS[provider].defaultModel)
       throw new RpcError(-32602, `Choose a model for ${PROVIDERS[provider].label}`);
     // Another model with the same provider keeps the token or key already saved (picking Opus on a Claude
     // subscription didn't mean signing in again).
     const keepsToken = !token?.trim() && s.settings.file.value.model?.provider === provider && !!(await s.settings.modelToken());
-    if (!PROVIDERS[provider].keyless && !token?.trim() && !keepsToken)
+    if (!PROVIDERS[provider].keyless && !local && !token?.trim() && !keepsToken)
       throw new RpcError(-32602, `Paste the token or key for ${PROVIDERS[provider].label}`);
     // The OpenAI API key and the ChatGPT plan are both OpenCode's `openai`: a saved ChatGPT sign-in would win.
     if (provider === "openai") s.forgetChatGPTSignIn();
-    await s.settings.setModel(provider, token, { model, fastModel, voiceModel });
+    // A local provider takes no token: the cloud one saved stays for switching back.
+    await s.settings.setModel(provider, local ? undefined : token, { model, fastModel, ...(local === "mac" ? {} : { voiceModel }) });
+    if (local === "mac") s.localModel.prepare();
+    if (local === "server" && before !== provider) modelServerNotice();
     return { info: s.info() };
   });
   r.on("settings.signIn.start", async ({ provider, here }, { device }) => {
@@ -440,7 +471,70 @@ export function buildRouter(s: Services): RpcRouter {
     s.signIn.cancel(id);
     return { ok: true as const };
   });
-  r.on("settings.listModels", async ({ provider }) => ({ models: await s.modelCatalog.list(provider) }));
+  r.on("settings.listModels", async ({ provider, url: asked, key }) => {
+    if (provider === "mac-local") return { models: s.localModel.info().models.map((m) => ({ id: m.id, name: m.name, free: true })) };
+    if (provider === "model-server") {
+      const saved = s.settings.file.value.localModel?.url;
+      const url = asked === undefined ? saved : modelServerUrl(asked);
+      if (url !== saved) return { models: await serverModels(url!, key?.trim() || undefined) };
+      return { models: url ? await serverModels(url, key?.trim() || (await s.settings.modelServerKey())) : [] };
+    }
+    return { models: await s.modelCatalog.list(provider) };
+  });
+  // This Mac's model and your model server are the owner's to manage, as the provider and its key are.
+  r.on("localModel.delete", async ({ id }, { device }) => {
+    ownerOnly(device);
+    await s.localModel.delete(id);
+    return { info: s.info() };
+  });
+  r.on("localModel.setKeepLoaded", ({ on }, { device }) => {
+    ownerOnly(device);
+    s.settings.file.update((d) => void (d.localModel = { ...d.localModel, keepLoaded: on }));
+    return { info: s.info() };
+  });
+  r.on("localModel.setContext", ({ tokens }, { device }) => {
+    ownerOnly(device);
+    if (s.settings.file.value.model?.provider === "mac-local") s.localModel.checkContext(tokens);
+    if (s.localModel.contextChange.summarizing) throw RpcError.conflict("Still summarizing long chats for the last change.");
+    const before = s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT;
+    if (tokens === before) return { info: s.info() };
+    s.critical.announce(device, "Changing the context length");
+    const apply = () => {
+      s.settings.file.update((d) => void (d.localModel = { ...d.localModel, context: tokens }));
+      // This Mac's llama-server starts again with it (about 30 s); OpenCode is told it on its next turn.
+      s.localModel.prepare();
+    };
+    s.localModel.setContextChange({});
+    // Chats already past the shorter one's summary point are summarized first, on the model as it is now, so they
+    // fit (archived ones too); the change waits for them, shown in Settings.
+    const long = s.usage.longerThan("opencode", opencodeCompactPoint(localModelLimits(tokens)) ?? tokens);
+    if (!long.length) {
+      apply();
+      return { info: s.info() };
+    }
+    s.localModel.setContextChange({ summarizing: true });
+    void (async () => {
+      try {
+        for (const chatId of long) await s.turns.compact(chatId);
+        s.localModel.setContextChange({});
+        apply();
+      } catch (err) {
+        log.warn("couldn't summarize a long chat; the context length stays", { error: String(err) });
+        s.localModel.setContextChange({ error: `Couldn't summarize a long chat, so the context length stays at ${before / 1024}K.` });
+      }
+    })();
+    return { info: s.info() };
+  });
+  r.on("localModel.setServer", async ({ url, key }, { device }) => {
+    ownerOnly(device);
+    if (s.settings.file.value.gateway?.url) throw RpcError.forbidden("A hosted assistant can't use a model server of its own.");
+    const trimmed = url.trim() ? modelServerUrl(url) : "";
+    s.critical.announce(device, "Changing the model server");
+    const changed = trimmed !== s.settings.file.value.localModel?.url;
+    await s.settings.setModelServer(trimmed, key);
+    if (changed && trimmed && s.settings.file.value.model?.provider === "model-server") modelServerNotice();
+    return { info: s.info() };
+  });
   r.on("settings.modelHosting", async ({ provider, model }) => {
     const hosting = await s.modelCatalog.hosting(provider, model);
     return hosting ? { hosting } : {};

@@ -88,6 +88,79 @@ final class UILogicTests: XCTestCase {
         XCTAssertNil(choice.voiceModelToSend)
     }
 
+    /// "Run on this Mac": offered only where a Mac runs the assistant, never hosted; greyed with the reason on a
+    /// Mac that can't run it, not shown by a build without its runtime; the first run says the download's size; a model server needs its address.
+    func testLocalModelChoices() throws {
+        var info = try JSONDecoder().decode(ServerInfo.self, from: Data(contentsOf: FixtureTests.dir.appendingPathComponent("server-info.json")))
+        XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: info))
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: info))
+        var local = try XCTUnwrap(info.localModel)
+        XCTAssertEqual(local.pitch, "Private and free. Needs a 14.4 GB download.")
+        XCTAssertEqual(LocalModelInfo.size(12_109_566_624), "12.1 GB", "one decimal everywhere")
+        local.models[1].downloaded = true
+        XCTAssertEqual(local.pitch, "Private and free. Runs on this Mac.")
+        // Context length: this Mac greys what its memory has no room for; your model server's are all open.
+        XCTAssertEqual(local.context, 65536)
+        XCTAssertEqual(local.contextChoices(onThisMac: true).map { "\($0.label) \($0.open)" }, ["64K true", "128K false"])
+        XCTAssertEqual(local.contextChoices(onThisMac: false).map(\.open), [true, true])
+        var small = info
+        small.localModel?.available = false
+        small.localModel?.reason = "Needs an Apple Silicon Mac with 32 GB of memory or more"
+        XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: small), "an Intel Mac or one under 32 GB: shown greyed")
+        XCTAssertEqual(small.localModel?.pitch, "Needs an Apple Silicon Mac with 32 GB of memory or more")
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: small), "your model server, whatever the Mac's memory")
+        small.localModel?.reason = nil
+        XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: small), "a build without the runtime: not shown")
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: small))
+        XCTAssertEqual(local.downloadLine, "Downloading Gemma 4 26B · 6.2 of 14.4 GB · about 12 min", "on any network: no pause")
+        XCTAssertEqual(LocalModelInfo.about(30), "less than a minute")
+        XCTAssertEqual(LocalModelInfo.about(3900), "about 1 h 5 min")
+        XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, the free models, or a model on your Mac or your own server.")
+        XCTAssertEqual(LocalModelInfo.privacyNote, "Private and free: the model runs on this Mac.", "the card's words: search and apps go online")
+        info.headless = true
+        XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: info), "a container has no Mac")
+        XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: info))
+        XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, the free models, or your own model server.")
+        info.hosted = true
+        XCTAssertFalse(LocalModelInfo.offers(.modelServer, in: info), "never on a hosted assistant")
+        XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, or the free models.")
+        info.localModel = nil
+        info.hosted = false
+        XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: info), "a server from before it")
+
+        XCTAssertTrue(ModelChoice(provider: .macLocal).isComplete, "no key; no model: the recommended one")
+        var server = ModelChoice(provider: .modelServer, model: "qwen3:8b")
+        XCTAssertFalse(server.isComplete, "needs the server's address")
+        server.serverURL = "http://ollama:11434"
+        XCTAssertFalse(server.isComplete, "not connected yet: Save would switch to a server that may not answer")
+        server.listedServer = "http://other:11434"
+        XCTAssertFalse(server.isComplete, "another server listed its models, not this one")
+        server.listedServer = "http://ollama:11434"
+        XCTAssertTrue(server.isComplete)
+    }
+
+    /// Seen on a test Mac: Run on this Mac's model "test" showed in the model server's fields, ready to be saved.
+    func testAnotherProviderStartsOnItsOwnModels() {
+        var choice = ModelChoice(provider: .macLocal, model: "test", fastModel: "test")
+        choice.pick(.modelServer)
+        XCTAssertEqual([choice.model, choice.fastModel], ["", ""])
+        choice.model = "qwen3:8b"
+        choice.pick(.macLocal)
+        XCTAssertEqual([choice.model, choice.fastModel], ["test", "test"], "its own come back")
+        choice.pick(.modelServer)
+        XCTAssertEqual(choice.model, "qwen3:8b")
+    }
+
+    /// Seen on a test Mac: a test model set with launchctl setenv never reached the server the app starts.
+    func testLocalModelTestingHooksReachTheServer() {
+        let env = ["KREWBOT_LOCAL_MODEL_URL": "http://127.0.0.1:8000/m.gguf", "KREWBOT_LOCAL_MODEL_SHA256": "ab",
+                   "KREWBOT_LOCAL_MODEL_SIZE": "12",
+                   "KREWBOT_LOCAL_MODEL_BASE_URL": "http://127.0.0.1:8000/", "KREWBOT_LLAMA_SERVER_BIN": "/tmp/llama-server",
+                   "SECRET": "x", "PATH": "/bin"]
+        XCTAssertEqual(LocalModelInfo.testingEnvironment(env), env.filter { $0.key.hasPrefix("KREWBOT_") })
+        XCTAssertEqual(LocalModelInfo.testingEnvironment(["PATH": "/bin"]), [:])
+    }
+
     /// Seen live: a reply that said "I'll re-save it now:" and then wrote a long tool call kept its last words
     /// faded for minutes. The fade is for words arriving, not for a message that's merely still going.
     /// Seen on the iPhone: every photo was "Photo.jpeg", and Ask about this sent only that name, so the agent couldn't
@@ -266,6 +339,10 @@ final class UILogicTests: XCTestCase {
         // Not started yet, or done.
         XCTAssertEqual(ChatView.typing([ask], busy: true, sending: false), .bottom)
         XCTAssertEqual(ChatView.typing([ask, m("a1", .agent, text: "Done")], busy: false, sending: false), .none)
+        // The model on the Mac downloading or loading: its card instead, and the empty reply isn't shown.
+        XCTAssertEqual(ChatView.typing([ask], busy: true, sending: true, preparing: true), .none)
+        XCTAssertEqual(ChatView.typing([ask, reply], busy: true, sending: false, preparing: true), .none)
+        XCTAssertEqual(ChatView.shown([ask, reply], typing: .none).map(\.id), ["u1"])
     }
 
     /// Seen 2026-11-25 on the iPhone: a reply with no word yet showed as an empty bubble above a scheduled task's

@@ -67,6 +67,7 @@ export const COMMANDS: Record<string, CommandHelp> = {
       "krewbot secret set tavily-key",
       "krewbot secret set composio      (your Composio project's API key: apps via Composio in Connections)",
       "krewbot secret set metrics-token (the bearer token for telemetry.metrics.url, if it needs one)",
+      "krewbot secret set model-server-key (the key for localModel.url, if your model server needs one)",
       "It asks for the value (hidden); piped, it reads it from stdin. Secrets never go in settings.json.",
       "model-token uses the provider in settings.json; without one, give --provider (claude-subscription,",
       "anthropic, openai, openrouter, google), or it's told from the token's form where that's clear.",

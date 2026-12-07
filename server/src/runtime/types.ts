@@ -166,6 +166,8 @@ export interface ModelRuntime {
   closeAll?(): void;
   /** Ends a chat's open process and its workers (the chat was deleted). */
   closeChat?(chatId: string): void;
+  /** Summarizes `req.sessionId` now, as the engine does on its own near the limit: its summary, or why not. */
+  compact?(req: TurnRequest): Promise<{ ok: true; summary: string } | { ok: false; error: string }>;
   /** Stop one worker of a chat's open process; false when it isn't running there. */
   stopWorker?(chatId: string, taskId: string): Promise<boolean>;
   /** A correction for one running worker, taking effect at its next step; false when it isn't running. */

@@ -1,0 +1,54 @@
+// Run on this Mac where the Mac can run it (the test server's --mac-model): the first run's card and Settings →
+// Model's Change… with the choice offered. Needs:
+//   SERVER_ARGS="--seed --first-run --mac-model" apps/scripts/ui-tests.sh mac   (the first run)
+//   SERVER_ARGS="--seed --mac-model" apps/scripts/ui-tests.sh mac               (Settings)
+import XCTest
+
+final class MacLocalModelUITests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app = try launchApp()
+    }
+
+    override func tearDown() {
+        if let app {
+            let capture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+            capture.name = name
+            capture.lifetime = .keepAlways
+            add(capture)
+        }
+        app?.terminate()
+    }
+
+    /// Seen on a 24 GB Mac: clicking the card did nothing visible, while Use free models worked.
+    func testTheFirstRunsCardStartsTheModelOnThisMac() throws {
+        guard app.textFields["firstrun.name"].waitForExistence(timeout: 20) else {
+            throw XCTSkip("The server is set up: run with SERVER_ARGS=\"--seed --first-run --mac-model\"")
+        }
+        app.buttons["firstrun.skipName"].click()
+        let card = app.descendants(matching: .any)["firstrun.mac-local"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "no Run on this Mac card: run with --mac-model")
+        XCTAssertTrue(card.isEnabled, "the card is greyed")
+        card.click()
+        app.waitUntilGone("Choose your AI", timeout: 20)
+    }
+
+    /// Seen on a 24 GB Mac: Change… opened nothing.
+    func testChangeOpensTheProvidersWithThisMacOffered() throws {
+        let rail = app.buttons["rail.settings"].firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: 20))
+        rail.click()
+        let row = app.descendants(matching: .any)["settings.model"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        app.buttons["model.change"].click()
+        app.waitFor("How KrewBot reaches a model")
+        let tile = app.buttons["Run on this Mac"].firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.click()
+        app.waitFor("Private and free: the model runs on this Mac.")
+        app.buttons["Cancel"].click()
+    }
+}

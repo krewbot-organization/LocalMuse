@@ -1,7 +1,8 @@
 import type { ChatStore } from "../chats/chat-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { serial } from "../core/serial.ts";
-import { PROVIDERS } from "../runtime/providers.ts";
+import { FIRST_RUN_NOTE } from "../memory/instructions.ts";
+import { isLocal, PROVIDERS } from "../runtime/providers.ts";
 import type { TurnRunner } from "../turns/turn-runner.ts";
 import type { Settings } from "./settings.ts";
 
@@ -20,7 +21,11 @@ export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: Tu
     // The passcode is optional (decisions of 2026-11-12): the first run doesn't ask for one. Without it, the
     // server's own machine works as before, and other devices are asked to set one for critical changes.
     const main = d.chats.mainChatId();
-    const said = d.turns.sendSystem(main, SETUP_DONE_TEXT);
+    // A model the person runs gets how to greet with this message; a cloud one has it in its instructions.
+    const said = d.turns.sendSystem(main, SETUP_DONE_TEXT, isLocal(d.settings.model.provider) ? { note: FIRST_RUN_NOTE } : {});
+    // Run on this Mac: the model may still be downloading. Setup finishes now; the greeting comes once it's loaded
+    // (its turn waits for the model), and nothing goes to a cloud model meanwhile.
+    if (d.settings.model.provider === "mac-local") return d.settings.finishSetup();
     await d.turns.idle(main);
     const reply = d.chats.listMessages(main, { limit: 20 }).messages.find((m) => m.author === "agent" && m.id > said.id);
     if (!reply || reply.status === "error") {

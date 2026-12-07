@@ -35,10 +35,14 @@ public struct FirstRunView: View {
 
     enum Step { case name, choose, model }
 
-    /// The free tile was picked on the first screen (no model step).
+    /// The free models or this Mac were picked on the first screen: nothing more to choose (no model step).
     @State private var free = false
     /// Sharing conversations with the KrewBot team: opt in, unticked (decisions of 2026-11-19). Saved with the choice.
     @State private var share = false
+    /// "Run on this Mac", the third choice: not on a hosted assistant or a container, nor with a server from before it.
+    private var local: LocalModelInfo? {
+        LocalModelInfo.offers(.macLocal, in: session.info) && !session.isHosted ? session.info?.localModel : nil
+    }
     private var steps: [Step] {
         [.name, .choose] + (free ? [] : [.model])
     }
@@ -49,7 +53,7 @@ public struct FirstRunView: View {
         Group {
             // While the assistant writes its first hello (the model check): something to watch, not a spinner.
             if busy {
-                GettingReady(free: free)
+                GettingReady(free: choice.provider == .opencodeFree)
                     .padding(.vertical, 8)
                     .transition(.opacity)
             } else {
@@ -82,6 +86,8 @@ public struct FirstRunView: View {
             }
             .id(step)
             .transition(.opacity.combined(with: .move(edge: .trailing)))
+            // Above the choices, so it shows without scrolling (under them it was below a small window's fold).
+            if let error { Text(error).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center).frame(maxWidth: 520) }
             Group {
                 switch step {
                 case .name:
@@ -106,11 +112,13 @@ public struct FirstRunView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             aiRow(.opencodeFree, logos: [], "Use free models", "No account needed.", note: ModelProvider.freeModelsNote)
                             aiRow(.claudeSubscription, logos: ["claude", "openai"], "Use my subscription", "Claude or ChatGPT, or an API key.")
+                            if let local { aiRow(.macLocal, logos: [], ModelProvider.macLocal.label, local.pitch, symbol: "laptopcomputer", off: !local.available) }
                         }
                     } else {
                         HStack(alignment: .top, spacing: 14) {
                             aiChoice(.opencodeFree, logos: [], "Use free models", "No account or subscription needed.", note: ModelProvider.freeModelsNote)
                             aiChoice(.claudeSubscription, logos: ["claude", "openai"], "Use my AI subscription", "Claude or ChatGPT, or an API key.")
+                            if let local { aiChoice(.macLocal, logos: [], ModelProvider.macLocal.label, local.pitch, symbol: "laptopcomputer", off: !local.available) }
                         }
                         .fixedSize(horizontal: false, vertical: true)
                     }
@@ -125,7 +133,6 @@ public struct FirstRunView: View {
             }
             .disabled(busy)
             .frame(maxWidth: 520)
-            if let error { Text(error).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center).frame(maxWidth: 520) }
             if step == .name {
                 HStack(spacing: 12) {
                     Button("Skip") { skipName() }
@@ -166,30 +173,31 @@ public struct FirstRunView: View {
     private func pick(_ provider: ModelProvider) {
         error = nil
         choice.provider = provider
-        free = provider == .opencodeFree
-        if provider == .opencodeFree {
+        free = provider == .opencodeFree || provider == .macLocal
+        if free {
             finish()
         } else {
             withAnimation { step = .model }
         }
     }
 
-    /// A choice's icon: a gift for the free models, else the companies whose plans or keys work here.
-    @ViewBuilder private func choiceIcon(_ logos: [String], size: CGFloat, overlap: Bool = false) -> some View {
+    /// A choice's icon: a symbol (a gift for the free models, a Mac), else the companies whose plans or keys work here.
+    @ViewBuilder private func choiceIcon(_ logos: [String], symbol: String = "gift", size: CGFloat, overlap: Bool = false) -> some View {
         if logos.isEmpty {
-            Image(systemName: "gift").font(.system(size: size * 0.48)).foregroundStyle(MuseTheme.glow)
+            Image(systemName: symbol).font(.system(size: size * 0.48)).foregroundStyle(MuseTheme.glow)
                 .frame(width: size, height: size).background(MuseTheme.wash, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
         } else {
             HStack(spacing: overlap ? -size * 0.12 : 6) { ForEach(logos, id: \.self) { ConnectionIcon(id: $0, size: size) } }
         }
     }
 
-    /// One choice as a full-width row (iPhone); its note sits under the row.
-    private func aiRow(_ provider: ModelProvider, logos: [String], _ title: String, _ detail: String, note: String? = nil) -> some View {
+    /// One choice as a full-width row (iPhone); its note sits under the row. `off`: greyed, its detail says why.
+    private func aiRow(_ provider: ModelProvider, logos: [String], _ title: String, _ detail: String, note: String? = nil,
+                       symbol: String = "gift", off: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { pick(provider) } label: {
                 HStack(spacing: 14) {
-                    choiceIcon(logos, size: 32, overlap: true).frame(width: 60, alignment: .leading)
+                    choiceIcon(logos, symbol: symbol, size: 32, overlap: true).frame(width: 60, alignment: .leading)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).font(MuseTheme.headline).fixedSize(horizontal: false, vertical: true)
                         Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -205,6 +213,8 @@ public struct FirstRunView: View {
             }
             .buttonStyle(.plain)
             .museCard(padding: 0)
+            .disabled(off)
+            .opacity(off ? 0.5 : 1)
             .accessibilityIdentifier("firstrun.\(provider.rawValue)")
             if let note {
                 Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6)
@@ -213,10 +223,11 @@ public struct FirstRunView: View {
     }
 
     /// One of the two big choices on the first screen, like the Mac app's Host / Connect choice.
-    private func aiChoice(_ provider: ModelProvider, logos: [String], _ title: String, _ detail: String, note: String? = nil) -> some View {
+    private func aiChoice(_ provider: ModelProvider, logos: [String], _ title: String, _ detail: String, note: String? = nil,
+                          symbol: String = "gift", off: Bool = false) -> some View {
         Button { pick(provider) } label: {
             VStack(alignment: .leading, spacing: 10) {
-                choiceIcon(logos, size: 50)
+                choiceIcon(logos, symbol: symbol, size: 50)
                 Text(title).font(MuseTheme.headline)
                 Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 // Said under this card only: it's about this choice.
@@ -229,6 +240,8 @@ public struct FirstRunView: View {
         }
         .buttonStyle(.plain)
         .museCard()
+        .disabled(off)
+        .opacity(off ? 0.5 : 1)
         .accessibilityIdentifier("firstrun.\(provider.rawValue)")
     }
 

@@ -23,7 +23,7 @@ export function modelTokenTarget(o: {
   model?: string;
   token: string;
 }): { provider: ProviderId; model?: string; fastModel?: string; voiceModel?: string } | { error: string } {
-  const keyed = PROVIDER_IDS.filter((p) => !PROVIDERS[p].keyless);
+  const keyed = PROVIDER_IDS.filter((p) => !PROVIDERS[p].keyless && !PROVIDERS[p].local);
   if (o.provider !== undefined && !keyed.includes(o.provider as ProviderId)) return { error: `--provider is one of: ${keyed.join(", ")}` };
   const provider =
     (o.provider as ProviderId | undefined) ??

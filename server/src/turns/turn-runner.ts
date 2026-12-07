@@ -1,5 +1,6 @@
 import { WORKER_NOTE } from "../memory/instructions.ts";
 import { realpathSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
@@ -84,6 +85,13 @@ export interface TurnEnvironment {
   /** Other things the agent should hear at the start of its next turn in a chat, by heading. */
   agentNotes?(chatId: string): Array<{ heading: string; notes: string[] }>;
   /**
+   * The model is one the person runs: the turn's notes go after the message, not before it, so everything before
+   * them (the instructions, the conversation) stays the same from turn to turn and the model doesn't re-read it.
+   */
+  notesLast?(): boolean;
+  /** A chat's conversation was compacted (the local model's memory snapshot is taken again then). */
+  compacted?(chatId: string): void;
+  /**
    * Fills {{vault:…}} placeholders in allowed commands (design §15); `sendsTo` says whether the secrets may go
    * to the command's hosts without asking, and `remember` keeps an approved host for a secret with no site.
    */
@@ -126,6 +134,8 @@ interface Watched {
   silent?: boolean;
   /** Whether the 30-minute stuck rule applies too (hosted only). */
   stuckRule: boolean;
+  /** The engine's session the task runs in, once it says. */
+  session?: string;
   /** A worker's: its own events only, never the process it shares. */
   cpu?: CpuReader;
 }
@@ -194,7 +204,7 @@ export interface HiddenTurnResult {
 
 /** `via: "call"`: said on a voice call (design §16), so the reply is spoken. */
 type MessageItem =
-  { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string } | { kind: "system"; message: Message };
+  { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string } | { kind: "system"; message: Message; note?: string };
 
 /** Told in a turn whose message was said on a voice call (alpha voiceCalls); the voice-call skill has the rest. */
 export const VOICE_CALL_NOTE =
@@ -237,6 +247,8 @@ export class TurnRunner {
   private hiddenStops = new Set<AbortController>();
   /** Chats whose running turn the owner started (their message is in it): friend_ask's check (friends.md). */
   private ownerTurns = new Set<string>();
+  /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
+  private sessionChats = new Map<string, string>();
   /** Why a chat's running turn was stopped, shown on its reply instead of "Stopped". */
   private stopNotes = new Map<string, string>();
   private shuttingDown = false;
@@ -290,10 +302,11 @@ export class TurnRunner {
   }
 
   /** A system message the agent should act on (approval results, schedules); `hidden` keeps it out of the chat. */
-  sendSystem(chatId: string, text: string, opts: { hidden?: boolean } = {}): Message {
+  /** `note`: said to the agent after the text, never shown in the chat. */
+  sendSystem(chatId: string, text: string, opts: { hidden?: boolean; note?: string } = {}): Message {
     const parts: Part[] = [{ type: "text", text }];
     const message = opts.hidden ? this.chats.addHiddenMessage(chatId, "system", parts) : this.chats.addMessage(chatId, "system", parts);
-    this.enqueue(chatId, { kind: "system", message });
+    this.enqueue(chatId, { kind: "system", message, ...(opts.note ? { note: opts.note } : {}) });
     return message;
   }
 
@@ -391,6 +404,25 @@ export class TurnRunner {
   /** Whether the chat's running turn is one the owner started (friend_ask, friends.md). */
   ownerTurn(chatId: string): boolean {
     return this.ownerTurns.has(chatId);
+  }
+
+  /** The local model's queue: a call of this engine session is for a chat turn the person started, so it goes first. */
+  personWaits(session: string | undefined): boolean {
+    const chatId = session && this.sessionChats.get(session);
+    return !!chatId && this.ownerTurns.has(chatId);
+  }
+
+  /**
+   * The local model's queue: a model call of this engine session waits (the download, the load, a slot: not
+   * silence), or shows a sign of life (prefill progress, streamed tokens).
+   */
+  modelCall(session: string | undefined, waiting: boolean): void {
+    if (!session) return;
+    for (const w of this.watched) {
+      if (w.session !== session) continue;
+      w.watch.waiting = waiting;
+      w.watch.sign(Date.now());
+    }
   }
 
   /** Resolves when the chat has no running or queued turn (used by tests and shutdown). */
@@ -599,7 +631,7 @@ export class TurnRunner {
         sink.toolFinished(t);
       },
       checkpoint: (x) => (sign(), sink.checkpoint(x)),
-      session: (x) => (sign(), sink.session(x)),
+      session: (x) => ((w.session = x), sign(), sink.session(x)),
       activity: () => (sign(), sink.activity?.()),
       waiting: (on) => ((w.watch.waiting = on), sign(), sink.waiting?.(on)),
       quiet: (until) => ((w.watch.quietUntil = until), sign()),
@@ -815,6 +847,37 @@ export class TurnRunner {
         { hidden: true },
       );
     }
+  }
+
+  /**
+   * Summarizes the chat's session once its reply under way ends (a shorter context length, localModel.setContext),
+   * as the engine does near its limit; nothing when its engine can't or it has no session. Throws the engine's reason.
+   */
+  async compact(chatId: string): Promise<void> {
+    // A reply under way first: its turn would record the same summary again.
+    await this.idle(chatId);
+    const runtime = this.env.runtime();
+    const sessionId = runtime && this.chats.engineSession(chatId, runtime.engine);
+    if (!runtime?.compact || !sessionId) return;
+    const r = await runtime.compact({
+      chatId,
+      sessionId,
+      prompt: "",
+      images: [],
+      systemPrompt: this.env.systemPrompt(),
+      model: this.env.model(),
+      cwd: this.env.cwd,
+      mcp: { url: this.env.mcpUrl, token: "" },
+      modelEndpoint: this.env.modelEndpoint(),
+      sandboxProfile: this.env.sandboxProfile(),
+      guard: async () => ({ decision: "deny", reason: "Only summarizing" }),
+      signal: new AbortController().signal,
+    });
+    if (!r.ok) throw new Error(r.error);
+    if (r.summary) this.chats.addCheckpoint(chatId, runtime.engine, r.summary);
+    this.mcp.compacted(chatId);
+    this.env.usage?.compacted(chatId, runtime.engine);
+    this.env.compacted?.(chatId);
   }
 
   /** The chat is being deleted: nothing of it keeps running (its workers stop with its process). */
@@ -1103,10 +1166,14 @@ export class TurnRunner {
         this.chats.addCheckpoint(chatId, runtime.engine, summary);
         this.mcp.compacted(chatId);
         this.env.usage?.compacted(chatId, runtime.engine);
+        this.env.compacted?.(chatId);
       },
       generation: (g) => this.env.usage?.generation(runtime.engine, g, chatId),
       compactsAt: (n) => this.env.usage?.compactsAt(chatId, n),
-      session: (id) => this.chats.setEngineSession(chatId, runtime.engine, id),
+      session: (id) => {
+        this.sessionChats.set(id, chatId);
+        this.chats.setEngineSession(chatId, runtime.engine, id);
+      },
       waiting: (on) => stream.waiting(on),
       engineModel: (model) => this.env.engineModel?.(runtime.engine, model),
     });
@@ -1438,9 +1505,11 @@ export class TurnRunner {
         if (p.type === "text") lines.push(p.text);
         else if (p.type === "attachment") lines.push(this.attachmentLine(p, images));
       }
+      if (item.kind === "system" && item.note) lines.push(item.note);
       body.push(item.kind === "system" ? `[KrewBot] ${lines.join("\n")}` : lines.join("\n"));
     }
-    return { prompt: `<context>\n${context.join("\n\n")}\n</context>\n\n${body.join("\n\n")}`, images };
+    const note = `<context>\n${context.join("\n\n")}\n</context>`;
+    return { prompt: this.env.notesLast?.() ? `${body.join("\n\n")}\n\n${note}` : `${note}\n\n${body.join("\n\n")}`, images };
   }
 
   private attachmentLine(p: AttachmentPart, images: ImageInput[]): string {
@@ -1452,6 +1521,14 @@ export class TurnRunner {
     return `[Attached file: ${a.name}, saved at ${this.attachments.copyToWorkspace(a)}]`;
   }
 }
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
 
 /** The retry line's key among a reply's text parts (never an engine's block key). */
 const RETRY_KEY = "\u0000retry";
@@ -1566,6 +1643,19 @@ class ReplyStream {
   finish(status: "complete" | "error", note?: string) {
     this.retrying(undefined);
     clearTimeout(this.persistTimer);
+    // A model that pastes a skill it loaded (or a placeholder of it) into its answer: never shown to the user.
+    for (const p of this.message.parts)
+      if (p.type === "text" && p.text.includes("<skill_content"))
+        p.text = p.text
+          .replace(/<skill_content\b[^>]*>[\s\S]*?(<\/skill_content>|$)/g, "")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim();
+    // A model that writes a tool call's arguments out as its answer (seen with gpt-oss 20B): not words for the user.
+    const inputs = this.message.parts.flatMap((p) => (p.type === "tool" && p.input ? [parseJson(p.input)] : []));
+    this.message.parts = this.message.parts.filter(
+      (p) =>
+        p.type !== "text" || !p.text.trim().startsWith("{") || !inputs.some((i) => i && isDeepStrictEqual(i, parseJson(p.text.trim()))),
+    );
     for (const p of this.message.parts) if (p.type === "tool" && p.status === "running") p.status = status === "error" ? "error" : "done";
     this.message.status = status;
     if (note) this.message.error = note;

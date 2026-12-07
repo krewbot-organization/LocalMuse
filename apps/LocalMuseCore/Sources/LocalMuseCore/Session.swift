@@ -1959,6 +1959,10 @@ public final class Session {
     public func setTavilyKey(_ key: String?) async throws { info = try await conn().setTavilyKey(key) }
     /// The provider's models for the picker; none when it doesn't list them or the server can't be reached.
     public func listModels(_ provider: ModelProvider) async -> [CatalogModel] { (try? await conn().listModels(provider)) ?? [] }
+    /// Your model server's models at an address not saved yet: Connect tests it, Save keeps it.
+    public func listServerModels(url: String, key: String?) async throws -> [CatalogModel] {
+        try await conn().listServerModels(url: url, key: key)
+    }
     /// Settings → Usage; nil when the server can't be reached.
     public func usage() async -> UsageInfo? { try? await conn().usage() }
     /// Where a listed model may run, for the picker's flags; nil when it can't be told or reached.
@@ -1991,6 +1995,12 @@ public final class Session {
     public func setPower(keepAwake: Bool? = nil, keepDiskAwake: Bool? = nil) async throws {
         info = try await conn().setPower(keepAwake: keepAwake, keepDiskAwake: keepDiskAwake)
     }
+
+    // The model on the Mac ("Run on this Mac") and the person's own model server; any device, like the model itself.
+    public func deleteLocalModel(_ id: String) async throws { info = try await conn().deleteLocalModel(id) }
+    public func setLocalModelKeepLoaded(_ on: Bool) async throws { info = try await conn().setLocalModelKeepLoaded(on) }
+    public func setLocalModelContext(_ tokens: Int) async throws { info = try await conn().setLocalModelContext(tokens) }
+    public func setLocalModelServer(url: String, key: String?) async throws { info = try await conn().setLocalModelServer(url: url, key: key) }
 
     /// The Mac's permissions (Settings → Privacy & Security): read here on the Mac, through the server elsewhere.
     public func macPermissions() async throws -> MacPermissionsResult {
