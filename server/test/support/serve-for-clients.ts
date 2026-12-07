@@ -50,7 +50,7 @@ const pickIs = (pick: string, name: string) => {
   // The size shown is the listed one; the file served is tiny.
   manifest = JSON.stringify({
     schema: 1,
-    models: [m("old-pick", "Gemma 4 26B", weights.length), m(pick, name, 15_878_222_368)],
+    models: [m("old-pick", "Gemma 4 26B", weights.length), ...(pick === "old-pick" ? [] : [m(pick, name, 15_878_222_368)])],
     tiers: [{ minMemoryGB: 32, model: pick }],
   });
 };
@@ -80,7 +80,10 @@ const t = await startTestServer({
   ...(process.argv.includes("--mac-model")
     ? {
         localModel: {
-          hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
+          // With --new-pick, a 64 GB Mac: the new pick (Glimmer's real size) and its context fit its GPU's limit.
+          hardware: newPick
+            ? { appleSilicon: true, memoryGB: 64, gpuLimitBytes: 48 * 2 ** 30 }
+            : { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
           binary: join(import.meta.dir, "fake-llama-server.ts"),
           ...(newPick
             ? { manifestKey: Buffer.from(manifestKey.publicKey.export({ format: "jwk" }).x!, "base64url").toString("base64") }
