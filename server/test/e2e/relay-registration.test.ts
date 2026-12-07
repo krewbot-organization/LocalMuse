@@ -85,6 +85,12 @@ describe("relay registration", () => {
       code: 1305,
       data: { error: "identity_pool_full", retryAfter: 7200 },
     });
+    // The relay busy setting up other devices: a quiet try later too.
+    relay.refuseNextDevice = "rate_limited";
+    expect(await t.host.call("relay.registerDevice", { deviceCheck: "dc-token" }).catch((e: unknown) => e)).toMatchObject({
+      code: 1305,
+      data: { error: "rate_limited" },
+    });
 
     await t.host.call("relay.registerDevice", { deviceCheck: "dc-token" });
     expect(relay.deviceRegistered).toContainEqual({ deviceCheck: "dc-token", aid });

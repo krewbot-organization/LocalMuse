@@ -110,6 +110,11 @@ sandbox still applies to it. Shell code is read like any command (\`bash -c\`, \
 because KrewBot can't see the code: \`source\` of a file, and a download piped into a shell (\`… | sh\`).
 \`osascript\` asks too: it drives other apps.
 
+**After content from outside** (an email, a web page or search, an app's data, an attachment, another
+service's tool) in a turn, until the user's next message: a web fetch, \`curl\` or \`wget\` whose link
+carries data (any \`?query\`, or a path over 100 characters) to a site the user didn't name in their message
+asks (send data out, with an Always for that site), and so do apps' changes (creating, editing, uploading).
+
 ## Asks first
 
 Each action that asks has a kind (push code, send data out, delete folders…) and a scope (a host, a

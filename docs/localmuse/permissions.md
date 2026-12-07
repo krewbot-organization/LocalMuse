@@ -162,8 +162,17 @@ sandbox stays off. The OpenCode block below is one generated output, not the sou
   arguments are read the way they read them (`--json`, `-F`/`-T` with the value attached, `@file` anywhere,
   `--data-*`, `-G` with data, `--url-query`, `-K`; wget's `--post-*`, `--body-*`, `--method`, `-e`), and any
   body, form, file, method or option file asks. A GET with the data in its URL, a download tool we don't read, and
-  code in another language (`python3 -c`, `node -e`, run freely) still send without a card. No network
-  proxy or egress allow-list (layer D) stands behind it.
+  code in another language (`python3 -c`, `node -e`, run freely) still send without a card, except as below. No
+  network proxy or egress allow-list (layer D) stands behind it.
+- **After content from outside (approved 2026-12-07):** once a turn has read content from outside (a web fetch or
+  search, curl or wget, an email, calendar event or message from other people, a browser page, an app's result,
+  another service's tool, an attachment, a friend's assistant's note, or a worker's or scheduled run's report
+  that read one), until the person's next message, a web fetch, curl or wget whose link carries data (any query
+  string, or a path over 100 characters) to a site the person didn't name in their message and hasn't set to
+  Always asks "Send data out" for that site; its card shows what's sent and offers "Always allow <site>". An app's
+  change that runs by default (creating, editing, uploading) asks too, with the tool's usual Always. Before any such
+  read nothing changes. A worker starts with its chat's state. Data split over short links, put in the host name or
+  sent by a browser page or another language still goes without a card.
 - **App control and persistence at the kernel (security audit 2026-12-03, #9; review 2026-12-06):** both profiles
   refuse Apple Events and the sandboxed one the Shortcuts command. Driving an app goes through the "Run outside the
   sandbox" card, where an app set to Always for "Control other apps" runs with no card (never offered for apps that

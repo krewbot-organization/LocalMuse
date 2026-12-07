@@ -26,6 +26,7 @@ final class AttestUXTests: XCTestCase {
         XCTAssertFalse(try status(#","byDevice":true"#).needsJoining)
         XCTAssertFalse(try status(#","byDevice":true,"retry":{"at":1,"error":"identity_pool_full"}"#).needsJoining)
         XCTAssertFalse(try status(#","byDevice":true,"retry":{"at":1,"error":"apple_unavailable"}"#).needsJoining)
+        XCTAssertFalse(try status(#","byDevice":true,"retry":{"at":1,"error":"rate_limited"}"#).needsJoining) // the relay busy
         // Any other failure (the month's limit, a token Apple didn't vouch for, not a publisher's relay): the step.
         XCTAssertTrue(try status(#","byDevice":true,"retry":{"at":1,"error":"device_limit"}"#).needsJoining)
         XCTAssertTrue(try status(#","byDevice":true,"retry":{"at":1,"error":"relay_not_allowed"}"#).needsJoining)

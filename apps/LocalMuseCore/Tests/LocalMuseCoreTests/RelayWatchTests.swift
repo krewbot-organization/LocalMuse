@@ -396,6 +396,15 @@ final class SessionRelayWatchTests: XCTestCase {
         s.stop()
     }
 
+    /// The relay busy setting up devices answers an attestation or connect `rate_limited`: a quiet try later, never
+    /// "Too many tries". (A watch's rate_limited keeps its usual backoff: testARefusedPassStopsTheWatch….)
+    @MainActor
+    func testARateLimitedAttestationIsATryLater() throws {
+        let (s, f, _) = try session()
+        s.noteRelayRefusal("rate_limited", relay: f.creds.relayURL)
+        XCTAssertTrue(s.relayTryLater)
+    }
+
     /// A watch the relay refuses with `expired` connects once instead (which renews the pass); once per pass,
     /// so a refusal that keeps coming doesn't keep knocking.
     func testAWatchRefusedAsExpiredConnectsOnceToRenewThePass() async throws {

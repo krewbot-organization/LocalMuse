@@ -143,6 +143,7 @@ export function macTools(
   return [
     mac({
       name: "mac_calendar_events",
+      untrusted: true,
       title: "Read Apple Calendar",
       description:
         "Events in the user's Apple Calendar (every calendar set up on the Mac, including iCloud and Exchange) between two times.",
@@ -249,6 +250,7 @@ export function macTools(
     }),
     mac({
       name: "mac_messages_search",
+      untrusted: true,
       title: "Read Messages",
       description:
         "Recent iMessage/SMS messages on the Mac, optionally from one contact (name, number or email) or containing some text, each with the chat it's in and that chat's id. Needs Messages turned on.",
@@ -261,6 +263,7 @@ export function macTools(
     }),
     mac({
       name: "mac_messages_chats",
+      untrusted: true,
       title: "List Messages chats",
       description:
         "The Mac's Messages chats, newest first: people by name, groups by name with every member, each with its chat id (for mac_messages_read and mac_message_send), last message time and unread count. Needs Messages turned on.",
@@ -272,6 +275,7 @@ export function macTools(
     }),
     mac({
       name: "mac_messages_read",
+      untrusted: true,
       title: "Read a Messages chat",
       description:
         "One chat's messages, oldest to newest, with who sent each and its attachments (ids for mac_messages_attachment). Page back with `before`.",
@@ -284,6 +288,7 @@ export function macTools(
     }),
     mac({
       name: "mac_messages_attachment",
+      untrusted: true,
       title: "Open a Messages attachment",
       description: "Open an attachment from mac_messages_read: a photo is shown to you, a PDF's or text file's text is returned.",
       input: { attachment: z.number().int().describe("The attachment id from mac_messages_read") },

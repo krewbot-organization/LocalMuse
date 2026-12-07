@@ -844,7 +844,8 @@ public final class Session {
                 // Home only, or the email step first (design §4): watching again won't help until then.
                 watchTask = nil
                 return noteRelayRefusal(code, relay: creds.relayURL)
-            case .refused(let code) where AttestError.tryLaterCodes.contains(code):
+            // A watch's rate_limited is the relay's own request limit, not an attestation's: the usual backoff below.
+            case .refused(let code) where AttestError.tryLaterCodes.contains(code) && code != "rate_limited":
                 noteRelayRefusal(code, relay: creds.relayURL)
                 tryLaters += 1
                 if tryLaters >= Self.watchTryLaterLimit {

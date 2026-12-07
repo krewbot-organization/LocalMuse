@@ -49,8 +49,8 @@ const BANNED_RETRY_S = 7 * DAY;
 const LIMIT_RETRY_S = DAY;
 /** Every wait gets up to this share more, at random, so assistants refused together don't all come back together. */
 const RETRY_JITTER = 0.1;
-/** The codes a Mac's own join waits out quietly (Apple or the relay's identity pool). */
-export const QUIET_CODES = new Set(["apple_unavailable", "identity_pool_full"]);
+/** The codes a Mac's own join waits out quietly (Apple, the relay's identity pool, the relay busy: rate_limited). */
+export const QUIET_CODES = new Set(["apple_unavailable", "identity_pool_full", "rate_limited"]);
 /** How often to look again without a reason to (a timer can't wait 90 days). */
 const TICK_MS = 3600_000;
 

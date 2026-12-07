@@ -1065,7 +1065,7 @@ export const Methods = {
    * The Mac running the server joins the relay: its app makes a DeviceCheck token and the server registers with it
    * (design §4, "Device attestation"). Host only. Refused with the relay's code in the error's data; `device_limit`
    * and `bad_token` with ErrorCodes.DeviceLimit, `device_banned` with ErrorCodes.DeviceBanned (home network only),
-   * `apple_unavailable` / `identity_pool_full` with ErrorCodes.TryLater (try again later).
+   * `apple_unavailable` / `identity_pool_full` / `rate_limited` with ErrorCodes.TryLater (try again later).
    */
   "relay.registerDevice": {
     params: Type.Object({ deviceCheck: Type.String({ minLength: 1, maxLength: 8192, description: "A DeviceCheck token, base64" }) }),

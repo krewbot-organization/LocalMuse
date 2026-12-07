@@ -326,6 +326,7 @@ export function browserTools(
   return [
     defineTool({
       name: "browser_open",
+      untrusted: true,
       title: "Open a browser",
       description: `Open a web page in a new browser (up to ${browsers.max} at once, shared with the user's other chats; cookies are kept between browsers). Returns the browser id and the page's accessibility snapshot, whose [ref=eN] marks are what browser_click/type/select act on. Only when the task needs a real browser: a site that needs the user's logins, clicking through, filling in, or that blocks a plain fetch (live prices, availability). A question a search answers goes to web search; one public page that serves its text goes to WebFetch.`,
       input: {
@@ -361,6 +362,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_navigate",
+      untrusted: true,
       title: "Go to a page",
       description: 'Load another URL in an open browser (or go back with url "back").',
       input: { browser, url: z.string().max(4000) },
@@ -377,6 +379,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_snapshot",
+      untrusted: true,
       title: "Read the page",
       description: "The page's current accessibility snapshot with element refs.",
       input: { browser },
@@ -389,6 +392,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_screenshot",
+      untrusted: true,
       title: "Screenshot the page",
       description: "A screenshot of the visible page, when the layout or an image matters.",
       input: { browser },
@@ -404,6 +408,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_click",
+      untrusted: true,
       title: "Click",
       description:
         "Click an element by ref. Clicks that submit a form or commit to something (buy, pay, post, send, confirm, delete…) need the user's approval: the first call queues it; after approval call again with the same arguments.",
@@ -433,6 +438,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_type",
+      untrusted: true,
       title: "Type into a field",
       description:
         "Type text into a field by ref (replacing what's there). With submit: true it also presses Enter, which needs the user's approval when it would submit a form. Never type passwords: use browser_login, for logging in and for setting a new password. A secret the user saved in the vault (an ID number): type {{vault:name}} and KrewBot fills it in; you never see the value.",
@@ -473,6 +479,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_select",
+      untrusted: true,
       title: "Choose an option",
       description: "Choose option(s) in a select element by ref.",
       input: { browser, ref, values: z.array(z.string()).min(1).max(20) },
@@ -485,6 +492,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_press",
+      untrusted: true,
       title: "Press a key",
       description:
         "Press a key on the focused element (e.g. Escape, Tab, ArrowDown, Enter). Enter or Space on a submit button, Enter in a form field that submits, or Enter in a message box needs approval like a click.",
@@ -513,6 +521,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_scroll",
+      untrusted: true,
       title: "Scroll",
       description: "Scroll the page down (or up) to load or reveal more.",
       input: { browser, direction: z.enum(["down", "up"]).default("down") },
@@ -526,6 +535,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_wait",
+      untrusted: true,
       title: "Wait for the page",
       description:
         "Wait until some text appears on the page, or (without text) until it stops loading, then read it. Use this instead of sleeping in the shell when a page is still loading.",
@@ -550,6 +560,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_list",
+      untrusted: true,
       title: "List browsers",
       description: "The browsers open in this chat.",
       input: {},

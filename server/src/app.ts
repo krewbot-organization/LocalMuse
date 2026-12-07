@@ -1017,6 +1017,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // A model the person runs reads connected apps' tools only once it looks for them: its start stays short.
   mcp.useAppsOnDemand(() => isLocal(settings.model.provider));
   mcp.useWorkers((id) => (chats.exists(id) ? chats.parentOf(id) : undefined));
+  mcp.useUntrusted((id) => approvals.readUntrusted(id));
   // friend_ask only in a turn the owner started (friends.md): a chat's open process keeps one token across turns.
   mcp.useOwnerTurns((id) => services.turns?.ownerTurn(id) ?? false);
   // Run on this Mac: the model's download and llama-server, and the queue every call to it waits in.
@@ -1503,6 +1504,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       // Friends off: their notes wait (dormant) until it's back on.
       const fromFriends = friendsOn() ? (friendNotes.get(chatId) ?? []) : [];
       if (friendsOn()) friendNotes.delete(chatId);
+      if (fromFriends.length) approvals.readUntrusted(chatId); // other people's assistants: from outside
       return [
         { heading: "To-do updates", notes: services.tracking.takeAgentNotes(chatId) },
         { heading: "Browsers", notes: services.browsers.takeAgentNotes(chatId) },
