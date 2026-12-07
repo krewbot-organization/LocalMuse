@@ -407,6 +407,8 @@ public final class KrewBotAccount {
     public private(set) var signedOutElsewhere = false
     /// Waiting for an approved device to approve this one.
     public private(set) var waitingForApproval = false
+    /// The ask automatic join makes by itself, while it runs.
+    private var autoAsk: Task<Void, Never>?
     /// The last Apple identity token for this device's key made for each assistant (by aid), and when it was
     /// given: the assistant takes it for 10 minutes after its iat, so joins in that window cost no second Face ID.
     private var joinTokens: [String: (token: String, at: Date)] = [:]
@@ -755,6 +757,11 @@ public final class KrewBotAccount {
             }
             updated.autoJoin = st.autoJoin
             if updated != saved { try? save(updated) }
+            // With automatic join on, a device not approved yet asks for itself, and the cloud approves it at once
+            // (one the account removed before waits for an Allow).
+            if updated.chain == nil, st.autoJoin, autoAsk == nil {
+                autoAsk = Task { try? await askForApproval(); autoAsk = nil }
+            }
         } catch let e as AccountError where ["signed_out", "deleted", "retired"].contains(e.code ?? "") {
             if e.code == "deleted" { forget(deleted: true) } else { leave(stoppedUsing: false, elsewhere: true) }
         }

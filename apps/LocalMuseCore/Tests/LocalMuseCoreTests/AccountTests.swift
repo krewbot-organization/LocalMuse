@@ -346,6 +346,23 @@ final class AccountTests: XCTestCase {
         XCTAssertTrue(account.signedOutElsewhere)
     }
 
+    /// With automatic join on, a second device asks by itself after signing in and keeps the chain it's answered
+    /// (the cloud approves it at once). Seen 2026-12-07: a Mac signed in after the iPhone stayed unapproved and couldn't buy.
+    @MainActor
+    func testWithAutomaticJoinASecondDeviceIsApprovedBySigningIn() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.autoJoin = true
+        cloud.approval = "admin-link"
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        for _ in 0..<100 where !account.approved { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(cloud.bodies["approvals/ask"]?["device"]?["did"]?.stringValue, account.did)
+        XCTAssertTrue(account.approved)
+        XCTAssertEqual(account.chain, ["admin-link"])
+    }
+
     /// Waiting for approval, the cloud hides the account's details: no code or email to show, what was kept stays,
     /// and the waiting line names each kind of device once.
     @MainActor
