@@ -144,6 +144,10 @@ describe("Run on this Mac", () => {
   }, 60_000);
 
   test("a crash is restarted once, silently; a second one ends the turn with our words", async () => {
+    const before = llamaLog().filter((e) => e.started).length;
+    const ok = await t.ask(t.mainChatId, "please crash-once");
+    expect([ok.status, textOf(ok)]).toEqual(["complete", "Hello from the Mac."]);
+    expect(llamaLog().filter((e) => e.started).length).toBe(before + 1);
     const reply = await t.ask(t.mainChatId, "please crash-now");
     expect(reply.status).toBe("error");
     expect(reply.error).toContain("ran out of memory");

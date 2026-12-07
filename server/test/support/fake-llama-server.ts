@@ -2,7 +2,7 @@
 // A stand-in for llama.cpp's llama-server in tests, with the parts KrewBot uses, shaped as the real one (b13024)
 // answers: --port, the key from LLAMA_API_KEY, /health, streamed /v1/chat/completions with prompt_progress chunks
 // (return_progress), and /slots/<id>?action=save|restore into --slot-save-path. It logs each request it gets to
-// fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does; "slow-reply" takes 1.5 s.
+// fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does ("crash-once": the first time); "slow-reply" takes 1.5 s.
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -42,6 +42,11 @@ Bun.serve({
       log({ body: { ...body, session: req.headers.get("x-opencode-session") } });
       const last = JSON.stringify(body.messages.at(-1)?.content ?? "");
       if (last.includes("crash-now")) process.exit(1);
+      // "crash-once": the first such call only (the marker is kept next to the model).
+      if (last.includes("crash-once") && !existsSync(join(dirname(model), "crashed-once"))) {
+        writeFileSync(join(dirname(model), "crashed-once"), "");
+        process.exit(1);
+      }
       // "paste-skill": a reply with a loaded skill pasted into it, as gpt-oss 20B did.
       const text = last.includes("paste-skill")
         ? 'Hello.\n\n<skill_content name="krewbot-setup">\n(setup instructions)\n</skill_content>\n\nWant me to watch your mail?'
