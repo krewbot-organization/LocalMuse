@@ -452,7 +452,7 @@ This document records every decision from the two design interviews (2026-11-05 
     either: on the iPhone its bundle ID isn't in `account.audiences`; the Mac signs in on Apple's web page with
     the publisher's Services ID, so there it's the app's own check (published builds only). A
     hosted assistant has no tailnet: "This build of KrewBot can't reach a hosted assistant. Use the
-    published KrewBot app." SETUP.md "Self-built apps" has the steps.
+    published KrewBot app." install.md "Self-built apps" has the steps.
 - **Devices paired before the relay enroll by themselves (approved 2026-11-12):** `relay.enroll {publicJwk,
   proof}` over a device's authenticated connection records its relay key on it and returns the route and a
   pass (`PairRelayRoute`), as pairing with `deviceKey` would have. `proof` (required, 2026-11-13) is an
@@ -2634,7 +2634,7 @@ key is a new relay identity, which Apple allows once a month.
   (its id, the first run, the model's status, check-in cursors) stays in SQLite.
 - Env vars are only for what's needed before the file is read: the data folder, the secret key, the
   secret store kind, the internal port. Test-only hooks are env vars too.
-- Everything can be set up without the apps (`SETUP.md`): `krewbot settings check|schema`,
+- Everything can be set up without the apps (`install.md`): `krewbot settings check|schema`,
   `secret set`, `status`, `finish-setup`, `pair`, `connect-mail`, `connect-microsoft`, `google-client`,
   `connect-google`, `accounts`, `devices`.
 
@@ -2686,7 +2686,7 @@ key is a new relay identity, which Apple allows once a month.
 
   Adding things goes through the `offer_setup` cards.
 - Connectors' on/off moves into `settings.json`, keyed by connector id.
-- SETUP.md covers Linux only through Docker.
+- install.md covers Linux only through Docker.
 
 **Passcode** (decisions of 2026-11-08):
 
@@ -2878,7 +2878,7 @@ be improved, if the user opts in. **Off by default** (changed 2026-11-18, before
 Privacy & Security → "Share conversations with the KrewBot team" turns it on (`telemetry.shareConversations`
 in settings.json). Off, nothing is sent: the exporter drops every span before it's serialized. The first run
 offers it too (decisions of 2026-11-19): an unticked "Share my conversations to help improve KrewBot" checkbox
-under the AI choices, on the Mac and the iPhone, saved when a choice is picked; SETUP.md asks the person.
+under the AI choices, on the Mac and the iPhone, saved when a choice is picked; install.md asks the person.
 
 - **The path.** The server traces with Langfuse's JS SDK (`@langfuse/tracing`, `LangfuseSpanProcessor`) on an
   isolated tracer provider. Its exporter (`telemetry/telemetry.ts`) masks, then posts OTLP/JSON to the telemetry

@@ -7,7 +7,7 @@
   and every Mac and iPhone connects to it.
 - **Hosted:** in the KrewBot cloud (krewbot_status says "hosted"); the KrewBot account set up the model, the
   relay and the devices.
-- Someone can also set KrewBot up without the apps, by following SETUP.md in the repository with an AI coding
+- Someone can also set KrewBot up without the apps, by following install.md in the repository with an AI coding
   agent, all in the terminal (`cli`).
 
 ## Where things live
