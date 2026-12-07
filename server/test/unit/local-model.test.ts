@@ -121,8 +121,10 @@ test("the queue: one slot; the person's chat goes before background calls; waiti
       return Response.json({ ok: true, slot: body.id_slot });
     },
   });
+  const target = { url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1 };
   const gate = new LocalGate({
-    ready: async () => ({ url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1 }),
+    ready: async () => target,
+    current: () => target,
     crashed: async () => {},
     first: (s) => s === "person",
     activity: (s, w) => void waits.push([s, w]),
@@ -175,8 +177,10 @@ test("a call whose caller goes away frees its slot at once, and stops llama-serv
     },
   });
   let used = 0;
+  const target = { url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1 };
   const gate = new LocalGate({
-    ready: async () => ({ url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1 }),
+    ready: async () => target,
+    current: () => target,
     crashed: async () => {},
     first: () => true,
     activity() {},
@@ -196,6 +200,76 @@ test("a call whose caller goes away frees its slot at once, and stops llama-serv
   expect(used).toBe(1);
   expect(upstreamCancelled).toBe(true);
   upstream.stop(true);
+});
+
+// A call that waited for a slot while another model or context loaded went to the stopped llama-server, and its
+// failure counted as a crash (two of them: "ran out of memory"). The crash restart was taken for silence.
+test("a call that waited for a slot goes to the llama-server loaded now; a crash restart is waiting", async () => {
+  let release!: () => void;
+  const serve = (name: string) =>
+    Bun.serve({
+      port: 0,
+      async fetch(req) {
+        if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
+        const { tag } = (await req.json()) as { tag: string };
+        if (tag === "first") await new Promise<void>((r) => (release = r));
+        return new Response(name);
+      },
+    });
+  const a = serve("a"),
+    b = serve("b");
+  const ta = { url: `http://127.0.0.1:${a.port}`, key: "k", slots: 1 };
+  const tb = { url: `http://127.0.0.1:${b.port}`, key: "k", slots: 1 };
+  let now = ta;
+  const crashes: boolean[] = [];
+  let waiting = false;
+  const gate = new LocalGate({
+    ready: async () => now,
+    current: () => now,
+    crashed: async () => void crashes.push(waiting),
+    first: () => true,
+    activity: (_, w) => void (waiting = w),
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  const call = (tag: string) =>
+    gate.handle(new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ tag }) }), "/v1/chat/completions");
+  const first = call("first");
+  await Bun.sleep(50);
+  const second = call("second");
+  await Bun.sleep(50);
+  now = tb; // another context loaded while "second" waited for the slot
+  release();
+  expect(await (await first).text()).toBe("a");
+  a.stop(true);
+  expect(await (await second).text()).toBe("b");
+  expect(crashes).toEqual([]);
+  // A crash: the restart counts as waiting.
+  b.stop(true);
+  const c = serve("c");
+  const tc = { url: `http://127.0.0.1:${c.port}`, key: "k", slots: 1 };
+  const dead = tb;
+  now = dead;
+  const gate2 = new LocalGate({
+    ready: async () => now,
+    current: () => now,
+    crashed: async () => {
+      crashes.push(waiting);
+      now = tc;
+    },
+    first: () => true,
+    activity: (_, w) => void (waiting = w),
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  const third = await gate2.handle(
+    new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ tag: "third" }) }),
+    "/v1/chat/completions",
+  );
+  expect(await third.text()).toBe("c");
+  expect(crashes).toEqual([true]);
+  expect(waiting).toBe(false);
+  c.stop(true);
 });
 
 // Seen on a base M2: the card went once llama-server had loaded, and the first reply then read KrewBot's prompt
@@ -233,8 +307,13 @@ test("a call that waited for the load: the model shows as loading until that cal
     expect(lm.info().state).toBe("ready");
     // Loaded with no call waiting (picked in Settings): ready at once.
     lm.unload();
-    await lm.ready();
+    const old = await lm.ready();
     expect(lm.info().state).toBe("ready");
+    // A call to a llama-server we stopped (another context, idle) isn't a crash: twice isn't "out of memory".
+    lm.unload();
+    const crashed = (t: unknown) => (lm as unknown as { crashed(t: unknown): Promise<void> }).crashed(t);
+    await crashed(old);
+    await crashed(old);
   } finally {
     lm.stop();
     for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];

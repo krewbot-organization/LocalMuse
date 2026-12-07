@@ -68,6 +68,7 @@ export class LocalModel {
   private lastCrash = 0;
   private lastUsed = 0;
   private stopping = new WeakSet<Loaded>();
+  private stopped = new WeakSet<GateTarget>();
   private timer: ReturnType<typeof setInterval>;
 
   constructor(private readonly d: LocalModelDeps) {
@@ -75,6 +76,7 @@ export class LocalModel {
     this.dir = join(d.dataDir, "models");
     this.gate = new LocalGate({
       ready: () => this.ready(),
+      current: () => this.loaded?.target,
       crashed: (t) => this.crashed(t),
       first: d.first,
       activity: d.activity,
@@ -252,6 +254,8 @@ export class LocalModel {
   }
 
   private async crashed(target: GateTarget): Promise<void> {
+    // One we stopped (another model or context, idle): not a crash; the call goes to the one ready now.
+    if (this.stopped.has(target)) return;
     if (this.loaded?.target === target) this.unload();
     const now = this.now();
     if (now - this.lastCrash < CRASH_WINDOW_MS) throw new Error(OUT_OF_MEMORY);
@@ -266,6 +270,7 @@ export class LocalModel {
     if (!l) return;
     this.loaded = undefined;
     this.stopping.add(l.llama);
+    this.stopped.add(l.target);
     l.llama.stop();
     this.set("idle");
   }

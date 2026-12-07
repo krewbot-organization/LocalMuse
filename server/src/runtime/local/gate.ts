@@ -21,6 +21,8 @@ export interface GateTarget {
 export interface GateDeps {
   /** llama-server once the model is ready (waits for the download and the load); throws with words for the person. */
   ready(): Promise<GateTarget>;
+  /** The llama-server loaded now, if any: a call that waited for a slot checks it still runs there. */
+  current(): GateTarget | undefined;
   /** The call failed to reach llama-server: it crashed. Resolves once it's back, or throws (the second failure). */
   crashed(target: GateTarget): Promise<void>;
   /** A call of this OpenCode session goes first: its chat's turn was started by the person. */
@@ -53,20 +55,26 @@ export class LocalGate {
   async handle(req: Request, path: string): Promise<Response> {
     const session = req.headers.get("x-opencode-session") ?? undefined;
     this.d.activity(session, true);
+    const body = req.method === "POST" ? ((await req.json()) as Record<string, unknown>) : undefined;
     let target: GateTarget;
-    this.waiting++;
-    try {
-      target = await this.d.ready();
-    } catch (err) {
-      this.d.activity(session, false);
-      return modelError(err instanceof Error ? err.message : String(err));
-    } finally {
-      this.waiting--;
+    let slot: number;
+    for (;;) {
+      this.waiting++;
+      try {
+        target = await this.d.ready();
+      } catch (err) {
+        this.d.activity(session, false);
+        return modelError(err instanceof Error ? err.message : String(err));
+      } finally {
+        this.waiting--;
+      }
+      if (!body) return this.forward(target, path, req.method, undefined);
+      this.use(target);
+      slot = await this.acquire(this.d.first(session));
+      // Another model or context loaded while it waited: that one's ready() instead of a stopped llama-server.
+      if (this.d.current() === target) break;
+      this.release(slot);
     }
-    if (req.method !== "POST") return this.forward(target, path, req.method, undefined);
-    const body = (await req.json()) as Record<string, unknown>;
-    this.use(target);
-    const slot = await this.acquire(this.d.first(session));
     this.d.activity(session, false);
     let released = false;
     const release = () => {
@@ -86,9 +94,11 @@ export class LocalGate {
         } catch (err) {
           if (req.signal.aborted) throw err;
           // Crashed (out of memory, most likely): restarted once, silently, and the call tried again; crashed()
-          // throws our words the second time.
+          // throws our words the second time. The restart is waiting, not silence.
+          this.d.activity(session, true);
           await this.d.crashed(target);
           target = await this.d.ready();
+          this.d.activity(session, false);
           this.use(target);
         }
       }
