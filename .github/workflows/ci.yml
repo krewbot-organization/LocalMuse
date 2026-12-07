@@ -58,7 +58,9 @@ jobs:
       - name: Install the browser for the browser tests
         timeout-minutes: 10
         # Playwright's CDN sometimes stalls mid-download: give each try 3 minutes.
+        # The runner's own apt-get (image updates) can still hold the package lock: wait for it first.
         run: |
+          while sudo fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock >/dev/null 2>&1; do sleep 5; done
           for i in 1 2 3; do
             timeout 180 bun node_modules/playwright-core/cli.js install --with-deps chromium && exit 0
             echo "retrying ($i)"
