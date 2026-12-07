@@ -147,7 +147,7 @@ struct ApprovalCard: View {
         switch s {
         case .approved, .used: "Approved"
         case .rejected: "Rejected"
-        case .expired: "Expired"
+        case .expired, .unknown: "Expired"
         case .pending: "Waiting"
         }
     }
@@ -1300,7 +1300,7 @@ struct TailscaleCard: View {
                 HStack { ProgressView().controlSize(.small); Text("Starting Tailscale…") }
             case .error:
                 Label(ts?.error ?? "Tailscale has a problem", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-            case .off, nil:
+            case .off, .unknown, nil:
                 if ts?.enabled == false {
                     Text("Off. Your devices already reach KrewBot away from home; turn this on only if you'd also like to reach it over your own tailnet.")
                         .font(.callout).foregroundStyle(.secondary)

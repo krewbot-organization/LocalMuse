@@ -95,9 +95,11 @@ public struct RootView: View {
     /// The chat rows' menu: the same order and icons as every other menu (destructive last).
     @ViewBuilder private func chatMenu(_ chat: Chat) -> some View {
         if chat.kind == .main {
-            // The main chat is never renamed, archived or deleted: it can only start fresh.
-            Button("Start fresh…", systemImage: "arrow.counterclockwise") { startingFresh = true }
-                .disabled(!session.isConnected)
+            // The main chat is never renamed, archived or deleted: it can only start fresh, where its server can.
+            if session.info?.startsFresh == true {
+                Button("Start fresh…", systemImage: "arrow.counterclockwise") { startingFresh = true }
+                    .disabled(!session.isConnected)
+            }
         } else {
             Button("Rename…", systemImage: "pencil") { newTitle = chat.title; renamingChat = chat }
             Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {

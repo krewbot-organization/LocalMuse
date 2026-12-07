@@ -140,6 +140,7 @@ struct FriendStatusPill: View {
         case .friends: MuseStatusPill(title: "Friends", symbol: "checkmark", tint: MuseTheme.sage)
         case .invited: MuseStatusPill(title: "Reaching their assistant…", symbol: "hourglass", tint: .secondary)
         case .removed: MuseStatusPill(title: "Not friends", symbol: "person.slash", tint: .secondary)
+        case .unknown: EmptyView()
         }
     }
 }
@@ -623,6 +624,7 @@ struct FriendMessageRow: View {
         case .reply: "answered"
         case .waiting: "will answer later"
         case .end: "finished"
+        case .unknown: "wrote"
         }
     }
 }
@@ -658,7 +660,7 @@ enum FriendCopy {
         switch s {
         case .open: "Asking…"
         case .waiting: "Waiting for \(friend)"
-        case .done: "Done"
+        case .done, .unknown: "Done"
         }
     }
 

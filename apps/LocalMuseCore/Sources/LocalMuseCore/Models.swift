@@ -2,10 +2,44 @@
 // protocol/fixtures (design §3). Keep in sync with the TypeBox schemas.
 import Foundation
 
-public enum Author: String, Codable, Sendable { case user, agent, system }
+// A newer server may add values and fields this build doesn't know; they must never fail a whole reply, or the
+// app couldn't reconnect to it until updated. Unknown enum values decode as `.unknown`; a list skips the items it
+// can't decode (this overload is what the compiler's synthesized `init(from:)` picks for every `[T]` property in
+// this module).
+
+/// A server enum a newer server may extend: a value this build doesn't know decodes as `.unknown`.
+public protocol OpenEnum: RawRepresentable<String>, Decodable { static var unknown: Self { get } }
+
+extension OpenEnum {
+    public init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
+/// One list item, nil when it couldn't be decoded.
+private struct Lenient<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) { value = try? decoder.singleValueContainer().decode(T.self) }
+}
+
+extension KeyedDecodingContainer {
+    func decode<T: Decodable>(_ type: [T].Type, forKey key: Key) throws -> [T] {
+        var list = try nestedUnkeyedContainer(forKey: key)
+        var items: [T] = []
+        while !list.isAtEnd { if let item = try list.decode(Lenient<T>.self).value { items.append(item) } }
+        return items
+    }
+
+    func decodeIfPresent<T: Decodable>(_ type: [T].Type, forKey key: Key) throws -> [T]? {
+        guard contains(key), try !decodeNil(forKey: key) else { return nil }
+        return try decode(type, forKey: key)
+    }
+}
+
+public enum Author: String, Codable, Sendable, OpenEnum { case user, agent, system, unknown }
 
 public struct Chat: Codable, Identifiable, Hashable, Sendable {
-    public enum Kind: String, Codable, Sendable { case main, side }
+    public enum Kind: String, Codable, Sendable, OpenEnum { case main, side, unknown }
     public var id: String
     public var kind: Kind
     public var title: String
@@ -22,7 +56,7 @@ public struct Chat: Codable, Identifiable, Hashable, Sendable {
 /// its own chat's messages (messages.list with its id), read-only; it's never in chat lists.
 public struct Worker: Codable, Identifiable, Hashable, Sendable {
     /// `waiting`: for a free slot; it starts by itself.
-    public enum State: String, Codable, Sendable { case waiting, running, done, stopped, failed }
+    public enum State: String, Codable, Sendable, OpenEnum { case waiting, running, done, stopped, failed, unknown }
     /// Not ended yet: running, or waiting for its slot.
     public var unended: Bool { state == .running || state == .waiting }
     public var id: String
@@ -44,8 +78,8 @@ public struct Worker: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-public enum ToolStatus: String, Codable, Sendable {
-    case running, done, error, awaitingApproval = "awaiting_approval", denied
+public enum ToolStatus: String, Codable, Sendable, OpenEnum {
+    case running, done, error, awaitingApproval = "awaiting_approval", denied, unknown
 }
 
 public struct TextPart: Codable, Hashable, Sendable {
@@ -64,7 +98,7 @@ public struct TextPart: Codable, Hashable, Sendable {
 
 /// A finished ask's note (friends.md, 2026-11-27): who answered, what you asked, and their answer (or why it couldn't ask).
 public struct FriendNote: Codable, Hashable, Sendable {
-    public enum Outcome: String, Codable, Sendable { case answer, needsYou = "needs-you", failed }
+    public enum Outcome: String, Codable, Sendable, OpenEnum { case answer, needsYou = "needs-you", failed, unknown }
     public var label: String
     public var asked: String?
     public var answer: String
@@ -79,7 +113,7 @@ public struct AttachmentPart: Codable, Hashable, Sendable {
     public var kind: AttachmentKind
 }
 
-public enum AttachmentKind: String, Codable, Sendable { case image, file }
+public enum AttachmentKind: String, Codable, Sendable, OpenEnum { case image, file, unknown }
 
 public struct ToolPart: Codable, Hashable, Sendable {
     public var toolCallId: String
@@ -124,7 +158,7 @@ public enum CardKind: String, Codable, Sendable {
 
 /// `schedule_changed` card: the task as the agent left it.
 public struct ScheduleCardInfo: Codable, Hashable, Sendable {
-    public enum Change: String, Codable, Sendable { case created, changed }
+    public enum Change: String, Codable, Sendable, OpenEnum { case created, changed, unknown }
     public var id: String
     public var title: String
     /// Its full instructions, as they'll run.
@@ -495,7 +529,7 @@ public struct ConnectorTool: Codable, Identifiable, Hashable, Sendable {
 
 /// A remote MCP server the agent can use (design §15).
 public struct Connector: Codable, Identifiable, Hashable, Sendable {
-    public enum Status: String, Codable, Sendable { case ok, needsSignin = "needs_signin", error }
+    public enum Status: String, Codable, Sendable, OpenEnum { case ok, needsSignin = "needs_signin", error, unknown }
     public var id: String
     public var name: String
     public var url: String
@@ -519,7 +553,7 @@ public struct Connector: Codable, Identifiable, Hashable, Sendable {
 
 /// An app the user can add from "Add an app" (design §15).
 public struct DirectoryApp: Codable, Identifiable, Hashable, Sendable {
-    public enum Kind: String, Codable, Sendable { case mcp, composio }
+    public enum Kind: String, Codable, Sendable, OpenEnum { case mcp, composio, unknown }
     public var id: String
     public var name: String
     public var description: String
@@ -548,7 +582,7 @@ public struct AppField: Codable, Identifiable, Hashable, Sendable {
     public var id: String { name }
 }
 
-public enum VaultKind: String, Codable, Sendable { case login, secret }
+public enum VaultKind: String, Codable, Sendable, OpenEnum { case login, secret, unknown }
 
 /// What the agent asks the user to add to the vault (a `vault_request` card).
 public struct VaultRequest: Codable, Hashable, Sendable {
@@ -652,7 +686,7 @@ public enum Part: Codable, Hashable, Sendable {
 }
 
 public struct Message: Codable, Identifiable, Hashable, Sendable {
-    public enum Status: String, Codable, Sendable { case streaming, complete, error }
+    public enum Status: String, Codable, Sendable, OpenEnum { case streaming, complete, error, unknown }
     public var id: String
     public var chatId: String
     public var author: Author
@@ -669,7 +703,7 @@ public struct Message: Codable, Identifiable, Hashable, Sendable {
 }
 
 public struct Approval: Codable, Identifiable, Hashable, Sendable {
-    public enum Status: String, Codable, Sendable { case pending, approved, rejected, expired, used }
+    public enum Status: String, Codable, Sendable, OpenEnum { case pending, approved, rejected, expired, used, unknown }
     public var id: Int
     public var chatId: String
     /// A worker's approval: the chat that started the worker, where its card shows.
@@ -714,7 +748,7 @@ public struct AlwaysChoice: Codable, Hashable, Sendable, Identifiable {
     public var id: String { "\(kind) \(scope)" }
 }
 
-public enum Platform: String, Codable, Sendable { case mac, iphone, cli }
+public enum Platform: String, Codable, Sendable, OpenEnum { case mac, iphone, cli, unknown }
 
 public struct Device: Codable, Identifiable, Hashable, Sendable {
     public var id: String
@@ -833,13 +867,13 @@ public struct Attachment: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: Int64
 }
 
-public enum ModelStatus: String, Codable, Sendable {
+public enum ModelStatus: String, Codable, Sendable, OpenEnum {
     case notConfigured = "not_configured", unknown, ok, needsReplacing = "needs_replacing"
 }
 
 public struct TailscaleState: Codable, Hashable, Sendable {
-    public enum State: String, Codable, Sendable { case off, starting, needsLogin = "needs_login", running, error }
-    public enum Via: String, Codable, Sendable { case system, bundled }
+    public enum State: String, Codable, Sendable, OpenEnum { case off, starting, needsLogin = "needs_login", running, error, unknown }
+    public enum Via: String, Codable, Sendable, OpenEnum { case system, bundled, unknown }
     public var state: State
     public var loginUrl: String?
     public var dnsName: String?
@@ -854,7 +888,7 @@ public struct TailscaleState: Codable, Hashable, Sendable {
 
 /// This assistant on the relay: its ID devices pin, where it registered, and the live link.
 public struct RelayStatus: Codable, Hashable, Sendable {
-    public enum Link: String, Codable, Sendable { case off, connecting, ready, error }
+    public enum Link: String, Codable, Sendable, OpenEnum { case off, connecting, ready, error, unknown }
     public var url: String?
     public var aid: String
     public var link: Link
@@ -984,6 +1018,8 @@ public struct ServerInfo: Codable, Hashable, Sendable {
     public var alpha: [AlphaFeature]?
     /// The model on the Mac itself ("Run on this Mac") and the person's own model server. Absent from older servers.
     public var localModel: LocalModelInfo?
+    /// The main chat can start fresh (`chats.startFresh`). It came with `localModel`: servers without it (1.1.0) lack it.
+    public var startsFresh: Bool { localModel != nil }
 }
 
 /// `ServerInfo.localModel`: whether this server's Mac can run a model, the tested models, the download.
@@ -1266,7 +1302,7 @@ public enum ScheduleWhen: Codable, Hashable, Sendable {
 
 public struct Schedule: Codable, Identifiable, Hashable, Sendable {
     /// Reminders only notify (apps schedule `upcoming` as local notifications); tasks run a prompt.
-    public enum Kind: String, Codable, Sendable { case reminder, task }
+    public enum Kind: String, Codable, Sendable, OpenEnum { case reminder, task, unknown }
     public var id: String
     public var kind: Kind
     public var title: String
@@ -1286,7 +1322,7 @@ public struct Schedule: Codable, Identifiable, Hashable, Sendable {
 }
 
 public struct TrackingItem: Codable, Identifiable, Hashable, Sendable {
-    public enum State: String, Codable, Sendable { case open, done, dismissed }
+    public enum State: String, Codable, Sendable, OpenEnum { case open, done, dismissed, unknown }
     public var id: String
     public var title: String
     public var status: String
@@ -1308,8 +1344,8 @@ public struct TrackingItem: Codable, Identifiable, Hashable, Sendable {
 /// One Feed card: something worth knowing, tied to one real source.
 public struct FeedPost: Codable, Identifiable, Hashable, Sendable {
     /// friend: a check-in's suggestion to ask a friend; its sourceUrl is a FriendAskLink.
-    public enum SourceType: String, Codable, Sendable { case gmail, calendar, web, app, friend }
-    public enum Status: String, Codable, Sendable { case active, hidden, tracked }
+    public enum SourceType: String, Codable, Sendable, OpenEnum { case gmail, calendar, web, app, friend, unknown }
+    public enum Status: String, Codable, Sendable, OpenEnum { case active, hidden, tracked, unknown }
     public var id: String
     public var title: String
     public var body: String
@@ -1411,7 +1447,7 @@ public struct MemoryPageInfo: Codable, Hashable, Sendable {
 }
 
 public struct Account: Codable, Identifiable, Hashable, Sendable {
-    public enum Status: String, Codable, Sendable { case ok, needsReconnect = "needs_reconnect" }
+    public enum Status: String, Codable, Sendable, OpenEnum { case ok, needsReconnect = "needs_reconnect", unknown }
     public var id: String
     public var provider: String
     public var email: String
@@ -1436,7 +1472,7 @@ public enum PermissionValue: String, Codable, Sendable, CaseIterable {
 
 /// One thing a connection lets the assistant do, and the user's choice (the server enforces it).
 public struct ConnectionPermission: Codable, Identifiable, Hashable, Sendable {
-    public enum Kind: String, Codable, Sendable { case read, write }
+    public enum Kind: String, Codable, Sendable, OpenEnum { case read, write, unknown }
     public var id: String
     public var title: String
     public var kind: Kind
@@ -1449,7 +1485,7 @@ public struct ConnectionPermission: Codable, Identifiable, Hashable, Sendable {
 
 /// A built-in connection (Settings → Connections): an Apple app on the Mac, or an accounts' service.
 public struct ServiceConnection: Codable, Identifiable, Hashable, Sendable {
-    public enum Group: String, Codable, Sendable { case device, productivity }
+    public enum Group: String, Codable, Sendable, OpenEnum { case device, productivity, unknown }
     /// "apple_calendar", "imap"… (kept as text so newer servers' connections still decode).
     public var id: String
     public var name: String
@@ -1534,7 +1570,7 @@ public struct FriendSharing: Codable, Hashable, Sendable {
 /// Another person's assistant (friends.md). `invited`: you opened their invite and their assistant hasn't
 /// been reached yet (it's retried); `friends`: either side may ask. Removed friends aren't listed.
 public struct Friend: Codable, Identifiable, Hashable, Sendable {
-    public enum Status: String, Codable, Sendable { case invited, friends, removed }
+    public enum Status: String, Codable, Sendable, OpenEnum { case invited, friends, removed, unknown }
     public var id: String
     /// Your label for them (the invite's, or what you renamed them to).
     public var name: String
@@ -1567,8 +1603,8 @@ public struct Friend: Codable, Identifiable, Hashable, Sendable {
 
 /// One message between your assistant and a friend's, for the friend's log.
 public struct FriendMessage: Codable, Identifiable, Hashable, Sendable {
-    public enum Direction: String, Codable, Sendable { case `in`, out }
-    public enum Kind: String, Codable, Sendable { case ask, reply, waiting, end }
+    public enum Direction: String, Codable, Sendable, OpenEnum { case `in`, out, unknown }
+    public enum Kind: String, Codable, Sendable, OpenEnum { case ask, reply, waiting, end, unknown }
     public var id: String
     public var friendId: String
     public var conversationId: String?
@@ -1584,8 +1620,8 @@ public struct FriendMessage: Codable, Identifiable, Hashable, Sendable {
 /// One exchange with a friend's assistant. `out`: a side chat, started when you asked (its messages are the side
 /// chat); `in`: their assistant asking yours.
 public struct FriendConversation: Codable, Identifiable, Hashable, Sendable {
-    public enum Direction: String, Codable, Sendable { case `in`, out }
-    public enum State: String, Codable, Sendable { case open, waiting, done }
+    public enum Direction: String, Codable, Sendable, OpenEnum { case `in`, out, unknown }
+    public enum State: String, Codable, Sendable, OpenEnum { case open, waiting, done, unknown }
     public var id: String
     public var friendId: String
     public var direction: Direction
@@ -1679,7 +1715,7 @@ public struct Skill: Codable, Identifiable, Hashable, Sendable {
 }
 
 public struct LibraryItem: Codable, Identifiable, Hashable, Sendable {
-    public enum Source: String, Codable, Sendable { case workspace, attachment }
+    public enum Source: String, Codable, Sendable, OpenEnum { case workspace, attachment, unknown }
     /// `ws:<path>` or `att:<attachment id>`; also the key for `GET /library/<id>`.
     public var id: String
     public var source: Source

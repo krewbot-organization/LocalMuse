@@ -284,7 +284,7 @@ struct FeedCard: View {
         case .calendar: MuseTheme.sage
         case .app where post.appKind == .mail: MuseTheme.coral
         case .app where post.appKind == .calendar: MuseTheme.sage
-        case .web, .app: MuseTheme.accent
+        case .web, .app, .unknown: MuseTheme.accent
         case .friend: MuseTheme.apricot
         }
     }
@@ -296,7 +296,7 @@ struct FeedCard: View {
         case .web: "globe"
         case .app where post.appKind == .mail: "envelope.fill"
         case .app where post.appKind == .calendar: "calendar"
-        case .app: "square.grid.2x2.fill"
+        case .app, .unknown: "square.grid.2x2.fill"
         case .friend: "person.2.fill"
         }
     }
@@ -309,7 +309,7 @@ struct FeedCard: View {
         case .calendar: parts.append("Calendar")
         case .friend: parts.append("Ask a friend")
         case .web: if let host = post.sourceUrl.flatMap(URL.init(string:))?.host() { parts.append(host.replacingOccurrences(of: "www.", with: "")) }
-        case .app: break // The label is "Linear · linear.app": the app and the link's real host.
+        case .app, .unknown: break // The label is "Linear · linear.app": the app and the link's real host.
         }
         if post.sourceType != .web, let label = post.sourceLabel { parts.append(label) }
         parts.append(post.updatedAt.date.formatted(date: .omitted, time: .shortened))
@@ -420,7 +420,7 @@ struct FeedPostDetail: View {
         case .gmail: "Open in Gmail"
         case .calendar: "Open in Calendar"
         case .web: "Open page"
-        case .app: post.sourceLabel.flatMap { $0.components(separatedBy: " · ").first }.map { "Open in \($0)" } ?? "Open"
+        case .app, .unknown: post.sourceLabel.flatMap { $0.components(separatedBy: " · ").first }.map { "Open in \($0)" } ?? "Open"
         case .friend: "Review and ask"
         }
     }
