@@ -8,8 +8,9 @@ ask me only at the choices marked _Ask_.
 
 **OBJECTIVE:** Run a KrewBot server on this Mac or on a Linux server, connect a model, and pair my phone.
 
-**DONE WHEN:** `krewbot status` shows `ok` on every line except extras I skipped, and `krewbot finish-setup`
-has written the assistant's greeting.
+**DONE WHEN:** `krewbot finish-setup` has written the assistant's greeting, my phone is paired, and
+`krewbot status` shows `ok` on every line except the relay line on a server that isn't the KrewBot Mac app
+(those are reached at home or over Tailscale).
 
 ## TODO
 
@@ -20,15 +21,17 @@ has written the assistant's greeting.
 - [ ] Offer the optional extras (step 5)
 - [ ] Verify with `krewbot status` (step 6)
 
-This file is for an AI coding agent (Claude Code, Codex, Cursor, …); people can follow it too. Nothing in
-it needs the apps' screens. The [reference](#reference) after the steps lists every setting and command.
+This file is for an AI coding agent (Claude Code, Codex, Cursor, …); people can follow it too. Everything
+runs from a terminal except installing the iPhone app and pairing it, which the person does on the phone.
+The [reference](#reference) after the steps lists the settings and commands.
 
 ## Rules for the agent
 
 - **Ask the person only at the choices marked _Ask_.** Everything else has a default; use it and say so.
-- **Never print, log or commit a secret** (model tokens, API keys, passwords). Pass secrets on
-  stdin to `krewbot secret set`, as shown. Never put them in `settings.json`, a shell history line or a
-  file in the repo.
+- **Never print, log or commit a secret** (model tokens, API keys, passwords), and never ask for one in
+  the chat. The person types each secret themselves: _ask_ them to run the command shown, in their own
+  terminal, written out in full (your alias isn't there; in Docker: `docker exec -it krewbot krewbot …`). Each `krewbot` command that takes a secret asks
+  for it without echoing it. Never put secrets in `settings.json`, a shell history line or a file in the repo.
 - **Settings live in one file, `settings.json`** (see [Settings](#settings)). Edit it, then run
   `krewbot settings check`. The running server applies a valid edit within a second, and it ignores an
   invalid one (keeping the last good settings), so always check.
@@ -55,7 +58,26 @@ or over Tailscale.
 
 ## 2a. Install on a Mac
 
-Prerequisites: macOS 14 or later, [Bun](https://bun.sh) 1.3 or later, and git.
+Prerequisites: macOS 14 or later. Install the published KrewBot Mac app; it runs the server. If
+`/Applications/KrewBot.app` is already there, just open it.
+
+```sh
+d=$(mktemp -d)
+curl -fL -o "$d/KrewBot.dmg" https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg
+hdiutil attach -nobrowse -quiet -mountpoint "$d/mnt" "$d/KrewBot.dmg"
+cp -R "$d/mnt/KrewBot.app" /Applications/
+hdiutil detach -quiet "$d/mnt" && rm -rf "$d"
+open /Applications/KrewBot.app       # its first start runs the assistant on this Mac; nothing to click
+alias krewbot=/Applications/KrewBot.app/Contents/Resources/server/krewbot-server
+krewbot status                       # "isn't running" for the first seconds: run it again
+```
+
+`krewbot` here is the app's own server command; the app must keep running (it lives in the menu bar). An
+agent's shell may not keep an alias from one command to the next: then write the full path wherever this
+file says `krewbot`.
+
+Data lives in `~/Library/Application Support/KrewBot` (settings, database, encrypted secrets in the
+Keychain). The assistant's files live in `~/KrewBot`.
 
 KrewBot used to be called LocalMuse. It doesn't read LocalMuse's data: an install that ran LocalMuse
 starts fresh (pair the devices again). Quit LocalMuse and delete `LocalMuse.app` from Applications, since
@@ -67,18 +89,6 @@ admin console. On an iPhone that updates, pair it again.
 An existing Docker install (container and volume named `localmuse`) starts fresh too: remove both
 (`docker rm -f localmuse && docker volume rm localmuse`) and start the new one below; rename every
 `LOCALMUSE_*` variable to `KREWBOT_*` (the server refuses `LOCALMUSE_SECRET_KEY`).
-
-```sh
-git clone https://github.com/krewbot-organization/localmuse.git ~/localmuse-src
-cd ~/localmuse-src/server
-bun install --frozen-lockfile
-alias krewbot="bun $HOME/localmuse-src/server/src/main.ts"   # for this session
-krewbot serve                                                # keep it running (a background job or a second terminal)
-```
-
-Data lives in `~/Library/Application Support/KrewBot` (settings, database, encrypted secrets in the
-Keychain). The assistant's files live in `~/KrewBot`. The Mac app is optional; to build it, see
-[apps/README.md](apps/README.md).
 
 The published Mac app's server joins the KrewBot relay by itself at first start: the app vouches for it with
 Apple's DeviceCheck, so nothing is asked (`"relay": {"url": ""}` in `settings.json` opts out: no join, and
@@ -100,6 +110,21 @@ DeviceCheck), and a hosted assistant gets its first from its gateway
 one, shared conversations still go, just unverified. `krewbot relay status` says `home network only` if the
 relay ever bans this assistant. A server moved off the Mac that joined it (to Docker or a VPS) can't renew that
 way, and is reached at home or over Tailscale from then on.
+
+**From source instead** (no Mac app; needs [Bun](https://bun.sh) 1.3 or later and git):
+
+```sh
+git clone https://github.com/krewbot-organization/localmuse.git ~/localmuse-src
+cd ~/localmuse-src/server
+bun install --frozen-lockfile
+alias krewbot="bun $HOME/localmuse-src/server/src/main.ts"   # for this terminal
+krewbot serve                                                # keep it running (a background job or a second terminal)
+```
+
+Without the alias, write `bun ~/localmuse-src/server/src/main.ts` wherever this file says `krewbot`.
+
+A server run this way isn't on the KrewBot relay (only the Mac app's is), and `krewbot pair` makes no code
+until the server is on a tailnet: turn on Tailscale as in [Self-built apps](#self-built-apps) before step 4.
 
 ## 2b. Install on a Linux server (Docker)
 
@@ -146,6 +171,7 @@ _Ask:_ "Which model provider should the assistant use?"
 | `provider`            | What the person needs                       | How they get the token                                                                                                                                                                                         |
 | --------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `claude-subscription` | A Claude Pro or Max plan                    | Run `claude setup-token` (Claude Code) and copy the token it prints                                                                                                                                            |
+| `chatgpt-subscription` | A ChatGPT Plus or Pro plan                | No token: the person signs in to ChatGPT from the app (the model picker's ChatGPT sign-in) once a device is paired. There's no terminal path yet: pick another provider for now, or finish this after step 4 |
 | `anthropic`           | An Anthropic API key                        | console.anthropic.com → API keys                                                                                                                                                                               |
 | `openai`              | An OpenAI API key; also set `model`         | platform.openai.com → API keys                                                                                                                                                                                 |
 | `openrouter`          | An OpenRouter key; also set `model`         | openrouter.ai → Keys                                                                                                                                                                                           |
@@ -170,20 +196,21 @@ _Ask:_ "Which model provider should the assistant use?"
 
    An empty `model` uses the provider's default. Then run `krewbot settings check`.
 
-2. Have the person paste the token into a prompt that doesn't echo it, and pipe it in:
+2. _Ask_ the person to run this in their own terminal and paste the token at its prompt, which doesn't
+   echo it:
 
    ```sh
-   read -rs TOKEN && printf %s "$TOKEN" | krewbot secret set model-token; unset TOKEN
+   krewbot secret set model-token
    ```
 
-   A person at a terminal can instead run `krewbot secret set model-token` and paste the token at its
-   prompt, which doesn't echo it (the same goes for `passcode set` and `connect-mail`).
+   Piped, it reads the token from stdin instead (`… | krewbot secret set model-token`); the same goes for
+   `passcode set`, `connect-mail` and the other secrets below.
 
 3. _Ask_ whether they want a 4-digit passcode (optional). It locks the apps on their devices (approvals
-   never ask for it). If yes, don't show it, and don't keep it:
+   never ask for it). If yes, _ask_ them to run this in their own terminal and type it there:
 
    ```sh
-   read -rs CODE && printf %s "$CODE" | krewbot passcode set; unset CODE
+   krewbot passcode set
    ```
 
    A forgotten passcode can be reset only on this machine: `krewbot passcode reset`. (A hosted assistant's
@@ -206,28 +233,9 @@ _Ask:_ "Which model provider should the assistant use?"
 
 ## 4. Pair the phone (and other devices)
 
-**First, install the iPhone app.** It isn't in the App Store yet, so it's built from source with Xcode
-and a free Apple account. This needs the Mac with Xcode, the phone plugged in (or on the same Wi-Fi) with
-**Developer Mode** on (iPhone Settings → Privacy & Security → Developer Mode).
-
-1. _Ask_ the person to open Xcode once, add their Apple ID (Xcode → Settings → Accounts), and note their
-   **Personal Team** ID. `defaults read com.apple.dt.Xcode IDEProvisioningTeamByIdentifier` lists it
-   (`teamID`).
-2. Build and install:
-
-   ```sh
-   cd apps && xcodegen
-   xcrun devicectl list devices          # the phone's Identifier column; use it as <DEVICE_ID> below
-   xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseiOS -configuration Debug \
-     -destination "generic/platform=iOS" -derivedDataPath .build-phone \
-     -allowProvisioningUpdates DEVELOPMENT_TEAM=<TEAM_ID> CODE_SIGN_STYLE=Automatic build
-   xcrun devicectl device install app --device <DEVICE_ID> .build-phone/Build/Products/Debug-iphoneos/KrewBot.app
-   ```
-
-3. _Ask_ the person to trust the developer once on the phone: Settings → General → VPN & Device
-   Management → their Personal Team → Trust.
-4. Tell them: apps signed by a free team stop opening after **7 days**; run step 2 again to renew (their
-   data stays on the server).
+**First, install the iPhone app:** _ask_ the person to install **KrewBot Assistant** from the App Store
+(https://apps.apple.com/app/id6840450461). To build it from source instead, see
+[Self-built apps](#self-built-apps): a self-built app can't use the KrewBot relay.
 
 Then pair it:
 
@@ -292,10 +300,10 @@ list` shows the id). _Ask_ the person what to share; don't guess.
 - **Other mail providers.** The same command, with the servers instead of `--preset`:
   `… | krewbot connect-mail me@example.com --imap imap.example.com:993 --smtp smtp.example.com:465 --caldav https://dav.example.com/`.
   Leave out `--caldav` for mail only. Ports 993 and 465 use TLS from the start; others use STARTTLS.
-- **Push notifications to a self-built iPhone app.** The published app (once it's out) needs none of this:
+- **Push notifications to a self-built iPhone app.** The published App Store app needs none of this:
   its notifications come through the relay. Needs a paid Apple developer account, and the TestFlight app (or a
   build signed by that team: add `CODE_SIGN_ENTITLEMENTS=iOS/LocalMuse.entitlements` to the build command in
-  step 4). Without it, the phone shows notifications only while the app is running.
+  [Self-built apps](#self-built-apps)). Without it, the phone shows notifications only while the app is running.
   1. _Ask_ the person to create a key at developer.apple.com → Certificates, Identifiers & Profiles →
      Keys → + → **Apple Push Notifications service (APNs)**, download `AuthKey_<KEYID>.p8` (it downloads
      only once), and note the **Key ID** and their **Team ID** (top right of the page).
@@ -312,7 +320,8 @@ list` shows the id). _Ask_ the person what to share; don't guess.
 krewbot status
 ```
 
-Every line should say `ok`, except extras the person skipped. Show them the output.
+Every line should say `ok`, except the relay line on a server that isn't the KrewBot Mac app (its
+devices reach it at home or over Tailscale). Show the person the output.
 
 EXECUTE NOW: complete the TODO list above until `krewbot status` shows `ok` on every line except the extras
 I skipped, and the assistant has written its greeting.
@@ -337,6 +346,28 @@ from home, use Tailscale:
 3. In the Tailscale admin console (DNS page), turn on MagicDNS and HTTPS certificates.
 4. `krewbot status` shows Tailscale `running`. Pair the device at home (`krewbot pair`); it learns the
    tailnet address then. The iPhone needs the Tailscale app, signed in to the same tailnet.
+
+**Building the iPhone app.** This needs the Mac with Xcode, the phone plugged in (or on the same Wi-Fi) with
+**Developer Mode** on (iPhone Settings → Privacy & Security → Developer Mode), and a free Apple account.
+
+1. _Ask_ the person to open Xcode once, add their Apple ID (Xcode → Settings → Accounts), and note their
+   **Personal Team** ID. `defaults read com.apple.dt.Xcode IDEProvisioningTeamByIdentifier` lists it
+   (`teamID`).
+2. Build and install:
+
+   ```sh
+   cd apps && xcodegen
+   xcrun devicectl list devices          # the phone's Identifier column; use it as <DEVICE_ID> below
+   xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseiOS -configuration Debug \
+     -destination "generic/platform=iOS" -derivedDataPath .build-phone \
+     -allowProvisioningUpdates DEVELOPMENT_TEAM=<TEAM_ID> CODE_SIGN_STYLE=Automatic build
+   xcrun devicectl device install app --device <DEVICE_ID> .build-phone/Build/Products/Debug-iphoneos/KrewBot.app
+   ```
+
+3. _Ask_ the person to trust the developer once on the phone: Settings → General → VPN & Device
+   Management → their Personal Team → Trust.
+4. Tell them: apps signed by a free team stop opening after **7 days**; run step 2 again to renew (their
+   data stays on the server).
 
 ## Settings
 
@@ -418,10 +449,11 @@ What is **not** in `settings.json`:
 | `krewbot passcode set\|reset`                                                        | Set the 4-digit passcode (hidden prompt, or stdin) / forget a forgotten one                                                 |
 | `krewbot finish-setup`                                                               | First-run greeting; checks the model works                                                                                  |
 | `krewbot pair [--valid 48h]`                                                         | A QR code and link for a new device (5 minutes, or `--valid`'s time, up to 30d); at a terminal it waits and refreshes it   |
+| `krewbot name [<name>\|--another]` | Show the assistant's name, rename it, or draw another generated one |
 | `krewbot start-fresh` | Start the main chat fresh: the assistant forgets the conversation (not its memory); the messages stay |
 | `krewbot devices [rm <id>]`                                                          | List or remove paired devices                                                                                               |
 | `krewbot accounts [rm <id>]`                                                         | List or remove mail and calendar accounts                                                                                   |
-| `krewbot friends list\|invite <name>\|add <link>\|rename <id> <name>\|log <id>\|rm <id>` | Friends: other people's assistants yours talks to; what each is shared is `friends.sharing` in `settings.json` |
+| `krewbot friends list\|invite <name>\|invites\|cancel <id>\|add <link>\|rename <id> <name>\|log <id>\|rm <id>` | Friends: other people's assistants yours talks to; what each is shared is `friends.sharing` in `settings.json` |
 | `krewbot connect-mail <email> …`                                                     | Connect IMAP/SMTP (+ CalDAV) mail; the app password is asked for (hidden), or read from stdin                               |
 | `krewbot push set-key --key-id <id> --team-id <id>` / `push test` / `push off`       | Store the APNs key (.p8 on stdin), send a test notification, turn push off                                                  |
 | `krewbot relay status` | This assistant's ID on the relay, and whether it's linked |
