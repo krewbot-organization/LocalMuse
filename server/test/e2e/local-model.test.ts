@@ -188,8 +188,10 @@ describe("Run on this Mac", () => {
     // The same value again: nothing restarts, nothing is said.
     await t.host.call("localModel.setContext", { tokens: 131_072 });
     expect(llamaLog().filter((e) => e.started).length).toBe(started.length);
-    // Back to 64K with a chat past its summary point: it's summarized on the 128K model first, then the model
-    // starts again at 64K.
+    // Each step restarts OpenCode or llama-server: about 30 s for all of them on a loaded CI runner.
+  }, 120_000);
+
+  test("a shorter context length: a long chat whose summary fails keeps the old one, and Settings says why", async () => {
     t.app.services.usage.generation(
       "opencode",
       { model: "test", startedAt: new Date(), endedAt: new Date(), usage: { input: 60_000, output: 100 }, text: "", toolCalls: [] },
@@ -202,6 +204,9 @@ describe("Run on this Mac", () => {
     expect(t.app.services.localModel.info().contextError).toBe("Couldn't summarize a long chat, so the context length stays at 128K.");
     expect(t.app.services.settings.file.value.localModel?.context).toBe(131_072);
     rmSync(join(modelsDir(), "bad-summary"));
+  }, 120_000);
+
+  test("a shorter context length: a long chat is summarized on the longer one first, once, then the model starts again", async () => {
     const calls = llamaLog().length;
     // A reply under way in that chat: the chat is summarized once, after it (not by its turn and again by us).
     const replying = t.ask(t.mainChatId, "slow-reply please");
@@ -225,7 +230,7 @@ describe("Run on this Mac", () => {
     expect(log.findLast((e) => e.started)!.started.join(" ")).toContain("-c 65536 -np 1");
     expect(t.app.services.localModel.info().summarizing).toBeUndefined();
     expect(t.app.services.localModel.info().contextError).toBeUndefined();
-  }, 60_000);
+  }, 120_000);
 
   test("your model server: Connect only lists its models; Save switches to it and says so in the chat", async () => {
     const auth: Array<string | null> = [];

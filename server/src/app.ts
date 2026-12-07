@@ -1032,6 +1032,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     keepLoaded: () => settingsFile.value.localModel?.keepLoaded ?? true,
     context: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
     changed: () => publishInfo(),
+    smallMacs: () => alphaOn(settingsFile.value, "smallMacLocalModels"),
     binary: opts.localModel?.binary ?? findLlamaServer(),
     ...(opts.localModel?.hardware ? { hardware: opts.localModel.hardware } : {}),
     first: (session) => services.turns?.personWaits(session) ?? false,
@@ -1415,6 +1416,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (next.network?.lanPort !== prev.network?.lanPort || next.network?.tailnetPort !== prev.network?.tailnetPort) {
       log.warn("settings.json: port changes apply at the next start");
     }
+  });
+  // Local models on 16 and 24 GB Macs (alpha) switched: Run on this Mac becomes available, or stops as on a Mac that can't.
+  let smallMacsWereOn = alphaOn(settingsFile.value, "smallMacLocalModels");
+  settingsFile.onChange((next) => {
+    const on = alphaOn(next, "smallMacLocalModels");
+    if (on === smallMacsWereOn) return;
+    smallMacsWereOn = on;
+    localModel.availabilityChanged();
   });
   const ports = servers.ports; // filled in as the device listeners open
 

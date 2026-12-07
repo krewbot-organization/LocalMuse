@@ -145,6 +145,8 @@ save or delete them. Files in the workspace you remove yourself.
   Device" connections in Settings → Connections. Messages can't yet start a new group, send SMS to people not
   on iMessage, tapback, reply in a thread or unsend.
 - **Quick Ask:** ⌥Space opens a floating panel on the Mac.
+- **Run on this Mac** needs Apple Silicon with 32 GB of memory; with the alpha `alpha.smallMacLocalModels` on
+  (Settings → Alpha features), 16 and 24 GB Macs can pick it too. Their models are lighter and leave less room.
 - **The Mac going to sleep** (`power.keepAwake` off): if it slept while you were replying, your reply ended
   "Paused: your Mac went to sleep" and you're told to carry on once it wakes; the user's other devices said
   the Mac was asleep meanwhile. While keepAwake is off, the Mac app offers it in that chat each time (Keep it
