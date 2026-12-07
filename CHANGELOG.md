@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.10](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.9...v1.1.10) (2026-12-07)
+
+
+### Bug Fixes
+
+* download Run on this Mac's models from the update server ([#60](https://github.com/krewbot-organization/LocalMuse/issues/60)) ([582af8a](https://github.com/krewbot-organization/LocalMuse/commit/582af8a921b8db4bec9f2729c8c9b2a4882709ff))
+* older and newer servers can't break the iPhone and Mac apps ([#59](https://github.com/krewbot-organization/LocalMuse/issues/59)) ([01d5164](https://github.com/krewbot-organization/LocalMuse/commit/01d5164295e1e247dc76049ed6d21303362c30a0))
+* show no account details on a device waiting for approval ([#44](https://github.com/krewbot-organization/LocalMuse/issues/44)) ([e22466c](https://github.com/krewbot-organization/LocalMuse/commit/e22466c67d05d82dddd9eea0eb1a2a875c6a06f7))
+
 ## [1.1.9](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.8...v1.1.9) (2026-12-07)
 
 
