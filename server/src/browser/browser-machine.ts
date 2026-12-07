@@ -5,7 +5,8 @@
 // broken harness connections, no change of outbound address while a page is open). The cloud starts, suspends and
 // meters it; the assistant asks through its gateway link (`lm-browser-start`, `lm-browser-idle`). Anything that goes
 // wrong while starting: the session runs here, silently. The logins stay on the assistant: copied over into the
-// browser machine's memory at the start, back before every suspend and at the end (logins-pack.ts).
+// browser machine's memory at the start, back before every suspend and at the end (logins-pack.ts). While the
+// assistant is throttled right now, a start that fails for a while is asked again instead (Chrome here would crawl).
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { JWK } from "jose";
@@ -24,8 +25,14 @@ const log = logger("browser");
 
 /** A session goes to the browser machine only within this long after the assistant was last throttled. */
 export const THROTTLE_WINDOW_MS = 60 * 60_000;
-/** After a start that failed, sessions run here for this long. */
+/** After a start that failed, sessions run here for this long (not while throttled now). */
 export const BACKOFF_MS = 10 * 60_000;
+/** Throttled now: a throttled window ended within this (the meter looks every 10 s). */
+export const THROTTLED_NOW_MS = 60_000;
+/** Throttled now, a start that failed for a while (not a refusal for credit) is asked again for about this long. */
+export const RETRY_MS = 60_000;
+/** The pause between two such asks. */
+export const RETRY_EVERY_MS = 2000;
 /** No activity for this long: the logins come back and the browser machine may be suspended. */
 export const BROWSER_IDLE_MS = 60_000;
 /** The cloud's answer to a start, at most (it waits for the machine itself up to 20 s). */
@@ -124,6 +131,8 @@ export interface BrowserMachineOptions {
   reconnectMs?: number;
   /** How often the idle check runs (default 5 s). */
   checkEveryMs?: number;
+  retryMs?: number;
+  retryEveryMs?: number;
 }
 
 /** Signed requests to one browser machine. */
@@ -232,6 +241,12 @@ export class BrowserMachines {
     }
   }
 
+  /** A throttled window ended within the last minute: Chrome here would crawl. */
+  throttledNow(): boolean {
+    const t = this.state.lastThrottledAt;
+    return t !== undefined && this.now() - t < THROTTLED_NOW_MS;
+  }
+
   /** Why a new session runs here, or undefined when it goes to the browser machine. */
   localReason(): string | undefined {
     if (!this.o.hosted()) return "not hosted";
@@ -240,13 +255,16 @@ export class BrowserMachines {
     if (t === undefined || now - t >= (this.o.windowMs ?? THROTTLE_WINDOW_MS)) return "not throttled lately";
     const c = this.state.credit;
     if ((c && c.usedSeconds >= c.creditSeconds) || this.state.creditOut) return "no browser credit left";
-    if (this.state.failedAt !== undefined && now - this.state.failedAt < (this.o.backoffMs ?? BACKOFF_MS)) return "a start failed lately";
+    if (this.state.failedAt !== undefined && now - this.state.failedAt < (this.o.backoffMs ?? BACKOFF_MS) && !this.throttledNow())
+      return "a start failed lately";
     return undefined;
   }
 
   /**
-   * A new session: on the browser machine when it should and can (an Engine), else undefined (run it here). Never
-   * throws: every failure is logged, counted and means local, silently.
+   * A new session: on the browser machine when it should and can (an Engine), else undefined (run it here). A failure
+   * is logged, counted and means local, silently; but while throttled now, a start that failed (anything but a refusal
+   * for credit) is asked again, the same session, for about a minute, and then this throws: the action fails, and the
+   * next one asks again.
    */
   async open(): Promise<Engine | undefined> {
     const why = this.localReason();
@@ -255,28 +273,45 @@ export class BrowserMachines {
       return undefined;
     }
     const sessionId = crypto.randomUUID();
+    const until = Date.now() + (this.o.retryMs ?? RETRY_MS);
     let grant: BrowserGrant | undefined;
-    try {
-      grant = await this.grant("new", sessionId);
-      await this.o.allowAddress?.(grant.address);
-      const client = MachineClient.of(this.o.aid, grant, this.o.fetch);
-      const chromium = await this.waitForAgent(client);
-      await this.openSession(client, sessionId);
-      const engine = new RemoteEngine(this, client, sessionId);
-      this.current = engine;
-      log.info("browser session: on the browser machine", { sessionId, chromium });
-      return engine;
-    } catch (err) {
-      if (err instanceof CreditOutError) {
-        log.info("browser machine: no credit, local");
+    for (;;) {
+      try {
+        grant = await this.grant("new", sessionId);
+        await this.o.allowAddress?.(grant.address);
+        const client = MachineClient.of(this.o.aid, grant, this.o.fetch);
+        const chromium = await this.waitForAgent(client);
+        await this.openSession(client, sessionId);
+        const engine = new RemoteEngine(this, client, sessionId);
+        this.current = engine;
+        log.info("browser session: on the browser machine", { sessionId, chromium });
+        return engine;
+      } catch (err) {
+        if (err instanceof CreditOutError) {
+          log.info("browser machine: no credit, local");
+          return undefined;
+        }
+        this.failures++;
+        const reason = err instanceof Error ? err.message : String(err);
+        if (this.throttledNow()) {
+          if (Date.now() < until) {
+            log.warn("browser machine: couldn't start, asking again (throttled here)", { reason });
+            await Bun.sleep(this.o.retryEveryMs ?? RETRY_EVERY_MS);
+            continue;
+          }
+          log.warn("browser machine: couldn't start; not local while throttled", { reason });
+          if (grant) void this.idle(sessionId, true, this.now());
+          throw new Error(
+            "The browser couldn't start: this assistant's machine is short of CPU right now and its browser machine didn't come up in time. Try again.",
+            { cause: err },
+          );
+        }
+        this.save({ failedAt: this.now() });
+        log.warn("browser machine: couldn't start, local", { reason });
+        // Started but not usable: it may be suspended again.
+        if (grant) void this.idle(sessionId, true, this.now());
         return undefined;
       }
-      this.failures++;
-      this.save({ failedAt: this.now() });
-      log.warn("browser machine: couldn't start, local", { reason: err instanceof Error ? err.message : String(err) });
-      // Started but not usable: it may be suspended again.
-      if (grant) void this.idle(sessionId, true, this.now());
-      return undefined;
     }
   }
 

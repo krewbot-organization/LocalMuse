@@ -1809,13 +1809,18 @@ Messages and container behaviour:
     the first page and stops when none is left; workers' pages are in it too) runs on the browser machine only if
     the assistant was throttled in the last 60 minutes (CPU steal ≥ 30% of a 10-second window, read from its own
     `/proc/stat`; the time is kept on the volume, so a sleep counts towards the hour), browser credit remains, and
-    no start failed in the last 10 minutes. A session never moves: no reloads, no broken connections, no change of
-    outbound address while a page is open. The person's own Chrome (a Mac) is never involved; a Mac is unchanged.
+    no start failed in the last 10 minutes (unless throttled right now). A session never moves: no reloads, no
+    broken connections, no change of outbound address while a page is open. The person's own Chrome (a Mac) is
+    never involved; a Mac is unchanged.
   - **Asked through the gateway link**: `lm-browser-start` (`open`: `new` or `resume`, with a one-time key the
     grant is encrypted to: the machine's private address, its generation and a per-assistant key),
     `lm-browser-idle` (`done` when the session ended), and each heartbeat's `browser: {sessionId, active}`, whose
     answer carries the credit. **Any failure** (a refusal, 25 s without an answer, the machine's agent silent for
     15 s, a refused key): the session runs on the assistant, silently, and the server counts it in its metrics.
+    **Except while the assistant is throttled right now** (a throttled window in the last 60 s), when its own
+    Chrome would crawl: anything but a refusal (no credit, or any other) is asked again, the same session, every
+    2 s for about 60 s in all; still failing, the action fails and the next one asks again (no 10-minute wait). A
+    refusal still means the assistant's own Chrome, and a session already running there stays there.
   - **The agent** on the browser machine listens on its private address, port 8801, and refuses every request not
     signed with the per-assistant key (HMAC over the assistant, generation, method, path, time and a one-time
     nonce; the key never crosses the network and lives in the server's own state, never readable by the agent's

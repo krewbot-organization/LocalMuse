@@ -142,7 +142,7 @@ export interface BrowsersOptions {
   /**
    * A hosted assistant's browser machine (browser-machine.ts): asked once per session, when the engine starts, whether
    * this session runs there (an engine) or here (undefined); a session never moves. `local` wraps the engine
-   * started here.
+   * started here. It throws when the session may run neither there nor here (the action fails; the next one asks again).
    */
   machine?: { open(): Promise<Engine | undefined>; local(engine: Engine): Engine };
 }

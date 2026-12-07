@@ -136,11 +136,12 @@ describe("where a new session runs", () => {
     expect(cloud.calls).toHaveLength(0);
   });
 
-  test("a refusal means here, silently, and no other try for 10 minutes", async () => {
-    let answer: BrowserGrant | { error: string; credit?: ReturnType<typeof credit> } = { error: "not available yet" };
+  test("not throttled right now: a refusal means here, silently, and no other try for 10 minutes", async () => {
+    let answer: BrowserGrant | { error: string; credit?: ReturnType<typeof credit> } = { error: "try_later" };
     const cloud = fakeCloud(() => answer);
     const { m, clock } = machines(cloud);
     m.throttled(clock.t);
+    clock.t += 2 * MIN;
     expect(await m.open()).toBeUndefined();
     expect(m.failures).toBe(1);
     clock.t += 9 * MIN;
@@ -178,10 +179,11 @@ describe("where a new session runs", () => {
     }
   });
 
-  test("no answer in time, an agent that doesn't answer, or one with another key: here, and the machine may sleep again", async () => {
+  test("not throttled right now: no answer in time, an agent that doesn't answer, or one with another key: here, and the machine may sleep again", async () => {
     const silent = fakeCloud(() => "never");
     const a = machines(silent, { startTimeoutMs: 200 });
     a.m.throttled(a.clock.t);
+    a.clock.t += 2 * MIN;
     const t0 = Date.now();
     expect(await a.m.open()).toBeUndefined();
     expect(Date.now() - t0).toBeLessThan(1500);
@@ -190,14 +192,63 @@ describe("where a new session runs", () => {
     const wrongKey = fakeCloud(() => grant);
     const b = machines(wrongKey, { agentTimeoutMs: 600 });
     b.m.throttled(b.clock.t);
+    b.clock.t += 2 * MIN;
     expect(await b.m.open()).toBeUndefined();
     expect(wrongKey.kinds()).toEqual(["lm-browser-start:new", "lm-browser-idle:true"]);
 
     const gone = fakeCloud(() => ({ ...grant, key: KEY, port: 9 }));
     const c = machines(gone, { agentTimeoutMs: 500 });
     c.m.throttled(c.clock.t);
+    c.clock.t += 2 * MIN;
     expect(await c.m.open()).toBeUndefined();
     expect(c.m.failures).toBe(1);
+  });
+
+  test("throttled right now, try_later: asked again with the same session until it comes up, never here", async () => {
+    const { grant } = await startAgent();
+    const answers: (BrowserGrant | { error: string } | "never")[] = [{ error: "try_later" }, "never", grant];
+    const cloud = fakeCloud(() => answers.shift()!);
+    const { m, clock } = machines(cloud, { startTimeoutMs: 200, retryEveryMs: 10 });
+    m.throttled(clock.t);
+    const e = await m.open();
+    expect(e).toBeInstanceOf(RemoteEngine);
+    const ids = cloud.calls.filter((c) => c.kind === "lm-browser-start").map((c) => c.claims.sessionId);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(1);
+    await e!.close();
+  });
+
+  test("throttled right now, still failing after the retries: no Chrome here, the action fails, the next one asks again", async () => {
+    const cloud = fakeCloud(() => ({ error: "try_later" }));
+    const { m, clock } = machines(cloud, { retryMs: 300, retryEveryMs: 50 });
+    m.throttled(clock.t);
+    let launched = 0;
+    const browsers = new Browsers({
+      profileDir: join(tmp(), "browser"),
+      events: { publish() {} } as unknown as EventHub,
+      launch: async () => {
+        launched++;
+        throw new Error("no Chrome here in this test");
+      },
+      machine: m,
+    });
+    await expect(browsers.openPage("chat", "https://example.com")).rejects.toThrow("browser machine didn't come up");
+    const first = cloud.calls.length;
+    expect(first).toBeGreaterThan(1);
+    // Not the 10 minutes' lockout: the next action asks the browser machine again.
+    clock.t += 30_000;
+    await expect(browsers.openPage("chat", "https://example.com")).rejects.toThrow("browser machine didn't come up");
+    expect(cloud.calls.length).toBeGreaterThan(first);
+    expect(launched).toBe(0);
+    await browsers.stop();
+  });
+
+  test("throttled right now, refused for credit: here at once", async () => {
+    const cloud = fakeCloud(() => ({ error: "no_credit" }));
+    const { m, clock } = machines(cloud, { retryEveryMs: 10 });
+    m.throttled(clock.t);
+    expect(await m.open()).toBeUndefined();
+    expect(cloud.calls).toHaveLength(1);
   });
 });
 
@@ -282,7 +333,7 @@ describe("a browser-machine session", () => {
     await e.close();
   });
 
-  test("the browser machine lost mid-session: the agent gets a clear error, the next session runs here", async () => {
+  test("the browser machine lost mid-session: the agent gets a clear error, the next session (not throttled now) runs here", async () => {
     const { agent, grant } = await startAgent();
     const { m, clock } = machines(fakeCloud(() => grant));
     m.throttled(clock.t);
@@ -295,6 +346,8 @@ describe("a browser-machine session", () => {
     expect(String(err)).toContain(MACHINE_LOST);
     expect(closed).toBe(true);
     expect(m.remote).toBeUndefined();
+    // No longer throttled right now: the next session runs here (throttled now, it would ask again).
+    clock.t += 2 * MIN;
     expect(await m.open()).toBeUndefined();
   });
 
