@@ -847,6 +847,7 @@ struct SettingsPageView: View {
                 Text("Models on \(mac)")
             } footer: {
                 Text("Tested with KrewBot and picked for \(mac)'s memory (\(Int(local.memoryGB)) GB). One model does everything: chats, check-ins, Feed and titles.")
+                    .leadingFooter()
             }
             Section {
                 Toggle("Keep the model loaded", isOn: Binding(get: { local.keepLoaded },
@@ -855,6 +856,7 @@ struct SettingsPageView: View {
                     .accessibilityIdentifier("localModel.keepLoaded")
             } footer: {
                 Text("Replies start at once. Off: the model leaves memory after 10 minutes without use, and the next reply waits while it loads again.")
+                    .leadingFooter()
             }
         }
     }
@@ -870,6 +872,18 @@ struct SettingsPageView: View {
         Task {
             do { try await work() } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+private extension Text {
+    /// A footer whose lines start at the rows' text, on the Mac too, where a grouped form lays a footer of several
+    /// short lines out on the right. The inset is the form's for row content. iOS lays them out so already.
+    @ViewBuilder func leadingFooter() -> some View {
+        #if os(macOS)
+        multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10)
+        #else
+        self
+        #endif
     }
 }
 
