@@ -329,6 +329,23 @@ describe("a browser-machine session", () => {
     await e.close();
   });
 
+  test("logins changed here since the session started (a local session meanwhile): its copy never overwrites them", async () => {
+    const { grant } = await startAgent();
+    const first = machines(fakeCloud(() => grant));
+    writeFileSync(join(first.profile, "Default", "LocalStorage"), "v1");
+    first.m.throttled(first.clock.t);
+    const old = (await first.m.open())!;
+    await old.cdp.send("Test.login", { value: "over there" });
+    // The server lost that session; a local one then changed the logins here.
+    writeFileSync(join(first.profile, "Default", "LocalStorage"), "newer here");
+    first.m.save({ version: first.m.version + 1 });
+    const again = new BrowserMachines({ ...first.m.o });
+    const e = (await again.open())!;
+    expect(readFileSync(join(first.profile, "Default", "LocalStorage"), "utf8")).toBe("newer here");
+    expect((await read(e)).localStorage).toBe("newer here");
+    await e.close();
+  });
+
   test("the key check: unsigned, another key, a replay or a stale time are refused", async () => {
     const { grant } = await startAgent();
     const base = `http://127.0.0.1:${grant.port}`;
@@ -473,6 +490,32 @@ describe("the assistant going to sleep", () => {
     expect(at("flush")).toBeLessThan(at("lm-idle"));
     expect(cloud.calls.find((c) => c.kind === "lm-heartbeat")?.claims.browser).toMatchObject({ sessionId: (e as RemoteEngine).sessionId });
     await e.close();
+  });
+});
+
+describe("the assistant going to sleep with the browser in use", () => {
+  test("activity during the logins' pull (a live view): still marked suspended and the cloud told", async () => {
+    const { grant } = await startAgent();
+    const cloud = fakeCloud(() => grant);
+    const opened: { engine?: RemoteEngine } = {};
+    const clock = { t: 1_800_000_000_000 };
+    const { m } = machines(cloud, {
+      clock,
+      fetch: (async (url: string, init: RequestInit) => {
+        const r = await fetch(url, init);
+        if (String(url).endsWith("/v1/logins")) {
+          clock.t += 1000;
+          opened.engine?.touch();
+        }
+        return r;
+      }) as typeof fetch,
+    });
+    m.throttled(clock.t);
+    const engine = (opened.engine = (await m.open()) as RemoteEngine);
+    await m.beforeSleep();
+    expect(engine.isSuspended).toBe(true);
+    expect(cloud.kinds()).toEqual(["lm-browser-start:new", "lm-browser-idle:false"]);
+    await engine.close();
   });
 });
 
