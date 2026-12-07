@@ -105,6 +105,13 @@ the receiver's code) `0400` and owned by `krewbot`, since
 some hosts write them world-readable, and the policy file and the machine's generation
 (`/run/krewbot/generation`, which the server signs into every message to the gateway) `0444` root's: `agent`
 can read neither key nor change the policy.
+Before anything else touches `/data`, a hosted machine encrypts its volume (`container/volume.sh`): the volume
+moves to a root-only mount and a gocryptfs folder on it is mounted over `/data`, unlocked with
+`/run/secrets/krewbot_key`, so the volume and its snapshots hold only ciphertext. A plain volume from before is
+moved in on the first boot, one file at a time (resumable). Without the key, or if the folder can't be opened or
+the move fails, the machine doesn't start. Plain files found after the move can only come from an older image
+started on the volume (a rollback): they go to a dated `.krewbot-plain-…` folder inside, never over the encrypted
+ones. Self-hosted containers are unchanged. `container/volume-test.sh` tests it in Docker with a real FUSE mount.
 
 ## The browser machine (hosted)
 
