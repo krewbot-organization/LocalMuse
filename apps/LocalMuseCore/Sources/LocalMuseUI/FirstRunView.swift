@@ -112,13 +112,13 @@ public struct FirstRunView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             aiRow(.opencodeFree, logos: [], "Use free models", "No account needed.", note: ModelProvider.freeModelsNote)
                             aiRow(.claudeSubscription, logos: ["claude", "openai"], "Use my subscription", "Claude or ChatGPT, or an API key.")
-                            if let local { aiRow(.macLocal, logos: [], ModelProvider.macLocal.label, local.pitch, symbol: "laptopcomputer", off: !local.available) }
+                            if let local { aiRow(.macLocal, logos: [], ModelProvider.macLocal.label, local.pitch, symbol: "laptopcomputer") }
                         }
                     } else {
                         HStack(alignment: .top, spacing: 14) {
                             aiChoice(.opencodeFree, logos: [], "Use free models", "No account or subscription needed.", note: ModelProvider.freeModelsNote)
                             aiChoice(.claudeSubscription, logos: ["claude", "openai"], "Use my AI subscription", "Claude or ChatGPT, or an API key.")
-                            if let local { aiChoice(.macLocal, logos: [], ModelProvider.macLocal.label, local.pitch, symbol: "laptopcomputer", off: !local.available) }
+                            if let local { aiChoice(.macLocal, logos: [], ModelProvider.macLocal.label, local.pitch, symbol: "laptopcomputer") }
                         }
                         .fixedSize(horizontal: false, vertical: true)
                     }
@@ -191,9 +191,9 @@ public struct FirstRunView: View {
         }
     }
 
-    /// One choice as a full-width row (iPhone); its note sits under the row. `off`: greyed, its detail says why.
+    /// One choice as a full-width row (iPhone); its note sits under the row.
     private func aiRow(_ provider: ModelProvider, logos: [String], _ title: String, _ detail: String, note: String? = nil,
-                       symbol: String = "gift", off: Bool = false) -> some View {
+                       symbol: String = "gift") -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { pick(provider) } label: {
                 HStack(spacing: 14) {
@@ -213,8 +213,6 @@ public struct FirstRunView: View {
             }
             .buttonStyle(.plain)
             .museCard(padding: 0)
-            .disabled(off)
-            .opacity(off ? 0.5 : 1)
             .accessibilityIdentifier("firstrun.\(provider.rawValue)")
             if let note {
                 Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6)
@@ -224,7 +222,7 @@ public struct FirstRunView: View {
 
     /// One of the two big choices on the first screen, like the Mac app's Host / Connect choice.
     private func aiChoice(_ provider: ModelProvider, logos: [String], _ title: String, _ detail: String, note: String? = nil,
-                          symbol: String = "gift", off: Bool = false) -> some View {
+                          symbol: String = "gift") -> some View {
         Button { pick(provider) } label: {
             VStack(alignment: .leading, spacing: 10) {
                 choiceIcon(logos, symbol: symbol, size: 50)
@@ -240,8 +238,6 @@ public struct FirstRunView: View {
         }
         .buttonStyle(.plain)
         .museCard()
-        .disabled(off)
-        .opacity(off ? 0.5 : 1)
         .accessibilityIdentifier("firstrun.\(provider.rawValue)")
     }
 

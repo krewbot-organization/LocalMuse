@@ -611,12 +611,6 @@ struct ModelFields: View {
         return shown == .others ? offered.filter { ![.claudeSubscription, .chatgptSubscription, .opencodeFree, .macLocal].contains($0) } : []
     }
 
-    /// This Mac can't run a model: its tile is greyed, with the reason.
-    private var macUnavailable: String? {
-        guard let local = session?.info?.localModel, !local.available else { return nil }
-        return local.reason ?? "This Mac can't run a model."
-    }
-
     @ViewBuilder private var fields: some View {
         // The providers as tiles with their logos (a plain menu didn't say whose plan or key goes where).
         // Two even columns on the iPhone; on the Mac as many as fit. Every tile the same height, whether its name
@@ -638,14 +632,9 @@ struct ModelFields: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(p == .macLocal && macUnavailable != nil)
-                .opacity(p == .macLocal && macUnavailable != nil ? 0.5 : 1)
                 .accessibilityLabel(p.label)
                 .accessibilityAddTraits(choice.provider == p ? .isSelected : [])
             }
-        }
-        if providers.contains(.macLocal), let macUnavailable {
-            Text("\(ModelProvider.macLocal.label): \(macUnavailable)").font(.caption).foregroundStyle(.secondary)
         }
         }
         if choice.provider == .macLocal, let local = session?.info?.localModel {

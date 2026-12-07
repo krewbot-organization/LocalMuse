@@ -18,7 +18,7 @@
 // "sleepmac:<text>" streams <text> slowly while the Mac running it goes to sleep and, 45 s later, wakes
 // (system.willSleep / system.didWake). --phone pairs an iPhone too (`phoneToken`), for tests that run as one.
 // --first-run leaves setup undone (the apps show the first run); --container runs it as a server with no Mac
-// (a hosted assistant's layout and behaviour). --mac-model offers Run on this Mac as a 24 GB Apple Silicon Mac would.
+// (a hosted assistant's layout and behaviour). --mac-model offers Run on this Mac as a 32 GB Apple Silicon Mac would.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { InProcessClock } from "../../src/core/wake-clock.ts";
@@ -34,11 +34,11 @@ const t = await startTestServer({
   tailnet: process.argv.includes("--tailnet"),
   // Asked for: the seeded live browser starts a real Chrome on this machine.
   allowBrowser: seedBrowser,
-  // --mac-model: Run on this Mac offered, as on a 24 GB Apple Silicon Mac (llama-server stood in for).
+  // --mac-model: Run on this Mac offered, as on a 32 GB Apple Silicon Mac (llama-server stood in for).
   ...(process.argv.includes("--mac-model")
     ? {
         localModel: {
-          hardware: { appleSilicon: true, memoryGB: 24, gpuLimitBytes: 16 * 2 ** 30 },
+          hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
           binary: join(import.meta.dir, "fake-llama-server.ts"),
         },
       }

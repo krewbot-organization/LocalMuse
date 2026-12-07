@@ -1005,7 +1005,7 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     }
     /// This server's Mac can run the model.
     public var available: Bool
-    /// Why it can't ("Needs an Apple Silicon Mac with 16 GB of memory or more").
+    /// Why it can't ("Run on this Mac needs an Apple Silicon Mac with 32 GB of memory or more."); the apps then hide it.
     public var reason: String?
     public var memoryGB: Double
     /// The model picked for this Mac.

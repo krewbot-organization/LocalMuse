@@ -62,7 +62,7 @@
  },
  "localModel": {
   "available": true,
-  "memoryGB": 24,
+  "memoryGB": 32,
   "recommended": "gemma-4-26b-a4b",
   "models": [
    {

@@ -48,7 +48,7 @@ beforeAll(async () => {
   t = await startTestServer({
     configureModel: false,
     localModel: {
-      hardware: { appleSilicon: true, memoryGB: 24, gpuLimitBytes: 16 * 2 ** 30 },
+      hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
       binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
     },
   });
@@ -62,7 +62,7 @@ afterAll(async () => {
 describe("Run on this Mac", () => {
   test("offered with this Mac's pick; choosing it downloads, checks and loads the model without waiting", async () => {
     const before = await info();
-    expect(before).toMatchObject({ available: true, memoryGB: 24, recommended: "test", state: "idle", keepLoaded: true });
+    expect(before).toMatchObject({ available: true, memoryGB: 32, recommended: "test", state: "idle", keepLoaded: true });
     expect(before.models).toEqual([expect.objectContaining({ id: "test", downloaded: false, fits: true, advised: true })]);
     // A half-finished download from an earlier run is resumed with a range.
     await Bun.write(join(modelsDir(), "tiny.gguf.part"), weights.subarray(0, 1000));

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { advised, fits, gpuLimit, LOCAL_MODELS, recommended } from "../../src/runtime/local/models.ts";
+import { advised, fits, gpuLimit, LOCAL_MODELS, recommended, UNAVAILABLE } from "../../src/runtime/local/models.ts";
 import { LocalModel, modelServerUrlProblem, NO_ROOM } from "../../src/runtime/local/local-model.ts";
 import { startLlama } from "../../src/runtime/local/llama-server.ts";
 import { download, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
@@ -216,7 +216,7 @@ test("a call that waited for the load: the model shows as loading until that cal
     keepLoaded: () => true,
     changed() {},
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
-    hardware: { appleSilicon: true, memoryGB: 24, gpuLimitBytes: 16 * GB },
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
     first: () => true,
     activity() {},
   });
@@ -241,6 +241,32 @@ test("a call that waited for the load: the model shows as loading until that cal
   }
 }, 30_000);
 
+test("Run on this Mac is offered only on Apple Silicon with 32 GB or more; there, every model stays listed", () => {
+  const on = (hardware: { appleSilicon: boolean; memoryGB: number; gpuLimitBytes: number }) =>
+    new LocalModel({
+      dataDir: mkdtempSync(join(tmpdir(), "lm-offer-")),
+      runsOn: () => "mac",
+      active: () => false,
+      modelId: () => undefined,
+      keepLoaded: () => true,
+      changed() {},
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      hardware,
+      first: () => true,
+      activity() {},
+    });
+  for (const hw of [mac(24), { ...mac(64), appleSilicon: false }]) {
+    const lm = on(hw);
+    expect([lm.info().available, lm.info().reason]).toEqual([false, UNAVAILABLE]);
+    expect(() => lm.choose(undefined)).toThrow(UNAVAILABLE);
+    lm.stop();
+  }
+  const lm = on(mac(32));
+  expect([lm.info().available, lm.info().recommended, lm.info().models.length]).toEqual([true, "gemma-4-26b-a4b", LOCAL_MODELS.length]);
+  expect(lm.choose("qwen3.5-9b")).toBe("qwen3.5-9b");
+  lm.stop();
+});
+
 // The download runs on any network; without room on the disk it ends in an error the next message tries again
 // (it used to pause for an answer the apps had no button for).
 test("a download without room on the disk ends in an error, not a pause", async () => {
@@ -255,7 +281,7 @@ test("a download without room on the disk ends in an error, not a pause", async 
     keepLoaded: () => true,
     changed() {},
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
-    hardware: { appleSilicon: true, memoryGB: 24, gpuLimitBytes: 1e18 },
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 1e18 },
     first: () => true,
     activity() {},
   });

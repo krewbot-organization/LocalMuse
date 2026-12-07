@@ -24,9 +24,12 @@ export interface LocalModelSpec {
 
 /** Where the weights are downloaded from; KREWBOT_LOCAL_MODEL_BASE_URL overrides it (testing, e.g. a Hugging Face resolve URL). */
 export const MODEL_BASE_URL = "https://models.krewbot.com/llm/";
-/** Below this much memory "Run on this Mac" isn't offered. */
-export const MIN_MEMORY_GB = 16;
-export const UNAVAILABLE = "Needs an Apple Silicon Mac with 16 GB of memory or more";
+/**
+ * Below this much memory "Run on this Mac" isn't offered at all (the apps hide it): on a smaller Mac a model and
+ * macOS, Chrome and KrewBot don't leave room to work. The tiers below it stay listed as manual picks.
+ */
+export const MIN_MEMORY_GB = 32;
+export const UNAVAILABLE = "Run on this Mac needs an Apple Silicon Mac with 32 GB of memory or more.";
 
 // Tiers from the base-M2 benchmark and public ones: per tier, the strongest tool-caller that stays responsive and
 // leaves memory for macOS, Chrome and KrewBot, kept loaded with two conversations at once. Files and SHA-256s are

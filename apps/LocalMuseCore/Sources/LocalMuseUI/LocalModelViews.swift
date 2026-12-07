@@ -8,16 +8,16 @@ extension LocalModelInfo {
     /// Offered on this assistant: never hosted (no GPU there; the server refuses it too), nor by a server from before
     /// it. "Run on this Mac" needs a Mac: not on a container.
     static func offers(_ provider: ModelProvider, in info: ServerInfo?) -> Bool {
-        guard let info, info.localModel != nil, info.hosted != true else { return false }
-        return provider != .macLocal || !info.headless
+        guard let info, let local = info.localModel, info.hosted != true else { return false }
+        // A Mac that can't run it (Intel, under 32 GB) isn't offered it at all: hidden, not greyed.
+        return provider != .macLocal || (!info.headless && local.available)
     }
 
     /// The first-run card's words: web search, browsing and apps still reach the internet.
     static let privacyNote = "Private and free: the model runs on this Mac."
 
-    /// The first run's line: what it costs to start, or why this Mac can't.
+    /// The first run's line: what it costs to start.
     var pitch: String {
-        guard available else { return reason ?? "This Mac can't run a model." }
         guard let m = model(nil), !m.downloaded else { return "Private and free. Runs on this Mac." }
         return "Private and free. Needs a \(Self.size(m.sizeBytes)) download."
     }
