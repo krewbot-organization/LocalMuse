@@ -180,8 +180,6 @@ import { Telemetry, type NameFinder } from "./telemetry/telemetry.ts";
 import { VERSION } from "./core/version.ts";
 import { systemBin } from "./core/system-bin.ts";
 
-/** How long a task's browser stays open after the assistant last used it, once its reply ended. */
-const KEEP_AFTER_REPLY_MS = 10 * 60_000;
 const log = logger("app");
 /** The shortest a hosted assistant's repeating schedule may repeat (decided 2026-11-13). */
 export const HOSTED_MIN_SCHEDULE_MS = 15 * 60_000;
@@ -1374,8 +1372,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const internalBase = `http://127.0.0.1:${ports.internal}`;
   late.internalBase = internalBase;
 
-  // The minute-later checks of chats gone idle (chatIdle below): stop clears them.
-  const idleChecks = new Set<ReturnType<typeof setTimeout>>();
   const usage = new Usage(db, userTimeZone);
   services.usage = usage;
   const metrics = new Metrics(usage, {
@@ -1507,28 +1503,17 @@ export async function startApp(opts: AppOptions): Promise<App> {
     sawPlatform: (p) => {
       if (kvGet(db, LAST_PLATFORM) !== p) kvSet(db, LAST_PLATFORM, p);
     },
-    // The task is done for now: its browsers close (those waiting on the user stay, see closeFinished).
+    // The reply is sent: its browsers close at once (owner, 2026-12-07: an open page keeps a hosted assistant's
+    // browser machine running), except those the agent kept open and those waiting on the user (see closeFinished).
     chatIdle: async (chatId) => {
       // A login card still open in the chat (e.g. the first try didn't log in): its browser waits on the user.
-      const close = (idleMs?: number) => {
-        const waiting = new Set(
-          services.chats
-            .listMessages(chatId, { limit: 200 })
-            .messages.flatMap((m) => m.parts)
-            .flatMap((p) => (p.type === "card" && p.card === "browser_login" && !p.done && p.login ? [p.login.browserId] : [])),
-        );
-        return browsers.closeFinished(chatId, (id) => waiting.has(id), idleMs);
-      };
-      // Ten minutes after its last use, once the chat isn't working (changed 2026-11-18 from a minute; with or
-      // without browser-harness):
-      // a task that goes on in the next reply (an approval, a follow-up) finds its browser still open.
-      // shortcut: one check ten minutes after the chat goes idle; one used later is left to the 15-minute sweep.
-      // Cleared when the app stops (idleChecks).
-      const later = setTimeout(() => {
-        idleChecks.delete(later);
-        void (services.turns?.isBusy(chatId) ? undefined : close(KEEP_AFTER_REPLY_MS));
-      }, KEEP_AFTER_REPLY_MS + 1_000);
-      idleChecks.add(later);
+      const waiting = new Set(
+        services.chats
+          .listMessages(chatId, { limit: 200 })
+          .messages.flatMap((m) => m.parts)
+          .flatMap((p) => (p.type === "card" && p.card === "browser_login" && !p.done && p.login ? [p.login.browserId] : [])),
+      );
+      await browsers.closeFinished(chatId, (id) => waiting.has(id));
     },
   });
 
@@ -2201,9 +2186,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
         }
       };
       clearInterval(ticker);
-      // A minute-later browser check left pending would run on the closed database (and in tests, in another test).
-      for (const t of idleChecks) clearTimeout(t);
-      idleChecks.clear();
       stopPush();
       await step("schedules", () => services.schedules.stop());
       await step("check-in", () => services.checkIn.stop());

@@ -73,6 +73,8 @@ interface Open {
   challenge?: string;
   /** The task is done, but the user was watching it: it closes when they stop. */
   finished?: boolean;
+  /** The agent kept it open past its turn's end (browser_keep_open), and why: decided again at the next turn's end. */
+  keep?: string;
   /** Its "I need you in the browser" cards still open (message ids): done once the user hands it back. */
   cards?: string[];
   /** While the user has it: what they did (counts only, never what they typed), for the log and the agent. */
@@ -344,7 +346,7 @@ export class Browsers {
           this.list(chatId)
             .map((x) => x.id)
             .join(", ") || "none"
-        }. A browser closes ten minutes after it was last used once you've answered (one waiting on the user, after 30 minutes), even if the user still sees it on a screen: tell them it closed, and open the page again if the task still needs it.`,
+        }. A browser closes when you answer unless you kept it open (browser_keep_open), and one kept or waiting on the user closes after 15 minutes unused (waiting on the user: 30), even if the user still sees it on a screen: tell them it closed, and open the page again if the task still needs it.`,
       );
     if (b.takenOver) throw new Error(`The user is using browser ${id} right now. Wait until they hand it back; you'll be told.`);
     b.lastUsedAt = this.now();
@@ -370,6 +372,13 @@ export class Browsers {
     if (cardMessageId) (b.cards ??= []).push(cardMessageId);
   }
 
+  /** The agent keeps the page open past its turn's end, for a reason (the user will likely look at it, the task goes on there). */
+  keepOpen(id: string, chatId: string, reason: string): void {
+    this.forAgent(id, chatId);
+    this.open.get(id)!.keep = reason;
+    log.info("the agent kept a browser open", { id, chatId });
+  }
+
   /** Nothing waits on it any more (its card was skipped): it closes with the turn, unless the agent uses it. */
   release(id: string): void {
     const b = this.open.get(id);
@@ -391,32 +400,33 @@ export class Browsers {
   }
 
   /**
-   * The chat's turn is over: its browsers are done and close, except those waiting on the user (a bot
-   * check, the user using it, a login or approval card; `waitingOnUser` names those with a card still
-   * open in the chat). Those close once the task is picked up and finished, or when they expire.
-   * Returns the ids closed.
+   * The chat's turn is over (its reply is sent): its browsers are done and close, except those the agent kept open
+   * (browser_keep_open, decided again at the next turn's end) and those waiting on the user (a bot check, the user
+   * using it, a login or approval card; `waitingOnUser` names those with a card still open in the chat). Those close
+   * once the task is picked up and finished, or when they expire. With none left, the engine stops (on a hosted
+   * assistant that ends the browser machine's session). Returns the ids closed.
    */
-  async closeFinished(chatId: string, waitingOnUser: (id: string) => boolean = () => false, idleMs = 0): Promise<string[]> {
+  async closeFinished(chatId: string, waitingOnUser: (id: string) => boolean = () => false): Promise<string[]> {
     const now = this.now();
-    const done = [...this.open.values()].filter(
-      (b) =>
-        b.chatId === chatId &&
-        !b.takenOver &&
-        !b.challenge &&
-        (b.heldUntil ?? 0) <= now &&
-        !waitingOnUser(b.id) &&
-        b.lastUsedAt <= now - idleMs,
-    );
+    const done = [...this.open.values()].filter((b) => {
+      if (b.chatId !== chatId) return false;
+      const kept = b.keep !== undefined;
+      b.keep = undefined;
+      return !kept && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= now && !waitingOnUser(b.id);
+    });
     // One the user is watching doesn't go blank under them: it closes when they stop watching.
     for (const b of done) if (watched(b)) b.finished = true;
     const closing = done.filter((b) => !watched(b));
     for (const b of closing) await this.close(b.id);
     if (closing.length) log.info("closed the finished task's browsers", { chatId, ids: closing.map((b) => b.id) });
+    await this.stopIfUnused();
     return closing.map((b) => b.id);
   }
 
   private async closeIfFinished(b: Open): Promise<void> {
-    if (b.finished && !watched(b) && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= this.now()) await this.close(b.id);
+    if (!b.finished || watched(b) || b.takenOver || b.challenge || (b.heldUntil ?? 0) > this.now()) return;
+    await this.close(b.id);
+    await this.stopIfUnused();
   }
 
   setTakenOver(id: string, takenOver: boolean): BrowserInfo {
@@ -907,7 +917,11 @@ export class Browsers {
         await this.close(b.id);
       }
     }
-    // No pages: let Chromium go (the profile keeps the cookies).
+    await this.stopIfUnused();
+  }
+
+  /** No pages: let Chromium go (the profile keeps the cookies). */
+  private async stopIfUnused(): Promise<void> {
     const keep = await this.context?.then((e) => e.keepAlive).catch(() => false);
     if (!this.open.size && !this.opening && this.context && !keep) {
       const ctx = this.context;
