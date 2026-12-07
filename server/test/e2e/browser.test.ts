@@ -933,9 +933,11 @@ describe("browsers for workers", () => {
   }, 120_000);
 
   test("past one whole wait its row still says it waits, not Running between two waits", async () => {
-    // All five taken by the chat's own agent (the last test closed one).
-    const taken = (await t.host.call("browsers.list", {})).browsers.length;
-    for (let i = taken; i < 5; i++) t.app.services.browsers.hold((await t.app.services.browsers.openPage(t.mainChatId, at("/shop"))).id);
+    // All five taken by the chat's own agent (the last test closed one), and kept: the chat's reply ("Started.")
+    // closes its agent's pages that aren't kept, which would free one before the worker asks.
+    const taken = (await t.host.call("browsers.list", {})).browsers;
+    for (const b of taken) t.app.services.browsers.hold(b.id);
+    for (let i = taken.length; i < 5; i++) t.app.services.browsers.hold((await t.app.services.browsers.openPage(t.mainChatId, at("/shop"))).id);
     t.fake.enqueue(
       {
         tools: [
