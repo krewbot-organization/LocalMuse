@@ -243,6 +243,12 @@ export class LocalGate {
     return { waitingForModel: this.waiting, queued: this.queue.length, slotsBusy: this.slots.filter((s) => s.busy).length };
   }
 
+  /** A deleted chat's conversation: its saved cache goes. */
+  drop(session: string) {
+    rmSync(join(this.d.slotsDir, fileOf(session)), { force: true });
+    for (const s of this.slots) if (s.owner === session) s.owner = undefined;
+  }
+
   /** The slot caches are llama-server's: a new one (another model) starts without them. */
   forget() {
     for (const f of this.saved()) rmSync(join(this.d.slotsDir, f), { force: true });

@@ -3,7 +3,7 @@
 // only stand-in (it answers as llama-server b13024 does). The Mac is a 24 GB Apple Silicon one, as the server sees it.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { FIRST_RUN_NOTE } from "../../src/memory/instructions.ts";
 import { SETUP_DONE_TEXT } from "../../src/settings/first-run.ts";
@@ -130,6 +130,12 @@ describe("Run on this Mac", () => {
     const restored = slots.filter((s) => s.action === "restore").map((s) => s.filename);
     expect(saved.length).toBeGreaterThanOrEqual(2);
     expect(restored).toContain(saved[0]);
+    // A deleted chat's cache goes with it.
+    const session = t.app.services.chats.engineSession(chat.id, "opencode")!;
+    const file = join(modelsDir(), "slots", `${session}.bin`);
+    expect(existsSync(file)).toBe(true);
+    await t.host.call("chats.delete", { chatId: chat.id });
+    expect(existsSync(file)).toBe(false);
   }, 60_000);
 
   test("a skill pasted into a reply is taken out of it", async () => {
@@ -225,6 +231,8 @@ describe("Run on this Mac", () => {
   test("switching to another provider unloads the model", async () => {
     await t.host.call("settings.setModel", { provider: "opencode-free" });
     await until(async () => (await info()).state === "idle");
+    // The chats' caches go with it.
+    expect(readdirSync(join(modelsDir(), "slots"))).toEqual([]);
     rmSync(join(modelsDir(), "fake-llama.jsonl"), { force: true });
   }, 30_000);
 });

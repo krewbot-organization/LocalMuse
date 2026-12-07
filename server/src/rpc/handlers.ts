@@ -68,7 +68,9 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("chats.rename", ({ chatId, title }) => ({ chat: s.chats.rename(chatId, title) }));
   r.on("chats.archive", ({ chatId, archived }) => ({ chat: s.chats.setArchived(chatId, archived) }));
   r.on("chats.delete", ({ chatId }) => {
-    // Its workers stop with its process, and their chats go with it.
+    // Its workers stop with its process, and their chats go with it; so does its cache on this Mac's model.
+    const session = s.chats.engineSession(chatId, "opencode");
+    if (session) s.localModel.gate.drop(session);
     s.turns.forget(chatId);
     s.chats.delete(chatId);
     return { ok: true as const };

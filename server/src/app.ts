@@ -1354,8 +1354,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (engineOf(next) !== engineOf(prev)) void browsers.switchEngine();
     // Run on this Mac: another provider unloads the model at once; choosing it (or another of its models) starts
     // its download and load without waiting for a message.
-    if (next.model?.provider !== "mac-local") localModel.unload();
-    else if (prev.model?.provider !== "mac-local" || next.model.model !== prev.model?.model) localModel.prepare();
+    if (next.model?.provider !== "mac-local") {
+      localModel.unload();
+      // Its chats' caches go too: they'd be read by no one, or by a llama-server reading changed chats.
+      if (prev.model?.provider === "mac-local") localModel.gate.forget();
+    } else if (prev.model?.provider !== "mac-local" || next.model.model !== prev.model?.model) localModel.prepare();
     if (next.network?.lanPort !== prev.network?.lanPort || next.network?.tailnetPort !== prev.network?.tailnetPort) {
       log.warn("settings.json: port changes apply at the next start");
     }
