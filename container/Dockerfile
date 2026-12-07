@@ -56,7 +56,7 @@ FROM oven/bun:1.4.5
 # Docs, man pages and translations are never read (no LANG is set; copyright files stay): removed in the
 # same layer as the install, or they stay in the image. The same for the Chromium deps below.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb xauth nftables fuse3 fonts-liberation fonts-noto-color-emoji \
+ && apt-get install -y --no-install-recommends git sudo ca-certificates curl ripgrep procps tini xvfb xauth nftables fuse3 gocryptfs rsync fonts-liberation fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/* /usr/share/man/* /usr/share/info/* \
  && find /usr/share/doc -type f ! -name copyright -delete \
  && find /usr/share/locale -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
@@ -108,6 +108,7 @@ COPY --from=helper /krewbot-tailscale bin/krewbot-tailscale
 COPY container/firewall.sh bin/firewall.sh
 COPY --from=netd /krewbot-netd bin/krewbot-netd
 COPY container/storage.sh bin/storage.sh
+COPY container/volume.sh bin/volume.sh
 COPY --from=juicefs /juicefs /usr/local/bin/juicefs
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=ffmpeg /opt/ffmpeg/runtime-lib/ /usr/local/lib/
@@ -134,6 +135,8 @@ RUN groupadd -g 2000 lmshare \
     '  # Hosted (a gateway policy names the gateway): the firewall goes up first, or nothing starts.' \
     '  # A hosted machine (the cloud sets KREWBOT_HOSTED=1) never starts without its gateway policy, so never without the firewall.' \
     '  if [ "${KREWBOT_HOSTED:-}" = 1 ] && ! grep -qs "\"gateway\"" /run/krewbot/policy.json; then echo "hosted, but no gateway policy: not starting" >&2; exit 1; fi' \
+    '  # Hosted: the volume is encrypted with the assistant'"'"'s key, before anything touches /data, or nothing starts.' \
+    '  if [ "${KREWBOT_HOSTED:-}" = 1 ]; then sh /opt/krewbot/bin/volume.sh || exit 1; fi' \
     '  if grep -qs "\"gateway\"" /run/krewbot/policy.json; then sh /opt/krewbot/bin/firewall.sh || exit 1; fi' \
     '  # Hosted: the firewall'"'"'s helper, as root, for the server'"'"'s user alone (its browser machine'"'"'s address; design §14).' \
     '  if grep -qs "\"gateway\"" /run/krewbot/policy.json; then /opt/krewbot/bin/krewbot-netd & fi' \
