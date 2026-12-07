@@ -53,6 +53,11 @@ export interface MachineState {
   lastThrottledAt?: number;
   /** The logins' version: a pack is taken only if its version is higher. */
   version: number;
+  /**
+   * The session on the browser machine and the logins' version here when its copy was made (or last taken back): a
+   * copy comes back only while the version here is still that one (newer logins here always win).
+   */
+  session?: { id: string; base: number };
   /** When a start last failed (ms). */
   failedAt?: number;
   /** The last grant (the address and key the server connects with). */
@@ -324,9 +329,11 @@ export class BrowserMachines {
       const old = (await client.health()).session;
       if (old) {
         log.info("browser machine: an earlier session is still open; taking its logins and closing it", { session: old.id });
-        await this.pull(client, "GET", "/v1/logins").catch((err) => log.warn("couldn't take its logins", { error: String(err) }));
-        await this.pull(client, "DELETE", "/v1/session").catch((err) => log.warn("couldn't close it cleanly", { error: String(err) }));
+        await this.pull(client, old.id, "DELETE", "/v1/session").catch((err) =>
+          log.warn("couldn't close it cleanly", { error: String(err) }),
+        );
       }
+      this.save({ session: { id: sessionId, base: this.state.version } });
       const pack = packProfile(
         this.o.profileDir,
         { version: this.state.version, cookies: pendingCookies(this.o.profileDir) },
@@ -341,13 +348,22 @@ export class BrowserMachines {
     throw new Error("the browser machine kept another session open");
   }
 
-  /** A pack from the browser machine (`GET /v1/logins` or `DELETE /v1/session`), taken if newer. */
-  async pull(client: MachineClient, method: "GET" | "DELETE", path: string, timeoutMs = 120_000): Promise<void> {
+  /**
+   * A pack from the browser machine (`GET /v1/logins` or `DELETE /v1/session`), taken if newer and only if the logins
+   * here haven't changed since that session's copy was made.
+   */
+  async pull(client: MachineClient, sessionId: string, method: "GET" | "DELETE", path: string, timeoutMs = 120_000): Promise<void> {
     const r = await client.request(method, path, { timeoutMs });
     if (!r.ok) throw new Error(`the browser machine answered ${r.status}`);
+    const s = this.state.session;
+    if (s?.id !== sessionId || s.base !== this.state.version) {
+      await r.body?.cancel();
+      log.warn("browser machine: refused its copy of the logins, they changed here since", { local: this.state.version, base: s?.base });
+      return;
+    }
     const t = await takePack(r.body, this.o.profileDir, this.state.version, join(this.o.scratch, "in"));
     if (t.taken) {
-      this.save({ version: t.version });
+      this.save({ version: t.version, session: { id: sessionId, base: t.version } });
       log.info("browser machine: logins taken", { version: t.version });
     } else log.warn("browser machine: refused an older copy of the logins", { version: t.version, local: t.local });
   }
@@ -419,9 +435,12 @@ export class BrowserMachines {
     return e ? { browser: { sessionId: e.sessionId, active: e.active() } } : {};
   }
 
-  /** The assistant is going to sleep: the logins come back first, then the browser machine is suspended (not stopped). */
+  /**
+   * The assistant is going to sleep: the logins come back first, then the browser machine is suspended (not stopped),
+   * whatever the activity (a live view included): asleep, nothing here uses it.
+   */
   async beforeSleep(): Promise<void> {
-    await this.current?.suspend(SLEEP_PULL_MS);
+    await this.current?.suspend(SLEEP_PULL_MS, true);
   }
 
   read(): MachineState {
@@ -525,16 +544,18 @@ export class RemoteEngine implements Engine {
   /**
    * No activity for a minute (or the assistant goes to sleep): the logins come back (a live copy is good only after a
    * quiet minute, which this waited for), the connection is parked and the cloud is told it may suspend the machine.
-   * Activity meanwhile calls the suspend off.
+   * Activity meanwhile calls the suspend off, unless the assistant is going to sleep.
    */
-  suspend(pullMs = 60_000): Promise<void> {
-    if (this.finished || this.suspended) return this.transition ?? Promise.resolve();
+  async suspend(pullMs = 60_000, sleeping = false): Promise<void> {
+    // Going to sleep: after an idle suspend or a resume under way, whatever it decided.
+    if (sleeping) await this.transition?.catch(() => {});
+    if (this.finished || this.suspended) return this.transition;
     return (this.transition ??= (async () => {
       const startedAt = this.lastActivity;
       await this.m
-        .pull(this.client, "GET", "/v1/logins", pullMs)
+        .pull(this.client, this.sessionId, "GET", "/v1/logins", pullMs)
         .catch((err) => log.warn("browser machine: couldn't pull the logins", { error: String(err) }));
-      if (this.lastActivity !== startedAt && this.now() - this.lastActivity < (this.m.o.idleMs ?? BROWSER_IDLE_MS)) return;
+      if (!sleeping && this.lastActivity !== startedAt && this.now() - this.lastActivity < (this.m.o.idleMs ?? BROWSER_IDLE_MS)) return;
       this.suspended = true;
       this.cdp.park();
       log.info("browser machine: idle, asking for its suspend", { sessionId: this.sessionId });
@@ -597,7 +618,7 @@ export class RemoteEngine implements Engine {
       await this.awake();
       // The agent closes the CDP socket with the session: not a drop to reconnect after.
       this.cdp.park();
-      await this.m.pull(this.client, "DELETE", "/v1/session");
+      await this.m.pull(this.client, this.sessionId, "DELETE", "/v1/session");
     } catch (err) {
       log.warn("browser machine: couldn't close the session cleanly", { error: String(err) });
     }

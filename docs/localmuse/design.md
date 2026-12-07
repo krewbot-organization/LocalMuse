@@ -1826,11 +1826,13 @@ Messages and container behaviour:
   - **Logins stay on the assistant.** At the start the login files (cookies, local storage, IndexedDB, saved
     passwords and autofill; never the cache, history or Chromium's lock files) and the running Chromium's cookies
     (session cookies included) are copied into the browser machine's memory (a tmpfs: nothing lands on its disk);
-    they come back before every suspend and at the end, taken only if their version is newer (never by file times).
+    they come back before every suspend and at the end, taken only if their version is newer (never by file times)
+    and the logins here haven't changed since that session's copy was made (newer logins here always win).
     Both Chromiums keep cookie values under the fixed `basic` key so either can read them.
   - **Idle a minute** (no CDP call from the agent or the browsers, no live view running): the logins come back and
     the cloud is asked to suspend the machine (pages kept, no credit used); the next call resumes it first. Before
-    the assistant itself sleeps, the same happens first. A page held for the person (30 minutes) sleeps there too.
+    the assistant itself sleeps, the same happens first, always (activity or a live view doesn't call it off). A
+    page held for the person (30 minutes) sleeps there too.
   - **Live view**: encoded next to Chromium over there (the same encoder and rates), forwarded through the
     assistant to the device's video track; the rate is chosen on the assistant from the device's NACKs and the
     browser machine's own timer lag.
