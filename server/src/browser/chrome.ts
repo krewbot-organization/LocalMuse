@@ -274,6 +274,12 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
     // Chrome puts its browser process and zygotes back at the server's oom_score_adj (and its renderers at 300): up
     // again, so out of memory the kernel still kills the browser before the server.
     if (!app && pid) raiseToWork(treeOf([pid]));
+    // A page's popup or target=_blank tab unhides and activates Chrome (macOS 27, Chrome 158): hidden again,
+    // unless the window is up for the user.
+    if (app)
+      cdp.on("Target.attachedToTarget", (p: { targetInfo: { type: string; openerId?: string } }) => {
+        if (p.targetInfo.type === "page" && p.targetInfo.openerId && !shown.has(pid!)) void conceal(pid);
+      });
     log.info("chrome started", { exe: o.exe });
     const closeHandlers = new Set<() => void>();
     cdp.onClose(() => {
