@@ -564,6 +564,27 @@ switch (command) {
     c.close();
     break;
   }
+  case "sign-in": {
+    // A ChatGPT plan has no token to paste: OpenCode's device-code sign-in, finished on any device's browser.
+    if (args[0] !== "chatgpt") fail("Usage: krewbot sign-in chatgpt", 2);
+    const c = await localClient();
+    const started = await c.call("settings.signIn.start", { provider: "chatgpt-subscription", here: false });
+    let state = started.state;
+    if (state.phase === "waiting") {
+      console.log(
+        `Open ${state.url} on any device and sign in to ChatGPT${state.userCode ? `, then enter the code ${state.userCode}` : ""}.`,
+      );
+      console.log("Waiting (up to 15 minutes)…");
+    }
+    while (state.phase === "waiting") {
+      await Bun.sleep(1000);
+      state = (await c.call("settings.signIn.status", { id: started.id })).state;
+    }
+    c.close();
+    if (state.phase === "failed") fail(state.error);
+    console.log(`Signed in: the model is your ChatGPT plan${state.model ? ` (${state.model})` : ""}.`);
+    break;
+  }
   case "finish-setup": {
     const c = await localClient();
     await c.call("setup.finish", {});
