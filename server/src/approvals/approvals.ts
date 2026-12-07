@@ -188,6 +188,34 @@ export class Approvals {
    */
   readonly ownAlways = new Map<string, { list: () => Array<{ scope: string; createdAt: number }>; back: (scope: string) => void }>();
 
+  /**
+   * Chats whose turn has read input from outside (an email, a web page, an app's data, an attachment), with the
+   * sites the person named in the turn's message. Until their next message, a link carrying data to another site,
+   * and an app's change, ask first: what was read may be trying to send their information out or act for them.
+   * shortcut: a deleted chat's entry stays until a restart (a few bytes); prune with the chat if that ever matters.
+   */
+  private turns = new Map<string, { untrusted: boolean; named: string[] }>();
+
+  /** The person wrote: the turn starts clean, knowing the sites they named. */
+  newTurn(chatId: string, named: string[] = []): void {
+    this.turns.set(chatId, { untrusted: false, named });
+  }
+
+  readUntrusted(chatId: string): void {
+    this.turns.set(chatId, { named: [], ...this.turns.get(chatId), untrusted: true });
+  }
+
+  afterUntrusted(chatId: string): boolean {
+    return !!this.turns.get(chatId)?.untrusted;
+  }
+
+  /** A site data may go to without a card: one the person named this turn, or set to Always for sending data. */
+  knownSite(chatId: string, host: string): boolean {
+    return (
+      (this.turns.get(chatId)?.named ?? []).some((n) => scopeCovers("upload", n, host)) || this.isAlways([{ kind: "upload", scope: host }])
+    );
+  }
+
   /** Whether the user set all of these asks to Always: they run without a card. */
   isAlways(asks: Array<{ kind: string; scope: string }>): boolean {
     if (!asks.length) return false;
@@ -484,6 +512,8 @@ function toApproval(r: Row): Approval {
     // With another ask on the same card (an upload, #35) the label names both, as the Always covers both.
     // Deleting in one of the user's folders: an Always for that folder (security review 2026-12-06).
     if (asks.length === 1 && asks[0]!.kind === "delete-user-files") a.alwaysLabel = `Always allow deleting in ${asks[0]!.scope}`;
+    // Sending data to a site: an Always for that site, named.
+    if (asks.every((x) => x.kind === "upload")) a.alwaysLabel = `Always allow ${asks.map((x) => x.scope).join(" and ")}`;
     if (asks.some((x) => x.kind === "vault-send"))
       a.alwaysLabel = `Always ${asks.map((x) => describeKind(x.kind, x.scope).replace(/^./, (c) => c.toLowerCase())).join(", and ")}`;
   }

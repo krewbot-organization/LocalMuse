@@ -614,6 +614,8 @@ export class Connectors {
     const isRead = classify(tool.name, { readOnly: tool.readOnly }) === "read";
     const run = async () => {
       const r = await call();
+      // What an app returns is from outside: the turn's changes and links carrying data ask from now on.
+      this.approvals.readUntrusted(ctx.chatId);
       if (isRead && !r.isError) for (const fn of this.readListeners) fn(ctx.turnId, this.appOf(connector), r.text);
       // A check-in reads up to MAX_APP_CALLS results on the fast model: each is kept short (scale review).
       if (ctx.turnId.startsWith("check-in ") && r.text.length > BACKGROUND_OUTPUT)
@@ -628,7 +630,9 @@ export class Connectors {
     const userAllowed = (chosen?.[tool.name] ?? chosen?.["*"]) === "allow";
     // A CI workflow written or something made public on a code host asks every time, whatever was chosen (#22).
     const exposes = isCodeHost(connector.toolkit) && exposesCode(tool.name, args);
-    if (tool.permission === "allow" && !exposes && (userAllowed || !involvesOthers(args))) return run();
+    // A change running by default asks after input from outside this turn: what was read may be acting for them.
+    const leads = !isRead && this.approvals.afterUntrusted(ctx.chatId);
+    if (tool.permission === "allow" && !exposes && (userAllowed || (!involvesOthers(args) && !leads))) return run();
     // The card's Always covers this one tool (decision 2); one that reaches people warns (decision 3).
     const app = label ? `${connector.name} (${label})` : connector.name;
     return withApproval(

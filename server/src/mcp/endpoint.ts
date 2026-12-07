@@ -52,6 +52,11 @@ export interface McpTool<S extends ZodRawShape = ZodRawShape> {
   description: string;
   input: S;
   readOnly?: boolean;
+  /**
+   * Its results are content from outside (other people's messages, web pages): after it, the turn's links carrying
+   * data to a new site, and apps' changes, ask first (Approvals.readUntrusted; an app's result counts too, connectors.ts).
+   */
+  untrusted?: boolean;
   /** Listed only while this holds (e.g. the user denied every use of it in Settings → Connections). */
   available?: () => boolean;
   handler(ctx: McpCallContext, args: z.infer<z.ZodObject<S>>): Promise<ToolResult> | ToolResult;
@@ -119,6 +124,7 @@ export class McpEndpoint {
   /** A worker chat's parent chat, for calls the engine says a worker made. */
   private parentOf?: (chatId: string) => string | undefined;
   private ownerTurnOf?: (chatId: string) => boolean;
+  private readUntrusted?: (chatId: string) => void;
   /** Schedule runs in progress, by chat and schedule: the hidden tools each used. */
   private scheduleRuns = new Map<string, Map<string, Set<string>>>();
   /** Live MCP sessions, by session ID; `sent` is the tool list it was last told about. */
@@ -233,6 +239,11 @@ export class McpEndpoint {
   /** Whether the chat's running turn is one the owner started (for a token that outlives its turns). */
   useOwnerTurns(ownerTurnOf: (chatId: string) => boolean): void {
     this.ownerTurnOf = ownerTurnOf;
+  }
+
+  /** Told when a chat's turn reads content from outside: an untrusted tool's result. */
+  useUntrusted(read: (chatId: string) => void): void {
+    this.readUntrusted = read;
   }
 
   useWorkers(parentOf: (chatId: string) => string | undefined): void {
@@ -473,7 +484,9 @@ export class McpEndpoint {
         if (tool) {
           const parsed = z.object(tool.input).safeParse(args);
           if (!parsed.success) return result({ text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}`, isError: true });
-          return result(await tool.handler(callCtx, parsed.data));
+          const r = await tool.handler(callCtx, parsed.data);
+          if (tool.untrusted) this.readUntrusted?.(callCtx.chatId);
+          return result(r);
         }
         return result(await this.callExternal(callCtx, name, args));
       } catch (err) {

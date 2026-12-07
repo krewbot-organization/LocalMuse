@@ -54,18 +54,24 @@ describe("connectors", () => {
   }, 60_000);
 
   test("the agent uses its tools: reads and ordinary changes run; Ask queues an approval; Deny hides it", async () => {
+    // The change first: after an app's data in the turn, a change asks (untrusted-input.test.ts).
+    let created = "";
     t.fake.enqueue(
-      { tools: [tool("tracker__list_issues", { query: "open" }), tool("tracker__create_issue", { title: "Order grippers" })] },
-      (req) => ({ text: req.toolResults.map((r) => r.text).join("\n---\n") }),
+      { tools: [tool("tracker__create_issue", { title: "Order grippers" })] },
+      (req) => {
+        created = req.toolResults[0]!.text;
+        return { tools: [tool("tracker__list_issues", { query: "open" })] };
+      },
+      (req) => ({ text: `${created}\n---\n${req.toolResults[0]!.text}` }),
     );
     const reply = await t.ask(t.mainChatId, "what's open, and file one");
     expect(offered()).toContain("mcp__krewbot__tracker__list_issues");
     const text = textOf(reply);
     expect(text).toContain("ENG-1 Fix the gripper");
     expect(text).toContain("Created ENG-3");
-    expect(remote.calls.map((c) => c.tool)).toEqual(["list_issues", "create_issue"]);
+    expect(remote.calls.map((c) => c.tool)).toEqual(["create_issue", "list_issues"]);
     expect(remote.calls[0]!.token).toMatch(/^at-/);
-    expect(reply.parts.find((p) => p.type === "tool")).toMatchObject({ name: "Tracker: List issues" });
+    expect(reply.parts.filter((p) => p.type === "tool")[1]).toMatchObject({ name: "Tracker: List issues" });
 
     // Runs by default, but with other people on it (guests, recipients) it asks first.
     t.fake.enqueue({ tools: [tool("tracker__create_issue", { title: "Kickoff", attendees: ["anna@acme.com"] })] }, (req) => ({
@@ -100,7 +106,7 @@ describe("connectors", () => {
     await t.host.call("approvals.decide", { id: approvalId, decision: "approve" });
     await done;
     await t.app.services.turns.idle(t.mainChatId);
-    expect(remote.calls.map((c) => c.tool)).toEqual(["list_issues", "create_issue", "create_issue"]);
+    expect(remote.calls.map((c) => c.tool)).toEqual(["create_issue", "list_issues", "create_issue"]);
     // Kept in settings.json, by slug.
     expect(t.app.services.settings.file.value.connectors?.permissions).toEqual({ tracker: { create_issue: "ask" } });
 

@@ -1,7 +1,8 @@
 // curl and wget sending data (security audit 2026-12-03, #35): their arguments read the way curl and wget read them
 // (short flags letter by letter, a value attached or not, as vault/plain-send.ts does), not by glob, so `--json @f`,
 // `-Ff=@f`, `-T../f` and `--method=POST --body-file=f` ask like `-d @f`. A speed bump, not a boundary: a GET with the
-// data in its URL, and code in another language (python3 -c, node -e), still send without a card (permissions.md).
+// data in its URL (except after content from outside, fetchedUrls), and code in another language (python3 -c,
+// node -e), still send without a card (permissions.md).
 
 /** curl's short options that take a value (the rest of a cluster, or the next word). */
 const CURL_SHORT_VALUE = new Set("AbcCdDeEFHKmoPQrtTuUwxXyYz");
@@ -64,3 +65,28 @@ function wgetSends(args: string[]): boolean {
   }
   return false;
 }
+
+/**
+ * The links a curl or wget command opens: its words with a web scheme, or shaped like a host (curl adds http://).
+ * An option's value can read as one too (`-o out.html`); it then has no query or long path, so it carries no data.
+ */
+export function fetchedUrls(command: string): URL[] {
+  const [program, ...args] = command.split(" ");
+  const name = program?.split("/").pop();
+  if (name !== "curl" && name !== "wget") return [];
+  return args.flatMap((w) => {
+    try {
+      const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(w) ? w : `http://${w}`);
+      return /^(https?|ftps?):$/.test(u.protocol) && u.hostname.includes(".") ? [u] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
+ * Whether a link carries data out: any query (`?d=…`), or a path long enough to hold some (over 100 characters;
+ * an article's path is shorter). shortcut: data split over many short links, or put in the host name, goes
+ * without a card; a speed bump like the upload card.
+ */
+export const carriesData = (u: URL) => u.search !== "" || u.pathname.length > 100;

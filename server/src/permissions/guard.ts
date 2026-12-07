@@ -2,7 +2,7 @@ import { isAbsolute, normalize, resolve } from "node:path";
 import { expandHome, forbiddenGroup, matchRule, strictest, type CompiledPolicy, type Tier } from "./policy.ts";
 import { commandScope, deleteAsk, folderOf, KINDS, type KindId } from "./kinds.ts";
 import { parseShell } from "./shell-parse.ts";
-import { sendsData } from "./uploads.ts";
+import { carriesData, fetchedUrls, sendsData } from "./uploads.ts";
 
 /**
  * An engine-neutral tool call. Engine adapters translate their native tool calls into this shape
@@ -218,6 +218,28 @@ function reasonFor(tier: Tier, what: string): string {
 function absolutePath(p: string, ctx: GuardContext): string {
   const expanded = expandHome(p, ctx.policy.home);
   return normalize(isAbsolute(expanded) ? expanded : resolve(ctx.cwd, expanded));
+}
+
+/**
+ * Whether a call's result is content from outside: a web page or search, another service's tool, a curl or wget.
+ * After one, the turn's links that carry data to a new site ask (turn-runner.ts); KrewBot's own tools say so
+ * themselves (McpTool.untrusted).
+ */
+export function readsUntrusted(call: NeutralCall): boolean {
+  if (call.kind === "bash") return parseShell(call.command).commands.some((c) => /^(\S*\/)?(curl|wget)( |$)/.test(c));
+  return call.kind === "fetch" || call.kind === "search" || call.kind === "external";
+}
+
+/** The links a fetch, or a curl or wget in a command line, opens that carry data (a query, a long path). */
+export function dataLinks(call: NeutralCall): URL[] {
+  if (call.kind === "bash") return parseShell(call.command).commands.flatMap(fetchedUrls).filter(carriesData);
+  if (call.kind !== "fetch") return [];
+  try {
+    const u = new URL(call.url);
+    return carriesData(u) ? [u] : [];
+  } catch {
+    return [];
+  }
 }
 
 /** A stable key for "this exact call", used to let an approved call through once. */

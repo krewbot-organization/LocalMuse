@@ -1219,7 +1219,10 @@ Full detail is in [permissions.md](permissions.md).
   workspace only as new files, never through a link.
 - **Uploads read like curl and wget read them** (`--json`, `-F`/`-T` attached, `@file`, `--data-*`, `-G`,
   `--url-query`, `-K`; wget's `--post-*`, `--body-*`, `--method`, `-e`): a speed bump, not a boundary (a GET
-  with data in its URL and inline code still send). gh's read allows and git's push ask are matched on the
+  with data in its URL and inline code still send). Except after content from outside in a turn (an email, a web
+  page, an app's result…), until the person's next message: a web fetch, curl or wget whose link carries data (a
+  query, a path over 100 characters) to a site they didn't name or set to Always asks, "Always allow <site>"
+  (permissions.md). gh's read allows and git's push ask are matched on the
   subcommand (git's global options dropped).
 
 **Every ask can be eased (the owner's guideline, 2026-11-26):** for anything the agent asks about, the user
@@ -1944,7 +1947,8 @@ Messages and container behaviour:
     labelling, moving) runs. Classified from the action's name (its verb) and its hints (Composio's
     `readOnlyHint`/`destructiveHint` tags, MCP annotations); anything unclassified asks. The per-connection
     and per-tool Allow / Ask / Deny switches override either way, and `apps.askEveryChange` (settings.json,
-    default false) restores asking before every change. Approving runs that one call; "always" is the
+    default false) restores asking before every change. After content from outside in a turn (an email, a web page,
+    an app's result…; permissions.md), changes that run by default ask too until the person's next message. Approving runs that one call; "always" is the
     tool's switch in Connections. On a code host (GitHub, GitLab through Composio; security review
     2026-12-03 #22) changes to code, refs, branch protection and access ask too (a file write is a commit);
     a call that writes a CI workflow (`.github/workflows/`, `.gitlab-ci.yml`) or makes something public

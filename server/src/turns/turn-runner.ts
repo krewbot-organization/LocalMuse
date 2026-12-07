@@ -10,7 +10,7 @@ import { STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
-import { callKey, evaluate, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
+import { callKey, dataLinks, evaluate, readsUntrusted, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
 import { blockedMessage, sandboxHint } from "../permissions/access.ts";
 import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart } from "../protocol/models.ts";
 import type { EventHub } from "../core/events.ts";
@@ -767,6 +767,8 @@ export class TurnRunner {
   private workerStarted(chatId: string, engine: EngineId, w: { taskId: string; title: string; brief: string }): StartedWorker {
     this.startingWorkers.shift();
     const worker = this.chats.createWorker(chatId, w.title, { taskId: w.taskId });
+    // Its brief may carry what its chat read from outside; its report carries what it read (end).
+    if (this.approvals.afterUntrusted(chatId)) this.approvals.readUntrusted(worker.id);
     // The brief is its first message.
     this.chats.addMessage(worker.id, "system", [{ type: "text", text: w.brief }]);
     const stream = new ReplyStream(this.chats.addMessage(worker.id, "agent", [], "streaming"), this.chats, this.events, (n) =>
@@ -809,6 +811,7 @@ export class TurnRunner {
         else if (status === "stopped") stream.finish("complete", STOPPED);
         else stream.finish("error", summary || "The worker failed");
         this.chats.endWorker(worker.id);
+        if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
         this.fillSlots();
         // A checkout approved while it ran that it didn't pay: its chat's agent finishes it.
         for (const a of this.approvals.list())
@@ -1030,6 +1033,8 @@ export class TurnRunner {
     // Never the first run (#21): the user sees what a new or changed task does.
     if (!first && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text)) return { result, told };
     if (!this.chats.exists(chatId)) return { result, told };
+    // Its result carries what it read from outside.
+    if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
     return {
       result,
       told: this.tell(
@@ -1150,6 +1155,10 @@ export class TurnRunner {
     }
 
     const timeZone = turnTimeZone(items, this.env.timeZone?.());
+    // The person's message starts the turn clean, knowing the sites it names; what it attaches is from outside.
+    const said = items.filter((i) => i.kind === "user").flatMap((i) => i.message.parts);
+    if (said.length) this.approvals.newTurn(chatId, namedSites(said.map((p) => (p.type === "text" ? p.text : "")).join("\n")));
+    if (said.some((p) => p.type === "attachment")) this.approvals.readUntrusted(chatId);
     const { prompt, images } = this.buildPrompt(chatId, items, timeZone);
     const worker = !!this.chats.parentOf(chatId);
     const chat = this.chats.get(chatId);
@@ -1341,6 +1350,33 @@ export class TurnRunner {
    * first (decisions of 2026-11-15).
    */
   private async guard(g: GuardRequest, stream?: ReplyStream): Promise<GuardDecision> {
+    const d = await this.check(g, stream);
+    // What it brings back is from outside: the turn's links carrying data to a new site ask from now on.
+    if (d.decision === "allow" && readsUntrusted(g.call)) this.approvals.readUntrusted(g.chatId);
+    return d;
+  }
+
+  /**
+   * After input from outside this turn, a link carrying data (a query, a long path) to a site the person didn't
+   * name or set to Always asks first, with an Always for that site: what was read may be sending their data out.
+   */
+  private leakAsk(chatId: string, call: NeutralCall, verdict: Verdict): Verdict {
+    if (verdict.tier !== "allow" || !this.approvals.afterUntrusted(chatId)) return verdict;
+    const links = dataLinks(call).filter((u) => !this.approvals.knownSite(chatId, u.hostname));
+    if (!links.length) return verdict;
+    const asks = [...new Set(links.map((u) => u.hostname))].map((scope) => ({ kind: "upload" as const, scope }));
+    const data = links.map((u) => readable(u.search.slice(1) || u.pathname.slice(1))).join(", ");
+    const how = call.kind === "fetch" ? `in the link ${call.url}` : call.kind === "bash" ? `with the command ${call.command}` : "";
+    return {
+      tier: "ask",
+      reason: `Needs the user's approval: sending data to ${asks.map((a) => a.scope).join(", ")} after reading content from outside`,
+      action: `Send “${truncate(data, 200)}” to ${asks.map((a) => a.scope).join(", ")} (${how})`,
+      asks,
+      ...(asks.length === 1 ? asks[0] : {}),
+    };
+  }
+
+  private async check(g: GuardRequest, stream?: ReplyStream): Promise<GuardDecision> {
     // A worker over the limit is saved and waits its turn: the chat stays free, and it starts by itself.
     // shortcut: workers started in one reply before any has started are counted once they start.
     const { used, max } = this.chatSlots();
@@ -1355,7 +1391,7 @@ export class TurnRunner {
       };
     }
     if (g.call.kind === "worker") this.startingWorkers.push(Date.now());
-    const verdict = evaluate(g.call, this.env.guardContext());
+    const verdict = this.leakAsk(g.chatId, g.call, evaluate(g.call, this.env.guardContext()));
     const vault = this.env.vault;
     if (g.call.kind !== "bash" || !vault || !Vault.uses(g.call.command) || verdict.tier === "deny") return this.decide(g, verdict, stream);
     const command = g.call.command;
@@ -1534,6 +1570,18 @@ export class TurnRunner {
       return `[Attached image: ${a.name}]`;
     }
     return `[Attached file: ${a.name}, saved at ${this.attachments.copyToWorkspace(a)}]`;
+  }
+}
+
+/** The sites a message names (`ups.com`, `https://www.nytimes.com/…`): data may go to them without a card. */
+const namedSites = (text: string) => [...text.toLowerCase().matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/g)].map((m) => m[0]);
+
+/** A link's data as the person would read it: `d=John%20Smith` is “d=John Smith”. */
+function readable(s: string): string {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, " "));
+  } catch {
+    return s;
   }
 }
 
