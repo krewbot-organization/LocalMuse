@@ -837,10 +837,12 @@ export class TurnRunner {
   }
 
   /**
-   * Summarizes the chat's session now (a shorter context length, localModel.setContext), as the engine does near
-   * its limit; nothing when its engine can't or it has no session. Throws the engine's reason.
+   * Summarizes the chat's session once its reply under way ends (a shorter context length, localModel.setContext),
+   * as the engine does near its limit; nothing when its engine can't or it has no session. Throws the engine's reason.
    */
   async compact(chatId: string): Promise<void> {
+    // A reply under way first: its turn would record the same summary again.
+    await this.idle(chatId);
     const runtime = this.env.runtime();
     const sessionId = runtime && this.chats.engineSession(chatId, runtime.engine);
     if (!runtime?.compact || !sessionId) return;

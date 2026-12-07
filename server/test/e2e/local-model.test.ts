@@ -203,9 +203,17 @@ describe("Run on this Mac", () => {
     expect(t.app.services.settings.file.value.localModel?.context).toBe(131_072);
     rmSync(join(modelsDir(), "bad-summary"));
     const calls = llamaLog().length;
+    // A reply under way in that chat: the chat is summarized once, after it (not by its turn and again by us).
+    const replying = t.ask(t.mainChatId, "slow-reply please");
+    await until(async () =>
+      llamaLog()
+        .slice(calls)
+        .some((e) => JSON.stringify(e.body?.messages.at(-1) ?? "").includes("slow-reply")),
+    );
     const { info: during } = await t.host.call("localModel.setContext", { tokens: 65_536 });
     expect([during.localModel?.summarizing, during.localModel?.context]).toEqual([true, 131_072]);
     await until(async () => t.app.services.settings.file.value.localModel?.context === 65_536, 60_000);
+    expect(textOf(await replying)).toBe("Hello from the Mac.");
     expect(t.app.services.usage.context(t.mainChatId)?.compactions).toBe(1);
     await t.ask(t.mainChatId, "after the summary");
     const log = llamaLog();
