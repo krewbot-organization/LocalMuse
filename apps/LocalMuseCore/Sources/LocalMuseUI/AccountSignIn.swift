@@ -168,7 +168,7 @@ public struct AccountWelcome: View {
 
     /// "Your iPad Pro and Mac": the account's other devices, where the approval is asked.
     private var otherDevices: String? {
-        let names = (account.status?.devices ?? []).filter { $0.did != account.did }.map(\.name)
+        let names = account.otherDeviceNames
         return names.isEmpty ? nil : "On \(joinedNames(names))."
     }
 

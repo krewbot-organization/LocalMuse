@@ -188,6 +188,8 @@ final class AccountTests: XCTestCase {
         var root = ""
         var approved = true
         var autoJoin = false
+        /// The account's details hidden, as from a device waiting for approval.
+        var hidden = false
         var assistants: [(aid: String, name: String, lastUsedAt: Double)] = []
         var approvals: [(id: String, did: String, name: String)] = []
         var signedOut = false
@@ -200,6 +202,9 @@ final class AccountTests: XCTestCase {
         func status() -> String {
             let a = assistants.map { #"{"aid":"\#($0.aid)","name":"\#($0.name)","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"relayUrl":"wss://relay.example","place":"hosted","lastUsedAt":\#($0.lastUsedAt)}"# }
             let p = approvals.map { #"{"id":"\#($0.id)","did":"\#($0.did)","name":"\#($0.name)","platform":"ipad","createdAt":1794470400}"# }
+            if hidden {
+                return #"{"code":"","email":null,"emailPrivate":false,"autoJoin":\#(autoJoin),"plan":"free","status":"active","features":{"moveToCloud":false},"maxDevices":{"mac":1,"mobile":1},"hosted":[],"devices":[{"did":"","name":"iPhone","platform":"iphone","approvedAt":0},{"did":"","name":"iPhone","platform":"iphone","approvedAt":0},{"did":"","name":"Mac","platform":"mac","approvedAt":0}],"assistants":[],"approvals":[]}"#
+            }
             return #"{"code":"7Q4M-2XRT","email":"ann@example.com","emailPrivate":false,"autoJoin":\#(autoJoin),"plan":"free","status":"active","features":{"moveToCloud":true,"cloudVouchers":false},"maxDevices":{"mac":1,"mobile":1},"hosted":[],"devices":[{"did":"\#(root)","name":"Mac","platform":"mac","approvedAt":1794470400,"lastUsedAt":1794470400}],"assistants":[\#(a.joined(separator: ","))],"approvals":[\#(p.joined(separator: ","))]"# + (renew.map { #","token":"\#($0)""# } ?? "") + "}"
         }
 
@@ -220,7 +225,8 @@ final class AccountTests: XCTestCase {
                 let did = try PublicJWK(x: x, y: y).keyId()
                 if root.isEmpty { root = did }
                 signedOut = false
-                let plain = #"{"token":"tok","code":"7Q4M-2XRT","email":"ann@example.com","emailPrivate":false,"device":{"first":\#(root == did),"approved":\#(root == did || approved)},"autoJoin":\#(autoJoin),"root":"\#(root)"}"#
+                let plain = hidden ? #"{"token":"tok","code":"","email":null,"emailPrivate":false,"device":{"first":false,"approved":false},"autoJoin":\#(autoJoin),"root":"\#(root)"}"#
+                    : #"{"token":"tok","code":"7Q4M-2XRT","email":"ann@example.com","emailPrivate":false,"device":{"first":\#(root == did),"approved":\#(root == did || approved)},"autoJoin":\#(autoJoin),"root":"\#(root)"}"#
                 return try ok(.string(AccountTests.seal(plain, to: body["key"]!, requestId: id)))
             case "status": return try ok(.string(AccountTests.seal(status(), to: body["key"]!, requestId: id)))
             case "approvals/ask": return try ok(.object(["id": .string("ask-1")]))
@@ -338,6 +344,33 @@ final class AccountTests: XCTestCase {
         try await account.refresh()
         XCTAssertFalse(account.signedIn)
         XCTAssertTrue(account.signedOutElsewhere)
+    }
+
+    /// Waiting for approval, the cloud hides the account's details: no code or email to show, what was kept stays,
+    /// and the waiting line names each kind of device once.
+    @MainActor
+    func testADeviceWaitingForApprovalShowsNoAccountDetails() async throws {
+        let pending = try JSONSerialization.jsonObject(with: Data(contentsOf: FixtureTests.dir.appendingPathComponent("cloud/account-result.json"))) as! [String: Any]
+        let st = try JSONDecoder().decode(AccountStatus.self, from: Data(((pending["pendingStatus"] as! [String: Any])["plain"] as! String).utf8))
+        XCTAssertEqual(st.code, "")
+        XCTAssertNil(KrewBotAccount.standIn(status: st).accountCode)
+
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.hidden = true
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        XCTAssertNil(account.accountCode)
+        XCTAssertNil(account.emailText)
+        XCTAssertEqual(account.otherDeviceNames, ["iPhone", "Mac"])
+        cloud.hidden = false
+        try await account.refresh()
+        XCTAssertEqual(account.accountCode, "7Q4M-2XRT")
+        cloud.hidden = true
+        try await account.refresh()
+        XCTAssertEqual(account.accountCode, "7Q4M-2XRT")
+        XCTAssertEqual(account.emailText, "ann@example.com")
     }
 
     /// Security review: the token goes to the paired server only for the accounts service it came from, and a
