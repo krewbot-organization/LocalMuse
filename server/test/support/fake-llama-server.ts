@@ -2,7 +2,7 @@
 // A stand-in for llama.cpp's llama-server in tests, with the parts KrewBot uses, shaped as the real one (b13024)
 // answers: --port, the key from LLAMA_API_KEY, /health, streamed /v1/chat/completions with prompt_progress chunks
 // (return_progress), and /slots/<id>?action=save|restore into --slot-save-path. It logs each request it gets to
-// fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does.
+// fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does; "slow-reply" takes 1.5 s.
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -62,7 +62,7 @@ Bun.serve({
                 prompt_progress: { total: 100, cache: 0, processed: 50, time_ms: 5 },
               }),
             );
-            await Bun.sleep(20);
+            await Bun.sleep(last.includes("slow-reply") ? 1500 : 20);
             c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: null, delta: { content: text } }] }));
             c.enqueue(chunk({ ...base, choices: [{ index: 0, finish_reason: "stop", delta: {} }] }));
             c.enqueue(chunk({ ...base, choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 } }));

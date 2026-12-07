@@ -48,6 +48,8 @@ export class LocalGate {
   private target?: GateTarget;
   /** Calls waiting for the download or the load. */
   private waiting = 0;
+  /** Another model or context waits for the calls running: no other one starts. */
+  private held = false;
 
   constructor(private readonly d: GateDeps) {}
 
@@ -155,7 +157,7 @@ export class LocalGate {
 
   private acquire(first: boolean): Promise<number> {
     const free = this.freeSlot();
-    if (free !== undefined && !this.queue.length) {
+    if (free !== undefined && !this.queue.length && !this.held) {
       this.slots[free]!.busy = true;
       return Promise.resolve(free);
     }
@@ -189,6 +191,7 @@ export class LocalGate {
   }
 
   private next() {
+    if (this.held) return;
     const free = this.freeSlot();
     if (free === undefined || !this.queue.length) return;
     this.slots[free]!.busy = true;
@@ -241,6 +244,17 @@ export class LocalGate {
       body,
       signal,
     });
+  }
+
+  /** A call runs in a slot now. */
+  get running(): boolean {
+    return this.slots.some((s) => s.busy);
+  }
+
+  /** While on: calls wait for a slot (another model or context waits for the ones running to end). */
+  hold(on: boolean) {
+    this.held = on;
+    if (!on) this.next();
   }
 
   /** A call runs, or waits for the model or a slot. */

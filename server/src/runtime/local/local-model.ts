@@ -218,8 +218,20 @@ export class LocalModel {
     const m = this.current();
     if (!m) throw new Error(UNAVAILABLE);
     const context = this.d.context();
-    if (this.loaded && (this.loaded.spec.id !== m.id || this.loaded.context !== context)) {
-      // Another model or context: llama-server starts again, without the old one's slot caches.
+    const old = this.loaded;
+    if (old && (old.spec.id !== m.id || old.context !== context)) {
+      // Another model or context: a reply being written on the old one ends first (new calls wait), then
+      // llama-server starts again, without the old one's slot caches.
+      this.gate.hold(true);
+      try {
+        while (this.loaded === old && this.gate.running) {
+          signal.throwIfAborted();
+          await Bun.sleep(100);
+        }
+      } finally {
+        this.gate.hold(false);
+      }
+      signal.throwIfAborted();
       this.unload();
       this.gate.forget();
     }

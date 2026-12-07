@@ -434,17 +434,15 @@ test("another context, another provider or Delete stops the download under way",
       requests++;
       const from = Number(req.headers.get("range")?.match(/bytes=(\d+)-/)?.[1] ?? 0);
       let sent = from;
+      req.signal.addEventListener("abort", () => cancelled++);
       return new Response(
         new ReadableStream({
           async pull(c) {
-            while (!finish && sent >= 1024) await Bun.sleep(20);
-            if (sent >= weights.length) return c.close();
+            while (!finish && sent >= 1024 && !req.signal.aborted) await Bun.sleep(20);
+            if (sent >= weights.length || req.signal.aborted) return c.close();
             const n = finish ? weights.length - sent : 1024;
             c.enqueue(weights.subarray(sent, sent + n));
             sent += n;
-          },
-          cancel() {
-            cancelled++;
           },
         }),
         { status: from ? 206 : 200 },
@@ -469,13 +467,17 @@ test("another context, another provider or Delete stops the download under way",
     first: () => true,
     activity() {},
   });
+  const until = async (ok: () => boolean) => {
+    for (const end = Date.now() + 5000; !ok(); await Bun.sleep(20)) if (Date.now() > end) throw new Error("timed out");
+    await Bun.sleep(50);
+  };
   try {
     const first = lm.ready();
-    await Bun.sleep(200);
+    await until(() => requests === 1);
     context = 131_072; // chosen while the first download runs
     const second = lm.ready();
-    await Bun.sleep(300);
-    expect(cancelled).toBe(1);
+    await until(() => requests === 2);
+    await until(() => cancelled === 1);
     expect(requests).toBe(2);
     finish = true;
     // Both calls get the model at the context chosen last.
@@ -487,24 +489,65 @@ test("another context, another provider or Delete stops the download under way",
     rmSync(join(dataDir, "models", "tiny.gguf"));
     finish = false;
     const third = lm.ready().catch((e: Error) => e.message);
-    await Bun.sleep(200);
+    await until(() => requests === 3);
     active = false;
     lm.leave();
     expect(await third).toBeString();
-    expect(cancelled).toBe(2);
+    await until(() => cancelled === 2);
     expect([lm.info().state, lm.info().error]).toEqual(["idle", undefined]);
 
     // Delete while one is downloading (not the model in use): stopped first, then its part is gone.
     active = true;
     void lm.ready().catch(() => {});
-    await Bun.sleep(200);
+    await until(() => requests === 4);
     active = false;
     await lm.delete("test");
-    expect(cancelled).toBe(3);
+    await until(() => cancelled === 3);
     expect(existsSync(join(dataDir, "models", "tiny.gguf.part"))).toBe(false);
   } finally {
     lm.stop();
     files.stop(true);
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+}, 30_000);
+
+// Seen in review: changing the context (or model) stopped llama-server under a reply being written.
+test("another context waits for the reply being written, then loads", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-switch-"));
+  const weights = Buffer.from("tiny weights");
+  mkdirSync(join(dataDir, "models"));
+  writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+  const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  let context = 65_536;
+  const lm = new LocalModel({
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => context,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+    first: () => true,
+    activity() {},
+  });
+  try {
+    const old = await lm.ready();
+    const res = await lm.gate.handle(
+      new Request("http://x/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "test", stream: true, messages: [{ role: "user", content: "slow-reply" }] }),
+      }),
+      "/v1/chat/completions",
+    );
+    context = 131_072;
+    const next = lm.ready();
+    expect(await res.text()).toContain("Hello from the Mac.");
+    expect(await next).not.toBe(old);
+  } finally {
+    lm.stop();
     for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
   }
 }, 30_000);
