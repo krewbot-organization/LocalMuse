@@ -2224,6 +2224,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       // A minute-later browser check left pending would run on the closed database (and in tests, in another test).
       for (const t of idleChecks) clearTimeout(t);
       idleChecks.clear();
+      // First: the Mac app kills a server that takes too long to stop, and llama-server would outlive it.
+      localModel.stop();
       stopPush();
       await step("schedules", () => services.schedules.stop());
       await step("check-in", () => services.checkIn.stop());
@@ -2236,7 +2238,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await step("mac access", () => macAccess.close());
       await step("browsers", () => browsers.stop());
       await step("turns", () => services.turns.shutdown());
-      localModel.stop();
       await step("mcp", () => mcp.stop());
       // What the last turns traced goes out before the relay link closes.
       await step("telemetry", () => telemetry.shutdown());

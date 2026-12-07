@@ -555,6 +555,45 @@ test("another context waits for the reply being written, then loads", async () =
   }
 }, 30_000);
 
+// Seen in review: the Mac app kills a server that takes over 4 s to stop, and llama-server (a plain child
+// process) outlived it, holding the model's memory.
+test("a llama-server a killed run left behind is stopped at the next start; another process isn't", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-leftover-"));
+  const dir = join(dataDir, "models");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "m.gguf"), "x");
+  const left = await startLlama({
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    model: LOCAL_MODELS[0]!,
+    context: 65_536,
+    file: join(dir, "m.gguf"),
+    slotsDir: join(dir, "slots"),
+    pidFile: join(dir, "llama-server.pid"),
+  });
+  const lm = () =>
+    new LocalModel({
+      dataDir,
+      runsOn: () => "mac",
+      active: () => false,
+      modelId: () => undefined,
+      keepLoaded: () => true,
+      context: () => 65_536,
+      changed() {},
+      hardware: mac(32),
+      first: () => true,
+      activity() {},
+    });
+  lm().stop();
+  expect(await Promise.race([left.exited.then(() => "stopped"), Bun.sleep(3000).then(() => "running")])).toBe("stopped");
+  // The pid now someone else's: left alone.
+  const other = Bun.spawn(["sleep", "30"]);
+  writeFileSync(join(dir, "llama-server.pid"), String(other.pid));
+  lm().stop();
+  await Bun.sleep(200);
+  expect(other.exitCode).toBeNull();
+  other.kill();
+}, 30_000);
+
 // Seen with Qwen 3.5 9B on a test Mac: thinking on, a reply ended with a stray "</think>" and a broken tool call.
 test("Qwen 3.5 9B starts with thinking off; the others keep their template's default", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lm-args-"));

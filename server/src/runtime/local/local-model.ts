@@ -8,7 +8,7 @@ import { RpcError } from "../../core/errors.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
 import { download, LowDiskError, sha256File, WordsError } from "./download.ts";
 import { LocalGate, type GateTarget } from "./gate.ts";
-import { startLlama, type Loaded } from "./llama-server.ts";
+import { startLlama, stopLeftover, type Loaded } from "./llama-server.ts";
 import {
   advised,
   CONTEXT_CHOICES,
@@ -90,6 +90,8 @@ export class LocalModel {
         if (this.loaded && this.state === "loading") this.set("ready");
       },
     });
+    // One a killed run left behind holds the memory a new one needs.
+    stopLeftover(join(this.dir, "llama-server.pid"), join(this.dir, "slots"));
     this.timer = setInterval(() => this.idleCheck(), 60_000);
     this.timer.unref?.();
   }
@@ -260,6 +262,7 @@ export class LocalModel {
         file: this.file(m),
         slotsDir: join(this.dir, "slots"),
         runDir: this.d.runDir,
+        pidFile: join(this.dir, "llama-server.pid"),
       });
       if (signal.aborted) {
         llama.stop();
@@ -381,7 +384,7 @@ export class LocalModel {
 
   stop() {
     clearInterval(this.timer);
-    this.unload();
+    this.leave();
   }
 }
 

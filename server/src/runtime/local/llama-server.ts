@@ -1,6 +1,6 @@
 // llama.cpp's llama-server, bundled with the Mac app: one child process for the loaded model, on 127.0.0.1 with a
 // random port and key per start, sandboxed on its own profile (it reads the models, listens locally, connects nowhere).
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomToken } from "../../core/ids.ts";
 import { logger } from "../../core/log.ts";
@@ -38,6 +38,8 @@ export async function startLlama(o: {
   slotsDir: string;
   /** Where its sandbox profile is written; undefined: no sandbox (not macOS, or tests). */
   runDir?: string;
+  /** Its pid, for stopLeftover() after KrewBot was killed before it could stop it. */
+  pidFile?: string;
 }): Promise<Loaded> {
   mkdirSync(o.slotsDir, { recursive: true });
   const key = randomToken(24);
@@ -74,6 +76,13 @@ export async function startLlama(o: {
   }
   // The key goes in its environment, not its arguments (which `ps` shows every user).
   const proc = Bun.spawn(cmd, { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LLAMA_API_KEY: key }, stdout: "ignore", stderr: "pipe" });
+  const pidFile = o.pidFile;
+  if (pidFile) {
+    writeFileSync(pidFile, String(proc.pid));
+    void proc.exited.then(() => {
+      if (existsSync(pidFile) && readFileSync(pidFile, "utf8") === String(proc.pid)) rmSync(pidFile, { force: true });
+    });
+  }
   const tail: string[] = [];
   void (async () => {
     const decoder = new TextDecoder();
@@ -110,6 +119,29 @@ export async function startLlama(o: {
   });
   log.info("model loaded", { model: o.model.id, port });
   return loaded;
+}
+
+/**
+ * The llama-server a killed KrewBot left running (the Mac app kills a server that doesn't stop in time): stopped,
+ * if the pid is still ours (it names our slots folder: the pid may since be another process's).
+ */
+export function stopLeftover(pidFile: string, slotsDir: string) {
+  let pid: number;
+  try {
+    pid = Number(readFileSync(pidFile, "utf8"));
+  } catch {
+    return;
+  }
+  rmSync(pidFile, { force: true });
+  if (!Number.isInteger(pid) || pid <= 1) return;
+  const cmd = Bun.spawnSync(["ps", "-o", "command=", "-p", String(pid)]).stdout.toString();
+  if (!cmd.includes(`--slot-save-path ${slotsDir}`)) return;
+  log.warn("stopping a llama-server left running", { pid });
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // gone already
+  }
 }
 
 async function freePort(): Promise<number> {
