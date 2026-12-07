@@ -20,7 +20,9 @@
 // "sleepmac:<text>" streams <text> slowly while the Mac running it goes to sleep and, 45 s later, wakes
 // (system.willSleep / system.didWake). --phone pairs an iPhone too (`phoneToken`), for tests that run as one.
 // --first-run leaves setup undone (the apps show the first run); --container runs it as a server with no Mac
-// (a hosted assistant's layout and behaviour). --mac-model offers Run on this Mac as a 32 GB Apple Silicon Mac would.
+// (a hosted assistant's layout and behaviour). --mac-model offers Run on this Mac as a 32 GB Apple Silicon Mac would;
+// with --new-pick too, it runs a model a later signed manifest replaced as this Mac's pick (Settings → Model's Switch).
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { InProcessClock } from "../../src/core/wake-clock.ts";
@@ -29,6 +31,44 @@ import { seedForUi } from "./seed-ui.ts";
 import { seedShowcase } from "./seed-showcase.ts";
 
 let goodnight: (() => Promise<void>) | undefined;
+// --new-pick: the update server's model manifest (signed with a key made here) and its tiny weights.
+const newPick = process.argv.includes("--new-pick");
+const manifestKey = generateKeyPairSync("ed25519");
+const weights = Buffer.from("tiny weights for the UI tests");
+let manifest = "";
+const pickIs = (pick: string, name: string) => {
+  const m = (id: string, label: string, sizeBytes: number) => ({
+    id,
+    name: label,
+    file: `${id}.gguf`,
+    sha256: createHash("sha256").update(weights).digest("hex"),
+    sizeBytes,
+    minMemoryGB: 32,
+    slots: 1,
+    minApp: "1.0.0",
+  });
+  // The size shown is the listed one; the file served is tiny.
+  manifest = JSON.stringify({
+    schema: 1,
+    models: [m("old-pick", "Gemma 4 26B", weights.length), ...(pick === "old-pick" ? [] : [m(pick, name, 15_878_222_368)])],
+    tiers: [{ minMemoryGB: 32, model: pick }],
+  });
+};
+if (newPick) {
+  const updates = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path.endsWith("/manifest.json")) return new Response(manifest);
+      if (path.endsWith("/manifest.json.sig"))
+        return new Response(sign(null, Buffer.from(manifest), manifestKey.privateKey).toString("base64"));
+      return new Response(weights);
+    },
+  });
+  process.env.KREWBOT_LOCAL_MODEL_MANIFEST_URL = `http://127.0.0.1:${updates.port}/models/llm/dev/manifest.json`;
+  process.env.KREWBOT_LOCAL_MODEL_BASE_URL = `http://127.0.0.1:${updates.port}/models/llm/`;
+  pickIs("old-pick", "Gemma 4 26B");
+}
 const seedBrowser = process.env.KREWBOT_SEED_BROWSER === "1";
 const t = await startTestServer({
   onMac: !process.argv.includes("--container"),
@@ -40,8 +80,14 @@ const t = await startTestServer({
   ...(process.argv.includes("--mac-model")
     ? {
         localModel: {
-          hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
+          // With --new-pick, a 64 GB Mac: the new pick (Glimmer's real size) and its context fit its GPU's limit.
+          hardware: newPick
+            ? { appleSilicon: true, memoryGB: 64, gpuLimitBytes: 48 * 2 ** 30 }
+            : { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
           binary: join(import.meta.dir, "fake-llama-server.ts"),
+          ...(newPick
+            ? { manifestKey: Buffer.from(manifestKey.publicKey.export({ format: "jwk" }).x!, "base64url").toString("base64") }
+            : {}),
         },
       }
     : {}),
@@ -56,6 +102,13 @@ const t = await startTestServer({
 if (!process.argv.includes("--first-run")) t.app.services.settings.finishSetup();
 const showcase = process.argv.includes("--showcase");
 if (process.argv.includes("--seed") || showcase) await seedForUi(t, { browser: seedBrowser });
+if (newPick) {
+  // Run on this Mac on its pick, then a manifest with a new pick.
+  await t.app.services.localModel.refreshList();
+  await t.host.call("settings.setModel", { provider: "mac-local" });
+  pickIs("new-pick", "Muse Glimmer 30B");
+  await t.app.services.localModel.refreshList();
+}
 if (showcase) {
   const theme = process.argv[process.argv.indexOf("--theme") + 1];
   await seedShowcase(t, { theme: theme === "light" || theme === "dark" ? theme : undefined });

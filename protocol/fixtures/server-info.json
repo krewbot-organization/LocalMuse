@@ -64,6 +64,7 @@
   "available": true,
   "memoryGB": 32,
   "recommended": "gemma-4-26b-a4b",
+  "newRecommended": "gemma-4-26b-a4b",
   "models": [
    {
     "id": "qwen-3.5-9b",

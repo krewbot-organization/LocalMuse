@@ -130,6 +130,7 @@ final class FixtureTests: XCTestCase {
         let local = try XCTUnwrap(info.localModel)
         XCTAssertTrue(local.available)
         XCTAssertEqual(local.model(nil)?.name, "Gemma 4 26B", "none chosen: the recommended one")
+        XCTAssertEqual(local.offeredPick?.name, "Gemma 4 26B", "a changed pick, offered with Switch")
         XCTAssertEqual(local.models.map(\.fits), [true, true, true, false])
         XCTAssertEqual(local.models.map(\.advised), [true, true, false, false])
         XCTAssertEqual(local.models[2].note, "Slower on this Mac")

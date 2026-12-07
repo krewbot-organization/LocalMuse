@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   advised,
+  BUILT_IN,
   CONTEXT_CHOICES,
   fits,
   gpuLimit,
@@ -41,12 +42,12 @@ describe("tiers", () => {
   });
 
   test("each Mac gets the biggest pick of its tier that fits; bigger ones fit or not, never advised", () => {
-    const picks = [16, 24, 32, 48, 64, 128].map((gb) => recommended(LOCAL_MODELS, mac(gb))?.id);
+    const picks = [16, 24, 32, 48, 64, 128].map((gb) => recommended(BUILT_IN, mac(gb))?.id);
     expect(picks).toEqual(["qwen3.5-9b", "gpt-oss-20b", "gemma-4-26b-a4b", "gemma-4-26b-a4b", "muse-glimmer-30b", "muse-glimmer-30b"]);
     // 64 GB and up: Muse Glimmer 30B only (Qwen 3.8 27B was dropped).
     expect(LOCAL_MODELS.filter((m) => m.minMemoryGB === 64).map((m) => m.id)).toEqual(["muse-glimmer-30b"]);
-    expect(recommended(LOCAL_MODELS, mac(8))).toBeUndefined();
-    expect(recommended(LOCAL_MODELS, mac(24))?.sizeBytes).toBe(12_109_566_624);
+    expect(recommended(BUILT_IN, mac(8))).toBeUndefined();
+    expect(recommended(BUILT_IN, mac(24))?.sizeBytes).toBe(12_109_566_624);
     const gemma = LOCAL_MODELS.find((m) => m.minMemoryGB === 32)!;
     // With its 64k context for two chats (18.1 GB measured), Gemma doesn't fit a 24 GB Mac's GPU limit.
     expect([fits(gemma, mac(24)), fits(gemma, mac(32)), advised(gemma, mac(24))]).toEqual([false, true, false]);

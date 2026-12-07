@@ -80,6 +80,7 @@ The update server (`updates/`, the `krewbot-updates` Worker and R2 bucket) serve
 | `/dev/appcast.xml`, `/beta/appcast.xml`, `/prod/appcast.xml` | each channel's feed |
 | `/beta/KrewBot.dmg`, `/prod/KrewBot.dmg` | the channel's download link (dev's is the GitHub pre-release) |
 | `/dmg/KrewBot-vX.Y.Z.dmg` | each released version, uploaded once, never changed |
+| `/models/llm/dev/`, `/models/llm/beta/`, `/models/llm/prod/` | each channel's list of models to run on a Mac: `manifest.json` and its signature `manifest.json.sig` (below) |
 | `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent) |
 | `/models/llm/<file>.gguf` | "Run on this Mac"'s model weights, uploaded once and never changed. After adding a model to `server/src/runtime/local/models.ts`, add it to `.github/workflows/upload-local-models.yml` and run that workflow: it copies the file from its publisher and checks its SHA-256 |
 
@@ -87,6 +88,42 @@ A Mac reads its channel's feed (`KrewBot.updateChannel`: `dev`, `beta` or `prod`
 the most stable channel whose feed already lists its own version: from krewbot.com that's prod, from the beta link
 beta, from a GitHub pre-release dev. **Settings → Advanced → About → Updates** changes it. A Mac that moves to a
 less advanced channel stays on its newer version until that channel catches up.
+
+## Local models
+
+"Run on this Mac" offers a tested list of models, one picked per memory tier. The list is
+`server/src/runtime/local/local-models.json`, the single source: the app builds it in as its own list, and CI
+publishes it as a signed manifest, so models and their safe settings change without an app release.
+
+- **What it may say:** per model `id`, `name`, `file` (its GGUF, under `/models/llm/` on the update server),
+  `sha256`, `sizeBytes`, `minMemoryGB` (smaller Macs get a warning when picking it), `slots`, an optional `note`
+  (shown under it) and `reasoning: "off"`, and `minApp`, the oldest app version that runs it; and `tiers`, the pick
+  for each memory size. Never llama-server flags or the engine. Fields the app doesn't know (like `comment`) are
+  ignored; an entry with a bad field, or for a newer app than the one reading it, is left out.
+- **Reading it:** each Mac reads its update channel's copy at launch and once a day (the Mac app passes the channel
+  to its server as `KREWBOT_UPDATE_CHANNEL`), checks its Ed25519 signature against the key built into the app,
+  and keeps the last good one in its models folder (`catalog.json`); offline it uses that, and with none the
+  built-in list. A manifest whose signature fails is ignored (and logged). A build with no update channel (built
+  from source) uses only its built-in list. `KREWBOT_LOCAL_MODEL_MANIFEST_URL` reads another address (testing;
+  its signature is still checked).
+- **What changes on a Mac:** a model the list drops keeps working for whoever has downloaded it, until deleted. A
+  changed pick is offered, never forced: a Mac running its earlier pick (never picked by hand) keeps it, and
+  Settings → Model shows the new recommended model with **Switch** and its download size. Nothing downloads
+  unasked.
+
+**Changing a model:** upload its weights to R2 first (`models/llm/<file>`, never changed once there), then open a
+pull request changing `local-models.json`. Merging it runs `local-models-manifest.yml`, which checks every entry
+(the fields; each file is in R2 with that size; a new or changed file's SHA-256, read back from R2), signs the
+manifest and uploads it to `/models/llm/dev/`. **Promoting** it, only when the maintainers say so, offers the very
+same file and signature:
+
+```sh
+gh workflow run local-models-manifest.yml -f channel=beta   # later: -f channel=prod
+```
+
+The signing key is the `release` environment secret `LOCAL_MODELS_MANIFEST_KEY` (an Ed25519 private key, PEM); its
+public half is `MANIFEST_PUBLIC_KEY` in `server/src/runtime/local/manifest.ts`. A new key needs an app release with
+the new public half before CI signs with it: until then the Macs ignore what it signs and keep the last good list.
 
 ## Hosted assistants (decided 2026-11-29)
 
@@ -145,7 +182,7 @@ force-quit), it stops it and starts its own, so an update never goes on talking 
 All in the **`release` environment** (Settings → Environments; only `main` can use it), never repository-wide:
 `MAC_DEVELOPER_ID_P12`, `MAC_DEVELOPER_ID_P12_PASSWORD`, `MAC_PROVISIONING_PROFILE`, `ASC_KEY_ID`, `ASC_ISSUER_ID`,
 `ASC_KEY_P8` ([release-signing.md](release-signing.md)), `SPARKLE_ED_PRIVATE_KEY`, `R2_ACCOUNT_ID`,
-`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (below) and `FLY_ASSISTANTS_DEPLOY_TOKEN` (above). Workflows pin every
+`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (below), `LOCAL_MODELS_MANIFEST_KEY` (Local models, above) and `FLY_ASSISTANTS_DEPLOY_TOKEN` (above). Workflows pin every
 action to a commit and keep the signing identity out of the logs.
 
 ### Setting it up (once)

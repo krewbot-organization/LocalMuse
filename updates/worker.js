@@ -6,17 +6,21 @@
 //                                  manifest.json and the files it lists (apps/scripts/voice-models.sh uploads them)
 //   /models/llm/<file>.gguf        "Run on this Mac"'s model weights, uploaded once and never changed
 //                                  (the upload-local-models workflow)
+//   /models/llm/{dev,beta,prod}/manifest.json(.sig)  each channel's list of models to run on a Mac, and its signature
+//                                  (the local-models-manifest workflow): changed by each publish, so cached briefly
 // Read-only: only the workflow writes to the bucket, with its own R2 token.
 // A model set's file: plain names in folders; "." and ".." segments are refused.
 const MODEL = /^models\/fluidaudio-[0-9a-z.-]+\/(?!(.*\/)?\.\.?(\/|$))[A-Za-z0-9_.+\/-]+$/;
 // A local model's weights: one plain file name.
 const LLM = /^models\/llm\/[A-Za-z0-9][A-Za-z0-9_.+-]*\.gguf$/;
+// A channel's local-model manifest or its signature.
+const LLM_MANIFEST = /^models\/llm\/(dev|beta|prod)\/manifest\.json(\.sig)?$/;
 
 export default {
   async fetch(request, env) {
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
     const key = decodeURIComponent(new URL(request.url).pathname.slice(1));
-    if (!/^((dev|beta|prod)\/appcast\.xml|(beta|prod)\/KrewBot\.dmg|dmg\/KrewBot-v[0-9]+\.[0-9]+\.[0-9]+\.dmg)$/.test(key) && !MODEL.test(key) && !LLM.test(key))
+    if (!/^((dev|beta|prod)\/appcast\.xml|(beta|prod)\/KrewBot\.dmg|dmg\/KrewBot-v[0-9]+\.[0-9]+\.[0-9]+\.dmg)$/.test(key) && !MODEL.test(key) && !LLM.test(key) && !LLM_MANIFEST.test(key))
       return new Response("Not found", { status: 404 });
     const object = request.method === "HEAD" ? await env.UPDATES.head(key) : await env.UPDATES.get(key, { range: request.headers, onlyIf: request.headers });
     if (!object) return new Response("Not found", { status: 404 });
@@ -24,10 +28,12 @@ export default {
     object.writeHttpMetadata(headers);
     headers.set("etag", object.httpEtag);
     headers.set("accept-ranges", "bytes");
-    // The feeds and the channels' links change with each promotion; a versioned DMG never does.
-    headers.set("cache-control", key.startsWith("dmg/") || key.startsWith("models/") ? "public, max-age=31536000, immutable" : "public, max-age=300");
+    // The feeds, the channels' links and model manifests change with each promotion; a versioned DMG or a model never does.
+    const fixed = (key.startsWith("dmg/") || key.startsWith("models/")) && !LLM_MANIFEST.test(key);
+    headers.set("cache-control", fixed ? "public, max-age=31536000, immutable" : "public, max-age=300");
     if (key.endsWith(".xml")) headers.set("content-type", "application/xml; charset=utf-8");
     else if (key.endsWith(".json")) headers.set("content-type", "application/json");
+    else if (key.endsWith(".sig")) headers.set("content-type", "text/plain; charset=utf-8");
     else if (key.startsWith("models/")) headers.set("content-type", "application/octet-stream");
     else headers.set("content-type", "application/x-apple-diskimage");
     if (request.method === "HEAD") {

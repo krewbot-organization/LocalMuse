@@ -2,6 +2,7 @@
 // Model's Change… with the choice offered. Needs:
 //   SERVER_ARGS="--seed --first-run --mac-model" apps/scripts/ui-tests.sh mac   (the first run)
 //   SERVER_ARGS="--seed --mac-model" apps/scripts/ui-tests.sh mac               (Settings)
+//   SERVER_ARGS="--seed --mac-model --new-pick" apps/scripts/ui-tests.sh mac    (a new pick offered)
 import XCTest
 
 final class MacLocalModelUITests: XCTestCase {
@@ -50,5 +51,28 @@ final class MacLocalModelUITests: XCTestCase {
         tile.click()
         app.waitFor("Private and free: the model runs on this Mac.")
         app.buttons["Cancel"].click()
+    }
+
+    /// A later list picked another model for this Mac: Settings → Model offers it with its download size and
+    /// Switch, and the model in use stays until then.
+    func testANewPickIsOfferedWithSwitch() throws {
+        let rail = app.buttons["rail.settings"].firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: 20))
+        rail.click()
+        let row = app.descendants(matching: .any)["settings.model"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        let offer = app.buttons["localModel.switch"]
+        guard offer.waitForExistence(timeout: 10) else {
+            throw XCTSkip("No new pick: run with SERVER_ARGS=\"--seed --mac-model --new-pick\"")
+        }
+        app.waitFor("New recommended model: Muse Glimmer 30B")
+        app.waitFor("A 15.9 GB download")
+        let before = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        before.name = "offered"
+        before.lifetime = .keepAlways
+        add(before)
+        offer.click()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 10), "still offered after Switch")
     }
 }

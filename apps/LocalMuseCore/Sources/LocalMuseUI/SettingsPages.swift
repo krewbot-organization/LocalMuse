@@ -851,6 +851,22 @@ struct SettingsPageView: View {
                 if local.state == "error", let e = local.error {
                     Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
                 }
+                if let new = local.offeredPick, local.available {
+                    // KrewBot's pick for this Mac changed: offered, never switched to (it may be a big download).
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("New recommended model: \(new.name)").font(.body.weight(.medium))
+                            Text(new.downloaded ? "Downloaded" : "A \(LocalModelInfo.size(new.sizeBytes)) download")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Button("Switch") { runLocal { try await session.setModel(.macLocal, token: nil, model: nil) } }
+                            .buttonStyle(MuseSecondaryButtonStyle())
+                            .disabled(!session.isConnected)
+                            .accessibilityIdentifier("localModel.switch")
+                    }
+                    .accessibilityElement(children: .contain)
+                }
                 LocalModelList(info: local, selected: session.info?.model.model, pick: { id in
                     runLocal { try await session.setModel(.macLocal, token: nil, model: id) }
                 }, delete: { deletingLocalModel = $0 })

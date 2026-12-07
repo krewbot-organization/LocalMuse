@@ -1270,6 +1270,12 @@ export const LocalModelInfo = Type.Object({
   ),
   memoryGB: Type.Integer(),
   recommended: Type.Optional(Type.String({ description: "The model id picked for this Mac" })),
+  newRecommended: Type.Optional(
+    Type.String({
+      description:
+        "This Mac's pick changed and the model in use is its earlier pick (never picked by hand): the new one, offered with Switch, never switched to unasked",
+    }),
+  ),
   models: Type.Array(LocalModelEntry),
   state: Type.Union([
     Type.Literal("idle"),

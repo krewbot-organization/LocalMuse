@@ -1,0 +1,128 @@
+# Publishes "Run on this Mac"'s list of models (server/src/runtime/local/local-models.json) as a signed manifest on the
+# update server (docs/releasing.md, "Local models"). Each Mac reads its update channel's copy at launch and once a day.
+#
+# - dev: on every push to main that changes the list. Every entry is checked (its fields; its file is in R2 with that
+#   size; a new or changed file's SHA-256, read back from R2), then the manifest is signed with the manifest key and
+#   uploaded to models/llm/dev/manifest.json and manifest.json.sig.
+# - beta, prod: promoting, by hand, only when the maintainers say so: the very file dev has, signature checked again.
+#     gh workflow run local-models-manifest.yml -f channel=beta
+name: Local models manifest
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - server/src/runtime/local/local-models.json
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: The channel to give dev's manifest to
+        type: choice
+        options: [beta, prod]
+        default: beta
+
+permissions: {}
+
+concurrency:
+  group: local-models-manifest
+
+env:
+  BASE_URL: https://krewbot-updates.threenineosevenllc.workers.dev
+  MANIFEST: server/src/runtime/local/local-models.json
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    environment: release
+    permissions:
+      contents: read
+    env:
+      CHANNEL: ${{ github.event_name == 'push' && 'dev' || inputs.channel }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+    steps:
+      - name: A channel and the secrets
+        env:
+          KEY: ${{ secrets.LOCAL_MODELS_MANIFEST_KEY }}
+        run: |
+          [[ "$CHANNEL" =~ ^(dev|beta|prod)$ ]] || { echo "The channel is dev, beta or prod, not '$CHANNEL'." >&2; exit 1; }
+          for s in R2_ACCOUNT_ID AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            [ -n "${!s}" ] || { echo "An R2 secret isn't set (docs/releasing.md)." >&2; exit 1; }
+          done
+          if [ "$CHANNEL" = dev ] && [ -z "$KEY" ]; then echo "Secret LOCAL_MODELS_MANIFEST_KEY isn't set (docs/releasing.md)." >&2; exit 1; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: server
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Every entry is complete, and every file is in R2 with its size
+        if: env.CHANNEL == 'dev'
+        run: |
+          set -euo pipefail
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          (cd server && bun scripts/local-models-manifest.ts check "../$MANIFEST") > files.txt
+          while read -r file sha size; do
+            have="$(s3 ls "s3://krewbot-updates/models/llm/$file" | awk '{print $3}')"
+            [ "$have" = "$size" ] || { echo "models/llm/$file is '${have:-missing}' in R2, not $size bytes (upload it first)." >&2; exit 1; }
+          done < files.txt
+      # The published dev list's files were checked when it was published: only new or changed ones are read back.
+      - name: New or changed files have their SHA-256
+        if: env.CHANNEL == 'dev'
+        run: |
+          set -euo pipefail
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          curl -fsS "$BASE_URL/models/llm/dev/manifest.json" -o published.json || echo '{"models":[]}' > published.json
+          python3 -I -c 'import json,sys; [print(m.get("file"), m.get("sha256"), m.get("sizeBytes")) for m in json.load(open(sys.argv[1])).get("models", [])]' published.json > published.txt
+          while read -r file sha size; do
+            if grep -qxF "$file $sha $size" published.txt; then echo "$file: unchanged."; continue; fi
+            # Streamed: the runner's disk is too small for the biggest.
+            got="$(s3 cp "s3://krewbot-updates/models/llm/$file" - | sha256sum | cut -d' ' -f1)"
+            [ "$got" = "$sha" ] || { echo "models/llm/$file's SHA-256 is $got, not $sha." >&2; exit 1; }
+            echo "$file: SHA-256 checked."
+          done < files.txt
+      - name: Sign it with the manifest key (the one the app trusts)
+        if: env.CHANNEL == 'dev'
+        env:
+          KEY: ${{ secrets.LOCAL_MODELS_MANIFEST_KEY }}
+        run: |
+          set -euo pipefail
+          keyfile="$RUNNER_TEMP/manifest.key"
+          printf '%s\n' "$KEY" > "$keyfile"
+          cp "$MANIFEST" manifest.json
+          openssl pkeyutl -sign -rawin -inkey "$keyfile" -in manifest.json | base64 -w0 > manifest.json.sig
+          rm -f "$keyfile"
+          (cd server && bun scripts/local-models-manifest.ts verify ../manifest.json ../manifest.json.sig)
+
+      - name: Dev's manifest, its signature checked again
+        if: env.CHANNEL != 'dev'
+        run: |
+          set -euo pipefail
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          s3 cp s3://krewbot-updates/models/llm/dev/manifest.json manifest.json
+          s3 cp s3://krewbot-updates/models/llm/dev/manifest.json.sig manifest.json.sig
+          (cd server && bun scripts/local-models-manifest.ts verify ../manifest.json ../manifest.json.sig)
+
+      - name: Upload (the signature last; until it's there, the Macs keep the list they have)
+        run: |
+          set -euo pipefail
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          s3 cp manifest.json "s3://krewbot-updates/models/llm/$CHANNEL/manifest.json" --content-type application/json
+          s3 cp manifest.json.sig "s3://krewbot-updates/models/llm/$CHANNEL/manifest.json.sig" --content-type "text/plain; charset=utf-8"
+      - name: The Worker serves it
+        run: |
+          set -euo pipefail
+          # Its cache keeps an older copy for up to 5 minutes.
+          for i in $(seq 1 12); do
+            if curl -fsS "$BASE_URL/models/llm/$CHANNEL/manifest.json" | cmp -s - manifest.json \
+              && curl -fsS "$BASE_URL/models/llm/$CHANNEL/manifest.json.sig" | cmp -s - manifest.json.sig; then
+              echo "Published at $BASE_URL/models/llm/$CHANNEL/manifest.json"; exit 0
+            fi
+            sleep 30
+          done
+          echo "The Worker doesn't serve the new manifest (deployed with the manifest routes? updates/worker.js)." >&2
+          exit 1

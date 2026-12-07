@@ -1,4 +1,4 @@
-# Copies "Run on this Mac"'s model weights (server/src/runtime/local/models.ts) from their publishers on Hugging Face
+# Copies "Run on this Mac"'s model weights (server/src/runtime/local/local-models.json) from their publishers on Hugging Face
 # to the update server's R2 bucket, under models/llm/. Run by hand after adding a model. Each file is uploaded once and
 # never changed: one already there with the right size is skipped; a copy whose SHA-256 doesn't match is deleted.
 name: upload-local-models

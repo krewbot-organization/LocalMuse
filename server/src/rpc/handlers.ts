@@ -434,6 +434,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.critical.announce(device, "Changing the model");
     const before = s.settings.file.value.model?.provider;
     const local = PROVIDERS[provider].local;
+    const byHand = !!model;
     // Run on this Mac: one model does everything; none named is this Mac's pick. Its download starts on its own.
     if (local === "mac") model = fastModel = s.localModel.choose(model);
     if (local === "server") {
@@ -451,7 +452,10 @@ export function buildRouter(s: Services): RpcRouter {
     if (provider === "openai") s.forgetChatGPTSignIn();
     // A local provider takes no token: the cloud one saved stays for switching back.
     await s.settings.setModel(provider, local ? undefined : token, { model, fastModel, ...(local === "mac" ? {} : { voiceModel }) });
-    if (local === "mac") s.localModel.prepare();
+    if (local === "mac") {
+      s.localModel.chosen(model!, byHand);
+      s.localModel.prepare();
+    }
     if (local === "server" && before !== provider) modelServerNotice();
     return { info: s.info() };
   });

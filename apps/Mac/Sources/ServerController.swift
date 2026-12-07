@@ -1,6 +1,7 @@
 // Host mode (design §1, §13): the Mac app runs the KrewBot server and is its own client.
 import Foundation
 import LocalMuseCore
+import LocalMuseUI
 import Observation
 
 @MainActor
@@ -202,6 +203,11 @@ final class ServerController {
         ]
         if let tmp = ProcessInfo.processInfo.environment["TMPDIR"] { env["TMPDIR"] = tmp }
         env.merge(LocalModelInfo.testingEnvironment(ProcessInfo.processInfo.environment)) { $1 }
+        // This Mac's update channel: its server reads that channel's list of models to run on this Mac. Only a build
+        // that updates has one.
+        if Updates.configured, let channel = UserDefaults.standard.string(forKey: AppUpdate.channelKey) {
+            env["KREWBOT_UPDATE_CHANNEL"] = channel
+        }
         let bundled = Bundle.main.resourceURL!.appendingPathComponent("server")
         let serverBinary = bundled.appendingPathComponent("krewbot-server")
         if FileManager.default.isExecutableFile(atPath: serverBinary.path) {
