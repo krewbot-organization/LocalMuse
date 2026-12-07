@@ -1,6 +1,7 @@
 // The small pieces of screen logic that decide what the user sees: reminder notifications, snooze times,
 // Feed day titles and Tracking order. Real schedule JSON from the protocol fixtures.
 import XCTest
+import SwiftUI
 import UserNotifications
 @testable import LocalMuseCore
 @testable import LocalMuseUI
@@ -277,6 +278,38 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(rows, [["Alaska", "Nonstop", "**$466**"], ["Delta | Aeromexico", "1 (LAX)", ""]])
         guard case .paragraph("Prices from last night.") = blocks[2] else { return XCTFail("expected the closing paragraph, got \(blocks[2])") }
     }
+
+    /// Models like gpt-oss break lines in a cell with `<br>`: a line break, not the tag as text.
+    func testBrInATableCellIsALineBreak() {
+        guard case .table(let header, _, let rows) = MuseMarkdown.blocks("""
+        | Plan | Notes |
+        |---|---|
+        | Base | Fast<br>Cheap <br/> Open |
+        | Pro | One<BR />two |
+        """).first else { return XCTFail("expected a table") }
+        XCTAssertEqual(header, ["Plan", "Notes"])
+        XCTAssertEqual(rows, [["Base", "Fast\nCheap\nOpen"], ["Pro", "One\ntwo"]])
+        // Outside a table, a paragraph is left as written.
+        guard case .paragraph("a<br>b") = MuseMarkdown.blocks("a<br>b").first else { return XCTFail("expected a paragraph") }
+    }
+
+    #if os(macOS)
+    /// A table wider than the bubble scrolls sideways (it was cut off at the bubble's edge); one that fits doesn't.
+    @MainActor func testOnlyAWideTableScrollsSideways() {
+        func scrollViews(_ text: String) -> [NSScrollView] {
+            let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = NSHostingView(rootView: MuseMarkdown(text: text).frame(width: 400))
+            window.contentView?.layoutSubtreeIfNeeded()
+            func all(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(all) }
+            return all(window.contentView!)
+        }
+        let long = String(repeating: "Runs on this Mac with no network ", count: 3)
+        let wide = scrollViews("| Option | What it does |\n|---|---|\n| Local | \(long) |")
+        XCTAssertEqual(wide.count, 1)
+        XCTAssertGreaterThan(wide.first?.documentView?.frame.width ?? 0, 400, "the cell keeps its natural width, on one line")
+        XCTAssertEqual(scrollViews("| A | B |\n|---|---|\n| 1 | 2 |").count, 0)
+    }
+    #endif
 
     func testPipesWithoutADelimiterRowStayText() {
         let blocks = MuseMarkdown.blocks("Choose red | green | blue\nthen tell me.\n\n---")
