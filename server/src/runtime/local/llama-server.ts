@@ -77,7 +77,11 @@ export async function startLlama(o: {
     cmd = ["/usr/bin/sandbox-exec", "-f", profile, ...cmd];
   }
   // The key goes in its environment, not its arguments (which `ps` shows every user).
-  const proc = Bun.spawn(lowPriority(cmd), { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LLAMA_API_KEY: key }, stdout: "ignore", stderr: "pipe" });
+  const proc = Bun.spawn(lowPriority(cmd), {
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LLAMA_API_KEY: key },
+    stdout: "ignore",
+    stderr: "pipe",
+  });
   const pidFile = o.pidFile;
   if (pidFile) {
     writeFileSync(pidFile, String(proc.pid));
