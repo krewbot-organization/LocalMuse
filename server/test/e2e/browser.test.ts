@@ -937,7 +937,8 @@ describe("browsers for workers", () => {
     // closes its agent's pages that aren't kept, which would free one before the worker asks.
     const taken = (await t.host.call("browsers.list", {})).browsers;
     for (const b of taken) t.app.services.browsers.hold(b.id);
-    for (let i = taken.length; i < 5; i++) t.app.services.browsers.hold((await t.app.services.browsers.openPage(t.mainChatId, at("/shop"))).id);
+    for (let i = taken.length; i < 5; i++)
+      t.app.services.browsers.hold((await t.app.services.browsers.openPage(t.mainChatId, at("/shop"))).id);
     t.fake.enqueue(
       {
         tools: [
