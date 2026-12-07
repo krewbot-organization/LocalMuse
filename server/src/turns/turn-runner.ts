@@ -1,5 +1,6 @@
 import { WORKER_NOTE } from "../memory/instructions.ts";
 import { realpathSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { stopProcesses, treeOf } from "./process-tree.ts";
 import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
@@ -1477,6 +1478,14 @@ export class TurnRunner {
   }
 }
 
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
 /** The retry line's key among a reply's text parts (never an engine's block key). */
 const RETRY_KEY = "\u0000retry";
 
@@ -1597,6 +1606,12 @@ class ReplyStream {
           .replace(/<skill_content\b[^>]*>[\s\S]*?(<\/skill_content>|$)/g, "")
           .replace(/\n{3,}/g, "\n\n")
           .trim();
+    // A model that writes a tool call's arguments out as its answer (seen with gpt-oss 20B): not words for the user.
+    const inputs = this.message.parts.flatMap((p) => (p.type === "tool" && p.input ? [parseJson(p.input)] : []));
+    this.message.parts = this.message.parts.filter(
+      (p) =>
+        p.type !== "text" || !p.text.trim().startsWith("{") || !inputs.some((i) => i && isDeepStrictEqual(i, parseJson(p.text.trim()))),
+    );
     for (const p of this.message.parts) if (p.type === "tool" && p.status === "running") p.status = status === "error" ? "error" : "done";
     this.message.status = status;
     if (note) this.message.error = note;
