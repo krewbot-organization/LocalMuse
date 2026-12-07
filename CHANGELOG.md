@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.9](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.8...v1.1.9) (2026-12-07)
+
+
+### Tests
+
+* wait for the chat's wake before the next workers browser test ([#55](https://github.com/krewbot-organization/LocalMuse/issues/55)) ([597ced4](https://github.com/krewbot-organization/LocalMuse/commit/597ced4d89d432c4dd737aa91f57bc0e671f102b))
+
 ## [1.1.8](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.7...v1.1.8) (2026-12-07)
 
 
