@@ -52,6 +52,11 @@ export async function startLlama(o: {
     String(o.model.context * o.model.slots),
     "-np",
     String(o.model.slots),
+    // Reads a long prompt ~6% faster on Apple chips than the default 512, for ~0.7 GB more.
+    "-ub",
+    "2048",
+    "-b",
+    "2048",
     "--slot-save-path",
     o.slotsDir,
     "--no-webui",
