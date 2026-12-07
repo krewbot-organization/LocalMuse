@@ -1,8 +1,27 @@
-# Setting up KrewBot (for AI agents)
+# krewbot
 
-This file is written for an AI coding agent (Claude Code, Codex, Cursor, …) that a person asked to install
-and set up KrewBot for them. Follow it top to bottom. Everything here works from a terminal: no app
-screens are needed. People can follow it too.
+> KrewBot is a personal AI assistant you run yourself: a server on your Mac or a Linux machine, reached from
+> the KrewBot iPhone and Mac apps.
+
+I want you to install and set up KrewBot for me. Execute the steps below yourself, from the terminal, and
+ask me only at the choices marked _Ask_.
+
+**OBJECTIVE:** Run a KrewBot server on this Mac or on a Linux server, connect a model, and pair my phone.
+
+**DONE WHEN:** `krewbot status` shows `ok` on every line except extras I skipped, and `krewbot finish-setup`
+has written the assistant's greeting.
+
+## TODO
+
+- [ ] Choose where it runs (step 1)
+- [ ] Install the server (step 2a or 2b)
+- [ ] Connect a model and finish the first run (step 3)
+- [ ] Install the iPhone app and pair it (step 4)
+- [ ] Offer the optional extras (step 5)
+- [ ] Verify with `krewbot status` (step 6)
+
+This file is for an AI coding agent (Claude Code, Codex, Cursor, …); people can follow it too. Nothing in
+it needs the apps' screens. The [reference](#reference) after the steps lists every setting and command.
 
 ## Rules for the agent
 
@@ -294,6 +313,11 @@ krewbot status
 ```
 
 Every line should say `ok`, except extras the person skipped. Show them the output.
+
+EXECUTE NOW: complete the TODO list above until `krewbot status` shows `ok` on every line except the extras
+I skipped, and the assistant has written its greeting.
+
+# Reference
 
 ## Self-built apps
 

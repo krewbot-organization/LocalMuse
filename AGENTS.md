@@ -1,7 +1,7 @@
 # Notes for coding agents
 
 This file is for AI agents working **on KrewBot's code**. To install and set up KrewBot for someone,
-read [SETUP.md](SETUP.md) instead.
+read [install.md](install.md) instead.
 
 ## Layout
 
@@ -38,7 +38,7 @@ bun run lint && bun run format:check && bun run typecheck
   `protocol/fixtures` (one line per method in `params.json`), the Swift types in
   `apps/LocalMuseCore/Sources/LocalMuseCore`, and the Swift fixture tests.
 - **Settings go in settings.json** (`server/src/settings/settings-file.ts`), never the database's kv or
-  UI-only state; every setup step gets a CLI path and a SETUP.md entry.
+  UI-only state; every setup step gets a CLI path and an install.md entry.
 - **One home per fact:** a tool's facts go in its description, a setting's in its schema `description`
   (`configure-manual.test.ts` fails without one), the rest in the manual (`server/src/manual/*.md`).
 - **Every approval names its kind and scope** (`server/src/permissions/kinds.ts`, passed to
