@@ -61,6 +61,46 @@ final class PhoneAsDeviceUITests: XCTestCase {
         attachSettled(app, "Devices, pair again asks first")
     }
 
+    private func send(_ text: String) {
+        app.composer.tap()
+        app.composer.typeText(text)
+        app.buttons["Send"].tap()
+    }
+
+    /// Start fresh: a long press on the main chat in the drawer, one confirmation, a divider; the assistant no longer
+    /// knows what was said above it, which stays on screen (the test server's "recall:" says what the model was sent).
+    func testStartFreshFromTheMainChat() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        send("my locker word is pumpkin")
+        app.waitFor("You said: my locker word is pumpkin", timeout: 60)
+        send("recall:pumpkin")
+        app.waitFor("I remember pumpkin.", timeout: 60)
+        attachSettled(app, "iphone-1-before")
+
+        app.phoneDrawer()
+        let main = app.buttons["drawer.main chat"]
+        XCTAssertTrue(main.waitForExistence(timeout: 5), "no Main chat in the drawer")
+        main.press(forDuration: 1.2)
+        let start = app.buttons["Start fresh…"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5), "no Start fresh in the main chat's menu")
+        attachSettled(app, "iphone-2-menu")
+        start.tap()
+        let confirm = app.buttons["Start fresh"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "no confirmation")
+        app.waitFor("The assistant won't keep this chat in mind; the messages stay.")
+        attachSettled(app, "iphone-3-confirm")
+        confirm.tap()
+        if app.descendants(matching: .any)["drawer"].exists { app.phoneCloseDrawer() }
+
+        XCTAssertTrue(app.descendants(matching: .any)["chat.startedFresh"].waitForExistence(timeout: 15), "no divider")
+        app.waitFor("Started fresh")
+        XCTAssertTrue(app.element(containing: "I remember pumpkin.").exists, "the messages above went")
+        attachSettled(app, "iphone-4-divider")
+        send("recall:pumpkin")
+        app.waitFor("I don't know anything about pumpkin.", timeout: 60)
+        attachSettled(app, "iphone-5-after")
+    }
+
     func testTheMacGoingToSleepIsSaidAndTheReplyCarriesOn() {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.composer.tap()

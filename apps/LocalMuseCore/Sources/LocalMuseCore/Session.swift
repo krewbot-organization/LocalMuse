@@ -1802,6 +1802,8 @@ public final class Session {
     public func rename(_ chatId: String, to title: String) async throws { _ = try await conn().renameChat(chatId, title: title) }
     public func archive(_ chatId: String, _ archived: Bool = true) async throws { _ = try await conn().archiveChat(chatId, archived: archived) }
     public func delete(_ chatId: String) async throws { try await conn().deleteChat(chatId) }
+    /// Start fresh in the main chat: the assistant no longer keeps what came before in mind; the messages stay.
+    public func startFresh() async throws { try await conn().startFresh() }
     public func markRead(_ chatId: String) async {
         guard chats.first(where: { $0.id == chatId })?.unreadCount ?? 0 > 0 else { return }
         _ = try? await conn().markRead(chatId)

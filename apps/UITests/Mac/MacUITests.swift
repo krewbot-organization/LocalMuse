@@ -114,6 +114,45 @@ final class MacUITests: XCTestCase {
         attachSettled(window, "mac-feed")
     }
 
+    /// Start fresh: a right-click on the main chat in the chats column, one confirmation, a divider; the assistant no
+    /// longer knows what was said above it, which stays on screen (the test server's "recall:").
+    func testStartFreshFromTheMainChat() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText("my locker word is walnut\r")
+        app.waitFor("You said: my locker word is walnut", timeout: 60)
+        field.typeText("recall:walnut\r")
+        app.waitFor("I remember walnut.", timeout: 60)
+        attachSettled(app.windows.firstMatch, "mac-1-before")
+
+        let column = app.descendants(matching: .any)["chats.column"]
+        if !column.exists {
+            let button = app.buttons["toolbar.chats"].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 20), "no Chats button")
+            button.click()
+        }
+        let main = column.element(containing: "I remember walnut")
+        XCTAssertTrue(main.waitForExistence(timeout: 15), "no main chat in the chats column")
+        main.rightClick()
+        let start = app.menuItems["Start fresh…"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5), "no Start fresh in the main chat's menu")
+        attachSettled(app.windows.firstMatch, "mac-2-menu")
+        start.click()
+        let confirm = app.buttons["Start fresh"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "no confirmation")
+        attachSettled(app.windows.firstMatch, "mac-3-confirm")
+        confirm.click()
+
+        XCTAssertTrue(app.descendants(matching: .any)["chat.startedFresh"].waitForExistence(timeout: 15), "no divider")
+        XCTAssertTrue(app.element(containing: "I remember walnut.").exists, "the messages above went")
+        attachSettled(app.windows.firstMatch, "mac-4-divider")
+        field.click()
+        field.typeText("recall:walnut\r")
+        app.waitFor("I don't know anything about walnut.", timeout: 60)
+        attachSettled(app.windows.firstMatch, "mac-5-after")
+    }
+
     func testChatSendsAndStreamsTheReply() {
         let field = app.composer
         XCTAssertTrue(field.waitForExistence(timeout: 15))

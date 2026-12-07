@@ -32,6 +32,14 @@ export const COMMANDS: Record<string, CommandHelp> = {
       "someone who pairs later. It still works once, and a device pairing by any code ends it.",
     ],
   },
+  "start-fresh": {
+    summary: "start the main chat fresh",
+    usage: [
+      "krewbot start-fresh",
+      "The assistant starts over with nothing of the main chat in mind (no summary); a reply under way stops. The",
+      "messages stay, in search too; memory, workers and schedules don't change. Refused while its workers run.",
+    ],
+  },
   devices: { summary: "list or remove paired devices", usage: ["krewbot devices list", "krewbot devices rm <id>"] },
   friends: {
     summary: "other people's assistants yours can talk to",

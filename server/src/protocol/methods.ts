@@ -197,6 +197,12 @@ export const Methods = {
   "chats.archive": { params: Type.Object({ chatId: Id, archived: Type.Boolean() }), result: one("chat", Chat) },
   "chats.delete": { params: Type.Object({ chatId: Id }), result: Ok },
   "chats.markRead": { params: Type.Object({ chatId: Id }), result: one("chat", Chat) },
+  /**
+   * Start fresh in the main chat: its reply under way stops, and its next turn starts a new engine session with
+   * nothing carried over (no summary). A started_fresh divider marks the place; the messages stay, in search too.
+   * Memory, workers and schedules are untouched. Refused while the chat's workers run (they report to its session).
+   */
+  "chats.startFresh": { params: Empty, result: Ok },
   /** The workers list (the apps show running ones in their chat): running workers, then those that ended in the last day; newest first. */
   "workers.list": { params: Empty, result: list("workers", Worker) },
   /** Stop on a worker's row: ends that worker only. */

@@ -880,6 +880,21 @@ export class TurnRunner {
     this.env.compacted?.(chatId);
   }
 
+  /**
+   * Start fresh (chats.startFresh): its reply under way stops, as Stop does, and its open process closes, so the next
+   * turn starts a new engine session with nothing carried over. Not while its workers run: their results go to the
+   * session they started from.
+   */
+  async startFresh(chatId: string): Promise<Message> {
+    if (this.chats.unendedWorkers().some((w) => w.chatId === chatId && this.chats.taskOf(w.id)))
+      throw RpcError.conflict("Workers are still running in this chat. Start fresh once they're done, or stop them first.");
+    this.cancel(chatId);
+    await this.idle(chatId);
+    this.stoppedLast.delete(chatId);
+    this.env.runtime()?.closeChat?.(chatId);
+    return this.chats.startFresh(chatId);
+  }
+
   /** The chat is being deleted: nothing of it keeps running (its workers stop with its process). */
   forget(chatId: string): void {
     this.cancel(chatId);

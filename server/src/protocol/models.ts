@@ -298,6 +298,9 @@ export const CardPart = Type.Object({
     // Security review 2026-12-03 #21: the agent created or changed a scheduled task; the card shows it whole
     // (title, when it runs, its full instructions) with Delete (schedules.delete).
     Type.Literal("schedule_changed"),
+    // The user started the main chat fresh (chats.startFresh): a divider, "Started fresh" and the message's date.
+    // The assistant doesn't see what came before it; the messages stay.
+    Type.Literal("started_fresh"),
   ]),
   skill: Type.Optional(Type.String({ description: "skill_created: the new skill's folder name" })),
   schedule: Type.Optional(

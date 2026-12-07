@@ -76,6 +76,8 @@ public struct RootView: View {
     @State private var renamingChat: Chat?
     @State private var newTitle = ""
     @State private var deletingChat: Chat?
+    /// Start fresh, asked from the main chat's menu: waiting for the person to confirm.
+    @State private var startingFresh = false
     /// The Mac's chats panel (the Chats button), open.
     @State private var chatsOpen = false
     /// The Mac's side-by-side chat (Muse's): the last chat beside a page that isn't a chat.
@@ -92,12 +94,18 @@ public struct RootView: View {
 
     /// The chat rows' menu: the same order and icons as every other menu (destructive last).
     @ViewBuilder private func chatMenu(_ chat: Chat) -> some View {
-        Button("Rename…", systemImage: "pencil") { newTitle = chat.title; renamingChat = chat }
-        Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
-            Task { try? await session.archive(chat.id, !chat.archived) }
+        if chat.kind == .main {
+            // The main chat is never renamed, archived or deleted: it can only start fresh.
+            Button("Start fresh…", systemImage: "arrow.counterclockwise") { startingFresh = true }
+                .disabled(!session.isConnected)
+        } else {
+            Button("Rename…", systemImage: "pencil") { newTitle = chat.title; renamingChat = chat }
+            Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
+                Task { try? await session.archive(chat.id, !chat.archived) }
+            }
+            Divider()
+            Button("Delete…", systemImage: "trash", role: .destructive) { deletingChat = chat }
         }
-        Divider()
-        Button("Delete…", systemImage: "trash", role: .destructive) { deletingChat = chat }
     }
     @State private var preferredColumn: NavigationSplitViewColumn = .detail
     @State private var columns: NavigationSplitViewVisibility = .all
@@ -546,7 +554,8 @@ public struct RootView: View {
             Button("New chat") { newChat() }.keyboardShortcut("n", modifiers: .command).hidden()
                 .disabled(!session.isConnected)
         }
-        .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat))
+        .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat,
+                              startingFresh: $startingFresh))
     }
 
     /// The chat open, if a chat is the open page.
@@ -807,7 +816,8 @@ public struct RootView: View {
             }
         }
         .sheet(isPresented: $addingAssistant) { PhoneAddAssistant { addingAssistant = false } }
-        .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat))
+        .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat,
+                              startingFresh: $startingFresh))
         // Where a destination opens on the iPhone: a chat on the Chat tab; Feed, To-do and Library are tabs;
         // Approvals, Schedules and Workers in the assistant's panel; the rest as a page over the tabs.
         .onChange(of: selection, initial: true) { _, d in
@@ -897,6 +907,7 @@ public struct RootView: View {
             if let main = session.mainChat {
                 MainChatRow(chat: main, assistantName: session.info?.assistantName)
                     .tag(Destination.chat(main.id))
+                    .contextMenu { chatMenu(main) }
                     .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
             }
             if shows(.approvals) {
@@ -998,7 +1009,8 @@ public struct RootView: View {
         }
         #endif
         .navigationTitle(session.info?.assistantName ?? session.credentials.name)
-        .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat))
+        .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat,
+                              startingFresh: $startingFresh))
     }
     #endif
 
@@ -1400,12 +1412,16 @@ struct AccountCardsBanner: View {
     }
 }
 
-/// Renaming and deleting a chat (its menu's Rename… and Delete…), wherever the chats are listed.
+/// Renaming and deleting a chat (its menu's Rename… and Delete…), and starting the main chat fresh, wherever the chats
+/// are listed.
 struct ChatDialogs: ViewModifier {
     let session: Session
     @Binding var renamingChat: Chat?
     @Binding var newTitle: String
     @Binding var deletingChat: Chat?
+    @Binding var startingFresh: Bool
+    /// Why Start fresh was refused (workers still running), in the server's words.
+    @State private var freshError: String?
 
     func body(content: Content) -> some View {
         content
@@ -1426,6 +1442,19 @@ struct ChatDialogs: ViewModifier {
             } message: {
                 Text("Its messages are deleted for good.")
             }
+            .confirmationDialog("Start fresh?", isPresented: $startingFresh, titleVisibility: .visible) {
+                Button("Start fresh") {
+                    Task {
+                        do { try await session.startFresh() } catch { freshError = error.localizedDescription }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The assistant won't keep this chat in mind; the messages stay.")
+            }
+            .alert("Couldn't start fresh", isPresented: .init(get: { freshError != nil }, set: { if !$0 { freshError = nil } })) {
+                Button("OK") { freshError = nil }
+            } message: { Text(freshError ?? "") }
     }
 }
 

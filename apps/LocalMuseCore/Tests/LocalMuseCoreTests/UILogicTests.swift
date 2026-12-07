@@ -27,6 +27,13 @@ final class UILogicTests: XCTestCase {
                  upcoming: upcoming.map { Int64($0.timeIntervalSince1970 * 1000) }, createdAt: 0)
     }
 
+    /// The main chat's divider after Start fresh says so, with the day it happened.
+    func testStartedFreshDividerSaysWhen() {
+        let day = Date(timeIntervalSince1970: 1_796_644_800) // 2026-12-07
+        XCTAssertEqual(StartedFreshDivider.label(day), "Started fresh · \(day.formatted(date: .abbreviated, time: .omitted))")
+        XCTAssertTrue(StartedFreshDivider.label(day).contains("2026"))
+    }
+
     /// Beta feedback, 2026-11-25: after a pause the recognizer starts a new segment with only the new words;
     /// what was said before stays, and the recognizer's own revisions of a segment don't duplicate it.
     @MainActor

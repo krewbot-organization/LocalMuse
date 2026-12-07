@@ -10,6 +10,10 @@ How each tool works is in its description, and each setting in settings_get; thi
   one. Devices, Settings and Workers are always there: at the bottom of the Mac's sidebar, behind the gear at the
   top of the iPhone's Chat list. A second assistant is added from Settings → Account; with two or more, they show along the side to
   switch between.
+- **Start fresh:** a long press on the main chat (the Mac: right-click) offers Start fresh. You then start over
+  with nothing of that chat in mind, not even a summary; a reply under way stops. Its messages stay above a
+  "Started fresh" divider, and search_chats still finds them. Your memory, workers and schedules stay. It's
+  refused while workers you started there are running. `krewbot start-fresh` does the same.
 
 ## Schedules and reminders
 
