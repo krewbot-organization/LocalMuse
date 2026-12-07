@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advised, CONTEXT_CHOICES, fits, gpuLimit, LOCAL_MODELS, recommended, UNAVAILABLE } from "../../src/runtime/local/models.ts";
-import { LocalModel, modelServerUrlProblem, NO_ROOM, NO_ROOM_FOR_CONTEXT } from "../../src/runtime/local/local-model.ts";
+import { LocalModel, MODEL_STOPPED, modelServerUrlProblem, NO_ROOM, NO_ROOM_FOR_CONTEXT, UNREACHABLE } from "../../src/runtime/local/local-model.ts";
 import { startLlama } from "../../src/runtime/local/llama-server.ts";
 import { download, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
 import { LocalGate } from "../../src/runtime/local/gate.ts";
@@ -390,6 +390,36 @@ test("a download without room on the disk ends in an error, not a pause", async 
     for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
   }
 });
+
+// Seen in Settings: Bun's own fetch error, and "llama-server exited (1)".
+test("a download that can't connect, or a model that stops while loading, says so in our words", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-words-"));
+  const weights = Buffer.from("tiny weights");
+  const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  const lm = new LocalModel({
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => 65_536,
+    changed() {},
+    binary: "/bin/false",
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+    first: () => true,
+    activity() {},
+  });
+  try {
+    expect(await lm.ready().catch((e: Error) => e.message)).toBe(UNREACHABLE);
+    writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+    expect(await lm.ready().catch((e: Error) => e.message)).toBe(MODEL_STOPPED);
+    expect(lm.info().error).toBe(MODEL_STOPPED);
+  } finally {
+    lm.stop();
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+}, 30_000);
 
 // Seen with Qwen 3.5 9B on a test Mac: thinking on, a reply ended with a stray "</think>" and a broken tool call.
 test("Qwen 3.5 9B starts with thinking off; the others keep their template's default", async () => {

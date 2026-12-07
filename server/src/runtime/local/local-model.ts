@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { logger } from "../../core/log.ts";
 import { RpcError } from "../../core/errors.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
-import { download, LowDiskError, sha256File } from "./download.ts";
+import { download, LowDiskError, sha256File, WordsError } from "./download.ts";
 import { LocalGate, type GateTarget } from "./gate.ts";
 import { startLlama, type Loaded } from "./llama-server.ts";
 import {
@@ -31,6 +31,9 @@ const CRASH_WINDOW_MS = 10 * 60_000;
 export const OUT_OF_MEMORY = "The model on this Mac ran out of memory.";
 export const NO_ROOM_FOR_CONTEXT = "Needs more memory on this Mac";
 export const NO_ROOM = "There isn't enough free disk space for the model. Free some space, then try again.";
+export const DISK_FILLED = "The disk ran out of space while downloading the model. Free some space, then try again.";
+export const UNREACHABLE = "Couldn't reach the model's download server. It tries again with your next message.";
+export const MODEL_STOPPED = "The model on this Mac stopped. It starts again with your next message.";
 
 export interface LocalModelDeps {
   dataDir: string;
@@ -192,14 +195,17 @@ export class LocalModel {
       this.gate.forget();
     }
     this.error = undefined;
+    let downloading = false;
     try {
       mkdirSync(this.dir, { recursive: true });
-      if (!existsSync(this.file(m))) await this.download(m);
+      downloading = !existsSync(this.file(m));
+      if (downloading) await this.download(m);
+      downloading = false;
       this.set("loading");
       // Checked before every load: a changed file never runs.
       if ((await sha256File(this.file(m))) !== m.sha256) {
         rmSync(this.file(m), { force: true });
-        throw new Error("The model file was damaged, so it was deleted. Choose the model again to download it.");
+        throw new WordsError("The model file was damaged, so it was deleted. Choose the model again to download it.");
       }
       const llama = await startLlama({
         binary: this.d.binary!,
@@ -223,7 +229,18 @@ export class LocalModel {
       this.set(this.gate.busy ? "loading" : "ready");
       return target;
     } catch (err) {
-      this.error = err instanceof LowDiskError ? NO_ROOM : err instanceof Error ? err.message : String(err);
+      // Our words, never a raw error (that one goes to the log).
+      log.warn("the model couldn't get ready", { error: String(err) });
+      this.error =
+        err instanceof LowDiskError
+          ? NO_ROOM
+          : err instanceof WordsError
+            ? err.message
+            : (err as { code?: unknown }).code === "ENOSPC"
+              ? DISK_FILLED
+              : downloading
+                ? UNREACHABLE
+                : MODEL_STOPPED;
       this.set("error");
       throw new Error(this.error, { cause: err });
     }

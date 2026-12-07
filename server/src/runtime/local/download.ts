@@ -8,6 +8,9 @@ import { dirname } from "node:path";
 /** Free space kept on top of the model. */
 export const DISK_HEADROOM = 2 * 2 ** 30;
 
+/** An error whose message is written for the person (others are only logged). */
+export class WordsError extends Error {}
+
 export class LowDiskError extends Error {
   constructor(readonly needed: number) {
     super("Not enough free disk space for the model");
@@ -49,7 +52,7 @@ export async function download(
   if (res.status === 416 && have) {
     // The part is already whole (the last run stopped before checking it).
   } else if (!res.ok || !res.body) {
-    throw new Error(`The model's download failed (HTTP ${res.status})`);
+    throw new WordsError(`The model's download failed (HTTP ${res.status})`);
   } else {
     // A server that ignores the range sends it all again: start over.
     if (res.status !== 206) have = 0;
@@ -76,7 +79,7 @@ export async function download(
   const sum = await sha256File(part);
   if (sum !== o.sha256.toLowerCase()) {
     rmSync(part, { force: true });
-    throw new Error("The downloaded model didn't match its checksum; it was deleted. Try again.");
+    throw new WordsError("The downloaded model didn't match its checksum; it was deleted. Try again.");
   }
   renameSync(part, dest);
 }
