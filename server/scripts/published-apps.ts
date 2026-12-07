@@ -13,6 +13,15 @@ import { Methods } from "../src/protocol/methods.ts";
 const root = join(import.meta.dir, "../..");
 const here = join(root, "protocol/published-apps");
 const core = "apps/LocalMuseCore/Sources/LocalMuseCore";
+// Methods only the Mac running the server may call (its handler refuses any other device first): an iPhone-only build
+// never calls them, so they aren't checked for one.
+const macOnly = new Set(
+  [
+    ...readFileSync(join(import.meta.dir, "../src/rpc/handlers.ts"), "utf8").matchAll(
+      /\br\.on\("([\w.]+)",[^\n]*=> \{\n(?:\s*\/\/[^\n]*\n)*\s*(?:hostOnly\(device\)|if \(!device\.isHost\) throw)/g,
+    ),
+  ].map((m) => m[1]!),
+);
 
 // A build's file: from its snapshot here (builds whose commit isn't in this repo's history), else from git.
 const read = (sha: string, path: string) => {
@@ -73,6 +82,7 @@ const builds = readFileSync(join(here, "builds.txt"), "utf8")
   .filter((l) => l.trim() && !l.startsWith("#"));
 for (const line of builds) {
   const sha = line.trim().split(/\s+/).pop()!;
+  const calls = (method: string) => /\bMac\b/.test(line) || !macOnly.has(method);
   console.log(`== ${line.trim()}`);
   const tmp = mkdtempSync(join(tmpdir(), `published-${sha}-`));
   const sources = ["Models.swift", "Events.swift", "API.swift", "HTTP.swift"].map((f) => read(sha, `${core}/${f}`));
@@ -88,6 +98,7 @@ for (const line of builds) {
   const appTypes = types
     .split("\n")
     .filter((l) => !/decode\(\[?(\w+)/.test(l) || defined(l.match(/decode\(\[?(\w+)/)![1]!))
+    .filter((l) => calls(l.match(/^\s*"([\w.]+)"/)?.[1] ?? ""))
     .join("\n");
   const files = sources.map((s, i) => join(tmp, `${i}.swift`));
   sources.forEach((s, i) => writeFileSync(files[i]!, s));
@@ -105,6 +116,7 @@ for (const line of builds) {
 
   const params = JSON.parse(read(sha, "protocol/fixtures/params.json")) as Record<string, unknown>;
   for (const [method, p] of Object.entries(params)) {
+    if (!calls(method)) continue;
     const def = (Methods as Record<string, { params: Parameters<typeof TypeCompiler.Compile>[0] }>)[method];
     if (!def) {
       failed = true;
