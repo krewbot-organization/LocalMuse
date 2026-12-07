@@ -39,7 +39,7 @@ The log shows, in order:
 
 ## Settings and commands
 
-Settings are in `/data/settings.json`; the server applies an edit right away (see [SETUP.md](../SETUP.md)).
+Settings are in `/data/settings.json`; the server applies an edit right away (see [install.md](../install.md)).
 Run the CLI inside the container: `docker exec krewbot krewbot status`, and `docker exec -i …` when
 piping a secret in.
 

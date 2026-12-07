@@ -55,12 +55,12 @@
   built from source with Xcode on the Mac and a free Apple account, then installed on the phone (with Developer Mode on); the user trusts it
   once in Settings → General → VPN & Device Management. A free account's install stops opening after 7
   days and must be installed again (nothing is lost; the data is on the server). You can't do this
-  yourself: point the user to SETUP.md ("Pair the phone"), which a coding agent can follow on their Mac.
+  yourself: point the user to install.md ("Pair the phone"), which a coding agent can follow on their Mac.
 - **Push notifications.** When the iPhone app isn't connected, the server can push its alerts and waiting
   approvals through Apple (APNs). It needs a paid Apple developer account: the TestFlight app, or a build
   signed by a paid team. The user creates an APNs key (developer.apple.com → Keys → Apple Push
   Notifications service) and runs `krewbot push set-key` on the server's machine; `krewbot push test`
-  checks it. You can't set it up yourself: point them to SETUP.md ("Push notifications"). Without push,
+  checks it. You can't set it up yourself: point them to install.md ("Push notifications"). Without push,
   the phone shows notifications only while the app is running.
   The published iPhone app (once it's out) needs none of that: an app version that sends a push grant gets its alerts
   through the relay (relay.url), encrypted so that only the phone can read them; Apple and the relay see

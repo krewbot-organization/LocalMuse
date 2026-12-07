@@ -7,7 +7,7 @@ bun install
 bun run src/main.ts serve        # start (Mac data dirs, Keychain secrets)
 bun run src/main.ts pair         # print a pairing link for a new device
 bun run src/main.ts devices      # list devices (rm <id> to remove)
-bun run src/main.ts status       # what's set up and what's left (all commands: SETUP.md)
+bun run src/main.ts status       # what's set up and what's left (all commands: install.md)
 bun run test                     # unit + end-to-end tests, in parallel, slowest files first (test/timings.json)
 bun run test:timings             # the same, and refresh test/timings.json
 KREWBOT_LIVE_TOKEN_FILE=… bun test test/live   # opt-in, real Anthropic API

@@ -29,7 +29,7 @@ the server's layout.
   schemas in `server/src/protocol`, the fixtures in `protocol/fixtures` (the server and the Swift tests
   both check them) and the Swift types.
 - **Every setting is in settings.json** and every setup step works from the terminal (CLI and
-  [SETUP.md](SETUP.md)). Nothing is UI-only.
+  [install.md](install.md)). Nothing is UI-only.
 - **The assistant knows itself, one home per fact.** A tool is described in its description, a setting in
   the schema's `description` (settings_get prints it; a test checks every key has one), and what neither says
   in the manual (`server/src/manual`).

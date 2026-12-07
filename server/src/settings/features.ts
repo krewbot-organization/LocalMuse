@@ -24,6 +24,12 @@ export const ALPHA_FEATURES = [
     title: "Voice calls",
     description: "Talk with your assistant hands-free. Speech is recognised and spoken on your device.",
   },
+  {
+    // Run on this Mac below 32 GB: the 16 and 24 GB tiers' models, which leave little room for the rest.
+    id: "smallMacLocalModels",
+    title: "Local models on 16 and 24 GB Macs",
+    description: "Lets an Apple Silicon Mac with 16 or 24 GB of memory run a model on the Mac. It may be slow.",
+  },
 ] as const satisfies readonly AlphaFeature[];
 
 export type AlphaId = (typeof ALPHA_FEATURES)[number]["id"];

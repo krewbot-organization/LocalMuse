@@ -28,6 +28,9 @@ export const MODEL_BASE_URL = "https://models.krewbot.com/llm/";
  */
 export const MIN_MEMORY_GB = 32;
 export const UNAVAILABLE = "Needs an Apple Silicon Mac with 32 GB of memory or more";
+/** With the smallMacLocalModels alpha on: the smallest tier's Mac (16 GB) can pick it too. */
+export const SMALL_MAC_MIN_MEMORY_GB = 16;
+export const SMALL_MAC_UNAVAILABLE = "Needs an Apple Silicon Mac with 16 GB of memory or more";
 
 // Tiers from the base-M2 benchmark and public ones: per tier, the strongest tool-caller that stays responsive and
 // leaves memory for macOS, Chrome and KrewBot, kept loaded with two conversations at once. Files and SHA-256s are

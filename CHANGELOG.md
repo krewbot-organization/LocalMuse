@@ -1,5 +1,48 @@
 # Changelog
 
+## [1.1.8](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.7...v1.1.8) (2026-12-07)
+
+
+### Features
+
+* **cli:** krewbot sign-in chatgpt ([#40](https://github.com/krewbot-organization/LocalMuse/issues/40)) ([3da7e4a](https://github.com/krewbot-organization/LocalMuse/commit/3da7e4a6b31a8dc71d3c66143d07f61824313169))
+
+
+### Bug Fixes
+
+* a chat keeps its session when OpenCode is slow to come back after a restart ([#50](https://github.com/krewbot-organization/LocalMuse/issues/50)) ([67410d0](https://github.com/krewbot-organization/LocalMuse/commit/67410d099e5cce4e462017574ddfa80efa00df91))
+
+
+### Documentation
+
+* a release's DMG job can wait for a free macOS runner; next release 1.1.8 ([#54](https://github.com/krewbot-organization/LocalMuse/issues/54)) ([38e8643](https://github.com/krewbot-organization/LocalMuse/commit/38e8643b2a7670be4814609de3baf00cc4dba59c))
+
+## [1.1.7](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.3...v1.1.7) (2026-12-07)
+
+
+### Features
+
+* let 16 and 24 GB Macs run local models (alpha) ([#47](https://github.com/krewbot-organization/LocalMuse/issues/47)) ([67af8c8](https://github.com/krewbot-organization/LocalMuse/commit/67af8c8675912525a27748b9cacfd18ec51fd86c))
+
+
+### Documentation
+
+* only the owner moves the minor or major version; next release 1.1.7 ([#51](https://github.com/krewbot-organization/LocalMuse/issues/51)) ([b5cfbe1](https://github.com/krewbot-organization/LocalMuse/commit/b5cfbe161208d0ec307d9ddc813d562b0d56890d))
+
+## [1.2.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.2...v1.2.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* a slow model server isn't cut off while it reads a long prompt ([#45](https://github.com/krewbot-organization/LocalMuse/issues/45)) ([0040e23](https://github.com/krewbot-organization/LocalMuse/commit/0040e23480ccef6fa62cf187642bb19011798df0))
+
+## [1.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.1...v1.2.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* ask before sending data out after reading content from outside ([#41](https://github.com/krewbot-organization/LocalMuse/issues/41)) ([cee9000](https://github.com/krewbot-organization/LocalMuse/commit/cee900037af755da2d5f1f3529f0a3a43c1fca01))
+
 ## [1.2.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.0...v1.2.1) (2026-12-07)
 
 

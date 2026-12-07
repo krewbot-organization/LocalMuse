@@ -5,7 +5,16 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { advised, CONTEXT_CHOICES, fits, gpuLimit, LOCAL_MODELS, recommended, UNAVAILABLE } from "../../src/runtime/local/models.ts";
+import {
+  advised,
+  CONTEXT_CHOICES,
+  fits,
+  gpuLimit,
+  LOCAL_MODELS,
+  recommended,
+  SMALL_MAC_UNAVAILABLE,
+  UNAVAILABLE,
+} from "../../src/runtime/local/models.ts";
 import {
   LocalModel,
   MODEL_STOPPED,
@@ -368,6 +377,50 @@ test("Run on this Mac can be picked only on Apple Silicon with 32 GB or more; th
   expect([lm.info().available, lm.info().recommended, lm.info().models.length]).toEqual([true, "gemma-4-26b-a4b", LOCAL_MODELS.length]);
   expect(lm.choose("qwen3.5-9b")).toBe("qwen3.5-9b");
   lm.stop();
+});
+
+test("Local models on 16 and 24 GB Macs (alpha): off, under 32 GB can't pick it; on, 16 GB can, 8 GB and Intel still can't", () => {
+  let small = false;
+  let changes = 0;
+  const on = (hardware: { appleSilicon: boolean; memoryGB: number; gpuLimitBytes: number }) =>
+    new LocalModel({
+      dataDir: mkdtempSync(join(tmpdir(), "lm-small-")),
+      runsOn: () => "mac",
+      active: () => false,
+      modelId: () => undefined,
+      keepLoaded: () => true,
+      context: () => 65_536,
+      changed: () => void changes++,
+      smallMacs: () => small,
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      hardware,
+      first: () => true,
+      activity() {},
+    });
+  const m16 = on(mac(16));
+  const m24 = on(mac(24));
+  const m8 = on(mac(8));
+  const intel = on({ ...mac(64), appleSilicon: false });
+  expect([m16.info().available, m16.info().reason]).toEqual([false, UNAVAILABLE]);
+  expect([m24.info().available, m24.info().reason]).toEqual([false, UNAVAILABLE]);
+  // Turned on: read at the next check, nothing restarts; the apps are told (server.updated).
+  small = true;
+  m16.availabilityChanged();
+  expect(changes).toBe(1);
+  expect([m16.info().available, m16.info().reason, m16.info().recommended]).toEqual([true, undefined, "qwen3.5-9b"]);
+  expect(m16.choose(undefined)).toBe("qwen3.5-9b");
+  expect([m24.info().available, m24.info().recommended]).toEqual([true, "gpt-oss-20b"]);
+  // The GPU-limit check still holds: Gemma doesn't fit a 24 GB Mac.
+  expect(() => m24.choose("gemma-4-26b-a4b")).toThrow("too big");
+  expect([m8.info().available, m8.info().reason]).toEqual([false, SMALL_MAC_UNAVAILABLE]);
+  expect(() => m8.choose(undefined)).toThrow(SMALL_MAC_UNAVAILABLE);
+  expect([intel.info().available, intel.info().reason]).toEqual([false, SMALL_MAC_UNAVAILABLE]);
+  // Off again: like a Mac that can't run one.
+  small = false;
+  m16.availabilityChanged();
+  expect([m16.info().available, m16.info().reason]).toEqual([false, UNAVAILABLE]);
+  expect(() => m16.choose(undefined)).toThrow(UNAVAILABLE);
+  for (const lm of [m16, m24, m8, intel]) lm.stop();
 });
 
 // The download runs on any network; without room on the disk it ends in an error the next message tries again

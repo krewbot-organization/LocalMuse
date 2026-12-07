@@ -91,3 +91,9 @@ off-paths (and their tests) in the same PR, update the spec ("stable since <date
   invite's ticket and answers a plain 403 `{"error":"refused"}` (the relay says `asleep`). On again: `"friend"`
   and no `friendsPaused`. The mirror is sent again at once on every switch. The cloud must take `paused` before
   an assistant sends it (an older gateway refuses the list as bad_request).
+
+## Local models on 16 and 24 GB Macs
+
+`alpha.smallMacLocalModels` (off by default): "Run on this Mac" needs 16 GB of memory instead of 32 GB, still on
+Apple Silicon only. The tiers, the GPU-limit check and the memory warning are unchanged. Turned off while a
+local model is chosen, the Mac behaves like one that can't run it: the model unloads and turns say why.

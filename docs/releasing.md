@@ -29,7 +29,13 @@ decision to release. The version is the tag's, for the Mac app, its server, the 
 iPhone's version from Xcode Cloud's `CI_TAG` (an untagged build stays 1.0), with Xcode Cloud's build number.
 **A version must always go up, never below what the App Store has approved** (1.0 on 2026-12-04): App Store
 Connect rejects a lower one (ITMS-90062). That's why the public launch went to 1.1.0, not 0.1.0. Never force a
-lower version with `Release-As`.
+version below that with `Release-As`.
+
+**Only the owner moves the minor or major number, and only by saying so explicitly.** Releases stay on the current
+line (1.1.x since 2026-12-07) whatever release-please proposes: before merging the release pull request, check its
+title; when a `feat:` (or `feat!:`) made it propose a new minor (or major), don't merge it. Pin it first: squash-merge
+a pull request whose body has `Release-As: 1.1.N` (the next patch), and the release pull request follows. A version
+moved without that approval (1.2.0–1.2.3 on 2026-12-07) goes back with the next pinned patch.
 
 ## Dev: the tag (automatic)
 
@@ -46,7 +52,7 @@ When release-please tags `vX.Y.Z` (about 30 minutes, much of it Apple's notary),
 
 Xcode Cloud sees the same tag and sends the iPhone build to the TestFlight group **Dev Team**.
 
-A failed run: **Re-run failed jobs** on it. A bad release is fixed by the next one (roll forward): Sparkle never
+A failed run: **Re-run failed jobs** on it (e.g. the DMG job "was not acquired by Runner" when GitHub has no macOS runner free). A bad release is fixed by the next one (roll forward): Sparkle never
 installs an older version.
 
 ## Promoting: beta, then prod (by hand)
