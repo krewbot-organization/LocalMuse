@@ -6,7 +6,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advised, CONTEXT_CHOICES, fits, gpuLimit, LOCAL_MODELS, recommended, UNAVAILABLE } from "../../src/runtime/local/models.ts";
-import { LocalModel, MODEL_STOPPED, modelServerUrlProblem, NO_ROOM, NO_ROOM_FOR_CONTEXT, UNREACHABLE } from "../../src/runtime/local/local-model.ts";
+import {
+  LocalModel,
+  MODEL_STOPPED,
+  modelServerUrlProblem,
+  NO_ROOM,
+  NO_ROOM_FOR_CONTEXT,
+  UNREACHABLE,
+} from "../../src/runtime/local/local-model.ts";
 import { startLlama } from "../../src/runtime/local/llama-server.ts";
 import { download, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
 import { LocalGate } from "../../src/runtime/local/gate.ts";
@@ -453,7 +460,11 @@ test("another context, another provider or Delete stops the download under way",
     },
   });
   const dataDir = mkdtempSync(join(tmpdir(), "lm-cancel-"));
-  const env = { URL: `http://127.0.0.1:${files.port}/tiny.gguf`, SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: String(weights.length) };
+  const env = {
+    URL: `http://127.0.0.1:${files.port}/tiny.gguf`,
+    SHA256: createHash("sha256").update(weights).digest("hex"),
+    SIZE: String(weights.length),
+  };
   for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
   let context = 65_536;
   let active = true;
