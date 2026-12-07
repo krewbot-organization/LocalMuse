@@ -15,7 +15,8 @@ import { ErrorCodes } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
 import { modelServerUrlProblem, serverModels } from "../runtime/local/local-model.ts";
-import { DEFAULT_CONTEXT } from "../runtime/local/models.ts";
+import { DEFAULT_CONTEXT, localModelLimits } from "../runtime/local/models.ts";
+import { opencodeCompactPoint } from "../runtime/opencode/opencode-engine.ts";
 import { finishSetup } from "../settings/first-run.ts";
 import { drawAssistantName } from "../settings/assistant-names.ts";
 import { applyChange, submitSecret, undoChange } from "../settings/agent-settings.ts";
@@ -457,6 +458,10 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("localModel.setContext", ({ tokens }, { device }) => {
     if (s.settings.file.value.model?.provider === "mac-local") s.localModel.checkContext(tokens);
     if (tokens === (s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT)) return { info: s.info() };
+    // A chat already past the shorter one's summary point would no longer fit: refused until it's summarized.
+    const point = opencodeCompactPoint(localModelLimits(tokens)) ?? tokens;
+    if (s.usage.contexts({ withWorkers: true, limit: 1000 }).some((c) => c.engine === "opencode" && c.tokens > point))
+      throw RpcError.conflict(`A chat is longer than ${tokens / 1024}K. Try again once that chat is summarized.`);
     s.critical.announce(device, "Changing the context length");
     s.settings.file.update((d) => void (d.localModel = { ...d.localModel, context: tokens }));
     // This Mac's llama-server starts again with it (about 30 s); OpenCode is told it on its next turn.

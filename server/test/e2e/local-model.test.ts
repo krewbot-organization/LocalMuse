@@ -184,6 +184,14 @@ describe("Run on this Mac", () => {
     // The same value again: nothing restarts, nothing is said.
     await t.host.call("localModel.setContext", { tokens: 131_072 });
     expect(llamaLog().filter((e) => e.started).length).toBe(started.length);
+    // Back to 64K with a chat past its summary point: refused, nothing restarts.
+    t.app.services.usage.generation(
+      "opencode",
+      { model: "test", startedAt: new Date(), endedAt: new Date(), usage: { input: 60_000, output: 100 }, text: "", toolCalls: [] },
+      t.mainChatId,
+    );
+    await expect(t.host.call("localModel.setContext", { tokens: 65_536 })).rejects.toThrow("A chat is longer than 64K");
+    expect(t.app.services.settings.file.value.localModel?.context).toBe(131_072);
   }, 60_000);
 
   test("your model server: Connect only lists its models; Save switches to it and says so in the chat", async () => {
