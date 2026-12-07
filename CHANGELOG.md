@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.6](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.5...v1.1.6) (2026-12-07)
+
+
+### Bug Fixes
+
+* close the agent's browser pages when its reply is sent ([#34](https://github.com/krewbot-organization/LocalMuse/issues/34)) ([2156439](https://github.com/krewbot-organization/LocalMuse/commit/2156439f45ef6b9849e27ae8fe8a7d80f3e27b7e))
+* keep a browser machine's live video moving after its encoder restarts ([#32](https://github.com/krewbot-organization/LocalMuse/issues/32)) ([dcf640e](https://github.com/krewbot-organization/LocalMuse/commit/dcf640e26b0974cae9bd57c5009a1a61b67dce67))
+
 ## [1.1.5](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.4...v1.1.5) (2026-12-07)
 
 
