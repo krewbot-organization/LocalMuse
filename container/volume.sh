@@ -54,7 +54,8 @@ gocryptfs -q -nosyslog -allow_other -ko default_permissions -passfile "$KEY" "$V
 for p in $(pgrep -x gocryptfs); do echo -1000 >"/proc/$p/oom_score_adj"; done
 # Once the data from before is in, plain files on the volume can only come from an older image started on it (a
 # rollback): they never overwrite the encrypted ones, they go to a folder of their own (the same one if a boot is cut).
-DONE="$DATA/.krewbot-volume-moved"
+# The mark is on the volume beside the folder, never in /data: the server makes every file at its top its own (0600).
+DONE="$VOL/$NAME.moved"
 if [ -e "$DONE" ]; then
   [ -s "$VOL/$NAME.pending" ] || echo ".krewbot-plain-$(date -u +%Y%m%d%H%M%S)" >"$VOL/$NAME.pending"
   to="$DATA/$(cat "$VOL/$NAME.pending")"

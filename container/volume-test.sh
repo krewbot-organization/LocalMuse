@@ -36,8 +36,10 @@ mountpoint -q /data || fail "not mounted"
 [ "$(md5sum < /data/files/a/b/big)" = "$sum0" ] || fail big
 [ "$(stat -c '%U %a' /data)" = "krewbot 711" ] || fail root-mode
 ls -A /run/krewbot-volume/v | tr '\n' ' '; echo
-[ -z "$(ls -A /run/krewbot-volume/v | grep -v -x -e .krewbot-volume -e lost+found)" ] || fail "plain left on volume"
-[ -e /data/.krewbot-volume-moved ] || fail "no moved mark"
+[ -z "$(ls -A /run/krewbot-volume/v | grep -v -x -e .krewbot-volume -e .krewbot-volume.moved -e lost+found)" ] || fail "plain left on volume"
+# The server makes every file at the top of /data its own at start: none may be root's (staging, 2026-12-07).
+[ -z "$(find /data -maxdepth 1 -type f ! -user krewbot)" ] || fail "a top-level file the server can't chmod: $(find /data -maxdepth 1 -type f ! -user krewbot)"
+[ -e /run/krewbot-volume/v/.krewbot-volume.moved ] || fail "no moved mark"
 grep -rqs secret-chat /run/krewbot-volume/v && fail "plaintext on volume"
 # the agent can't read the krewbot-only file, can't see the volume
 su -s /bin/sh agent -c 'cat /data/chats.db' 2>/dev/null && fail "agent read krewbot file"
@@ -64,7 +66,7 @@ echo fresh > /data/chats.db.tmp; mv /data/chats.db.tmp /data/chats.db 2>/dev/nul
 sleep 1; sh /volume.sh || fail "boot after rollback"
 [ "$(cat /data/chats.db)" = secret-chat ] || fail "rollback overwrote encrypted data"
 sleep 1; [ "$(cat $(ls -d /data/.krewbot-plain-* | tail -1)/chats.db)" = fresh ] || fail "rollback files not kept"
-[ -z "$(ls -A /run/krewbot-volume/v | grep -v -x -e .krewbot-volume -e lost+found)" ] || fail "plain left after rollback"
+[ -z "$(ls -A /run/krewbot-volume/v | grep -v -x -e .krewbot-volume -e .krewbot-volume.moved -e lost+found)" ] || fail "plain left after rollback"
 echo "PASS rollback kept apart"
 echo "volume-test: all passed"
 STEPS
