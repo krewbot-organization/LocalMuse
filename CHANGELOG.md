@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.5](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.4...v1.1.5) (2026-12-07)
+
+
+### Bug Fixes
+
+* a throttled assistant keeps asking for its browser machine instead of its own Chrome ([#31](https://github.com/krewbot-organization/LocalMuse/issues/31)) ([4ea70ee](https://github.com/krewbot-organization/LocalMuse/commit/4ea70eebbb0fe77064ec94edbc772e1400870619))
+* **browser:** a page's popup no longer brings KrewBot's Chrome to the front on a Mac ([#29](https://github.com/krewbot-organization/LocalMuse/issues/29)) ([66f0149](https://github.com/krewbot-organization/LocalMuse/commit/66f0149f0677fc41117a0de9edba84b538d32b8e))
+
 ## [1.1.4](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.3...v1.1.4) (2026-12-07)
 
 
