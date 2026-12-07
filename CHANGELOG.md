@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.1...v1.2.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* ask before sending data out after reading content from outside ([#41](https://github.com/krewbot-organization/LocalMuse/issues/41)) ([cee9000](https://github.com/krewbot-organization/LocalMuse/commit/cee900037af755da2d5f1f3529f0a3a43c1fca01))
+
 ## [1.2.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.0...v1.2.1) (2026-12-07)
 
 
