@@ -30,6 +30,8 @@ client (`server/src/client`, used by the CLI and the tests) imports nothing but 
   and decodes the current fixtures with them, and checks the requests each one makes against the current schemas
   (`server/scripts/published-apps.ts`). A build whose commit isn't in this repo's history keeps a snapshot of those
   files there, without comments, until it's retired.
+  Only the newest TestFlight build in each external group counts (a newer one replaces it there); the App Store's
+  live and in-review builds always count.
 
 ## Transport
 
