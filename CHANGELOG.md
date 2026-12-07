@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.7](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.3...v1.1.7) (2026-12-07)
+
+
+### Features
+
+* let 16 and 24 GB Macs run local models (alpha) ([#47](https://github.com/krewbot-organization/LocalMuse/issues/47)) ([67af8c8](https://github.com/krewbot-organization/LocalMuse/commit/67af8c8675912525a27748b9cacfd18ec51fd86c))
+
+
+### Documentation
+
+* only the owner moves the minor or major version; next release 1.1.7 ([#51](https://github.com/krewbot-organization/LocalMuse/issues/51)) ([b5cfbe1](https://github.com/krewbot-organization/LocalMuse/commit/b5cfbe161208d0ec307d9ddc813d562b0d56890d))
+
 ## [1.2.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.2...v1.2.3) (2026-12-07)
 
 
