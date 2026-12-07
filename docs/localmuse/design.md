@@ -1727,9 +1727,16 @@ Messages and container behaviour:
   after 15 minutes (one sweep at a time); this timing is proposed and not yet confirmed. Chrome is stopped
   for good: still there 3 s after SIGTERM (frozen), it's SIGKILLed with every process it started, and a
   page whose close gets no answer ends its Chrome that way.
-- **No browser left hanging (2026-11-10):** a chat's browsers close when the agent answers, unless they
-  wait on the user (an approval, a login card, a bot check, a page the user took over), for at most 30
-  minutes. One the user is watching closes when they stop watching. A browser that closes takes its
+- **No browser left hanging (2026-11-10; 2026-12-07):** when the agent's turn ends (its reply is sent), each
+  page it opened closes at once, unless the agent kept it open, or it waits on the user (an approval, a login
+  card, a bot check, a page the user took over), for at most 30 minutes. The agent keeps a page with
+  `browser_keep_open` and a short reason, only when that's reasonable (the user is likely to look at it, or the
+  task goes on there); the mark lasts until its next reply, when it decides again, and a kept page still closes
+  after 15 minutes unused. Its guidance says: close by default. One the user is watching closes when they stop
+  watching. Only pages KrewBot opened are ever closed: in the user's own Chrome, their tabs are never touched.
+  When the last page closes, the engine stops (on a hosted assistant, the browser machine's session ends, and
+  the machine suspends a minute later). This replaces keeping a task's pages for ten minutes after the answer:
+  an open results page kept a hosted assistant's browser machine running. A browser that closes takes its
   pending approvals with it: they expire, the card says "the page was closed", and the agent is told it
   may ask again (an approval that simply times out still counts as a rejection). None survive a restart.
   Such a card offers **Try again** (owner, 2026-12-05; `approvals.retry`, once per card): a new turn in its

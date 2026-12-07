@@ -147,7 +147,7 @@ afterAll(async () => {
 }, 30_000);
 beforeEach(async () => {
   t.fake.reset();
-  // A task's browser stays open after the answer: each test starts with none.
+  // Pages waiting on the user stay open after the answer: each test starts with none.
   for (const b of (await t.host.call("browsers.list", {})).browsers) await t.app.services.browsers.close(b.id);
 });
 
@@ -177,8 +177,8 @@ describe("browser", () => {
     const text = textOf(await t.ask(t.mainChatId, "look at the shop"));
     expect(text).toContain("Clicked “Show more”");
     expect(text).toContain("More items: soft gripper");
-    // The final answer is given: the task's browser stays open a while, so a follow-up finds it there.
-    expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).toEqual(["b1"]);
+    // The final answer is given: the task's browser closes (the agent didn't keep it open).
+    await until("the browser to close", async () => (await t.host.call("browsers.list", {})).browsers.length === 0);
   }, 90_000);
 
   test("submitting a form or a buy-like link asks first; approved, exactly that click happens", async () => {
@@ -235,7 +235,7 @@ describe("browser", () => {
     await t.app.services.turns.idle(t.mainChatId);
     expect(site.orders).toEqual(["2"]);
     await t.app.services.browsers.closeFinished(t.mainChatId);
-    // Ten minutes on (standing in for the timer), done: closed. The other click, still waiting, can't
+    // The answer is given (and again here), done: closed. The other click, still waiting, can't
     // apply to a page that's gone: it expires, and
     // the card and the agent are told why (it may ask again; an expiry by time counts as a "no").
     expect((await t.host.call("browsers.list", {})).browsers).toEqual([]);
@@ -251,6 +251,7 @@ describe("browser", () => {
 
   test("logins: the agent can't type passwords; the user's login card fills the page and can save it", async () => {
     let id = "";
+    let account = "";
     t.fake.enqueue(
       { tools: [tool("browser_open", { url: at("/login") })] },
       (req) => {
@@ -276,7 +277,13 @@ describe("browser", () => {
         expect(req.lastUser).toContain(`The user logged in on 127.0.0.1 (browser ${id}, now at ` + at("/account"));
         return { tools: [tool("browser_snapshot", { browser: id })] };
       },
-      (req) => ({ text: lastResult(req) }),
+      // The task goes on there: kept open past the answer (with none open the engine would stop, and the site's
+      // session cookie with it).
+      (req) => {
+        account = lastResult(req);
+        return { tools: [tool("browser_keep_open", { browser: id, reason: "the task goes on there" })] };
+      },
+      () => ({ text: account }),
     );
     const resumed = t.host.waitFor(
       (e) => e.type === "message.upserted" && e.message.status === "complete" && textOf(e.message).includes("Welcome lee"),
@@ -335,8 +342,8 @@ describe("browser", () => {
     await t.host.call("browser.handBack", { id });
     await resumed;
     await t.app.services.turns.idle(t.mainChatId);
-    // Handed back and answered, and the 10 minutes are up (standing in for the timer): done, but the
-    // user is still watching, so it doesn't go blank under them; it closes when they stop watching.
+    // Handed back and answered: done, but the user is still watching, so it doesn't go blank under them; it closes
+    // when they stop watching.
     await t.app.services.browsers.closeFinished(t.mainChatId);
     expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).toEqual([id]);
     await t.host.call("browser.unwatch", { id });
@@ -508,7 +515,7 @@ describe("browser", () => {
     expect((await t.host.call("approvals.list", { status: "pending" })).approvals.length).toBe(before);
   }, 60_000);
 
-  test("at most 5 browsers; showing one to the user alerts them; all stay open a while after the answer", async () => {
+  test("at most 5 browsers; showing one to the user alerts them; only that one stays open after the answer", async () => {
     let shown = "";
     t.fake.enqueue(
       { tools: Array.from({ length: 6 }, () => tool("browser_open", { url: at("/shop") })) },
@@ -524,10 +531,9 @@ describe("browser", () => {
     await alert;
     const last = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.findLast((m) => m.author === "system")!;
     expect(last.parts[0]).toEqual({ type: "card", card: "browser", browser: { id: shown, reason: "Please solve the captcha" } });
-    // The answer is given: they stay open a while, the one waiting on the user among them.
-    const open = (await t.host.call("browsers.list", {})).browsers.map((b) => b.id);
-    expect(open).toHaveLength(5);
-    expect(open).toContain(shown);
+    // The answer is given: the others close, the one waiting on the user stays.
+    await until("the others to close", async () => (await t.host.call("browsers.list", {})).browsers.length === 1);
+    expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).toEqual([shown]);
     await t.host.call("browser.close", { id: shown });
     expect((await t.host.call("browsers.list", {})).browsers.map((b) => b.id)).not.toContain(shown);
   }, 90_000);
@@ -889,9 +895,8 @@ describe("checkout in a worker", () => {
 describe("browsers for workers", () => {
   test("a worker waits for a free browser, shown in its row, then uses one at a time", async () => {
     const results: string[] = [];
-    // The chat's own agent takes all five.
-    t.fake.enqueue({ tools: Array.from({ length: 5 }, () => tool("browser_open", { url: at("/shop") })) }, { text: "Opened." });
-    await t.ask(t.mainChatId, "open five");
+    // The chat's own agent has all five, held for the user (so they stay open past its answers).
+    for (let i = 0; i < 5; i++) t.app.services.browsers.hold((await t.app.services.browsers.openPage(t.mainChatId, at("/shop"))).id);
     t.fake.enqueue(
       {
         tools: [
@@ -930,8 +935,7 @@ describe("browsers for workers", () => {
   test("past one whole wait its row still says it waits, not Running between two waits", async () => {
     // All five taken by the chat's own agent (the last test closed one).
     const taken = (await t.host.call("browsers.list", {})).browsers.length;
-    t.fake.enqueue({ tools: Array.from({ length: 5 - taken }, () => tool("browser_open", { url: at("/shop") })) }, { text: "Opened." });
-    await t.ask(t.mainChatId, "open the rest");
+    for (let i = taken; i < 5; i++) t.app.services.browsers.hold((await t.app.services.browsers.openPage(t.mainChatId, at("/shop"))).id);
     t.fake.enqueue(
       {
         tools: [

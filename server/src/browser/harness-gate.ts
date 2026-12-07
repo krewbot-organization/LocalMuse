@@ -2,7 +2,7 @@
 // browser-harness, unchanged, through its shell, pointed (BU_CDP_WS) at this gate instead of at Chrome. The
 // gate is where KrewBot's browser rules hold:
 // - each chat's harness sees and opens only its own KrewBot browsers (opened as browser_open opens them:
-//   setup card, profiles, the limit of 5, the live view, closed a minute after their last use once the chat is idle);
+//   setup card, profiles, the limit of 5, the live view, closed when the reply is sent unless kept open);
 // - JavaScript runs only when it changes nothing (Chrome's throwOnSideEffect); acting is mouse and keys;
 // - a click or key that would commit (send, buy, submit) asks first, with the same rules, cards and
 //   Always as the browser tools: it's queued, and the same action again after approval goes through;

@@ -48,6 +48,8 @@ export async function startTestServer(
     onMac?: boolean;
     /** On a Mac, let the server open a real Chrome (off by default: it shows on the developer's screen). */
     allowBrowser?: boolean;
+    /** The browser to start instead of Chrome, on any platform (a stand-in with no window). */
+    browserLaunch?: AppOptions["browserLaunch"];
     /** Use the real Anthropic API with this token. */
     liveToken?: string;
     /** The model provider set up in Settings → Model (default: the Claude subscription). */
@@ -187,6 +189,7 @@ export async function startTestServer(
             : () => Promise.reject(new Error("No browser in tests on a Mac (set allowBrowser in the test to use one)")),
         }
       : {}),
+    ...(opts.browserLaunch ? { browserLaunch: opts.browserLaunch } : {}),
     // App logos never come from the real web in tests: none, unless a test gives a fake web.
     logoFetch: opts.logoFetch ?? fakeWeb(() => new Response("not found", { status: 404 })),
     apnsHosts: opts.apnsHosts,

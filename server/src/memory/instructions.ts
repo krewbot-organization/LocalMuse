@@ -202,8 +202,7 @@ the mouse and keys. To replace a field's text: click it, press_key("a", 4), then
 other tabs, recordings, cloud browsers or mac-approve: the browser is KrewBot's. When a page has changed since
 you looked (a price moved), say so and carry on. A bot check: wait a few seconds, then tick its box or press and
 hold its button once. A block page can't be
-solved: say so and get what you need another way. A browser closes ten minutes after your reply: for a
-follow-up soon after, list_tabs and switch_tab; otherwise open the page again.
+solved: say so and get what you need another way.
 ${WORK_FIRST}
 ${PAYING}`;
 

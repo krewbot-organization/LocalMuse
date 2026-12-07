@@ -321,7 +321,7 @@ export function browserTools(
     if (!b) throw new Error("There's no browser open in this chat.");
     return b;
   };
-  const HARNESS_KEEPS = new Set(["browser_show_user", "browser_login", "browser_import_cookies"]);
+  const HARNESS_KEEPS = new Set(["browser_show_user", "browser_login", "browser_import_cookies", "browser_keep_open"]);
 
   return [
     defineTool({
@@ -573,6 +573,19 @@ export function browserTools(
           page(ctx, args.browser);
           await browsers.close(args.browser);
           return { text: `Closed ${args.browser}.` };
+        }),
+    }),
+    defineTool({
+      name: "browser_keep_open",
+      title: "Keep a browser open",
+      description:
+        "Your browsers close when you answer. Keep one open past this reply only when that's reasonable: the user is likely to look at it, or the task goes on there in your next turn. It lasts until your next answer (call it again then to keep it longer); unused for 15 minutes, it closes anyway.",
+      input: { browser: browser.optional(), reason: z.string().min(3).max(300).describe("Why it stays open, in a few words") },
+      handler: (ctx, args) =>
+        guarded(ctx, async () => {
+          const id = current(ctx, args.browser);
+          browsers.keepOpen(id, ctx.chatId, args.reason);
+          return { text: `${id} stays open after this reply.` };
         }),
     }),
     defineTool({
