@@ -151,6 +151,13 @@ describe("Run on this Mac", () => {
     await expect(t.host.call("localModel.setServer", { url: "http://models.example.com" })).rejects.toThrow("https");
     const { info: server } = await t.host.call("localModel.setServer", { url: "http://ollama:11434/", key: "sk-local" });
     expect(server.localModel?.server).toEqual({ url: "http://ollama:11434", hasKey: true });
+    // The same address without a key keeps it; another address without one drops it.
+    const { info: same } = await t.host.call("localModel.setServer", { url: "http://ollama:11434" });
+    expect(same.localModel?.server?.hasKey).toBe(true);
+    const { info: moved } = await t.host.call("localModel.setServer", { url: "http://other:11434" });
+    expect(moved.localModel?.server).toEqual({ url: "http://other:11434", hasKey: false });
+    expect(await t.app.services.settings.modelServerKey()).toBeUndefined();
+    await t.host.call("localModel.setServer", { url: "http://ollama:11434/", key: "sk-local" });
     // The agent can never change it.
     expect(t.app.services.settings.file.value.localModel?.url).toBe("http://ollama:11434");
   }, 30_000);

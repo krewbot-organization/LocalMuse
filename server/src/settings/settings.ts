@@ -237,8 +237,8 @@ export class Settings {
 
   /** Your model server's address and key; an empty url forgets both. */
   async setModelServer(url: string, key: string | undefined) {
-    // No key given keeps the saved one (a new address for the same server).
-    if (!url || key !== undefined) {
+    // No key given keeps the saved one for the same address; a new address never gets the old key.
+    if (!url || key !== undefined || url !== this.file.value.localModel?.url) {
       if (url && key?.trim()) await this.secrets.set(MODEL_SERVER_KEY, key.trim());
       else await this.secrets.delete(MODEL_SERVER_KEY);
       kvSet(this.db, "localModel.key", url && key?.trim() ? "1" : "");
