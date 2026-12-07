@@ -457,15 +457,34 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("localModel.setContext", ({ tokens }, { device }) => {
     if (s.settings.file.value.model?.provider === "mac-local") s.localModel.checkContext(tokens);
-    if (tokens === (s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT)) return { info: s.info() };
-    // A chat already past the shorter one's summary point would no longer fit: refused until it's summarized.
-    const point = opencodeCompactPoint(localModelLimits(tokens)) ?? tokens;
-    if (s.usage.contexts({ withWorkers: true, limit: 1000 }).some((c) => c.engine === "opencode" && c.tokens > point))
-      throw RpcError.conflict(`A chat is longer than ${tokens / 1024}K. Try again once that chat is summarized.`);
+    if (s.localModel.contextChange.summarizing) throw RpcError.conflict("Still summarizing long chats for the last change.");
+    const before = s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT;
+    if (tokens === before) return { info: s.info() };
     s.critical.announce(device, "Changing the context length");
-    s.settings.file.update((d) => void (d.localModel = { ...d.localModel, context: tokens }));
-    // This Mac's llama-server starts again with it (about 30 s); OpenCode is told it on its next turn.
-    s.localModel.prepare();
+    const apply = () => {
+      s.settings.file.update((d) => void (d.localModel = { ...d.localModel, context: tokens }));
+      // This Mac's llama-server starts again with it (about 30 s); OpenCode is told it on its next turn.
+      s.localModel.prepare();
+    };
+    s.localModel.setContextChange({});
+    // Chats already past the shorter one's summary point are summarized first, on the model as it is now, so they
+    // fit (archived ones too); the change waits for them, shown in Settings.
+    const long = s.usage.longerThan("opencode", opencodeCompactPoint(localModelLimits(tokens)) ?? tokens);
+    if (!long.length) {
+      apply();
+      return { info: s.info() };
+    }
+    s.localModel.setContextChange({ summarizing: true });
+    void (async () => {
+      try {
+        for (const chatId of long) await s.turns.compact(chatId);
+        s.localModel.setContextChange({});
+        apply();
+      } catch (err) {
+        log.warn("couldn't summarize a long chat; the context length stays", { error: String(err) });
+        s.localModel.setContextChange({ error: `Couldn't summarize a long chat, so the context length stays at ${before / 1024}K.` });
+      }
+    })();
     return { info: s.info() };
   });
   r.on("localModel.setServer", async ({ url, key }, { device }) => {

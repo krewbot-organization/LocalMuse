@@ -1024,6 +1024,10 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     /// Tokens per chat (settings.json `localModel.context`), and the choices; nil from a server before them.
     public var context: Int?
     public var contexts: [ContextChoice]?
+    /// A shorter context length waits while the chats longer than it are summarized.
+    public var summarizing: Bool?
+    /// Why the last context change didn't apply (the context stayed as it was).
+    public var contextError: String?
     public var error: String?
     public var server: Server?
 

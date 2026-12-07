@@ -836,6 +836,35 @@ export class TurnRunner {
     }
   }
 
+  /**
+   * Summarizes the chat's session now (a shorter context length, localModel.setContext), as the engine does near
+   * its limit; nothing when its engine can't or it has no session. Throws the engine's reason.
+   */
+  async compact(chatId: string): Promise<void> {
+    const runtime = this.env.runtime();
+    const sessionId = runtime && this.chats.engineSession(chatId, runtime.engine);
+    if (!runtime?.compact || !sessionId) return;
+    const r = await runtime.compact({
+      chatId,
+      sessionId,
+      prompt: "",
+      images: [],
+      systemPrompt: this.env.systemPrompt(),
+      model: this.env.model(),
+      cwd: this.env.cwd,
+      mcp: { url: this.env.mcpUrl, token: "" },
+      modelEndpoint: this.env.modelEndpoint(),
+      sandboxProfile: this.env.sandboxProfile(),
+      guard: async () => ({ decision: "deny", reason: "Only summarizing" }),
+      signal: new AbortController().signal,
+    });
+    if (!r.ok) throw new Error(r.error);
+    if (r.summary) this.chats.addCheckpoint(chatId, runtime.engine, r.summary);
+    this.mcp.compacted(chatId);
+    this.env.usage?.compacted(chatId, runtime.engine);
+    this.env.compacted?.(chatId);
+  }
+
   /** The chat is being deleted: nothing of it keeps running (its workers stop with its process). */
   forget(chatId: string): void {
     this.cancel(chatId);

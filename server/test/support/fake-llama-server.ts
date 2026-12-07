@@ -48,9 +48,28 @@ Bun.serve({
         process.exit(1);
       }
       // "paste-skill": a reply with a loaded skill pasted into it, as gpt-oss 20B did.
-      const text = last.includes("paste-skill")
-        ? 'Hello.\n\n<skill_content name="krewbot-setup">\n(setup instructions)\n</skill_content>\n\nWant me to watch your mail?'
-        : "Hello from the Mac.";
+      // OpenCode's compaction asks for its summary template, and checks the headings.
+      const summary = [
+        "## Objective",
+        "## Requirements",
+        "## Decisions",
+        "## Work State",
+        "### Completed",
+        "### Active",
+        "### Blocked",
+        "## Next Move",
+        "## Relevant Files",
+        "## Important Context",
+      ]
+        .map((h) => `${h}\n- (none)`)
+        .join("\n\n");
+      // A "bad-summary" file next to the model: summaries that don't follow the template (the compaction fails).
+      const text =
+        (last.includes("structured summary") || last.includes("summary template")) && !existsSync(join(dirname(model), "bad-summary"))
+          ? summary
+          : last.includes("paste-skill")
+            ? 'Hello.\n\n<skill_content name="krewbot-setup">\n(setup instructions)\n</skill_content>\n\nWant me to watch your mail?'
+            : "Hello from the Mac.";
       if (!body.stream)
         return Response.json({
           ...base,

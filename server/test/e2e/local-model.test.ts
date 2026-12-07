@@ -188,14 +188,35 @@ describe("Run on this Mac", () => {
     // The same value again: nothing restarts, nothing is said.
     await t.host.call("localModel.setContext", { tokens: 131_072 });
     expect(llamaLog().filter((e) => e.started).length).toBe(started.length);
-    // Back to 64K with a chat past its summary point: refused, nothing restarts.
+    // Back to 64K with a chat past its summary point: it's summarized on the 128K model first, then the model
+    // starts again at 64K.
     t.app.services.usage.generation(
       "opencode",
       { model: "test", startedAt: new Date(), endedAt: new Date(), usage: { input: 60_000, output: 100 }, text: "", toolCalls: [] },
       t.mainChatId,
     );
-    await expect(t.host.call("localModel.setContext", { tokens: 65_536 })).rejects.toThrow("A chat is longer than 64K");
+    // A summary that fails: the context stays, and Settings says why.
+    await Bun.write(join(modelsDir(), "bad-summary"), "");
+    await t.host.call("localModel.setContext", { tokens: 65_536 });
+    await until(async () => !!t.app.services.localModel.info().contextError, 60_000);
+    expect(t.app.services.localModel.info().contextError).toBe("Couldn't summarize a long chat, so the context length stays at 128K.");
     expect(t.app.services.settings.file.value.localModel?.context).toBe(131_072);
+    rmSync(join(modelsDir(), "bad-summary"));
+    const calls = llamaLog().length;
+    const { info: during } = await t.host.call("localModel.setContext", { tokens: 65_536 });
+    expect([during.localModel?.summarizing, during.localModel?.context]).toEqual([true, 131_072]);
+    await until(async () => t.app.services.settings.file.value.localModel?.context === 65_536, 60_000);
+    expect(t.app.services.usage.context(t.mainChatId)?.compactions).toBe(1);
+    await t.ask(t.mainChatId, "after the summary");
+    const log = llamaLog();
+    // The summary was asked of the model still at 128K; the next reply runs at 64K.
+    const asked = log.findIndex((e, i) => i >= calls && e.body && JSON.stringify(e.body.messages.at(-1)).includes("structured summary"));
+    const restarted = log.findIndex((e, i) => i >= calls && e.started?.join(" ").includes("-c 65536 -np 1"));
+    expect(asked).toBeGreaterThan(-1);
+    expect(restarted).toBeGreaterThan(asked);
+    expect(log.findLast((e) => e.started)!.started.join(" ")).toContain("-c 65536 -np 1");
+    expect(t.app.services.localModel.info().summarizing).toBeUndefined();
+    expect(t.app.services.localModel.info().contextError).toBeUndefined();
   }, 60_000);
 
   test("your model server: Connect only lists its models; Save switches to it and says so in the chat", async () => {

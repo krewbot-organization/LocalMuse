@@ -261,6 +261,8 @@ export class OpenCodeEngine implements ModelRuntime {
   private workers = new Map<string, OpenWorker>(); // by child session id
   /** Turns waiting to restart the process with new settings once no other turn runs (decisions of 2026-11-15). */
   private idleWaiters: Array<() => void> = [];
+  /** Summaries asked for with compact(), by session: told when OpenCode ends one. */
+  private compactions = new Map<string, (r: { ok: true; summary: string } | { ok: false; error: string }) => void>();
   /** Turns using the process, from the moment they have it (before their session is set up) to their end. */
   private busy = 0;
   private mcpUpstream = "";
@@ -555,6 +557,29 @@ export class OpenCodeEngine implements ModelRuntime {
       () => true,
       () => false,
     );
+  }
+
+  async compact(req: TurnRequest): Promise<{ ok: true; summary: string } | { ok: false; error: string }> {
+    const sessionID = req.sessionId!;
+    let oc: Running;
+    try {
+      oc = await this.ensureRunning(req);
+    } catch (err) {
+      return { ok: false, error: describeError(err) };
+    }
+    // Counted as a turn: no other one restarts the process under it.
+    this.busy++;
+    try {
+      const done = new Promise<{ ok: true; summary: string } | { ok: false; error: string }>((r) => this.compactions.set(sessionID, r));
+      await oc.client.session.compact({ sessionID });
+      return await Promise.race([done, oc.proc.exited.then(() => ({ ok: false as const, error: "OpenCode stopped" }))]);
+    } catch (err) {
+      return { ok: false, error: describeError(err) };
+    } finally {
+      this.compactions.delete(sessionID);
+      this.busy--;
+      if (this.busy === 0) for (const r of this.idleWaiters.splice(0)) r();
+    }
   }
 
   /** The chat was deleted: its reply and its workers stop. */
@@ -960,6 +985,9 @@ export class OpenCodeEngine implements ModelRuntime {
       if (e.data.parentID) this.workerFor(sessionId, e.data.parentID, e.data.title);
       return;
     }
+    const compaction = this.compactions.get(sessionId);
+    if (compaction && e.type === "session.compaction.ended") compaction({ ok: true, summary: e.data.text.trim() });
+    if (compaction && e.type === "session.compaction.failed") compaction({ ok: false, error: e.data.error.message });
     let turn = this.turns.get(sessionId);
     // The main session starting a run with no turn of ours: a worker's result woke it.
     const chat = turn ? undefined : this.chats.get(sessionId);

@@ -1281,6 +1281,8 @@ export const LocalModelInfo = Type.Object({
       fits: Type.Boolean({ description: "Leaves room in this Mac's memory for the model in use (false: offered greyed)" }),
     }),
   ),
+  summarizing: Type.Optional(Type.Boolean({ description: "A shorter context length waits while the chats longer than it are summarized" })),
+  contextError: Type.Optional(Type.String({ description: "Why the last context change didn't apply (the context stayed as it was)" })),
   error: Type.Optional(Type.String()),
   server: Type.Optional(
     Type.Object(

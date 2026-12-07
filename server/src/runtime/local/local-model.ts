@@ -70,6 +70,13 @@ export class LocalModel {
   /** The model and context being got ready, and how to stop it (another one chosen, or none). */
   private pending?: { key: string; abort: AbortController; promise: Promise<GateTarget> };
   private lastCrash = 0;
+  /** A shorter context length waits for the long chats' summaries (localModel.setContext); or why it didn't apply. */
+  contextChange: { summarizing?: boolean; error?: string } = {};
+
+  setContextChange(c: { summarizing?: boolean; error?: string }) {
+    this.contextChange = c;
+    this.d.changed();
+  }
   private lastUsed = 0;
   private stopping = new WeakSet<Loaded>();
   private stopped = new WeakSet<GateTarget>();
@@ -146,6 +153,8 @@ export class LocalModel {
       context: this.d.context(),
       // The choices the model in use leaves room for on this Mac (a model server's are all fine).
       contexts: CONTEXT_CHOICES.map((tokens) => ({ tokens, fits: !pick || fits(this.current() ?? pick, this.hw, tokens) })),
+      ...(this.contextChange.summarizing ? { summarizing: true } : {}),
+      ...(this.contextChange.error ? { contextError: this.contextChange.error } : {}),
       ...(this.error ? { error: this.error } : {}),
     };
   }

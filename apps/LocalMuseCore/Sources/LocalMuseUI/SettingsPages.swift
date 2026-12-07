@@ -877,8 +877,16 @@ struct SettingsPageView: View {
                     ForEach(choices, id: \.tokens) { c in Text(c.label).tag(c.tokens).disabled(!c.open) }
                 }
                 .pickerStyle(.segmented)
-                .disabled(!session.isConnected)
+                .disabled(!session.isConnected || local.summarizing == true)
                 .accessibilityIdentifier("localModel.context")
+                if local.summarizing == true {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Summarizing long chats…").font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if let problem = local.contextError {
+                    Text(problem).font(.caption).foregroundStyle(MuseTheme.danger)
+                }
                 let closed = choices.filter { !$0.open }.map(\.label)
                 if !closed.isEmpty {
                     Text("\(closed.joined(separator: ", ")): \(LocalModelInfo.contextTooBig)").font(.caption).foregroundStyle(.secondary)
