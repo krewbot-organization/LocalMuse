@@ -1,6 +1,6 @@
 // The browser (design §14, decisions of 2026-11-07) end to end: real Chromium (with a window) driven through
 // the agent's tools on a tiny local site; the real server and Claude engine, a scripted model.
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
@@ -893,6 +893,13 @@ describe("checkout in a worker", () => {
 });
 
 describe("browsers for workers", () => {
+  // A worker's end wakes the chat's agent, and that turn's end closes the chat's pages that aren't held: answered
+  // here, not while the next test opens its five (one closed mid-open lets its worker have a browser).
+  afterEach(async () => {
+    await until("the wake", () => t.fake.mainRequests.some((r) => r.lastUser.includes("<task-notification>")), 30_000);
+    await t.app.services.turns.idle(t.mainChatId);
+  }, 60_000);
+
   test("a worker waits for a free browser, shown in its row, then uses one at a time", async () => {
     const results: string[] = [];
     // The chat's own agent has all five, held for the user (so they stay open past its answers).
@@ -933,12 +940,9 @@ describe("browsers for workers", () => {
   }, 120_000);
 
   test("past one whole wait its row still says it waits, not Running between two waits", async () => {
-    // All five taken by the chat's own agent (the last test closed one), and kept: the chat's reply ("Started.")
-    // closes its agent's pages that aren't kept, which would free one before the worker asks.
-    const taken = (await t.host.call("browsers.list", {})).browsers;
-    for (const b of taken) t.app.services.browsers.hold(b.id);
-    for (let i = taken.length; i < 5; i++)
-      t.app.services.browsers.hold((await t.app.services.browsers.openPage(t.mainChatId, at("/shop"))).id);
+    // All five taken by the chat's own agent, and kept: the chat's reply ("Started.") closes its agent's pages that
+    // aren't kept, which would free one before the worker asks.
+    for (let i = 0; i < 5; i++) t.app.services.browsers.hold((await t.app.services.browsers.openPage(t.mainChatId, at("/shop"))).id);
     t.fake.enqueue(
       {
         tools: [
