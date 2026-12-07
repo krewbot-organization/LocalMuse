@@ -692,19 +692,26 @@ export class RemoteScreenVideo implements ScreenVideo {
         const sock = await engine.connect("/v1/video");
         if (stopped) return void sock.close();
         ws = sock;
-        let first = true;
-        const flv = new FlvFrames((nals) => {
-          track.sendFrame(nals, performance.now());
-          if (first) first = false;
-          else changed?.();
-        });
+        // Each encoder run over there (the start, a key frame, another rate) is a new FLV on the same socket: its
+        // first message starts with the file's header, and it's read afresh, as a local restart's is.
+        const reader = () => {
+          let first = true;
+          return new FlvFrames((nals) => {
+            track.sendFrame(nals, performance.now());
+            if (first) first = false;
+            else changed?.();
+          });
+        };
+        let flv = reader();
         sock.onmessage = (e) => {
           if (typeof e.data === "string") {
             const m = JSON.parse(e.data) as { type?: string; ms?: number };
             if (m.type === "lag" && typeof m.ms === "number") lag = m.ms;
             return;
           }
-          flv.push(Buffer.from(e.data as ArrayBuffer));
+          const b = Buffer.from(e.data as ArrayBuffer);
+          if (isFlvStart(b)) flv = reader();
+          flv.push(b);
         };
         sock.onclose = () => {
           if (ws !== sock || stopped) return;
@@ -746,6 +753,11 @@ export class RemoteScreenVideo implements ScreenVideo {
       },
     };
   }
+}
+
+/** The start of an FLV file as ffmpeg writes it: "FLV", version 1, flags, a 9-byte header, a zero first tag size. */
+function isFlvStart(b: Buffer): boolean {
+  return b.length >= 13 && b.toString("latin1", 0, 4) === "FLV\x01" && b.readUInt32BE(5) === 9 && b.readUInt32BE(9) === 0;
 }
 
 export type { PackCookie };

@@ -496,6 +496,35 @@ describe("the live view of a browser-machine session", () => {
     expect(e.active()).toBe(false);
     await e.close();
   });
+
+  test("the picture keeps moving after the encoder restarts over there (a key frame the device asked for)", async () => {
+    const ff = fakeFfmpeg(4);
+    const { grant } = await startAgent({ ffmpeg: ff.exe });
+    const { m, clock } = machines(fakeCloud(() => grant));
+    m.throttled(clock.t);
+    const e = (await m.open()) as RemoteEngine;
+    const frames: Buffer[][] = [];
+    let changed = 0;
+    const track = {
+      open: true,
+      packets: 0,
+      onFeedback: undefined as ((f: { keyframe: true } | { nacked: number }) => void) | undefined,
+      sendFrame: (n: Buffer[]) => void frames.push(n),
+    };
+    const s = e.screenVideo.stream({ x: 0, y: 100, width: 1280, height: 824 }, 640, track as never, () => changed++);
+    for (let i = 0; i < 100 && frames.length < 5; i++) await Bun.sleep(20);
+    expect(frames).toHaveLength(5);
+    track.onFeedback!({ keyframe: true });
+    // The new run's FLV (its own file header) comes on the same socket: its key frame and frames reach the track.
+    for (let i = 0; i < 150 && frames.length < 10; i++) await Bun.sleep(20);
+    expect(ff.runs()).toHaveLength(2);
+    expect(frames).toHaveLength(10);
+    expect(frames[5]!.map((n) => n[0])).toEqual([0x67, 0x68, 0x65]);
+    // Each run's first frame is the whole picture, not a change.
+    expect(changed).toBe(8);
+    s.stop();
+    await e.close();
+  });
 });
 
 describe("the assistant going to sleep", () => {
