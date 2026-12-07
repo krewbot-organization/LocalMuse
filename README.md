@@ -17,7 +17,7 @@
   <a href="https://apps.apple.com/app/id6840450461"><b>iPhone app</b></a> ·
   <a href="https://discord.gg/TnPRqu6EmV">Discord</a> ·
   <a href="https://www.krewbot.com">krewbot.com</a> ·
-  <a href="SETUP.md">Self-host</a>
+  <a href="install.md">Self-host</a>
 </p>
 
 <p align="center">
@@ -198,11 +198,15 @@ More on [krewbot.com](https://www.krewbot.com/#faq).
 
 ## Self-host or build from source
 
-**The easiest way: ask your AI coding agent** (Claude Code, Codex, Cursor, …):
+**The easiest way: let your coding agent do it.** Paste this prompt into Claude Code, Codex, Cursor, or
+any coding agent on the Mac or server that should run KrewBot:
 
-> Set up KrewBot for me by following https://github.com/krewbot-organization/localmuse/blob/main/SETUP.md
+```text
+Read https://raw.githubusercontent.com/krewbot-organization/LocalMuse/main/install.md and follow it to
+install and set up KrewBot for me. Ask me at the choices it marks Ask.
+```
 
-[SETUP.md](SETUP.md) is written for agents and people alike, and everything is doable from a terminal.
+[install.md](install.md) is written for agents and people alike, and everything is doable from a terminal.
 
 **On a Linux server (Docker):**
 
@@ -227,7 +231,7 @@ open /Applications/KrewBot.app
 ```
 
 An app you build yourself can't use the KrewBot relay (it serves only the published apps); reach your
-assistant away from home over your own tailnet instead ([SETUP.md, "Self-built apps"](SETUP.md#self-built-apps)).
+assistant away from home over your own tailnet instead ([install.md, "Self-built apps"](install.md#self-built-apps)).
 To build the iPhone app too, see [apps/README.md](apps/README.md).
 </details>
 
@@ -240,7 +244,7 @@ bun install --frozen-lockfile
 bun src/main.ts serve
 ```
 
-Then connect a model (`krewbot secret set model-token`, see SETUP.md), set a passcode, and pair a
+Then connect a model (`krewbot secret set model-token`, see install.md), set a passcode, and pair a
 device with `krewbot pair`.
 </details>
 

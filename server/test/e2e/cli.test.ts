@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cli } from "../support/cli.ts";
+import { cli, spawnCli } from "../support/cli.ts";
+import { SubscriptionSignIn } from "../../src/runtime/sign-in.ts";
 import { REAL_TOKEN, readSecrets, startTestServer, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
@@ -109,6 +110,46 @@ test("push set-key checks its flags before reading stdin", async () => {
   const empty = await cli(t, ["push", "set-key", "--key-id", "K", "--team-id", "T"], "");
   expect(empty.code).toBe(2);
   expect(empty.err).toContain("Nothing on stdin.");
+});
+
+test("sign-in chatgpt prints the page and the code, waits, and says when the plan is the model", async () => {
+  let finish!: (v: { models: string[]; defaultModel?: string }) => void;
+  const saved: unknown[] = [];
+  const real = t.app.services.signIn;
+  t.app.services.signIn = new SubscriptionSignIn({
+    claudeExecutable: "/usr/bin/false",
+    chatgpt: {
+      start: async () => ({
+        url: "https://auth.openai.com/codex/device",
+        instructions: "Enter code: ABCD-1234",
+        finished: new Promise((r) => (finish = r)),
+        stop() {},
+      }),
+      reload: async () => {},
+    },
+    save: async (p, tok, model) => void saved.push([p, tok, model]),
+    open: () => {},
+  });
+  try {
+    const p = spawnCli(t, ["sign-in", "chatgpt"]);
+    const reader = p.stdout.getReader();
+    let out = "";
+    while (!out.includes("Waiting")) {
+      const r = await reader.read();
+      if (r.done) break;
+      out += new TextDecoder().decode(r.value);
+    }
+    expect(out).toContain("https://auth.openai.com/codex/device");
+    expect(out).toContain("ABCD-1234");
+    finish({ models: ["gpt-5.5"], defaultModel: "gpt-5.5" });
+    for (let r = await reader.read(); !r.done; r = await reader.read()) out += new TextDecoder().decode(r.value);
+    expect(await p.exited).toBe(0);
+    expect(out).toContain("Signed in: the model is your ChatGPT plan (gpt-5.5).");
+    expect(saved).toEqual([["chatgpt-subscription", undefined, "gpt-5.5"]]);
+    expect((await cli(t, ["sign-in", "claude"])).code).toBe(2);
+  } finally {
+    t.app.services.signIn = real;
+  }
 });
 
 test("status and relay status in plain words; the optional passcode is never a todo", async () => {
