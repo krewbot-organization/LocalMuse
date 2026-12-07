@@ -7,7 +7,7 @@ import { ErrorCodes } from "../protocol/methods.ts";
 import type { MaxDevices } from "../protocol/models.ts";
 import { logger } from "../core/log.ts";
 import { type Db, kvGet, kvSet } from "../db/database.ts";
-import { AttestRefused as Refused, type AssistantAttestation } from "./attest.ts";
+import { AttestRefused as Refused, QUIET_CODES, type AssistantAttestation } from "./attest.ts";
 import { challengeBits, POW_MAX_BITS, solvePow } from "./pow.ts";
 import { sign, type Identity } from "./signed.ts";
 
@@ -59,6 +59,8 @@ const MESSAGES: Record<string, string> = {
   device_banned: `This Mac can't use KrewBot away from home. If you think that's a mistake, contact ${SUPPORT_CONTACT}.`,
   device_limit: `This Mac was already set up with KrewBot this month. Try again next month, or contact ${SUPPORT_CONTACT}.`,
   identity_pool_full: "KrewBot can't set up new devices right now. Try again later.",
+  // The relay busy setting up other devices.
+  rate_limited: TRY_LATER,
   // The relay banned this assistant (or its account): it works on the home network only.
   assistant_banned: "This assistant can't use KrewBot away from home.",
 };
@@ -235,7 +237,7 @@ export class RelayRegistration {
         ? ErrorCodes.DeviceLimit
         : err.code === "device_banned" || err.code === "assistant_banned"
           ? ErrorCodes.DeviceBanned
-          : err.code === "apple_unavailable" || err.code === "identity_pool_full"
+          : QUIET_CODES.has(err.code)
             ? ErrorCodes.TryLater
             : e.code;
     return new RpcError(code, e.message, { error: err.code, ...(err.retryAfter !== undefined ? { retryAfter: err.retryAfter } : {}) });

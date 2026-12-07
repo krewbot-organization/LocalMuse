@@ -71,8 +71,9 @@ public enum AttestError: Error, Equatable, Sendable, LocalizedError {
     /// The codes that keep this device off the relay for good: it works at home (or over a tailnet) only.
     public static let homeOnlyCodes: Set<String> = ["device_banned", "attest_unsupported", "self_built", "relay_not_allowed"]
 
-    /// The codes Session retries quietly for a few minutes before saying "try again later".
-    public static let tryLaterCodes: Set<String> = ["apple_unavailable", "identity_pool_full"]
+    /// The codes Session retries quietly for a few minutes before saying "try again later" (`rate_limited`: the
+    /// relay busy setting up other devices).
+    public static let tryLaterCodes: Set<String> = ["apple_unavailable", "identity_pool_full", "rate_limited"]
 
     public var errorDescription: String? {
         switch self {

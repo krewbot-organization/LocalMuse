@@ -890,8 +890,8 @@ public struct RelayStatus: Codable, Hashable, Sendable {
     /// by the assistant's ID (`aid`).
     public var macBanned: Bool { retry?.error == "device_banned" }
 
-    /// The codes a Mac's own join waits out by itself (Apple, the relay's identity pool): no join step for these.
-    public static let quietCodes: Set<String> = ["apple_unavailable", "identity_pool_full"]
+    /// The codes a Mac's own join waits out by itself (Apple, the relay's identity pool, the relay busy): no join step for these.
+    public static let quietCodes: Set<String> = ["apple_unavailable", "identity_pool_full", "rate_limited"]
 
     /// Joining by itself: the Mac running it will join with DeviceCheck, now or after a quiet wait.
     public var joinsByItself: Bool { byDevice == true && (retry.map { Self.quietCodes.contains($0.error) } ?? true) }

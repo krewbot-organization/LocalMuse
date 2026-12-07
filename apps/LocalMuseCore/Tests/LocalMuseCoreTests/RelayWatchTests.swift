@@ -396,6 +396,21 @@ final class SessionRelayWatchTests: XCTestCase {
         s.stop()
     }
 
+    /// The relay busy setting up devices (`rate_limited`) is a try later too: quiet, never "Too many tries".
+    @MainActor
+    func testARateLimitedWatchIsATryLater() async throws {
+        let (s, _, _) = try session()
+        s.hostedForTests = true
+        s.tryLaterWait = 0
+        relay.onWatch = { peer, _ in peer.refuse("rate_limited") }
+        s.start()
+        try await eventually(15, "connected") { s.state == .connected }
+        server.sayGoodnight()
+        try await eventually(15, "a quiet try later") { s.relayTryLater }
+        XCTAssertEqual(s.state, .dozing, "nothing shown: it's quiet")
+        s.stop()
+    }
+
     /// A watch the relay refuses with `expired` connects once instead (which renews the pass); once per pass,
     /// so a refusal that keeps coming doesn't keep knocking.
     func testAWatchRefusedAsExpiredConnectsOnceToRenewThePass() async throws {
