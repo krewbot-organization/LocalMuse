@@ -109,7 +109,9 @@ Before anything else touches `/data`, a hosted machine encrypts its volume (`con
 moves to a root-only mount and a gocryptfs folder on it is mounted over `/data`, unlocked with
 `/run/secrets/krewbot_key`, so the volume and its snapshots hold only ciphertext. A plain volume from before is
 moved in on the first boot, one file at a time (resumable). Without the key, or if the folder can't be opened or
-the move fails, the machine doesn't start. Self-hosted containers are unchanged.
+the move fails, the machine doesn't start. Plain files found after the move can only come from an older image
+started on the volume (a rollback): they go to a dated `.krewbot-plain-…` folder inside, never over the encrypted
+ones. Self-hosted containers are unchanged. `container/volume-test.sh` tests it in Docker with a real FUSE mount.
 
 ## The browser machine (hosted)
 
