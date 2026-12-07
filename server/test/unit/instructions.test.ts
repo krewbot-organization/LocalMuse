@@ -229,8 +229,9 @@ test("a local model's greeting asks the first setup question itself, with no too
   );
   expect(FIRST_RUN_NOTE).not.toMatch(/then use the krewbot-setup skill/);
   // Seen 2026-12-07: answered "Yes please, I use Gmail.", it said it would set it up and stopped.
-  // Then it also loaded the skill and added two iCloud cards: one call, nothing else.
+  // Then it also loaded the skill and added two iCloud cards: one call, nothing else (worded as a step: as
+  // "your whole answer is one call" it wrote the call's arguments out as its reply).
   expect(FIRST_RUN_NOTE).toContain(
-    "If they say yes and name Gmail, Google Calendar or Outlook, your whole answer is one connector_request call with that name and a line that the card below connects it: no other tool.",
+    "If they say yes and name Gmail, Google Calendar or Outlook, call connector_request with that name; then write one short sentence saying the card below connects it. No other tool.",
   );
 });
