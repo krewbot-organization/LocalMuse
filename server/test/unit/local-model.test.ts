@@ -320,7 +320,7 @@ test("Qwen 3.5 9B starts with thinking off; the others keep their template's def
     const l = await startLlama({
       binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
       model: LOCAL_MODELS.find((m) => m.id === id)!,
-      context: 32_768,
+      context: 65_536,
       file: join(dir, "m.gguf"),
       slotsDir: join(dir, "slots"),
     });
@@ -330,17 +330,17 @@ test("Qwen 3.5 9B starts with thinking off; the others keep their template's def
     return (JSON.parse(log.at(-1)!) as { started: string[] }).started.join(" ");
   };
   expect(await started("qwen3.5-9b")).toContain("--reasoning off");
-  // The context setting (32k here), for each of its two slots.
-  expect(await started("qwen3.5-9b")).toContain("-c 65536 -np 2");
+  // The context setting (64k here), for each of its two slots.
+  expect(await started("qwen3.5-9b")).toContain("-c 131072 -np 2");
   for (const id of ["gpt-oss-20b", "gemma-4-26b-a4b", "muse-glimmer-30b"]) expect(await started(id)).not.toContain("--reasoning");
 }, 30_000);
 
 test("the context setting: offered where the model in use fits it, refused where it doesn't", () => {
   const gemma = LOCAL_MODELS.find((m) => m.id === "gemma-4-26b-a4b")!;
   // Gemma 4 26B at 2×64k measured 18.1 GB: on a 32 GB Mac (21.3 GB for the GPU) 128k fits; on a smaller limit not.
-  expect(CONTEXT_CHOICES.map((c) => fits(gemma, mac(32), c))).toEqual([true, true, true]);
+  expect(CONTEXT_CHOICES.map((c) => fits(gemma, mac(32), c))).toEqual([true, true]);
   const tight = { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 19 * GB };
-  expect(CONTEXT_CHOICES.map((c) => fits(gemma, tight, c))).toEqual([true, true, false]);
+  expect(CONTEXT_CHOICES.map((c) => fits(gemma, tight, c))).toEqual([true, false]);
   let context = 65_536;
   const lm = new LocalModel({
     dataDir: mkdtempSync(join(tmpdir(), "lm-ctx-")),
@@ -356,14 +356,13 @@ test("the context setting: offered where the model in use fits it, refused where
     activity() {},
   });
   expect(lm.info().contexts).toEqual([
-    { tokens: 32_768, fits: true },
     { tokens: 65_536, fits: true },
     { tokens: 131_072, fits: false },
   ]);
   expect(() => lm.checkContext(131_072)).toThrow(NO_ROOM_FOR_CONTEXT);
-  lm.checkContext(32_768);
-  context = 32_768;
-  expect(lm.info().context).toBe(32_768);
+  lm.checkContext(65_536);
+  context = 131_072;
+  expect(lm.info().context).toBe(131_072);
   lm.stop();
 });
 

@@ -87,8 +87,8 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(local.pitch, "Private and free. Runs on this Mac.")
         // Context length: this Mac greys what its memory has no room for; your model server's are all open.
         XCTAssertEqual(local.context, 65536)
-        XCTAssertEqual(local.contextChoices(onThisMac: true).map { "\($0.label) \($0.open)" }, ["32K true", "64K true", "128K false"])
-        XCTAssertEqual(local.contextChoices(onThisMac: false).map(\.open), [true, true, true])
+        XCTAssertEqual(local.contextChoices(onThisMac: true).map { "\($0.label) \($0.open)" }, ["64K true", "128K false"])
+        XCTAssertEqual(local.contextChoices(onThisMac: false).map(\.open), [true, true])
         var small = info
         small.localModel?.available = false
         small.localModel?.reason = "Needs an Apple Silicon Mac with 32 GB of memory or more"

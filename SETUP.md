@@ -328,7 +328,7 @@ missing key means the default. Print the full JSON Schema with `krewbot settings
 | `model.keepOpenMinutes` | `5` | Minutes a chat's engine stays open after its last reply (0: closes at once) |
 | `localModel.url` | none | Provider `model-server`: the person's own OpenAI-compatible model server (`http://…` only on this machine or a private network; else `https://`). Its key, if any: `krewbot secret set model-server-key`. The agent can't change it |
 | `localModel.keepLoaded` | `true` | Provider `mac-local`: keep the model loaded while KrewBot runs; `false` unloads it after 10 idle minutes |
-| `localModel.context` | `65536` | Providers `mac-local` and `model-server`: tokens of a chat the model keeps in mind before summarizing it: `32768`, `65536` or `131072`. On this Mac only a value its memory leaves room for (Settings → Model greys the others); changing it restarts the model (about 30 s) |
+| `localModel.context` | `65536` | Providers `mac-local` and `model-server`: tokens of a chat the model keeps in mind before summarizing it: `65536` or `131072`. On this Mac only a value its memory leaves room for (Settings → Model greys the others); changing it restarts the model (about 30 s) |
 | `workers.max` | `4` | Workers (background agents) running at once, across chats, 1–10; one slot is kept for scheduled tasks; one more waits its turn |
 | `fullAccess` | `false` | The agent works outside its sandbox (Mac). In a container it's always on |
 | `checkIn.enabled` | `true` | Background check-ins |

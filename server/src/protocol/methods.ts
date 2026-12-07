@@ -845,7 +845,7 @@ export const Methods = {
   "localModel.setKeepLoaded": { params: Type.Object({ on: Type.Boolean() }), result: Info },
   /** Tokens per chat for this Mac's model or your model server (settings.json localModel.context). */
   "localModel.setContext": {
-    params: Type.Object({ tokens: Type.Union([Type.Literal(32_768), Type.Literal(65_536), Type.Literal(131_072)]) }),
+    params: Type.Object({ tokens: Type.Union([Type.Literal(65_536), Type.Literal(131_072)]) }),
     result: Info,
   },
   /**

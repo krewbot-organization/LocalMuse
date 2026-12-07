@@ -115,7 +115,7 @@ export const SettingsSchema = Type.Object(
             }),
           ),
           context: Type.Optional(
-            Type.Union([Type.Literal(32_768), Type.Literal(65_536), Type.Literal(131_072)], {
+            Type.Union([Type.Literal(65_536), Type.Literal(131_072)], {
               description:
                 "Run on this Mac or your model server: tokens of a chat the model keeps before summarizing it (default 65536). Longer uses more memory on this Mac and slows each reply",
             }),

@@ -1027,7 +1027,7 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     public var error: String?
     public var server: Server?
 
-    /// Settings → Model's "Context length": "32K", "64K", "128K". On this Mac the ones its memory has no room
+    /// Settings → Model's "Context length": "64K" or "128K". On this Mac the ones its memory has no room
     /// for are greyed; your model server's are all open (KrewBot can't tell its memory).
     public func contextChoices(onThisMac: Bool) -> [(tokens: Int, label: String, open: Bool)] {
         (contexts ?? []).map { ($0.tokens, "\($0.tokens / 1024)K", !onThisMac || $0.fits) }

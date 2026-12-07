@@ -113,7 +113,6 @@
   "keepLoaded": true,
   "context": 65536,
   "contexts": [
-   { "tokens": 32768, "fits": true },
    { "tokens": 65536, "fits": true },
    { "tokens": 131072, "fits": false }
   ]

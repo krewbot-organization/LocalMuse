@@ -105,7 +105,7 @@ const OUTPUT_TOKENS = 8192;
  * Tokens per conversation (each slot) for a model the person runs, on this Mac or their server: settings.json
  * `localModel.context`. KrewBot's own start is ~27k and OpenCode compacts 16k before the end.
  */
-export const CONTEXT_CHOICES = [32_768, 65_536, 131_072] as const;
+export const CONTEXT_CHOICES = [65_536, 131_072] as const;
 export const DEFAULT_CONTEXT = 65_536;
 /**
  * Memory per token of context, rough (KV cache and compute buffers): Gemma 4 26B at 2×64k took 18.1 GB with its

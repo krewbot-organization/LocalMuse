@@ -156,12 +156,12 @@ describe("Run on this Mac", () => {
   }, 30_000);
 
   test("the context length: llama-server starts again with it, and the chat says so once", async () => {
-    const { info } = await t.host.call("localModel.setContext", { tokens: 32_768 });
-    expect(info.localModel?.context).toBe(32_768);
-    expect(t.app.services.settings.file.value.localModel?.context).toBe(32_768);
+    const { info } = await t.host.call("localModel.setContext", { tokens: 131_072 });
+    expect(info.localModel?.context).toBe(131_072);
+    expect(t.app.services.settings.file.value.localModel?.context).toBe(131_072);
     await t.ask(t.mainChatId, "hello again");
     const started = llamaLog().filter((e) => e.started);
-    expect(started.at(-1)!.started.join(" ")).toContain("-c 32768 -np 1");
+    expect(started.at(-1)!.started.join(" ")).toContain("-c 131072 -np 1");
     const notes = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.flatMap((m) =>
       m.parts.flatMap((p) =>
         p.type === "card" && p.card === "notice" && p.notice?.text.includes("context length") ? [p.notice.text] : [],
@@ -169,7 +169,7 @@ describe("Run on this Mac", () => {
     );
     expect(notes.length).toBe(1);
     // The same value again: nothing restarts, nothing is said.
-    await t.host.call("localModel.setContext", { tokens: 32_768 });
+    await t.host.call("localModel.setContext", { tokens: 131_072 });
     expect(llamaLog().filter((e) => e.started).length).toBe(started.length);
   }, 60_000);
 
