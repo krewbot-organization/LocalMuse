@@ -68,6 +68,18 @@ state). The database, secrets and their key, the host token, certificates and at
 wrapper scripts the server runs for that live in `/data/engine-bin` (0700, `krewbot` only), never in a
 folder `agent` can write, so the agent can't swap one for a script of its own.
 
+That split is what keeps the agent out of KrewBot's data. Run the server without a separate user for the
+agent (one user for both, outside this image) and the rule that keeps the agent out of the data folder is
+best-effort: the guard refuses commands and file tools that name the folder, but code that builds the path
+as it runs isn't stopped.
+
+**No egress firewall.** A container you run yourself has no outgoing firewall: the one below starts only
+when a gateway policy is set (hosted machines). The agent's commands reach whatever the container can,
+including your cloud's metadata address (`169.254.169.254`), which can hand out the host's cloud
+credentials, and your private network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`). Run it behind a
+firewall that blocks those, or on a host with no cloud credentials (no instance role or service account)
+and nothing on its network you wouldn't let the agent reach.
+
 `agent`'s home is `/data/home`, on the volume, so tools the agent installs for itself (in `~/.local`, or
 with `pip install --user`, `uv tool install` or `npm install -g`) are still there after an upgrade. It has
 no root, so system packages (`apt`) aren't possible. Only `agent`'s own commands see its `~/.local/bin`.
