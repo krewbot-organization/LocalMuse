@@ -18,6 +18,8 @@ import {
   MIN_MEMORY_GB,
   modelUrl,
   recommended,
+  SMALL_MAC_MIN_MEMORY_GB,
+  SMALL_MAC_UNAVAILABLE,
   UNAVAILABLE,
   type Hardware,
   type LocalModelSpec,
@@ -49,6 +51,8 @@ export interface LocalModelDeps {
   context(): number;
   /** Something ServerInfo shows changed (progress at most about once a second). */
   changed(): void;
+  /** The smallMacLocalModels alpha is on: 16 and 24 GB Macs can pick it too. Read at every check. */
+  smallMacs?(): boolean;
   /** The bundled llama-server, if this build has one. */
   binary?: string;
   hardware?: Hardware;
@@ -109,7 +113,9 @@ export class LocalModel {
 
   /** Why this server can't run a model itself, or undefined when it can. */
   unavailable(): string | undefined {
-    if (this.d.runsOn() !== "mac" || !this.hw.appleSilicon || this.hw.memoryGB < MIN_MEMORY_GB) return UNAVAILABLE;
+    const small = this.d.smallMacs?.() ?? false;
+    const min = small ? SMALL_MAC_MIN_MEMORY_GB : MIN_MEMORY_GB;
+    if (this.d.runsOn() !== "mac" || !this.hw.appleSilicon || this.hw.memoryGB < min) return small ? SMALL_MAC_UNAVAILABLE : UNAVAILABLE;
     if (!this.d.binary) return "This build of KrewBot doesn't include the local model runtime.";
     return undefined;
   }
@@ -134,7 +140,7 @@ export class LocalModel {
     return {
       available: !reason,
       // Only this Mac's reason: the apps grey the option with it. Without the runtime they don't show it.
-      ...(reason === UNAVAILABLE ? { reason } : {}),
+      ...(reason === UNAVAILABLE || reason === SMALL_MAC_UNAVAILABLE ? { reason } : {}),
       memoryGB: this.hw.memoryGB,
       ...(pick && !reason ? { recommended: pick.id } : {}),
       models: this.models().map((m) => ({
@@ -183,6 +189,16 @@ export class LocalModel {
   prepare() {
     if (!this.d.active() || this.unavailable()) return;
     void this.ready().catch(() => {});
+  }
+
+  /**
+   * The smallMacLocalModels alpha was switched. Off on a Mac it no longer allows: the model stops, as on a Mac that
+   * never could run one (calls then fail with unavailable()'s reason). On while it's the chosen model: it gets ready.
+   */
+  availabilityChanged() {
+    if (this.unavailable()) this.leave();
+    else this.prepare();
+    this.d.changed();
   }
 
   /** llama-server for the current model, once downloaded, checked and loaded. Shared by every waiting call. */
