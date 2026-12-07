@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BUILTIN_SKILLS } from "../../src/skills/skills.ts";
 import {
   buildSystemInstructions,
   FIRST_RUN_NOTE,
@@ -132,6 +133,13 @@ test("the guided setup's steps that apply where the assistant runs and where the
   expect(setupStepsHere({ runsOn: "server", paired: [] })).toEqual(["mail and calendar", "iPhone", "web search", "Tailscale"]);
 });
 
+test("the setup skill: the step's tool first, in the same reply; the mail step leads with its action", () => {
+  expect(BUILTIN_SKILLS["krewbot-setup"]).toContain("call the step's tool (below) first, in the same reply");
+  expect(BUILTIN_SKILLS["krewbot-setup"]).toContain(
+    "- **Mail and calendar.** Gmail, Google Calendar or Outlook → `connector_request` with that name.",
+  );
+});
+
 test("the agent points down to a card, which shows under its reply (seen 2026-12-01: 'look just above this reply')", async () => {
   const { dir, wiki } = await memory();
   expect(build(wiki, dir)).toContain("A card a tool shows appears under your reply in the chat: point the user down to it, never up.");
@@ -217,4 +225,8 @@ test("a local model's greeting asks the first setup question itself, with no too
     "ask in one line whether they'd like you to keep an eye on their mail and calendar. Call no tool in this message.",
   );
   expect(FIRST_RUN_NOTE).not.toMatch(/then use the krewbot-setup skill/);
+  // Seen 2026-12-07: answered "Yes please, I use Gmail.", it said it would set it up and stopped.
+  expect(FIRST_RUN_NOTE).toContain(
+    "If they say yes and name Gmail, Google Calendar or Outlook, call connector_request with that name in that same reply.",
+  );
 });
