@@ -26,6 +26,10 @@ client (`server/src/client`, used by the CLI and the tests) imports nothing but 
   against the schemas, so a server change that breaks the wire fails the suite.
 - **Change a shape:** change the schema, the fixture and the Swift type in the same commit.
 - **Forward compatibility:** apps ignore event types, part types and fields they don't know.
+- **Published apps:** CI compiles the protocol types of every app build people run (`published-apps/builds.txt`)
+  and decodes the current fixtures with them, and checks the requests each one makes against the current schemas
+  (`server/scripts/published-apps.ts`). A build whose commit isn't in this repo's history keeps a snapshot of those
+  files there, without comments, until it's retired.
 
 ## Transport
 
