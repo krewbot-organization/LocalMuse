@@ -1,7 +1,7 @@
-# The checks: the server (lint, format, types, tests on Linux) and the tailscale helper, plus the apps (Swift
-# package tests against a real server, Mac and iPhone builds) when asked.
+# The checks: the server (lint, format, types, tests on Linux), the published app builds against it, and the
+# tailscale helper, plus the apps (Swift package tests against a real server, Mac and iPhone builds) when asked.
 #
-# - Every pull request into main runs the server and tailscale-helper jobs; they must pass to merge.
+# - Every pull request into main runs the server, published-apps and tailscale-helper jobs; they must pass to merge.
 # - release.yml runs the same checks on the release commit before anything is signed.
 # - By hand: gh workflow run ci.yml --ref <branch> [-f apps=true] (macOS minutes cost about ten times more).
 name: CI
@@ -82,6 +82,28 @@ jobs:
         env:
           # Server warnings in the log, so a hung turn shows what the server saw.
           KREWBOT_LOG: warn
+
+  # The published app builds (protocol/published-apps/builds.txt) against this server: each one's Swift protocol
+  # types decode the current fixtures, and the requests it makes pass the current schemas. Swift ships on the runner.
+  published-apps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          # The builds' commits, read with git show.
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: swift --version
+      - run: bun scripts/published-apps.ts
 
   tailscale-helper:
     runs-on: ubuntu-latest

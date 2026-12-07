@@ -1,0 +1,8 @@
+# The app builds people run today and the commit each was built from: the App Store's live version and the one in
+# review, the TestFlight Beta builds, and the Mac prod and beta feeds. server/scripts/published-apps.ts checks each
+# against this server. Update it whenever that set changes (a submission, a Beta build, a Mac feed promotion).
+# A commit that isn't in this repo's history has a snapshot of the files the check reads in a folder named after it.
+# <builds>  <commit>
+iPhone 31 (App Store)                 91080f32cc
+iPhone 58 (in review, Beta), Mac 1.1.0  ff9445b6f0
+iPhone 12 (Beta)                      44e4c6fc50
