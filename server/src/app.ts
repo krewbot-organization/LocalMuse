@@ -203,6 +203,8 @@ export interface Interfaces {
     upstream?: string;
     /** Run on this Mac's model calls (its queue), for a server that can run a model itself. */
     local?: (req: Request, path: string) => Promise<Response>;
+    /** A model call of this engine session waits, or shows a sign of life (the silence rule). */
+    activity?: (session: string | undefined, waiting: boolean) => void;
   }): ModelAccess;
   /** How alerts reach devices that aren't connected. Default: APNs with the owner's own key. */
   notifier(d: { settings: Settings; apnsHosts?: { sandbox: string; production: string }; relay: RelayPushDeps }): Notifier;
@@ -234,7 +236,7 @@ export interface Interfaces {
 
 export const DEFAULT_INTERFACES: Interfaces = {
   authenticator: ({ devices }) => new DeviceTokens(devices),
-  modelAccess: ({ settings, internalBase, upstream, local }) => new ModelProxy(settings, internalBase, upstream, local),
+  modelAccess: ({ settings, internalBase, upstream, local, activity }) => new ModelProxy(settings, internalBase, upstream, local, activity),
   // The owner's own APNs key for a self-built app; the relay, sealed end to end, for the published app (design §16).
   notifier: ({ settings, apnsHosts, relay }) => {
     const key = () => settings.apnsKey();
@@ -1040,6 +1042,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     internalBase: internalBaseUrl,
     upstream: scriptedModel?.url ?? opts.modelUpstream,
     local: (req, path) => localModel.gate.handle(req, path),
+    activity: (session, waiting) => services.turns?.modelCall(session, waiting),
   });
 
   chats.ensureMainChat();

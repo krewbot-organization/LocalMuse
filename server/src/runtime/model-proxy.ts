@@ -6,6 +6,11 @@ import { CREDENTIAL_HEADERS, PROVIDERS } from "./providers.ts";
 
 const log = logger("model-proxy");
 export const MODEL_PROXY_PREFIX = "/model";
+/**
+ * Your model server's call may send nothing for minutes while it reads a long prompt (a chat just summarized is read
+ * again uncached): waiting, not silence, up to this long for its first bytes.
+ */
+export const FIRST_BYTES_MS = 10 * 60_000;
 
 /**
  * The model-call key proxy (design §6). Engines run with a dummy credential and point their base URL
@@ -24,6 +29,8 @@ export class ModelProxy implements ModelAccess {
     private readonly upstreamOverride?: string,
     /** Run on this Mac's model calls (runtime/local), when this server can run one. */
     private readonly local?: (req: Request, path: string) => Promise<Response>,
+    /** A model call of this engine session waits (`waiting`), or shows a sign of life (turns/turn-runner.ts). */
+    private readonly activity?: (session: string | undefined, waiting: boolean) => void,
   ) {}
 
   endpoint(): ModelEndpoint {
@@ -60,6 +67,17 @@ export class ModelProxy implements ModelAccess {
       : (this.upstreamOverride ?? spec.upstream);
     if (server && !upstream) return jsonError(503, "api_error", "Your model server isn't set: add its address in Settings → Model.");
 
+    // Your model server: waiting until its first bytes come (it may read the prompt for minutes first), at most
+    // FIRST_BYTES_MS.
+    const session = server ? (req.headers.get("x-opencode-session") ?? undefined) : undefined;
+    const firstBytes = new AbortController();
+    const late = server ? setTimeout(() => firstBytes.abort(), FIRST_BYTES_MS) : undefined;
+    const arrived = () => {
+      if (!late) return;
+      clearTimeout(late);
+      this.activity?.(session, false);
+    };
+    if (server) this.activity?.(session, true);
     let res: Response;
     try {
       res = await fetch(`${upstream}${path}${url.search}`, {
@@ -67,10 +85,15 @@ export class ModelProxy implements ModelAccess {
         headers,
         body: req.body ? await req.arrayBuffer() : undefined,
         redirect: "manual",
+        signal: firstBytes.signal,
       });
     } catch (err) {
+      arrived();
       log.warn("upstream unreachable", { error: String(err) });
-      if (server) return jsonError(502, "api_error", `Your model server at ${new URL(upstream).host} isn't answering.`);
+      const host = server && new URL(upstream).host;
+      if (host && firstBytes.signal.aborted)
+        return jsonError(504, "api_error", `Your model server at ${host} didn't start answering in 10 minutes.`);
+      if (host) return jsonError(502, "api_error", `Your model server at ${host} isn't answering.`);
       return jsonError(502, "api_error", "The model provider couldn't be reached");
     }
 
@@ -82,7 +105,34 @@ export class ModelProxy implements ModelAccess {
     const out = new Headers(res.headers);
     out.delete("content-encoding");
     out.delete("content-length");
-    return new Response(res.body, { status: res.status, headers: out });
+    if (!late || !res.body) {
+      arrived();
+      return new Response(res.body, { status: res.status, headers: out });
+    }
+    // Headers can come before the server has read the prompt: still waiting until the body's first bytes.
+    const reader = res.body.getReader();
+    const body = new ReadableStream<Uint8Array>({
+      pull: async (c) => {
+        try {
+          const { done, value } = await reader.read();
+          arrived();
+          if (done) c.close();
+          else c.enqueue(value);
+        } catch (err) {
+          arrived();
+          c.error(
+            firstBytes.signal.aborted
+              ? new Error(`Your model server at ${new URL(upstream).host} didn't start answering in 10 minutes.`)
+              : err,
+          );
+        }
+      },
+      cancel: (reason) => {
+        arrived();
+        return reader.cancel(reason);
+      },
+    });
+    return new Response(body, { status: res.status, headers: out });
   }
 }
 
