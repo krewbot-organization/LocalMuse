@@ -47,7 +47,7 @@ jobs:
           SIZE: ${{ matrix.model.size }}
         run: |
           set -euo pipefail
-          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "$@"; }
           dest="s3://krewbot-updates/models/llm/$FILE"
           if have="$(s3 ls "$dest" | awk '{print $3}')" && [ -n "$have" ]; then
             [ "$have" = "$SIZE" ] && { echo "$FILE is already there."; exit 0; }
