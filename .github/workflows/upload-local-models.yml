@@ -1,0 +1,66 @@
+# Copies "Run on this Mac"'s model weights (server/src/runtime/local/models.ts) from their publishers on Hugging Face
+# to the update server's R2 bucket, under models/llm/. Run by hand after adding a model. Each file is uploaded once and
+# never changed: one already there with the right size is skipped; a copy whose SHA-256 doesn't match is deleted.
+name: upload-local-models
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - file: Qwen3.5-9B-Q4_K_M.gguf
+            url: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf
+            sha256: 03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8
+            size: 5680522464
+          - file: gpt-oss-20b-MXFP4.gguf
+            url: https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/main/gpt-oss-20b-MXFP4.gguf
+            sha256: 27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901
+            size: 12109566624
+          - file: gemma-4-26B_q4_0-it.gguf
+            url: https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/main/gemma-4-26B_q4_0-it.gguf
+            sha256: 3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d
+            size: 14439363584
+          - file: Muse-Glimmer-30B-UD-Q4_K_XL.gguf
+            url: https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/main/Muse-Glimmer-30B-UD-Q4_K_XL.gguf
+            sha256: 82bece304887a313ece08400bc030f6066c7bff5b906b0cd40308ec8a409fd38
+            size: 15878222368
+    steps:
+      - name: Copy ${{ matrix.model.file }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          FILE: ${{ matrix.model.file }}
+          URL: ${{ matrix.model.url }}
+          SHA256: ${{ matrix.model.sha256 }}
+          SIZE: ${{ matrix.model.size }}
+        run: |
+          set -euo pipefail
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          dest="s3://krewbot-updates/models/llm/$FILE"
+          if have="$(s3 ls "$dest" | awk '{print $3}')" && [ -n "$have" ]; then
+            [ "$have" = "$SIZE" ] && { echo "$FILE is already there."; exit 0; }
+            echo "$dest is $have bytes, not $SIZE." >&2; exit 1
+          fi
+          # Streamed (a runner's disk is too small for the biggest), hashed on the way.
+          curl -fsSL --retry 3 "$URL" | tee >(sha256sum | cut -d' ' -f1 > sum) \
+            | s3 cp - "$dest" --expected-size "$SIZE" --content-type application/octet-stream
+          sleep 2
+          got="$(cat sum)"
+          if [ "$got" != "$SHA256" ]; then
+            s3 rm "$dest"
+            echo "$FILE's SHA-256 is $got, not $SHA256: deleted." >&2; exit 1
+          fi
+          [ "$(s3 ls "$dest" | awk '{print $3}')" = "$SIZE" ] || { echo "$dest has the wrong size." >&2; exit 1; }
+          echo "Uploaded $FILE ($SIZE bytes, SHA-256 checked)."

@@ -21,7 +21,7 @@ export interface LocalModelSpec {
 }
 
 /** Where the weights are downloaded from; KREWBOT_LOCAL_MODEL_BASE_URL overrides it (testing, e.g. a Hugging Face resolve URL). */
-export const MODEL_BASE_URL = "https://models.krewbot.com/llm/";
+export const MODEL_BASE_URL = "https://krewbot-updates.threenineosevenllc.workers.dev/models/llm/";
 /**
  * Below this much memory "Run on this Mac" can't be picked (the apps grey it, with UNAVAILABLE): on a smaller Mac a
  * model and macOS, Chrome and KrewBot don't leave room to work. The tiers below it stay listed as manual picks.

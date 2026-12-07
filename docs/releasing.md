@@ -81,6 +81,7 @@ The update server (`updates/`, the `krewbot-updates` Worker and R2 bucket) serve
 | `/beta/KrewBot.dmg`, `/prod/KrewBot.dmg` | the channel's download link (dev's is the GitHub pre-release) |
 | `/dmg/KrewBot-vX.Y.Z.dmg` | each released version, uploaded once, never changed |
 | `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent) |
+| `/models/llm/<file>.gguf` | "Run on this Mac"'s model weights, uploaded once and never changed. After adding a model to `server/src/runtime/local/models.ts`, add it to `.github/workflows/upload-local-models.yml` and run that workflow: it copies the file from its publisher and checks its SHA-256 |
 
 A Mac reads its channel's feed (`KrewBot.updateChannel`: `dev`, `beta` or `prod`). On its first launch it picks
 the most stable channel whose feed already lists its own version: from krewbot.com that's prod, from the beta link
