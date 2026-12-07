@@ -64,7 +64,7 @@ jobs:
         if: env.CHANNEL == 'dev'
         run: |
           set -euo pipefail
-          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "$@"; }
           (cd server && bun scripts/local-models-manifest.ts check "../$MANIFEST") > files.txt
           while read -r file sha size; do
             have="$(s3 ls "s3://krewbot-updates/models/llm/$file" | awk '{print $3}')"
@@ -75,7 +75,7 @@ jobs:
         if: env.CHANNEL == 'dev'
         run: |
           set -euo pipefail
-          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "$@"; }
           curl -fsS "$BASE_URL/models/llm/dev/manifest.json" -o published.json || echo '{"models":[]}' > published.json
           python3 -I -c 'import json,sys; [print(m.get("file"), m.get("sha256"), m.get("sizeBytes")) for m in json.load(open(sys.argv[1])).get("models", [])]' published.json > published.txt
           while read -r file sha size; do
@@ -102,7 +102,7 @@ jobs:
         if: env.CHANNEL != 'dev'
         run: |
           set -euo pipefail
-          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "$@"; }
           s3 cp s3://krewbot-updates/models/llm/dev/manifest.json manifest.json
           s3 cp s3://krewbot-updates/models/llm/dev/manifest.json.sig manifest.json.sig
           (cd server && bun scripts/local-models-manifest.ts verify ../manifest.json ../manifest.json.sig)
@@ -110,7 +110,7 @@ jobs:
       - name: Upload (the signature last; until it's there, the Macs keep the list they have)
         run: |
           set -euo pipefail
-          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "$@"; }
           s3 cp manifest.json "s3://krewbot-updates/models/llm/$CHANNEL/manifest.json" --content-type application/json
           s3 cp manifest.json.sig "s3://krewbot-updates/models/llm/$CHANNEL/manifest.json.sig" --content-type "text/plain; charset=utf-8"
       - name: The Worker serves it
