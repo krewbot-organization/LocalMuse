@@ -171,7 +171,7 @@ _Ask:_ "Which model provider should the assistant use?"
 | `provider`            | What the person needs                       | How they get the token                                                                                                                                                                                         |
 | --------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `claude-subscription` | A Claude Pro or Max plan                    | Run `claude setup-token` (Claude Code) and copy the token it prints                                                                                                                                            |
-| `chatgpt-subscription` | A ChatGPT Plus or Pro plan                | No token: the person signs in to ChatGPT from the app (the model picker's ChatGPT sign-in) once a device is paired. There's no terminal path yet: pick another provider for now, or finish this after step 4 |
+| `chatgpt-subscription` | A ChatGPT Plus or Pro plan                | No token: run `krewbot sign-in chatgpt` instead of step 2. It prints a link and a code: _ask_ the person to open the link on any device, sign in and enter the code; it waits until they're done (up to 15 minutes) and sets the provider and model |
 | `anthropic`           | An Anthropic API key                        | console.anthropic.com → API keys                                                                                                                                                                               |
 | `openai`              | An OpenAI API key; also set `model`         | platform.openai.com → API keys                                                                                                                                                                                 |
 | `openrouter`          | An OpenRouter key; also set `model`         | openrouter.ai → Keys                                                                                                                                                                                           |
@@ -372,11 +372,16 @@ from home, use Tailscale:
 ## Settings
 
 `settings.json` is in the data folder (`krewbot settings path` prints it). Every key is optional. A
-missing key means the default. Print the full JSON Schema with `krewbot settings schema`.
+missing key means the default. The table lists every key except `$schema` and three kept only so older files
+still load (`browser.profile`, `browser.importedFrom`, `account.purchase`); `krewbot settings schema` prints the
+full JSON Schema with each key's description.
 
 | Key | Default | What |
 | --- | --- | --- |
 | `assistantName` | a generated name | What the assistant is called, everywhere; set at its first start |
+| `user.name` | none | What the assistant calls the person; the apps greet them with it |
+| `timeZone` | the one the apps last sent, else the server's | The person's time zone (IANA, e.g. `Europe/Rome`), for check-ins and schedules |
+| `appearance.theme` / `appearance.avatarColor` | `system` / `coral` | The apps' look (`system`, `light`, `dark`) and the glow of the assistant's face (`coral`, `ocean`, `forest`, `sunset`, `lilac`, `mono`) |
 | `model.provider` | none | `claude-subscription`, `anthropic`, `openai`, `openrouter`, `google`, `opencode-free`, `mac-local`, `model-server` |
 | `model.model` / `model.fastModel` | provider default | Model ids; the token is a secret (`krewbot secret set model-token`) |
 | `model.voiceModel` | the chats' model | Voice calls (alpha `voiceCalls`): the model that answers on a call, same provider |
@@ -385,6 +390,7 @@ missing key means the default. Print the full JSON Schema with `krewbot settings
 | `localModel.keepLoaded` | `true` | Provider `mac-local`: keep the model loaded while KrewBot runs; `false` unloads it after 10 idle minutes |
 | `localModel.context` | `65536` | Providers `mac-local` and `model-server`: tokens of a chat the model keeps in mind before summarizing it: `65536` or `131072`. On this Mac only a value its memory leaves room for (Settings → Model greys the others); changing it restarts the model (about 30 s) |
 | `workers.max` | `4` | Workers (background agents) running at once, across chats, 1–10; one slot is kept for scheduled tasks; one more waits its turn |
+| `power.keepAwake` / `power.keepDiskAwake` | `false` / `false` | The Mac running KrewBot (plugged in) doesn't sleep when idle / its disks don't spin down, so the phone reaches it and schedules run on time |
 | `fullAccess` | `false` | The agent works outside its sandbox (Mac). In a container it's always on |
 | `checkIn.enabled` | `true` | Background check-ins |
 | `checkIn.startHour` / `endHour` | `7` / `22` | The window, in the person's local hours; the first run of the day is the morning pass |
@@ -392,23 +398,39 @@ missing key means the default. Print the full JSON Schema with `krewbot settings
 | `skills.disabled` | `[]` | Skill folder names turned off |
 | `connectors.disabled` | `[]` | Connector names (slugs) turned off |
 | `connectors.permissions` | `{}` | Allow / Ask / Deny per connector slug and tool (`"*"`: all its tools), e.g. `{"linear": {"delete_issue": "deny"}}`. Missing: reads and ordinary changes run; deleting, sending, posting, sharing, paying and deploying ask |
+| `connectors.feed` | on for mail and calendar apps and the tested apps | Per connector slug: whether check-ins may read it for the To-do list and the Feed (read tools only) |
+| `connections.off` | `[]` | Apple apps turned off (`apple_calendar`, `apple_reminders`, `apple_contacts`): their tools disappear |
+| `connections.permissions` | reading, drafts and new events allowed; sending asks | Per connection (`imap`, `apple_calendar`…) and permission (`send`, `create_events`…), e.g. `{"imap": {"drafts": "ask"}}` |
 | `apps.askEveryChange` | `false` | Apps ask before every change, not only the consequential ones above |
 | `telemetry.shareConversations` | `false` | Share conversations with the KrewBot team to improve it (masked; an anonymous ID per install). `false`: nothing is sent |
+| `telemetry.bugReports` | `true` | The assistant may offer to send a bug report when something goes wrong; each is sent only once the person says yes |
 | `logs.mask` | `true` | Mask secrets and personal data (emails, phone numbers, IBANs, addresses, ID numbers, the names KrewBot knows) in the server's printed log. `false`: full lines, for debugging your own server |
 | `telemetry.url` | KrewBot's telemetry ingestor | Where conversations go when shared (`https://…`); `""`: nowhere |
 | `telemetry.metrics.url` | off | Push usage metrics over OTLP/HTTP every minute (e.g. Prometheus's OTLP receiver); its token: `krewbot secret set metrics-token` |
 | `appLock.afterMinutes` | `5` | Lock the apps after this long in the background; `0`: every time |
 | `browser.engine` | On a Mac: `"your-chrome"` when Chrome is installed, else `"chrome"`. Without a Mac (container, VPS, cloud): `"chromium"` | `your-chrome`: the user's own Chrome, in windows of its own; `chrome`: a real Chrome on KrewBot's own profile (set `KREWBOT_CHROME` if it isn't in the usual place); `chromium`: a downloaded Chromium with a real window (on a server, on a virtual screen; never headless). No automatic fallback |
 | `browser.autoProfile`, `browser.profiles` | Asked on a card before the first browser (with several Chrome profiles) | `your-chrome`: open each site in the ticked profile signed in to it (reads which sites each ticked profile has cookies for, never their contents); `false`: one profile, nothing read. Edit settings.json (`krewbot settings path` finds it; `krewbot settings check` checks it) |
+| `browser.chromeProfile` | the profile Chrome opened with | `your-chrome`: the Chrome profile folder the assistant works in (e.g. `Profile 10`) |
+| `browser.siteProfiles` | `{}` | `your-chrome`: the profile folder each site opens in (e.g. `{"linkedin.com": "Profile 3"}`); wins over the choice from cookies |
+| `browser.syncFromMac` | `true` | A server's browser (not on the Mac): take a site's cookies from the person's Chrome on their connected Mac first, so it's signed in like them |
+| `browser.discovery` | not asked yet | `chrome` on a Mac: check which of the person's browser profiles are signed in to a site (cookie names only) and offer to sign in from there; set by the one-time card |
+| `browser.siteLogins` | `{}` | KrewBot's own browser: sites always signed in from one of the person's profiles, without a card (e.g. `{"amazon.com": {"browser": "chrome", "profile": "Profile 4"}}`) |
+| `browser.borrowFrom` | `[]` | KrewBot's own browser: profiles it may borrow a bot-protected site's cookies from when none is signed in to it |
 | `network.lanBind` | `"private"` | `private`: loopback and private-range addresses only; `all`: every interface; `off`: relay and Tailscale only |
 | `network.lanPort` / `tailnetPort` | `47111` / `47112` | Applied at the next start |
+| `pairing.localOnly` | `false` | For development and tests: allow pairing codes that work on the home network only, before the server is on the relay or a tailnet |
 | `push.keyId` / `push.teamId` | none | The APNs key's IDs; set by `krewbot push set-key`, which keeps the key encrypted |
 | `relay.url` | the KrewBot relay | The relay devices reach the assistant through away from home (`wss://…`; `ws://` only to localhost); `""` turns it off. Only the Mac app's assistant (it joins by itself) and hosted ones use it. Changing it is critical (passcode) |
 | `cloud.url` | KrewBot's accounts service | The KrewBot cloud (`https://…`; `http://` only to localhost): the apps sign in with Apple there, and the assistant reads its account log from it before a device joins through the account. Staging sets its own |
 | `account.appleKeysUrl` / `audiences` / `tokenMaxAgeSeconds` / `pendingJoinMinutes` / `logMaxAgeSeconds` | Apple's keys / the published apps / 600 / 60 / 60 | How a device joining through the KrewBot account (Sign in with Apple) is checked; for staging and tests. Only a hosted assistant is on an account; its policy sets `account.ownerHash`, `root` and `adminKey` (`krewbot account status`) |
 | `tailscale.enabled` | `false` | The built-in Tailscale node, for the person's own tailnet (optional). Signing in turns it on; an install already signed in keeps it on. `TS_AUTHKEY` turns it on too |
+| `alpha` | `{}` | Alpha features turned on, by id (e.g. `{"friends": true}`); off, a feature is dormant and its data kept |
+| `voice.voice` / `voice.cellularDownload` | `michael` / `false` | Voice calls (alpha `voiceCalls`): the voice (`michael`, `alba`, `george`, `mary`, `vera`), and whether the speech models (about 620 MB) may download over mobile data |
+| `friends.sharing` | nothing shared | Per friend (the id in `krewbot friends list`): what their assistant may learn |
+| `friends.maxTurns` / `maxInboundPerHour` / `maxConcurrentAnswers` / `maxAnswersPerHour` / `maxOutboundPerHour` | `20` / `30` / `2` / `60` / `20` | Friends' limits: exchanges per request, questions one friend may ask per hour, answered at once, answered per hour, conversations started per hour |
+| `cloud.moveKeyIds` | KrewBot's | The key IDs a move to the cloud must be signed by |
 | `gateway.url` | none | Hosted only: the gateway's private address, set by its policy file (`/run/krewbot/policy.json`); enforced settings can't be changed here |
-| `gateway.keyId` | none | Hosted only: the gateway's key ID, set by its policy file |
+| `gateway.keyId` / `gateway.publicUrl` | none | Hosted only: the gateway's key ID and public address, set by its policy file |
 | `gateway.idleMinutes` | 15 | Hosted only: minutes with nothing running before the machine asks the gateway to suspend it; 1 minute after a scheduled run (task, check-in, news pass) when nobody used a device within the window (an app reconnecting by itself doesn't count) |
 
 Example:
@@ -447,6 +469,7 @@ What is **not** in `settings.json`:
 | `krewbot help [<command>]`, `krewbot <command> --help`                             | The commands, or how to use one                                                                                             |
 | `krewbot secret set model-token [--provider <p>] [--model <m>]\|tavily-key\|composio\|metrics-token\|model-server-key` | Store a secret, encrypted: asked for (hidden) at a terminal, or read from stdin                                             |
 | `krewbot passcode set\|reset`                                                        | Set the 4-digit passcode (hidden prompt, or stdin) / forget a forgotten one                                                 |
+| `krewbot sign-in chatgpt` | Connect a ChatGPT Plus or Pro plan: a link and a code to finish on any device; waits, then the plan is the model |
 | `krewbot finish-setup`                                                               | First-run greeting; checks the model works                                                                                  |
 | `krewbot pair [--valid 48h]`                                                         | A QR code and link for a new device (5 minutes, or `--valid`'s time, up to 30d); at a terminal it waits and refreshes it   |
 | `krewbot name [<name>\|--another]` | Show the assistant's name, rename it, or draw another generated one |
