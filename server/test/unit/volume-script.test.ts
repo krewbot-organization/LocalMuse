@@ -45,5 +45,6 @@ test("the image encrypts the volume before anything else touches /data", () => {
   const entry = readFileSync(resolve(import.meta.dir, "../../../container/Dockerfile"), "utf8");
   const volume = entry.indexOf("volume.sh || exit 1");
   expect(volume).toBeGreaterThan(0);
-  for (const later of ["firewall.sh", "storage.sh", "chown krewbot:krewbot /data"]) expect(entry.indexOf(later, volume)).toBeGreaterThan(volume);
+  for (const later of ["firewall.sh", "storage.sh", "chown krewbot:krewbot /data"])
+    expect(entry.indexOf(later, volume)).toBeGreaterThan(volume);
 });
