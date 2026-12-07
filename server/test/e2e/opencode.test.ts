@@ -217,6 +217,36 @@ describe("OpenCode engine", () => {
     await t.app.services.turns.idle(t.mainChatId);
   }, 60_000);
 
+  // Seen in CI under load: right after a restart OpenCode answered its first requests with plain-text errors, the
+  // chat's session was taken for gone, and the chat started over from a rebuilt one.
+  test("a chat keeps its session when OpenCode answers errors for a moment after a restart", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Restart" });
+    t.fake.enqueue({ text: "First." }, { text: "Second." });
+    await t.ask(chat.id, "one");
+    const before = t.app.services.chats.engineSession(chat.id, "opencode")!;
+    const engine = (t.app.services.turns as unknown as { env: { runtime(): OpenCodeEngine } }).env.runtime();
+    await engine.reloadWhenIdle();
+    const real = globalThis.fetch;
+    let failed = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (failed < 3 && url.endsWith(`/api/session/${before}`) && (init?.method ?? "GET") === "GET") {
+        failed++;
+        return new Response("Not Found", { status: 404, headers: { "content-type": "text/plain;charset=utf-8" } });
+      }
+      return real(input, init);
+    }) as typeof fetch;
+    let reply;
+    try {
+      reply = await t.ask(chat.id, "two");
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(failed).toBe(3);
+    expect([reply.status, textOf(reply)]).toEqual(["complete", "Second."]);
+    expect(t.app.services.chats.engineSession(chat.id, "opencode")).toBe(before);
+  }, 60_000);
+
   test("a skill turned off mid-turn: another chat waits for the restart rather than run with it (decisions of 2026-11-15)", async () => {
     const dir = join(t.dirs.userDir, "skills", "demo");
     mkdirSync(dir, { recursive: true });

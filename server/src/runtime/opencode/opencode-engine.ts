@@ -364,8 +364,10 @@ export class OpenCodeEngine implements ModelRuntime {
     // A chat's session from before (OpenCode 2 copies OpenCode 1's sessions on its first start). One that isn't
     // there starts afresh; the turn runner then seeds it with the chat's history.
     let sessionId = req.sessionId;
-    if (sessionId && !(await oc.client.session.get({ sessionID: sessionId }).then(Boolean, () => false))) {
-      return { ok: false, cancelled: false, error: "Session not found" };
+    if (sessionId) {
+      const found = await sessionFound(oc.client, sessionId).catch((err: unknown) => err as Error);
+      if (found instanceof Error) return { ok: false, cancelled: false, error: `OpenCode didn't answer: ${describeError(found)}` };
+      if (!found) return { ok: false, cancelled: false, error: "Session not found" };
     }
     if (!sessionId) {
       try {
@@ -385,7 +387,7 @@ export class OpenCodeEngine implements ModelRuntime {
       } catch (err) {
         return { ok: false, cancelled: false, error: `OpenCode didn't start: ${err instanceof Error ? err.message : String(err)}` };
       }
-      if (!(await oc.client.session.get({ sessionID: sessionId }).then(Boolean, () => false))) {
+      if (!(await sessionFound(oc.client, sessionId).catch(() => false))) {
         return { ok: false, cancelled: false, error: GUARD_OFF_ERROR };
       }
       if (!(await this.guardOn(oc))) {
@@ -785,9 +787,10 @@ export class OpenCodeEngine implements ModelRuntime {
     const { proc, port, client } = await this.serve(cmd, cwd, env, password, true);
     // On its first start, OpenCode 2 copies OpenCode 1's sessions in the background: wait for it, so a chat's
     // session isn't taken for gone (it takes about a second for a handful).
-    for (const deadline = Date.now() + 120_000; Date.now() < deadline; await Bun.sleep(200)) {
+    // An error means it isn't answering properly yet: waited for too (at most 10 s of them).
+    for (let deadline = Date.now() + 120_000, errors = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(200)) {
       const s = await client.experimental.migration.v1.status().catch(() => undefined);
-      if (s?.status !== "running") break;
+      if (s ? s.status !== "running" : Date.now() > errors) break;
     }
     // OpenCode loads a workspace's plugins when something first asks about it: ask now, so the guard checks in.
     void client.plugin
@@ -1423,6 +1426,24 @@ export function opencodeCompactPoint(l: ModelLimit): number | undefined {
   const usable = l.input && l.context ? Math.min(l.input, l.context) : l.input || l.context;
   if (!usable) return undefined;
   return usable - Math.max(Math.floor(usable * 0.15), usable >= 32_000 ? 16_000 : 0);
+}
+
+/**
+ * Whether OpenCode has this session: false only when it says it hasn't. Any other error (just after a start it can
+ * answer a few requests with plain-text errors) is tried again for a few seconds, then thrown: never taken for a
+ * session that's gone, which would start the chat over from a rebuilt one.
+ */
+async function sessionFound(client: OpenCodeClient, sessionID: string): Promise<boolean> {
+  for (let tries = 1; ; tries++) {
+    try {
+      await client.session.get({ sessionID });
+      return true;
+    } catch (err) {
+      if ((err as { _tag?: string })._tag === "SessionNotFoundError") return false;
+      if (tries >= 10) throw err;
+      await Bun.sleep(500);
+    }
+  }
 }
 
 function newTurn(req: TurnRequest, sink: TurnSink): ActiveTurn {
