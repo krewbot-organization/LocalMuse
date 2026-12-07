@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.4](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.3...v1.1.4) (2026-12-07)
+
+
+### Bug Fixes
+
+* keep newer local logins and always suspend the browser machine before sleep ([#27](https://github.com/krewbot-organization/LocalMuse/issues/27)) ([724c029](https://github.com/krewbot-organization/LocalMuse/commit/724c0290327500c087527ce2c35e37cb00a94012))
+
 ## [1.1.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.2...v1.1.3) (2026-12-06)
 
 
