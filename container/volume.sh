@@ -59,7 +59,7 @@ DONE="$VOL/$NAME.moved"
 if [ -e "$DONE" ]; then
   [ -s "$VOL/$NAME.pending" ] || echo ".krewbot-plain-$(date -u +%Y%m%d%H%M%S)" >"$VOL/$NAME.pending"
   to="$DATA/$(cat "$VOL/$NAME.pending")"
-  install -d -o root -g root -m 0700 "$to"
+  install -d -o krewbot -g krewbot -m 0700 "$to"
   migrate "$VOL" "$to"
   rm -f "$VOL/$NAME.pending"
   rmdir "$to" 2>/dev/null || echo "volume: plain files from an older image kept in $to"
