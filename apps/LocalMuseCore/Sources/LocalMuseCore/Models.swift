@@ -1060,6 +1060,8 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     public var memoryGB: Double
     /// The model picked for this Mac.
     public var recommended: String?
+    /// This Mac's pick changed while it runs the earlier pick (never picked by hand): the new one, offered with Switch.
+    public var newRecommended: String?
     public var models: [Model]
     /// "idle", "downloading", "loading", "ready" or "error"; a string so newer states decode.
     public var state: String
@@ -1088,6 +1090,9 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
         let id = id.flatMap { $0.isEmpty ? nil : $0 } ?? recommended
         return models.first { $0.id == id }
     }
+
+    /// The new pick Settings → Model offers with Switch, if any (never switched to unasked).
+    public var offeredPick: Model? { newRecommended.flatMap { id in models.first { $0.id == id } } }
 
     /// Getting the model ready: downloading or loading. The chat shows a card meanwhile.
     public var isPreparing: Bool { state == "downloading" || state == "loading" || download != nil }

@@ -1,0 +1,70 @@
+{
+  "comment": "Run on this Mac's tested models (docs/releasing.md, \"Local models\"). Per tier, the strongest tool-caller that stays responsive and leaves memory for macOS, Chrome and KrewBot, kept loaded with two conversations at once. Files and SHA-256s are the publishers' GGUFs. Fields the app doesn't know (like comment) are ignored.",
+  "schema": 1,
+  "models": [
+    {
+      "id": "qwen3.5-9b",
+      "name": "Qwen 3.5 9B",
+      "file": "Qwen3.5-9B-Q4_K_M.gguf",
+      "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+      "sizeBytes": 5680522464,
+      "minMemoryGB": 16,
+      "slots": 2,
+      "note": "A lighter model: it may struggle with long tasks of many steps.",
+      "reasoning": "off",
+      "minApp": "1.1.0",
+      "comment": "Thinking on (llama-server's default for its template), it sometimes closed its thinking twice mid-answer: a stray </think> in the reply, then a broken tool call. Off, it answers at once, also faster on a 16 GB Mac."
+    },
+    {
+      "id": "gpt-oss-20b",
+      "name": "gpt-oss 20B",
+      "file": "gpt-oss-20b-MXFP4.gguf",
+      "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+      "sizeBytes": 12109566624,
+      "minMemoryGB": 24,
+      "slots": 2,
+      "minApp": "1.1.0",
+      "comment": "Mixture of experts: as fast as a 4B model per word, with 9.5 GB left on a 24 GB Mac."
+    },
+    {
+      "id": "gemma-4-26b-a4b",
+      "name": "Gemma 4 26B",
+      "file": "gemma-4-26B_q4_0-it.gguf",
+      "sha256": "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d",
+      "sizeBytes": 14439363584,
+      "minMemoryGB": 32,
+      "slots": 2,
+      "minApp": "1.1.0",
+      "comment": "Google's QAT q4_0: the Q4_K_M quant (16.95 GB) is bigger for no gain. On 24 GB it leaves only ~5 GB."
+    },
+    {
+      "id": "muse-glimmer-30b",
+      "name": "Muse Glimmer 30B",
+      "file": "Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
+      "sha256": "82bece304887a313ece08400bc030f6066c7bff5b906b0cd40308ec8a409fd38",
+      "sizeBytes": 15878222368,
+      "minMemoryGB": 64,
+      "slots": 2,
+      "minApp": "1.1.0",
+      "comment": "Dense and agent-leaning: reads and writes ~5x slower than the mixture-of-experts models on a base chip (unusable on 24 GB); the bigger Macs' memory bandwidth makes it responsive."
+    }
+  ],
+  "tiers": [
+    {
+      "minMemoryGB": 16,
+      "model": "qwen3.5-9b"
+    },
+    {
+      "minMemoryGB": 24,
+      "model": "gpt-oss-20b"
+    },
+    {
+      "minMemoryGB": 32,
+      "model": "gemma-4-26b-a4b"
+    },
+    {
+      "minMemoryGB": 64,
+      "model": "muse-glimmer-30b"
+    }
+  ]
+}

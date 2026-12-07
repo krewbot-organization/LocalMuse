@@ -5,12 +5,15 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../../core/log.ts";
 import { RpcError } from "../../core/errors.ts";
+import { VERSION } from "../../core/version.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
 import { download, LowDiskError, sha256File, WordsError } from "./download.ts";
 import { LocalGate, type GateTarget } from "./gate.ts";
 import { startLlama, stopLeftover, type Loaded } from "./llama-server.ts";
+import { LocalModelCatalog, manifestUrl } from "./manifest.ts";
 import {
   advised,
+  BUILT_IN,
   CONTEXT_CHOICES,
   fits,
   hardware,
@@ -23,6 +26,7 @@ import {
   UNAVAILABLE,
   type Hardware,
   type LocalModelSpec,
+  type ModelList,
 } from "./models.ts";
 
 const log = logger("local-model");
@@ -59,6 +63,12 @@ export interface LocalModelDeps {
   first(session: string | undefined): boolean;
   activity(session: string | undefined, waiting: boolean): void;
   now?(): number;
+  /** This Mac's update channel (dev, beta or prod): its model manifest is read. None: the built-in list only. */
+  channel?: string;
+  /** The manifest's signing key (tests); the one compiled in otherwise. */
+  manifestKey?: string;
+  appVersion?: string;
+  fetch?: typeof fetch;
 }
 
 type State = LocalModelInfo["state"];
@@ -85,10 +95,26 @@ export class LocalModel {
   private stopping = new WeakSet<Loaded>();
   private stopped = new WeakSet<GateTarget>();
   private timer: ReturnType<typeof setInterval>;
+  private readonly catalog: LocalModelCatalog;
 
   constructor(private readonly d: LocalModelDeps) {
     this.hw = d.hardware ?? hardware();
     this.dir = join(d.dataDir, "models");
+    this.catalog = new LocalModelCatalog({
+      dir: this.dir,
+      builtIn: BUILT_IN,
+      appVersion: d.appVersion ?? VERSION,
+      // Only a Mac runs the model: elsewhere the built-in list is all there is to show.
+      url: () => (d.runsOn() === "mac" ? manifestUrl(d.channel) : undefined),
+      ...(d.manifestKey ? { publicKey: d.manifestKey } : {}),
+      downloaded: (m) => existsSync(this.file(m)) || existsSync(`${this.file(m)}.part`),
+      inUse: () => (d.active() ? d.modelId() : undefined),
+      changed: () => d.changed(),
+      ...(d.fetch ? { fetch: d.fetch } : {}),
+    });
+    // The first launch with the manifest: a Mac on its pick took it as KrewBot's (the apps never asked otherwise).
+    if (!this.catalog.existed && d.active() && d.modelId() && d.modelId() === this.pick()?.id) this.catalog.setDefault(d.modelId());
+
     this.gate = new LocalGate({
       ready: () => this.ready(),
       current: () => this.loaded?.target,
@@ -120,14 +146,49 @@ export class LocalModel {
     return undefined;
   }
 
+  private list(): ModelList {
+    return localModels(this.catalog.list());
+  }
+
   private models() {
-    return localModels();
+    return this.list().models;
+  }
+
+  /** This Mac's pick from the list in use. */
+  private pick() {
+    return recommended(this.list(), this.hw);
   }
 
   /** The model to run: the chosen one, else this Mac's pick. */
   current(): LocalModelSpec | undefined {
     const id = this.d.modelId();
-    return (id && this.models().find((m) => m.id === id)) || recommended(this.models(), this.hw);
+    return (id && this.models().find((m) => m.id === id)) || this.pick();
+  }
+
+  /**
+   * A newer pick for this Mac than the model in use, when that one was KrewBot's earlier pick (never picked by hand):
+   * offered in Settings → Model with Switch, never switched to on its own (it would download unasked).
+   */
+  private newPick(): LocalModelSpec | undefined {
+    const pick = this.pick();
+    const id = this.d.modelId();
+    if (!pick || !id || id !== this.catalog.default || pick.id === id) return undefined;
+    return fits(pick, this.hw, this.d.context()) ? pick : undefined;
+  }
+
+  /** Reads the channel's model manifest now, then once a day. */
+  start() {
+    this.catalog.start();
+  }
+
+  /** Reads the channel's model manifest now. */
+  refreshList() {
+    return this.catalog.refresh();
+  }
+
+  /** settings.setModel saved `id`: KrewBot's pick (none named) or one picked by hand, which is never offered another. */
+  chosen(id: string, byHand: boolean) {
+    this.catalog.setDefault(byHand ? undefined : id);
   }
 
   private file(m: LocalModelSpec) {
@@ -136,13 +197,15 @@ export class LocalModel {
 
   info(): LocalModelInfo {
     const reason = this.unavailable();
-    const pick = recommended(this.models(), this.hw);
+    const pick = this.pick();
+    const newPick = reason ? undefined : this.newPick();
     return {
       available: !reason,
       // Only this Mac's reason: the apps grey the option with it. Without the runtime they don't show it.
       ...(reason === UNAVAILABLE || reason === SMALL_MAC_UNAVAILABLE ? { reason } : {}),
       memoryGB: this.hw.memoryGB,
       ...(pick && !reason ? { recommended: pick.id } : {}),
+      ...(newPick ? { newRecommended: newPick.id } : {}),
       models: this.models().map((m) => ({
         id: m.id,
         name: m.name,
@@ -172,7 +235,7 @@ export class LocalModel {
   choose(id: string | undefined): string {
     const reason = this.unavailable();
     if (reason) throw RpcError.conflict(reason);
-    const m = id ? this.models().find((x) => x.id === id) : recommended(this.models(), this.hw);
+    const m = id ? this.models().find((x) => x.id === id) : this.pick();
     if (!m) throw RpcError.invalidParams(id ? `There's no model named ${id} to run on this Mac` : UNAVAILABLE);
     if (!fits(m, this.hw, this.d.context()))
       throw RpcError.conflict(`${m.name} is too big for this Mac's memory: it would freeze the Mac.`);
@@ -409,6 +472,7 @@ export class LocalModel {
 
   stop() {
     clearInterval(this.timer);
+    this.catalog.stop();
     this.leave();
   }
 }

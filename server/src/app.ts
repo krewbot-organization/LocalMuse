@@ -347,8 +347,11 @@ export interface AppOptions {
   /** Stops this process so its supervisor (the Mac app, Docker) starts it again; absent: no restart_server. */
   restart?: () => void;
   opencode?: { executable?: string; extraEnv?: Record<string, string>; guardReadyMs?: number };
-  /** Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux) and llama-server's binary. */
-  localModel?: { hardware?: Hardware; binary?: string };
+  /**
+   * Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux), llama-server's binary, and the
+   * key the model manifest is signed with (tests sign their own).
+   */
+  localModel?: { hardware?: Hardware; binary?: string; manifestKey?: string };
   /** Extra environment for a chat's turns on top of the browser-harness gate's (tests stand in for the gate). */
   turnEnv?: (chatId: string) => Record<string, string>;
   /** Override the home folder used by the permission policy (tests). */
@@ -1035,6 +1038,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     smallMacs: () => alphaOn(settingsFile.value, "smallMacLocalModels"),
     binary: opts.localModel?.binary ?? findLlamaServer(),
     ...(opts.localModel?.hardware ? { hardware: opts.localModel.hardware } : {}),
+    // The Mac app passes its update channel: the Macs on it read that channel's model manifest.
+    ...(process.env.KREWBOT_UPDATE_CHANNEL ? { channel: process.env.KREWBOT_UPDATE_CHANNEL } : {}),
+    ...(opts.localModel?.manifestKey ? { manifestKey: opts.localModel.manifestKey } : {}),
     first: (session) => services.turns?.personWaits(session) ?? false,
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
   });
@@ -1370,6 +1376,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     return p === "mac" || p === "iphone" || p === "cli" ? p : undefined;
   };
   const runsOn = (): "mac" | "hosted" | "server" => (onMac ? "mac" : settingsFile.value.gateway?.url ? "hosted" : "server");
+  localModel.start();
   /** A Mac for what only the Mac app does (the mac_* tools, a cookie import): this one, or a paired one. */
   const macAround = () => hasMac({ runsOn: runsOn(), paired: devices.list().map((d) => d.platform) });
   const userTimeZone = (): string => {
