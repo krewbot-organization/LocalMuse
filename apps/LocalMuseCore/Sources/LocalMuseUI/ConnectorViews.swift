@@ -71,7 +71,7 @@ struct ConnectorLink: View {
         // Apps through Composio find their actions by search, so a count says little.
         case .ok: return connector.kind == "composio" ? "via Composio" : "\(connector.tools.count) tools"
         case .needsSignin: return "Needs sign-in"
-        case .error: return connector.error ?? "Not working"
+        case .error, .unknown: return connector.error ?? "Not working"
         }
     }
 }

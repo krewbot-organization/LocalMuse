@@ -1,7 +1,7 @@
 // Server → client events (mirrors server/src/protocol/events.ts).
 import Foundation
 
-public enum ReminderReason: String, Codable, Sendable { case fourHours = "four_hours", expiryDay = "expiry_day" }
+public enum ReminderReason: String, Codable, Sendable, OpenEnum { case fourHours = "four_hours", expiryDay = "expiry_day", unknown }
 
 public enum ServerEvent: Sendable {
     case chatUpserted(Chat)

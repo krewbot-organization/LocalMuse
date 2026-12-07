@@ -58,7 +58,7 @@ public enum LocalNotifications {
         content.title = switch reason {
         case nil: "Approval needed"
         case .expiryDay: "An approval expires today"
-        case .fourHours: "An approval is still waiting"
+        case .fourHours, .unknown: "An approval is still waiting"
         }
         content.body = a.action
         content.sound = .default

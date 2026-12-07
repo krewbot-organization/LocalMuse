@@ -183,6 +183,7 @@ struct WorkerStatus: View {
         case .done: MuseStatusPill(title: "Done", symbol: "checkmark", tint: MuseTheme.sage)
         case .stopped: MuseStatusPill(title: "Stopped", symbol: "stop.fill", tint: .secondary)
         case .failed: MuseStatusPill(title: "Failed", symbol: "exclamationmark.triangle.fill", tint: MuseTheme.danger)
+        case .unknown: EmptyView()
         }
     }
 }

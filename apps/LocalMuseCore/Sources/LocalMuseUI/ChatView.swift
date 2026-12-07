@@ -887,7 +887,7 @@ struct MessageView: View {
                 .frame(maxWidth: ChatBubbles.agent(chatWidth), alignment: .leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        case .system:
+        case .system, .unknown:
             // System notes are small and quiet; cards keep normal type (they're what the user acts on).
             VStack(spacing: 8) {
                 ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
@@ -1255,6 +1255,7 @@ struct ToolRow: View {
         case .error: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
         case .awaitingApproval: Image(systemName: "hand.raised.fill").foregroundStyle(MuseTheme.apricot)
         case .denied: Image(systemName: "nosign").foregroundStyle(MuseTheme.danger)
+        case .unknown: EmptyView()
         }
     }
 }
