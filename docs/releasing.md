@@ -52,7 +52,7 @@ When release-please tags `vX.Y.Z` (about 30 minutes, much of it Apple's notary),
 
 Xcode Cloud sees the same tag and sends the iPhone build to the TestFlight group **Dev Team**.
 
-A failed run: **Re-run failed jobs** on it. A bad release is fixed by the next one (roll forward): Sparkle never
+A failed run: **Re-run failed jobs** on it (e.g. the DMG job "was not acquired by Runner" when GitHub has no macOS runner free). A bad release is fixed by the next one (roll forward): Sparkle never
 installs an older version.
 
 ## Promoting: beta, then prod (by hand)
