@@ -135,9 +135,12 @@ test("the guided setup's steps that apply where the assistant runs and where the
 
 test("the setup skill: the step's tool first, in the same reply; the mail step leads with its action", () => {
   expect(BUILTIN_SKILLS["krewbot-setup"]).toContain("call the step's tool (below) first, in the same reply");
+  // Then (seen 2026-12-07) it also called offer_setup for iCloud twice: one tool per service.
+  expect(BUILTIN_SKILLS["krewbot-setup"]).toContain("- **Mail and calendar.** One call per service they name, and only that one:");
   expect(BUILTIN_SKILLS["krewbot-setup"]).toContain(
-    "- **Mail and calendar.** Gmail, Google Calendar or Outlook → `connector_request` with that name.",
+    "- Gmail, Google Calendar or Outlook → `connector_request` with that name. Nothing else for it.",
   );
+  expect(BUILTIN_SKILLS["krewbot-setup"]).toContain("Never for Gmail, Google Calendar or Outlook.");
 });
 
 test("the agent points down to a card, which shows under its reply (seen 2026-12-01: 'look just above this reply')", async () => {
@@ -226,7 +229,8 @@ test("a local model's greeting asks the first setup question itself, with no too
   );
   expect(FIRST_RUN_NOTE).not.toMatch(/then use the krewbot-setup skill/);
   // Seen 2026-12-07: answered "Yes please, I use Gmail.", it said it would set it up and stopped.
+  // Then it also loaded the skill and added two iCloud cards: one call, nothing else.
   expect(FIRST_RUN_NOTE).toContain(
-    "If they say yes and name Gmail, Google Calendar or Outlook, call connector_request with that name in that same reply.",
+    "If they say yes and name Gmail, Google Calendar or Outlook, your whole answer is one connector_request call with that name and a line that the card below connects it: no other tool.",
   );
 });
