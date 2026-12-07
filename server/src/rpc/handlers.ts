@@ -68,6 +68,10 @@ export function buildRouter(s: Services): RpcRouter {
     s.chats.delete(chatId);
     return { ok: true as const };
   });
+  r.on("chats.startFresh", async () => {
+    await s.turns.startFresh(s.chats.mainChatId());
+    return { ok: true as const };
+  });
   r.on("chats.markRead", ({ chatId }) => ({ chat: s.chats.markRead(chatId) }));
   r.on("workers.list", () => ({ workers: s.chats.workers() }));
   r.on("workers.stop", async ({ id }) => {

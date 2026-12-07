@@ -161,6 +161,9 @@
   "chats.delete": {
     "ok": true
   },
+  "chats.startFresh": {
+    "ok": true
+  },
   "chats.markRead": {
     "chat": {
       "id": "0mh8x2k1a0abcdefghijkl",

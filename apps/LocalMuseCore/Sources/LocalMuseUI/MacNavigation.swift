@@ -220,7 +220,7 @@ struct ChatsColumn<ChatMenu: View>: View {
     }
 
     private func mainRow(_ main: Chat) -> some View {
-        row(main.id) { MainChatRow(chat: main, assistantName: session.info?.assistantName) }
+        row(main.id) { MainChatRow(chat: main, assistantName: session.info?.assistantName) }.contextMenu { menu(main) }
     }
 
     private func row<Content: View>(_ id: String, @ViewBuilder content: () -> Content) -> some View {

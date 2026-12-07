@@ -20,6 +20,7 @@
   "chats.delete": {
     "chatId": "0mh8x2k1a0abcdefghijkl"
   },
+  "chats.startFresh": {},
   "chats.markRead": {
     "chatId": "0mh8x2k1a0abcdefghijkl"
   },

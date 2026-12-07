@@ -551,6 +551,13 @@ switch (command) {
     c.close();
     break;
   }
+  case "start-fresh": {
+    const c = await localClient();
+    await c.call("chats.startFresh", {});
+    console.log("Started fresh: the assistant no longer has the main chat in mind. Its messages stay.");
+    c.close();
+    break;
+  }
   case "finish-setup": {
     const c = await localClient();
     await c.call("setup.finish", {});

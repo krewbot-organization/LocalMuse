@@ -1052,6 +1052,7 @@ struct PartView: View {
             case .freeLimit: FreeLimitCard(session: session, messageId: messageId)
             case .modelLimit: ModelLimitCard(session: session, messageId: messageId, card: card)
             case .scheduleChanged: ScheduleChangedCard(session: session, card: card)
+            case .startedFresh: StartedFreshDivider(date: message.createdAt.date)
             }
             }
         case .unknown:
@@ -1061,6 +1062,24 @@ struct PartView: View {
 
     private var sentAt: String { message.createdAt.date.formatted(date: .abbreviated, time: .shortened) }
 
+}
+
+/// Where the user started the main chat fresh: a thin line with "Started fresh · <date>". The assistant doesn't see
+/// what's above it; the person still can.
+struct StartedFreshDivider: View {
+    let date: Date
+
+    static func label(_ date: Date) -> String { "Started fresh · \(date.formatted(date: .abbreviated, time: .omitted))" }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(MuseTheme.line).frame(height: 1)
+            Text(Self.label(date)).font(.caption).foregroundStyle(.secondary).fixedSize()
+            Rectangle().fill(MuseTheme.line).frame(height: 1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat.startedFresh")
+    }
 }
 
 extension Message {

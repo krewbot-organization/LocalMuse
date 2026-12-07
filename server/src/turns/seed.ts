@@ -21,13 +21,14 @@ export function buildSeed(chats: ChatStore, chatId: string, engine: string, befo
 
   const checkpoint = chats.latestCheckpoint(chatId);
   const since = chats.messagesBetween(chatId, checkpoint?.upToMessageId ?? undefined, beforeMessageId);
-  if (!checkpoint && !since.length) return undefined;
+  // An empty summary is a fresh start (ChatStore.startFresh): nothing from before it.
+  if (!checkpoint?.summary && !since.length) return undefined;
   const { kept, omitted } = trimToBudget(since, SEED_BUDGET_CHARS - (checkpoint?.summary.length ?? 0));
   const parts: string[] = ["This chat started before this session. Here is what happened so far, so you can carry on."];
-  if (checkpoint) parts.push(`Summary of the earlier conversation:\n${checkpoint.summary}`);
+  if (checkpoint?.summary) parts.push(`Summary of the earlier conversation:\n${checkpoint.summary}`);
   if (omitted)
     parts.push(`(${omitted} earlier message${omitted === 1 ? "" : "s"} not shown; use search_chats or read_chat if you need them.)`);
-  if (kept.length) parts.push(`Messages${checkpoint ? " since the summary" : ""}:\n\n${transcript(kept)}`);
+  if (kept.length) parts.push(`Messages${checkpoint?.summary ? " since the summary" : ""}:\n\n${transcript(kept)}`);
   return parts.join("\n\n");
 }
 

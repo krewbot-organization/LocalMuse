@@ -132,9 +132,11 @@ struct PhoneDrawer<ChatMenu: View>: View {
                     if query.isEmpty {
                         header("Tabs")
                         ForEach(PhoneTab.allCases, id: \.self) { t in
-                            row(t == .chat ? "Main chat" : t.title, symbol: t.symbol, on: t == tab && (t != .chat || selectedChat == session.mainChat?.id)) {
+                            let tabRow = row(t == .chat ? "Main chat" : t.title, symbol: t.symbol, on: t == tab && (t != .chat || selectedChat == session.mainChat?.id)) {
                                 openTab(t)
                             }
+                            // A long press on the main chat offers Start fresh.
+                            if t == .chat, let main = session.mainChat { tabRow.contextMenu { menu(main) } } else { tabRow }
                         }
                         divider
                         // Muse's: each Space (pinned first), then Create a space; all of them are in the Library too.

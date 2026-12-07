@@ -788,6 +788,13 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   sync between devices.
 - **The main chat:** permanent and pinned, opened by default. It receives schedules and alerts unless told
   otherwise.
+- **Start fresh (owner, 2026-12-07):** the main chat's menu (a long press; right-click on the Mac) offers Start
+  fresh, confirmed once ("The assistant won't keep this chat in mind; the messages stay."). For every model and
+  provider: a reply under way stops (as Stop), the chat's engine sessions go and its open process closes, and an
+  empty checkpoint at a `started_fresh` divider ("Started fresh · <date>") means the next session is seeded with
+  nothing from before it (`chats.startFresh`, `krewbot start-fresh`). The messages stay listed and searchable;
+  memory, workers and schedules are untouched. Refused, with words, while the chat's workers run (their results go
+  to the session that started them).
 - **Side chats:** create, rename, archive and delete.
 - **What the main chat's agent sees:** a list of side chats (title and last activity) with each message.
 - **Chat search for the agent:** two tools on the MCP endpoint, available in every chat and always allowed:

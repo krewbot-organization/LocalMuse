@@ -389,6 +389,7 @@ What is **not** in `settings.json`:
 | `krewbot passcode set\|reset`                                                        | Set the 4-digit passcode (hidden prompt, or stdin) / forget a forgotten one                                                 |
 | `krewbot finish-setup`                                                               | First-run greeting; checks the model works                                                                                  |
 | `krewbot pair [--valid 48h]`                                                         | A QR code and link for a new device (5 minutes, or `--valid`'s time, up to 30d); at a terminal it waits and refreshes it   |
+| `krewbot start-fresh` | Start the main chat fresh: the assistant forgets the conversation (not its memory); the messages stay |
 | `krewbot devices [rm <id>]`                                                          | List or remove paired devices                                                                                               |
 | `krewbot accounts [rm <id>]`                                                         | List or remove mail and calendar accounts                                                                                   |
 | `krewbot friends list\|invite <name>\|add <link>\|rename <id> <name>\|log <id>\|rm <id>` | Friends: other people's assistants yours talks to; what each is shared is `friends.sharing` in `settings.json` |

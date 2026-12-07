@@ -6,7 +6,8 @@
 // stdin closes or the process that started it goes away.
 // The model echoes: "You said: <your text>". A message containing "run:<command>" makes it run that
 // shell command first (e.g. "run:git push" to get an approval card); "track:<title>" adds a Tracking item;
-// "slow:<text>" streams <text> back slowly; "worker:<title>" starts a worker that runs about half a minute ("workerpush:<title>": one that asks to push); "showuser:<reason>" asks the user into the seeded browser (its card).
+// "slow:<text>" streams <text> back slowly; "recall:<word>" says whether
+// <word> is anywhere in the conversation the model was sent (Start fresh's check); "worker:<title>" starts a worker that runs about half a minute ("workerpush:<title>": one that asks to push); "showuser:<reason>" asks the user into the seeded browser (its card).
 // A "goodnight" line on stdin makes it say goodnight to every
 // connected device, as a hosted machine does before it's suspended ({t:"sleeping"}, then the close).
 // "relaystate:<state>" makes relay.status report a state for the Add device flow's UI tests (the published Mac
@@ -116,6 +117,13 @@ t.fake.fallback = (req) => {
       text: "I've handed it to a worker.",
       tools: [{ name: "Agent", input: { description: title, prompt: brief, subagent_type: "worker", run_in_background: true } }],
     };
+  }
+  const recall = lastText.match(/recall:(\S+)/);
+  if (recall) {
+    const earlier = JSON.stringify(req.body.messages ?? [])
+      .split(recall[0])
+      .join("");
+    return { text: earlier.includes(recall[1]!) ? `I remember ${recall[1]}.` : `I don't know anything about ${recall[1]}.` };
   }
   const slow = lastText.match(/slow:(.+)$/m);
   if (slow) return { text: slow[1]!.trim(), chunkDelayMs: 25 };

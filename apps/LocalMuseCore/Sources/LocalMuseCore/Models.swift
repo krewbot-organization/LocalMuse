@@ -118,6 +118,8 @@ public enum CardKind: String, Codable, Sendable {
     case modelLimit = "model_limit"
     /// The agent created or changed a scheduled task (`schedule`): shown whole, with Delete (security review #21).
     case scheduleChanged = "schedule_changed"
+    /// The user started the main chat fresh (`chats.startFresh`): a divider with the message's date.
+    case startedFresh = "started_fresh"
 }
 
 /// `schedule_changed` card: the task as the agent left it.

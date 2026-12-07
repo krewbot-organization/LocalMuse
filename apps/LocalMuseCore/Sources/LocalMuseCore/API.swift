@@ -290,6 +290,9 @@ public extension Connection {
     func deleteChat(_ chatId: String) async throws {
         _ = try await call("chats.delete", ["chatId": chatId], as: OkResult.self)
     }
+    func startFresh() async throws {
+        _ = try await call("chats.startFresh", EmptyParams(), as: OkResult.self)
+    }
     func markRead(_ chatId: String) async throws -> Chat {
         try await call("chats.markRead", ["chatId": chatId], as: ChatResult.self).chat
     }
