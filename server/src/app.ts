@@ -85,7 +85,7 @@ import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-e
 import { ModelProxy } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
 import { findLlamaServer } from "./runtime/local/llama-server.ts";
-import type { Hardware } from "./runtime/local/models.ts";
+import { DEFAULT_CONTEXT, type Hardware } from "./runtime/local/models.ts";
 import type { ModelAccess } from "./runtime/model-access.ts";
 import { findOpenCodeBinary, OpenCodeEngine } from "./runtime/opencode/opencode-engine.ts";
 import { isLocal, PROVIDERS } from "./runtime/providers.ts";
@@ -964,6 +964,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     active: () => settings.model.provider === "mac-local",
     modelId: () => settings.model.model,
     keepLoaded: () => settingsFile.value.localModel?.keepLoaded ?? true,
+    context: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
     changed: () => publishInfo(),
     binary: opts.localModel?.binary ?? findLlamaServer(),
     ...(opts.localModel?.hardware ? { hardware: opts.localModel.hardware } : {}),
@@ -1110,6 +1111,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     skillsPath: skills.exposedSkillsDir,
     provider: () => settings.model.provider,
     fastModel: () => settings.model.fastModel,
+    localContext: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
     mcpCatalogToken: mcp.issueCatalogToken(),
     extraEnv: opts.opencode?.extraEnv,
     guardReadyMs: opts.opencode?.guardReadyMs,

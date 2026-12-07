@@ -1988,6 +1988,7 @@ public final class Session {
     // The model on the Mac ("Run on this Mac") and the person's own model server; any device, like the model itself.
     public func deleteLocalModel(_ id: String) async throws { info = try await conn().deleteLocalModel(id) }
     public func setLocalModelKeepLoaded(_ on: Bool) async throws { info = try await conn().setLocalModelKeepLoaded(on) }
+    public func setLocalModelContext(_ tokens: Int) async throws { info = try await conn().setLocalModelContext(tokens) }
     public func setLocalModelServer(url: String, key: String?) async throws { info = try await conn().setLocalModelServer(url: url, key: key) }
 
     /// The Mac's permissions (Settings → Privacy & Security): read here on the Mac, through the server elsewhere.

@@ -85,6 +85,10 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(LocalModelInfo.size(12_109_566_624), "12.1 GB", "one decimal everywhere")
         local.models[1].downloaded = true
         XCTAssertEqual(local.pitch, "Private and free. Runs on this Mac.")
+        // Context length: this Mac greys what its memory has no room for; your model server's are all open.
+        XCTAssertEqual(local.context, 65536)
+        XCTAssertEqual(local.contextChoices(onThisMac: true).map { "\($0.label) \($0.open)" }, ["32K true", "64K true", "128K false"])
+        XCTAssertEqual(local.contextChoices(onThisMac: false).map(\.open), [true, true, true])
         var small = info
         small.localModel?.available = false
         small.localModel?.reason = "Needs an Apple Silicon Mac with 32 GB of memory or more"
@@ -136,7 +140,7 @@ final class UILogicTests: XCTestCase {
     /// Seen on a test Mac: a test model set with launchctl setenv never reached the server the app starts.
     func testLocalModelTestingHooksReachTheServer() {
         let env = ["KREWBOT_LOCAL_MODEL_URL": "http://127.0.0.1:8000/m.gguf", "KREWBOT_LOCAL_MODEL_SHA256": "ab",
-                   "KREWBOT_LOCAL_MODEL_SIZE": "12", "KREWBOT_LOCAL_MODEL_CONTEXT": "65536",
+                   "KREWBOT_LOCAL_MODEL_SIZE": "12",
                    "KREWBOT_LOCAL_MODEL_BASE_URL": "http://127.0.0.1:8000/", "KREWBOT_LLAMA_SERVER_BIN": "/tmp/llama-server",
                    "SECRET": "x", "PATH": "/bin"]
         XCTAssertEqual(LocalModelInfo.testingEnvironment(env), env.filter { $0.key.hasPrefix("KREWBOT_") })

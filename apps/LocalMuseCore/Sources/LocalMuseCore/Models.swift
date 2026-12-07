@@ -998,6 +998,11 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
         public var total: Int64
         public var etaSeconds: Double?
     }
+    /// A context length offered: `fits` false when this Mac's memory has no room for it with the model in use.
+    public struct ContextChoice: Codable, Hashable, Sendable {
+        public var tokens: Int
+        public var fits: Bool
+    }
     /// The person's own OpenAI-compatible model server (settings.json `localModel.url`).
     public struct Server: Codable, Hashable, Sendable {
         public var url: String
@@ -1016,8 +1021,19 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     public var state: String
     public var download: Download?
     public var keepLoaded: Bool
+    /// Tokens per chat (settings.json `localModel.context`), and the choices; nil from a server before them.
+    public var context: Int?
+    public var contexts: [ContextChoice]?
     public var error: String?
     public var server: Server?
+
+    /// Settings → Model's "Context length": "32K", "64K", "128K". On this Mac the ones its memory has no room
+    /// for are greyed; your model server's are all open (KrewBot can't tell its memory).
+    public func contextChoices(onThisMac: Bool) -> [(tokens: Int, label: String, open: Bool)] {
+        (contexts ?? []).map { ($0.tokens, "\($0.tokens / 1024)K", !onThisMac || $0.fits) }
+    }
+    /// Why a greyed context length can't be picked.
+    public static let contextTooBig = "Needs more memory on this Mac"
 
     /// The listed model `id`, or the recommended one when none is chosen.
     public func model(_ id: String?) -> Model? {
@@ -1039,7 +1055,7 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     /// Testing hooks the Mac app hands its server when set (e.g. by `launchctl setenv`): a test model instead of
     /// the listed ones, another place to download from, another llama-server.
     public static func testingEnvironment(_ env: [String: String]) -> [String: String] {
-        let keys = ["URL", "SHA256", "SIZE", "CONTEXT", "BASE_URL"].map { "KREWBOT_LOCAL_MODEL_\($0)" } + ["KREWBOT_LLAMA_SERVER_BIN"]
+        let keys = ["URL", "SHA256", "SIZE", "BASE_URL"].map { "KREWBOT_LOCAL_MODEL_\($0)" } + ["KREWBOT_LLAMA_SERVER_BIN"]
         return env.filter { keys.contains($0.key) }
     }
 

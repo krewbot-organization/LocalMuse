@@ -423,7 +423,10 @@ struct SettingsPageView: View {
             // One model does everything there: its list instead of the menus.
             localModelSections
         } else if let p = currentProvider {
-            if p == .modelServer { ModelServerSection(session: session) }
+            if p == .modelServer {
+                ModelServerSection(session: session)
+                contextSection(onThisMac: false)
+            }
             Section {
                 if modelMenusAbove && p.picksFromList {
                     ModelMenu(session: session, provider: p, title: "Chats", model: applyingAtOnce(\.model),
@@ -856,6 +859,32 @@ struct SettingsPageView: View {
                     .accessibilityIdentifier("localModel.keepLoaded")
             } footer: {
                 Text("Replies start at once. Off: the model leaves memory after 10 minutes without use, and the next reply waits while it loads again.")
+                    .leadingFooter()
+            }
+            contextSection(onThisMac: true)
+        }
+    }
+
+    /// How much of a chat this Mac's model or your model server keeps in mind (settings.json localModel.context).
+    @ViewBuilder private func contextSection(onThisMac: Bool) -> some View {
+        if let local = session.info?.localModel, let current = local.context {
+            let choices = local.contextChoices(onThisMac: onThisMac)
+            Section {
+                Picker("Context length", selection: Binding(get: { current }, set: { tokens in
+                    guard choices.contains(where: { $0.tokens == tokens && $0.open }) else { return }
+                    runLocal { try await session.setLocalModelContext(tokens) }
+                })) {
+                    ForEach(choices, id: \.tokens) { c in Text(c.label).tag(c.tokens).disabled(!c.open) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!session.isConnected)
+                .accessibilityIdentifier("localModel.context")
+                let closed = choices.filter { !$0.open }.map(\.label)
+                if !closed.isEmpty {
+                    Text("\(closed.joined(separator: ", ")): \(LocalModelInfo.contextTooBig)").font(.caption).foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("How much of a chat the model keeps in mind before summarizing it. Longer uses more memory and slows each reply.")
                     .leadingFooter()
             }
         }

@@ -155,6 +155,24 @@ describe("Run on this Mac", () => {
     expect(t.app.services.settings.file.value.localModel?.url).toBe("http://ollama:11434");
   }, 30_000);
 
+  test("the context length: llama-server starts again with it, and the chat says so once", async () => {
+    const { info } = await t.host.call("localModel.setContext", { tokens: 32_768 });
+    expect(info.localModel?.context).toBe(32_768);
+    expect(t.app.services.settings.file.value.localModel?.context).toBe(32_768);
+    await t.ask(t.mainChatId, "hello again");
+    const started = llamaLog().filter((e) => e.started);
+    expect(started.at(-1)!.started.join(" ")).toContain("-c 32768 -np 1");
+    const notes = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.flatMap((m) =>
+      m.parts.flatMap((p) =>
+        p.type === "card" && p.card === "notice" && p.notice?.text.includes("context length") ? [p.notice.text] : [],
+      ),
+    );
+    expect(notes.length).toBe(1);
+    // The same value again: nothing restarts, nothing is said.
+    await t.host.call("localModel.setContext", { tokens: 32_768 });
+    expect(llamaLog().filter((e) => e.started).length).toBe(started.length);
+  }, 60_000);
+
   test("your model server: Connect only lists its models; Save switches to it and says so in the chat", async () => {
     const auth: Array<string | null> = [];
     const server = Bun.serve({

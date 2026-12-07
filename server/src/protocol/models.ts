@@ -1274,6 +1274,13 @@ export const LocalModelInfo = Type.Object({
     }),
   ),
   keepLoaded: Type.Boolean({ description: "settings.json localModel.keepLoaded (default true); false: unloaded after 10 minutes unused" }),
+  context: Type.Integer({ description: "settings.json localModel.context: tokens per chat, for this Mac's model or your model server's" }),
+  contexts: Type.Array(
+    Type.Object({
+      tokens: Type.Integer(),
+      fits: Type.Boolean({ description: "Leaves room in this Mac's memory for the model in use (false: offered greyed)" }),
+    }),
+  ),
   error: Type.Optional(Type.String()),
   server: Type.Optional(
     Type.Object(

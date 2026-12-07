@@ -9,7 +9,7 @@ import { logger } from "../../core/log.ts";
 import type { NeutralCall } from "../../permissions/guard.ts";
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
-import { localModelLimits } from "../local/models.ts";
+import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
 import type { GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
@@ -80,6 +80,8 @@ export interface OpenCodeEngineOptions {
   provider(): ProviderId | undefined;
   /** Fast model for OpenCode's own small tasks (titles); falls back to the main model. */
   fastModel(): string | undefined;
+  /** A model the person runs: tokens per chat (settings.json localModel.context). */
+  localContext?(): number;
   /** An MCP token that can list our tools (calls are re-sent with each turn's own token). */
   mcpCatalogToken: string;
   /** How long the guard plugin has to check in (tests); GUARD_READY_MS by default. */
@@ -216,6 +218,7 @@ export function opencodeProviderConfig(
   provider: ProviderSpec,
   endpoint: { baseUrl: string; token: string },
   models: string[] = [],
+  context: number = DEFAULT_CONTEXT,
 ): object {
   if (provider.keyless) return {};
   const settings = { baseURL: `${endpoint.baseUrl}${provider.basePath}`, apiKey: endpoint.token };
@@ -228,7 +231,7 @@ export function opencodeProviderConfig(
       package: "@ai-sdk/openai-compatible",
       settings: { ...settings, timeout: false, headerTimeout: false },
       models: Object.fromEntries(
-        [...new Set(models)].map((id) => [id, { name: id, limit: localModelLimits(provider.id, id), capabilities: { tools: true } }]),
+        [...new Set(models)].map((id) => [id, { name: id, limit: localModelLimits(context), capabilities: { tools: true } }]),
       ),
     },
   };
@@ -651,7 +654,7 @@ export class OpenCodeEngine implements ModelRuntime {
       model: `${id}/${model}`,
       small_model: `${id}/${fast}`,
       enabled_providers: [id],
-      providers: opencodeProviderConfig(provider, req.modelEndpoint, [model, fast]),
+      providers: opencodeProviderConfig(provider, req.modelEndpoint, [model, fast], this.opts.localContext?.()),
       plugins: [this.opts.pluginDir],
       ...(this.opts.skillsPath ? { skills: [this.opts.skillsPath] } : {}),
       mcp: {

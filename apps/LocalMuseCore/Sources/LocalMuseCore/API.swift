@@ -620,6 +620,9 @@ public extension Connection {
     func deleteLocalModel(_ id: String) async throws -> ServerInfo {
         try await call("localModel.delete", ["id": id], as: InfoResult.self).info
     }
+    func setLocalModelContext(_ tokens: Int) async throws -> ServerInfo {
+        try await call("localModel.setContext", ["tokens": tokens], as: InfoResult.self).info
+    }
     func setLocalModelKeepLoaded(_ on: Bool) async throws -> ServerInfo {
         try await call("localModel.setKeepLoaded", ["on": on], as: InfoResult.self).info
     }

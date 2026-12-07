@@ -843,6 +843,11 @@ export const Methods = {
   "localModel.delete": { params: Type.Object({ id: Type.String({ maxLength: 100 }) }), result: Info },
   /** settings.json localModel.keepLoaded: false unloads the model after 10 minutes without model calls. */
   "localModel.setKeepLoaded": { params: Type.Object({ on: Type.Boolean() }), result: Info },
+  /** Tokens per chat for this Mac's model or your model server (settings.json localModel.context). */
+  "localModel.setContext": {
+    params: Type.Object({ tokens: Type.Union([Type.Literal(32_768), Type.Literal(65_536), Type.Literal(131_072)]) }),
+    result: Info,
+  },
   /**
    * "Your model server": its address (http only to this machine or a private network, https otherwise) and an optional
    * key. Refused on a hosted assistant. An empty url forgets it.

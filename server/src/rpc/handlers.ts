@@ -15,6 +15,7 @@ import { ErrorCodes } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
 import { modelServerUrlProblem, serverModels } from "../runtime/local/local-model.ts";
+import { DEFAULT_CONTEXT } from "../runtime/local/models.ts";
 import { finishSetup } from "../settings/first-run.ts";
 import { drawAssistantName } from "../settings/assistant-names.ts";
 import { applyChange, submitSecret, undoChange } from "../settings/agent-settings.ts";
@@ -449,6 +450,15 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("localModel.setKeepLoaded", ({ on }) => {
     s.settings.file.update((d) => void (d.localModel = { ...d.localModel, keepLoaded: on }));
+    return { info: s.info() };
+  });
+  r.on("localModel.setContext", ({ tokens }, { device }) => {
+    if (s.settings.file.value.model?.provider === "mac-local") s.localModel.checkContext(tokens);
+    if (tokens === (s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT)) return { info: s.info() };
+    s.critical.announce(device, "Changing the context length");
+    s.settings.file.update((d) => void (d.localModel = { ...d.localModel, context: tokens }));
+    // This Mac's llama-server starts again with it (about 30 s); OpenCode is told it on its next turn.
+    s.localModel.prepare();
     return { info: s.info() };
   });
   r.on("localModel.setServer", async ({ url, key }, { device }) => {

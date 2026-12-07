@@ -527,6 +527,9 @@
   "localModel.setKeepLoaded": {
     "on": false
   },
+  "localModel.setContext": {
+    "tokens": 131072
+  },
   "localModel.setServer": {
     "url": "http://ollama:11434",
     "key": "sk-local-example"

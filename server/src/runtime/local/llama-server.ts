@@ -32,6 +32,8 @@ export interface Loaded {
 export async function startLlama(o: {
   binary: string;
   model: LocalModelSpec;
+  /** Tokens per conversation. */
+  context: number;
   file: string;
   slotsDir: string;
   /** Where its sandbox profile is written; undefined: no sandbox (not macOS, or tests). */
@@ -49,7 +51,7 @@ export async function startLlama(o: {
     ...(o.model.reasoning ? ["--reasoning", o.model.reasoning] : []),
     // llama-server splits the context across its slots: each conversation gets `context`.
     "-c",
-    String(o.model.context * o.model.slots),
+    String(o.context * o.model.slots),
     "-np",
     String(o.model.slots),
     // Reads a long prompt ~6% faster on Apple chips than the default 512, for ~0.7 GB more.

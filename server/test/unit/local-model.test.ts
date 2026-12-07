@@ -5,8 +5,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { advised, fits, gpuLimit, LOCAL_MODELS, recommended, UNAVAILABLE } from "../../src/runtime/local/models.ts";
-import { LocalModel, modelServerUrlProblem, NO_ROOM } from "../../src/runtime/local/local-model.ts";
+import { advised, CONTEXT_CHOICES, fits, gpuLimit, LOCAL_MODELS, recommended, UNAVAILABLE } from "../../src/runtime/local/models.ts";
+import { LocalModel, modelServerUrlProblem, NO_ROOM, NO_ROOM_FOR_CONTEXT } from "../../src/runtime/local/local-model.ts";
 import { startLlama } from "../../src/runtime/local/llama-server.ts";
 import { download, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
 import { LocalGate } from "../../src/runtime/local/gate.ts";
@@ -32,12 +32,12 @@ describe("tiers", () => {
     expect(recommended(LOCAL_MODELS, mac(8))).toBeUndefined();
     expect(recommended(LOCAL_MODELS, mac(24))?.sizeBytes).toBe(12_109_566_624);
     const gemma = LOCAL_MODELS.find((m) => m.minMemoryGB === 32)!;
-    expect([fits(gemma, mac(24)), advised(gemma, mac(24))]).toEqual([true, false]);
+    // With its 64k context for two chats (18.1 GB measured), Gemma doesn't fit a 24 GB Mac's GPU limit.
+    expect([fits(gemma, mac(24)), fits(gemma, mac(32)), advised(gemma, mac(24))]).toEqual([false, true, false]);
     const big = LOCAL_MODELS.find((m) => m.minMemoryGB === 64)!;
-    expect([fits(big, mac(16)), fits(big, mac(24)), advised(big, mac(48))]).toEqual([false, true, false]);
+    expect([fits(big, mac(24)), fits(big, mac(32)), advised(big, mac(48))]).toEqual([false, true, false]);
     expect([fits(big, mac(64)), advised(big, mac(64))]).toEqual([true, true]);
-    for (const m of LOCAL_MODELS)
-      expect([m.id, m.sha256, m.context, m.slots]).toEqual([m.id, expect.stringMatching(/^[0-9a-f]{64}$/), 65_536, 2]);
+    for (const m of LOCAL_MODELS) expect([m.id, m.sha256, m.slots]).toEqual([m.id, expect.stringMatching(/^[0-9a-f]{64}$/), 2]);
   });
 });
 
@@ -213,6 +213,7 @@ test("a call that waited for the load: the model shows as loading until that cal
     active: () => true,
     modelId: () => undefined,
     keepLoaded: () => true,
+    context: () => 65_536,
     changed() {},
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
     hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
@@ -248,6 +249,7 @@ test("Run on this Mac can be picked only on Apple Silicon with 32 GB or more; th
       active: () => false,
       modelId: () => undefined,
       keepLoaded: () => true,
+      context: () => 65_536,
       changed() {},
       binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
       hardware,
@@ -268,6 +270,7 @@ test("Run on this Mac can be picked only on Apple Silicon with 32 GB or more; th
     active: () => false,
     modelId: () => undefined,
     keepLoaded: () => true,
+    context: () => 65_536,
     changed() {},
     hardware: mac(32),
     first: () => true,
@@ -293,6 +296,7 @@ test("a download without room on the disk ends in an error, not a pause", async 
     active: () => true,
     modelId: () => undefined,
     keepLoaded: () => true,
+    context: () => 65_536,
     changed() {},
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
     hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 1e18 },
@@ -316,6 +320,7 @@ test("Qwen 3.5 9B starts with thinking off; the others keep their template's def
     const l = await startLlama({
       binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
       model: LOCAL_MODELS.find((m) => m.id === id)!,
+      context: 32_768,
       file: join(dir, "m.gguf"),
       slotsDir: join(dir, "slots"),
     });
@@ -325,24 +330,60 @@ test("Qwen 3.5 9B starts with thinking off; the others keep their template's def
     return (JSON.parse(log.at(-1)!) as { started: string[] }).started.join(" ");
   };
   expect(await started("qwen3.5-9b")).toContain("--reasoning off");
+  // The context setting (32k here), for each of its two slots.
+  expect(await started("qwen3.5-9b")).toContain("-c 65536 -np 2");
   for (const id of ["gpt-oss-20b", "gemma-4-26b-a4b", "muse-glimmer-30b"]) expect(await started(id)).not.toContain("--reasoning");
 }, 30_000);
+
+test("the context setting: offered where the model in use fits it, refused where it doesn't", () => {
+  const gemma = LOCAL_MODELS.find((m) => m.id === "gemma-4-26b-a4b")!;
+  // Gemma 4 26B at 2×64k measured 18.1 GB: on a 32 GB Mac (21.3 GB for the GPU) 128k fits; on a smaller limit not.
+  expect(CONTEXT_CHOICES.map((c) => fits(gemma, mac(32), c))).toEqual([true, true, true]);
+  const tight = { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 19 * GB };
+  expect(CONTEXT_CHOICES.map((c) => fits(gemma, tight, c))).toEqual([true, true, false]);
+  let context = 65_536;
+  const lm = new LocalModel({
+    dataDir: mkdtempSync(join(tmpdir(), "lm-ctx-")),
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => "gemma-4-26b-a4b",
+    keepLoaded: () => true,
+    context: () => context,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: tight,
+    first: () => true,
+    activity() {},
+  });
+  expect(lm.info().contexts).toEqual([
+    { tokens: 32_768, fits: true },
+    { tokens: 65_536, fits: true },
+    { tokens: 131_072, fits: false },
+  ]);
+  expect(() => lm.checkContext(131_072)).toThrow(NO_ROOM_FOR_CONTEXT);
+  lm.checkContext(32_768);
+  context = 32_768;
+  expect(lm.info().context).toBe(32_768);
+  lm.stop();
+});
 
 test("a memory note says the lines added and removed", () => {
   expect(lineDiff("# M\n- a\n- b\n", "# M\n- a\n- c\n")).toBe("+ - c\n- - b");
 });
 
-test("OpenCode gets a local provider as an OpenAI-compatible one, with each model's limits and no call time limit", () => {
-  const config = opencodeProviderConfig(PROVIDERS["mac-local"], { baseUrl: "http://127.0.0.1:1/model", token: "dummy" }, [
-    "gemma-4-26b-a4b",
-    "gemma-4-26b-a4b",
-  ]);
+test("OpenCode gets a local provider as an OpenAI-compatible one, with the context setting and no call time limit", () => {
+  const config = opencodeProviderConfig(
+    PROVIDERS["mac-local"],
+    { baseUrl: "http://127.0.0.1:1/model", token: "dummy" },
+    ["gemma-4-26b-a4b", "gemma-4-26b-a4b"],
+    131_072,
+  );
   expect(config).toEqual({
     "mac-local": {
       name: "Run on this Mac",
       package: "@ai-sdk/openai-compatible",
       settings: { baseURL: "http://127.0.0.1:1/model/v1", apiKey: "dummy", timeout: false, headerTimeout: false },
-      models: { "gemma-4-26b-a4b": { name: "gemma-4-26b-a4b", limit: { context: 65_536, output: 8192 }, capabilities: { tools: true } } },
+      models: { "gemma-4-26b-a4b": { name: "gemma-4-26b-a4b", limit: { context: 131_072, output: 8192 }, capabilities: { tools: true } } },
     },
   });
 });

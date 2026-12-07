@@ -11,6 +11,7 @@ import { LocalGate, type GateTarget } from "./gate.ts";
 import { startLlama, type Loaded } from "./llama-server.ts";
 import {
   advised,
+  CONTEXT_CHOICES,
   fits,
   hardware,
   localModels,
@@ -28,6 +29,7 @@ export const UNLOAD_AFTER_MS = 10 * 60_000;
 /** A second crash within this long isn't restarted: the turn says so. */
 const CRASH_WINDOW_MS = 10 * 60_000;
 export const OUT_OF_MEMORY = "The model on this Mac ran out of memory.";
+export const NO_ROOM_FOR_CONTEXT = "Needs more memory on this Mac";
 export const NO_ROOM = "There isn't enough free disk space for the model. Free some space, then try again.";
 
 export interface LocalModelDeps {
@@ -40,6 +42,8 @@ export interface LocalModelDeps {
   /** The chosen model's id (settings.json model.model); empty: this Mac's pick. */
   modelId(): string | undefined;
   keepLoaded(): boolean;
+  /** settings.json localModel.context: tokens per conversation. */
+  context(): number;
   /** Something ServerInfo shows changed (progress at most about once a second). */
   changed(): void;
   /** The bundled llama-server, if this build has one. */
@@ -59,7 +63,7 @@ export class LocalModel {
   private state: State = "idle";
   private error?: string;
   private progress?: NonNullable<LocalModelInfo["download"]> & { startedAt: number; startedFrom: number };
-  private loaded?: { spec: LocalModelSpec; llama: Loaded; target: GateTarget };
+  private loaded?: { spec: LocalModelSpec; context: number; llama: Loaded; target: GateTarget };
   private pending?: Promise<GateTarget>;
   private lastCrash = 0;
   private lastUsed = 0;
@@ -124,13 +128,16 @@ export class LocalModel {
         sizeBytes: m.sizeBytes,
         minMemoryGB: m.minMemoryGB,
         downloaded: existsSync(this.file(m)),
-        fits: fits(m, this.hw),
+        fits: fits(m, this.hw, this.d.context()),
         advised: advised(m, this.hw),
         ...(m.note ? { note: m.note } : {}),
       })),
       state: this.state,
       ...(this.progress ? { download: { ...withoutStart(this.progress) } } : {}),
       keepLoaded: this.d.keepLoaded(),
+      context: this.d.context(),
+      // The choices the model in use leaves room for on this Mac (a model server's are all fine).
+      contexts: CONTEXT_CHOICES.map((tokens) => ({ tokens, fits: !pick || fits(this.current() ?? pick, this.hw, tokens) })),
       ...(this.error ? { error: this.error } : {}),
     };
   }
@@ -144,8 +151,15 @@ export class LocalModel {
     if (reason) throw RpcError.conflict(reason);
     const m = id ? this.models().find((x) => x.id === id) : recommended(this.models(), this.hw);
     if (!m) throw RpcError.invalidParams(id ? `There's no model named ${id} to run on this Mac` : UNAVAILABLE);
-    if (!fits(m, this.hw)) throw RpcError.conflict(`${m.name} is too big for this Mac's memory: it would freeze the Mac.`);
+    if (!fits(m, this.hw, this.d.context()))
+      throw RpcError.conflict(`${m.name} is too big for this Mac's memory: it would freeze the Mac.`);
     return m.id;
+  }
+
+  /** A context length for the model in use on this Mac: refused when it doesn't leave room in memory. */
+  checkContext(tokens: number) {
+    const m = this.current();
+    if (m && !fits(m, this.hw, tokens)) throw RpcError.conflict(NO_ROOM_FOR_CONTEXT);
   }
 
   /** The chosen model changed, or it was chosen: start getting it ready (its download, then its load). */
@@ -157,7 +171,8 @@ export class LocalModel {
   /** llama-server for the current model, once downloaded, checked and loaded. Shared by every waiting call. */
   ready(): Promise<GateTarget> {
     const m = this.current();
-    if (this.loaded && this.loaded.spec.id === m?.id) return Promise.resolve(this.loaded.target);
+    if (this.loaded && this.loaded.spec.id === m?.id && this.loaded.context === this.d.context())
+      return Promise.resolve(this.loaded.target);
     this.pending ??= this.getReady().finally(() => (this.pending = undefined));
     return this.pending;
   }
@@ -168,7 +183,12 @@ export class LocalModel {
     if (!this.d.active()) throw new Error("Run on this Mac isn't the chosen model.");
     const m = this.current();
     if (!m) throw new Error(UNAVAILABLE);
-    if (this.loaded && this.loaded.spec.id !== m.id) this.unload();
+    const context = this.d.context();
+    if (this.loaded && (this.loaded.spec.id !== m.id || this.loaded.context !== context)) {
+      // Another model or context: llama-server starts again, without the old one's slot caches.
+      this.unload();
+      this.gate.forget();
+    }
     this.error = undefined;
     try {
       mkdirSync(this.dir, { recursive: true });
@@ -182,12 +202,13 @@ export class LocalModel {
       const llama = await startLlama({
         binary: this.d.binary!,
         model: m,
+        context,
         file: this.file(m),
         slotsDir: join(this.dir, "slots"),
         runDir: this.d.runDir,
       });
       const target = { url: llama.url, key: llama.key, slots: m.slots };
-      this.loaded = { spec: m, llama, target };
+      this.loaded = { spec: m, context, llama, target };
       this.lastUsed = this.now();
       void llama.exited.then(() => {
         if (this.stopping.has(llama) || this.loaded?.llama !== llama) return;

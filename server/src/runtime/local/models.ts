@@ -13,8 +13,6 @@ export interface LocalModelSpec {
   sizeBytes: number;
   /** The smallest Mac (GB of memory) it's this tier's pick for. */
   minMemoryGB: number;
-  /** Tokens per conversation (each slot). KrewBot's own start is ~27k and OpenCode compacts 16k before the end: 64k at least. */
-  context: number;
   /** Conversations llama-server keeps at once (its slots). */
   slots: number;
   note?: string;
@@ -33,7 +31,7 @@ export const UNAVAILABLE = "Needs an Apple Silicon Mac with 32 GB of memory or m
 
 // Tiers from the base-M2 benchmark and public ones: per tier, the strongest tool-caller that stays responsive and
 // leaves memory for macOS, Chrome and KrewBot, kept loaded with two conversations at once. Files and SHA-256s are
-// the publishers' GGUFs (Hugging Face LFS ids). Every model is trained for 128k tokens or more, so llama-server doesn't cap the 64k context.
+// the publishers' GGUFs (Hugging Face LFS ids). Every model is trained for 128k tokens or more, so llama-server doesn't cap the context.
 export const LOCAL_MODELS: LocalModelSpec[] = [
   {
     id: "qwen3.5-9b",
@@ -42,7 +40,6 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
     sizeBytes: 5_680_522_464,
     minMemoryGB: 16,
-    context: 65_536,
     slots: 2,
     note: "A lighter model: it may struggle with long tasks of many steps.",
     // Thinking on (llama-server's default for its template), it sometimes closed its thinking twice mid-answer: a
@@ -57,7 +54,6 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     sha256: "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
     sizeBytes: 12_109_566_624,
     minMemoryGB: 24,
-    context: 65_536,
     slots: 2,
   },
   {
@@ -68,7 +64,6 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     sha256: "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d",
     sizeBytes: 14_439_363_584,
     minMemoryGB: 32,
-    context: 65_536,
     slots: 2,
   },
   {
@@ -80,7 +75,6 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     sha256: "82bece304887a313ece08400bc030f6066c7bff5b906b0cd40308ec8a409fd38",
     sizeBytes: 15_878_222_368,
     minMemoryGB: 64,
-    context: 65_536,
     slots: 2,
   },
 ];
@@ -100,7 +94,6 @@ export function localModels(env = process.env): LocalModelSpec[] {
       sha256: (env.KREWBOT_LOCAL_MODEL_SHA256 ?? "").toLowerCase(),
       sizeBytes: Number(env.KREWBOT_LOCAL_MODEL_SIZE ?? 0),
       minMemoryGB: MIN_MEMORY_GB,
-      context: Number(env.KREWBOT_LOCAL_MODEL_CONTEXT ?? 65_536),
       slots: 1,
     },
   ];
@@ -109,12 +102,20 @@ export function localModels(env = process.env): LocalModelSpec[] {
 /** The most a local model writes in one call. */
 const OUTPUT_TOKENS = 8192;
 /**
- * The limits OpenCode is told for a model the person runs: a listed one's context; a model server's is unknown
- * (shortcut: 64k for every model server's model; read it from the server when one reports it).
+ * Tokens per conversation (each slot) for a model the person runs, on this Mac or their server: settings.json
+ * `localModel.context`. KrewBot's own start is ~27k and OpenCode compacts 16k before the end.
  */
-export function localModelLimits(provider: string, model: string): { context: number; output: number } {
-  const listed = provider === "mac-local" ? localModels().find((m) => m.id === model) : undefined;
-  return { context: listed?.context ?? 65_536, output: OUTPUT_TOKENS };
+export const CONTEXT_CHOICES = [32_768, 65_536, 131_072] as const;
+export const DEFAULT_CONTEXT = 65_536;
+/**
+ * Memory per token of context, rough (KV cache and compute buffers): Gemma 4 26B at 2×64k took 18.1 GB with its
+ * 14.4 GB of weights.
+ */
+const BYTES_PER_TOKEN = 28_000;
+
+/** The limits OpenCode is told for a model the person runs: so it compacts before the context runs out. */
+export function localModelLimits(context: number): { context: number; output: number } {
+  return { context, output: OUTPUT_TOKENS };
 }
 
 /** Where a model's file is downloaded from. */
@@ -157,7 +158,11 @@ export function recommended(models: LocalModelSpec[], hw: Hardware): LocalModelS
   return models.filter((m) => m.minMemoryGB <= hw.memoryGB && m.sizeBytes <= hw.gpuLimitBytes).at(-1);
 }
 
-/** A model can be picked only when its weights fit the GPU's limit (a bigger one swaps and freezes the Mac). */
-export const fits = (m: LocalModelSpec, hw: Hardware) => m.sizeBytes <= hw.gpuLimitBytes;
+/**
+ * A model can be picked only when its weights and its context (each slot's) fit the GPU's limit: a bigger one
+ * swaps and freezes the Mac.
+ */
+export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
+  m.sizeBytes + context * m.slots * BYTES_PER_TOKEN <= hw.gpuLimitBytes;
 /** The tier's pick or a smaller one; a bigger one that fits gets a warning. */
 export const advised = (m: LocalModelSpec, hw: Hardware) => m.minMemoryGB <= hw.memoryGB;
