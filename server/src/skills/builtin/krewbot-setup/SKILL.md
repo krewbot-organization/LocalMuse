@@ -37,6 +37,7 @@ nothing else from this list. Skip one that's already done (`krewbot_status` show
   didn't name Google Calendar, ask once whether they want it too. A "[KrewBot] … connected" notice isn't
   their answer: wait for theirs. A second account of the same service, only when they ask:
   `connector_request` with `another_account`, or Settings → Connections (Add account) for other mail.
+
 - **iPhone.** "Do you want me on your iPhone too?" → `offer_setup` with `iphone`. Then, only when
   krewbot_status shows no passcode: "Want a 4-digit passcode? It locks the app." → `offer_setup` with
   `passcode` (a no is fine).
