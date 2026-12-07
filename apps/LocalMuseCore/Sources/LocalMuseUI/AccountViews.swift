@@ -101,7 +101,7 @@ struct AccountSection: View {
         #endif
         AccountSubscriptionSection(account: account)
         Section {
-            LabeledContent("Email", value: account.emailText ?? "")
+            if let email = account.emailText { LabeledContent("Email", value: email) }
             if let code = account.accountCode {
                 LabeledContent("Account code") {
                     HStack(spacing: 8) {
@@ -114,6 +114,8 @@ struct AccountSection: View {
                 // No "Plan" row (owner, 2026-12-05: "where is this free coming from"): the account's plan is the
                 // cloud's default ("free") and read as if a paid assistant were free; its limits have their own rows,
                 // and a hosted assistant's plan is on its Plan screen.
+                // Not approved yet, the cloud hides the account's details (its code "", the devices by kind only).
+                if s.code.isEmpty { Text("This \(AttestError.deviceWord) is waiting for approval on your other devices.").foregroundStyle(.secondary) }
                 if s.status == "suspended" { Text("Your account is suspended: cloud features are off.").foregroundStyle(MuseTheme.danger) }
                 if !s.enabledFeatures.isEmpty { LabeledContent("Cloud features", value: s.enabledFeatures.joined(separator: ", ")) }
                 if let devices = s.devicesText(capEnforced: capEnforced) { LabeledContent("Device limit", value: devices) }
@@ -125,8 +127,10 @@ struct AccountSection: View {
             Text("KrewBot account")
         }
         if let s = account.status {
-            Section("Devices") {
-                ForEach(s.devices, id: \.did) { d in deviceRow(d) }
+            if !s.code.isEmpty {
+                Section("Devices") {
+                    ForEach(s.devices, id: \.did) { d in deviceRow(d) }
+                }
             }
             if !s.hostedAssistants.isEmpty || !join.states.isEmpty {
                 Section("Assistants") {

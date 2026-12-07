@@ -56,7 +56,6 @@ public typealias AppleSignIn = @Sendable (_ nonce: String) async throws -> Apple
 public struct AccountStatus: Codable, Hashable, Sendable {
     public struct Features: Codable, Hashable, Sendable {
         public var moveToCloud: Bool
-        public var cloudVouchers: Bool
     }
 
     public struct Hosted: Codable, Hashable, Sendable {
@@ -212,9 +211,7 @@ public struct AccountStatus: Codable, Hashable, Sendable {
 
     /// The cloud features turned on for the account, in words.
     public var enabledFeatures: [String] {
-        [(features.moveToCloud, "Move to the cloud"),
-         (features.cloudVouchers, "Extra device sign-ins each month")]
-            .filter(\.0).map(\.1)
+        features.moveToCloud ? ["Move to the cloud"] : []
     }
 }
 
@@ -483,10 +480,19 @@ public final class KrewBotAccount {
     public var chain: [String] { saved?.chain ?? [] }
     /// The account hash (`oh`).
     public var accountHash: String? { saved?.oh }
-    public var accountCode: String? { status?.code ?? saved?.code }
+    /// While this device waits for approval the cloud hides the account's details (code "", no email): no code
+    /// and no email then, unless an earlier read kept them.
+    public var accountCode: String? { [status?.code, saved?.code].lazy.compactMap { $0 }.first { !$0.isEmpty } }
     public var emailText: String? {
         guard let s = saved else { return nil }
-        return status?.emailText ?? (s.emailPrivate || s.email == nil ? "Private email (via Apple)" : s.email!)
+        if let st = status, !st.code.isEmpty { return st.emailText }
+        return s.code.isEmpty ? nil : s.emailPrivate || s.email == nil ? "Private email (via Apple)" : s.email!
+    }
+    /// The account's other devices, where an approval is asked, each name once: a device waiting for approval
+    /// sees only kinds ("iPhone", "Mac") and no key IDs, its own among them.
+    public var otherDeviceNames: [String] {
+        var seen = Set<String>()
+        return (status?.devices ?? []).filter { $0.did != did }.map(\.name).filter { seen.insert($0).inserted }
     }
     /// This device's key ID on the account (`did`).
     public var did: String? { try? identity().did }
@@ -741,9 +747,12 @@ public final class KrewBotAccount {
             var updated = saved ?? s
             // In its last 30 days the token comes back renewed; it replaces the kept one, quietly.
             if let renewed = (try? JSONDecoder().decode(Renewal.self, from: plain))?.token { updated.token = renewed }
-            updated.code = st.code
-            updated.email = st.email
-            updated.emailPrivate = st.emailPrivate
+            // Hidden while this device waits for approval: what was kept stays.
+            if !st.code.isEmpty {
+                updated.code = st.code
+                updated.email = st.email
+                updated.emailPrivate = st.emailPrivate
+            }
             updated.autoJoin = st.autoJoin
             if updated != saved { try? save(updated) }
         } catch let e as AccountError where ["signed_out", "deleted", "retired"].contains(e.code ?? "") {

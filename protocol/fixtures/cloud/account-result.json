@@ -19,6 +19,9 @@
     "plain": "{\"code\":\"7Q4M-2XRT\",\"email\":\"x7k2@privaterelay.appleid.com\",\"emailPrivate\":true,\"autoJoin\":false,\"plan\":\"free\",\"status\":\"active\",\"features\":{\"moveToCloud\":false,\"cloudVouchers\":false},\"maxDevices\":{\"mac\":2,\"mobile\":2},\"hosted\":[{\"aid\":\"kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc\",\"devices\":2,\"uptimeHours\":12.5,\"uptimeBudgetHours\":100}],\"devices\":[{\"did\":\"U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ\",\"name\":\"iPhone\",\"platform\":\"iphone\",\"approvedAt\":1794470400,\"lastUsedAt\":1794470400}],\"assistants\":[{\"aid\":\"kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc\",\"name\":\"Ada\",\"publicJwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"x\",\"y\":\"y\"},\"relayUrl\":\"wss://relay.krewbot.com\",\"place\":\"hosted\",\"lastUsedAt\":1794470400,\"subscription\":{\"state\":\"active\",\"autoRenew\":true,\"endsAt\":1797062400}}],\"approvals\":[{\"id\":\"6f1c2b0e-9d4a-4c8e-b1f2-3a5d7e9c0b17\",\"did\":\"U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ\",\"name\":\"iPad Pro\",\"platform\":\"ipad\",\"createdAt\":1794470400}],\"token\":\"eyJhbGciOiJFUzI1NiJ9.e30.cmVuZXdlZA\"}",
     "renewedToken": "eyJhbGciOiJFUzI1NiJ9.e30.cmVuZXdlZA"
   },
+  "pendingStatus": {
+    "plain": "{\"code\":\"\",\"email\":null,\"emailPrivate\":false,\"autoJoin\":false,\"plan\":\"free\",\"status\":\"active\",\"features\":{\"moveToCloud\":false},\"maxDevices\":{\"mac\":2,\"mobile\":2},\"hosted\":[],\"devices\":[{\"did\":\"\",\"name\":\"iPhone\",\"platform\":\"iphone\",\"approvedAt\":0,\"lastUsedAt\":1794470400},{\"did\":\"\",\"name\":\"iPhone\",\"platform\":\"iphone\",\"approvedAt\":0,\"lastUsedAt\":1794470400}],\"assistants\":[],\"approvals\":[]}"
+  },
   "voucher": {
     "did": "U5vzVsI3nHSo95cMF0iOjnvim9MWW_mJdcMltZVNYYQ",
     "answer": {

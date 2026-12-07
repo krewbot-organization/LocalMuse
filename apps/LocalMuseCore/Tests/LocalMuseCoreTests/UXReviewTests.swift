@@ -141,8 +141,7 @@ final class UXReviewTests: XCTestCase {
     func testAccountWordsNameNoInternals() throws {
         var s = try JSONDecoder().decode(AccountStatus.self, from: statusPlain)
         s.features.moveToCloud = true
-        s.features.cloudVouchers = true
-        XCTAssertEqual(s.enabledFeatures, ["Move to the cloud", "Extra device sign-ins each month"])
+        XCTAssertEqual(s.enabledFeatures, ["Move to the cloud"])
         XCTAssertEqual(AccountError.refused("deleted").errorDescription, "That KrewBot account was deleted.")
     }
 
