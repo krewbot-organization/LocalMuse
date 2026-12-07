@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.2...v1.2.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* a slow model server isn't cut off while it reads a long prompt ([#45](https://github.com/krewbot-organization/LocalMuse/issues/45)) ([0040e23](https://github.com/krewbot-organization/LocalMuse/commit/0040e23480ccef6fa62cf187642bb19011798df0))
+
 ## [1.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.1...v1.2.2) (2026-12-07)
 
 
