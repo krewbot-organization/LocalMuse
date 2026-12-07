@@ -35,6 +35,9 @@ test("an approval whose page closed offers Try again, which asks the agent to re
   const { approval } = await t.host.call("approvals.retry", { id: closed.id });
   expect(approval.offersRetry).toBeUndefined();
   await done;
+  // The reply is out, but its turn still commits the memory wiki: done before this file's server stops (CI: that
+  // commit's git, still running into afterAll, hung the stop for good).
+  await t.app.services.turns.idle(t.mainChatId);
   expect(asked).toContain(`The user asked to try this again: ${action}`);
   expect(asked).toContain("ask for a new approval");
 
