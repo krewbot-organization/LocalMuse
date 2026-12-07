@@ -204,10 +204,13 @@ export class LocalModel {
     });
   }
 
-  /** Not the chosen provider any more: its download or load stops, and it unloads. */
+  /** Not the chosen provider any more: its download or load stops, it unloads, and its error goes. */
   leave() {
     this.pending?.abort.abort();
     this.unload();
+    // Its error isn't the model in use's: Settings would show it under your model server.
+    this.error = undefined;
+    if (this.state === "error") this.set("idle");
   }
 
   private async getReady(signal: AbortSignal): Promise<GateTarget> {

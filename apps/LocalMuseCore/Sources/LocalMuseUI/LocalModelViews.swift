@@ -162,7 +162,8 @@ struct ModelServerFields: View {
                 Label("Saved: \(server.url)", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.secondary)
             }
         }
-        if let problem = error ?? (session.info?.localModel?.state == "error" ? session.info?.localModel?.error : nil) {
+        // Only the server's own: localModel.error is the model on this Mac's.
+        if let problem = error {
             Text(problem).font(.caption).foregroundStyle(MuseTheme.danger)
         }
         Text("An OpenAI-compatible server you run, like Ollama or llama.cpp. Plain http only for addresses on your own network; https for any other.")

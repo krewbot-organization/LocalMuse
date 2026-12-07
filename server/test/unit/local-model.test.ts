@@ -415,6 +415,9 @@ test("a download that can't connect, or a model that stops while loading, says s
     writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
     expect(await lm.ready().catch((e: Error) => e.message)).toBe(MODEL_STOPPED);
     expect(lm.info().error).toBe(MODEL_STOPPED);
+    // Another provider chosen: the error was this Mac's model's, not the new one's.
+    lm.leave();
+    expect([lm.info().state, lm.info().error]).toEqual(["idle", undefined]);
   } finally {
     lm.stop();
     for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
