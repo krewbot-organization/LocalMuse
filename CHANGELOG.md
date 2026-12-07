@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.1.8](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.7...v1.1.8) (2026-12-07)
+
+
+### Features
+
+* **cli:** krewbot sign-in chatgpt ([#40](https://github.com/krewbot-organization/LocalMuse/issues/40)) ([3da7e4a](https://github.com/krewbot-organization/LocalMuse/commit/3da7e4a6b31a8dc71d3c66143d07f61824313169))
+
+
+### Bug Fixes
+
+* a chat keeps its session when OpenCode is slow to come back after a restart ([#50](https://github.com/krewbot-organization/LocalMuse/issues/50)) ([67410d0](https://github.com/krewbot-organization/LocalMuse/commit/67410d099e5cce4e462017574ddfa80efa00df91))
+
+
+### Documentation
+
+* a release's DMG job can wait for a free macOS runner; next release 1.1.8 ([#54](https://github.com/krewbot-organization/LocalMuse/issues/54)) ([38e8643](https://github.com/krewbot-organization/LocalMuse/commit/38e8643b2a7670be4814609de3baf00cc4dba59c))
+
 ## [1.1.7](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.3...v1.1.7) (2026-12-07)
 
 
