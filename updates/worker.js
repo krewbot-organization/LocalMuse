@@ -4,15 +4,19 @@
 //   /dmg/KrewBot-<tag>.dmg         each released version, uploaded once and never changed
 //   /models/<set>/...              voice calls' speech models (design §16), one folder per set, never changed:
 //                                  manifest.json and the files it lists (apps/scripts/voice-models.sh uploads them)
+//   /models/llm/<file>.gguf        "Run on this Mac"'s model weights, uploaded once and never changed
+//                                  (the upload-local-models workflow)
 // Read-only: only the workflow writes to the bucket, with its own R2 token.
 // A model set's file: plain names in folders; "." and ".." segments are refused.
 const MODEL = /^models\/fluidaudio-[0-9a-z.-]+\/(?!(.*\/)?\.\.?(\/|$))[A-Za-z0-9_.+\/-]+$/;
+// A local model's weights: one plain file name.
+const LLM = /^models\/llm\/[A-Za-z0-9][A-Za-z0-9_.+-]*\.gguf$/;
 
 export default {
   async fetch(request, env) {
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
     const key = decodeURIComponent(new URL(request.url).pathname.slice(1));
-    if (!/^((dev|beta|prod)\/appcast\.xml|(beta|prod)\/KrewBot\.dmg|dmg\/KrewBot-v[0-9]+\.[0-9]+\.[0-9]+\.dmg)$/.test(key) && !MODEL.test(key))
+    if (!/^((dev|beta|prod)\/appcast\.xml|(beta|prod)\/KrewBot\.dmg|dmg\/KrewBot-v[0-9]+\.[0-9]+\.[0-9]+\.dmg)$/.test(key) && !MODEL.test(key) && !LLM.test(key))
       return new Response("Not found", { status: 404 });
     const object = request.method === "HEAD" ? await env.UPDATES.head(key) : await env.UPDATES.get(key, { range: request.headers, onlyIf: request.headers });
     if (!object) return new Response("Not found", { status: 404 });
