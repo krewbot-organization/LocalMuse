@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.0...v1.2.1) (2026-12-07)
+
+
+### Features
+
+* encrypt hosted assistants' data volume with their key ([#39](https://github.com/krewbot-organization/LocalMuse/issues/39)) ([d37f324](https://github.com/krewbot-organization/LocalMuse/commit/d37f3240c1842c2b545c1b3b39a15172c9ba5908))
+
 ## [1.2.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.6...v1.2.0) (2026-12-07)
 
 
