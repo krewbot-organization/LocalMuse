@@ -114,6 +114,13 @@ describe("download", () => {
     expect(existsSync(dest) || existsSync(`${dest}.part`)).toBe(false);
   });
 
+  test("a download bigger than the model's size is stopped and its part deleted", async () => {
+    const dest = join(dir, "d.gguf");
+    const err = await download(url(), dest, { ...opts(), size: data.length - 100 }).catch((e: Error) => e.message);
+    expect(err).toContain("bigger than expected");
+    expect(existsSync(dest) || existsSync(`${dest}.part`)).toBe(false);
+  });
+
   test("not started without room for the model and 2 GB", async () => {
     const err = await download(
       url(),
@@ -444,6 +451,7 @@ test("a download without room on the disk ends in an error, not a pause", async 
     activity() {},
   });
   try {
+    lm.choose(undefined); // chosen in Settings → Model: its download may start
     expect(await Promise.race([lm.ready().catch((e: Error) => e.message), Bun.sleep(2000).then(() => "still waiting")])).toBe(NO_ROOM);
     expect([lm.info().state, lm.info().download]).toEqual(["error", undefined]);
   } finally {
@@ -472,6 +480,7 @@ test("a download that can't connect, or a model that stops while loading, says s
     activity() {},
   });
   try {
+    lm.choose(undefined); // chosen in Settings → Model: its download may start
     expect(await lm.ready().catch((e: Error) => e.message)).toBe(UNREACHABLE);
     writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
     expect(await lm.ready().catch((e: Error) => e.message)).toBe(MODEL_STOPPED);
@@ -540,6 +549,7 @@ test("another context, another provider or Delete stops the download under way",
     await Bun.sleep(50);
   };
   try {
+    lm.choose(undefined); // chosen in Settings → Model: its download may start
     const first = lm.ready();
     await until(() => requests === 1);
     context = 131_072; // chosen while the first download runs

@@ -31,8 +31,8 @@ export function freeBytes(dir: string): number {
 
 /**
  * Downloads `url` to `dest` (through `dest.part`, kept between attempts). `size` is the expected size (0: unknown
- * until the server says). Resolves once `dest` is complete and matches `sha256`; a file that doesn't match is
- * deleted and the download fails.
+ * until the server says). Resolves once `dest` is complete and matches `sha256`; a file that doesn't match, or a
+ * download that goes past `size`, is deleted and the download fails.
  */
 export async function download(
   url: string,
@@ -59,10 +59,16 @@ export async function download(
     const length = Number(res.headers.get("content-length") ?? 0);
     const total = length ? have + length : o.size;
     const file = await open(part, have ? "a" : "w");
+    let tooBig = false;
     try {
       let received = have;
       let told = 0;
       for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+        // More than the model's size: never the pinned file, and it could fill the disk.
+        if (o.size && received + chunk.length > o.size) {
+          tooBig = true;
+          break;
+        }
         await file.write(chunk);
         received += chunk.length;
         // About once a second, for ServerInfo.
@@ -74,6 +80,10 @@ export async function download(
       o.onProgress(received, total);
     } finally {
       await file.close();
+    }
+    if (tooBig) {
+      rmSync(part, { force: true });
+      throw new WordsError("The model's download was bigger than expected, so it was stopped and deleted. Try again.");
     }
   }
   const sum = await sha256File(part);

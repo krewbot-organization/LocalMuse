@@ -40,6 +40,13 @@ export const NO_ROOM = "There isn't enough free disk space for the model. Free s
 export const DISK_FILLED = "The disk ran out of space while downloading the model. Free some space, then try again.";
 export const UNREACHABLE = "Couldn't reach the model's download server. It tries again with your next message.";
 export const MODEL_STOPPED = "The model on this Mac stopped. It starts again with your next message.";
+/** The model or its context length doesn't fit this Mac's memory (settings.json changed by hand, or a new list). */
+export const tooBig = (name: string) =>
+  `${name} needs more memory than this Mac has for it. Choose a smaller model or context length in Settings → Model.`;
+/** Its file's SHA-256 was revoked by the model list: it never runs again. */
+export const withdrawn = (name: string) => `${name} was withdrawn and can't run. Choose another model in Settings → Model, then delete it.`;
+/** Only a model chosen in Settings → Model is downloaded. */
+export const notDownloaded = (name: string) => `${name} isn't downloaded. Choose it in Settings → Model to download it.`;
 
 export interface LocalModelDeps {
   dataDir: string;
@@ -65,7 +72,7 @@ export interface LocalModelDeps {
   now?(): number;
   /** This Mac's update channel (dev, beta or prod): its model manifest is read. None: the built-in list only. */
   channel?: string;
-  /** The manifest's signing key (tests); the one compiled in otherwise. */
+  /** The manifest's signing key (tests); the ones compiled in otherwise. */
   manifestKey?: string;
   appVersion?: string;
   fetch?: typeof fetch;
@@ -104,16 +111,25 @@ export class LocalModel {
       dir: this.dir,
       builtIn: BUILT_IN,
       appVersion: d.appVersion ?? VERSION,
-      // Only a Mac runs the model: elsewhere the built-in list is all there is to show.
-      url: () => (d.runsOn() === "mac" ? manifestUrl(d.channel) : undefined),
-      ...(d.manifestKey ? { publicKey: d.manifestKey } : {}),
+      channel: d.channel,
+      // Only a Mac that can run the model (or has it chosen) reads the list: elsewhere the built-in one is all there
+      // is to show.
+      url: () => (d.active() || this.canRun() ? manifestUrl(d.channel) : undefined),
+      ...(d.manifestKey ? { publicKeys: [d.manifestKey] } : {}),
       downloaded: (m) => existsSync(this.file(m)) || existsSync(`${this.file(m)}.part`),
-      inUse: () => (d.active() ? d.modelId() : undefined),
-      changed: () => d.changed(),
+      inUse: () => (d.active() ? this.chosenId() : undefined),
+      // A Mac on its pick with no model named: the pick it had is the one it keeps (a new one is offered).
+      beforeUpdate: () => this.pin(),
+      changed: () => {
+        // A newer list revoked the loaded model's file: it stops now.
+        if (this.loaded && this.revoked(this.loaded.spec)) this.unload();
+        d.changed();
+      },
       ...(d.fetch ? { fetch: d.fetch } : {}),
     });
     // The first launch with the manifest: a Mac on its pick took it as KrewBot's (the apps never asked otherwise).
     if (!this.catalog.existed && d.active() && d.modelId() && d.modelId() === this.pick()?.id) this.catalog.setDefault(d.modelId());
+    this.pin();
 
     this.gate = new LocalGate({
       ready: () => this.ready(),
@@ -137,11 +153,16 @@ export class LocalModel {
     return this.d.now?.() ?? Date.now();
   }
 
+  /** An Apple Silicon Mac with the memory to run a model (the runtime aside). */
+  private canRun(): boolean {
+    const min = (this.d.smallMacs?.() ?? false) ? SMALL_MAC_MIN_MEMORY_GB : MIN_MEMORY_GB;
+    return this.d.runsOn() === "mac" && this.hw.appleSilicon && this.hw.memoryGB >= min;
+  }
+
   /** Why this server can't run a model itself, or undefined when it can. */
   unavailable(): string | undefined {
     const small = this.d.smallMacs?.() ?? false;
-    const min = small ? SMALL_MAC_MIN_MEMORY_GB : MIN_MEMORY_GB;
-    if (this.d.runsOn() !== "mac" || !this.hw.appleSilicon || this.hw.memoryGB < min) return small ? SMALL_MAC_UNAVAILABLE : UNAVAILABLE;
+    if (!this.canRun()) return small ? SMALL_MAC_UNAVAILABLE : UNAVAILABLE;
     if (!this.d.binary) return "This build of KrewBot doesn't include the local model runtime.";
     return undefined;
   }
@@ -154,24 +175,38 @@ export class LocalModel {
     return this.list().models;
   }
 
-  /** This Mac's pick from the list in use. */
+  /** This Mac's pick from the list in use (never a revoked file). */
   private pick() {
-    return recommended(this.list(), this.hw);
+    const list = this.list();
+    return recommended({ ...list, models: list.models.filter((m) => !list.revoked?.includes(m.sha256)) }, this.hw);
+  }
+
+  /** The chosen model's id: settings.json model.model, or with none named the pick this Mac was given. */
+  private chosenId(): string | undefined {
+    return this.d.modelId() || this.catalog.default;
+  }
+
+  /** Run on this Mac chosen with no model named and no pick saved yet: this Mac's pick now is the one it keeps. */
+  private pin() {
+    if (this.d.active() && !this.d.modelId() && !this.catalog.default) {
+      const pick = this.pick();
+      if (pick) this.catalog.setDefault(pick.id);
+    }
   }
 
   /** The model to run: the chosen one, else this Mac's pick. */
   current(): LocalModelSpec | undefined {
-    const id = this.d.modelId();
+    const id = this.chosenId();
     return (id && this.models().find((m) => m.id === id)) || this.pick();
   }
 
   /**
-   * A newer pick for this Mac than the model in use, when that one was KrewBot's earlier pick (never picked by hand):
-   * offered in Settings → Model with Switch, never switched to on its own (it would download unasked).
+   * A newer pick for this Mac than the model in use, when that one was KrewBot's earlier pick (never picked by hand,
+   * or none named): offered in Settings → Model with Switch, never switched to on its own (it would download unasked).
    */
   private newPick(): LocalModelSpec | undefined {
     const pick = this.pick();
-    const id = this.d.modelId();
+    const id = this.chosenId();
     if (!pick || !id || id !== this.catalog.default || pick.id === id) return undefined;
     return fits(pick, this.hw, this.d.context()) ? pick : undefined;
   }
@@ -181,7 +216,7 @@ export class LocalModel {
     this.catalog.start();
   }
 
-  /** Reads the channel's model manifest now. */
+  /** Reads the channel's model manifest now; false: it couldn't (tried again soon). */
   refreshList() {
     return this.catalog.refresh();
   }
@@ -239,6 +274,9 @@ export class LocalModel {
     if (!m) throw RpcError.invalidParams(id ? `There's no model named ${id} to run on this Mac` : UNAVAILABLE);
     if (!fits(m, this.hw, this.d.context()))
       throw RpcError.conflict(`${m.name} is too big for this Mac's memory: it would freeze the Mac.`);
+    if (this.revoked(m)) throw RpcError.conflict(withdrawn(m.name));
+    // Chosen by the person: the one download that may start (none starts on its own).
+    this.catalog.approve(m.sha256);
     return m.id;
   }
 
@@ -260,7 +298,11 @@ export class LocalModel {
    */
   availabilityChanged() {
     if (this.unavailable()) this.leave();
-    else this.prepare();
+    else {
+      this.prepare();
+      // Not read while this Mac couldn't run a model.
+      void this.catalog.refresh();
+    }
     this.d.changed();
   }
 
@@ -311,6 +353,13 @@ export class LocalModel {
     const m = this.current();
     if (!m) throw new Error(UNAVAILABLE);
     const context = this.d.context();
+    // Before anything is downloaded or stopped: what can't run here never starts.
+    if (this.revoked(m) || !fits(m, this.hw, context) || (!existsSync(this.file(m)) && !this.mayDownload(m))) {
+      this.error = this.revoked(m) ? withdrawn(m.name) : !fits(m, this.hw, context) ? tooBig(m.name) : notDownloaded(m.name);
+      log.warn("the model can't get ready", { model: m.id, error: this.error });
+      this.set("error");
+      throw new Error(this.error);
+    }
     const old = this.loaded;
     if (old && (old.spec.id !== m.id || old.context !== context)) {
       // Another model or context: a reply being written on the old one ends first (new calls wait), then
@@ -341,6 +390,7 @@ export class LocalModel {
       signal.throwIfAborted();
       if (sum !== m.sha256) {
         rmSync(this.file(m), { force: true });
+        this.catalog.unapprove(m.sha256);
         throw new WordsError("The model file was damaged, so it was deleted. Choose the model again to download it.");
       }
       const llama = await startLlama({
@@ -389,6 +439,16 @@ export class LocalModel {
       this.set("error");
       throw new Error(this.error, { cause: err });
     }
+  }
+
+  /** Its SHA-256 is on the list's revoked list: it never loads, even kept. */
+  private revoked(m: LocalModelSpec) {
+    return this.list().revoked?.includes(m.sha256) ?? false;
+  }
+
+  /** Chosen by the person in Settings → Model, or its download already under way (a part file). */
+  private mayDownload(m: LocalModelSpec) {
+    return this.catalog.approved(m.sha256) || existsSync(`${this.file(m)}.part`);
   }
 
   private async download(m: LocalModelSpec, signal: AbortSignal) {
@@ -449,6 +509,7 @@ export class LocalModel {
     }
     rmSync(this.file(m), { force: true });
     rmSync(`${this.file(m)}.part`, { force: true });
+    this.catalog.unapprove(m.sha256);
     this.d.changed();
   }
 

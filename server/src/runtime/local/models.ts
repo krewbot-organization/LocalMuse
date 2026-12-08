@@ -21,6 +21,8 @@ export interface LocalModelSpec {
   minMemoryGB: number;
   /** Conversations llama-server keeps at once (its slots). */
   slots: number;
+  /** Memory per token of context (KV cache and compute buffers); BYTES_PER_TOKEN when not given. */
+  bytesPerToken?: number;
   note?: string;
   /** llama-server's --reasoning: "off" answers without thinking first. */
   reasoning?: "off";
@@ -76,10 +78,10 @@ const OUTPUT_TOKENS = 8192;
 export const CONTEXT_CHOICES = [65_536, 131_072] as const;
 export const DEFAULT_CONTEXT = 65_536;
 /**
- * Memory per token of context, rough (KV cache and compute buffers): Gemma 4 26B at 2×64k took 18.1 GB with its
- * 14.4 GB of weights.
+ * Memory per token of context, rough (KV cache and compute buffers), for a model whose entry doesn't say: Gemma 4 26B
+ * at 2×64k took 18.1 GB with its 14.4 GB of weights.
  */
-const BYTES_PER_TOKEN = 28_000;
+export const BYTES_PER_TOKEN = 28_000;
 
 /** The limits OpenCode is told for a model the person runs: so it compacts before the context runs out. */
 export function localModelLimits(context: number): { context: number; output: number } {
@@ -135,6 +137,6 @@ export function recommended(list: ModelList, hw: Hardware): LocalModelSpec | und
  * swaps and freezes the Mac.
  */
 export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
-  m.sizeBytes + context * m.slots * BYTES_PER_TOKEN <= hw.gpuLimitBytes;
+  m.sizeBytes + context * m.slots * (m.bytesPerToken ?? BYTES_PER_TOKEN) <= hw.gpuLimitBytes;
 /** The tier's pick or a smaller one; a bigger one that fits gets a warning. */
 export const advised = (m: LocalModelSpec, hw: Hardware) => m.minMemoryGB <= hw.memoryGB;

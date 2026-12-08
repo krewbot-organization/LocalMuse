@@ -19,7 +19,13 @@ const LLM_MANIFEST = /^models\/llm\/(dev|beta|prod)\/manifest\.json(\.sig)?$/;
 export default {
   async fetch(request, env) {
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
-    const key = decodeURIComponent(new URL(request.url).pathname.slice(1));
+    let key;
+    try {
+      key = decodeURIComponent(new URL(request.url).pathname.slice(1));
+    } catch {
+      // A malformed percent-encoding (e.g. /%E0%A4%A): no such file, not a server error.
+      return new Response("Not found", { status: 404 });
+    }
     if (!/^((dev|beta|prod)\/appcast\.xml|(beta|prod)\/KrewBot\.dmg|dmg\/KrewBot-v[0-9]+\.[0-9]+\.[0-9]+\.dmg)$/.test(key) && !MODEL.test(key) && !LLM.test(key) && !LLM_MANIFEST.test(key))
       return new Response("Not found", { status: 404 });
     const object = request.method === "HEAD" ? await env.UPDATES.head(key) : await env.UPDATES.get(key, { range: request.headers, onlyIf: request.headers });
