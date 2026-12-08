@@ -167,20 +167,20 @@ final class ServerController {
         }
     }
 
-    /// This Mac's own assistant's connection dropped (`error`). A server this app started tells it by exiting; one
+    /// This Mac's own assistant's connection dropped. A server this app started tells it by exiting; one
     /// it found running (another copy's, left when that copy quit) just goes. So when nothing answers on the port,
     /// it starts again as after an exit, never stopping another copy's server (HostProof.restartsAfterDrop).
-    func connectionDropped(_ error: ConnectionError, hostMode: Bool) {
+    func connectionDropped(hostMode: Bool) {
         func restarts(answering: Bool) -> Bool {
-            HostProof.restartsAfterDrop(error, hostMode: hostMode, running: status == .running, stopping: stopping,
+            HostProof.restartsAfterDrop(hostMode: hostMode, running: status == .running, stopping: stopping,
                                         ownProcessRunning: process?.isRunning == true, answering: answering)
         }
         guard restarts(answering: false) else { return }
         let gen = generation
         Task {
-            // A busy server may miss one check: three, a second apart.
+            // A busy or briefly blocked server may miss a check: three, 5 s each, a second apart.
             for _ in 0..<3 {
-                if await health() != nil { return }
+                if await health(timeout: 5) != nil { return }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
             guard gen == generation, restarts(answering: false) else { return }
@@ -266,9 +266,9 @@ final class ServerController {
         return String(cString: buffer)
     }
 
-    private func health() async -> String? {
+    private func health(timeout: TimeInterval = 1) async -> String? {
         var r = URLRequest(url: baseURL.appendingPathComponent("health"))
-        r.timeoutInterval = 1
+        r.timeoutInterval = timeout
         guard let (data, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
               let body = try? JSONDecoder().decode([String: AnyCodableValue].self, from: data),
               case .string(let id) = body["serverId"] else { return nil }

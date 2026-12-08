@@ -270,7 +270,7 @@ final class AppModel {
         } onChange: { [weak self, weak session] in
             Task { @MainActor in
                 guard let self, let session, self.assistants.sessions.contains(where: { $0 === session }) else { return }
-                if case .offline(let e) = session.state { self.server.connectionDropped(e, hostMode: self.mode == .host) }
+                if case .offline = session.state { self.server.connectionDropped(hostMode: self.mode == .host) }
                 self.watchHostConnection(session)
             }
         }
