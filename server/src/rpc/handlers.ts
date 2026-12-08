@@ -9,6 +9,7 @@ import type { VaultInput } from "../vault/vault.ts";
 import type { Connector } from "../protocol/models.ts";
 import { PAGE_FILES } from "../memory/wiki.ts";
 import { BAD_PROOF_MESSAGE, RpcError } from "../core/errors.ts";
+import { COMPILED, NO_CHROMIUM_MAC } from "../browser/browsers.ts";
 import { toConversation } from "../friends/friends.ts";
 import type { PublicJwk } from "../protocol/http.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
@@ -619,6 +620,7 @@ export function buildRouter(s: Services): RpcRouter {
     return { info: s.info() };
   });
   r.on("settings.setBrowser", ({ engine }) => {
+    if (engine === "chromium" && COMPILED) throw RpcError.invalidParams(NO_CHROMIUM_MAC);
     s.settings.file.update((d) => void (d.browser = { ...d.browser, engine }));
     return { info: s.info() };
   });
