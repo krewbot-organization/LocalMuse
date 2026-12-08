@@ -31,6 +31,8 @@ struct MadeCards: View {
 private struct MadeCardFrame<Preview: View, Icon: View>: View {
     let title: String
     let kind: String
+    /// Room on the right for the card's buttons (MadeCardMenu): the … alone, or share and ….
+    var buttons = 1
     @ViewBuilder let preview: () -> Preview
     @ViewBuilder let icon: () -> Icon
 
@@ -52,8 +54,7 @@ private struct MadeCardFrame<Preview: View, Icon: View>: View {
                 }
                 Spacer(minLength: 0)
             }
-            // Room on the right for the card's … (MadeCardMenu).
-            .padding(.leading, 12).padding(.trailing, 40).padding(.top, 6).padding(.bottom, 10)
+            .padding(.leading, 12).padding(.trailing, 6 + 36 * CGFloat(buttons)).padding(.top, 6).padding(.bottom, 10)
         }
         #if os(macOS)
         .frame(width: MadeCardStyle.width, alignment: .leading)
@@ -66,12 +67,30 @@ private struct MadeCardFrame<Preview: View, Icon: View>: View {
     }
 }
 
-/// The … at the end of a card's name row (Muse's), outside the card's button so it opens its own menu.
+/// The … at the end of a card's name row (Muse's), outside the card's button so it opens its own menu; for a file, a
+/// share button (just its symbol) before it.
 private struct MadeCardMenu<Items: View>: View {
     let label: String
+    var share: URL?
     @ViewBuilder let items: () -> Items
 
     var body: some View {
+        HStack(spacing: 0) {
+            if let share {
+                ShareLink(item: share) {
+                    Image(systemName: "square.and.arrow.up").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(MuseTheme.ink.opacity(0.55))
+                        .frame(width: 36, height: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Share \(share.lastPathComponent)")
+            }
+            menu
+        }
+        .padding(.trailing, 6).padding(.bottom, 7)
+    }
+
+    private var menu: some View {
         Menu(content: items) {
             Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.secondary)
@@ -82,7 +101,6 @@ private struct MadeCardMenu<Items: View>: View {
         #endif
         // Gray, as Muse's (a menu's label takes the accent color otherwise).
         .tint(MuseTheme.ink.opacity(0.55))
-        .padding(.trailing, 6).padding(.bottom, 7)
         .accessibilityLabel(label)
     }
 }
@@ -132,11 +150,10 @@ private struct MadeSpaceCard: View {
         }
         .buttonStyle(MuseTileButtonStyle())
         .disabled(space == nil)
-        // Muse's … on the card: open it, pin it to the sidebar.
+        // Muse's … on the card (a tap on the card opens it): pin it to the sidebar.
         .overlay(alignment: .bottomTrailing) {
             if let space {
                 MadeCardMenu(label: "\(title) options") {
-                    Button("Open", systemImage: "arrow.up.left.and.arrow.down.right") { open() }
                     Button(space.pinned ? "Unpin from the sidebar" : "Pin to the sidebar", systemImage: space.pinned ? "pin.slash" : "pin") {
                         Task { try? await session.setSpacePinned(name, pinned: !space.pinned) }
                     }
@@ -233,12 +250,14 @@ private struct MadeFileCard: View {
     @State private var missing = false
     @State private var opened: URL?
     @State private var opening = false
+    /// The file, downloaded for its picture: what the share button sends.
+    @State private var local: URL?
 
     private var ext: String { (item.title as NSString).pathExtension.uppercased() }
 
     var body: some View {
         Button(action: open) {
-            MadeCardFrame(title: item.title, kind: missing ? "\(kindName) · deleted" : kindName) {
+            MadeCardFrame(title: item.title, kind: missing ? "\(kindName) · deleted" : kindName, buttons: local == nil ? 1 : 2) {
                 ZStack {
                     MuseTheme.wash.opacity(0.6)
                     if let thumbnail {
@@ -258,11 +277,10 @@ private struct MadeFileCard: View {
         }
         .buttonStyle(MuseTileButtonStyle())
         .disabled(missing || opening)
-        // Muse's … on the card: open it, or find it in the Library.
+        // Muse's … on the card (a tap on the card opens it), and a share button beside it once the file is here.
         .overlay(alignment: .bottomTrailing) {
             if !missing {
-                MadeCardMenu(label: "\(item.title) options") {
-                    Button("Open", systemImage: "doc.text.magnifyingglass") { open() }
+                MadeCardMenu(label: "\(item.title) options", share: local) {
                     Button("Show in Library", systemImage: "books.vertical") { navigate?(.library) }
                 }
             }
@@ -278,8 +296,11 @@ private struct MadeFileCard: View {
                                                   types: .thumbnail) {
                 thumbnail = image
                 missing = false
+                local = try? await session.downloadLibraryItem(li)
             } else if (try? await session.library())?.contains(where: { $0.id == li.id }) == false {
                 missing = true
+            } else {
+                local = try? await session.downloadLibraryItem(li)
             }
         }
         .sheet(isPresented: .init(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
