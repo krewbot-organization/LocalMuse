@@ -1081,7 +1081,7 @@ extension AccountTests {
         let account = KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in
             if url.path.hasSuffix("approvals/ask") {
                 gate.asks += 1
-                if gate.asks == 1 { await withCheckedContinuation { gate.waiting = $0 } }
+                if gate.asks == 2 { await withCheckedContinuation { gate.waiting = $0 } }
             }
             return try cloud.post(url, body)
         }), keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
@@ -1091,10 +1091,12 @@ extension AccountTests {
         join.have = { [] }
         join.join = { _, _, _ in throw RelayError.refused("approval_needed") }
         try await account.signIn()
+        try await join.add("A") // asked once, denied: its row waits for a tap
+        XCTAssertEqual(gate.asks, 1)
         let first = Task { await join.askAgain() }
         for _ in 0..<200 where gate.waiting == nil { try await Task.sleep(nanoseconds: 5_000_000) }
         await join.askAgain() // the second tap: denied answers would come back at once and its join would ask again
-        XCTAssertEqual(gate.asks, 1)
+        XCTAssertEqual(gate.asks, 2, "the first tap's ask only")
         gate.waiting?.resume()
         await first.value
     }
