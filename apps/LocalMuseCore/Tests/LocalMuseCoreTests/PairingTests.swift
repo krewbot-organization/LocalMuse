@@ -138,6 +138,19 @@ final class PairingTests: XCTestCase {
         XCTAssertFalse(try status(#"{"url":"wss://r","aid":"a","link":"ready","registeredBy":"device","retry":{"at":1,"error":"device_limit"}}"#).pastMonthlyLimit)
     }
 
+    @MainActor
+    func testARefusedVoucherIsntOfferedAgain() async throws {
+        // Relay without vouchers yet, account out of them, suspended: Try again stops, the tailnet stays.
+        let s = Session(credentials: ServerCredentials(serverId: "s", name: "Muse", token: "t", addresses: ["ws://127.0.0.1:1"], fingerprint: "f"))
+        let past = try JSONDecoder().decode(RelayStatus.self, from: Data(#"{"url":"wss://r","aid":"a","link":"off","byDevice":true,"retry":{"at":1,"error":"device_limit"}}"#.utf8))
+        XCTAssertTrue(s.canJoinRelayNow(past, signedIn: true))
+        do {
+            _ = try await s.joinRelayNow(past) { _ in throw AccountError.refused("no_vouchers") }
+            XCTFail("joined")
+        } catch {}
+        XCTAssertFalse(s.canJoinRelayNow(past, signedIn: true))
+    }
+
     /// A plain ws:// address is used only on this device: elsewhere the token would go in the clear, unpinned.
     func testPlainAddressesOnlyOnThisDevice() {
         let c = ServerCredentials(serverId: "s", name: "KrewBot", token: "t", addresses: ["ws://192.168.1.20:7777", "http://mac.local:7777", "ws://127.0.0.1:7777", "wss://192.168.1.20:7777"], fingerprint: "f")

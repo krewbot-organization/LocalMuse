@@ -2068,17 +2068,30 @@ public final class Session {
         return try? await joinRelayNow(s)
     }
 
-    /// Whether the Mac running it can try its own relay join now (`joinRelayNow`).
-    public func canJoinRelayNow(_ s: RelayStatus) -> Bool {
-        thisDeviceIsHost && (s.joinCanBeTriedNow || (s.pastMonthlyLimit && KrewBotAccount.shared.signedIn))
+    /// Whether the Mac running it can try its own relay join now (`joinRelayNow`). Past the month's limit, only until
+    /// a voucher was refused (relay without vouchers yet, the account out of them, suspended): then its tailnet.
+    public func canJoinRelayNow(_ s: RelayStatus, signedIn: Bool? = nil) -> Bool {
+        thisDeviceIsHost && (s.joinCanBeTriedNow || (s.pastMonthlyLimit && (signedIn ?? KrewBotAccount.shared.signedIn) && !voucherRefused))
     }
+
+    /// A vouched join past the month's limit failed this launch: Try again isn't offered for it any more.
+    public private(set) var voucherRefused = false
 
     /// The Mac running it joins the relay now with a fresh DeviceCheck token; past the month's limit, with the
     /// voucher of the KrewBot account it's signed in to, for its assistant's aid.
-    public func joinRelayNow(_ s: RelayStatus) async throws -> RelayStatus {
-        let voucher = s.pastMonthlyLimit ? try await KrewBotAccount.shared.voucher(did: s.aid) : nil
-        let token = try await SystemAttestation().deviceCheckToken()
-        return try await conn().relayRegisterDevice(deviceCheck: token.base64EncodedString(), voucher: voucher)
+    public func joinRelayNow(_ s: RelayStatus, voucher: ((String) async throws -> String)? = nil) async throws -> RelayStatus {
+        guard s.pastMonthlyLimit else {
+            let token = try await SystemAttestation().deviceCheckToken()
+            return try await conn().relayRegisterDevice(deviceCheck: token.base64EncodedString())
+        }
+        do {
+            let v = try await (voucher ?? KrewBotAccount.shared.voucher)(s.aid)
+            let token = try await SystemAttestation().deviceCheckToken()
+            return try await conn().relayRegisterDevice(deviceCheck: token.base64EncodedString(), voucher: v)
+        } catch {
+            if !(error is AttestError) { voucherRefused = true } // Apple unreachable isn't the voucher's refusal
+            throw error
+        }
     }
 
     public func setCheckIn(enabled: Bool? = nil, startHour: Int? = nil, endHour: Int? = nil, everyHours: Int? = nil) async throws {

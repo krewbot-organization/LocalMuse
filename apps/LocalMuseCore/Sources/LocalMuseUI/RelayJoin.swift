@@ -40,7 +40,7 @@ struct RelayJoinStep: View {
     /// The Mac running it couldn't reach Apple or the relay for its own join, or its KrewBot account can vouch for
     /// it past the month's limit: it can try now.
     private var canTryAgain: Bool {
-        current.map(session.canJoinRelayNow) ?? false
+        current.map { session.canJoinRelayNow($0) } ?? false
     }
 
     var body: some View {
@@ -60,7 +60,9 @@ struct RelayJoinStep: View {
                             .accessibilityIdentifier("relay.tryAgain")
                         if retrying { ProgressView().controlSize(.small) }
                     }
-                } else if session.thisDeviceIsHost {
+                }
+                // Under Try again too: a try that keeps failing mustn't be the only way.
+                if session.thisDeviceIsHost {
                     TailscaleCard(session: session)
                     if let onTailnetReady {
                         // The server decides: it makes the code once a tailnet address is listed, or says why not.
