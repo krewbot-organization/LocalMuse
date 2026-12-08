@@ -4,7 +4,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Approvals, GRANT_TTL_MS, PAGE_CLOSED, RETRY_WINDOW_MS } from "../../src/approvals/approvals.ts";
+import { Approvals, GRANT_LAPSED, GRANT_TTL_MS, PAGE_CLOSED, RETRY_WINDOW_MS } from "../../src/approvals/approvals.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
 
@@ -76,7 +76,7 @@ test("an upgrade doesn't tell the agent that approvals it had long left unused l
   const approvals = new Approvals(db, new EventHub(db));
   approvals.tick();
   expect(approvals.get(old)).toMatchObject({ status: "expired" });
-  expect(approvals.get(old).expiredReason).toBeUndefined();
+  expect(approvals.get(old).expiredReason).toBe(GRANT_LAPSED);
   expect(approvals.get(recent).status).toBe("approved");
   expect(approvals.get(friend).status).toBe("approved");
   expect(approvals.takeAgentNotes("c")).toEqual([]);

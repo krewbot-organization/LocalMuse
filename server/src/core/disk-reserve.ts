@@ -13,7 +13,11 @@ const log = logger("disk-reserve");
 export const RESERVE_BYTES = 64 * 1024 * 1024;
 /** What the person is told when a start needed the reserve. */
 export const STORAGE_FULL_TEXT =
-  "Storage is full: delete files you don't need, or upgrade your plan for more (the account's owner can, in Settings → Plan).";
+  "Your assistant's disk is full: ask it to delete files it no longer needs in its workspace (downloads, old projects), or upgrade your plan for more (the account's owner can, in Settings → Plan).";
+/** The reserve's file on the volume; the container's entrypoint frees it too (container/Dockerfile). */
+export const RESERVE_FILE = ".disk-reserve";
+/** Left by the entrypoint when it freed the reserve before the server started: the start tells the person. */
+export const RELEASED_FILE = ".disk-reserve-released";
 
 /** Whether an error is the disk being full (a file write's ENOSPC, SQLite's SQLITE_FULL). */
 export function diskFull(err: unknown): boolean {
@@ -29,12 +33,20 @@ export class DiskReserve {
     private readonly dir: string,
     statfs?: (path: string) => { free: number },
   ) {
-    this.path = join(dir, ".disk-reserve");
+    this.path = join(dir, RESERVE_FILE);
     this.statfs = statfs ?? ((p) => ((s) => ({ free: s.bavail * s.bsize }))(statfsSync(p)));
   }
 
-  /** At start: the disk is (nearly) full and there's a reserve: it goes, so the start can write. True if it went. */
+  /**
+   * At start: the disk is (nearly) full and there's a reserve: it goes, so the start can write. True if it went, or
+   * the entrypoint freed it already (before the storage folder's mount wrote there).
+   */
   releaseIfFull(): boolean {
+    const marker = join(this.dir, RELEASED_FILE);
+    if (existsSync(marker)) {
+      rmSync(marker, { force: true });
+      return true;
+    }
     if (!existsSync(this.path)) return false;
     let free: number;
     try {

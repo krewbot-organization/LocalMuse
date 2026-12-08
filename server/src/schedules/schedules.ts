@@ -166,7 +166,8 @@ export class Schedules {
         const chat = this.chats.exists(r.chat_id) ? r.chat_id : this.chats.mainChatId();
         const m = this.chats.addMessage(chat, "agent", [], "streaming");
         m.status = "error";
-        m.error = `The scheduled task "${r.title}" was stopped: KrewBot stopped during its run ${RESUME_TRIES + 1} times in a row. It runs again at its next time.`;
+        const again = "at" in (JSON.parse(r.spec) as ScheduleWhen) ? "" : " It runs again at its next time.";
+        m.error = `The scheduled task "${r.title}" was stopped: KrewBot stopped during its run ${RESUME_TRIES + 1} times in a row.${again}`;
         this.chats.updateMessage(m);
         continue;
       }
@@ -325,8 +326,11 @@ export class Schedules {
         this.events.publish({ type: "schedule.deleted", scheduleId: s.id });
       } else {
         this.db
-          .query("UPDATE schedules SET next_run_at = ?, last_run_at = ?, owed_at = ?, owed_tries = 0 WHERE id = ?")
-          .run(next ?? null, now, task ? row.next_run_at : null, s.id);
+          // A new run counts its own cut-offs; one whose run is going (resumed at start) keeps its count.
+          .query(
+            "UPDATE schedules SET next_run_at = ?, last_run_at = ?, owed_at = ?, owed_tries = CASE WHEN ? THEN owed_tries ELSE 0 END WHERE id = ?",
+          )
+          .run(next ?? null, now, task ? row.next_run_at : null, this.running.has(s.id) ? 1 : 0, s.id);
         this.publish(s.id);
       }
       if (task) runs.push(this.runTask(s));

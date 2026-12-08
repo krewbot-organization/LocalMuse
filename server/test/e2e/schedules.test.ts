@@ -159,8 +159,14 @@ describe("schedules", () => {
     // Each start runs it again and counts it; the server "crashes" before each finishes.
     const tries = () => (db.query("SELECT owed_tries FROM schedules WHERE id = ?").get(s.id) as { owed_tries: number }).owed_tries;
     for (const n of [1, 2]) {
-      t.fake.enqueueWorker({ text: "cut off again" });
+      t.fake.enqueueWorker({ text: "cut off again", chunkDelayMs: 200 });
       const again = schedules.resumeOwed();
+      // Its next time comes while the resumed run goes: that doesn't start its count again.
+      if (n === 1) {
+        now = localToInstant("2026-11-07T12:30", NY);
+        await schedules.tick();
+        expect(tries()).toBe(1);
+      }
       schedules.stop();
       await again;
       await t.app.services.turns.idle(chat.id);
@@ -172,7 +178,15 @@ describe("schedules", () => {
     expect(db.query("SELECT owed_at FROM schedules WHERE id = ?").get(s.id)).toEqual({ owed_at: null });
     const last = (await t.host.call("messages.list", { chatId: chat.id })).messages.at(-1)!;
     expect(last.error).toContain('The scheduled task "Crashy" was stopped');
+    expect(last.error).toContain("It runs again at its next time.");
     await t.host.call("schedules.delete", { id: s.id });
+    // A one-time task stopped so has no next time: it doesn't say it has.
+    const once = await agentCreates(chat.id, { kind: "task", title: "Once", prompt: "Do it", at: "2026-11-08T09:00" });
+    db.run("UPDATE schedules SET owed_at = ?, owed_tries = 2 WHERE id = ?", [now, once.id]);
+    await schedules.resumeOwed();
+    const said = (await t.host.call("messages.list", { chatId: chat.id })).messages.at(-1)!.error!;
+    expect(said).toContain('The scheduled task "Once" was stopped');
+    expect(said).not.toContain("runs again");
   }, 120_000);
 
   test("the agent lists, changes and deletes schedules; bad timing is explained to it", async () => {

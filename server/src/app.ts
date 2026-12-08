@@ -1561,6 +1561,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     modelEndpoint: () => modelAccess.endpoint(),
     hold: (reason) => clock.hold(reason),
     guests: () => account.mirror().guests,
+    diskFull: () => {
+      if (reserve.release()) notify(STORAGE_FULL_TEXT, "warning");
+    },
     agentNotes: (chatId) => {
       // Friends off: their notes wait (dormant) until it's back on.
       const fromFriends = friendsOn() ? (friendNotes.get(chatId) ?? []) : [];

@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChatStore } from "../../src/chats/chat-store.ts";
-import { STORAGE_FULL_TEXT } from "../../src/core/disk-reserve.ts";
+import { TurnRunner } from "../../src/turns/turn-runner.ts";
+import { RELEASED_FILE, STORAGE_FULL_TEXT } from "../../src/core/disk-reserve.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 
 const homes: string[] = [];
@@ -68,6 +69,40 @@ test("with room, the reserve stays and nothing is said", async () => {
     expect(existsSync(reserve)).toBe(true);
     expect(await told(t)).toBe(false);
   } finally {
+    await t.stop();
+  }
+}, 60_000);
+
+test("the container freed the reserve before the start (its storage folder's mount): the start tells the person", async () => {
+  const { home, reserve } = homeWithReserve();
+  rmSync(reserve);
+  writeFileSync(join(home, "data", RELEASED_FILE), "");
+  const t = await startTestServer({ onMac: false, home, statfs: () => ({ free: 10 * 1024 ** 3 }) });
+  try {
+    expect(await told(t)).toBe(true);
+    expect(existsSync(join(home, "data", RELEASED_FILE))).toBe(false);
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
+test("a turn whose write fails for want of space releases the reserve and tells the person", async () => {
+  const { home, reserve } = homeWithReserve();
+  const t = await startTestServer({ onMac: false, home, statfs: () => ({ free: 10 * 1024 ** 3 }) });
+  const proto = TurnRunner.prototype as unknown as { buildPrompt: (...a: unknown[]) => unknown };
+  const build = proto.buildPrompt;
+  proto.buildPrompt = () => {
+    throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+  };
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: `sk-ant-oat01-${"x".repeat(80)}` });
+    expect(existsSync(reserve)).toBe(true);
+    const reply = await t.ask(t.mainChatId, "hello");
+    expect(reply.error).toContain("the storage is full");
+    expect(existsSync(reserve)).toBe(false);
+    expect(await told(t)).toBe(true);
+  } finally {
+    proto.buildPrompt = build;
     await t.stop();
   }
 }, 60_000);

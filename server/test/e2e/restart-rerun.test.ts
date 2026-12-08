@@ -232,35 +232,75 @@ test("queued live behind a running turn, each person's messages run as their own
   }
 }, 60_000);
 
-test("a worker's result is answered in a turn of its person's, ahead of what's queued: never taken by another's turn", async () => {
+test("a worker's result wakes the agent as the latest ended worker's person; one that came during a turn went into it", async () => {
   const t = await startTestServer({ onMac: false });
   try {
     await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
-    const { chats, turns } = t.app.services;
+    const { chats, turns, db } = t.app.services;
     const chatId = (await t.host.call("chats.create", { title: "Woken" })).chat.id;
     type Host = { started(w: object): { end(status: string, summary: string): void }; woke(): void };
     const host = (turns as unknown as { workerHost(chatId: string, engine: string): Host }).workerHost(chatId, "claude");
-    // A guest's worker and then the owner's end, each waking the agent.
-    for (const [asker, taskId] of [
-      ["guest-account", "t1"],
-      ["", "t2"],
-    ] as const) {
+    const start = (asker: string, title: string) => {
       chats.setAsker(chatId, asker);
-      host.started({ taskId, title: taskId, brief: "b" }).end("completed", "done");
-    }
+      return host.started({ taskId: title, title, brief: "b" });
+    };
+    const notes = (title: string) =>
+      (db.query("SELECT parts FROM messages WHERE chat_id = ? AND hidden = 1").all(chatId) as Array<{ parts: string }>).filter((r) =>
+        r.parts.includes(`The worker \\"${title}\\"`),
+      ).length;
+    // A guest's worker ends while the owner's turn runs: its result goes into that turn (no wake, no note).
+    const guests = start("guest-account", "Guest's");
+    t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
+    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
+    guests.end("completed", "done");
+    await turns.idle(chatId);
+    expect(notes("Guest's")).toBe(0);
+    // Then two end together, the owner's last: the one wake is the owner's (the latest), not a turn behind.
+    start("guest-account", "Another guest's").end("completed", "done");
+    start("", "Owner's").end("completed", "done");
+    expect(notes("Owner's")).toBe(1);
     const askers: string[] = [];
     const setAsker = chats.setAsker.bind(chats);
     chats.setAsker = (id, asker) => (id === chatId && askers.push(asker), setAsker(id, asker));
-    t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 }, { text: "ok" });
-    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
-    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
-    turns.send(chatId, "second", [], undefined, undefined, undefined, undefined, "");
-    host.woke();
     host.woke();
     await turns.idle(chatId);
-    // The owner's running turn; then the guest's woken reply alone, before the owner's queued message (which takes the
-    // owner's woken reply, the same person's).
-    expect(askers).toEqual(["", "guest-account", ""]);
+    expect(askers).toEqual([""]);
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
+test("a guest's go-ahead starts its minutes in the guest's turn; a removed guest's approval runs nothing", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { chats, turns, approvals, db } = t.app.services;
+    const env = (turns as unknown as { env: { guests: () => string[] } }).env;
+    env.guests = () => ["guest-account"];
+    const chatId = (await t.host.call("chats.create", { title: "Shared" })).chat.id;
+    const ask = (key: string) => {
+      chats.setAsker(chatId, "guest-account");
+      const a = approvals.queue(chatId, "Bash", key, "Deploy");
+      chats.setAsker(chatId, ""); // the owner wrote since
+      return a;
+    };
+    const grantFrom = (id: number) =>
+      (db.query("SELECT grant_from FROM approvals WHERE id = ?").get(id) as { grant_from: number | null }).grant_from;
+    const a = ask("k1");
+    t.fake.enqueue({ text: "Deploying." });
+    approvals.decide(a.id, "approve");
+    await turns.idle(chatId);
+    expect(chats.askerOf(chatId)).toBe("guest-account");
+    expect(grantFrom(a.id)).not.toBeNull();
+    // Removed meanwhile: approved by someone else, it expires and nothing runs as them.
+    env.guests = () => [];
+    const b = ask("k2");
+    const before = t.fake.mainRequests.length;
+    approvals.decide(b.id, "approve");
+    await turns.idle(chatId);
+    expect(t.fake.mainRequests.length).toBe(before);
+    expect(approvals.get(b.id)).toMatchObject({ status: "expired", expiredReason: "its person is no longer on this assistant" });
   } finally {
     await t.stop();
   }
@@ -286,6 +326,8 @@ test("a worker's result the agent hadn't answered yet survives a restart: it's r
     await turns.resumeQueued();
     await turns.idle(chatId);
     expect(t.fake.mainRequests.at(-1)!.lastUser).toContain('The worker "Flights" finished. Its report:\nFound 3 flights');
+    // What it read is from outside, as it was live: what sends data out asks.
+    expect(t.app.services.approvals.afterUntrusted(chatId)).toBe(true);
   } finally {
     await t.stop();
   }

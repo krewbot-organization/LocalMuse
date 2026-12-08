@@ -409,6 +409,17 @@ export class Approvals {
     );
   }
 
+  /** An approval that can't apply any more (pending or approved): Expired, with why; the agent isn't told. */
+  drop(id: number, reason: string): Approval {
+    return this.publish(
+      this.db
+        .query(
+          "UPDATE approvals SET status = 'expired', decided_at = coalesce(decided_at, ?), expired_reason = ?, told_agent = 1 WHERE id = ? RETURNING *",
+        )
+        .get(this.now(), reason, id) as Row,
+    );
+  }
+
   /**
    * The user tapped Try again on a card that expired because its page closed (owner, 2026-12-05): `start` asks the
    * agent to redo that step (a fresh page, a new approval); once it has, the card is marked, so it's offered once.

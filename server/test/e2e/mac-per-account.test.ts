@@ -49,6 +49,8 @@ beforeAll(async () => {
   t = await startTestServer();
   // Hosted, on the owner's account (as a policy would say).
   (t.app.services.account as unknown as { d: { hosted: () => { ownerHash: string } } }).d.hosted = () => ({ ownerHash: OWNER_OH });
+  // Sam is a guest on it (a removed guest's approvals run nothing).
+  t.app.services.db.query("INSERT INTO account_trust (oh, role, set_at) VALUES (?, 'guest', ?)").run(GUEST_OH, Math.floor(Date.now() / 1000));
   ownerMac = await device("Lee's Mac", "mac", OWNER_OH);
   guestMac = await device("Sam's Mac", "mac", GUEST_OH);
   guestPhone = await device("Sam's iPhone", "iphone", GUEST_OH);

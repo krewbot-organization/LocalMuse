@@ -1,10 +1,10 @@
 // A full volume on a hosted assistant: the reserve kept on it goes at start so KrewBot can start, and comes back once
 // there's room (decided 2026-12-08). The disk's free space is played by the test.
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DiskReserve, RESERVE_BYTES, diskFull } from "../../src/core/disk-reserve.ts";
+import { join, resolve } from "node:path";
+import { DiskReserve, RESERVE_BYTES, RESERVE_FILE, diskFull } from "../../src/core/disk-reserve.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "disk-reserve-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -31,4 +31,34 @@ test("a write that failed for want of space is recognized, from a file or from S
   expect(diskFull(Object.assign(new Error("no space left on device"), { code: "ENOSPC" }))).toBe(true);
   expect(diskFull(Object.assign(new Error("database or disk is full"), { code: "SQLITE_FULL" }))).toBe(true);
   expect(diskFull(new Error("no such table"))).toBe(false);
+});
+
+// The container's entrypoint frees it before the storage folder's mount writes on the volume (container/Dockerfile).
+const ENTRY = readFileSync(resolve(import.meta.dir, "../../../container/Dockerfile"), "utf8");
+const line = ENTRY.split("\n").find((l) => l.includes(`[ -e /data/${RESERVE_FILE} ]`))!;
+
+test("the entrypoint frees the reserve before the storage folder's mount, on a full volume only, hosted only", () => {
+  expect(ENTRY.indexOf(line)).toBeLessThan(ENTRY.indexOf("storage.sh; then"));
+  expect(ENTRY.indexOf(line)).toBeGreaterThan(ENTRY.indexOf("volume.sh || exit 1"));
+  // The shell line as the image writes it, on a folder of the test's, with df played by the test.
+  const script = line.trim().replace(/^'/, "").replace(/' \\$/, "").replaceAll(`'"'"'`, "'");
+  const run = (availKb: number, hosted: boolean) => {
+    const d = mkdtempSync(join(dir, "entry-"));
+    const bin = join(d, "bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "df"),
+      `#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "x 1000000 0 ${availKb} 1% /data"\n`,
+    );
+    chmodSync(join(bin, "df"), 0o755);
+    writeFileSync(join(d, RESERVE_FILE), "r");
+    const r = Bun.spawnSync(["sh", "-c", script.replaceAll("/data", d)], {
+      env: { PATH: `${bin}:${process.env.PATH}`, ...(hosted ? { KREWBOT_HOSTED: "1" } : {}) },
+    });
+    expect(r.exitCode).toBe(0);
+    return { reserve: existsSync(join(d, RESERVE_FILE)), marked: existsSync(join(d, ".disk-reserve-released")) };
+  };
+  expect(run(RESERVE_BYTES / 1024 - 1, true)).toEqual({ reserve: false, marked: true });
+  expect(run(RESERVE_BYTES / 1024, true)).toEqual({ reserve: true, marked: false });
+  expect(run(10, false)).toEqual({ reserve: true, marked: false });
 });
