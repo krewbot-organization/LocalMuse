@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.2...v1.2.3) (2026-12-08)
+
+
+### Features
+
+* Ideas as an iPhone tab, full titles, and a readable toast ([#83](https://github.com/krewbot-organization/LocalMuse/issues/83)) ([6ab7cdf](https://github.com/krewbot-organization/LocalMuse/commit/6ab7cdf8b72a084cd6a9fbd84baedb4b618e2f1d))
+
 ## [1.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.1...v1.2.2) (2026-12-08)
 
 
