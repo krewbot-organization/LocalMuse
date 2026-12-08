@@ -1,6 +1,6 @@
 // What a reply made (the `made` card, 2026-12-07), shown as Muse shows what it makes: under the reply, a card each,
 // a preview on top (the Space's page, the document's first page) and its icon, name and kind below; a picture shows
-// as itself. A card opens what it shows: the Space, or the file with Quick Look and Share.
+// as itself. A card opens what it shows: on the Mac beside the chat (ItemPanel), on the iPhone as its page or Quick Look.
 import LocalMuseCore
 import SwiftUI
 import WebKit
@@ -74,7 +74,15 @@ private struct MadeSpaceCard: View {
     private var title: String { space?.title ?? item.title }
 
     var body: some View {
-        Button { if space != nil { navigate?(.space(name)) } } label: {
+        Button {
+            guard space != nil else { return }
+            // The Mac opens it beside the chat (ItemPanel), as Muse does; the iPhone as its page.
+            #if os(macOS)
+            ItemPanelState.shared.show(.space(name))
+            #else
+            navigate?(.space(name))
+            #endif
+        } label: {
             MadeCardFrame(title: title, kind: space == nil ? "Space · deleted" : "Space") {
                 ZStack {
                     PhoneDrawerColors.color(for: title).opacity(0.15)
@@ -215,6 +223,9 @@ private struct MadeFileCard: View {
 
     private func open() {
         guard !opening, let li = item.libraryItem else { return }
+        #if os(macOS)
+        return ItemPanelState.shared.show(.file(li))
+        #endif
         opening = true
         Task {
             defer { opening = false }
@@ -301,6 +312,9 @@ private struct MadeImage: View {
 
     private func open() {
         guard let li = item.libraryItem else { return }
+        #if os(macOS)
+        return ItemPanelState.shared.show(.file(li))
+        #endif
         Task { opened = try? await session.downloadLibraryItem(li) }
     }
 }

@@ -181,21 +181,17 @@ private struct SpaceWebHost: UIViewRepresentable {
 }
 #endif
 
-/// A Space's screen: the page, with Pin and Delete in the toolbar.
-struct SpaceView: View {
+/// A Space's page in its web view: loaded over the connection, saving what the page saves, reloaded when the agent
+/// changes it. The Space's screen (SpaceView) and the Mac's item panel (ItemPanel) show it.
+struct SpacePageContent: View {
     let session: Session
     let name: String
-    /// Opened from the Library: its X goes back there. The rail's Space is a top-level page (the rail leaves it), and a
-    /// dismiss there would close the main window.
-    var closable = false
     @Environment(\.openURL) private var openURL
-    @Environment(\.dismiss) private var dismiss
     @State private var controller = SpaceWebController()
     @State private var loadedPage: Int64?
     @State private var error: String?
     /// The page's last save didn't reach the server.
     @State private var saveError: String?
-    @State private var confirmDelete = false
 
     private var space: Space? { session.spaces.first { $0.name == name } }
 
@@ -212,6 +208,53 @@ struct SpaceView: View {
                     .padding(8).background(.thinMaterial, in: Capsule()).padding(8)
             }
         }
+        // Reload when the agent changes the page (not when only its saved state changed).
+        .task(id: "\(session.isConnected)-\(space?.pageUpdatedAt ?? 0)") { await load() }
+        .onAppear {
+            controller.onOpenLink = { openURL($0) }
+            controller.onSave = { text in
+                let save = session.saveSpaceState(name, state: text)
+                Task {
+                    do {
+                        try await save.value
+                        saveError = nil
+                    } catch {
+                        saveError = error.localizedDescription
+                    }
+                }
+            }
+        }
+        .onDisappear { controller.flush() }
+    }
+
+    private func load() async {
+        guard session.isConnected, let pageAt = space?.pageUpdatedAt, pageAt != loadedPage else { return }
+        controller.flush()
+        do {
+            let page = try await session.space(name)
+            controller.load(html: page.html, state: page.state)
+            loadedPage = page.space.pageUpdatedAt
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// A Space's screen: the page, with Pin and Delete in the toolbar.
+struct SpaceView: View {
+    let session: Session
+    let name: String
+    /// Opened from the Library: its X goes back there. The rail's Space is a top-level page (the rail leaves it), and a
+    /// dismiss there would close the main window.
+    var closable = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
+
+    private var space: Space? { session.spaces.first { $0.name == name } }
+
+    var body: some View {
+        SpacePageContent(session: session, name: name)
         // The page fills the screen, Muse's (both platforms).
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(macOS)
@@ -267,35 +310,5 @@ struct SpaceView: View {
                 }
             }
         } message: { Text("The page and what it saved are deleted from ~/KrewBot/spaces.") }
-        // Reload when the agent changes the page (not when only its saved state changed).
-        .task(id: "\(session.isConnected)-\(space?.pageUpdatedAt ?? 0)") { await load() }
-        .onAppear {
-            controller.onOpenLink = { openURL($0) }
-            controller.onSave = { text in
-                let save = session.saveSpaceState(name, state: text)
-                Task {
-                    do {
-                        try await save.value
-                        saveError = nil
-                    } catch {
-                        saveError = error.localizedDescription
-                    }
-                }
-            }
-        }
-        .onDisappear { controller.flush() }
-    }
-
-    private func load() async {
-        guard session.isConnected, let pageAt = space?.pageUpdatedAt, pageAt != loadedPage else { return }
-        controller.flush()
-        do {
-            let page = try await session.space(name)
-            controller.load(html: page.html, state: page.state)
-            loadedPage = page.space.pageUpdatedAt
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
     }
 }

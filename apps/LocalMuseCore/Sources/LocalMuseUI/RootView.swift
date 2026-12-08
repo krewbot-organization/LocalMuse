@@ -92,6 +92,10 @@ public struct RootView: View {
     #if os(macOS)
     /// The Mac's assistant panel (the face at the top of a chat): open, and its tab.
     @State private var panel = AssistantPanelState.shared
+    #if os(macOS)
+    /// What a chat's card opened, on the right (ItemPanel).
+    @State private var itemPanel = ItemPanelState.shared
+    #endif
     #endif
 
     /// The chat rows' menu: the same order and icons as every other menu (destructive last).
@@ -501,6 +505,9 @@ public struct RootView: View {
             let sideWidth = min(max(room * 0.42, 360), 560)
             let sideOver = room - sideWidth - (panel.open && !over ? width : 0) < 420
             let sideChat = openChatNow == nil && sideChatOpen ? sideBySideChat : nil
+            // What a card opened sits beside the page while the page keeps 480 pt, otherwise over it (Muse's).
+            let itemWidth = ItemPanelState.width(room: room)
+            let itemOver = room - itemWidth < 480
             HStack(spacing: 0) {
                 rail
                     // Up to the window's top edge, under the traffic lights.
@@ -528,10 +535,17 @@ public struct RootView: View {
                 if panel.open && !over {
                     assistantPanel(width: width, maxWidth: room - 480)
                 }
+                if let item = itemPanel.item, !itemOver {
+                    itemPanelView(item).frame(width: itemWidth)
+                }
             }
             .overlay(alignment: .trailing) {
                 if panel.open && over {
                     assistantPanel(width: width, maxWidth: room - 40)
+                        .shadow(color: .black.opacity(0.12), radius: 16, x: -4)
+                }
+                if let item = itemPanel.item, itemOver {
+                    itemPanelView(item).frame(width: min(itemWidth, room - 40))
                         .shadow(color: .black.opacity(0.12), radius: 16, x: -4)
                 }
             }
@@ -623,6 +637,12 @@ public struct RootView: View {
             AssistantPanel(session: session, tab: $panel.tab, width: width, openChat: openChat) { panel.show(nil) }
         }
         .transition(.move(edge: .trailing))
+    }
+
+    /// What a chat's card opened (ItemPanel), from the window's top like the assistant's panel.
+    private func itemPanelView(_ item: OpenItem) -> some View {
+        ItemPanel(session: session, item: item) { itemPanel.close() }
+            .transition(.move(edge: .trailing))
     }
 
     /// The chat for the side-by-side chat: the last one open, else the main chat.
