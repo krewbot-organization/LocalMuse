@@ -1074,6 +1074,7 @@ struct PartView: View {
             case .modelLimit: ModelLimitCard(session: session, messageId: messageId, card: card)
             case .scheduleChanged: ScheduleChangedCard(session: session, card: card)
             case .startedFresh: StartedFreshDivider(date: message.createdAt.date)
+            case .made: MadeCards(session: session, items: card.made ?? [])
             }
             }
         case .unknown:
@@ -1368,24 +1369,26 @@ struct AttachmentChip: View {
     }
 }
 
-/// An attachment opened from a chat: the file, with Share and Done.
+/// An attachment opened from a chat: the file, with share and close, as symbols on one line with its name.
 struct AttachmentPreview: View {
     let url: URL
     let done: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(url.lastPathComponent).font(MuseTheme.headline).lineLimit(1)
-                Spacer()
-                ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-                    .museMinTarget()
-                Button("Done", action: done)
-                    .buttonStyle(MuseQuietButtonStyle())
+            HStack(spacing: 10) {
+                Text(url.lastPathComponent).font(MuseTheme.headline).foregroundStyle(MuseTheme.ink).lineLimit(1)
+                Spacer(minLength: 8)
+                // Its arrow rises above the box: up a hair, so it looks centred in its circle.
+                ShareLink(item: url) { symbol("square.and.arrow.up", lift: 1) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Share")
+                Button(action: done) { symbol("xmark") }
+                    .buttonStyle(.plain)
                     .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Close")
             }
-            .foregroundStyle(MuseTheme.accent)
-            .padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 10)
             Divider()
             QuickLookView(url: url)
         }
@@ -1394,6 +1397,16 @@ struct AttachmentPreview: View {
         .frame(minWidth: 560, idealWidth: 760, minHeight: 420, idealHeight: 600)
         #endif
         .museAppearance()
+    }
+
+    /// One bar button, Muse's: the symbol in a round button, all the same size, so they line up.
+    private func symbol(_ name: String, lift: CGFloat = 0) -> some View {
+        Image(systemName: name).font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(MuseTheme.ink.opacity(0.8))
+            .offset(y: -lift)
+            .frame(width: 36, height: 36)
+            .background(MuseTheme.ink.opacity(0.06), in: Circle())
+            .contentShape(Circle())
     }
 }
 

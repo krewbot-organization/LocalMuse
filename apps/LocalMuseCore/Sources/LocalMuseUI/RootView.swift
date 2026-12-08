@@ -92,6 +92,10 @@ public struct RootView: View {
     #if os(macOS)
     /// The Mac's assistant panel (the face at the top of a chat): open, and its tab.
     @State private var panel = AssistantPanelState.shared
+    #if os(macOS)
+    /// What a chat's card opened, on the right (ItemPanel).
+    @State private var itemPanel = ItemPanelState.shared
+    #endif
     #endif
 
     /// The chat rows' menu: the same order and icons as every other menu (destructive last).
@@ -501,6 +505,10 @@ public struct RootView: View {
             let sideWidth = min(max(room * 0.42, 360), 560)
             let sideOver = room - sideWidth - (panel.open && !over ? width : 0) < 420
             let sideChat = openChatNow == nil && sideChatOpen ? sideBySideChat : nil
+            // What a card opened sits beside the page while the page keeps 480 pt, otherwise over it (Muse's).
+            // Expanded (its sidebar button), it covers everything beside the rail.
+            let itemWidth = itemPanel.expanded ? room : ItemPanelState.width(room: room)
+            let itemOver = itemPanel.expanded || room - itemWidth < 480
             HStack(spacing: 0) {
                 rail
                     // Up to the window's top edge, under the traffic lights.
@@ -528,11 +536,18 @@ public struct RootView: View {
                 if panel.open && !over {
                     assistantPanel(width: width, maxWidth: room - 480)
                 }
+                if let item = itemPanel.item, !itemOver {
+                    itemPanelView(item).frame(width: itemWidth)
+                }
             }
             .overlay(alignment: .trailing) {
                 if panel.open && over {
                     assistantPanel(width: width, maxWidth: room - 40)
                         .shadow(color: .black.opacity(0.12), radius: 16, x: -4)
+                }
+                if let item = itemPanel.item, itemOver {
+                    itemPanelView(item).frame(width: itemPanel.expanded ? room : min(itemWidth, room - 40))
+                        .shadow(color: .black.opacity(itemPanel.expanded ? 0 : 0.12), radius: 16, x: -4)
                 }
             }
         }
@@ -623,6 +638,12 @@ public struct RootView: View {
             AssistantPanel(session: session, tab: $panel.tab, width: width, openChat: openChat) { panel.show(nil) }
         }
         .transition(.move(edge: .trailing))
+    }
+
+    /// What a chat's card opened (ItemPanel), from the window's top like the assistant's panel.
+    private func itemPanelView(_ item: OpenItem) -> some View {
+        ItemPanel(session: session, item: item) { itemPanel.close() }
+            .transition(.move(edge: .trailing))
     }
 
     /// The chat for the side-by-side chat: the last one open, else the main chat.
@@ -839,6 +860,11 @@ public struct RootView: View {
         case .tracking: tab = .tracking
         case .library: tab = .library
         case .space(let name):
+            if tab == .chat {
+                // From the chat (a card, the drawer): over it, the Chat tab still chosen and the tab bar there (Muse's).
+                phonePath.append(PhoneSpacePage(name: name))
+                return
+            }
             // A page in the Library, the tab bar still there (Muse's), not a sheet over the tabs.
             tab = .library
             phonePath = NavigationPath()
@@ -852,6 +878,12 @@ public struct RootView: View {
         default:
             if case .browser = d { phoneBrowser = PhoneSheetItem(destination: d) } else { phoneSheet = PhoneSheetItem(destination: d) }
         }
+    }
+
+    /// The tabs along the bottom. Choosing a tab starts it at its top (what was pushed on the last one goes).
+    private var phoneTabBar: some View {
+        PhoneTabBar(tab: .init(get: { tab }, set: { tab = $0; phonePath = NavigationPath() }),
+                    badges: [.chat: session.unreadTotal, .tracking: openTracking])
     }
 
     /// The chat the Chat tab shows: the one opened last, else the main chat.
@@ -876,10 +908,11 @@ public struct RootView: View {
             }
             .safeAreaInset(edge: .top) { banners }
             // Inside the stack, so each page (the chat's message box too) sits above it.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Choosing a tab starts it at its top (what was pushed on the last one goes).
-                PhoneTabBar(tab: .init(get: { tab }, set: { tab = $0; phonePath = NavigationPath() }),
-                            badges: [.chat: session.unreadTotal, .tracking: openTracking])
+            .safeAreaInset(edge: .bottom, spacing: 0) { phoneTabBar }
+            // A Space opened from the chat, with the tab bar under it too.
+            .navigationDestination(for: PhoneSpacePage.self) { page in
+                SpaceView(session: session, name: page.name)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { phoneTabBar }
             }
             .environment(\.musePairAgain, features.onUnpair)
             .navigationBarTitleDisplayMode(.inline)

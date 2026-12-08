@@ -18,8 +18,16 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(chat.preview, "Booked the 9:40 flight; hotel next.")
 
         let message = try JSONDecoder().decode(Message.self, from: load("message.json"))
-        XCTAssertEqual(message.parts.count, 27)
+        XCTAssertEqual(message.parts.count, 28)
         guard case .card(let fresh) = message.parts[26], fresh.card == .startedFresh else { return XCTFail("expected a started_fresh divider") }
+        // What a reply made (2026-12-07): a Space and a file, each its own card.
+        guard case .card(let made) = message.parts[27], made.card == .made else { return XCTFail("expected a made card") }
+        XCTAssertEqual(made.made, [
+            MadeItem(kind: .space, title: "Reading tracker", space: "reading-tracker", created: true),
+            MadeItem(kind: .file, title: "packing.pdf", libraryId: "ws:trip/packing.pdf", mime: "application/pdf", created: false),
+        ])
+        XCTAssertEqual(made.made?[1].libraryItem?.id, "ws:trip/packing.pdf")
+        XCTAssertEqual(made.made?[1].libraryItem?.path, "trip/packing.pdf")
         // A friend's answer (2026-11-27): the whole note as text, and its pieces for the message from their assistant.
         guard case .text(let friendNote) = message.parts[24] else { return XCTFail("expected a friend's note") }
         XCTAssertEqual(friendNote.from, "friend")

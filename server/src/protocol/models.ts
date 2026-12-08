@@ -301,8 +301,24 @@ export const CardPart = Type.Object({
     // The user started the main chat fresh (chats.startFresh): a divider, "Started fresh" and the message's date.
     // The assistant doesn't see what came before it; the messages stay.
     Type.Literal("started_fresh"),
+    // What a reply made: the Spaces it created or changed and the documents and images it saved in the workspace,
+    // each a card that opens it (as Muse shows what it makes, 2026-12-07). `made` lists them.
+    Type.Literal("made"),
   ]),
   skill: Type.Optional(Type.String({ description: "skill_created: the new skill's folder name" })),
+  made: Type.Optional(
+    Type.Array(
+      Type.Object({
+        kind: Type.Union([Type.Literal("space"), Type.Literal("file")]),
+        title: Type.String({ description: "The Space's title, or the file's name" }),
+        space: Type.Optional(Type.String({ description: "space: its name (spaces.get)" })),
+        libraryId: Type.Optional(Type.String({ description: "file: its Library item id (ws:<path>)" })),
+        mime: Type.Optional(Type.String({ description: "file: its type" })),
+        created: Type.Boolean({ description: "New in this reply (false: changed)" }),
+      }),
+      { maxItems: 8, description: "made: what the reply made, Spaces first" },
+    ),
+  ),
   schedule: Type.Optional(
     Type.Object(
       {

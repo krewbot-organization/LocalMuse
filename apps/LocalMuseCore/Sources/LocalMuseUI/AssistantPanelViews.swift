@@ -61,6 +61,10 @@ final class AssistantPanelState {
     func show(_ tab: AssistantPanelTab?) {
         withAnimation(.snappy) {
             if let tab { self.tab = tab; open = true } else { open.toggle() }
+            #if os(macOS)
+            // One panel on the right at a time: an item open there (ItemPanel) makes way.
+            if open { ItemPanelState.shared.close() }
+            #endif
         }
     }
 }

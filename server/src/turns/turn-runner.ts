@@ -50,6 +50,7 @@ import { PROVIDERS } from "../runtime/providers.ts";
 import type { Telemetry } from "../telemetry/telemetry.ts";
 import { traced, type TurnTraceInfo } from "../telemetry/turn-trace.ts";
 import type { TurnResult, Usage } from "../telemetry/usage.ts";
+import type { MadeItem } from "../chats/made.ts";
 
 const log = logger("turns");
 
@@ -108,6 +109,8 @@ export interface TurnEnvironment {
   vault?: Pick<Vault, "rewrite" | "sendsTo" | "remember" | "problem">;
   /** The skill folders that exist now; skills a turn adds get a "Created skill" card with Undo (design §15). */
   skillNames?(): string[];
+  /** Notes the Spaces and workspace files now; the function it returns lists what changed since (the `made` card). */
+  watchMade?(): () => MadeItem[];
   /** Called after each reply, e.g. to commit the memory wiki. */
   afterTurn(chatTitle: string, chatId: string): Promise<void>;
   /** The model the engine ran a chat turn on (what Claude Code picks when no model is chosen). */
@@ -1522,6 +1525,7 @@ export class TurnRunner {
     const started = Date.now();
     let counted = false;
     const skillsBefore = new Set(this.env.skillNames?.() ?? []);
+    const madeSince = this.env.watchMade?.();
 
     try {
       const base = {
@@ -1599,6 +1603,9 @@ export class TurnRunner {
       for (const skill of this.env.skillNames?.() ?? []) {
         if (!skillsBefore.has(skill)) this.chats.addMessage(chatId, "system", [{ type: "card", card: "skill_created", skill }]);
       }
+      // What the reply made, each a card that opens it (as Muse does).
+      const made = madeSince?.() ?? [];
+      if (made.length) this.chats.addMessage(chatId, "system", [{ type: "card", card: "made", made }]);
       // Everything up to now was part of this turn (including messages its tools posted).
       if (this.chats.engineSession(chatId, runtime.engine))
         this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);

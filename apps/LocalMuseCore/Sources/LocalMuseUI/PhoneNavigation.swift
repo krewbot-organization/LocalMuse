@@ -379,3 +379,10 @@ struct PhoneAddAssistant: View {
     }
 }
 #endif
+
+#if os(iOS)
+/// A Space pushed on the Chat tab (from a chat's card or the drawer), kept apart from the Library's own Space pages.
+struct PhoneSpacePage: Hashable {
+    let name: String
+}
+#endif

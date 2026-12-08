@@ -206,6 +206,14 @@
         "change": "created"
       }
     },
-    { "type": "card", "card": "started_fresh" }
+    { "type": "card", "card": "started_fresh" },
+    {
+      "type": "card",
+      "card": "made",
+      "made": [
+        { "kind": "space", "title": "Reading tracker", "space": "reading-tracker", "created": true },
+        { "kind": "file", "title": "packing.pdf", "libraryId": "ws:trip/packing.pdf", "mime": "application/pdf", "created": false }
+      ]
+    }
   ]
 }

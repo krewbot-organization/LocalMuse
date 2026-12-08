@@ -27,6 +27,7 @@ const WHAT: Record<CardKind, string> = {
   model_limit: "a card saying the model provider's limit was reached",
   schedule_changed: "a scheduled task card",
   started_fresh: "a Started fresh divider",
+  made: "cards for what it made",
 };
 
 export interface FoundCard {
