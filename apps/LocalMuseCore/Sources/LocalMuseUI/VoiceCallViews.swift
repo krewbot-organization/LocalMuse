@@ -81,6 +81,8 @@ public final class VoiceCallController {
     public private(set) var approvalOnScreen: Approval?
     /// The approval whose answer is on its way: its card's buttons wait.
     public private(set) var answering: Int?
+    /// The card's buttons work: the call's audio is up and no answer is on its way.
+    public var canAnswer: Bool { audio != nil && answering == nil }
     public var muted = false { didSet { audio?.muted = muted } }
 
     public var inCall: Bool { phase != .idle }
@@ -168,15 +170,15 @@ public final class VoiceCallController {
         let byVoice = voiceApproval == id
         if byVoice { voiceApproval = nil }
         Task {
-            let (line, decided) = await Self.answered(approve: approve, alreadyDecided: {
-                if let status = session.approvals.first(where: { $0.id == id })?.status { return status != .pending }
-                return false
+            let (line, decided, asAsked) = await Self.answered(approve: approve, stored: {
+                session.approvals.first(where: { $0.id == id })?.status
             }) { try await session.decide(id, approve: approve) }
             answering = nil
             guard audio === call else { return } // the call ended meanwhile
             if decided {
                 if approvalOnScreen?.id == id { approvalOnScreen = nil }
-                guard spoken else { return }
+                // A tap that did what it said needs no words; one already decided otherwise says so.
+                guard spoken || !asAsked else { return }
             } else if byVoice, voiceApproval == nil, approvalOnScreen?.id == id {
                 voiceApproval = id // not over a newer one
             }
@@ -185,16 +187,28 @@ public final class VoiceCallController {
         }
     }
 
-    /// What the call says once it answered an approval: "Okay." only once it's decided (or was already, elsewhere),
-    /// else that it couldn't.
-    static func answered(approve: Bool, alreadyDecided: () -> Bool = { false },
-                         _ decide: () async throws -> Void) async -> (line: String, decided: Bool) {
+    /// What the call says once it answered an approval: "Okay." only once it's decided as asked (or already was,
+    /// elsewhere); already decided otherwise or expired, that; else that it couldn't. `decided`: it's no longer
+    /// waiting; `asAsked`: it ended as the answer said.
+    static func answered(approve: Bool, stored: () -> Approval.Status? = { nil },
+                         _ decide: () async throws -> Void) async -> (line: String, decided: Bool, asAsked: Bool) {
+        let okay = approve ? "Okay." : "Okay, I won't."
         do { try await decide() } catch {
-            // The server's "Approval #7 is already approved": done, and no number read out.
-            let already = if case .rpc(_, let m)? = error as? ConnectionError { m.hasPrefix("Approval #") && m.contains(" is already ") } else { false }
-            guard already || alreadyDecided() else { return ("I couldn't answer that. \(error.localizedDescription)", false) }
+            // Decided before: as the session has it, else the server's "Approval #7 is already approved" (never
+            // read out, number and all).
+            var status = stored().flatMap { $0 == .pending || $0 == .unknown ? nil : $0 }
+            if status == nil, case .rpc(_, let m)? = error as? ConnectionError, m.hasPrefix("Approval #"),
+               let r = m.range(of: " is already ") {
+                status = Approval.Status(rawValue: String(m[r.upperBound...]))
+            }
+            switch status {
+            case .approved?, .used?: return approve ? (okay, true, true) : ("That one was already approved.", true, false)
+            case .rejected?: return approve ? ("That one was already declined.", true, false) : (okay, true, true)
+            case .expired?: return ("That one had expired.", true, false)
+            default: return ("I couldn't answer that. \(error.localizedDescription)", false, false)
+            }
         }
-        return (approve ? "Okay." : "Okay, I won't.", true)
+        return (okay, true, true)
     }
 
     private func finish(_ message: String?) {
@@ -316,6 +330,12 @@ public final class VoiceCallController {
     private func userSaid(_ text: String) {
         guard let session, let chatId, let audio else { return }
         if let id = voiceApproval, let reply = VoiceAnswer.parse(text) {
+            // A tapped answer on its way: this one waits its turn (said again once that's through).
+            guard answering == nil else {
+                say("One moment.")
+                phase = .speaking
+                return
+            }
             phase = .thinking
             answer(id, approve: reply == .yes, spoken: true)
             return
@@ -492,8 +512,8 @@ struct VoiceCallScreen: View {
                         Text("This one needs a tap.").font(.caption).foregroundStyle(.secondary)
                     }
                     HStack(spacing: 12) {
-                        Button("Not now") { call.decide(false) }.buttonStyle(.bordered).disabled(call.answering != nil)
-                        Button("Approve") { call.decide(true) }.buttonStyle(.borderedProminent).disabled(call.answering != nil)
+                        Button("Not now") { call.decide(false) }.buttonStyle(.bordered).disabled(!call.canAnswer)
+                        Button("Approve") { call.decide(true) }.buttonStyle(.borderedProminent).disabled(!call.canAnswer)
                     }
                 }
                 .padding(16)

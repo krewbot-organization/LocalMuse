@@ -157,14 +157,23 @@ final class VoiceCallTests: XCTestCase {
         let failed = await VoiceCallController.answered(approve: true) { throw Down() }
         XCTAssertEqual(failed.line, "I couldn't answer that. Not connected.")
         XCTAssertFalse(failed.decided)
-        // Already decided (elsewhere): done, without the server's approval number.
+        // Already decided as asked (elsewhere): done, without the server's approval number.
         let already = await VoiceCallController.answered(approve: false) {
-            throw ConnectionError.rpc(code: 409, message: "Approval #7 is already approved")
+            throw ConnectionError.rpc(code: 409, message: "Approval #7 is already rejected")
         }
         XCTAssertEqual(already.line, "Okay, I won't.")
-        XCTAssertTrue(already.decided)
-        let seen = await VoiceCallController.answered(approve: true, alreadyDecided: { true }) { throw Down() }
-        XCTAssertTrue(seen.decided)
+        XCTAssertTrue(already.decided && already.asAsked)
+        let seen = await VoiceCallController.answered(approve: true, stored: { .approved }) { throw Down() }
+        XCTAssertTrue(seen.decided && seen.asAsked)
+        // Decided otherwise, or expired: said so, never "Okay."
+        let other = await VoiceCallController.answered(approve: true) {
+            throw ConnectionError.rpc(code: 409, message: "Approval #7 is already rejected")
+        }
+        XCTAssertEqual(other.line, "That one was already declined.")
+        XCTAssertTrue(other.decided)
+        XCTAssertFalse(other.asAsked)
+        let expired = await VoiceCallController.answered(approve: false, stored: { .expired }) { throw Down() }
+        XCTAssertEqual(expired.line, "That one had expired.")
     }
 
     func testInterruptingDropsTheRestOfTheReply() {
