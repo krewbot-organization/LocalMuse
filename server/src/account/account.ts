@@ -275,6 +275,7 @@ export class Account {
         (await chainApproves(j.join.chain, { ...this.chainCheck(j.oh, trust, j.did), strict: true }));
       if (approvedKey) {
         this.pending.delete(j.did);
+        if (await this.newByAdmin(j)) this.tell(j.oh, j, true);
         return { joinIat: now };
       }
     }
@@ -323,8 +324,26 @@ export class Account {
     }
     this.d.tokens.use(t, "join", pendingFor + maxAge, spender);
     this.pending.delete(j.did);
-    if (!approved) this.tell(j.oh, j, true); // automatic join: the account's other devices hear of it
+    // Automatic join (here, or the cloud's: its admin key approved the device): the account's other devices hear of it.
+    if (!approved || (await this.newByAdmin(j))) this.tell(j.oh, j, true);
     return { joinIat: t.iat };
+  }
+
+  /**
+   * A device new here whose own approval the account's admin key signed: the cloud let it in by automatic join, so
+   * the account's other devices hear of it, once (a device already here is reconnecting).
+   */
+  private async newByAdmin(j: { did: string; join: JoinProof }): Promise<boolean> {
+    const admin = this.d.hosted()?.adminKey;
+    const last = Array.isArray(j.join.chain) ? j.join.chain.at(-1) : undefined;
+    const here = this.d.devices.byDid(j.did);
+    if (!admin || typeof last !== "string" || (here && !here.removed)) return false;
+    try {
+      return (await verify("lm-approve", last, { now: this.nowSeconds() })).keyId === admin;
+    } catch (err) {
+      if (err instanceof SignedError) return false;
+      throw err;
+    }
   }
 
   /**

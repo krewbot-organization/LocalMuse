@@ -477,6 +477,26 @@ describe("the account at an assistant", () => {
     expect(await refusal(join(phone, [await approve(mac, phone.id, oh)]))).toBe("admitted"); // signed in again since
   });
 
+  test("hosted: a device the admin key approved (the cloud's automatic join) is announced to the others, once", async () => {
+    const admin = await generateIdentity();
+    host(mac, admin);
+    autoJoinOff(); // the assistant's own automatic join is off: the cloud's approval alone lets it in
+    await devices.addRelayDevice(mac.id, "Lee's Mac", "mac", { oh, joinedVia: "account" });
+    const phone = await generateIdentity();
+    const chain = [await approve(admin, phone.id, oh)];
+    const { joinIat } = await join(phone, chain);
+    expect(pushed.map((p) => p.n.join)).toEqual([{ did: phone.id, name: "iPad Pro", platform: "iphone", oh, joined: true }]);
+    await devices.addRelayDevice(phone.id, "iPad Pro", "iphone", { oh, joinedVia: "account", joinIat });
+    // Reconnecting, with or without a token, it's no news.
+    pushed = [];
+    await account.admitJoin({ did: phone.id, key: phone.publicJwk, oh, join: { chain }, name: "iPad Pro", platform: "iphone" });
+    await join(phone, chain);
+    // Nor is a device that another device approved.
+    const ipad = await generateIdentity();
+    await join(ipad, [await approve(mac, ipad.id, oh)]);
+    expect(pushed).toEqual([]);
+  });
+
   test("hosted: the policy's owner; its first device becomes the root; the admin key approves; a forget does nothing", async () => {
     host();
     const first = await generateIdentity();
