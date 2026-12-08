@@ -417,7 +417,7 @@ struct LocalMuseMacApp: App {
                 Group {
                     if let session = model.session, session.info == nil {
                         SessionLoadingView(session: session, onUnpair: session.thisDeviceIsHost ? nil : { model.unpair() },
-                                           onHostInstead: model.hostSession == nil ? { model.choose(.host) } : nil)
+                                           onHostInstead: model.mode == .connect ? { model.choose(.host) } : nil)
                     } else if let session = model.session, session.info?.setupDone == false {
                         // This Mac's own first run offers a private server instead (bought on its page, in a sheet):
                         // the hosted assistant's own first run doesn't.
