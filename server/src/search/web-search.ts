@@ -63,11 +63,7 @@ export class WebSearch {
     if (this.inEngine()) throw new Error("With a Claude subscription, search with your built-in WebSearch tool instead.");
     const key = await this.d.tavilyKey();
     const native = this.native();
-    const tries: Native[] = [
-      ...(key ? [(q: string) => this.tavily(q, key)] : []),
-      ...(native ? [native] : []),
-      (q: string) => this.exa(q),
-    ];
+    const tries: Native[] = [...(key ? [(q: string) => this.tavily(q, key)] : []), ...(native ? [native] : []), (q: string) => this.exa(q)];
     let first: unknown;
     for (const run of tries) {
       try {
@@ -322,7 +318,9 @@ function responsesOutcome(output: any[], service: string): SearchOutcome {
 /** The ChatGPT account an access token is for: a claim in the token, where Codex reads it. */
 function accountId(access: string): string {
   try {
-    return JSON.parse(Buffer.from(access.split(".")[1] ?? "", "base64url").toString())["https://api.openai.com/auth"]?.chatgpt_account_id ?? "";
+    return (
+      JSON.parse(Buffer.from(access.split(".")[1] ?? "", "base64url").toString())["https://api.openai.com/auth"]?.chatgpt_account_id ?? ""
+    );
   } catch {
     return "";
   }
