@@ -216,6 +216,8 @@ struct PrivateServerPage: View {
     @State private var tier: CloudTier = .base
     /// Set it up, on its way to this Mac (joined from the account): the ready page waits on it, then says why not.
     @State private var adding = false
+    /// Set it up from the first run that didn't join, with no row's words for why.
+    @State private var notJoined = false
 
     var body: some View {
         ScrollView {
@@ -239,12 +241,31 @@ struct PrivateServerPage: View {
             .frame(maxWidth: .infinity)
             .transition(.opacity)
         }
+        // On the scroll view, not around the pinned Checkout below (it would take the buttons' own identifiers).
+        .accessibilityIdentifier("privateServer.page")
+        .scrollIndicators(.visible)
+        // Checkout stays in view on a short window (or the first run's sheet): the plans scroll above it.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if buying {
+                buyControls
+                    .padding(.vertical, 14).frame(maxWidth: .infinity)
+                    .background(MuseTheme.canvas)
+                    .overlay(alignment: .top) { Divider() }
+            }
+        }
         .background(MuseTheme.canvas)
         .navigationTitle("Private server")
         .animation(.snappy, value: step)
         .animation(.snappy, value: checkout.phase)
         .onAppear { step = start }
-        .accessibilityIdentifier("privateServer.page")
+    }
+
+    /// The plans and Checkout's page.
+    private var buying: Bool {
+        switch checkout.phase {
+        case .idle, .opening: step == .explain
+        default: false
+        }
     }
 
     private var start: Step {
@@ -276,9 +297,11 @@ struct PrivateServerPage: View {
     private func setUp(_ aid: String) {
         if let useHosted {
             adding = true
+            notJoined = false
             Task {
                 let done = await useHosted(aid)
                 adding = false
+                notJoined = !done
                 if done {
                     checkout.reset()
                     close?()
@@ -307,6 +330,9 @@ struct PrivateServerPage: View {
 
     /// Why the new server isn't on this Mac yet, after Set it up (its switcher row's words), or nil.
     private func notAdded(_ aid: String) -> String? {
+        if notJoined, AccountJoin.shared.rows.first(where: { $0.assistant.aid == aid }).flatMap({ AccountJoin.text($0.state, name: $0.assistant.displayName) }) == nil {
+            return "Your private server isn't reachable yet. Try again in a minute."
+        }
         guard let row = AccountJoin.shared.rows.first(where: { $0.assistant.aid == aid }) else { return nil }
         return AccountJoin.text(row.state, name: row.assistant.displayName)
     }
@@ -352,12 +378,16 @@ struct PrivateServerPage: View {
                 Benefit(symbol: "xmark.circle", title: "Cancel any time",
                         detail: "Stop whenever you like. Nothing is deleted until you say so.")
             }
+            // The plans; one Stripe doesn't sell here yet says so and can't be chosen.
+            PlanView(price: { "\($0.price)/month" }, selection: $tier,
+                     unavailable: { MacCheckout.sold($0, account.status) ? nil : "Not yet available on the Mac" })
+                .frame(maxWidth: 460)
+        }
+    }
+
+    /// Checkout for the chosen plan, Not now, and the terms: pinned under the plans.
+    private var buyControls: some View {
             VStack(spacing: 10) {
-                // The plans; one Stripe doesn't sell here yet says so and can't be chosen.
-                PlanView(price: { "\($0.price)/month" }, selection: $tier,
-                         unavailable: { MacCheckout.sold($0, account.status) ? nil : "Not yet available on the Mac" })
-                    .frame(maxWidth: 460)
-                    .padding(.bottom, 6)
                 Button { Task { await checkout.buy(tier) } } label: {
                     HStack(spacing: 8) {
                         if checkout.phase == .opening { ProgressView().controlSize(.small) }
@@ -376,7 +406,6 @@ struct PrivateServerPage: View {
                 }
                 .font(.caption).foregroundStyle(.secondary).tint(.secondary)
             }
-        }
     }
 
     private var creating: some View {
@@ -408,7 +437,7 @@ struct PrivateServerPage: View {
             MuseAvatar(size: 96, mood: .happy, lively: true)
             Text(back ? "Your assistant is back" : "Your private server is ready").font(MuseTheme.display).multilineTextAlignment(.center)
             Text(back ? "It picks up where it left off, with its memory and chats."
-                 : "Next, give your new assistant a name and choose the AI it uses. Your iPhone connects to it on its own.")
+                 : "Next, give your new assistant a name and choose the AI it uses. Your other devices signed in to KrewBot find it on their own.")
                 .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button(back ? "Open it" : notAdded(aid) == nil ? "Set it up" : "Try again") { setUp(aid) }
                 .buttonStyle(MusePrimaryButtonStyle()).controlSize(.large)
@@ -436,15 +465,26 @@ struct PrivateServerPage: View {
         }
     }
 
+    /// The account's running hosted assistant.
+    private var hostedAid: String? {
+        if let aid = account.status?.hostedAssistants.first(where: { $0.subscription?.ended != true })?.aid { return aid }
+        #if DEBUG
+        // UI tests (no account): the checkout stand-in's server.
+        if ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_CHECKOUT"] != nil { return "standin-aid" }
+        #endif
+        return nil
+    }
+
     private var alreadyHave: some View {
         VStack(spacing: 16) {
             Image(systemName: "checkmark.shield.fill").font(.system(size: 44)).foregroundStyle(MuseTheme.sage)
             Text("You have a private server").font(MuseTheme.display)
-            // The words for "Get another private server" when there's already one.
-            Text("At the moment you can only have one hosted server.")
+            // From this Mac's first run (bought there before, e.g. the app quit before Set it up): use it here.
+            // Elsewhere, the words for "Get another private server" when there's already one.
+            Text(useHosted != nil ? "Set it up to use it on this Mac." : "At the moment you can only have one hosted server.")
                 .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
             // The one it has: open it, or set it up on this Mac (joined from the account).
-            if let aid = account.status?.hostedAssistants.first(where: { $0.subscription?.ended != true })?.aid {
+            if let aid = hostedAid {
                 Button(assistants?.session(for: aid) != nil ? "Open it" : notAdded(aid) == nil ? "Set it up" : "Try again") { setUp(aid) }
                     .buttonStyle(MusePrimaryButtonStyle()).controlSize(.large)
                     .disabled(adding)
@@ -469,7 +509,11 @@ struct PrivateServerSheet: View {
 
     var body: some View {
         PrivateServerPage(session: nil, close: close)
-            .frame(width: 680, height: 640)
+            // Closed however (✕, Esc, Set it up): as Not now. A Mac waiting for approval then opens no Checkout over
+            // the first run later; a payment under way carries on (the page shows it when opened again).
+            .onDisappear { MacCheckout.shared.reset() }
+            // As tall as the window allows (a sheet never outgrows it); a shorter one scrolls the plans, Checkout stays.
+            .frame(minWidth: 560, idealWidth: 680, maxWidth: 680, minHeight: 420, idealHeight: 780, maxHeight: 780)
             .overlay(alignment: .topTrailing) {
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 26, height: 26) }
                     .buttonStyle(.plain).foregroundStyle(.secondary)

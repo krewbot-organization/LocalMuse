@@ -621,12 +621,26 @@ public final class KrewBotAccount {
     /// meanwhile comes back at once; after a refusal (a deny, an hour unanswered) it's the person asking again.
     /// Returns once that ask is answered.
     public func askAgain() async {
+        // A second tap while one is under way: it would drop that ask and raise a second card on the other devices.
+        guard !askingAgain else { return }
+        askingAgain = true
+        defer { askingAgain = false }
         autoAsk?.cancel()
         autoAsk = nil
         askRefusal = nil
         try? await refresh()
         if autoAsk == nil { startAsk() }
         await autoAsk?.value
+    }
+
+    private var askingAgain = false
+
+    /// The refusal's words for the waiting screen: "ask again in an hour" only where the cloud holds a deny that long
+    /// (auto-join on: this device's asks are answered with it meanwhile).
+    public var askRefusalText: String? {
+        guard let askRefusal else { return nil }
+        if denied, status?.autoJoin != true { return "Your other device didn't allow this one." }
+        return askRefusal.localizedDescription
     }
 
     private func startAsk() {

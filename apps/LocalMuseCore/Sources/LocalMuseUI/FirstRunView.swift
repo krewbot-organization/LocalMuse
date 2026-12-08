@@ -290,7 +290,7 @@ public struct FirstRunView: View {
     private var subtitle: String {
         switch step {
         case .name: session.thisDeviceIsHost
-            ? "A personal assistant for your mail, calendar, the web and your Mac, running on this Mac. First, its name: keep this one, type another, or draw again. You can rename it any time in Settings."
+            ? "A personal assistant for your mail, calendar, the web and your Mac. To set it up here, start with its name: keep this one, type another, or draw again. You can rename it any time in Settings."
             : "This is its name: keep it, type another, or draw again. You can rename it any time in Settings."
         case .choose: session.thisDeviceIsHost
             ? "Choose the AI it thinks with. You can change it any time in Settings."

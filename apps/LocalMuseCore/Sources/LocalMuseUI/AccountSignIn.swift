@@ -137,9 +137,9 @@ public struct AccountWelcome: View {
                     ProgressView()
                     Text("Waiting for approval on your other devices").font(MuseTheme.headline).multilineTextAlignment(.center)
                     if let names = otherDevices { Text(names).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-                } else if let refusal = account.askRefusal {
+                } else if let refusal = account.askRefusalText {
                     // Denied, or an hour unanswered: why, and the ways on.
-                    Text(refusal.localizedDescription).font(MuseTheme.headline).multilineTextAlignment(.center)
+                    Text(refusal).font(MuseTheme.headline).multilineTextAlignment(.center)
                         .accessibilityIdentifier("account.askRefused")
                 }
                 Button(account.waitingForApproval ? "Check again" : "Ask again") { Task { await join.askAgain() } }
@@ -378,7 +378,7 @@ public struct AccountJoinRows: View {
             .accessibilityIdentifier("account.join.\(row.assistant.aid)")
         }
         // A refused ask for approval (denied, unanswered for an hour): why; the row's tap asks again.
-        if let refusal = join.account.askRefusal, join.rows.contains(where: { $0.state == .needsApple }) { ErrorLine(refusal.localizedDescription) }
+        if let refusal = join.account.askRefusalText, join.rows.contains(where: { $0.state == .needsApple }) { ErrorLine(refusal) }
         if let error { ErrorLine(error) }
         #if os(macOS)
         Color.clear.frame(height: 0).sheet(isPresented: $resubscribing) { PrivateServerSheet { resubscribing = false } }

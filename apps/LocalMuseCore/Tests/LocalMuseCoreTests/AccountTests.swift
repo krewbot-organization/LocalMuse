@@ -1031,6 +1031,80 @@ extension AccountTests {
         XCTAssertNil(account.askRefusal, "a new sign-in starts afresh")
     }
 
+    /// A second tap on Check again while the first one's ask is under way does nothing: it would drop that ask and raise
+    /// a second card on the other devices.
+    @MainActor
+    func testADoubleTapOnCheckAgainAsksOnce() async throws {
+        final class Gate: @unchecked Sendable {
+            var waiting: CheckedContinuation<Void, Never>?
+            var asks = 0
+        }
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.approval = "link"
+        let gate = Gate()
+        let me = try DeviceIdentity.ephemeral()
+        let account = KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in
+            if url.path.hasSuffix("approvals/ask") {
+                gate.asks += 1
+                if gate.asks == 1 { await withCheckedContinuation { gate.waiting = $0 } }
+            }
+            return try cloud.post(url, body)
+        }), keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
+            apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)", authorizationCode: "code", user: "001234.apple") },
+            identity: { me })
+        try await account.signIn()
+        let first = Task { await account.askAgain() }
+        for _ in 0..<200 where gate.waiting == nil { try await Task.sleep(nanoseconds: 5_000_000) }
+        await account.askAgain() // the second tap
+        gate.waiting?.resume()
+        await first.value
+        XCTAssertEqual(gate.asks, 1)
+        XCTAssertTrue(account.approved)
+    }
+
+    /// "Ask again in an hour" only where the cloud holds the deny that long (auto-join on).
+    @MainActor
+    func testADenySaysAnHourOnlyWithAutoJoin() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.denies = true
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        await XCTAssertThrowsErrorAsync(try await account.askForApproval())
+        XCTAssertEqual(account.askRefusalText, "Your other device didn't allow this one.", "auto-join off")
+        cloud.autoJoin = true
+        try await account.refresh()
+        XCTAssertEqual(account.askRefusalText, "Your other device didn't allow this one. You can ask again in an hour.")
+    }
+
+    /// Set it up after a try that left the new server gone (not on the relay yet): it's joined now, not skipped.
+    @MainActor
+    func testSetUpJoinsAServerAnEarlierTryLeftGone() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        var onRelay = false
+        join.join = { a, _, _ in
+            guard onRelay else { throw RelayError.refused("account_off") }
+            return Self.creds(aid: a.aid)
+        }
+        try await account.signIn() // the root: joins on its key
+        await join.joinAll()
+        XCTAssertEqual(join.states["A"], .gone)
+        onRelay = true
+        await join.joinAll()
+        XCTAssertTrue(here.isEmpty, "a gone one isn't tried again by itself")
+        try await join.setUp("A")
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"])
+    }
+
     /// The approvals' refusals are said as what happened, not "Try again later".
     func testApprovalRefusalsAreSaidInWords() {
         let later = AccountError.refused("something_new").localizedDescription

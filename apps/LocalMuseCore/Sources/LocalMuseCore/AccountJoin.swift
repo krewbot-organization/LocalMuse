@@ -168,6 +168,14 @@ public final class AccountJoin {
         await joinAll(asking: true)
     }
 
+    /// Set it up (the private server page, bought on the Mac's first run): `aid` joined now, whatever an earlier try
+    /// left (e.g. not on the relay yet right after it was made: gone): approved, on its key and chain; else one sheet.
+    public func setUp(_ aid: String) async throws {
+        while busy { try? await Task.sleep(for: .milliseconds(200)) }
+        states[aid] = nil
+        if account.approved { await joinAll() } else { try await add(aid) }
+    }
+
     /// Ask again / Check again (the waiting screen): the ask made again, then, approved, the account's assistants joined.
     public func askAgain() async {
         await account.askAgain()

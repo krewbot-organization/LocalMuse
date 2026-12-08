@@ -80,7 +80,7 @@ final class AppModel {
         let saved = CredentialStore.loadAll()
         if saved.contains(where: \.reachesTailnet) { dialer.start() }
         assistants.restore(saved)
-        watchAccount(hadHosted: saved.contains { $0.relay?.gatewayURL != nil })
+        watchAccount()
         // A first launch runs the assistant on this Mac (decisions of 2026-11-14): the Host / Connect choice
         // isn't shown for now. Connect mode stays reachable from Settings and from a pairing link.
         if let mode { begin(mode) } else { choose(.host) }
@@ -88,7 +88,7 @@ final class AppModel {
 
     /// The KrewBot account, as on the iPhone: joins put assistants in the rail, leaving
     /// the account forgets the ones reached through it; this Mac's own assistant is never joined.
-    private func watchAccount(hadHosted: Bool) {
+    private func watchAccount() {
         let join = AccountJoin.shared, account = KrewBotAccount.shared
         join.have = { [unowned self] in assistants.sessions.map(\.credentials) }
         // Signed in already: the account's assistants not here join, or wait in the switcher as "Add your assistant"
@@ -115,23 +115,10 @@ final class AppModel {
             await account.checkCredentialState() // Apple's Stop Using
             await account.refreshIfStale(maxAge: 0)
             await join.joinAll()
-            if !hadHosted { await resumeHostedFirstRun() }
         }
     }
 
-    /// A private server bought on the first run's page, and the app quit before its Set it up: at the next launch this
-    /// Mac uses it, as Set it up would have, instead of showing its own first run as if nothing happened. Only while
-    /// this Mac's own assistant isn't set up, and the account has a running hosted one this Mac never had.
-    private func resumeHostedFirstRun() async {
-        guard mode == .host, let aid = KrewBotAccount.shared.status?.hostedAssistants.first(where: { $0.subscription?.ended != true })?.aid
-        else { return }
-        // Its first-run state, once its server answers (it was just started).
-        for _ in 0..<60 where mode == .host && hostSession?.info == nil { try? await Task.sleep(for: .seconds(1)) }
-        guard mode == .host, hostSession?.info?.setupDone == false else { return }
-        _ = await useHosted(aid)
-    }
-
-    /// The first run's "Get a private server" (or a relaunch after buying there): this Mac uses the hosted assistant
+    /// The first run's "Get a private server" (after a relaunch, the page offers the one bought: Set it up): this Mac uses the hosted assistant
     /// `aid` instead of its own unfinished one, as after a move: Connect mode (its server stopped, nothing deleted;
     /// Run KrewBot on this Mac stays in Settings), the hosted assistant joined from the account and in front, where its
     /// own first run comes next. False when it couldn't be joined (the page says why and offers it again).
@@ -146,13 +133,9 @@ final class AppModel {
             return true
         }
         #endif
-        let join = AccountJoin.shared
-        if assistants.session(for: aid) == nil {
-            while join.busy { try? await Task.sleep(for: .milliseconds(200)) }
-            // Approved (as the first device of a new account is, or after the ask before Checkout): on its key and chain,
-            // no Apple sheet.
-            if KrewBotAccount.shared.approved { await join.joinAll() } else { try? await join.add(aid) }
-        }
+        // Approved (as the first device of a new account is, or after the ask before Checkout): on its key and chain,
+        // no Apple sheet. Whatever an earlier try left (gone: not on the relay yet) is tried afresh.
+        if assistants.session(for: aid) == nil { try? await AccountJoin.shared.setUp(aid) }
         guard let s = assistants.session(for: aid) else { return false }
         assistants.activate(s.credentials.serverId)
         choose(.connect)

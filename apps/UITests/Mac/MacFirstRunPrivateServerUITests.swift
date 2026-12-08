@@ -11,7 +11,8 @@ final class MacFirstRunPrivateServerUITests: XCTestCase {
         continueAfterFailure = false
         app = try launchApp()
         app.terminate()
-        app.launchEnvironment["KREWBOT_UI_TEST_PRIVATE_SERVER_STEP"] = "explain"
+        // Bought before a relaunch: the page starts on the server the account has.
+        app.launchEnvironment["KREWBOT_UI_TEST_PRIVATE_SERVER_STEP"] = name.contains("Relaunch") ? "alreadyHave" : "explain"
         app.launchEnvironment["KREWBOT_UI_TEST_CHECKOUT"] = "paid"
         app.launch()
         guard app.textFields["firstrun.name"].waitForExistence(timeout: 20) else {
@@ -51,6 +52,29 @@ final class MacFirstRunPrivateServerUITests: XCTestCase {
         XCTAssertFalse(app.buttons["firstrun.privateServer"].exists, "offered again on the hosted assistant's first run")
         XCTAssertFalse(app.buttons["rail.addAssistant"].exists, "a rail with this Mac's half-set-up assistant")
         attachSettled(app.windows.firstMatch, "hosted-first-run")
+    }
+
+    /// Bought, then the app quit before Set it up: the first page again, and its offer leads to the server bought.
+    func testTheServerBoughtBeforeARelaunchIsSetUpFromTheOffer() {
+        let offer = app.buttons["firstrun.privateServer"].firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout: 10), "no Get a private server on the first page")
+        offer.click()
+        app.waitFor("You have a private server")
+        app.waitFor("Set it up to use it on this Mac.")
+        attachSettled(app.windows.firstMatch, "after-relaunch")
+        app.buttons["privateServer.setUp"].firstMatch.click()
+        app.waitUntilGone("You have a private server", timeout: 20)
+        XCTAssertTrue(app.textFields["firstrun.name"].waitForExistence(timeout: 20), "not the hosted assistant's first run")
+        XCTAssertFalse(app.buttons["firstrun.privateServer"].exists, "still this Mac's own first run")
+    }
+
+    /// Closed with ✕: back to the first page as it was.
+    func testClosingTheSheetLeavesTheFirstPageAsItWas() {
+        app.buttons["firstrun.privateServer"].firstMatch.click()
+        XCTAssertTrue(app.buttons["privateServer.checkout"].firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(.escape, modifierFlags: [])
+        app.waitUntilGone("Your private server", timeout: 10)
+        XCTAssertTrue(app.buttons["firstrun.privateServer"].exists)
     }
 
     /// Not now: back to the first page as it was.
