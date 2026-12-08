@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.4](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.3...v1.2.4) (2026-12-08)
+
+
+### Bug Fixes
+
+* **browser:** Mac app refuses Chromium plainly and points to Chrome ([#85](https://github.com/krewbot-organization/LocalMuse/issues/85)) ([58f2bf7](https://github.com/krewbot-organization/LocalMuse/commit/58f2bf74e0f76f014ea894a2cc5c6a5531744fc9))
+
 ## [1.2.3](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.2...v1.2.3) (2026-12-08)
 
 
