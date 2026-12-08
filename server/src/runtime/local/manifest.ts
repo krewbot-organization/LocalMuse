@@ -250,6 +250,11 @@ interface Saved {
   kept?: LocalModelSpec[];
   /** SHA-256s of the models the person chose here (Settings → Model): only those are ever downloaded. */
   approved?: string[];
+  /**
+   * settings.json's model.model ("" for none) when it was last taken as the person's choice: a value not seen yet
+   * (set up by editing settings.json, or edited by hand) is a choice too.
+   */
+  settings?: string;
 }
 
 const sameFile = (a: LocalModelSpec, b: LocalModelSpec) => a.file === b.file && a.sha256 === b.sha256;
@@ -276,6 +281,7 @@ function readSaved(raw: unknown): { saved: Saved; problems: string[] } {
     ...(str(o.default) ? { default: str(o.default) } : {}),
     ...(kept.length ? { kept } : {}),
     ...(approved.length ? { approved } : {}),
+    ...(typeof o.settings === "string" ? { settings: o.settings } : {}),
   };
   return { saved, problems };
 }
@@ -348,6 +354,17 @@ export class LocalModelCatalog {
   unapprove(sha256: string) {
     if (!this.approved(sha256)) return;
     this.saved.approved = this.saved.approved!.filter((x) => x !== sha256);
+    this.save();
+  }
+
+  /** The settings value last taken as a choice (undefined: none yet). */
+  get settingsSeen(): string | undefined {
+    return this.saved.settings;
+  }
+
+  set settingsSeen(value: string | undefined) {
+    if (this.saved.settings === value) return;
+    this.saved.settings = value;
     this.save();
   }
 

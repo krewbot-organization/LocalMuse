@@ -45,7 +45,7 @@ export const tooBig = (name: string) =>
   `${name} needs more memory than this Mac has for it. Choose a smaller model or context length in Settings → Model.`;
 /** Its file's SHA-256 was revoked by the model list: it never runs again. */
 export const withdrawn = (name: string) => `${name} was withdrawn and can't run. Choose another model in Settings → Model, then delete it.`;
-/** Only a model chosen in Settings → Model is downloaded. */
+/** Only a model chosen (in Settings → Model or settings.json) is downloaded: one a list changed under it isn't. */
 export const notDownloaded = (name: string) => `${name} isn't downloaded. Choose it in Settings → Model to download it.`;
 
 export interface LocalModelDeps {
@@ -130,6 +130,7 @@ export class LocalModel {
     // The first launch with the manifest: a Mac on its pick took it as KrewBot's (the apps never asked otherwise).
     if (!this.catalog.existed && d.active() && d.modelId() && d.modelId() === this.pick()?.id) this.catalog.setDefault(d.modelId());
     this.pin();
+    this.noteSettings();
 
     this.gate = new LocalGate({
       ready: () => this.ready(),
@@ -192,6 +193,24 @@ export class LocalModel {
       const pick = this.pick();
       if (pick) this.catalog.setDefault(pick.id);
     }
+  }
+
+  /**
+   * settings.json chose Run on this Mac (or a model of it) in a way not taken yet: set up by editing the file, or
+   * model.model edited by hand. That's the person's choice, as in Settings → Model: the named model's file (or with
+   * none named, this Mac's pick now, which it then stays on) may download. A later list never chooses anything.
+   */
+  private noteSettings() {
+    if (!this.d.active()) return;
+    const named = this.d.modelId() ?? "";
+    if (this.catalog.settingsSeen === named) return;
+    if (!named) {
+      const pick = this.pick();
+      if (pick) this.catalog.setDefault(pick.id);
+    }
+    const m = this.current();
+    if (m && !this.revoked(m)) this.catalog.approve(m.sha256);
+    this.catalog.settingsSeen = named;
   }
 
   /** The model to run: the chosen one, else this Mac's pick. */
@@ -288,6 +307,7 @@ export class LocalModel {
 
   /** The chosen model changed, or it was chosen: start getting it ready (its download, then its load). */
   prepare() {
+    this.noteSettings();
     if (!this.d.active() || this.unavailable()) return;
     void this.ready().catch(() => {});
   }
@@ -353,6 +373,7 @@ export class LocalModel {
     const m = this.current();
     if (!m) throw new Error(UNAVAILABLE);
     const context = this.d.context();
+    this.noteSettings();
     // Before anything is downloaded or stopped: what can't run here never starts.
     if (this.revoked(m) || !fits(m, this.hw, context) || (!existsSync(this.file(m)) && !this.mayDownload(m))) {
       this.error = this.revoked(m) ? withdrawn(m.name) : !fits(m, this.hw, context) ? tooBig(m.name) : notDownloaded(m.name);

@@ -3,7 +3,7 @@
 // on disk, models it drops or changes kept for whoever has them, a changed pick offered, never switched to, revoked
 // files, and nothing downloaded or loaded that wasn't chosen or doesn't fit.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ import {
   RETRY_MS,
   verifyManifest,
 } from "../../src/runtime/local/manifest.ts";
-import { LocalModel, notDownloaded, tooBig, withdrawn } from "../../src/runtime/local/local-model.ts";
+import { LocalModel, tooBig, withdrawn } from "../../src/runtime/local/local-model.ts";
 import { BUILT_IN, BYTES_PER_TOKEN, fits, gpuLimit, type LocalModelSpec } from "../../src/runtime/local/models.ts";
 
 const GB = 2 ** 30;
@@ -318,7 +318,7 @@ describe("a published list can't be replayed, swapped or used to download unaske
       const path = new URL(req.url).pathname;
       if (path.endsWith(".gguf")) {
         weights++;
-        return new Response("w");
+        return new Response(path.split("/").pop());
       }
       if (!path.endsWith(".sig")) reads++;
       if (!served.text) return new Response("no", { status: 404 });
@@ -430,29 +430,59 @@ describe("a published list can't be replayed, swapped or used to download unaske
     lm.stop();
   });
 
-  test("no model named: the pick it had stays, a new pick is offered; nothing chosen is never downloaded", async () => {
+  test("set up by settings.json alone: the pick downloads; a later list's new pick or changed file never does", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-unnamed-"));
-    // settings.json says Run on this Mac, with no model (edited by hand), on a Mac that has the pick.
+    // Each file's content is its name: an entry's SHA-256 is the hash of its name.
+    const real = (id: string, more: Partial<LocalModelSpec> = {}) =>
+      model(id, { sha256: createHash("sha256").update(`${id}.gguf`).digest("hex"), sizeBytes: `${id}.gguf`.length, ...more });
+    publish(list("a", real("a")), { channel: "dev", serial: 1 });
     const settings: { model?: string; active?: boolean } = { active: false };
-    publish(list("a", model("a")), { channel: "dev", serial: 1 });
-    const first = mac(dataDir, settings);
-    await first.refreshList();
-    first.stop();
+    const before = mac(dataDir, settings);
+    await before.refreshList();
+    before.stop();
+    // An agent writes provider mac-local with no model into settings.json: KrewBot's pick, chosen.
     settings.active = true;
     const lm = mac(dataDir, settings);
-    mkdirSync(join(dataDir, "models"), { recursive: true });
-    writeFileSync(join(dataDir, "models", "a.gguf"), "w");
-    publish(list("b", model("a"), model("b")), { channel: "dev", serial: 2 });
+    await error(lm.ready());
+    expect([weights, existsSync(join(dataDir, "models", "a.gguf"))]).toEqual([1, true]);
+
+    // A later list changes a's file: the one here stays in use, nothing downloads.
+    publish(list("a", real("a", { sha256: "c".repeat(64) })), { channel: "dev", serial: 2 });
     await lm.refreshList();
-    expect([lm.current()?.id, lm.info().recommended, lm.info().newRecommended]).toEqual(["a", "b", "b"]);
-    // The model named in settings.json, never chosen in Settings → Model: not downloaded on a message.
+    await error(lm.ready());
+    expect([weights, lm.current()?.sha256]).toEqual([1, real("a").sha256]);
+    // A later list picks b: offered, not downloaded.
+    publish(list("b", real("a", { sha256: "c".repeat(64) }), real("b")), { channel: "dev", serial: 3 });
+    await lm.refreshList();
+    await error(lm.ready());
+    expect([weights, lm.current()?.id, lm.info().newRecommended]).toEqual([1, "a", "b"]);
+
+    // model.model edited by hand to b: the person's choice, as in Settings → Model; it downloads.
     settings.model = "b";
-    expect(await error(lm.ready())).toBe(notDownloaded("B"));
-    expect([weights, lm.info().state, lm.info().error]).toEqual([0, "error", notDownloaded("B")]);
-    // Chosen there: it downloads.
-    lm.choose("b");
-    expect(await error(lm.ready())).not.toBe(notDownloaded("B"));
-    expect(weights).toBe(1);
+    await error(lm.ready());
+    expect([weights, existsSync(join(dataDir, "models", "b.gguf"))]).toEqual([2, true]);
+    lm.stop();
+  });
+
+  test("a model named in settings.json downloads; a later change of its file under the same id doesn't", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-named-"));
+    const sha = createHash("sha256").update("a.gguf").digest("hex");
+    publish(list("a", model("a", { sha256: sha })), { channel: "dev", serial: 1 });
+    const settings = { model: "a", active: false };
+    const before = mac(dataDir, settings);
+    await before.refreshList();
+    before.stop();
+    settings.active = true;
+    const lm = mac(dataDir, settings);
+    // The list changes a's file before it was ever downloaded: what was chosen (the old file) is what downloads.
+    publish(list("a", model("a", { file: "a2.gguf", sha256: "d".repeat(64) })), { channel: "dev", serial: 2 });
+    await lm.refreshList();
+    await error(lm.ready());
+    expect([weights, existsSync(join(dataDir, "models", "a.gguf")), existsSync(join(dataDir, "models", "a2.gguf"))]).toEqual([
+      1,
+      true,
+      false,
+    ]);
     lm.stop();
   });
 

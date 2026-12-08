@@ -116,8 +116,9 @@ publishes it as a signed manifest, so models and their safe settings change with
 - **What changes on a Mac:** a model the list drops (or whose file it changes) keeps working for whoever has
   downloaded it, until deleted. A changed pick is offered, never forced: a Mac running its earlier pick (never
   picked by hand, or none named in `settings.json`) keeps it, and Settings → Model shows the new recommended model
-  with **Switch** and its download size. Nothing downloads unasked: only a model chosen in Settings → Model (or
-  `settings.setModel`) is downloaded; one only named in `settings.json` says to choose it there. A model whose file
+  with **Switch** and its download size. Nothing downloads unasked: only a model the person chose is downloaded, in
+  Settings → Model or by setting `model` in `settings.json` (no model named: the Mac's pick at that moment). A
+  later list never chooses: a new pick is only offered, and a changed file under the same id keeps the one chosen. A model whose file
   is revoked, or that doesn't fit the Mac's memory with its context length, doesn't load and says why.
 
 **Changing a model:** add it (with its `source`) to `local-models.json` and run `upload-local-models.yml`, which
