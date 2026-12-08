@@ -57,6 +57,7 @@ public enum RelayError: Error, Equatable, Sendable, LocalizedError {
         // Usually this device's clock being off.
         case .refused("bad_proof"): PairingError.checkClock
         case .refused("unknown_assistant"): "This assistant isn't available. Check your KrewBot account."
+        case .refused("assistant_banned"): "This assistant can't be reached away from home."
         // A stale proof or challenge, retried; a pass past its grace is "pair again" instead (Routing).
         case .refused("expired"): "Couldn't get through to your assistant. If this keeps happening, pair this device again."
         case .refused("unavailable"): "Couldn't set up the connection to your assistant. Trying again…"

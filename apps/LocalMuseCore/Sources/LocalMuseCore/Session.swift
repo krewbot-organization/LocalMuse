@@ -655,6 +655,7 @@ public final class Session {
     func relayAccepted() {
         relayTryLater = false
         relayRetryAt = nil
+        assistantBanned = false
     }
 
     /// "You've used 80 of 100 hours this month, resets on Dec 1": shown until dismissed, once a month at
@@ -700,6 +701,9 @@ public final class Session {
             relayNeedsSignIn = relay
             stopWatchingRelay()
             scheduleLimitRecheck(relay)
+        case "assistant_banned":
+            // Its account is banned (the relay's room gate): the ban notice, never "deleted"; an unban lets it back.
+            assistantBanned = true
         case let c where AttestError.tryLaterCodes.contains(c):
             relayTryLater = true
             Task { [weak self] in
@@ -853,6 +857,9 @@ public final class Session {
                     return
                 }
                 wait = max(wait, tryLaterWait)
+            case .refused("assistant_banned"):
+                // The ban notice; watched again with the backoff below, so an unban reaches it.
+                noteRelayRefusal("assistant_banned", relay: creds.relayURL)
             case .refused("expired") where renewConnectTriedFor != creds.pass:
                 // The relay says the pass ran out (this clock may be behind): one connect renews it.
                 watchTask = nil
@@ -1104,6 +1111,8 @@ public final class Session {
                 // Hosted and the relay forgot the aid (deleted with its account, the goodbye missed while
                 // offline): the same as the goodbye.
                 if code == "unknown_assistant", let s = self, await s.onHostedAssistant { throw ConnectionError.assistantDeleted }
+                // Its account is banned: the ban notice, retried like any refusal (an unban lets it back).
+                if code == "assistant_banned", let s = self { throw ConnectionError.relayUnreachable(await s.homeOnlyMessage) }
                 // Hosted: there's no home network to fall back on, so no "away from home" in what's said.
                 if AttestError.homeOnlyCodes.contains(code), let s = self, await s.onHostedAssistant {
                     throw ConnectionError.relayUnreachable(await s.homeOnlyMessage)

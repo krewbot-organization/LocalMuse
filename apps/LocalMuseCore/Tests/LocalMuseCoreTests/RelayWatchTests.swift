@@ -360,6 +360,47 @@ final class SessionRelayWatchTests: XCTestCase {
         s.stop()
     }
 
+    /// The relay's gate refuses an assistant whose account is banned with `assistant_banned`: the ban notice, never
+    /// "deleted" (nothing kept), and tried again, so an unban lets it back.
+    func testABannedAccountsAssistantShowsTheBanAndIsNeverDeleted() async throws {
+        let f = try WatchFixture(relay: relay.url)
+        var creds = ServerCredentials(serverId: "s1", name: "Muse", token: "", addresses: [], fingerprint: "", deviceId: "d1")
+        creds.relay = f.creds
+        let s = Session(credentials: creds)
+        s.hostedForTests = true
+        s.relayClient = RelayClient(identity: f.device)
+        s.relayHello = RelayHello(name: "Test", platform: .iphone)
+        var saved: [ServerCredentials] = []
+        s.saveCredentials = { saved.append($0) }
+        relay.onConnect = { peer, _ in peer.refuse("assistant_banned") }
+        s.start()
+        try await eventually(15, "the ban") { s.assistantBanned }
+        try await eventually(15, "the ban shown") {
+            s.state == .offline(.relayUnreachable("This assistant can't be reached through KrewBot."))
+        }
+        XCTAssertNotEqual(saved.last?.deleted, true)
+        XCTAssertNotEqual(s.credentials.deleted, true)
+        s.relayAccepted() // the relay took it again (unbanned)
+        XCTAssertFalse(s.assistantBanned)
+        s.stop()
+
+        // A watch refused the same way: the ban, and watched again (with the backoff), not deleted.
+        let (w, _, _) = try session()
+        w.hostedForTests = true
+        var wSaved: [ServerCredentials] = []
+        w.saveCredentials = { wSaved.append($0) }
+        relay.onWatch = { peer, _ in peer.refuse("assistant_banned") }
+        w.start()
+        try await eventually(15, "connected") { w.state == .connected }
+        let before = relay.watches.count
+        server.sayGoodnight()
+        try await eventually(15, "watched again") { self.relay.watches.count >= before + 2 }
+        XCTAssertTrue(w.assistantBanned)
+        XCTAssertNotEqual(w.state, .offline(.assistantDeleted))
+        XCTAssertNotEqual(wSaved.last?.deleted, true)
+        w.stop()
+    }
+
     func testARefusedPassStopsTheWatchAndARetryableRefusalWatchesAgain() async throws {
         let (s, _, _) = try session()
         s.hostedForTests = true // its "sleeping" is a hosted machine's: a Mac's is retried
