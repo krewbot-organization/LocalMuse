@@ -52,7 +52,8 @@ private struct MadeCardFrame<Preview: View, Icon: View>: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 10)
+            // Room on the right for the card's … (MadeCardMenu).
+            .padding(.leading, 12).padding(.trailing, 40).padding(.top, 6).padding(.bottom, 10)
         }
         #if os(macOS)
         .frame(width: MadeCardStyle.width, alignment: .leading)
@@ -62,6 +63,25 @@ private struct MadeCardFrame<Preview: View, Icon: View>: View {
         #endif
         .background(MuseTheme.agentBubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+/// The … at the end of a card's name row (Muse's), outside the card's button so it opens its own menu.
+private struct MadeCardMenu<Items: View>: View {
+    let label: String
+    @ViewBuilder let items: () -> Items
+
+    var body: some View {
+        Menu(content: items) {
+            Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 36, height: 36).contentShape(Rectangle())
+        }
+        #if os(macOS)
+        .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
+        #endif
+        .padding(.trailing, 6).padding(.bottom, 7)
+        .accessibilityLabel(label)
     }
 }
 
@@ -88,15 +108,7 @@ private struct MadeSpaceCard: View {
     private var title: String { space?.title ?? item.title }
 
     var body: some View {
-        Button {
-            guard space != nil else { return }
-            // The Mac opens it beside the chat (ItemPanel), as Muse does; the iPhone as its page.
-            #if os(macOS)
-            ItemPanelState.shared.show(.space(name))
-            #else
-            navigate?(.space(name))
-            #endif
-        } label: {
+        Button(action: open) {
             MadeCardFrame(title: title, kind: space == nil ? "Space · deleted" : "Space") {
                 ZStack {
                     PhoneDrawerColors.color(for: title).opacity(0.15)
@@ -118,6 +130,17 @@ private struct MadeSpaceCard: View {
         }
         .buttonStyle(MuseTileButtonStyle())
         .disabled(space == nil)
+        // Muse's … on the card: open it, pin it to the sidebar.
+        .overlay(alignment: .bottomTrailing) {
+            if let space {
+                MadeCardMenu(label: "\(title) options") {
+                    Button("Open", systemImage: "arrow.up.left.and.arrow.down.right") { open() }
+                    Button(space.pinned ? "Unpin from the sidebar" : "Pin to the sidebar", systemImage: space.pinned ? "pin.slash" : "pin") {
+                        Task { try? await session.setSpacePinned(name, pinned: !space.pinned) }
+                    }
+                }
+            }
+        }
         .accessibilityLabel("Space: \(title)")
         .accessibilityHint("Opens it")
         // Again when the page changes (its own time), and when the connection comes back.
@@ -125,6 +148,18 @@ private struct MadeSpaceCard: View {
             guard let space, session.isConnected else { return }
             preview = await SpaceSnapshots.shared.image(session: session, space: space)
         }
+    }
+}
+
+private extension MadeSpaceCard {
+    /// The Mac opens it beside the chat (ItemPanel), as Muse does; the iPhone over the chat, the tab bar kept.
+    func open() {
+        guard space != nil else { return }
+        #if os(macOS)
+        ItemPanelState.shared.show(.space(name))
+        #else
+        navigate?(.space(name))
+        #endif
     }
 }
 
@@ -191,6 +226,7 @@ final class SpaceSnapshots {
 private struct MadeFileCard: View {
     let session: Session
     let item: MadeItem
+    @Environment(\.museNavigate) private var navigate
     @State private var thumbnail: PlatformImage?
     @State private var missing = false
     @State private var opened: URL?
@@ -220,6 +256,15 @@ private struct MadeFileCard: View {
         }
         .buttonStyle(MuseTileButtonStyle())
         .disabled(missing || opening)
+        // Muse's … on the card: open it, or find it in the Library.
+        .overlay(alignment: .bottomTrailing) {
+            if !missing {
+                MadeCardMenu(label: "\(item.title) options") {
+                    Button("Open", systemImage: "doc.text.magnifyingglass") { open() }
+                    Button("Show in Library", systemImage: "books.vertical") { navigate?(.library) }
+                }
+            }
+        }
         .accessibilityLabel("\(kindName): \(item.title)")
         .accessibilityHint("Opens it")
         .task(id: "\(item.libraryId ?? "")-\(session.libraryRevision)-\(session.isConnected)") {

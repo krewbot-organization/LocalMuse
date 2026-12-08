@@ -860,6 +860,11 @@ public struct RootView: View {
         case .tracking: tab = .tracking
         case .library: tab = .library
         case .space(let name):
+            if tab == .chat {
+                // From the chat (a card, the drawer): over it, the Chat tab still chosen and the tab bar there (Muse's).
+                phonePath.append(PhoneSpacePage(name: name))
+                return
+            }
             // A page in the Library, the tab bar still there (Muse's), not a sheet over the tabs.
             tab = .library
             phonePath = NavigationPath()
@@ -873,6 +878,12 @@ public struct RootView: View {
         default:
             if case .browser = d { phoneBrowser = PhoneSheetItem(destination: d) } else { phoneSheet = PhoneSheetItem(destination: d) }
         }
+    }
+
+    /// The tabs along the bottom. Choosing a tab starts it at its top (what was pushed on the last one goes).
+    private var phoneTabBar: some View {
+        PhoneTabBar(tab: .init(get: { tab }, set: { tab = $0; phonePath = NavigationPath() }),
+                    badges: [.chat: session.unreadTotal, .tracking: openTracking])
     }
 
     /// The chat the Chat tab shows: the one opened last, else the main chat.
@@ -897,10 +908,11 @@ public struct RootView: View {
             }
             .safeAreaInset(edge: .top) { banners }
             // Inside the stack, so each page (the chat's message box too) sits above it.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Choosing a tab starts it at its top (what was pushed on the last one goes).
-                PhoneTabBar(tab: .init(get: { tab }, set: { tab = $0; phonePath = NavigationPath() }),
-                            badges: [.chat: session.unreadTotal, .tracking: openTracking])
+            .safeAreaInset(edge: .bottom, spacing: 0) { phoneTabBar }
+            // A Space opened from the chat, with the tab bar under it too.
+            .navigationDestination(for: PhoneSpacePage.self) { page in
+                SpaceView(session: session, name: page.name)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { phoneTabBar }
             }
             .environment(\.musePairAgain, features.onUnpair)
             .navigationBarTitleDisplayMode(.inline)
