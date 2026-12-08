@@ -192,6 +192,14 @@ public struct FeedResult: Decodable, Sendable { public let posts: [FeedPost]; pu
 public struct FeedSeenResult: Decodable, Sendable { public let lastSeenAt: Int64 }
 public struct FeedPostResult: Decodable, Sendable { public let post: FeedPost }
 public struct FeedTrackResult: Decodable, Sendable { public let post: FeedPost; public let item: TrackingItem }
+// Ideas (docs/localmuse/ideas.md, alpha).
+public struct IdeasResult: Decodable, Sendable { public let ideas: [Idea] }
+public struct IdeaResult: Decodable, Sendable { public let idea: Idea }
+/// ideas.start: the idea (started), the main chat and the "Let's do it: <title>" message sent there.
+public struct IdeaStartResult: Decodable, Sendable { public let idea: Idea; public let chatId: String; public let message: Message }
+struct IdeaStartParams: Encodable { let id: String; let skipParts: [Int]? }
+struct IdeaFeedbackParams: Encodable { let id: String; let feedback: Idea.Feedback }
+struct IdeaDismissParams: Encodable { let id: String; let reason: Idea.Feedback?; let text: String? }
 
 /// Where the model comes from (`ProviderId` in the protocol).
 public enum ModelProvider: String, Codable, CaseIterable, Sendable {
@@ -385,6 +393,17 @@ public extension Connection {
     func hideFeedPost(_ id: String) async throws -> FeedPost { try await call("feed.hide", ["id": id], as: FeedPostResult.self).post }
     func lessLikeThis(_ id: String) async throws -> FeedPost { try await call("feed.lessLikeThis", ["id": id], as: FeedPostResult.self).post }
     func trackFeedPost(_ id: String) async throws -> FeedTrackResult { try await call("feed.track", ["id": id]) }
+
+    func ideas() async throws -> [Idea] { try await call("ideas.list", as: IdeasResult.self).ideas }
+    func startIdea(_ id: String, skipParts: [Int]) async throws -> IdeaStartResult {
+        try await call("ideas.start", IdeaStartParams(id: id, skipParts: skipParts.isEmpty ? nil : skipParts))
+    }
+    func ideaFeedback(_ id: String, _ feedback: Idea.Feedback) async throws -> Idea {
+        try await call("ideas.feedback", IdeaFeedbackParams(id: id, feedback: feedback), as: IdeaResult.self).idea
+    }
+    func dismissIdea(_ id: String, reason: Idea.Feedback?, text: String?) async throws -> Idea {
+        try await call("ideas.dismiss", IdeaDismissParams(id: id, reason: reason, text: text), as: IdeaResult.self).idea
+    }
 
     func accounts() async throws -> AccountsResult { try await call("accounts.list") }
     func removeAccount(_ id: String, passcode: String? = nil) async throws { _ = try await call("accounts.remove", IdPass(id: id, passcode: passcode), as: OkResult.self) }

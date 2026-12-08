@@ -846,6 +846,8 @@ struct MessageView: View {
         switch message.author {
         case .user:
             VStack(alignment: .trailing, spacing: 4) {
+                // "Let's do it: <title>" quotes the idea it started (ideas.md, 2026-12-06; nothing while Ideas is off).
+                if let idea = session.idea(for: message) { IdeaQuote(idea: idea) }
                 ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
                     PartView(session: session, message: message, part: part, isUser: true)
                 }

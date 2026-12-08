@@ -859,6 +859,7 @@ export class Migration {
     s.schedules.stop();
     s.checkIn.stop();
     s.newsPass.stop();
+    s.ideasPass.stop();
     await s.turns.freeze(this.isCloud ? CLOUD_FROZEN_TEXT : FROZEN_TEXT);
     let unlinked = false;
     try {
@@ -932,6 +933,7 @@ export class Migration {
       s.schedules.start();
       s.checkIn.start();
       s.newsPass.start();
+      s.ideasPass.start();
       const why = err instanceof Error ? err.message : String(err);
       // The cloud's attempt ends with it (the Mac stays in charge): "Try again" starts a new one.
       this.set(

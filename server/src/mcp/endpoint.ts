@@ -59,6 +59,11 @@ export interface McpTool<S extends ZodRawShape = ZodRawShape> {
   untrusted?: boolean;
   /** Listed only while this holds (e.g. the user denied every use of it in Settings → Connections). */
   available?: () => boolean;
+  /**
+   * A background pass's own tool (the ideas pass's, ideas.md): listed and callable only in a run that names it in
+   * its `krewbotTools` or `only`, never in chats.
+   */
+  passOnly?: boolean;
   handler(ctx: McpCallContext, args: z.infer<z.ZodObject<S>>): Promise<ToolResult> | ToolResult;
 }
 
@@ -102,6 +107,11 @@ const SESSIONS_PER_TOKEN = 4;
 const STOP_WORDS = new Set("a an the to of for in on at by and or my me i it this that with from please can you".split(" "));
 /** How many tools one find_tools search reveals at most. */
 const FOUND_MAX = 8;
+
+/** A pass-only tool is open to a run that names it (krewbotTools or only). */
+function passGrants(ctx: McpCallContext, name: string): boolean {
+  return !!ctx.krewbotTools?.has(name) || !!ctx.only?.includes(name);
+}
 
 export function defineTool<S extends ZodRawShape>(tool: McpTool<S>): McpTool<S> {
   return tool;
@@ -356,12 +366,17 @@ export class McpEndpoint {
   }
 
   hiddenFor(chatId: string): string[] {
-    if (!this.reveals) return [];
+    // A background pass's own tools (passOnly) are switched off everywhere else; that pass lets its own through.
+    const passOnly = this.tools.filter((t) => t.passOnly).map((t) => t.name);
+    if (!this.reveals) return passOnly;
     const mine = this.reveals.revealed(chatId);
     const anywhere = this.reveals.revealedAnywhere();
-    return this.external()
-      .filter((t) => t.hidden && anywhere.has(t.name) && !mine.has(t.name))
-      .map((t) => t.name);
+    return [
+      ...this.external()
+        .filter((t) => t.hidden && anywhere.has(t.name) && !mine.has(t.name))
+        .map((t) => t.name),
+      ...passOnly,
+    ];
   }
 
   /** Tools from elsewhere (connectors), listed and called through this endpoint too. */
@@ -436,7 +451,12 @@ export class McpEndpoint {
       // A friend session (friends.md) lists only its own tools: none from apps, no find_tools.
       const only = ctx.only;
       const tools = this.tools.filter(
-        (t) => (t.available?.() ?? true) && (!only || only.includes(t.name)) && (!ctx.krewbotTools || ctx.krewbotTools.has(t.name)),
+        (t) =>
+          (t.available?.() ?? true) &&
+          (!only || only.includes(t.name)) &&
+          (!ctx.krewbotTools || ctx.krewbotTools.has(t.name)) &&
+          // The catalog connection (chatId "") lists a pass's tools too: every other turn switches them off (hiddenFor).
+          (!t.passOnly || !ctx.chatId || passGrants(ctx, t.name)),
       );
       const { tools: external, anyHidden } = only ? { tools: [], anyHidden: false } : this.offeredExternal(ctx.chatId);
       const ours = anyHidden ? [...tools, ...this.revealTools()] : tools;
@@ -480,6 +500,8 @@ export class McpEndpoint {
       try {
         if (ctx.krewbotTools && this.tools.some((t) => t.name === name) && !ctx.krewbotTools.has(name))
           return result({ text: `${name} isn't available in this background run.`, isError: true });
+        if (this.tools.some((t) => t.name === name && t.passOnly) && !passGrants(ctx, name))
+          return result({ text: `Unknown tool ${name}`, isError: true });
         const tool = [...this.tools.filter((t) => t.available?.() ?? true), ...this.revealTools()].find((t) => t.name === name);
         if (tool) {
           const parsed = z.object(tool.input).safeParse(args);

@@ -665,6 +665,8 @@ export const Message = Type.Object({
   clientMsgId: Type.Optional(
     Type.String({ description: "A user message: the id its app sent it with (messages.send), so the app's outbox knows it's delivered" }),
   ),
+  /** A user message sent by an idea's Let's do it (ideas.start): the apps quote the idea above it. */
+  ideaId: Type.Optional(Id),
 });
 export type Message = Static<typeof Message>;
 
@@ -956,6 +958,57 @@ export const FeedPost = Type.Object({
   updatedAt: Type.Integer({ description: 'Later than createdAt → show an "Updated" chip; also when the source was last checked' }),
 });
 export type FeedPost = Static<typeof FeedPost>;
+
+/** One thing an idea makes or does (ideas.md): shown under "What's included", each with a tick on the preview. */
+export const IdeaPart = Type.Object({
+  kind: Type.Union([
+    Type.Literal("space"),
+    Type.Literal("schedule"),
+    Type.Literal("todo"),
+    Type.Literal("email"),
+    Type.Literal("memory"),
+    Type.Literal("task"),
+  ]),
+  title: Type.String({ maxLength: 60 }),
+  detail: Type.String({ maxLength: 120, description: "One line about it" }),
+});
+export type IdeaPart = Static<typeof IdeaPart>;
+
+export const IdeaFeedback = Type.Union([
+  Type.Literal("more"),
+  Type.Literal("not_relevant"),
+  Type.Literal("repetitive"),
+  Type.Literal("too_specific"),
+  Type.Literal("dislike"),
+  Type.Literal("hide"),
+]);
+export type IdeaFeedback = Static<typeof IdeaFeedback>;
+
+/**
+ * Something the assistant offers to build or do for the user (ideas.md, alpha `ideas`): personal ones written
+ * by the daily pass, or one of the server's catalog (id catalog:<slug>). Its instructions never leave the server.
+ */
+export const Idea = Type.Object({
+  id: Id,
+  kind: Type.Union([Type.Literal("personal"), Type.Literal("catalog")]),
+  section: Type.Optional(Type.String({ description: "Catalog ideas: the section they're listed under" })),
+  emoji: Type.String(),
+  title: Type.String({ maxLength: 100, description: 'First person: "I can…"' }),
+  summary: Type.String({ maxLength: 240, description: "The line under the title" }),
+  howItWorks: Type.String({ maxLength: 400 }),
+  parts: Type.Array(IdeaPart, { minItems: 1, maxItems: 4 }),
+  state: Type.Union([Type.Literal("new"), Type.Literal("started"), Type.Literal("dismissed"), Type.Literal("retired")], {
+    description: "started shows a ✓; dismissed and retired ones aren't listed",
+  }),
+  feedback: Type.Optional(IdeaFeedback),
+  feedbackText: Type.Optional(Type.String({ maxLength: 500 })),
+  chatId: Type.Optional(Id),
+  startedAt: Type.Optional(Type.Integer()),
+  expiresAt: Type.Optional(Type.Integer()),
+  createdAt: Type.Optional(Type.Integer({ description: "Absent on a catalog idea nobody acted on yet" })),
+  updatedAt: Type.Optional(Type.Integer({ description: "Absent on a catalog idea nobody acted on yet" })),
+});
+export type Idea = Static<typeof Idea>;
 
 /** The memory pages the user sees and edits (design §7): who the assistant is, who the user is, what it knows, and a page per person or topic. */
 export const MemoryPageName = Type.Union(

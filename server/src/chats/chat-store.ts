@@ -31,6 +31,7 @@ interface MessageRow {
   parts: string;
   error: string | null;
   client_msg_id?: string | null;
+  idea_id?: string | null;
 }
 
 export const MAIN_CHAT_TITLE = "Main";
@@ -277,13 +278,23 @@ export class ChatStore {
     return r ? this.getMessage(r.id) : undefined;
   }
 
-  addMessage(chatId: string, author: Author, parts: Part[], status: Message["status"] = "complete", clientMsgId?: string): Message {
+  addMessage(
+    chatId: string,
+    author: Author,
+    parts: Part[],
+    status: Message["status"] = "complete",
+    clientMsgId?: string,
+    /** A user message sent by an idea's Let's do it (ideas.md). */
+    ideaId?: string,
+  ): Message {
     this.row(chatId);
     const id = newId();
     const now = Date.now();
     this.db
-      .query("INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(id, chatId, author, now, status, JSON.stringify(parts), clientMsgId ?? null);
+      .query(
+        "INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(id, chatId, author, now, status, JSON.stringify(parts), clientMsgId ?? null, ideaId ?? null);
     this.db.query("UPDATE chats SET last_activity_at = ? WHERE id = ?").run(now, chatId);
     // The sender has obviously read their own message.
     if (author === "user") this.db.query("UPDATE chats SET read_up_to = ? WHERE id = ?").run(id, chatId);
@@ -604,6 +615,7 @@ function toMessage(row: MessageRow): Message {
   };
   if (row.error) m.error = row.error;
   if (row.client_msg_id) m.clientMsgId = row.client_msg_id;
+  if (row.idea_id) m.ideaId = row.idea_id;
   return m;
 }
 

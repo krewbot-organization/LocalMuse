@@ -696,6 +696,8 @@ public struct Message: Codable, Identifiable, Hashable, Sendable {
     public var error: String?
     /// A user message: the id its app sent it with, so the outbox knows it's delivered.
     public var clientMsgId: String? = nil
+    /// "Let's do it: <title>" sent by ideas.start: the idea it started, quoted above the bubble (ideas.md, 2026-12-06).
+    public var ideaId: String? = nil
 
     public var text: String {
         parts.compactMap { if case .text(let t) = $0 { return t.text } else { return nil } }.joined()
@@ -1369,6 +1371,85 @@ public struct FeedPost: Codable, Identifiable, Hashable, Sendable {
     /// Later than `createdAt` → show "Updated".
     public var updatedAt: Int64
     public var isUpdated: Bool { updatedAt > createdAt }
+}
+
+/// Something the assistant offers to build or do for you (docs/localmuse/ideas.md, decided 2026-12-06): a personal
+/// one written by the daily ideas pass, or one of the catalog that ships with the server. Alpha (`alpha.ideas`).
+/// The server never sends its `instructions` or `basis`.
+public struct Idea: Codable, Identifiable, Hashable, Sendable {
+    public enum Kind: String, Codable, Sendable { case personal, catalog }
+    public enum State: String, Codable, Sendable { case new, started, dismissed, retired }
+    /// `more` (More like this), or why it was dismissed (Not interested → Give feedback).
+    public enum Feedback: String, Codable, CaseIterable, Sendable {
+        case more
+        case notRelevant = "not_relevant"
+        case repetitive
+        case tooSpecific = "too_specific"
+        case dislike
+        case hide
+
+        /// The reasons Give feedback offers, in order.
+        public static let dismissReasons: [Feedback] = [.notRelevant, .repetitive, .tooSpecific, .dislike, .hide]
+
+        public var label: String {
+            switch self {
+            case .more: "More like this"
+            case .notRelevant: "Not relevant"
+            case .repetitive: "Too repetitive"
+            case .tooSpecific: "Too specific"
+            case .dislike: "I don't like it"
+            case .hide: "I just want to hide it"
+            }
+        }
+    }
+
+    /// `idea_…` or `catalog:<slug>`.
+    public var id: String
+    public var kind: Kind
+    /// Catalog ideas: the section they're listed under ("Everyday", "Mail and calendar"…).
+    public var section: String?
+    public var emoji: String
+    /// First person: "I can…", "Give me X, I'll…".
+    public var title: String
+    /// The line under the title.
+    public var summary: String
+    public var howItWorks: String
+    /// What it makes or does (1–4); the preview lets each be left out (ideas.start `skipParts`).
+    public var parts: [IdeaPart]
+    public var state: State
+    public var feedback: Feedback?
+    public var feedbackText: String?
+    /// The chat it was started in.
+    public var chatId: String?
+    public var startedAt: Int64?
+    public var expiresAt: Int64?
+    /// Absent on a catalog idea nobody has acted on yet (it has no row on the server).
+    public var createdAt: Int64?
+    public var updatedAt: Int64?
+
+    /// Listed on the Ideas page: new or started (✓); dismissed and retired ones stay on the server only.
+    public var isListed: Bool { state == .new || state == .started }
+}
+
+/// One thing an idea makes or does: a Space, a schedule, a To-do, an email, a memory note or a one-off task.
+public struct IdeaPart: Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case space, schedule, todo, email, memory, task
+
+        /// A kind from a newer server reads as a one-off task (design §3: never fail a list over one field).
+        public init(from decoder: Decoder) throws {
+            self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .task
+        }
+    }
+    public var kind: Kind
+    public var title: String
+    public var detail: String
+
+    public init(kind: Kind, title: String, detail: String) {
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+    }
 }
 
 /// A memory page the user reads and edits (design §7): SOUL.md, USER.md, MEMORY.md, NOW.md, or a person or topic's

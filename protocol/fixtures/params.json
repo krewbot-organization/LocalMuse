@@ -114,6 +114,20 @@
   "feed.track": {
     "id": "0mh8x2k1d0abcdefghijkl"
   },
+  "ideas.list": {},
+  "ideas.start": {
+    "id": "catalog:inbox-plan",
+    "skipParts": [1]
+  },
+  "ideas.feedback": {
+    "id": "idea_0mw7idea01abcdefghijkl",
+    "feedback": "more"
+  },
+  "ideas.dismiss": {
+    "id": "idea_0mw7idea01abcdefghijkl",
+    "reason": "too_specific",
+    "text": "I only follow Inter"
+  },
   "accounts.list": {},
   "accounts.connectMail": {
     "email": "me@icloud.com",
