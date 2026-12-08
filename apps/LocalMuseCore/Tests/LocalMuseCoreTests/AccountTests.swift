@@ -538,6 +538,19 @@ extension AccountTests {
         XCTAssertTrue(RelayError.refused("subscription_ended").localizedDescription.contains("paused"))
     }
 
+    // A hosted assistant whose machine keeps dying as it boots: its wakes are refused until it's looked at. Said in
+    // words, in the chat's banner too, and retried (not pair again, not a stop).
+    func testAnAssistantThatIsntStartingIsSaidInWordsAndRetried() {
+        let e = RelayError.from(["code": .string("asleep"), "reason": .string("not_starting")])
+        XCTAssertEqual(e, .refused("not_starting"))
+        XCTAssertEqual(e.localizedDescription, "Your assistant isn't starting. We've been told and are looking into it.")
+        let shown = Routing.connectionError(e)
+        XCTAssertEqual(shown, .relayUnreachable("Your assistant isn't starting. We've been told and are looking into it."))
+        XCTAssertFalse(shown.needsPairing)
+        XCTAssertFalse(shown.stopsRetrying)
+        XCTAssertFalse(Routing.terminalRelayCodes.contains("not_starting"))
+    }
+
     // The cloud's new refusals, in words (`update_app` never reaches this app: it's for older builds).
     func testTheRedesignsRefusalsAreSaidInWords() {
         XCTAssertTrue(AccountError.refused("subscription_active").localizedDescription.contains("Manage subscription"))
@@ -557,6 +570,9 @@ extension AccountTests {
         XCTAssertEqual(AccountJoin.state(after: used), .full(used.localizedDescription))
         XCTAssertEqual(AccountJoin.state(after: URLError(.timedOut)), .waking, "asleep or offline: it joins when it's next up")
         XCTAssertEqual(AccountJoin.state(after: RelayError.refused("subscription_ended")), .paused)
+        // Not starting: said, not "Waking…", and joined again on the next try (not removed).
+        XCTAssertEqual(AccountJoin.state(after: RelayError.refused("not_starting")),
+                       .refused("Your assistant isn't starting. We've been told and are looking into it."))
         // Refused for a reason of the relay's or the assistant's own: its words, not "Waking…".
         for c in ["unsupported_version", "device_banned", "attest_unsupported", "relay_not_allowed", "self_built", "bad_proof", "assistant_banned"] {
             XCTAssertEqual(AccountJoin.state(after: RelayError.refused(c)), .refused(RelayError.refused(c).localizedDescription), c)

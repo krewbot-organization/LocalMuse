@@ -72,6 +72,8 @@ public enum RelayError: Error, Equatable, Sendable, LocalizedError {
         case .refused("account_off"), .refused("wrong_account"): "This assistant isn't on your KrewBot account any more."
         // A hosted assistant's invite: redeemed signed in with Apple, then the same code again.
         case .refused("subscription_ended"): "This assistant is paused: its owner's KrewBot Cloud subscription ended. Its data is kept."
+        // A hosted assistant whose machine keeps failing to start: its wakes are refused until it's looked at.
+        case .refused("not_starting"): "Your assistant isn't starting. We've been told and are looking into it."
         case .refused("sign_in_needed"): "Sign in with Apple on this device first, then use the code again."
         case .refused("log_unavailable"): "Your assistant couldn't check your KrewBot account just now. Try again in a minute."
         case .refused("apple_unavailable"): AttestError.appleUnavailable.errorDescription
@@ -104,6 +106,8 @@ extension RelayError {
         }
         // A hosted assistant whose subscription ended is paused (its wakes refused), should the relay say why.
         if code == "asleep", m["reason"]?.stringValue == "subscription_ended" { return .refused("subscription_ended") }
+        // One that keeps failing to start isn't woken until it's looked at: said, and retried.
+        if code == "asleep", m["reason"]?.stringValue == "not_starting" { return .refused("not_starting") }
         return .refused(code)
     }
 
