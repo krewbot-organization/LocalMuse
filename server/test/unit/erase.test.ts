@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eraseData } from "../../src/core/erase.ts";
 import { resolvePaths } from "../../src/core/paths.ts";
+import { IDENTITY_SECRET } from "../../src/relay/identity.ts";
 import type { SecretStore } from "../../src/secrets/secret-store.ts";
 
 const secrets = { list: async () => [], delete: async () => {} } as unknown as SecretStore;
@@ -67,4 +68,27 @@ test("hosted: the user folder inside the data folder and the storage cache are l
   expect(existsSync(paths.storage)).toBe(false);
   expect(existsSync(paths.memory)).toBe(false);
   expect(readdirSync(paths.userDir)).toEqual(["mine.txt"]);
+});
+
+test("the assistant's relay key survives an erase (a Mac's one new relay identity a month); after a move to the cloud it goes", async () => {
+  const root = tmp();
+  const paths = folders(join(root, "data"), join(root, "KrewBot"));
+  // As the Keychain: kept outside the data folder.
+  const kept = new Map([[IDENTITY_SECRET, "key"], ["model-api-key", "sk"], ["relay-attest", "jws"]]);
+  const keychain = { list: async () => [...kept.keys()], delete: async (n: string) => void kept.delete(n) } as unknown as SecretStore;
+  await eraseData(paths, keychain, join(root, "home"));
+  expect([...kept.keys()]).toEqual([IDENTITY_SECRET]);
+
+  const moved = folders(join(root, "data"), join(root, "KrewBot"));
+  await eraseData(moved, keychain, join(root, "home"), false);
+  expect(kept.size).toBe(0);
+});
+
+test("the Mac app's own items in the same Keychain service (its other assistants' credentials) survive an erase", async () => {
+  const root = tmp();
+  const paths = folders(join(root, "data"), join(root, "KrewBot"));
+  const kept = new Map([["assistant:other", "creds"], ["server", "old creds"], ["model-api-key", "sk"]]);
+  const keychain = { list: async () => [...kept.keys()], delete: async (n: string) => void kept.delete(n) } as unknown as SecretStore;
+  await eraseData(paths, keychain, join(root, "home"), false);
+  expect([...kept.keys()]).toEqual(["assistant:other", "server"]);
 });

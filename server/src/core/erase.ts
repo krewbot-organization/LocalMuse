@@ -5,14 +5,20 @@ import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } fro
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { logger } from "./log.ts";
-import type { SecretStore } from "../secrets/secret-store.ts";
+import { isAppItem, type SecretStore } from "../secrets/secret-store.ts";
+import { IDENTITY_SECRET } from "../relay/identity.ts";
 import type { Paths } from "./paths.ts";
 import { mountVirtual } from "../migration/manifest.ts";
 
 const log = logger("erase");
 
-/** Deletes every secret, everything inside `paths.dataDir`, and the wiki, workspace, skills, spaces and storage. */
-export async function eraseData(paths: Paths, secrets: SecretStore, home = homedir()): Promise<void> {
+/**
+ * Deletes every secret, everything inside `paths.dataDir`, and the wiki, workspace, skills, spaces and storage.
+ * `keepIdentity`: the assistant's relay key stays (it isn't personal data): a Mac gets one new relay identity a
+ * month, so joining again after an erase is a renewal. Its devices, tickets and push grants go with the database,
+ * so nothing paired before gets in. Not after a move to the cloud: the key is the hosted assistant's then.
+ */
+export async function eraseData(paths: Paths, secrets: SecretStore, home = homedir(), keepIdentity = true): Promise<void> {
   const dataDir = resolve(paths.dataDir);
   const userDir = resolve(paths.userDir);
   assertOwnDir(dataDir, home);
@@ -23,7 +29,11 @@ export async function eraseData(paths: Paths, secrets: SecretStore, home = homed
   for (const dir of own) if (dirname(dir) !== userDir) throw new Error(`Refusing to erase ${dir}: not in ${userDir}`);
 
   // Secrets first: the Keychain keeps them outside the data folder (the file store's go with the folder).
-  for (const name of await secrets.list()) await secrets.delete(name);
+  // The file store (a container: no DeviceCheck join) loses it with the data folder anyway.
+  for (const name of await secrets.list()) {
+    if ((keepIdentity && name === IDENTITY_SECRET) || isAppItem(name)) continue;
+    await secrets.delete(name);
+  }
   // The folder itself stays (in the container it's the mounted volume). Hosted, the user folder is inside it (its
   // folders are erased below, one by one), and `.storage` is the storage mount's root-only cache: both are left.
   for (const entry of readdirSync(dataDir)) {

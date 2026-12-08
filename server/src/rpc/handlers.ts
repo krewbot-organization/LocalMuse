@@ -372,9 +372,9 @@ export function buildRouter(s: Services): RpcRouter {
     return s.account.status();
   });
   // Only the Mac running the server holds the DeviceCheck token that speaks for it (design §4).
-  r.on("relay.registerDevice", ({ deviceCheck }, { device }) => {
+  r.on("relay.registerDevice", ({ deviceCheck, voucher }, { device }) => {
     if (!device.isHost) throw RpcError.forbidden("Join from the Mac running KrewBot");
-    return s.relay.registerDevice(deviceCheck);
+    return s.relay.registerDevice(deviceCheck, voucher);
   });
   // A device paired before this server joined the relay: its key, over its own (authenticated) connection, gets
   // it the relay route, as /pair would have (approved 2026-11-12, "relay.enroll").

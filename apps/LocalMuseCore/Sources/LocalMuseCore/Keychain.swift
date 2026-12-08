@@ -8,7 +8,8 @@ import Security
 /// apps' (`AssistantList`), not kept here. The Mac's own assistant (Host mode) is never saved: its token is in the
 /// server's file, read again at each launch.
 public enum CredentialStore {
-    private static let service = "KrewBot"
+    // The server keeps its secrets in this service too (its relay key among them): only `assistant:` and `server` are ours.
+    static let service = "KrewBot" + (NSClassFromString("XCTestCase") == nil ? "" : ".tests")
     private static let legacyAccount = "server"
     private static let prefix = "assistant:"
 

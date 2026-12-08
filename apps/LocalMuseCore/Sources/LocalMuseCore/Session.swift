@@ -2077,12 +2077,47 @@ public final class Session {
     }
 
     /// The Mac running it tries its own relay join now when the last try couldn't reach Apple or the relay
-    /// (`joinCanBeTriedNow`): at Add device and when it's back online. Quiet: nil when it didn't join (the server
-    /// keeps why, and its own next try).
+    /// (`joinCanBeTriedNow`), or was past the month's limit and this Mac is signed in to a KrewBot account: at Add
+    /// device and when it's back online. Quiet: nil when it didn't join (the server keeps why, and its own next try).
     @discardableResult public func joinRelayIfItCanNow() async -> RelayStatus? {
-        guard thisDeviceIsHost, let s = try? await relayStatus(), s.joinCanBeTriedNow,
-              let token = try? await SystemAttestation().deviceCheckToken() else { return nil }
-        return try? await relayRegisterDevice(deviceCheck: token.base64EncodedString())
+        guard let s = try? await relayStatus(), canJoinRelayNow(s) else { return nil }
+        return try? await joinRelayNow(s)
+    }
+
+    /// Whether the Mac running it can try its own relay join now (`joinRelayNow`). Past the month's limit, only until
+    /// a voucher was refused (relay without vouchers yet, the account out of them, suspended): then its tailnet.
+    public func canJoinRelayNow(_ s: RelayStatus, signedIn: Bool? = nil) -> Bool {
+        thisDeviceIsHost && (s.joinCanBeTriedNow || (s.pastMonthlyLimit && (signedIn ?? KrewBotAccount.shared.signedIn) && !voucherRefused))
+    }
+
+    /// A vouched join past the month's limit was refused this launch: Try again isn't offered for it any more.
+    public private(set) var voucherRefused = false
+
+    /// A refusal of the voucher itself, not a try that failed on the way (offline, a restart, Apple unreachable):
+    /// the account's (out of vouchers, suspended, deleted) or the relay's (still past the limit, banned).
+    static func refusesVoucher(_ error: Error) -> Bool {
+        if let e = error as? AccountError { return ["device_limit", "no_vouchers", "suspended", "deleted"].contains(e.code ?? "") }
+        if case .rpc(let code, _)? = error as? ConnectionError {
+            return code == RelayPassErrors.deviceLimit || code == RelayPassErrors.deviceBanned
+        }
+        return false
+    }
+
+    /// The Mac running it joins the relay now with a fresh DeviceCheck token; past the month's limit, with the
+    /// voucher of the KrewBot account it's signed in to, for its assistant's aid.
+    public func joinRelayNow(_ s: RelayStatus, voucher: ((String) async throws -> String)? = nil) async throws -> RelayStatus {
+        guard s.pastMonthlyLimit else {
+            let token = try await SystemAttestation().deviceCheckToken()
+            return try await conn().relayRegisterDevice(deviceCheck: token.base64EncodedString())
+        }
+        do {
+            let v = try await (voucher ?? KrewBotAccount.shared.voucher)(s.aid)
+            let token = try await SystemAttestation().deviceCheckToken()
+            return try await conn().relayRegisterDevice(deviceCheck: token.base64EncodedString(), voucher: v)
+        } catch {
+            if Self.refusesVoucher(error) { voucherRefused = true }
+            throw error
+        }
     }
 
     public func setCheckIn(enabled: Bool? = nil, startHour: Int? = nil, endHour: Int? = nil, everyHours: Int? = nil) async throws {

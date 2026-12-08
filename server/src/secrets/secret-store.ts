@@ -18,6 +18,14 @@ export interface SecretStore {
 }
 
 /**
+ * The Mac app keeps its own items in the same Keychain service (CredentialStore: `assistant:<serverId>` for each
+ * assistant it's paired with, `server` from before several): they aren't this server's to erase or move.
+ */
+export function isAppItem(name: string): boolean {
+  return name.startsWith("assistant:") || name === "server";
+}
+
+/**
  * A JSON file with 0600 permissions, encrypted with AES-256-GCM (the container and tests). The key comes
  * from `secretKey` (decisions of 2026-11-07): a Docker secret or KREWBOT_SECRET_KEY when given, so a
  * copy of the data volume alone doesn't expose the secrets; otherwise one generated on first start.

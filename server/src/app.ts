@@ -1392,8 +1392,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     erase: async () => {
       log.warn("Erasing everything (design §17)");
       try {
+        // Moved to the cloud: the relay key is the hosted assistant's, so it goes with the local copy.
+        const keepIdentity = cloudMovedAt(db) === undefined;
         await stop();
-        await eraseData(paths, secrets, opts.home ?? homedir());
+        await eraseData(paths, secrets, opts.home ?? homedir(), keepIdentity);
         log.info("Erased; KrewBot starts again empty");
       } catch (e) {
         log.error("Erasing failed", { error: String(e) });

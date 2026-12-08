@@ -15,7 +15,7 @@ import { kvGet, kvSet } from "../db/database.ts";
 import { encodePairingLink, type PairingPayload } from "../protocol/http.ts";
 import type { MigrationStatus } from "../protocol/models.ts";
 import type { Services } from "../app.ts";
-import type { SecretStore } from "../secrets/secret-store.ts";
+import { isAppItem, type SecretStore } from "../secrets/secret-store.ts";
 import { AREAS, areaRoots, describe, folderBytes, snapshotDb, tableCounts, type Area, type FileEntry, type Manifest } from "./manifest.ts";
 import { Ssh, type Tunnel } from "./ssh.ts";
 import type { Check } from "./diagnostics.ts";
@@ -754,8 +754,9 @@ export class Migration {
     log.info("sending", { full });
     const names = await this.o.secrets.list();
     const values: Record<string, string> = {};
-    // The move's own key stays here (the cloud has its answers; the moved assistant has nothing to do with them).
-    for (const n of names.filter((n) => n !== CLOUD_SECRET)) {
+    // The move's own key stays here (the cloud has its answers; the moved assistant has nothing to do with them), and
+    // so do the Mac app's own items (its other assistants' credentials): never read, never sent.
+    for (const n of names.filter((n) => n !== CLOUD_SECRET && !isAppItem(n))) {
       const v = await this.o.secrets.get(n);
       if (v !== undefined) values[n] = v;
     }

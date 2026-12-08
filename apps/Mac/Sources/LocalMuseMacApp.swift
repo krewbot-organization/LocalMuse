@@ -203,7 +203,8 @@ final class AppModel {
         s.forgetLocalData()
         knownPending[s.credentials.serverId] = nil
         guard assistants.isEmpty else { return }
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "KrewBot"] as CFDictionary)
+        // Only the app's own items: the server keeps its relay key (and erases its other secrets) in the same service.
+        CredentialStore.deleteAll()
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
         AppMode.saved = .host
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("KrewBot")

@@ -372,8 +372,11 @@ This document records every decision from the two design interviews (2026-11-05 
     still offers Try again), any other (`device_limit`, `bad_token`, `relay_not_allowed`, …)
     shows the join step's error. Containers, VPS installs and self-built apps don't join (2026-11-28);
     the relay keeps one account per DeviceCheck-registered assistant.
-    `relay.status` says `registeredBy: "device"`. (`relay.registerDevice {deviceCheck}`, host only, still
-    registers with a token the caller made; the apps no longer call it.)
+    `relay.status` says `registeredBy: "device"`. (`relay.registerDevice {deviceCheck, voucher?}`, host only,
+    registers with a token the Mac app made: its Try again and tries when back online.) Past `device_limit`
+    (one new relay identity a Mac a month, its device and its assistant together), a Mac signed in to a KrewBot
+    account sends the account's voucher for its aid (`v1/account/voucher`, counted like a device's), which the
+    relay takes in place of the month's allowance (2026-12-08).
   - **A banned Mac:** a Mac the relay banned (`device_banned` at its join) can't join (1304
     `DeviceBanned`); the join step, Settings and
     `krewbot relay status` show "This Mac can't use KrewBot away from home." and the assistant's full ID
@@ -2607,7 +2610,10 @@ zone with **Erase everything…**, so the user can start clean.
 - It is a critical action: any paired device can do it after a confirmation that says what goes, where the
   user types "erase" (2026-11-15; it was the passcode). The server checks the word from every device, the host
   too (2026-11-16). The method is `server.erase`; the agent has no tool for it.
-- After the reply the server stops and deletes every secret (the Keychain items or the encrypted file),
+- After the reply the server stops and deletes every secret (the Keychain items or the encrypted file) but the
+  assistant's relay key in the Keychain (2026-12-08: it isn't personal data, and a Mac gets one new relay
+  identity a month, so joining again is a renewal; the old pairings go with the database, so their passes are
+  refused; after a move to the cloud the key is the hosted assistant's and goes too),
   everything inside the data folder (database, attachments, settings.json, certificates, engine and
   browser state, Tailscale state, the host token) and the `memory`, `workspace`, `skills` and `spaces`
   folders of the user folder (the user folder itself only if that leaves it empty). Nothing outside
