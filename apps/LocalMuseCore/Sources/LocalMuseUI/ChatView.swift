@@ -1074,6 +1074,7 @@ struct PartView: View {
             case .modelLimit: ModelLimitCard(session: session, messageId: messageId, card: card)
             case .scheduleChanged: ScheduleChangedCard(session: session, card: card)
             case .startedFresh: StartedFreshDivider(date: message.createdAt.date)
+            case .made: MadeCards(session: session, items: card.made ?? [])
             }
             }
         case .unknown:

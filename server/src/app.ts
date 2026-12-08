@@ -118,6 +118,7 @@ import { Settings } from "./settings/settings.ts";
 import type { TailscaleControl } from "./tailscale/tailscale.ts";
 import { mailCalendarTools } from "./mcp/tools/mail-calendar.ts";
 import { Library } from "./library/library.ts";
+import { watchMade } from "./chats/made.ts";
 import { SystemFiles } from "./files/system-files.ts";
 import { Tracking } from "./tracking/tracking.ts";
 import { TurnRunner } from "./turns/turn-runner.ts";
@@ -1650,6 +1651,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ];
     },
     skillNames: () => skills.list().map((s) => s.name),
+    watchMade: () => watchMade({ spaces: () => services.spaces.list(), files: () => services.library.list() }),
     vault,
     engineModel: (engine, model) => settings.noteEngineModel(engine, model),
     afterTurn: async (title, chatId) => {

@@ -154,6 +154,40 @@ public enum CardKind: String, Codable, Sendable {
     case scheduleChanged = "schedule_changed"
     /// The user started the main chat fresh (`chats.startFresh`): a divider with the message's date.
     case startedFresh = "started_fresh"
+    /// What a reply made (`made`): its Spaces, documents and images, each a card that opens it (as Muse's).
+    case made
+}
+
+/// One thing a reply made, in a `made` card.
+public struct MadeItem: Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Sendable, OpenEnum { case space, file, unknown }
+    public var kind: Kind
+    /// The Space's title, or the file's name.
+    public var title: String
+    /// A Space: its name (`spaces.get`).
+    public var space: String?
+    /// A file: its Library item id (`ws:<path>`).
+    public var libraryId: String?
+    public var mime: String?
+    /// New in this reply (false: changed).
+    public var created: Bool
+
+    public init(kind: Kind, title: String, space: String? = nil, libraryId: String? = nil, mime: String? = nil, created: Bool) {
+        self.kind = kind
+        self.title = title
+        self.space = space
+        self.libraryId = libraryId
+        self.mime = mime
+        self.created = created
+    }
+
+    /// A file's Library item, to download or thumbnail it.
+    public var libraryItem: LibraryItem? {
+        guard kind == .file, let libraryId else { return nil }
+        let mime = mime ?? "application/octet-stream"
+        return LibraryItem(id: libraryId, source: .workspace, name: title, path: String(libraryId.dropFirst(3)), mime: mime,
+                           size: 0, kind: mime.hasPrefix("image/") ? .image : .file, modifiedAt: 0)
+    }
 }
 
 /// `schedule_changed` card: the task as the agent left it.
@@ -617,6 +651,7 @@ public struct CardPart: Codable, Hashable, Sendable {
     public var card: CardKind
     public var skill: String?
     public var undone: Bool?
+    public var made: [MadeItem]?
     public var vault: VaultRequest?
     public var connector: ConnectorRequest?
     public var browser: BrowserCardInfo?
