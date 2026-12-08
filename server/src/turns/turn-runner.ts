@@ -275,8 +275,8 @@ export class TurnRunner {
   /** Chats whose running turn the owner started (their message is in it): friend_ask's check (friends.md). */
   /** Chats with a turn a person started, by whose account ("": the owner's). */
   private ownerTurns = new Map<string, string>();
-  /** The person of the chat's last worker to end: the agent's reply to its result is theirs (wake). */
-  private wokeBy = new Map<string, string>();
+  /** The people of the chat's workers that ended, in order: the agent's reply to each result is theirs (wake). */
+  private wokeBy = new Map<string, string[]>();
   /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
   private sessionChats = new Map<string, string>();
   /** Why a chat's running turn was stopped, shown on its reply instead of "Stopped". */
@@ -370,6 +370,7 @@ export class TurnRunner {
   /** Nothing of the chat runs any more (deleted, started fresh, a worker stopped): its queue goes too. */
   private drop(chatId: string): boolean {
     this.queues.delete(chatId);
+    this.wokeBy.delete(chatId);
     // Waiting to resume: it just goes (no stopped reply: that's the person's Stop).
     if (this.resumeWaiting.delete(chatId)) this.chats.setBusy(chatId, false);
     return this.cancel(chatId);
@@ -809,9 +810,11 @@ export class TurnRunner {
     );
   }
 
-  private enqueue(chatId: string, item: QueueItem) {
+  /** `first`: ahead of what's queued (a wake: the reply it takes is already coming). */
+  private enqueue(chatId: string, item: QueueItem, first = false) {
     const q = this.queues.get(chatId) ?? [];
-    q.push(item);
+    if (first) q.splice(q.findIndex((i) => i.kind !== "wake") === -1 ? q.length : q.findIndex((i) => i.kind !== "wake"), 0, item);
+    else q.push(item);
     this.queues.set(chatId, q);
     // Nothing new starts once shutting down: a worker ending then woke its chat on the closing database (CI).
     if (!this.running.has(chatId) && !this.frozen && !this.shuttingDown) void this.drain(chatId);
@@ -894,11 +897,11 @@ export class TurnRunner {
   private workerHost(chatId: string, engine: EngineId): WorkerHost {
     return {
       started: (w) => this.workerStarted(chatId, engine, w),
-      // The result that woke it is the last worker's that ended: its reply is that person's (security #15).
+      // The result that woke it is the next ended worker's: its reply is that person's (security #15). It goes
+      // first: the next turn takes the reply the engine started, so no other person's turn may come before it.
       woke: () => {
-        const asker = this.wokeBy.get(chatId);
-        this.wokeBy.delete(chatId);
-        this.enqueue(chatId, { kind: "wake", ...(asker !== undefined ? { asker } : {}) });
+        const asker = this.wokeBy.get(chatId)?.shift();
+        this.enqueue(chatId, { kind: "wake", ...(asker !== undefined ? { asker } : {}) }, true);
       },
     };
   }
@@ -949,8 +952,30 @@ export class TurnRunner {
         if (status === "completed") stream.finish("complete");
         else if (status === "stopped") stream.finish("complete", STOPPED);
         else stream.finish("error", summary || "The worker failed");
-        this.chats.endWorker(worker.id);
-        this.wokeBy.set(chatId, this.chats.askerOf(worker.id));
+        const ended = this.chats.endWorker(worker.id);
+        const asker = this.chats.askerOf(worker.id);
+        this.wokeBy.set(chatId, [...(this.wokeBy.get(chatId) ?? []), asker]);
+        // Its result reaches the chat's agent in its process only: kept as a hidden note too, so a restart before the
+        // agent answered it resumes it (resumeQueued); the reply to it answers it.
+        const last = this.chats
+          .listMessages(worker.id, { limit: 5 })
+          .messages.filter((m) => m.author === "agent")
+          .pop();
+        const report = last ? textOf(last) || last.error || "" : "";
+        this.chats.addHiddenMessage(
+          chatId,
+          "system",
+          [
+            {
+              type: "text",
+              text:
+                ended.state === "done"
+                  ? `The worker "${ended.title}" finished. Its report:\n${report}`
+                  : `The worker "${ended.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
+            },
+          ],
+          asker,
+        );
         if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
         this.fillSlots();
         // A checkout approved while it ran that it didn't pay: its chat's agent finishes it.

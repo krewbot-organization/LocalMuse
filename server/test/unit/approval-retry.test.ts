@@ -4,7 +4,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Approvals, PAGE_CLOSED, RETRY_WINDOW_MS } from "../../src/approvals/approvals.ts";
+import { Approvals, GRANT_TTL_MS, PAGE_CLOSED, RETRY_WINDOW_MS } from "../../src/approvals/approvals.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
 
@@ -15,14 +15,15 @@ test("an upgrade doesn't offer Try again on the page-closed cards from before it
   const path = join(dir, "upgrade.db");
   let db = openDatabase(path);
   // The database as the version before Try again left it: no retried_at yet (nor the vault's saved_by, added after
-  // it, nor the messages' sender, nor approvals' grant_from or asker), and cards expired with their page.
+  // it, nor the messages' sender, nor approvals' grant_from or asker, nor schedules' owed_tries), and cards expired with their page.
   const version = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
   db.run("ALTER TABLE approvals DROP COLUMN retried_at");
   db.run("ALTER TABLE vault_entries DROP COLUMN saved_by");
   db.run("ALTER TABLE messages DROP COLUMN sender");
   db.run("ALTER TABLE approvals DROP COLUMN grant_from");
   db.run("ALTER TABLE approvals DROP COLUMN asker");
-  db.run(`PRAGMA user_version = ${version - 5}`);
+  db.run("ALTER TABLE schedules DROP COLUMN owed_tries");
+  db.run(`PRAGMA user_version = ${version - 6}`);
   const add = (reason: string | null, decidedAt: number | null) =>
     (
       db
@@ -46,6 +47,40 @@ test("an upgrade doesn't offer Try again on the page-closed cards from before it
   expect(retried(timedOut)).toBeNull();
   const approvals = new Approvals(db, new EventHub(db));
   for (const id of [restarted, closed, noTime]) expect(approvals.get(id).offersRetry).toBeUndefined();
+  db.close();
+});
+
+test("an upgrade doesn't tell the agent that approvals it had long left unused lapsed; a recent one still works", () => {
+  const path = join(dir, "lapsed.db");
+  let db = openDatabase(path);
+  const version = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
+  db.run("ALTER TABLE approvals DROP COLUMN grant_from");
+  db.run("ALTER TABLE approvals DROP COLUMN asker");
+  db.run("ALTER TABLE schedules DROP COLUMN owed_tries");
+  db.run(`PRAGMA user_version = ${version - 3}`);
+  db.run("INSERT INTO chats (id, kind, title, created_at, last_activity_at) VALUES ('c', 'side', 'x', 1, 1)");
+  const add = (tool: string, decidedAt: number) =>
+    (
+      db
+        .query(
+          "INSERT INTO approvals (chat_id, tool, input_key, action, status, created_at, expires_at, decided_at) VALUES ('c', ?, ?, 'Do', 'approved', 1, ?, ?) RETURNING id",
+        )
+        .get(tool, String(Math.random()), Date.now() + 3_600_000, decidedAt) as { id: number }
+    ).id;
+  const old = add("Bash", Date.now() - 3_600_000);
+  const recent = add("Bash", Date.now() - 1_000);
+  const friend = add("friend_answer", Date.now() - 3_600_000);
+  db.close();
+
+  db = openDatabase(path);
+  const approvals = new Approvals(db, new EventHub(db));
+  approvals.tick();
+  expect(approvals.get(old)).toMatchObject({ status: "expired" });
+  expect(approvals.get(old).expiredReason).toBeUndefined();
+  expect(approvals.get(recent).status).toBe("approved");
+  expect(approvals.get(friend).status).toBe("approved");
+  expect(approvals.takeAgentNotes("c")).toEqual([]);
+  expect(GRANT_TTL_MS).toBe(600_000); // the migration's cut
   db.close();
 });
 

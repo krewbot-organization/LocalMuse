@@ -144,6 +144,37 @@ describe("schedules", () => {
     expect(schedules.nextDueAt()).toBeUndefined();
   }, 120_000);
 
+  test("a run cut off again and again (it crashes the server) is run again twice at most, then the chat says it stopped", async () => {
+    now = localToInstant("2026-11-06T10:00", NY);
+    const { chat } = await t.host.call("chats.create", { title: "Crashy" });
+    const s = await agentCreates(chat.id, { kind: "task", title: "Crashy", prompt: "Do it", cron: "0 12 * * *" });
+    const schedules = t.app.services.schedules;
+    const { db } = t.app.services;
+    now = localToInstant("2026-11-06T12:30", NY);
+    t.fake.enqueueWorker({ text: "cut off" });
+    const run = schedules.tick();
+    schedules.stop();
+    await run;
+    await t.app.services.turns.idle(chat.id);
+    // Each start runs it again and counts it; the server "crashes" before each finishes.
+    const tries = () => (db.query("SELECT owed_tries FROM schedules WHERE id = ?").get(s.id) as { owed_tries: number }).owed_tries;
+    for (const n of [1, 2]) {
+      t.fake.enqueueWorker({ text: "cut off again" });
+      const again = schedules.resumeOwed();
+      schedules.stop();
+      await again;
+      await t.app.services.turns.idle(chat.id);
+      expect(tries()).toBe(n);
+    }
+    const before = t.fake.workerRequests.length;
+    await schedules.resumeOwed();
+    expect(t.fake.workerRequests.length).toBe(before);
+    expect(db.query("SELECT owed_at FROM schedules WHERE id = ?").get(s.id)).toEqual({ owed_at: null });
+    const last = (await t.host.call("messages.list", { chatId: chat.id })).messages.at(-1)!;
+    expect(last.error).toContain('The scheduled task "Crashy" was stopped');
+    await t.host.call("schedules.delete", { id: s.id });
+  }, 120_000);
+
   test("the agent lists, changes and deletes schedules; bad timing is explained to it", async () => {
     now = localToInstant("2026-11-06T10:00", NY);
     const s = await agentCreates(t.mainChatId, { kind: "task", title: "Weekly review", prompt: "Review the week", cron: "0 17 * * 5" });

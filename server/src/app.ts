@@ -985,7 +985,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     chats,
     events,
     settings: settingsFile,
-    tellAgent: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+    tellAgent: (chatId, text, asker) =>
+      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
     usesUserChrome: () => browserEngine() === "your-chrome",
     debuggingOn: () => debuggingOn(chromeData, readPortFile),
     // Only the real Chrome shows an Allow prompt (a test's home has none to click).
@@ -1010,7 +1011,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     browsers,
     mac,
     active: () => onMac && browserEngine() !== "your-chrome",
-    tellAgent: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+    tellAgent: (chatId, text, asker) =>
+      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
     readLocal: (site) => localProfileCookies(site, opts.home ?? homedir()),
     carried: {
       get: (site) => Number(kvGet(db, `browser.borrowed.${site}`)) || undefined,
@@ -1029,7 +1031,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     profileDir: join(paths.dataDir, "browser"),
     engine: browserEngine,
     chromeData,
-    tellAgent: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+    tellAgent: (chatId, text, asker) =>
+      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
   });
   const attachments = new AttachmentStore(db, paths.attachments, paths.workspace);
   const wiki = new Wiki(paths.memory, paths.memoryHistory);
@@ -1917,7 +1920,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
           sandboxed: () => !fullAccess(),
           guard: () => ({ policy, cwd: paths.workspace }),
           cwd: paths.workspace,
-          tell: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+          tell: (chatId, text, asker) => void services.turns.sendSystem(chatId, text, { hidden: true, asker }),
+          askerOf: (chatId) => chats.askerOf(chatId),
           // Allow once crosses the boundary, not the forbidden list: credential stores stay closed.
           profile: () => (useSandbox ? fullAccessProfile(sandboxPaths, { card: true }) : undefined),
         })
@@ -1928,7 +1932,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
     chats,
     () => setupDone(services),
-    (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+    (chatId, text, asker) => void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
   );
   services.migration = new Migration({
     services,
@@ -2264,7 +2268,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       setTimeout(() => void services.erase(), 0);
     }
   }
-  const localCopy = movedAt !== undefined;
+  // Moved away, to the cloud or another server (its own copy runs them now): none here.
+  const localCopy = movedAt !== undefined || hasMoved(db);
   if ((opts.autoSchedules ?? true) && !opts.standby && !localCopy) services.schedules.start();
   if ((opts.autoCheckIn ?? true) && !opts.standby && !localCopy) {
     services.checkIn.start();

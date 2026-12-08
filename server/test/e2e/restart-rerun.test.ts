@@ -232,6 +232,65 @@ test("queued live behind a running turn, each person's messages run as their own
   }
 }, 60_000);
 
+test("a worker's result is answered in a turn of its person's, ahead of what's queued: never taken by another's turn", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { chats, turns } = t.app.services;
+    const chatId = (await t.host.call("chats.create", { title: "Woken" })).chat.id;
+    type Host = { started(w: object): { end(status: string, summary: string): void }; woke(): void };
+    const host = (turns as unknown as { workerHost(chatId: string, engine: string): Host }).workerHost(chatId, "claude");
+    // A guest's worker and then the owner's end, each waking the agent.
+    for (const [asker, taskId] of [
+      ["guest-account", "t1"],
+      ["", "t2"],
+    ] as const) {
+      chats.setAsker(chatId, asker);
+      host.started({ taskId, title: taskId, brief: "b" }).end("completed", "done");
+    }
+    const askers: string[] = [];
+    const setAsker = chats.setAsker.bind(chats);
+    chats.setAsker = (id, asker) => (id === chatId && askers.push(asker), setAsker(id, asker));
+    t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 }, { text: "ok" });
+    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
+    turns.send(chatId, "second", [], undefined, undefined, undefined, undefined, "");
+    host.woke();
+    host.woke();
+    await turns.idle(chatId);
+    // The owner's running turn; then the guest's woken reply alone, before the owner's queued message (which takes the
+    // owner's woken reply, the same person's).
+    expect(askers).toEqual(["", "guest-account", ""]);
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
+test("a worker's result the agent hadn't answered yet survives a restart: it's resumed in the chat", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { turns } = t.app.services;
+    const chatId = (await t.host.call("chats.create", { title: "Report" })).chat.id;
+    type Started = { sink: { textDelta(key: string, text: string): void }; end(status: string, summary: string): void };
+    const host = (turns as unknown as { workerHost(chatId: string, engine: string): { started(w: object): Started } }).workerHost(
+      chatId,
+      "claude",
+    );
+    const w = host.started({ taskId: "t1", title: "Flights", brief: "Find flights" });
+    w.sink.textDelta("k", "Found 3 flights: 89 euros is the cheapest.");
+    w.end("completed", "");
+    // The process held the result to wake the agent; a restart lost it before the agent answered.
+    t.fake.mainRequests.length = 0;
+    t.fake.enqueue({ text: "The cheapest is 89 euros." });
+    await turns.resumeQueued();
+    await turns.idle(chatId);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain('The worker "Flights" finished. Its report:\nFound 3 flights');
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
 test("only a resumed message is marked as sent before a restart: one that waited for its turn isn't", async () => {
   const t = await startTestServer({ onMac: false });
   try {
@@ -280,6 +339,39 @@ test("a Mac whose assistant moved to the cloud resumes neither the copy's queue 
       await Bun.sleep(6_000);
       expect(t.fake.mainRequests.some((r) => r.lastUser.includes("queued before the move"))).toBe(false);
       expect(t.fake.mainRequests.some((r) => r.lastUser.includes("Count before the move"))).toBe(false); // nor its workers
+    } finally {
+      await t.stop();
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("a server moved to another by SSH runs none of its scheduled tasks: the new server does", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "krewbot-moved-ssh-")));
+  try {
+    const first = await startTestServer({ home });
+    try {
+      await first.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+      const s = first.app.services.schedules.create({
+        kind: "task",
+        title: "Water the plants",
+        prompt: "Remind about the plants",
+        chatId: first.mainChatId,
+        timeZone: "UTC",
+        when: { cron: "* * * * *" },
+      });
+      // Its run was cut off: owed, so a start runs it at once.
+      first.app.services.db.run("UPDATE schedules SET owed_at = ? WHERE id = ?", [Date.now(), s.id]);
+      kvSet(first.app.services.db, MOVED_KEY, JSON.stringify({ addresses: ["10.0.0.2"], fingerprint: "ab", target: "new-box" }));
+    } finally {
+      await first.stop();
+    }
+    const t = await startTestServer({ home });
+    try {
+      await Bun.sleep(3_000);
+      // Not even started (a run starts as a worker of the chat).
+      expect((await t.host.call("workers.list", {})).workers.filter((w) => w.title === "Water the plants")).toEqual([]);
     } finally {
       await t.stop();
     }

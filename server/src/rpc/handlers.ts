@@ -660,6 +660,9 @@ export function buildRouter(s: Services): RpcRouter {
   // `asker`: the card's person (security #15): the agent carries on in a turn of theirs.
   const tellAgent = (chatId: string, text: string, asker?: string) =>
     void s.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) });
+  /** About a card: the agent carries on in a turn of the card's person's (security #15). */
+  const tellCard = (found: { message: { id: string; chatId: string } }, text: string) =>
+    tellAgent(found.message.chatId, text, s.chats.personOf(found.message.id));
   r.on("secrets.submit", async ({ messageId, value, confirmServers }, { device }) => {
     // The model's key and the search key are the owner's; a guest's mail password is its own.
     const kind = findCard(s.chats, messageId, "secret_request").card.secret?.kind;
@@ -667,7 +670,7 @@ export function buildRouter(s: Services): RpcRouter {
     const message = await submitSecret(s, device, messageId, value, confirmServers);
     const secret = message.parts.find((p) => p.type === "card" && p.card === "secret_request");
     const what = secret?.type === "card" ? secretLabel(secret.secret) : "the secret";
-    tellAgent(message.chatId, `The user entered ${what}; it's saved. Carry on.`);
+    tellCard({ message }, `The user entered ${what}; it's saved. Carry on.`);
     return { message };
   });
   r.on("skills.list", () => ({ skills: s.skills.list() }));
@@ -705,16 +708,16 @@ export function buildRouter(s: Services): RpcRouter {
         const added = c.accounts?.find((a) => a.id === found.card.connector?.accountId);
         if (added?.status !== "ok") continue;
         completeCard(s.chats, found);
-        tellAgent(
-          found.message.chatId,
+        tellCard(
+          found,
           `Another ${c.name} account is connected: "${added.label}". ${c.name}'s tools now take \`account\` (${c.accounts!.map((a) => a.label).join(", ")}). Carry on.`,
         );
         continue;
       }
       const fresh = found.card.connector.action === "signin";
       completeCard(s.chats, found);
-      tellAgent(
-        found.message.chatId,
+      tellCard(
+        found,
         fresh ? `${c.name} is connected; its tools are yours from your next turn. Carry on.` : `${c.name} is working again. Carry on.`,
       );
     }
@@ -723,7 +726,7 @@ export function buildRouter(s: Services): RpcRouter {
   const cardAdded = (found: ReturnType<typeof findCard>, c: Connector) => {
     if (c.enabled && c.status === "ok") {
       completeCard(s.chats, found);
-      tellAgent(found.message.chatId, `The user connected ${c.name}; its tools are yours from your next turn. Carry on.`);
+      tellCard(found, `The user connected ${c.name}; its tools are yours from your next turn. Carry on.`);
       return;
     }
     found.card.connector = { ...found.card.connector!, action: "signin", connectorId: c.id };
@@ -768,7 +771,7 @@ export function buildRouter(s: Services): RpcRouter {
       if (!hit) {
         const c = card.card.connector;
         completeCard(s.chats, card, (x) => void (x.connector = { ...c, action: "unavailable" }));
-        tellAgent(card.message.chatId, `${c.name} isn't available through Composio. Carry on without it.`);
+        tellCard(card, `${c.name} isn't available through Composio. Carry on without it.`);
         throw RpcError.conflict(`${c.name} isn't available through Composio`);
       }
       id = hit.toolkit;
@@ -792,7 +795,7 @@ export function buildRouter(s: Services): RpcRouter {
         .then((hit) => {
           if (!hit) {
             completeCard(s.chats, found, (card) => void (card.connector = { ...c, action: "unavailable" }));
-            tellAgent(found.message.chatId, `${c.name} isn't available through Composio. Carry on without it.`);
+            tellCard(found, `${c.name} isn't available through Composio. Carry on without it.`);
             return;
           }
           const { action: _, ...rest } = c;
@@ -865,10 +868,10 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
   r.on("browser.takeOver", ({ id }) => ({ browser: s.browsers.setTakenOver(id, true) }));
-  r.on("browser.handBack", ({ id }) => {
+  r.on("browser.handBack", ({ id }, { device }) => {
     const { browser, note } = s.browsers.handBack(id, "button");
-    // The agent is told, and carries on (design §14).
-    s.turns.sendSystem(browser.chatId, `${note} Take a fresh snapshot and carry on.`, { hidden: true });
+    // The agent is told, and carries on (design §14), as the person who handed it back (security #15).
+    tellAgent(browser.chatId, `${note} Take a fresh snapshot and carry on.`, s.account.macAccount(device));
     return { browser };
   });
   r.on("browser.input", async ({ id, ...input }) => {
@@ -921,9 +924,9 @@ export function buildRouter(s: Services): RpcRouter {
     // In answer to a "turn on Messages" card: done once Messages is really on.
     const card = messageId ? findCard(s.chats, messageId, "mac_access") : undefined;
     if (card && !card.card.done && card.card.access?.kind === "this-mac" && tools.length) {
-      tellAgent(completeCard(s.chats, card).chatId, "The user let their Mac be used. Carry on.");
+      tellCard({ message: completeCard(s.chats, card) }, "The user let their Mac be used. Carry on.");
     } else if (card && !card.card.done && MESSAGES_ON.every((t) => tools.includes(t))) {
-      tellAgent(completeCard(s.chats, card).chatId, "The user turned on Messages. Carry on.");
+      tellCard({ message: completeCard(s.chats, card) }, "The user turned on Messages. Carry on.");
     }
     return { ok: true as const };
   });
@@ -962,7 +965,7 @@ export function buildRouter(s: Services): RpcRouter {
     const entries = vaultFor(device, await s.vault.set(input, s.account.macAccount(device)));
     if (card && !card.card.done) {
       completeCard(s.chats, card);
-      tellAgent(card.message.chatId, `The user saved "${input.name}" to the vault (${input.kind}). Carry on.`);
+      tellCard(card, `The user saved "${input.name}" to the vault (${input.kind}). Carry on.`);
     }
     return { entries };
   });

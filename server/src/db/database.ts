@@ -558,14 +558,22 @@ const MIGRATIONS: string[] = [
   ALTER TABLE messages ADD COLUMN sender TEXT;
   `,
   // When an approval's minutes started: the agent's turn picking up its go-ahead (NULL: not yet). Approvals given
-  // before count from their tap, as they did.
+  // before count from their tap, as they did; those already past it lapsed then, unseen: they stay quiet (no lapse
+  // note to the agent, no "ask again" on the card). Friends' cards aren't the agent's.
   `
   ALTER TABLE approvals ADD COLUMN grant_from INTEGER;
   UPDATE approvals SET grant_from = decided_at WHERE status = 'approved';
+  UPDATE approvals SET status = 'expired', told_agent = 1
+    WHERE status = 'approved' AND substr(tool, 1, 7) != 'friend_' AND (decided_at IS NULL OR decided_at <= unixepoch('now') * 1000 - 600000);
   `,
   // Whose a card or KrewBot's note is, and so whose Mac and vault acting on it uses (security #15); null before.
   `
   ALTER TABLE approvals ADD COLUMN asker TEXT;
+  `,
+  // How many times a scheduled task's cut-off run was run again at start (at most twice: one that crashes the
+  // server would otherwise run at every start).
+  `
+  ALTER TABLE schedules ADD COLUMN owed_tries INTEGER NOT NULL DEFAULT 0;
   `,
 ];
 

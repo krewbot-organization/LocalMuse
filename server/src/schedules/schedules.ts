@@ -9,6 +9,8 @@ import type { Schedule, ScheduleWhen } from "../protocol/models.ts";
 import { nextRun, shortestGapMs, upcoming, validateWhen } from "./recurrence.ts";
 
 const log = logger("schedules");
+/** A run cut off (the server stopped or crashed during it) is run again at start this many times at most. */
+const RESUME_TRIES = 2;
 /** How many future fire times a reminder carries for clients to schedule as local notifications. */
 const UPCOMING = 20;
 const MAX_TIMER_MS = 60_000;
@@ -52,6 +54,8 @@ interface Row {
   last_result: string | null;
   created_at: number;
   owed_at: number | null;
+  /** How many times its cut-off run was run again (resumeOwed). */
+  owed_tries: number;
   agent_change: "created" | "changed" | null;
   /** A task not run since it was made or its instructions or timing changed: that run is never quiet (#21). */
   first_run: number;
@@ -149,9 +153,26 @@ export class Schedules {
     void this.tick();
   }
 
-  /** Runs again the tasks whose last run was cut off before it finished. */
+  /**
+   * Runs again the tasks whose last run was cut off before it finished, RESUME_TRIES times at most: a run that
+   * crashes the server would otherwise run at every start. Then it waits for its next time, and the chat says so.
+   */
   resumeOwed(): Promise<void> {
-    const owed = this.db.query("SELECT * FROM schedules WHERE owed_at IS NOT NULL").all() as Row[];
+    const owed: Row[] = [];
+    for (const r of this.db.query("SELECT * FROM schedules WHERE owed_at IS NOT NULL").all() as Row[]) {
+      if (r.owed_tries >= RESUME_TRIES) {
+        log.warn("not running a scheduled task again: its runs kept being cut off", { id: r.id });
+        this.finishRun(r.id);
+        const chat = this.chats.exists(r.chat_id) ? r.chat_id : this.chats.mainChatId();
+        const m = this.chats.addMessage(chat, "agent", [], "streaming");
+        m.status = "error";
+        m.error = `The scheduled task "${r.title}" was stopped: KrewBot stopped during its run ${RESUME_TRIES + 1} times in a row. It runs again at its next time.`;
+        this.chats.updateMessage(m);
+        continue;
+      }
+      this.db.query("UPDATE schedules SET owed_tries = owed_tries + 1 WHERE id = ?").run(r.id);
+      owed.push(r);
+    }
     for (const r of owed) log.info("running a scheduled task again: its last run didn't finish", { id: r.id });
     return Promise.all(owed.map((r) => this.runTask(this.toSchedule(r), { resumed: true }))).then(() => {
       if (owed.length && !this.stopped) this.afterRun();
@@ -304,7 +325,7 @@ export class Schedules {
         this.events.publish({ type: "schedule.deleted", scheduleId: s.id });
       } else {
         this.db
-          .query("UPDATE schedules SET next_run_at = ?, last_run_at = ?, owed_at = ? WHERE id = ?")
+          .query("UPDATE schedules SET next_run_at = ?, last_run_at = ?, owed_at = ?, owed_tries = 0 WHERE id = ?")
           .run(next ?? null, now, task ? row.next_run_at : null, s.id);
         this.publish(s.id);
       }
@@ -379,7 +400,7 @@ export class Schedules {
       this.db.query("DELETE FROM schedules WHERE id = ?").run(id);
       this.events.publish({ type: "schedule.deleted", scheduleId: id });
     } else {
-      this.db.query("UPDATE schedules SET owed_at = NULL WHERE id = ?").run(id);
+      this.db.query("UPDATE schedules SET owed_at = NULL, owed_tries = 0 WHERE id = ?").run(id);
     }
   }
 

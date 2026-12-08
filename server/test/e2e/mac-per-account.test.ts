@@ -93,6 +93,22 @@ describe("Mac tools per Apple account", () => {
     expect(ran).toEqual([{ mac: "Sam's Mac", tool: "mac_window_screenshot" }]);
   }, 90_000);
 
+  test("a guest allowing their Mac from its card carries on on the guest's Mac, though the chat's turn moved on", async () => {
+    await guestMac.call("mac.register", { tools: [] });
+    ran.length = 0;
+    t.fake.enqueue({ tools: [tool("mac_contacts_search", { query: "Dad" })] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    expect(textOf(await askFrom(guestPhone, "find Dad"))).toContain("this needs the user's OK on their Mac");
+    const card = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.findLast((m) =>
+      m.parts.some((p) => p.type === "card" && p.card === "mac_access" && !p.done),
+    )!;
+    // The chat's turn has since been the owner's (a message would skip the card: set it directly).
+    t.app.services.chats.setAsker(t.mainChatId, "");
+    t.fake.enqueue({ tools: [tool("mac_contacts_search", { query: "Dad" })] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    await guestMac.call("mac.register", { tools: ["mac_contacts_search", "mac_window_screenshot"], messageId: card.id });
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(ran).toEqual([{ mac: "Sam's Mac", tool: "mac_contacts_search" }]);
+  }, 90_000);
+
   test("a guest whose Mac isn't connected is told so; the owner's Mac is never used for them", async () => {
     guestMac.close();
     await Bun.sleep(200);
