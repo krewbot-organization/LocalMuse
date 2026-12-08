@@ -1369,24 +1369,25 @@ struct AttachmentChip: View {
     }
 }
 
-/// An attachment opened from a chat: the file, with Share and Done.
+/// An attachment opened from a chat: the file, with share and close, as symbols on one line with its name.
 struct AttachmentPreview: View {
     let url: URL
     let done: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(url.lastPathComponent).font(MuseTheme.headline).lineLimit(1)
-                Spacer()
-                ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-                    .museMinTarget()
-                Button("Done", action: done)
-                    .buttonStyle(MuseQuietButtonStyle())
+            HStack(spacing: 4) {
+                Text(url.lastPathComponent).font(MuseTheme.headline).foregroundStyle(MuseTheme.ink).lineLimit(1)
+                Spacer(minLength: 8)
+                ShareLink(item: url) { symbol("square.and.arrow.up") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Share")
+                Button(action: done) { symbol("xmark") }
+                    .buttonStyle(.plain)
                     .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Close")
             }
-            .foregroundStyle(MuseTheme.accent)
-            .padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 6)
             Divider()
             QuickLookView(url: url)
         }
@@ -1395,6 +1396,13 @@ struct AttachmentPreview: View {
         .frame(minWidth: 560, idealWidth: 760, minHeight: 420, idealHeight: 600)
         #endif
         .museAppearance()
+    }
+
+    /// One bar button: the symbol centred in a 44-point square, so both line up.
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 17, weight: .medium))
+            .foregroundStyle(MuseTheme.ink.opacity(0.75))
+            .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 }
 
