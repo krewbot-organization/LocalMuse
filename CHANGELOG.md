@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.2](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.1...v1.2.2) (2026-12-08)
+
+
+### Features
+
+* hand over when the month's hours are used up, support passcode reset, Mac update channel by version ([#78](https://github.com/krewbot-organization/LocalMuse/issues/78)) ([7daf722](https://github.com/krewbot-organization/LocalMuse/commit/7daf722e66e415bd3360a5d0f71860d28d5f29cb))
+* **search:** ChatGPT plan searches with OpenAI's web search; Tavily first when its key is saved ([#79](https://github.com/krewbot-organization/LocalMuse/issues/79)) ([7af1e73](https://github.com/krewbot-organization/LocalMuse/commit/7af1e73cd3b5c8c9b4df95490245f3f0b1639596))
+
+
+### Bug Fixes
+
+* label the hosted assistant image with its server's database schema version ([#82](https://github.com/krewbot-organization/LocalMuse/issues/82)) ([f79e619](https://github.com/krewbot-organization/LocalMuse/commit/f79e619971bcf9256edb7a5abbdfe997e64baccc))
+* **move:** stop a move to an older target before copying, and say so plainly ([#81](https://github.com/krewbot-organization/LocalMuse/issues/81)) ([01092ed](https://github.com/krewbot-organization/LocalMuse/commit/01092ed171c7612b0a200dc98d6ac6a9dddf449a))
+
 ## [1.2.1](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.0...v1.2.1) (2026-12-08)
 
 
