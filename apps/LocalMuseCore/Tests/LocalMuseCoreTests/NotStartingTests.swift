@@ -77,4 +77,55 @@ final class NotStartingTests: XCTestCase {
         XCTAssertTrue(s.lastConnectWasAutomatic, "no TURN for it")
         s.stop()
     }
+    /// The gateway refuses a wake (not_starting) only while the last failed boot is under an hour old; the knock after
+    /// that starts a retry boot, and meanwhile the relay says a plain asleep. Seen not starting, the session keeps
+    /// saying so (no "asleep and couldn't be woken", no Pair again) until a connect succeeds or another error comes.
+    func testAPlainAsleepAfterNotStartingStillSaysNotStartingUntilAConnectOrAnotherError() async throws {
+        let notStarting = Routing.connectionError(RelayError.from(["code": .string("asleep"), "reason": .string("not_starting")]))
+        let asleep = Routing.connectionError(RelayError.from(["code": .string("asleep")]))
+        XCTAssertTrue(notStarting.isNotStarting)
+        XCTAssertFalse(asleep.isNotStarting)
+        let endpoint = try XCTUnwrap(server.hostCredentials.endpoints.first)
+        func session(_ answers: [ConnectionError?]) -> (Session, () -> Int) {
+            let s = Session(credentials: server.hostCredentials)
+            s.hostedForTests = true
+            s.hostedWakeGrace = 0
+            s.firstRetryDelay = 0
+            var dials = 0
+            s.dial = {
+                defer { dials += 1 }
+                if dials < answers.count, let e = answers[dials] { throw e }
+                // Past the answers: the last one again (a connect once the answers say so).
+                if dials >= answers.count, let e = answers.last ?? nil { throw e }
+                let c = Connection(endpoint: endpoint)
+                try await c.open()
+                return c
+            }
+            return (s, { dials })
+        }
+
+        // not_starting, then plain asleep knock after knock: still not starting.
+        var (s, dials) = session([notStarting, asleep])
+        s.start()
+        try await eventually(10, "a few plain asleeps after not_starting") { dials() >= 3 }
+        XCTAssertEqual(s.state, .offline(notStarting), "a plain asleep doesn't undo not starting")
+        s.stop()
+
+        // Connected once: a plain asleep after that is a plain asleep again.
+        (s, dials) = session([notStarting, nil])
+        s.start()
+        try await eventually(10, "connected") { s.state == .connected }
+        s.stop()
+        s.dial = { throw asleep }
+        s.start()
+        try await eventually(10, "asleep after the connect") { s.state == .offline(asleep) }
+
+        // Another error replaces it, and the plain asleep after that is a plain asleep.
+        let paused = Routing.connectionError(RelayError.from(["code": .string("asleep"), "reason": .string("subscription_ended")]))
+        (s, dials) = session([notStarting, paused, asleep])
+        s.start()
+        try await eventually(10, "asleep after paused") { dials() >= 4 }
+        XCTAssertEqual(s.state, .offline(asleep))
+        s.stop()
+    }
 }

@@ -526,6 +526,19 @@ public final class Session {
     /// A watch is held (or being made again after a drop).
     var isWatchingRelay: Bool { watchTask != nil }
 
+    /// The gateway said this hosted assistant isn't starting: its wakes are refused only while the last failed boot is
+    /// under an hour old, then a knock starts a retry boot and the relay says a plain asleep meanwhile. Until a connect
+    /// succeeds or another error comes, that asleep still says it isn't starting (owner, 2026-12-07), so the banner
+    /// and Pair again don't come and go with each knock. In memory only: gone with the session (unpaired).
+    private var notStarting: ConnectionError?
+
+    /// The error a failed connect shows: a plain asleep after not_starting stays not starting.
+    private func remembering(_ e: ConnectionError) -> ConnectionError {
+        if e.isPlainAsleep, let notStarting { return notStarting }
+        notStarting = e.isNotStarting ? e : nil
+        return e
+    }
+
     /// Watch while not connected (dozing, or offline after failures); stop once connected, or when the pairing
     /// won't work as it stands. `connecting` changes nothing: the run loop passes through it between retries.
     private func stateChanged() {
@@ -533,6 +546,7 @@ public final class Session {
         case .connected:
             unreachableSince = nil
             macAsleep = false
+            notStarting = nil
         case .dozing: break // doze() clears it; a wake sets it
         case .connecting, .offline: if unreachableSince == nil { unreachableSince = Date() }
         }
@@ -1051,8 +1065,9 @@ public final class Session {
                 guard current() else { return }
                 connection = nil
                 if wakingSince == nil { state = .connecting }
-            } catch let e as ConnectionError {
+            } catch let caught as ConnectionError {
                 guard current() else { conn?.close(); return }
+                let e = remembering(caught)
                 // A hosted machine: nothing retries, the person's next action wakes it. A Mac: retried until it wakes.
                 if e == .sleeping { if isHosted { return doze() } else { macAsleep = true } }
                 if !wakeIsQuiet(e) { state = .offline(e) }
@@ -1069,7 +1084,7 @@ public final class Session {
                 }
             } catch {
                 guard current() else { conn?.close(); return }
-                let e = ConnectionError.unreachable(error.localizedDescription)
+                let e = remembering(.unreachable(error.localizedDescription))
                 if !wakeIsQuiet(e) { state = .offline(e) }
             }
             guard current() else { conn?.close(); return }

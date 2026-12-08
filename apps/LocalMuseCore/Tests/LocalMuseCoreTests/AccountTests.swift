@@ -645,6 +645,55 @@ extension AccountTests {
         XCTAssertTrue(join.rows.isEmpty)
     }
 
+    /// The first run's rows (owner, 2026-12-07): one not starting, or waking, is joined again every 30 s while the screen
+    /// shows, never with Apple's sheet; the loop ends once no row is stuck.
+    @MainActor
+    func testStuckRowsAreJoinedAgainUntilNoneIsStuckWithNoSheet() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let sheets = Sheets()
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral(), sheets: sheets)
+        try await account.signIn() // the root: approved
+        XCTAssertEqual(sheets.shown, 1)
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        let answers: [Error?] = [RelayError.refused("not_starting"), RelayError.refused("asleep"), RelayError.refused("not_starting"), nil]
+        var joins = 0
+        join.join = { a, _, _ in
+            let i = await MainActor.run { joins += 1; return joins - 1 }
+            if let e = answers[min(i, answers.count - 1)] { throw e }
+            return Self.creds(aid: a.aid)
+        }
+        await join.joinAll()
+        XCTAssertEqual(join.rows.first?.state, AccountJoin.state(after: RelayError.refused("not_starting")))
+        XCTAssertTrue(join.stuck)
+        await join.rejoinWhileStuck(every: .milliseconds(20)) // returns once none is stuck
+        XCTAssertEqual(joins, 4, "not starting, waking, not starting, joined")
+        XCTAssertFalse(join.stuck)
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"])
+        XCTAssertEqual(sheets.shown, 1, "never Apple's sheet")
+
+        // Nothing stuck: no join. Stuck, the screen gone (its task cancelled): the loop ends.
+        await join.rejoinWhileStuck(every: .milliseconds(20))
+        XCTAssertEqual(joins, 4)
+        here = []
+        cloud.assistants = [("B", "Bo", 2)]
+        try await account.refresh()
+        join.join = { _, _, _ in await MainActor.run { joins += 1 }; throw RelayError.refused("not_starting") }
+        await join.joinAll()
+        XCTAssertTrue(join.stuck)
+        let loop = Task { await join.rejoinWhileStuck(every: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(200))
+        loop.cancel()
+        await loop.value
+        let after = joins
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(joins, after, "no join once the screen is gone")
+        XCTAssertGreaterThan(after, 6, "joined again while it showed")
+    }
+
     /// Added after the sign-in went stale: "Sign in again to add it", then one sheet joins it.
     @MainActor
     func testAStaleSignInLeavesAnAddRowThatOneSheetJoins() async throws {

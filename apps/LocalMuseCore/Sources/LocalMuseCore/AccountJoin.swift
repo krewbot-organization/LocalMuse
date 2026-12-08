@@ -91,6 +91,23 @@ public final class AccountJoin {
         }
     }
 
+    /// A row waiting on the assistant rather than on the person: waking, or not starting.
+    public var stuck: Bool {
+        rows.contains { $0.state == .waking || $0.state == .refused(RelayError.refused("not_starting").errorDescription ?? "") }
+    }
+
+    /// While a row is stuck, the first run's rows are joined again every `every` (the app's retry backoff), so they
+    /// change by themselves rather than on a relaunch or a tap (owner, 2026-12-07). Ends when none is stuck, or with the
+    /// screen (its task). `joinAll` never shows Apple's sheet: a fresh token, or an approved device's key alone. A join
+    /// begun runs to its end even when the screen goes meanwhile (its rows say "Connecting…", which ends the task).
+    public func rejoinWhileStuck(every: Duration = .seconds(30)) async {
+        while stuck {
+            try? await Task.sleep(for: every)
+            guard !Task.isCancelled else { return }
+            await Task { await joinAll() }.value
+        }
+    }
+
     /// The switcher's rows: each assistant on the account not here, with why, in the account's order.
     public var rows: [(assistant: AccountStatus.Assistant, state: State)] {
         let here = Set(have().compactMap(\.relay?.aid) + [ownAid].compactMap { $0 })

@@ -83,6 +83,12 @@ extension ConnectionError {
         return false
     }
 
+    /// The relay's plain asleep, with no reason: after not_starting, a retry boot under way (Session keeps it not starting).
+    var isPlainAsleep: Bool {
+        if case .relayUnreachable(let why) = self { return why == RelayError.refused("asleep").errorDescription }
+        return false
+    }
+
     /// The gateway refused the wake: the owner's subscription ended, so the assistant is paused. Retried.
     public var isSubscriptionEnded: Bool {
         if case .relayUnreachable(let why) = self { return why == RelayError.refused("subscription_ended").errorDescription }

@@ -173,6 +173,8 @@ public struct AccountWelcome: View {
         .background(MuseTheme.softGlow.opacity(0.5).ignoresSafeArea())
         .museAppearance()
         .onDisappear { account.dismissStoppedUsing() }
+        // A row waking or not starting is joined again every 30 s while this shows (again each time one gets stuck).
+        .task(id: join.stuck) { await join.rejoinWhileStuck() }
     }
 
     /// Sign in with Apple for the account's private server (only hosted assistants are on an account), or pair
