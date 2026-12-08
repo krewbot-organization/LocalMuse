@@ -15,6 +15,8 @@ enum OpenItem: Hashable {
 final class ItemPanelState {
     static let shared = ItemPanelState()
     private(set) var item: OpenItem?
+    /// Widened over the chat to the whole window (its sidebar button, Muse's); back beside the chat with it again.
+    var expanded = false
 
     /// Opens `item` beside the chat (the assistant's panel makes way: one panel on the right at a time).
     func show(_ item: OpenItem) {
@@ -25,7 +27,11 @@ final class ItemPanelState {
     }
 
     func close() {
-        withAnimation(.snappy) { item = nil }
+        withAnimation(.snappy) { item = nil; expanded = false }
+    }
+
+    func toggleExpanded() {
+        withAnimation(.snappy) { expanded.toggle() }
     }
 
     /// About half of what's beside the rail, as Muse's, while the chat keeps 480 pt.
@@ -42,27 +48,51 @@ struct ItemPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text(title).font(.headline).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 8)
-                menu
-                Button(action: close) { Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle()) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .keyboardShortcut(.cancelAction)
-                    .panelTip("Close")
-                    .accessibilityLabel("Close")
-            }
-            .padding(.leading, 18).padding(.trailing, 12)
-            .frame(height: 52)
-            Divider()
+            bar
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(MuseTheme.canvas)
         .overlay(alignment: .leading) { MuseTheme.line.frame(width: 1).ignoresSafeArea() }
+        // From the window's top edge, as Muse's: its bar is the title bar there.
+        .ignoresSafeArea(.container, edges: .top)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("itemPanel")
+    }
+
+    /// Muse's bar, from the window's top edge: the sidebar button (the whole window, or back beside the chat), the
+    /// name, then … and X; a hairline under it. Its empty space is the title bar (a drag moves the window).
+    private var bar: some View {
+        HStack(spacing: 4) {
+            barButton(ItemPanelState.shared.expanded ? "Show the chat" : "Expand", symbol: "sidebar.left") {
+                ItemPanelState.shared.toggleExpanded()
+            }
+            Text(title)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(MuseTheme.ink)
+                .lineLimit(1).truncationMode(.middle)
+                .padding(.leading, 6)
+            Spacer(minLength: 8)
+            menu
+            barButton("Close", symbol: "xmark", action: close).keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 60)
+        .frame(maxWidth: .infinity)
+        .background(MuseTheme.surface.opacity(0.6))
+        .titleBarStrip()
+        .overlay(alignment: .bottom) { MuseTheme.line.frame(height: 1) }
+    }
+
+    private func barButton(_ label: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .regular))
+                .frame(width: 32, height: 32).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(MuseTheme.ink.opacity(0.75))
+        .panelTip(label)
+        .accessibilityLabel(label)
     }
 
     private var space: Space? {
@@ -108,8 +138,9 @@ struct ItemPanel: View {
                     Button(space.pinned ? "Unpin" : "Pin to the sidebar", systemImage: space.pinned ? "pin.slash" : "pin") {
                         Task { try? await session.setSpacePinned(name, pinned: !space.pinned) }
                     }
-                } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28) }
+                } label: { Image(systemName: "ellipsis").font(.system(size: 15)).frame(width: 32, height: 32) }
                     .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
+                    .tint(MuseTheme.ink.opacity(0.75))
                     .panelTip("More")
                     .accessibilityLabel("Space options")
             }
@@ -119,8 +150,9 @@ struct ItemPanel: View {
                     Button("Open in \(defaultApp(file) ?? "its app")", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(file) }
                     ShareLink(item: file) { Label("Share…", systemImage: "square.and.arrow.up") }
                     Button("Show in Library", systemImage: "books.vertical") { close(); navigate?(.library) }
-                } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28) }
+                } label: { Image(systemName: "ellipsis").font(.system(size: 15)).frame(width: 32, height: 32) }
                     .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
+                    .tint(MuseTheme.ink.opacity(0.75))
                     .panelTip("More")
                     .accessibilityLabel("\(f.name) options")
             }

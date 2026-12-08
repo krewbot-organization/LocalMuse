@@ -506,8 +506,9 @@ public struct RootView: View {
             let sideOver = room - sideWidth - (panel.open && !over ? width : 0) < 420
             let sideChat = openChatNow == nil && sideChatOpen ? sideBySideChat : nil
             // What a card opened sits beside the page while the page keeps 480 pt, otherwise over it (Muse's).
-            let itemWidth = ItemPanelState.width(room: room)
-            let itemOver = room - itemWidth < 480
+            // Expanded (its sidebar button), it covers everything beside the rail.
+            let itemWidth = itemPanel.expanded ? room : ItemPanelState.width(room: room)
+            let itemOver = itemPanel.expanded || room - itemWidth < 480
             HStack(spacing: 0) {
                 rail
                     // Up to the window's top edge, under the traffic lights.
@@ -545,8 +546,8 @@ public struct RootView: View {
                         .shadow(color: .black.opacity(0.12), radius: 16, x: -4)
                 }
                 if let item = itemPanel.item, itemOver {
-                    itemPanelView(item).frame(width: min(itemWidth, room - 40))
-                        .shadow(color: .black.opacity(0.12), radius: 16, x: -4)
+                    itemPanelView(item).frame(width: itemPanel.expanded ? room : min(itemWidth, room - 40))
+                        .shadow(color: .black.opacity(itemPanel.expanded ? 0 : 0.12), radius: 16, x: -4)
                 }
             }
         }
