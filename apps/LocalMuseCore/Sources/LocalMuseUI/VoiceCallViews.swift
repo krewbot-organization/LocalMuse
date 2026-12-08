@@ -187,6 +187,9 @@ public final class VoiceCallController {
         }
     }
 
+    /// A short yes or no heard while an approval's answer is on its way: it waits ("One moment.").
+    static func waitsForAnswer(answering: Int?, _ text: String) -> Bool { answering != nil && VoiceAnswer.parse(text) != nil }
+
     /// What the call says once it answered an approval: "Okay." only once it's decided as asked (or already was,
     /// elsewhere); already decided otherwise or expired, that; else that it couldn't. `decided`: it's no longer
     /// waiting; `asAsked`: it ended as the answer said.
@@ -329,13 +332,13 @@ public final class VoiceCallController {
 
     private func userSaid(_ text: String) {
         guard let session, let chatId, let audio else { return }
+        // A yes or no while an answer is on its way (a tap clears the spoken one): not a message to the assistant.
+        if Self.waitsForAnswer(answering: answering, text) {
+            say("One moment.")
+            phase = .speaking
+            return
+        }
         if let id = voiceApproval, let reply = VoiceAnswer.parse(text) {
-            // A tapped answer on its way: this one waits its turn (said again once that's through).
-            guard answering == nil else {
-                say("One moment.")
-                phase = .speaking
-                return
-            }
             phase = .thinking
             answer(id, approve: reply == .yes, spoken: true)
             return

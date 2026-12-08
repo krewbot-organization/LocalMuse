@@ -176,6 +176,15 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(expired.line, "That one had expired.")
     }
 
+    /// A spoken yes while a tapped answer is on its way waits ("One moment."), never sent as a message; anything
+    /// longer, or no answer on its way, goes on as usual.
+    @MainActor
+    func testAYesDuringATappedAnswerWaits() {
+        XCTAssertTrue(VoiceCallController.waitsForAnswer(answering: 7, "yes"))
+        XCTAssertFalse(VoiceCallController.waitsForAnswer(answering: nil, "yes"))
+        XCTAssertFalse(VoiceCallController.waitsForAnswer(answering: 7, "what's the weather like tomorrow in Rome"))
+    }
+
     func testInterruptingDropsTheRestOfTheReply() {
         let t0 = Date(timeIntervalSince1970: 0)
         var f = CallFollower(chatId: "c1", after: nil)
