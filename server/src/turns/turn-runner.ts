@@ -86,6 +86,8 @@ export interface TurnEnvironment {
   resultWindowMs?(): number;
   /** Other things the agent should hear at the start of its next turn in a chat, by heading. */
   agentNotes?(chatId: string): Array<{ heading: string; notes: string[] }>;
+  /** Guests' devices may use this assistant (hosted): a message's asker can't be told from its chat's. */
+  guestsHere?(): boolean;
   /**
    * The model is one the person runs: the turn's notes go after the message, not before it, so everything before
    * them (the instructions, the conversation) stays the same from turn to turn and the model doesn't re-read it.
@@ -216,6 +218,12 @@ type QueueItem = MessageItem | { kind: "wake" };
 
 /** How long an allowed worker start holds a slot before it starts (the engine says so within seconds). */
 const STARTING_MS = 60_000;
+/** Messages left unanswered by a stop run at the next start if they're this recent (a join waits as long for approval). */
+export const RESUME_WITHIN_MS = 60 * 60_000;
+/** Chats resumed at once after a restart. */
+const RESUME_AT_ONCE = 2;
+/** A resumed message's asker when it may have been a guest's: no account's Mac. */
+const NO_MAC = "(resumed)";
 /** Scheduled results landing this close together reach the chat's agent once, together. */
 const RESULT_WINDOW_MS = 60_000;
 /** How a scheduled run ends its report: its Schedules row's words, and whether it's worth telling. */
@@ -435,19 +443,33 @@ export class TurnRunner {
 
   /**
    * At start: what was queued and never answered before the last stop (the queue lives in memory) runs now, as if
-   * nothing happened. A person's message runs on the Mac a turn KrewBot starts there would (the chat's), its time zone
-   * the user's. Again after another restart, until a reply answers it.
+   * nothing happened: what was sent in the last RESUME_WITHIN_MS (older is stale: an approval Stopped weeks ago),
+   * RESUME_AT_ONCE chats at a time (a small machine). Queued at once, so a message sent meanwhile runs with them, after
+   * them. Again after another restart, until a reply answers it.
    */
-  resumeQueued(): void {
-    for (const messages of this.chats.unansweredMessages()) {
-      const chatId = messages[0]!.chatId;
+  async resumeQueued(now = Date.now()): Promise<void> {
+    const since = now - RESUME_WITHIN_MS;
+    // Whose message each was isn't stored: with guests here, none runs on anyone's Mac (security #15).
+    const guests = !!this.env.guestsHere?.();
+    const waiting: string[] = [];
+    for (const chatId of this.chats.chatsActiveSince(since)) {
+      const messages = this.chats.unansweredMessages(chatId, since);
+      if (!messages.length) continue;
       log.info("resuming queued messages", { chatId, n: messages.length });
-      const q = this.queues.get(chatId) ?? [];
-      for (const message of messages)
-        q.push(message.author === "user" ? { kind: "user", message, asker: this.chats.askerOf(chatId) } : { kind: "system", message });
-      this.queues.set(chatId, q);
-      if (!this.running.has(chatId) && !this.frozen && !this.shuttingDown) void this.drain(chatId);
+      const asker = guests ? NO_MAC : this.chats.askerOf(chatId);
+      const items: QueueItem[] = messages.map((message) =>
+        message.author === "user" ? { kind: "user", message, asker } : { kind: "system", message },
+      );
+      this.queues.set(chatId, [...items, ...(this.queues.get(chatId) ?? [])]);
+      waiting.push(chatId);
     }
+    const next = async () => {
+      for (let chatId = waiting.shift(); chatId !== undefined && !this.shuttingDown; chatId = waiting.shift()) {
+        if (!this.running.has(chatId) && !this.frozen && this.queues.get(chatId)?.length) void this.drain(chatId);
+        await this.idle(chatId);
+      }
+    };
+    await Promise.all(Array.from({ length: RESUME_AT_ONCE }, next));
   }
 
   /** Resolves when the chat has no running or queued turn (used by tests and shutdown). */

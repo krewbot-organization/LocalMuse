@@ -1525,6 +1525,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     maxWorkers: () => settings.maxWorkers,
     modelEndpoint: () => modelAccess.endpoint(),
     hold: (reason) => clock.hold(reason),
+    guestsHere: () => account.mirror().guests.length > 0,
     agentNotes: (chatId) => {
       // Friends off: their notes wait (dormant) until it's back on.
       const fromFriends = friendsOn() ? (friendNotes.get(chatId) ?? []) : [];
@@ -1645,8 +1646,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // its old one goes, unseen. Then those waiting for a slot get the free ones.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);
   if (!opts.standby) {
-    // What the chats' agents were still to answer runs first: the reruns below add their own.
-    services.turns.resumeQueued();
+    // What the chats' agents were still to answer runs first (queued before the reruns below add their own): not on a
+    // Mac whose assistant moved to the cloud (the cloud runs them), where it would do them twice.
+    if (!hasMoved(db))
+      void services.turns.resumeQueued().catch((err) => log.warn("couldn't resume the queued messages", { error: String(err) }));
     services.turns.rerun(
       chats
         .unendedWorkers()

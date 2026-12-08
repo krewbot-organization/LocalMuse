@@ -5,6 +5,9 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { kvSet } from "../../src/db/database.ts";
+import { MOVED_KEY } from "../../src/migration/migration.ts";
+import { RESUME_WITHIN_MS } from "../../src/turns/turn-runner.ts";
 import { REAL_TOKEN, startTestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
@@ -80,3 +83,80 @@ test("what the chats' agents were still to answer runs after a restart, once; wh
     rmSync(home, { recursive: true, force: true });
   }
 }, 90_000);
+
+test("resuming: only what's recent, and with guests here a person's message runs on no one's Mac", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { chats, db, turns } = t.app.services;
+    const stale = (await t.host.call("chats.create", { title: "Stale" })).chat.id;
+    const old = chats.addHiddenMessage(stale, "system", [{ type: "text", text: "#3 approved weeks ago, do it now" }]);
+    db.query("UPDATE messages SET created_at = ? WHERE id = ?").run(Date.now() - RESUME_WITHIN_MS - 60_000, old.id);
+    chats.addMessage(stale, "system", [{ type: "text", text: "Used shop.example cookies from Chrome." }]); // recent, but no one's ask
+    const recent = (await t.host.call("chats.create", { title: "Recent" })).chat.id;
+    chats.setAsker(recent, "");
+    chats.addMessage(recent, "user", [{ type: "text", text: "a guest's follow-up" }]);
+    (turns as unknown as { env: { guestsHere: () => boolean } }).env.guestsHere = () => true;
+    await turns.resumeQueued();
+    const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)).join("\n");
+    expect(asked).toContain("a guest's follow-up");
+    expect(asked).not.toContain("weeks ago");
+    expect(chats.askerOf(recent)).not.toBe(""); // not the owner's Mac
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
+test("a Mac whose assistant moved to the cloud doesn't resume the copy's queue: the cloud does", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "krewbot-moved-")));
+  try {
+    const first = await startTestServer({ onMac: false, home });
+    try {
+      await first.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+      const chatId = (await first.host.call("chats.create", { title: "Moved" })).chat.id;
+      first.app.services.chats.addMessage(chatId, "user", [{ type: "text", text: "queued before the move" }]);
+      kvSet(
+        first.app.services.db,
+        MOVED_KEY,
+        JSON.stringify({
+          addresses: [],
+          fingerprint: "",
+          target: "KrewBot cloud",
+          cloud: { moveId: "m1", gateway: "https://gateway.test", at: Date.now() },
+        }),
+      );
+    } finally {
+      await first.stop();
+    }
+    const t = await startTestServer({ onMac: false, home });
+    try {
+      await Bun.sleep(1_000);
+      expect(t.fake.mainRequests.some((r) => r.lastUser.includes("queued before the move"))).toBe(false);
+    } finally {
+      await t.stop();
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("resuming runs a few chats at a time", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { chats, turns } = t.app.services;
+    for (const n of [1, 2, 3, 4]) {
+      const id = (await t.host.call("chats.create", { title: `Chat ${n}` })).chat.id;
+      chats.addMessage(id, "user", [{ type: "text", text: `message ${n}` }]);
+      t.fake.enqueue({ text: "ok ".repeat(20), chunkDelayMs: 50 });
+    }
+    let most = 0;
+    const look = setInterval(() => (most = Math.max(most, turns.busyCount())), 10);
+    await turns.resumeQueued();
+    clearInterval(look);
+    expect(t.fake.mainRequests.length).toBeGreaterThanOrEqual(4);
+    expect(most).toBe(2);
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
