@@ -83,6 +83,11 @@ export interface WorkerHost {
    */
   woke(results: BackgroundResult[]): void;
   /**
+   * A runner turn of their person's took the wake carrying `results`: answered there. (A turn of another person's
+   * stops it instead: `during`, with the results that turn's.)
+   */
+  taken(results: BackgroundResult[]): void;
+  /**
    * Results that came while a turn of `person`'s ran: put into it (Claude Code adds what ended before the turn's next
    * model call), or kept out of it (OpenCode: another person's).
    */

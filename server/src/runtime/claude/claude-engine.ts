@@ -351,6 +351,9 @@ class Turn {
   readonly toolElapsed = new Map<string, number>();
   /** Whose turn it is: background work it starts is theirs. A wake's, until a runner turn takes it: its results' person. */
   person: string | undefined;
+  /** A wake's: the results it carries, and whether they're several people's (no runner turn takes it: it's stopped). */
+  results: BackgroundResult[] = [];
+  split = false;
 
   constructor(
     public req: TurnRequest,
@@ -475,7 +478,15 @@ class Live {
     // it alone; a user's turn shows it first, then answers (it waits for that reply to end).
     const w = this.unclaimed;
     this.unclaimed = undefined;
-    if (w) {
+    // Another person's reply (or several people's) isn't this turn's: it's stopped, nothing shown, and its results
+    // are answered apart, each in a turn of its person's (this one's in this turn).
+    if (w && (w.split || (w.person !== undefined && w.person !== req.asker))) {
+      this.workers?.during(w.results, req.asker);
+      if (this.cur === w) this.stop(w);
+      await w.done;
+      if (req.live?.wake || req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+    } else if (w) {
+      this.workers?.taken(w.results);
       w.attach(req, sink);
       const outcome = await this.track(w, req);
       if (req.live?.wake || req.signal.aborted) return outcome;
@@ -593,6 +604,8 @@ class Live {
           const people = new Set(results.map((r) => r.person).filter((p) => p !== undefined));
           this.cur = this.unclaimed = this.last = new Turn(this.last.req);
           this.cur.person = people.size === 1 ? [...people][0] : undefined;
+          this.cur.results = results;
+          this.cur.split = people.size > 1;
           this.workers.woke(results);
         }
         if (this.cur) await this.handle(this.cur, m);

@@ -364,6 +364,11 @@ export class ChatStore {
     return this.getMessage(id);
   }
 
+  /** Removes a hidden message the agent was told otherwise (a running turn took it): a restart doesn't resume it. */
+  deleteHiddenMessage(id: string): boolean {
+    return this.db.query("DELETE FROM messages WHERE id = ? AND hidden = 1").run(id).changes > 0;
+  }
+
   /** Persist the message's current parts and publish it. Used for streaming updates and completion. */
   updateMessage(message: Message, opts: { publish?: boolean } = {}): void {
     this.db

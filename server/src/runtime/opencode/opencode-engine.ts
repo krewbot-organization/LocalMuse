@@ -175,6 +175,9 @@ interface ActiveTurn {
   held?: ReturnType<typeof heldSink>;
   /** Whose turn it is: workers it starts are theirs. A wake's, until a runner turn takes it: its results' person. */
   person?: string;
+  /** A wake's: the results it carries, and whether they're several people's (no runner turn takes it: it's stopped). */
+  results?: BackgroundResult[];
+  split?: boolean;
 }
 
 /**
@@ -334,8 +337,7 @@ export class OpenCodeEngine implements ModelRuntime {
       const chat = [...this.chats.values()].find((c) => c.chatId === req.chatId);
       const w = chat?.wake;
       if (!chat || !w) return { ok: true, empty: true };
-      chat.wake = undefined;
-      return this.follow(chat, w, req, sink);
+      return this.take(chat, w, req, sink);
     }
     let oc: Running;
     try {
@@ -409,9 +411,7 @@ export class OpenCodeEngine implements ModelRuntime {
     const chat = req.live ? this.openChat(sessionId, req) : undefined;
     // A reply the main session started on its own goes first (a message waits for the reply under way).
     if (chat?.wake) {
-      const w = chat.wake;
-      chat.wake = undefined;
-      await this.follow(chat, w, req, sink);
+      await this.take(chat, chat.wake, req, sink);
       if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
     }
     const turn = newTurn(req, sink);
@@ -477,6 +477,27 @@ export class OpenCodeEngine implements ModelRuntime {
     else close();
   }
 
+  /**
+   * A runner turn takes a wake reply if it's its person's (or no one's). Another person's, or several people's, is
+   * stopped instead, nothing shown, and its results are answered apart, each in a turn of its person's.
+   */
+  private async take(chat: OpenChat, w: ActiveTurn, req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
+    chat.wake = undefined;
+    if (!w.split && (w.person === undefined || w.person === req.asker)) {
+      chat.req.live?.workers?.taken(w.results ?? []);
+      return this.follow(chat, w, req, sink);
+    }
+    chat.req.live?.workers?.during(w.results ?? [], req.asker);
+    if (!w.over) void this.running?.client.session.interrupt({ sessionID: chat.sessionId }).catch(() => {});
+    try {
+      await Promise.race([w.ended, stopped(req.signal)]);
+    } finally {
+      if (this.turns.get(chat.sessionId) === w) this.turns.delete(chat.sessionId);
+      this.maybeIdle(chat);
+    }
+    return { ok: false, cancelled: true, error: "Cancelled" };
+  }
+
   /** A runner turn takes a wake reply: what it said so far, then the rest until its run is over. */
   private async follow(chat: OpenChat, w: ActiveTurn, req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
     w.req = req;
@@ -511,6 +532,8 @@ export class OpenCodeEngine implements ModelRuntime {
     chat.inbox.clear();
     const people = new Set(results.map((r) => r.person).filter((p) => p !== undefined));
     turn.person = people.size === 1 ? [...people][0] : undefined;
+    turn.results = results;
+    turn.split = people.size > 1;
     this.turns.set(chat.sessionId, turn);
     chat.wake = turn;
     clearTimeout(chat.idle);

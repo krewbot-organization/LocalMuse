@@ -274,6 +274,8 @@ export class TurnRunner {
   private queues = new Map<string, QueueItem[]>();
   /** Background tasks' result notes not yet in a model call, by chat and task id: answered apart when they must be. */
   private resultNotes = new Map<string, MessageItem>();
+  /** Results to answer apart that came before their note (OpenCode may queue a worker's result before its end). */
+  private apartEarly = new Set<string>();
   private running = new Map<string, AbortController>();
   private idleWaiters = new Map<string, Array<() => void>>();
   /** Set during a migration's handoff (design §17): why new turns can't start right now. */
@@ -937,6 +939,8 @@ export class TurnRunner {
         if (!this.chats.exists(chatId)) return;
         const text = `The background command "${c.title}" ended: ${c.summary}`;
         this.keepResult(chatId, c.taskId, this.chats.addHiddenMessage(chatId, "system", [{ type: "text", text }], c.person), c.person);
+        // What it printed is from outside, as a worker's report is.
+        this.approvals.readUntrusted(chatId);
       },
       // Its reply is the person's whose results it carries (security #15); a removed guest's is stopped (drainHeld).
       // It goes first: the next turn takes the reply the engine started, so no other person's turn may come before
@@ -947,15 +951,25 @@ export class TurnRunner {
           this.enqueue(chatId, { kind: "wake", split: true }, true);
           return this.answerApart(chatId, results);
         }
-        for (const r of results) this.resultNotes.delete(`${chatId} ${r.taskId}`);
+        // Their notes stay until a turn of their person's takes the reply (taken): another person's stops it.
         const [asker] = people;
         this.enqueue(chatId, { kind: "wake", ...(asker !== undefined ? { asker } : {}) }, true);
       },
-      // Into a turn of the same person's (or no one's results): answered there, as before. Another person's (put into
-      // it, or kept out of it): answered in a turn of theirs, after it.
+      taken: (results) => {
+        for (const r of results) this.resultNotes.delete(`${chatId} ${r.taskId}`);
+      },
+      // Into a turn of the same person's (or no one's results): answered there, so its note isn't resumed after a
+      // restart. Another person's (put into it, or kept out of it): answered in a turn of theirs, after it; one put
+      // into this turn, what it read is from outside, so what this turn sends out asks first.
       during: (results, person) => {
         const apart = results.filter((r) => r.person !== undefined && r.person !== person);
-        for (const r of results) if (!apart.includes(r)) this.resultNotes.delete(`${chatId} ${r.taskId}`);
+        for (const r of results) {
+          if (apart.includes(r)) continue;
+          const note = this.resultNotes.get(`${chatId} ${r.taskId}`);
+          this.resultNotes.delete(`${chatId} ${r.taskId}`);
+          if (note) this.chats.deleteHiddenMessage(note.message.id);
+        }
+        if (apart.length) this.approvals.readUntrusted(chatId);
         this.answerApart(chatId, apart);
       },
     };
@@ -963,12 +977,9 @@ export class TurnRunner {
 
   /** A background task's result note, kept until the main agent's model call takes it. */
   private keepResult(chatId: string, taskId: string, message: Message, person: string | undefined) {
-    this.resultNotes.set(`${chatId} ${taskId}`, {
-      kind: "system",
-      message,
-      ...(person !== undefined ? { asker: person } : {}),
-      result: true,
-    });
+    const note: MessageItem = { kind: "system", message, ...(person !== undefined ? { asker: person } : {}), result: true };
+    if (this.apartEarly.delete(`${chatId} ${taskId}`)) this.enqueue(chatId, note);
+    else this.resultNotes.set(`${chatId} ${taskId}`, note);
   }
 
   /** Results answered in a turn of their own person's each (in order, through the queue). */
@@ -977,6 +988,7 @@ export class TurnRunner {
       const note = this.resultNotes.get(`${chatId} ${r.taskId}`);
       this.resultNotes.delete(`${chatId} ${r.taskId}`);
       if (note) this.enqueue(chatId, note);
+      else this.apartEarly.add(`${chatId} ${r.taskId}`);
     }
   }
 
@@ -1384,7 +1396,8 @@ export class TurnRunner {
             sandboxProfile: this.env.sandboxProfile(),
             guard: (g) => (gone ? Promise.resolve({ decision: "deny", reason: GONE_REASON }) : this.guard(g, out())),
             signal,
-            asker: this.chats.askerOf(chatId),
+            // One being stopped is no one's: results landing in it are answered apart (the engine stops it).
+            ...(gone ? {} : { asker: this.chats.askerOf(chatId) }),
             sessionId: this.chats.engineSession(chatId, runtime.engine),
             live: { idleMs: this.env.keepOpenMs?.() ?? 0, closed: () => this.closed(runtime.engine, chatId, open.token), wake: true },
           },
@@ -1410,6 +1423,12 @@ export class TurnRunner {
 
   private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal) {
     const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
+    // KrewBot's hidden notes still queued behind it (another person's) would read as answered by it after a restart:
+    // saved again after it.
+    for (const i of this.queues.get(chatId) ?? []) {
+      if (i.kind !== "system" || i.message.id >= reply.id || !this.chats.deleteHiddenMessage(i.message.id)) continue;
+      i.message = this.chats.addHiddenMessage(chatId, i.message.author, i.message.parts, i.asker);
+    }
     const runtime = this.env.runtime();
     if (!runtime) {
       reply.status = "error";

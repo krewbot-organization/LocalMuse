@@ -674,4 +674,62 @@ describe("workers", () => {
     expect(await followed).toEqual(cancelled);
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 30_000);
+
+  test("a runner turn of another person's doesn't take a wake reply: it's stopped, nothing shown, its results answered apart", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Theirs" });
+    await t.ask(chat.id, "hi");
+    const proto = Object.getPrototypeOf(lives().get(chat.id)) as { turn(req: TurnRequest, sink: TurnSink): Promise<unknown> };
+    const cancelled = { ok: false, cancelled: true, error: "Cancelled" };
+    const results = [{ taskId: "owner's", person: "" }];
+    const told: unknown[] = [];
+    const workers = { during: (r: unknown, p: unknown) => told.push(["during", r, p]), taken: (r: unknown) => told.push(["taken", r]) };
+    const req = (asker: string) =>
+      ({ chatId: chat.id, signal: new AbortController().signal, asker, live: { wake: true } }) as unknown as TurnRequest;
+    const sink = { textDelta: () => {} } as unknown as TurnSink;
+
+    // Claude Code: the owner's wake, and a guest's turn (started before it, reaching the engine after).
+    for (const [asker, takes] of [
+      ["guest-account", false],
+      ["", true],
+    ] as const) {
+      told.length = 0;
+      let finish!: (o: unknown) => void;
+      const attached: unknown[] = [];
+      const wake = { person: "", results, split: false, attach: (r: unknown) => attached.push(r), done: new Promise((r) => (finish = r)) };
+      const stopped: unknown[] = [];
+      const claude = Object.assign(Object.create(proto) as object, {
+        unclaimed: wake,
+        cur: wake,
+        workers,
+        stop: (w: unknown) => stopped.push(w),
+      });
+      const replied = proto.turn.call(claude, req(asker), sink);
+      expect(attached.length).toBe(takes ? 1 : 0);
+      expect(stopped).toEqual(takes ? [] : [wake]);
+      expect(told).toEqual(takes ? [["taken", results]] : [["during", results, "guest-account"]]);
+      finish(cancelled);
+      expect(await replied).toEqual(cancelled);
+    }
+
+    // OpenCode: the same with its wake reply.
+    for (const [asker, takes] of [
+      ["guest-account", false],
+      ["", true],
+    ] as const) {
+      told.length = 0;
+      const held = heldSink();
+      const w = { person: "", results, split: false, held, ended: Promise.resolve(cancelled) };
+      const interrupted: string[] = [];
+      const opencode = Object.assign(Object.create(OpenCodeEngine.prototype) as OpenCodeEngine, {
+        running: { client: { session: { interrupt: (a: { sessionID: string }) => (interrupted.push(a.sessionID), Promise.resolve()) } } },
+        chats: new Map([["main", { chatId: chat.id, sessionId: "main", wake: w, req: { live: { workers } } }]]),
+        turns: new Map(),
+        maybeIdle: () => {},
+      }) as { runTurn(req: TurnRequest, sink: TurnSink): Promise<unknown> };
+      expect(await opencode.runTurn(req(asker), sink)).toEqual(cancelled);
+      expect(interrupted).toEqual(takes ? [] : ["main"]);
+      expect(told).toEqual(takes ? [["taken", results]] : [["during", results, "guest-account"]]);
+    }
+    await t.host.call("chats.delete", { chatId: chat.id });
+  }, 30_000);
 });

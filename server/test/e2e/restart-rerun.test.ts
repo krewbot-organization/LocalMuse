@@ -8,8 +8,9 @@ import { join } from "node:path";
 import { kvSet } from "../../src/db/database.ts";
 import { MOVED_KEY } from "../../src/migration/migration.ts";
 import { RESTARTED_NOTE } from "../../src/chats/chat-store.ts";
+import type { TurnRequest } from "../../src/runtime/types.ts";
 import { RESTARTED_TOLD_MS, RESUME_WITHIN_MS } from "../../src/turns/turn-runner.ts";
-import { REAL_TOKEN, startTestServer, textOf } from "../support/harness.ts";
+import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
 test("a worker cut off by a restart is rerun by its chat's agent as the server starts", async () => {
@@ -405,6 +406,182 @@ test("a guest's background command's result the agent hadn't answered yet surviv
     await t.stop();
   }
 }, 90_000);
+
+type ResultHost = {
+  started(w: object): { end(status: string, summary: string): void };
+  commandEnded(c: object): void;
+  woke(results: object[]): void;
+  during(results: object[], person: string | undefined): void;
+};
+
+/** A server with a guest, a chat, its workers' side as the engine sees it, and the KrewBot notes each turn answered, as whom. */
+async function resultsChat(
+  run: (c: {
+    t: TestServer;
+    chatId: string;
+    host: ResultHost;
+    start(asker: string, title: string): { end(status: string, summary: string): void };
+    ownersTurn(): Promise<unknown>;
+    answeredFor(what: string): string[];
+  }) => Promise<void>,
+) {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { chats, turns } = t.app.services;
+    (turns as unknown as { env: { guests: () => string[] } }).env.guests = () => ["guest-account"];
+    const chatId = (await t.host.call("chats.create", { title: "Results" })).chat.id;
+    const host = (turns as unknown as { workerHost(chatId: string, engine: string): ResultHost }).workerHost(chatId, "claude");
+    const answered: Array<{ asker: string; text: string }> = [];
+    t.fake.route = (req) => {
+      if (req.lastUser.includes("[KrewBot] The ")) answered.push({ asker: chats.askerOf(chatId), text: req.lastUser });
+      return undefined;
+    };
+    await run({
+      t,
+      chatId,
+      host,
+      start: (asker, title) => {
+        chats.setAsker(chatId, asker);
+        return host.started({ taskId: title, title, brief: "b" });
+      },
+      // The owner's turn, streaming.
+      ownersTurn: () => {
+        t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
+        turns.send(chatId, "go on", [], undefined, undefined, undefined, undefined, "");
+        return t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
+      },
+      answeredFor: (what) => answered.filter((a) => a.text.includes(what)).map((a) => a.asker),
+    });
+  } finally {
+    await t.stop();
+  }
+}
+
+test(
+  "a guest's worker's result Claude Code put into the owner's turn: what that turn sends out asks first",
+  () =>
+    resultsChat(async ({ t, chatId, host, start, ownersTurn, answeredFor }) => {
+      const { approvals, turns } = t.app.services;
+      const guests = start("guest-account", "Guest's");
+      await ownersTurn();
+      guests.end("completed", "done");
+      expect(approvals.afterUntrusted(chatId)).toBe(false);
+      host.during([{ taskId: "Guest's", person: "guest-account" }], "");
+      expect(approvals.afterUntrusted(chatId)).toBe(true);
+      await turns.idle(chatId);
+      expect(answeredFor('The worker "Guest\'s" finished')).toEqual(["guest-account"]);
+    }),
+  60_000,
+);
+
+test(
+  "a background command's end: what it printed is from outside, as a worker's report",
+  () =>
+    resultsChat(async ({ t, chatId, host, ownersTurn }) => {
+      const { approvals } = t.app.services;
+      await ownersTurn();
+      expect(approvals.afterUntrusted(chatId)).toBe(false);
+      host.commandEnded({ taskId: "Count", title: "Count", summary: "x", person: "" });
+      expect(approvals.afterUntrusted(chatId)).toBe(true);
+    }),
+  60_000,
+);
+
+test(
+  "a background command's result put into its person's turn running then is answered there: a restart doesn't resume it",
+  () =>
+    resultsChat(async ({ t, chatId, host, ownersTurn }) => {
+      const { chats, turns } = t.app.services;
+      await ownersTurn();
+      host.commandEnded({ taskId: "Count", title: "Count", summary: "x", person: "" });
+      host.during([{ taskId: "Count", person: "" }], "");
+      await turns.idle(chatId);
+      expect(chats.unansweredMessages(chatId).filter(({ message }) => textOf(message).includes('background command "Count"'))).toEqual([]);
+    }),
+  60_000,
+);
+
+test(
+  "KrewBot's notes queued behind another person's turn are still to answer after that turn's reply starts (a restart resumes them)",
+  () =>
+    resultsChat(async ({ t, chatId }) => {
+      const { chats, turns } = t.app.services;
+      t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 }, { text: "y".repeat(200), chunkDelayMs: 50 });
+      turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+      await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
+      // The owner's next message, then a note of the guest's: the owner's turn runs first, its reply after the note.
+      turns.send(chatId, "second", [], undefined, undefined, undefined, undefined, "");
+      turns.sendSystem(chatId, "A note for the guest's turn.", { hidden: true, asker: "guest-account" });
+      await until("the owner's second turn", () => t.fake.mainRequests.some((r) => r.lastUser.includes("second")), 15_000);
+      const left = chats.unansweredMessages(chatId).find(({ message }) => textOf(message) === "A note for the guest's turn.");
+      expect(left?.sender).toBe("guest-account");
+      await turns.idle(chatId);
+      expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("A note for the guest's turn.");
+    }),
+  60_000,
+);
+
+test(
+  "a wake's results wait for a turn of their person's: one of another person's that stops the wake has them answered apart",
+  () =>
+    resultsChat(async ({ t, chatId, host, start, answeredFor }) => {
+      start("guest-account", "Guest's").end("completed", "done");
+      host.woke([{ taskId: "Guest's", person: "guest-account" }]);
+      await t.app.services.turns.idle(chatId);
+      // The owner's turn reached the engine first: the wake is stopped (the engine says so with `during`).
+      host.during([{ taskId: "Guest's", person: "guest-account" }], "");
+      await t.app.services.turns.idle(chatId);
+      expect(answeredFor('The worker "Guest\'s" finished')).toEqual(["guest-account"]);
+    }),
+  60_000,
+);
+
+test(
+  "a wake being stopped is no one's: a result landing in it is answered apart, in a turn of its person's",
+  () =>
+    resultsChat(async ({ t, chatId, host, start, answeredFor }) => {
+      const { turns } = t.app.services;
+      await t.ask(chatId, "hi"); // the chat's process open, for the wake to run in
+      start("guest-account", "Guest's").end("completed", "done");
+      start("", "Owner's").end("completed", "done");
+      host.commandEnded({ taskId: "Late", title: "Late", summary: "x", person: "" });
+      const runtime = (
+        turns as unknown as { env: { runtime(): { runTurn(req: TurnRequest, sink: unknown): Promise<unknown> } } }
+      ).env.runtime();
+      const runTurn = runtime.runTurn;
+      runtime.runTurn = function (req, sink) {
+        // As the engine does: a result landing in the wake this request takes is put into it as this request's person's.
+        if (req.live?.wake) host.during([{ taskId: "Late", person: "" }], req.asker);
+        return runTurn.call(this, req, sink);
+      };
+      try {
+        // Several people's results: the wake is stopped.
+        host.woke([
+          { taskId: "Guest's", person: "guest-account" },
+          { taskId: "Owner's", person: "" },
+        ]);
+        await turns.idle(chatId);
+      } finally {
+        runtime.runTurn = runTurn;
+      }
+      expect(answeredFor('The background command "Late" ended')).toEqual([""]);
+    }),
+  60_000,
+);
+
+test(
+  "a worker's result OpenCode queued for another person's turn before the worker's end is answered once its note is kept",
+  () =>
+    resultsChat(async ({ t, chatId, host, start, answeredFor }) => {
+      const early = start("guest-account", "Early");
+      host.during([{ taskId: "Early", person: "guest-account" }], "");
+      early.end("completed", "done");
+      await t.app.services.turns.idle(chatId);
+      expect(answeredFor('The worker "Early" finished')).toEqual(["guest-account"]);
+    }),
+  60_000,
+);
 
 test("a guest's go-ahead starts its minutes in the guest's turn; a removed guest's approval runs nothing", async () => {
   const t = await startTestServer({ onMac: false });
