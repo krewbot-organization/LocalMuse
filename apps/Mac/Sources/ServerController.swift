@@ -167,6 +167,28 @@ final class ServerController {
         }
     }
 
+    /// This Mac's own assistant's connection dropped (`error`). A server this app started tells it by exiting; one
+    /// it found running (another copy's, left when that copy quit) just goes. So when nothing answers on the port,
+    /// it starts again as after an exit, never stopping another copy's server (HostProof.restartsAfterDrop).
+    func connectionDropped(_ error: ConnectionError, hostMode: Bool) {
+        func restarts(answering: Bool) -> Bool {
+            HostProof.restartsAfterDrop(error, hostMode: hostMode, running: status == .running, stopping: stopping,
+                                        ownProcessRunning: process?.isRunning == true, answering: answering)
+        }
+        guard restarts(answering: false) else { return }
+        let gen = generation
+        Task {
+            // A busy server may miss one check: three, a second apart.
+            for _ in 0..<3 {
+                if await health() != nil { return }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            guard gen == generation, restarts(answering: false) else { return }
+            NSLog("KrewBot: this Mac's server stopped answering; starting it again")
+            await launch(auto: true)
+        }
+    }
+
     /// Stop the server and wait for it (used when quitting).
     func stop() async {
         stopping = true

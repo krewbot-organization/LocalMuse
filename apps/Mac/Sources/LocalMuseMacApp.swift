@@ -259,7 +259,21 @@ final class AppModel {
         }
         watchApprovals(s)
         watchPower(s)
+        if s.thisDeviceIsHost { watchHostConnection(s) }
         return s
+    }
+
+    /// This Mac's own assistant going offline: the server may be gone without an exit this app sees (ServerController).
+    private func watchHostConnection(_ session: Session) {
+        withObservationTracking {
+            _ = session.state
+        } onChange: { [weak self, weak session] in
+            Task { @MainActor in
+                guard let self, let session, self.assistants.sessions.contains(where: { $0 === session }) else { return }
+                if case .offline(let e) = session.state { self.server.connectionDropped(e, hostMode: self.mode == .host) }
+                self.watchHostConnection(session)
+            }
+        }
     }
 
     /// The assistant whose settings.json `power` drives this Mac's keep-awake: its own, else the one in front.
