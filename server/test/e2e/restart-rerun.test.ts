@@ -514,6 +514,13 @@ test("a background curl's result marks the reply it wakes; a local command's, in
       approvals.newTurn(chatId);
       const n = t.fake.mainRequests.length;
       await until("the wake's reply", () => t.fake.mainRequests.slice(n).some((r) => r.lastUser.includes("<task-notification>")), 15_000);
+      // The wake's turn is enqueued only once its reply starts coming back: wait for that reply in the chat.
+      const { chats } = t.app.services;
+      await until(
+        "the wake's reply shown",
+        () => chats.messagesBetween(chatId, undefined, chats.lastMessageId(chatId)! + "~").some((m) => textOf(m).includes("It's done.")),
+        15_000,
+      );
       await turns.idle(chatId);
       expect(approvals.afterUntrusted(chatId)).toBe(fromOutside);
     }
