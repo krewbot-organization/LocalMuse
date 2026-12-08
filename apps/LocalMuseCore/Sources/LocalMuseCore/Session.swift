@@ -1633,6 +1633,9 @@ public final class Session {
         if relayTryLater, !e.needsPairing { return finishesByItselfMessage }
         return e.message(place: place, name: info?.assistantName ?? credentials.name)
     }
+    /// Pair again for this error: not while Apple or the relay asked to wait (it finishes by itself), unless the
+    /// error itself needs pairing.
+    public func offersPairAgain(_ e: ConnectionError) -> Bool { !relayTryLater || e.needsPairing }
     /// A card that needs someone at the Mac, on another device, while its screen is locked.
     public static let unlockMacText = "Unlock your Mac to continue."
     /// That line when it applies: the Mac that runs the Mac tools is locked, and this isn't it.
