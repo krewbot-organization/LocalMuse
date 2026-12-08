@@ -37,7 +37,11 @@ private struct MadeCardFrame<Preview: View, Icon: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             preview()
+                #if os(macOS)
                 .frame(width: MadeCardStyle.width - 8, height: MadeCardStyle.previewHeight, alignment: .top)
+                #else
+                .frame(maxWidth: .infinity).frame(height: MadeCardStyle.previewHeight, alignment: .top)
+                #endif
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .padding(4)
             HStack(spacing: 10) {
@@ -50,15 +54,25 @@ private struct MadeCardFrame<Preview: View, Icon: View>: View {
             }
             .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 10)
         }
+        #if os(macOS)
         .frame(width: MadeCardStyle.width, alignment: .leading)
+        #else
+        // The reply's width on the iPhone, as Muse's.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #endif
         .background(MuseTheme.agentBubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
 enum MadeCardStyle {
+    /// The Mac's card; the iPhone's is the reply's width.
     static let width: CGFloat = 300
+    #if os(macOS)
     static let previewHeight: CGFloat = 170
+    #else
+    static let previewHeight: CGFloat = 200
+    #endif
 }
 
 // MARK: - A Space
