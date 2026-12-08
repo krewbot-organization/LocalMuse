@@ -231,6 +231,21 @@ describe("chatting", () => {
     expect(() => expired(worker.id)).not.toThrow();
   }, 60_000);
 
+  test("an approval's minutes start when the agent's turn picks up its go-ahead, not at the tap", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Go-ahead" });
+    const a = t.app.services.approvals.queue(chat.id, "Bash", JSON.stringify({ command: "make deploy" }), "Deploy");
+    const grantFrom = () =>
+      (t.app.services.db.query("SELECT grant_from FROM approvals WHERE id = ?").get(a.id) as { grant_from: number | null }).grant_from;
+    t.fake.enqueue({ text: "x".repeat(300), chunkDelayMs: 50 }, { text: "Deploying." });
+    await t.host.call("messages.send", { chatId: chat.id, text: "a long answer first" });
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chat.id);
+    await t.host.call("approvals.decide", { id: a.id, decision: "approve" });
+    expect(grantFrom()).toBeNull(); // the go-ahead waits behind the running reply
+    const tapped = Date.now();
+    await t.app.services.turns.idle(chat.id);
+    expect(grantFrom()).toBeGreaterThanOrEqual(tapped);
+  }, 60_000);
+
   test("Stop ends only the running reply: a message sent while it ran still gets its answer", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Stop keeps the queue" });
     t.fake.enqueue({ text: "x".repeat(400), chunkDelayMs: 100 }, { text: "Answering the follow-up." });

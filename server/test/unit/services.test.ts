@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Approvals, GRANT_TTL_MS } from "../../src/approvals/approvals.ts";
+import { APPROVAL_TTL_MS, Approvals, GRANT_LAPSED, GRANT_TTL_MS } from "../../src/approvals/approvals.ts";
 import { ChatStore, toFtsQuery } from "../../src/chats/chat-store.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
@@ -88,17 +88,51 @@ describe("approvals over time", () => {
     expect(approvals.consumeApproved(chat.id, "k")).toBeUndefined();
   });
 
-  test("an approval the agent hasn't used lapses 10 minutes after it was given", () => {
+  test("an approval's 10 minutes start when the agent's turn picks it up; one held for a macOS permission waits", () => {
     const { db, events, chats } = setup();
     let now = 1_000_000;
     const approvals = new Approvals(db, events, () => now);
     const chat = chats.create("x");
-    approvals.decide(approvals.queue(chat.id, "Bash", "k", "x").id, "approve");
+    const a = approvals.queue(chat.id, "Bash", "k", "x");
+    approvals.decide(a.id, "approve");
+    // The go-ahead waits behind a long turn: its minutes haven't started.
+    now += 3 * GRANT_TTL_MS;
+    approvals.tick();
+    expect(approvals.hasApproved(chat.id, "k")).toBe(true);
+    approvals.pickedUp(chat.id);
     now += GRANT_TTL_MS - 1;
     expect(approvals.hasApproved(chat.id, "k")).toBe(true);
-    now += 1;
+    // Stopped for a macOS permission: held until the turn told it's on picks it up again.
+    approvals.hold(chat.id, "k");
+    now += 3 * GRANT_TTL_MS;
+    approvals.tick();
+    expect(approvals.hasApproved(chat.id, "k")).toBe(true);
+    approvals.pickedUp(chat.id);
+    now += GRANT_TTL_MS;
     expect(approvals.hasApproved(chat.id, "k")).toBe(false);
     expect(approvals.consumeApproved(chat.id, "k")).toBeUndefined();
+    // Lapsed: the card says Expired, ask again (not Approved), and the agent is told once.
+    expect(approvals.nextDueAt()).toBeLessThanOrEqual(now);
+    expect(approvals.tick()).toBe(true);
+    expect(approvals.get(a.id)).toMatchObject({ status: "expired", expiredReason: GRANT_LAPSED });
+    const [note] = approvals.takeAgentNotes(chat.id);
+    expect(note).toContain(`#${a.id} (x) was approved, but wasn't used within 10 minutes`);
+    expect(approvals.takeAgentNotes(chat.id)).toEqual([]);
+  });
+
+  test("a go-ahead never picked up lapses as a card would, 3 days after the tap; friends' cards never do", () => {
+    const { db, events, chats } = setup();
+    let now = 1_000_000;
+    const approvals = new Approvals(db, events, () => now);
+    const chat = chats.create("x");
+    const a = approvals.queue(chat.id, "Bash", "k", "x");
+    const friend = approvals.queue(chat.id, "friend_answer", "f", "Send Sam the answer");
+    approvals.decide(a.id, "approve");
+    approvals.decide(friend.id, "approve");
+    now += APPROVAL_TTL_MS + 1;
+    approvals.tick();
+    expect(approvals.get(a.id).status).toBe("expired");
+    expect(approvals.get(friend.id).status).toBe("approved");
   });
 });
 

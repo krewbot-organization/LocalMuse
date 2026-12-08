@@ -38,6 +38,7 @@ export async function withApproval(
     } finally {
       running.delete(runKey);
       if (!result?.needs) approvals.consumeApproved(ctx.chatId, key);
+      else approvals.hold(ctx.chatId, key);
     }
   }
   // The chat's agent finishing an ended worker's approved checkout pays on that approval (same site).

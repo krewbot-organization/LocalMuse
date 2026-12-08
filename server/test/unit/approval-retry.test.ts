@@ -15,12 +15,13 @@ test("an upgrade doesn't offer Try again on the page-closed cards from before it
   const path = join(dir, "upgrade.db");
   let db = openDatabase(path);
   // The database as the version before Try again left it: no retried_at yet (nor the vault's saved_by, added after
-  // it, nor the messages' sender), and cards expired with their page.
+  // it, nor the messages' sender, nor approvals' grant_from), and cards expired with their page.
   const version = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
   db.run("ALTER TABLE approvals DROP COLUMN retried_at");
   db.run("ALTER TABLE vault_entries DROP COLUMN saved_by");
   db.run("ALTER TABLE messages DROP COLUMN sender");
-  db.run(`PRAGMA user_version = ${version - 3}`);
+  db.run("ALTER TABLE approvals DROP COLUMN grant_from");
+  db.run(`PRAGMA user_version = ${version - 4}`);
   const add = (reason: string | null, decidedAt: number | null) =>
     (
       db

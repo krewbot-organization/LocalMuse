@@ -84,7 +84,9 @@ export function macTools(
   const call = async (ctx: McpCallContext, tool: string, title: string, args: Record<string, unknown>) => {
     const account = asker(ctx);
     const r = await bridge.call(tool, args, CHANGES.has(tool), undefined, account);
-    if (r.needs) return { text: access.ask(ctx.chatId, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true };
+    // `needs` kept: an approved call that stopped here stays approved (withApproval).
+    if (r.needs)
+      return { text: access.ask(ctx.chatId, r.needs, `${title}: macOS needs your OK on your Mac first.`), isError: true, needs: r.needs };
     const mac = bridge.nameOf(account);
     return mac ? { ...r, text: `${r.text}\n(Ran on ${mac}.)` } : r;
   };

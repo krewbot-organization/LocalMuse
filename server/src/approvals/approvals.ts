@@ -32,10 +32,18 @@ export const PAGE_CLOSED = "the page was closed";
 /** Try again is offered on such a card this long after it expired: an old one's step is long past. */
 export const RETRY_WINDOW_MS = 24 * 3600_000;
 const FOUR_HOURS_MS = 4 * 3600_000;
-/** An approval the agent hasn't used lapses this long after it was given. */
+/**
+ * An approval the agent hasn't used lapses this long after its turn picked up the go-ahead (`pickedUp`), not after the
+ * tap: a go-ahead waiting behind a long turn, or a macOS permission the action stopped for (`hold`), doesn't eat it.
+ * Not picked up yet, it lasts as long as a card waits for the user.
+ */
 export const GRANT_TTL_MS = 10 * 60_000;
-/** A given approval still usable: `decided_at > ?` takes now - GRANT_TTL_MS. */
-const GRANTED = "status = 'approved' AND decided_at > ?";
+/** Why an approval the agent didn't use in time expired: its card says Expired with this; the agent is told. */
+export const GRANT_LAPSED = "approved, but not used in time: ask again";
+/** A given approval still usable: the two `?` take grantCuts(). */
+/** Friends' cards: the friends service acts on them (friends/answer.ts), never the agent. */
+const NOT_FRIENDS = "substr(tool, 1, 7) != 'friend_'";
+const GRANTED = "status = 'approved' AND (grant_from > ? OR (grant_from IS NULL AND decided_at > ?))";
 
 interface Row {
   id: number;
@@ -53,6 +61,7 @@ interface Row {
   critical: number;
   expired_reason: string | null;
   retried_at: number | null;
+  grant_from: number | null;
   kind: string | null;
   scope: string | null;
   asks: string | null;
@@ -127,7 +136,7 @@ export class Approvals {
   consumeApproved(chatId: string, inputKey: string): Approval | undefined {
     const row = this.db
       .query(`SELECT * FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND ${GRANTED} ORDER BY id LIMIT 1`)
-      .get(chatId, chatId, inputKey, this.now() - GRANT_TTL_MS) as Row | null;
+      .get(chatId, chatId, inputKey, ...this.grantCuts()) as Row | null;
     if (!row) return undefined;
     return this.publish(this.db.query("UPDATE approvals SET status = 'used' WHERE id = ? RETURNING *").get(row.id) as Row);
   }
@@ -136,7 +145,26 @@ export class Approvals {
   hasApproved(chatId: string, inputKey: string): boolean {
     return !!this.db
       .query(`SELECT 1 FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND ${GRANTED} LIMIT 1`)
-      .get(chatId, chatId, inputKey, this.now() - GRANT_TTL_MS);
+      .get(chatId, chatId, inputKey, ...this.grantCuts());
+  }
+
+  private grantCuts(): [number, number] {
+    const now = this.now();
+    return [now - GRANT_TTL_MS, now - APPROVAL_TTL_MS];
+  }
+
+  /** A turn of the chat's agent started: the go-aheads it now has (its workers' too) count their minutes from here. */
+  pickedUp(chatId: string): void {
+    this.db
+      .query(`UPDATE approvals SET grant_from = ? WHERE ${OF_CHAT} AND status = 'approved' AND grant_from IS NULL`)
+      .run(this.now(), chatId, chatId);
+  }
+
+  /** The approved call stopped for a macOS permission: its minutes start again at the turn told it's on. */
+  hold(chatId: string, inputKey: string): void {
+    this.db
+      .query(`UPDATE approvals SET grant_from = NULL WHERE ${OF_CHAT} AND input_key = ? AND ${GRANTED}`)
+      .run(chatId, chatId, inputKey, ...this.grantCuts());
   }
 
   /**
@@ -336,9 +364,11 @@ export class Approvals {
     return rows.map((r) =>
       r.status === "rejected"
         ? `#${r.id} (${r.action}) was rejected by the user. Don't retry it.`
-        : r.expired_reason
-          ? `#${r.id} (${r.action}) expired before the user decided: ${r.expired_reason}. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
-          : `#${r.id} (${r.action}) expired without approval, which counts as a rejection. Don't retry it.`,
+        : r.expired_reason === GRANT_LAPSED
+          ? `#${r.id} (${r.action}) was approved, but wasn't used within ${GRANT_TTL_MS / 60_000} minutes of your turn picking it up, so it lapsed. It wasn't done. If the task still needs it, do it again: that asks the user again.`
+          : r.expired_reason
+            ? `#${r.id} (${r.action}) expired before the user decided: ${r.expired_reason}. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
+            : `#${r.id} (${r.action}) expired without approval, which counts as a rejection. Don't retry it.`,
     );
   }
 
@@ -385,6 +415,11 @@ export class Approvals {
       if (!r.reminded_expiry_day) times.push(startOfLocalDay(r.expires_at));
       for (const t of times) if (next === undefined || t < next) next = t;
     }
+    // When an approved one lapses (tick turns it Expired).
+    for (const r of this.db.query(`SELECT * FROM approvals WHERE status = 'approved' AND ${NOT_FRIENDS}`).all() as Row[]) {
+      const t = r.grant_from !== null ? r.grant_from + GRANT_TTL_MS : (r.decided_at ?? 0) + APPROVAL_TTL_MS;
+      if (next === undefined || t < next) next = t;
+    }
     return next;
   }
 
@@ -400,6 +435,15 @@ export class Approvals {
       .all(now, now) as Row[];
     for (const r of expired) this.publish(r);
     did ||= expired.length > 0;
+    // Approved but not used in time: the card says so, and the agent is told (takeAgentNotes).
+    const [picked, unpicked] = this.grantCuts();
+    const lapsed = this.db
+      .query(
+        `UPDATE approvals SET status = 'expired', expired_reason = ?, told_agent = 0 WHERE status = 'approved' AND (grant_from <= ? OR (grant_from IS NULL AND decided_at <= ?)) AND ${NOT_FRIENDS} RETURNING *`,
+      )
+      .all(GRANT_LAPSED, picked, unpicked) as Row[];
+    for (const r of lapsed) this.publish(r);
+    did ||= lapsed.length > 0;
 
     const due4h = this.db
       .query("UPDATE approvals SET reminded_4h = 1 WHERE status = 'pending' AND reminded_4h = 0 AND created_at <= ? RETURNING *")
@@ -462,9 +506,9 @@ export class Approvals {
     const rows = this.db
       .query(
         `SELECT a.* FROM approvals a JOIN chats c ON c.id = a.chat_id
-         WHERE c.parent_chat_id = ? AND c.ended_at IS NOT NULL AND a.status = 'approved' AND a.decided_at > ? AND a.kind = 'purchase' ORDER BY a.id`,
+         WHERE c.parent_chat_id = ? AND c.ended_at IS NOT NULL AND a.kind = 'purchase' AND a.id IN (SELECT id FROM approvals WHERE ${GRANTED}) ORDER BY a.id`,
       )
-      .all(chatId, this.now() - GRANT_TTL_MS) as Row[];
+      .all(chatId, ...this.grantCuts()) as Row[];
     const row = rows.find((r) => {
       const at = (JSON.parse(r.input_key) as { args?: { url?: string } }).args?.url;
       return !!at && hostOf(at) === hostOf(url);

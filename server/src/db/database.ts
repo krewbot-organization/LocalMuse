@@ -557,6 +557,12 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE messages ADD COLUMN sender TEXT;
   `,
+  // When an approval's minutes started: the agent's turn picking up its go-ahead (NULL: not yet). Approvals given
+  // before count from their tap, as they did.
+  `
+  ALTER TABLE approvals ADD COLUMN grant_from INTEGER;
+  UPDATE approvals SET grant_from = decided_at WHERE status = 'approved';
+  `,
 ];
 
 export type Db = Database;

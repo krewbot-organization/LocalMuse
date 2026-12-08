@@ -1250,6 +1250,8 @@ export class TurnRunner {
     const said = items.filter((i) => i.kind === "user").flatMap((i) => i.message.parts);
     if (said.length) this.approvals.newTurn(chatId, namedSites(said.map((p) => (p.type === "text" ? p.text : "")).join("\n")));
     if (said.some((p) => p.type === "attachment")) this.approvals.readUntrusted(chatId);
+    // The go-aheads this turn now has start their minutes (approvals.ts GRANT_TTL_MS).
+    this.approvals.pickedUp(chatId);
     let prompt: string, images: ImageInput[];
     try {
       ({ prompt, images } = this.buildPrompt(chatId, items, timeZone));
