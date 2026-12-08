@@ -552,6 +552,11 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE vault_entries ADD COLUMN saved_by TEXT;
   `,
+  // Who sent each message of the person's: the sending device's account ("": the owner's), so one resumed after a
+  // restart runs on its sender's Mac (security #15). NULL: sent before this version.
+  `
+  ALTER TABLE messages ADD COLUMN sender TEXT;
+  `,
 ];
 
 export type Db = Database;

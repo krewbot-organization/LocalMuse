@@ -1531,7 +1531,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     maxWorkers: () => settings.maxWorkers,
     modelEndpoint: () => modelAccess.endpoint(),
     hold: (reason) => clock.hold(reason),
-    guestsHere: () => account.mirror().guests.length > 0,
+    guests: () => account.mirror().guests,
     agentNotes: (chatId) => {
       // Friends off: their notes wait (dormant) until it's back on.
       const fromFriends = friendsOn() ? (friendNotes.get(chatId) ?? []) : [];

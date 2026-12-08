@@ -97,7 +97,8 @@ test("resuming: a stale message of the person's, or any with guests here, is ans
     aged(chats.addMessage(stale, "user", [{ type: "text", text: "an old question" }]).id);
     aged(chats.addHiddenMessage(stale, "system", [{ type: "text", text: "#3 approved weeks ago, do it now" }]).id);
     chats.addHiddenMessage(stale, "system", [{ type: "text", text: 'The worker "Prices" finished.' }]);
-    // Guests here: whose message it was isn't stored, so it doesn't run on anyone's Mac; KrewBot's own notes do.
+    // Guests here, and a message from before senders were kept: whose it was isn't known, so it doesn't run on anyone's
+    // Mac; KrewBot's own notes do.
     const recent = (await t.host.call("chats.create", { title: "Recent" })).chat.id;
     chats.addMessage(recent, "user", [{ type: "text", text: "a guest's follow-up" }]);
     chats.addHiddenMessage(recent, "system", [{ type: "text", text: "#4 approved, do it now" }]);
@@ -111,7 +112,7 @@ test("resuming: a stale message of the person's, or any with guests here, is ans
     chats.addHiddenMessage(again, "system", [{ type: "text", text: 'The worker "Flights" finished.' }]);
     const asked1 = chats.addMessage(again, "agent", [], "streaming");
     chats.updateMessage({ ...asked1, status: "error", error: RESTARTED_NOTE });
-    (turns as unknown as { env: { guestsHere: () => boolean } }).env.guestsHere = () => true;
+    (turns as unknown as { env: { guests: () => string[] } }).env.guests = () => ["guest-account"];
     await turns.resumeQueued();
     expect((await t.host.call("messages.list", { chatId: ancient })).messages.map((m) => m.author)).toEqual(["user"]);
     const againReplies = (await t.host.call("messages.list", { chatId: again })).messages.filter((m) => m.author === "agent");
@@ -152,6 +153,39 @@ test("resuming: a stale message of the person's next to a fresh one goes with it
     expect(asked.match(/before a restart/g)).toHaveLength(1);
     const replies = (await t.host.call("messages.list", { chatId })).messages.filter((m) => m.author === "agent");
     expect(replies.map((m) => m.error ?? "")).toEqual([""]);
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
+test("resuming with guests here: each message runs as its sender, one sender per turn; a removed guest's doesn't run", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { chats, db, turns } = t.app.services;
+    // Sent live, a message keeps its sender (the host's device: the owner's).
+    const { chat } = await t.host.call("chats.create", { title: "Live" });
+    t.fake.enqueue({ text: "ok" });
+    const live = await t.host.call("messages.send", { chatId: chat.id, text: "hello" });
+    await turns.idle(chat.id);
+    expect(db.query("SELECT sender FROM messages WHERE id = ?").get(live.message.id)).toEqual({ sender: "" });
+
+    const chatId = (await t.host.call("chats.create", { title: "Shared" })).chat.id;
+    chats.addMessage(chatId, "user", [{ type: "text", text: "the guest asks" }], "complete", undefined, "guest-account");
+    chats.addMessage(chatId, "user", [{ type: "text", text: "the owner asks" }], "complete", undefined, "");
+    const gone = (await t.host.call("chats.create", { title: "Gone" })).chat.id;
+    chats.addMessage(gone, "user", [{ type: "text", text: "a removed guest asks" }], "complete", undefined, "removed-account");
+    (turns as unknown as { env: { guests: () => string[] } }).env.guests = () => ["guest-account"];
+    const askers: string[] = [];
+    const setAsker = chats.setAsker.bind(chats);
+    chats.setAsker = (id, asker) => (id === chatId && askers.push(asker), setAsker(id, asker));
+    t.fake.mainRequests.length = 0;
+    await turns.resumeQueued();
+    await turns.idle(chatId);
+    const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
+    expect(asked).toEqual(["the guest asks", "the owner asks"]);
+    expect(askers).toEqual(["guest-account", ""]);
+    expect((await t.host.call("messages.list", { chatId: gone })).messages.map((m) => m.author)).toEqual(["user"]);
   } finally {
     await t.stop();
   }

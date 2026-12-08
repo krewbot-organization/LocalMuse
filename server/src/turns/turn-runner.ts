@@ -86,8 +86,8 @@ export interface TurnEnvironment {
   resultWindowMs?(): number;
   /** Other things the agent should hear at the start of its next turn in a chat, by heading. */
   agentNotes?(chatId: string): Array<{ heading: string; notes: string[] }>;
-  /** Guests' devices may use this assistant (hosted): a message's asker can't be told from its chat's. */
-  guestsHere?(): boolean;
+  /** The guests' accounts here (hosted): a resumed message of one no longer here doesn't run. */
+  guests?(): string[];
   /**
    * The model is one the person runs: the turn's notes go after the message, not before it, so everything before
    * them (the instructions, the conversation) stays the same from turn to turn and the model doesn't re-read it.
@@ -306,7 +306,7 @@ export class TurnRunner {
     }
     if (text.trim()) parts.push({ type: "text", text });
     if (!parts.length) throw new Error("Empty message");
-    const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId);
+    const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId, asker);
     if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
     if (platform) this.env.sawPlatform?.(platform);
     this.enqueue(chatId, { kind: "user", message, timeZone, asker, ...(via ? { via } : {}) });
@@ -465,16 +465,22 @@ export class TurnRunner {
    */
   async resumeQueued(now = Date.now()): Promise<void> {
     const since = now - RESUME_WITHIN_MS;
-    const guests = !!this.env.guestsHere?.();
+    const guests = this.env.guests?.() ?? [];
     const waiting: string[] = [];
     for (const chatId of this.chats.chatsByActivity()) {
-      const left = this.chats.unansweredMessages(chatId);
+      // Each of the person's runs as its sender (security #15); one sent before senders were kept, as the chat's
+      // last, but only with no guests here. A sender no longer here (a removed guest) gets nothing.
+      const left = this.chats.unansweredMessages(chatId).flatMap(({ message, sender }) => {
+        if (message.author !== "user") return [{ message, asker: undefined as string | undefined }];
+        if (sender === undefined) return [{ message, asker: guests.length ? undefined : this.chats.askerOf(chatId) }];
+        return sender === "" || guests.includes(sender) ? [{ message, asker: sender }] : [];
+      });
       if (!left.length) continue;
-      // The person's resume when no guests are here (whose Mac each was isn't stored) and one is recent: then those of
-      // the last RESTARTED_TOLD_MS go with it (they wait as well); none resuming, those get a reply to send them again.
-      // KrewBot's notes resume when recent. Anything older stays as it is.
-      const told = left.filter((m) => m.author === "user" && m.createdAt >= now - RESTARTED_TOLD_MS);
-      const resumeUser = !guests && told.some((m) => m.createdAt >= since);
+      // The person's resume when one is recent (and its sender known): then those of the last RESTARTED_TOLD_MS go
+      // with it (they wait as well); none resuming, those get a reply to send them again. KrewBot's notes resume when
+      // recent. Anything older stays as it is.
+      const told = left.filter((l) => l.message.author === "user" && l.message.createdAt >= now - RESTARTED_TOLD_MS);
+      const resumeUser = told.some((l) => l.asker !== undefined && l.message.createdAt >= since);
       if (told.length && !resumeUser) {
         const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
         reply.status = "error";
@@ -482,10 +488,10 @@ export class TurnRunner {
         this.chats.updateMessage(reply);
       }
       const items: QueueItem[] = left
-        .filter((m) => (m.author === "user" ? resumeUser && told.includes(m) : m.createdAt >= since))
-        .map((message) =>
-          message.author === "user" ? { kind: "user", message, asker: this.chats.askerOf(chatId) } : { kind: "system", message },
-        );
+        .filter((l) =>
+          l.message.author === "user" ? resumeUser && l.asker !== undefined && told.includes(l) : l.message.createdAt >= since,
+        )
+        .map(({ message, asker }) => (message.author === "user" ? { kind: "user", message, asker } : { kind: "system", message }));
       if (!items.length) continue;
       log.info("resuming queued messages", { chatId, n: items.length });
       this.queues.set(chatId, [...items, ...(this.queues.get(chatId) ?? [])]);
@@ -810,10 +816,11 @@ export class TurnRunner {
     // A freeze lets the running turn finish but starts nothing new (the waiters are told it's idle).
     while (!this.frozen && this.queues.get(chatId)?.length) {
       // A turn with messages takes a waiting wake reply itself (the engine shows it first).
-      const items = this.queues
-        .get(chatId)!
-        .splice(0)
-        .filter((i): i is MessageItem => i.kind !== "wake");
+      // One person's messages per turn: its Mac tools run on that person's Mac (security #15).
+      const q = this.queues.get(chatId)!;
+      const asker = (q.find((i) => i.kind === "user") as { asker?: string } | undefined)?.asker ?? "";
+      const other = q.findIndex((i) => i.kind === "user" && (i.asker ?? "") !== asker);
+      const items = q.splice(0, other < 0 ? q.length : other).filter((i): i is MessageItem => i.kind !== "wake");
       const ctl = new AbortController();
       this.running.set(chatId, ctl);
       this.chats.setBusy(chatId, true);

@@ -281,13 +281,21 @@ export class ChatStore {
     return r ? this.getMessage(r.id) : undefined;
   }
 
-  addMessage(chatId: string, author: Author, parts: Part[], status: Message["status"] = "complete", clientMsgId?: string): Message {
+  /** `sender`: a person's message's sending account (Account.macAccount; "" the owner's). */
+  addMessage(
+    chatId: string,
+    author: Author,
+    parts: Part[],
+    status: Message["status"] = "complete",
+    clientMsgId?: string,
+    sender?: string,
+  ): Message {
     this.row(chatId);
     const id = newId();
     const now = Date.now();
     this.db
-      .query("INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(id, chatId, author, now, status, JSON.stringify(parts), clientMsgId ?? null);
+      .query("INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id, sender) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, chatId, author, now, status, JSON.stringify(parts), clientMsgId ?? null, sender ?? null);
     this.db.query("UPDATE chats SET last_activity_at = ? WHERE id = ?").run(now, chatId);
     // The sender has obviously read their own message.
     if (author === "user") this.db.query("UPDATE chats SET read_up_to = ? WHERE id = ?").run(id, chatId);
@@ -405,11 +413,12 @@ export class ChatStore {
    * (an approval's go-ahead, a worker's report). A reply that ended in an error answered what came before it.
    * Workers' chats rerun from their briefs instead.
    */
-  unansweredMessages(chatId: string): Message[] {
+  unansweredMessages(chatId: string): Array<{ message: Message; sender?: string }> {
     const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 50").all(chatId) as Array<
-      MessageRow & { hidden: number }
+      MessageRow & { hidden: number; sender: string | null }
     >;
-    const left: Message[] = [];
+    // A person's message's sender: undefined when it was sent before senders were kept.
+    const left: Array<{ message: Message; sender?: string }> = [];
     // Past a restart's ask-again reply only hidden notes are left: it answered the person's messages before it, not
     // the notes resumed after it posted (a second restart before they ran).
     let askedAgain = false;
@@ -420,7 +429,8 @@ export class ChatStore {
         continue;
       }
       if (m.author === "agent" || m.parts.some((p) => p.type === "card" && p.card === "started_fresh")) break;
-      if ((m.author === "user" && !askedAgain) || row.hidden) left.unshift(m);
+      if ((m.author === "user" && !askedAgain) || row.hidden)
+        left.unshift({ message: m, ...(row.sender !== null ? { sender: row.sender } : {}) });
     }
     return left;
   }
