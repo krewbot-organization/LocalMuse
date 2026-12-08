@@ -27,10 +27,9 @@ public enum HostProof {
     }
 
     /// Whether this Mac's own assistant going offline restarts its server: in Host mode, the server was running and
-    /// nothing is stopping it (Quit, Connect mode, an update), this app's own server process isn't there to tell by
-    /// exiting, and nothing answers on the port (a transient drop, or another copy's healthy server, is left alone).
-    public static func restartsAfterDrop(hostMode: Bool, running: Bool, stopping: Bool, ownProcessRunning: Bool,
-                                         answering: Bool) -> Bool {
-        hostMode && running && !stopping && !ownProcessRunning && !answering
+    /// nothing is stopping it (Quit, Connect mode, an update), and nothing answers on the port (a transient drop, or
+    /// another copy's healthy server, is left alone). This app's own process too: running but not answering, it hung.
+    public static func restartsAfterDrop(hostMode: Bool, running: Bool, stopping: Bool, answering: Bool) -> Bool {
+        hostMode && running && !stopping && !answering
     }
 }

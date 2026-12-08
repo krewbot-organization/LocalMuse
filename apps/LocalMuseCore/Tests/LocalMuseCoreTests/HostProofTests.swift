@@ -20,19 +20,16 @@ final class HostProofTests: XCTestCase {
         XCTAssertEqual(HostProof.nonce().count, 64)
     }
 
-    /// This Mac's own assistant dropping restarts its server only when it's gone: running in Host mode, nothing
-    /// stopping it, no process of the app's own to tell, and nothing answering.
+    /// This Mac's own assistant dropping restarts its server only when it's gone or hung: running in Host mode,
+    /// nothing stopping it, and nothing answering (its own process too: running but not answering, it hung).
     func testADroppedConnectionRestartsTheServerOnlyWhenNothingAnswers() {
-        func restarts(hostMode: Bool = true, running: Bool = true, stopping: Bool = false, own: Bool = false,
-                      answering: Bool = false) -> Bool {
-            HostProof.restartsAfterDrop(hostMode: hostMode, running: running, stopping: stopping, ownProcessRunning: own,
-                                        answering: answering)
+        func restarts(hostMode: Bool = true, running: Bool = true, stopping: Bool = false, answering: Bool = false) -> Bool {
+            HostProof.restartsAfterDrop(hostMode: hostMode, running: running, stopping: stopping, answering: answering)
         }
         XCTAssertTrue(restarts())
         XCTAssertFalse(restarts(answering: true), "a transient drop, or another copy's healthy server")
         XCTAssertFalse(restarts(hostMode: false), "Connect mode")
         XCTAssertFalse(restarts(stopping: true), "Quit, Connect mode, an update")
         XCTAssertFalse(restarts(running: false), "already starting or stopped")
-        XCTAssertFalse(restarts(own: true), "its own process exits to tell")
     }
 }

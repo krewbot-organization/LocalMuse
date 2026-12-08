@@ -202,6 +202,8 @@ final class AppModel {
         assistants.drop(s.credentials.serverId)
         s.forgetLocalData()
         knownPending[s.credentials.serverId] = nil
+        // A server this app didn't start restarts empty with no exit this app sees, and its session is gone.
+        server.erasedWithoutOwnProcess()
         guard assistants.isEmpty else { return }
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "KrewBot"] as CFDictionary)
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
@@ -584,9 +586,14 @@ struct StartingView: View {
     var body: some View {
         VStack(spacing: 12) {
             switch status {
-            case .starting, .running:
+            case .starting:
                 ProgressView()
                 Text("Starting KrewBot…")
+            case .running:
+                // Running, but no assistant came of it (Erase on a server this app didn't start): Retry starts it afresh.
+                ProgressView()
+                Text("Starting KrewBot…")
+                Button("Retry", action: onRetry).buttonStyle(MuseQuietButtonStyle())
             case .stopped(let reason):
                 Image(systemName: "exclamationmark.triangle").font(.largeTitle)
                 Text(reason).multilineTextAlignment(.center).frame(maxWidth: 420)

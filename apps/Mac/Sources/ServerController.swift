@@ -86,6 +86,8 @@ final class ServerController {
             }
         }
         guard gen == generation, !stopping else { return }
+        if !auto { await stopHungServer() }
+        guard gen == generation, !stopping else { return }
         let p: Process
         do {
             p = try makeProcess()
@@ -167,13 +169,13 @@ final class ServerController {
         }
     }
 
-    /// This Mac's own assistant's connection dropped. A server this app started tells it by exiting; one
-    /// it found running (another copy's, left when that copy quit) just goes. So when nothing answers on the port,
-    /// it starts again as after an exit, never stopping another copy's server (HostProof.restartsAfterDrop).
+    /// This Mac's own assistant's connection dropped. A server this app started tells it by exiting, unless it hung;
+    /// one it found running (another copy's, left when that copy quit) just goes. So when nothing answers on the
+    /// port, it starts again: its own hung process is stopped and exited() starts it again; otherwise as after an
+    /// exit, never stopping another copy's server (HostProof.restartsAfterDrop).
     func connectionDropped(hostMode: Bool) {
         func restarts(answering: Bool) -> Bool {
-            HostProof.restartsAfterDrop(hostMode: hostMode, running: status == .running, stopping: stopping,
-                                        ownProcessRunning: process?.isRunning == true, answering: answering)
+            HostProof.restartsAfterDrop(hostMode: hostMode, running: status == .running, stopping: stopping, answering: answering)
         }
         guard restarts(answering: false) else { return }
         let gen = generation
@@ -184,7 +186,31 @@ final class ServerController {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
             guard gen == generation, restarts(answering: false) else { return }
+            if let p = process, p.isRunning {
+                NSLog("KrewBot: this Mac's server is running but doesn't answer; stopping it to start again")
+                p.terminate()
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if p.isRunning { kill(p.processIdentifier, SIGKILL) } // exited() starts it again
+                return
+            }
             NSLog("KrewBot: this Mac's server stopped answering; starting it again")
+            await launch(auto: true)
+        }
+    }
+
+    /// After Erase everything on a server this app didn't start: it restarts empty with no exit this app sees. It
+    /// erases a moment after answering and then exits: once it no longer answers as itself (up to 30 s), this app
+    /// starts as after an exit (or connects to the empty one, if something else started it again).
+    func erasedWithoutOwnProcess() {
+        guard process == nil, status == .running, !stopping, let old = credentials?.serverId else { return }
+        let gen = generation
+        Task {
+            var waited = 0
+            while waited < 30, await health() == old {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                waited += 1
+            }
+            guard gen == generation, !stopping else { return }
             await launch(auto: true)
         }
     }
@@ -212,6 +238,25 @@ final class ServerController {
         if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
         for _ in 0..<20 where await health() != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
         return true
+    }
+
+    /// A fresh launch or Retry: a `krewbot-server` of this macOS user holding the port without answering (hung,
+    /// whichever app or folder it came from) stops, so this app's own can start.
+    private func stopHungServer() async {
+        guard await health() == nil, let pid = Self.listeningPid(port: Self.port),
+              Self.executablePath(pid).map({ URL(fileURLWithPath: $0).lastPathComponent }) == "krewbot-server",
+              Self.ownerUid(pid) == getuid() else { return }
+        NSLog("KrewBot: stopping a server that holds the port but doesn't answer (%d)", pid)
+        kill(pid, SIGTERM)
+        for _ in 0..<40 where kill(pid, 0) == 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+        if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+    }
+
+    nonisolated private static func ownerUid(_ pid: pid_t) -> uid_t? {
+        var info = proc_bsdshortinfo()
+        let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else { return nil }
+        return info.pbsi_uid
     }
 
     /// Whether the server answering on the port is KrewBot's for this Mac: it answers the host-token challenge (one

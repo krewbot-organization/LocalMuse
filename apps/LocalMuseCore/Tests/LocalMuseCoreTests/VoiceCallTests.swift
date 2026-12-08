@@ -176,6 +176,14 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(expired.line, "That one had expired.")
     }
 
+    /// A half-open connection never answers the decide call: the call says it couldn't, and the card answers again.
+    @MainActor
+    func testAnApprovalAnswerThatNeverComesBackGivesUp() async {
+        let hung = await VoiceCallController.answered(approve: true, within: 0.2) { try await Task.sleep(nanoseconds: 30_000_000_000) }
+        XCTAssertEqual(hung.line, "I couldn't answer that. Your assistant didn't answer in time. Try again in a moment.")
+        XCTAssertFalse(hung.decided)
+    }
+
     /// A spoken yes while a tapped answer is on its way waits ("One moment."), never sent as a message; anything
     /// longer, or no answer on its way, goes on as usual.
     @MainActor
