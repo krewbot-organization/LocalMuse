@@ -346,6 +346,8 @@ export interface AppOptions {
   claude?: { executable?: string; extraEnv?: Record<string, string> };
   /** Stops this process so its supervisor (the Mac app, Docker) starts it again; absent: no restart_server. */
   restart?: () => void;
+  /** How long Erase everything waits for the app to stop before erasing anyway (tests shorten it). */
+  eraseStopMs?: number;
   opencode?: { executable?: string; extraEnv?: Record<string, string>; guardReadyMs?: number };
   /**
    * Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux), llama-server's binary, and the
@@ -1361,7 +1363,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       try {
         // First, and removed last: a server stopped before the end finishes the erase when it starts (finishErase).
         writeFileSync(erasingMarker(paths.dataDir), String(process.pid));
-        await stop();
+        await stopForErase();
         await eraseData(paths, secrets, opts.home ?? homedir());
         rmSync(erasingMarker(paths.dataDir), { force: true });
         log.info("Erased; KrewBot starts again empty");
@@ -2345,8 +2347,37 @@ export async function startApp(opts: AppOptions): Promise<App> {
     return stopping;
   }
 
+  /**
+   * Erase everything's stop, with a time limit: a step that never ends (a turn that never finishes) would leave the
+   * server holding its erasing marker forever, and the Mac app waiting on it ("Still erasing…"). Past the limit, what
+   * could still write into the data folder closes here (the listeners, settings.json's watcher, the database), and the
+   * erase goes on; the process's own shutdown after it doesn't wait for that stop again, and the process exits.
+   */
+  async function stopForErase(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = opts.eraseStopMs ?? ERASE_STOP_MS;
+    const stopped = await Promise.race([stop().then(() => true), new Promise<false>((r) => (timer = setTimeout(() => r(false), limit)))]);
+    clearTimeout(timer);
+    if (stopped) return;
+    log.warn("the app didn't stop in time: erasing anyway", { limitMs: limit });
+    // No new turn starts and the running ones are told to end (both at once, before its wait), no device reaches the
+    // server, and the database closes last: a write after it throws rather than make a new database in the erased folder.
+    void services.turns.shutdown().catch(() => {});
+    settingsFile.stop();
+    await Promise.race([servers.stop().catch(() => {}), Bun.sleep(1_000)]);
+    db.close();
+    stopping = Promise.resolve();
+  }
+
   return { services, ports, hostTokenPath, stop };
 }
+
+/**
+ * How long Erase everything waits for the app to stop: a normal stop takes well under a second, and its slowest
+ * bounded steps are a stopped turn's grace (5 s, claude-engine.ts STOP_GRACE_MS) and the final flush (10 s,
+ * FLUSH_TIMEOUT_MS); twice their sum.
+ */
+const ERASE_STOP_MS = 30_000;
 
 /** This Mac's Bonjour host name (System Settings → Sharing → Local hostname), or undefined elsewhere. */
 function bonjourName(): string | undefined {

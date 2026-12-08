@@ -129,3 +129,40 @@ test("a server that stopped mid-erase (its marker left) finishes the erase when 
     rmSync(home, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("a stop step that never ends doesn't hold the erase: past the time limit it erases anyway, removes the marker and restarts", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "krewbot-test-")));
+  try {
+    const old = await startTestServer({ home });
+    const dirs = old.dirs;
+    await old.stop();
+    let restarted = false;
+    const app = await startApp({
+      ...dirs,
+      onMac: true,
+      secrets: "file",
+      home,
+      ports: { internal: 0, lan: null, tailnet: null },
+      tailscaleHelper: null,
+      sandbox: false,
+      autoSchedules: false,
+      autoCheckIn: false,
+      restart: () => (restarted = true),
+      eraseStopMs: 1_000,
+    });
+    writeFileSync(join(dirs.userDir, "workspace", "notes.md"), "erase me");
+    // A turn that never finishes: the turns' step of the stop waits forever.
+    app.services.turns.shutdown = () => new Promise<void>(() => {});
+    const started = Date.now();
+    await Promise.race([app.services.erase(), Bun.sleep(5_000)]);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(existsSync(join(dirs.dataDir, "erasing"))).toBe(false);
+    expect(existsSync(join(dirs.dataDir, "krewbot.sqlite"))).toBe(false);
+    expect(existsSync(join(dirs.userDir, "workspace", "notes.md"))).toBe(false);
+    expect(restarted).toBe(true);
+    // The process's own shutdown after the restart (SIGTERM) doesn't wait on the stuck stop again: it exits.
+    expect(await Promise.race([app.stop().then(() => "stopped"), Bun.sleep(2_000).then(() => "stuck")])).toBe("stopped");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 30_000);
