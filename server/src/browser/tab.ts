@@ -1162,13 +1162,15 @@ export class Tab {
       ref,
       (el: any, wanted: string[]) => {
         if (el.tagName !== "SELECT") throw new Error("That isn't a select element: click it and pick an option instead.");
-        const picked: string[] = [];
-        for (const o of Array.from(el.options) as any[]) {
-          const on = wanted.includes(o.value) || wanted.includes(o.label) || wanted.includes((o.textContent ?? "").trim());
-          o.selected = on && (el.multiple || picked.length === 0);
-          if (o.selected) picked.push(o.label || o.value);
-        }
-        if (!picked.length) throw new Error(`No option matches ${JSON.stringify(wanted)}.`);
+        const options = Array.from(el.options) as any[];
+        const matches = options.filter((o) => wanted.includes(o.value) || wanted.includes(o.label) || wanted.includes((o.textContent ?? "").trim()));
+        if (!matches.length) throw new Error(`No option matches ${JSON.stringify(wanted)}.`);
+        // Chosen first, then set: unselecting a dropdown's only selected option makes the browser select its first
+        // option again at once, so reading `selected` while unselecting would report that one.
+        const chosen = el.multiple ? matches : matches.slice(0, 1);
+        for (const o of options) if (!chosen.includes(o)) o.selected = false;
+        for (const o of chosen) o.selected = true;
+        const picked = chosen.map((o) => o.label || o.value);
         el.dispatchEvent(new Event("input", { bubbles: true }));
         el.dispatchEvent(new Event("change", { bubbles: true }));
         return picked;
