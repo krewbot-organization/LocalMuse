@@ -122,7 +122,9 @@ final class StripeCheckoutTests: XCTestCase {
         var sheet: StripeReturn = .paid(session: "cs_test_a1")
         var nudges: [Result<String?, AccountError>] = []
         var placedInStatus: String?
-        var sheets = 0, nudged = 0, statusReads = 0
+        var sheets = 0, nudged = 0, statusReads = 0, asks = 0
+        var approved = true
+        var askError: AccountError?
         /// The plan each checkout was asked for.
         var tiers: [CloudTier] = []
 
@@ -136,7 +138,11 @@ final class StripeCheckoutTests: XCTestCase {
             }, readStatus: {
                 self.statusReads += 1
                 return self.placedInStatus
-            }))
+            }, ask: {
+                self.asks += 1
+                if let e = self.askError { throw e }
+                self.approved = true
+            }, approved: { self.approved }))
             c.nudgeEvery = .milliseconds(5)
             c.nudgeFor = .milliseconds(60)
             c.statusEvery = .milliseconds(5)
@@ -184,6 +190,21 @@ final class StripeCheckoutTests: XCTestCase {
         XCTAssertEqual(c.phase, .idle)
     }
 
+    // Paid, the server not ready in time, then the sheet closed: the payment is kept, and Try again after reopening
+    // makes the server without a second Checkout.
+    @MainActor
+    func testClosingAfterAPaidFailureKeepsThePayment() async {
+        let s = Stand()
+        let c = s.checkout()
+        await c.buy()
+        guard case .failed = c.phase else { return XCTFail("\(c.phase)") }
+        c.reset() // the sheet closed
+        s.placedInStatus = "A1"
+        await c.buy()
+        XCTAssertEqual(c.phase, .ready(aid: "A1"))
+        XCTAssertEqual(s.sheets, 1, "paid once: no second Checkout")
+    }
+
     // The plan chosen on the Mac's page is the one Checkout is opened for; Base by default.
     @MainActor
     func testTheChosenPlanIsTheOneCheckedOut() async {
@@ -205,6 +226,49 @@ final class StripeCheckoutTests: XCTestCase {
         st.sellable = .init(appstore: ["base", "plus", "pro"], stripe: ["base", "plus"])
         XCTAssertTrue(MacCheckout.sold(.plus, st))
         XCTAssertFalse(MacCheckout.sold(.pro, st))
+    }
+
+    // The sheet closed before Stripe came back, paid all the same (the webhook placed it): the account says so, and the
+    // page is the ready one, not Start trial again.
+    @MainActor
+    func testClosedAfterPayingIsReadyFromTheAccount() async {
+        let s = Stand()
+        s.sheet = .cancelled
+        s.placedInStatus = "A1"
+        let c = s.checkout()
+        await c.buy()
+        XCTAssertEqual(c.phase, .ready(aid: "A1"))
+        XCTAssertEqual(s.nudged, 0)
+    }
+
+    // A Mac without its approval chain asks first (nothing is paid), then Checkout opens; a refusal is said.
+    @MainActor
+    func testAnUnapprovedMacAsksBeforeCheckout() async {
+        let s = Stand()
+        s.approved = false
+        s.nudges = [.success("A1")]
+        let c = s.checkout()
+        await c.buy()
+        XCTAssertEqual(s.asks, 1)
+        XCTAssertEqual(s.sheets, 1)
+        XCTAssertEqual(c.phase, .ready(aid: "A1"))
+
+        let r = Stand()
+        r.link = .failure(.refused("not_approved")) // approved here, refused there: asked once, then said
+        let c2 = r.checkout()
+        await c2.buy()
+        XCTAssertEqual(r.asks, 1)
+        XCTAssertEqual(c2.phase, .failed(AccountError.refused("not_approved").localizedDescription))
+
+        // Approved on the account, its chain not here: the ask's `approved` goes on to Checkout, which decides.
+        let p = Stand()
+        p.approved = false
+        p.askError = .refused("approved")
+        p.nudges = [.success("A1")]
+        let c3 = p.checkout()
+        await c3.buy()
+        XCTAssertEqual(p.sheets, 1)
+        XCTAssertEqual(c3.phase, .ready(aid: "A1"))
     }
 
     // one_per_account (the account has its server: bought elsewhere meanwhile) is the "You have a private server" step,
@@ -231,4 +295,26 @@ final class StripeCheckoutTests: XCTestCase {
         await c3.buy()
         XCTAssertEqual(c3.phase, .failed(AccountError.refused("other_account").localizedDescription))
     }
+
+    #if os(macOS)
+    /// Sign in with Apple and Stripe go on the window the person sees: the sheet over the main window (the first
+    /// run's private server page), also with the app inactive (no key window), never the window the sheet blocks.
+    func testTheSheetsAttachToTheTopmostSheet() {
+        final class W {
+            let visible: Bool
+            var sheet: W?
+            init(_ visible: Bool = true) { self.visible = visible }
+        }
+        let hidden = W(false), main = W(), page = W(), apple = W()
+        main.sheet = page
+        let pick = { (key: W?) in PresentingWindow.pick(key: key, windows: [hidden, main], visible: \.visible, sheet: \.sheet) }
+        XCTAssertTrue(pick(nil) === page, "inactive: the sheet, not the main window it blocks")
+        XCTAssertTrue(pick(main) === page)
+        XCTAssertTrue(pick(page) === page)
+        page.sheet = apple
+        XCTAssertTrue(pick(nil) === apple, "down to the last sheet")
+        main.sheet = nil
+        XCTAssertTrue(pick(nil) === main)
+    }
+    #endif
 }

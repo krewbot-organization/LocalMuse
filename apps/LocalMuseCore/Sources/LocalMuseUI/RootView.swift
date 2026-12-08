@@ -1317,7 +1317,8 @@ struct ConnectionBanner: View {
                     // The assistant is gone: nothing to pair again with, only to forget.
                     if error == .assistantDeleted, let onUnpair {
                         Button("Forget it", action: onUnpair).buttonStyle(MuseSecondaryButtonStyle()).accessibilityIdentifier("deleted.forget")
-                    } else if onUnpair != nil, session.offersPairAgain(error) {
+                    // Nor for an assistant that isn't starting: pairing again can't help it.
+                    } else if onUnpair != nil, session.offersPairAgain(error), !error.isNotStarting {
                         Button("Pair again") { confirmUnpair = true }.buttonStyle(MuseSecondaryButtonStyle())
                     }
                 }
@@ -1376,21 +1377,24 @@ enum PairAgain {
 
 /// Before the server has said anything about itself (no server info yet, not even cached): a quiet wait instead of
 /// the main screen, which would flash before the first run takes over. Offline, it says why, with Retry
-/// (or Pair again).
+/// (or Pair again; for a hosted assistant that isn't starting, the Mac's "Use KrewBot on this Mac instead").
 public struct SessionLoadingView: View {
     let session: Session
     let onUnpair: (() -> Void)?
+    /// The Mac, when it doesn't run its own KrewBot: its "Run KrewBot on this Mac" (Settings' mode switch).
+    let onHostInstead: (() -> Void)?
     @State private var confirmPairAgain = false
 
-    public init(session: Session, onUnpair: (() -> Void)? = nil) {
+    public init(session: Session, onUnpair: (() -> Void)? = nil, onHostInstead: (() -> Void)? = nil) {
         self.session = session
         self.onUnpair = onUnpair
+        self.onHostInstead = onHostInstead
     }
 
     public var body: some View {
         VStack(spacing: 14) {
             MuseAvatar(size: 64, lively: false)
-            if case .offline(let e) = session.state {
+            if let e = session.offlineError {
                 Text(session.describe(e)).multilineTextAlignment(.center).frame(maxWidth: 420)
                 // Never a dead end (2026-11-15): an assistant that can't be reached can always be forgotten here.
                 HStack(spacing: 10) {
@@ -1398,9 +1402,13 @@ public struct SessionLoadingView: View {
                     if !e.needsPairing { Button("Retry") { session.reconnect() }.buttonStyle(MusePrimaryButtonStyle()) }
                     if e == .assistantDeleted, let onUnpair {
                         Button("Forget it", action: onUnpair).buttonStyle(MuseSecondaryButtonStyle())
-                    } else if onUnpair != nil, session.offersPairAgain(e) {
+                    } else if onUnpair != nil, session.offersPairAgain(e), !e.isNotStarting {
                         Button("Pair again") { confirmPairAgain = true }.buttonStyle(MuseSecondaryButtonStyle())
                     }
+                }
+                // Pair again can't help an assistant that isn't starting: the Mac can run its own instead (owner, 2026-12-08).
+                if e.isNotStarting, let onHostInstead {
+                    Button("Use KrewBot on this Mac instead", action: onHostInstead).buttonStyle(MuseQuietButtonStyle())
                 }
             } else {
                 ProgressView()

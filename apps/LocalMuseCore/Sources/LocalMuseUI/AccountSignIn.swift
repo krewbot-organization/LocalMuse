@@ -132,16 +132,36 @@ public struct AccountWelcome: View {
                 #else
                 macSignIn
                 #endif
-            } else if account.waitingForApproval {
-                ProgressView()
-                Text("Waiting for approval on your other devices").font(MuseTheme.headline).multilineTextAlignment(.center)
-                if let names = otherDevices { Text(names).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+            } else if account.waitingForApproval || (!account.approved && account.askRefusal != nil) {
+                if account.waitingForApproval {
+                    ProgressView()
+                    Text("Waiting for approval on your other devices").font(MuseTheme.headline).multilineTextAlignment(.center)
+                    if let names = otherDevices { Text(names).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                } else if let refusal = account.askRefusalText {
+                    // Denied, or an hour unanswered: why, and the ways on.
+                    Text(refusal).font(MuseTheme.headline).multilineTextAlignment(.center)
+                        .accessibilityIdentifier("account.askRefused")
+                }
+                Button(account.waitingForApproval ? "Check again" : "Ask again") { Task { await join.askAgain() } }
+                    .buttonStyle(MuseSecondaryButtonStyle())
+                    .accessibilityIdentifier("account.askAgain")
+                pairButton("Pair with a code")
+                AccountSignOutButton(account: account)
             } else if join.connecting {
                 ProgressView()
                 Text("Connecting your assistants…").font(MuseTheme.headline)
                 AccountJoinRows(join: join)
             } else if !join.rows.isEmpty {
                 AccountJoinRows(join: join)
+                #if os(iOS)
+                if join.rows.contains(where: { $0.state == .paused }) {
+                    // Paused (its subscription ended): the paused banner's Resubscribe, and Restore purchases.
+                    Button("Resubscribe") { CloudSetupFlow.shared.choose() }
+                        .buttonStyle(MusePrimaryButtonStyle())
+                        .accessibilityIdentifier("paused.resubscribe")
+                    PrivateServerTerms()
+                }
+                #endif
                 pairButton("Pair with a code")
             } else {
                 NoAssistantYet(onPair: onPair)
@@ -153,6 +173,8 @@ public struct AccountWelcome: View {
         .background(MuseTheme.softGlow.opacity(0.5).ignoresSafeArea())
         .museAppearance()
         .onDisappear { account.dismissStoppedUsing() }
+        // A row waking or not starting is joined again every 30 s while this shows (again each time one gets stuck).
+        .task(id: join.stuck) { await join.rejoinWhileStuck() }
     }
 
     /// Sign in with Apple for the account's private server (only hosted assistants are on an account), or pair
@@ -184,6 +206,8 @@ struct NoAssistantYet: View {
     var account: KrewBotAccount = .shared
     var join: AccountJoin = .shared
     let onPair: () -> Void
+    /// The Mac's private server page is open.
+    @State private var buying = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -195,13 +219,17 @@ struct NoAssistantYet: View {
             PrivateServerCard()
             PrivateServerTerms()
             #else
-            // The Mac can't buy it (a Developer ID app has no in-app purchase): it's bought on the iPhone.
-            Text("No Mac to run it on? Get a private server from KrewBot on your iPhone.")
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            // The Mac sells it with Stripe: the same page as the rail's + (Get a private server), in a sheet.
+            Button { buying = true } label: { Text("Get a private server").frame(maxWidth: .infinity) }
+                .buttonStyle(MusePrimaryButtonStyle())
+                .accessibilityIdentifier("account.getPrivateServer")
+                .sheet(isPresented: $buying) { PrivateServerSheet { buying = false } }
+            Text(MacCheckout.price).font(.footnote).foregroundStyle(.secondary)
             #endif
             Button(action: onPair) { Text("Pair with a code").frame(maxWidth: .infinity) }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .accessibilityIdentifier("account.pairInstead")
+            AccountSignOutButton(account: account)
             // No Settings here: a tester whose only approved device is gone can still start over (2026-12-01).
             ResetThisDeviceButton()
         }
@@ -215,7 +243,30 @@ struct NoAssistantYet: View {
     }
 }
 
+/// Sign out, asked first (as in Settings → Account): the way off a first-run screen, which has no Settings.
+struct AccountSignOutButton: View {
+    var account: KrewBotAccount = .shared
+    @State private var confirm = false
+    @State private var error: String?
+
+    var body: some View {
+        Button("Sign out") { confirm = true }
+            .buttonStyle(.plain).foregroundStyle(.secondary).frame(minHeight: 44)
+            .accessibilityIdentifier("account.signOut")
+            .confirmationDialog("Sign out of KrewBot?", isPresented: $confirm, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) {
+                    error = nil
+                    Task { do { try await account.signOut() } catch { self.error = error.localizedDescription } }
+                }
+            }
+        if let error { ErrorLine(error) }
+    }
+}
+
 extension EnvironmentValues {
+    /// The Mac's own first run (set by the Mac app): use the hosted assistant with this aid, bought on the private
+    /// server page, instead of this Mac's unfinished one (false: it couldn't be joined). Nil elsewhere.
+    @Entry public var museUseHosted: ((String) async -> Bool)?
     /// Wipes this iPhone back to a fresh install: set by the iPhone app in a TestFlight build only (nil on the Mac,
     /// whose reset would cost its monthly relay identity, and in the App Store's build).
     @Entry public var museResetThisDevice: (() async -> Void)?
@@ -293,6 +344,9 @@ struct ResetThisDeviceButton: View {
 public struct AccountJoinRows: View {
     var join: AccountJoin = .shared
     @State private var error: String?
+    @Environment(\.museNavigate) private var navigate
+    /// The Mac's private server page, over a screen with no navigation (the first run).
+    @State private var resubscribing = false
 
     public init(join: AccountJoin? = nil) { self.join = join ?? .shared }
 
@@ -301,6 +355,7 @@ public struct AccountJoinRows: View {
             let text = AccountJoin.text(row.state, name: row.assistant.displayName) ?? ""
             Button {
                 error = nil
+                if row.state == .paused { return resubscribe() }
                 Task {
                     do { try await join.add(row.assistant.aid) } catch let e as AccountError where e == .cancelled {} catch {
                         self.error = error.localizedDescription
@@ -308,7 +363,7 @@ public struct AccountJoinRows: View {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: row.state == .needsApple ? "plus.circle.fill" : "clock")
+                    Image(systemName: row.state == .needsApple ? "plus.circle.fill" : row.state == .paused ? "pause.circle" : "clock")
                         .foregroundStyle(MuseTheme.accent)
                     VStack(alignment: .leading, spacing: 2) {
                         if row.state != .needsApple { Text(row.assistant.displayName).font(MuseTheme.headline) }
@@ -324,7 +379,22 @@ public struct AccountJoinRows: View {
             .disabled(join.busy || row.state == .approval || { if case .full = row.state { true } else { false } }())
             .accessibilityIdentifier("account.join.\(row.assistant.aid)")
         }
+        // A refused ask for approval (denied, unanswered for an hour): why; the row's tap asks again.
+        if let refusal = join.account.askRefusalText, join.rows.contains(where: { $0.state == .needsApple }) { ErrorLine(refusal) }
         if let error { ErrorLine(error) }
+        #if os(macOS)
+        Color.clear.frame(height: 0).sheet(isPresented: $resubscribing) { PrivateServerSheet { resubscribing = false } }
+        #endif
+    }
+
+    /// As the paused banner's Resubscribe: the iPhone's plan screen; the Mac's private server page (in a sheet on the
+    /// first run, which has no navigation).
+    private func resubscribe() {
+        #if os(iOS)
+        CloudSetupFlow.shared.choose()
+        #else
+        if let navigate { navigate(.privateServer) } else { resubscribing = true }
+        #endif
     }
 }
 

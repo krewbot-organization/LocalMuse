@@ -249,6 +249,13 @@ public enum AccountError: Error, Equatable, LocalizedError {
             case "bad_token", "not_fresh": "Sign in with Apple didn't go through. Try again."
             case "retired": "KrewBot now uses Sign in with Apple. Sign in again to continue."
             case "not_approved": "This device isn't approved on your account yet."
+            // Asking for approval (this device), or answering one (an approved device's card).
+            // The cloud answers asks in the hour after a deny with that deny.
+            case "denied": "Your other device didn't allow this one. You can ask again in an hour."
+            case "expired": "That approval request ran out after an hour. Ask again."
+            case "answered": "One of your devices already answered that request."
+            case "bad_approval": "That approval didn't go through. Try again."
+            case "approved": "This device lost its approval. On one of your other devices, remove it under Settings → Account → Devices, then sign in here again."
             case "not_on_account": "That isn't on your KrewBot account any more."
             // The accounts service's limit on every route.
             case "rate_limited": "Too many tries for now. Wait a few minutes and try again."
@@ -405,8 +412,16 @@ public final class KrewBotAccount {
     public private(set) var stoppedUsing = false
     /// Signed out by another device's Remove, or the token running out: the page says so.
     public private(set) var signedOutElsewhere = false
-    /// Waiting for an approved device to approve this one.
-    public private(set) var waitingForApproval = false
+    /// Waiting for an approved device to approve this one (an ask is under way).
+    public var waitingForApproval: Bool { asking > 0 }
+    private var asking = 0
+    /// Why the last ask didn't end in an approval (`denied`, `expired`, …); nil while none was refused. A deny holds for
+    /// this sign-in: nothing asks again by itself (the owner got a new card at each status read), only the person does.
+    public private(set) var askRefusal: AccountError?
+    /// The ask's answers that are a refusal to show (a way on: Ask again). Anything else (not reached, the cloud's 5xx or
+    /// limit) is retried as before, and `approved` (approved on the account already) lets a purchase go on to the cloud.
+    static let askRefusals: Set<String> = ["denied", "expired", "answered", "bad_approval"]
+    public var denied: Bool { askRefusal == .refused("denied") }
     /// The ask automatic join makes by itself, while it runs.
     private var autoAsk: Task<Void, Never>?
     /// The last Apple identity token for this device's key made for each assistant (by aid), and when it was
@@ -539,6 +554,7 @@ public final class KrewBotAccount {
         deleted = false
         stoppedUsing = false
         signedOutElsewhere = false
+        askRefusal = nil
         try? await refresh()
     }
 
@@ -591,18 +607,68 @@ public final class KrewBotAccount {
     public func askForApproval() async throws {
         guard let s = saved, s.chain == nil else { return }
         let me = try identity()
-        waitingForApproval = true
-        defer { waitingForApproval = false }
+        asking += 1
+        defer { asking -= 1 }
+        askRefusal = nil
+        do { try await ask(s, me) } catch let e as AccountError where Self.askRefusals.contains(e.code ?? "") && !Task.isCancelled {
+            // Not for a sign-in that ended (or changed) meanwhile.
+            if saved?.oh == s.oh { askRefusal = e }
+            throw e
+        }
+    }
+
+    /// Check again / Ask again (the waiting screen): the ask under way is dropped and made again, so an approval given
+    /// meanwhile comes back at once; after a refusal (a deny, an hour unanswered) it's the person asking again.
+    /// Returns once that ask is answered.
+    /// False (nothing done) while one is under way.
+    @discardableResult
+    public func askAgain() async -> Bool {
+        // A second tap while one is under way: it would drop that ask and raise a second card on the other devices.
+        guard !askingAgain else { return false }
+        askingAgain = true
+        defer { askingAgain = false }
+        autoAsk?.cancel()
+        autoAsk = nil
+        askRefusal = nil
+        try? await refresh()
+        if autoAsk == nil { startAsk() }
+        await autoAsk?.value
+        return true
+    }
+
+    private var askingAgain = false
+
+    /// The refusal's words for the waiting screen: "ask again in an hour" only where the cloud holds a deny that long
+    /// (auto-join on: this device's asks are answered with it meanwhile).
+    public var askRefusalText: String? {
+        guard let askRefusal else { return nil }
+        if denied, status?.autoJoin != true { return "Your other device didn't allow this one." }
+        return askRefusal.localizedDescription
+    }
+
+    private func startAsk() {
+        autoAsk = Task {
+            try? await askForApproval()
+            if !Task.isCancelled { autoAsk = nil }
+        }
+    }
+
+    private func ask(_ s: Saved, _ me: DeviceIdentity) async throws {
         let asked = try await service.call("v1/account/approvals/ask", [
             "token": .string(s.token),
             "device": .object(["did": .string(me.did), "name": .string(String(deviceName().prefix(64))), "platform": .string(platform)]),
         ])
-        guard let id = asked.result["id"]?.stringValue else { throw AccountError.refused("bad_answer") }
-        let answer = try await service.call("v1/account/approvals/wait", ["token": .string(s.token), "id": .string(id)], patience: 3700).result
+        // An approved device's ask may come back with its approval at once (the stored chain); else wait for the answer.
+        var answer = asked.result
+        if answer["approval"] == nil {
+            guard let id = asked.result["id"]?.stringValue else { throw AccountError.refused("bad_answer") }
+            answer = try await service.call("v1/account/approvals/wait", ["token": .string(s.token), "id": .string(id)], patience: 3700).result
+        }
         if answer["denied"] == .bool(true) { throw AccountError.refused("denied") }
         guard let approval = answer["approval"]?.stringValue, case .array(let links)? = answer["chain"] else { throw AccountError.refused("bad_answer") }
+        // Signed out (or into another account) meanwhile: this answer isn't for the sign-in there is now.
+        guard var updated = saved, updated.oh == s.oh else { return }
         // The approver's chain, then the link naming this device.
-        var updated = saved ?? s
         updated.chain = links.compactMap(\.stringValue) + [approval]
         try save(updated)
     }
@@ -622,7 +688,11 @@ public final class KrewBotAccount {
         } else {
             body["deny"] = .bool(true)
         }
-        _ = try await service.call("v1/account/approvals/answer", body)
+        do { _ = try await service.call("v1/account/approvals/answer", body) } catch let e as AccountError where ["answered", "expired"].contains(e.code) {
+            // Answered on another device, or its hour is over: the card goes, and says why.
+            status?.approvals.removeAll { $0.id == a.id }
+            throw e
+        }
         status?.approvals.removeAll { $0.id == a.id }
     }
 
@@ -759,9 +829,7 @@ public final class KrewBotAccount {
             if updated != saved { try? save(updated) }
             // With automatic join on, a device not approved yet asks for itself, and the cloud approves it at once
             // (one the account removed before waits for an Allow).
-            if updated.chain == nil, st.autoJoin, autoAsk == nil {
-                autoAsk = Task { try? await askForApproval(); autoAsk = nil }
-            }
+            if updated.chain == nil, st.autoJoin, autoAsk == nil, !denied { startAsk() }
         } catch let e as AccountError where ["signed_out", "deleted", "retired"].contains(e.code ?? "") {
             if e.code == "deleted" { forget(deleted: true) } else { leave(stoppedUsing: false, elsewhere: true) }
         }
@@ -930,6 +998,9 @@ public final class KrewBotAccount {
         status = nil
         joinTokens = [:]
         lastRead = nil
+        autoAsk?.cancel()
+        autoAsk = nil
+        askRefusal = nil
         self.deleted = deleted
         signedOutElsewhere = false
     }
@@ -974,6 +1045,9 @@ public final class AppleIDSheet: NSObject, ASAuthorizationControllerDelegate, AS
             let controller = ASAuthorizationController(authorizationRequests: [request])
             controller.delegate = self
             controller.presentationContextProvider = self
+            #if os(macOS)
+            NSApp.activate() // as Stripe's sheet: in front, on the window presenting it
+            #endif
             controller.performRequests()
         }
     }
@@ -1006,7 +1080,7 @@ public final class AppleIDSheet: NSObject, ASAuthorizationControllerDelegate, AS
         #if os(iOS)
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
         #else
-        NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+        PresentingWindow.anchor()
         #endif
     }
 }
@@ -1057,7 +1131,7 @@ public final class StripeSheet: NSObject, ASWebAuthenticationPresentationContext
     }
 
     public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+        PresentingWindow.anchor()
     }
 }
 
@@ -1127,7 +1201,27 @@ public final class AppleWebSignIn: NSObject, ASWebAuthenticationPresentationCont
     }
 
     public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+        PresentingWindow.anchor()
+    }
+}
+#endif
+
+#if os(macOS)
+/// The window Sign in with Apple and Stripe's sheet attach to: the one the person is looking at. A sheet over the
+/// main window (the first run's private server page) blocks it, so they go on that sheet, the topmost one attached,
+/// also when the app isn't active (no key window: the main window would be the one the sheet blocks).
+@MainActor
+enum PresentingWindow {
+    static func anchor() -> ASPresentationAnchor {
+        pick(key: NSApp.keyWindow, windows: NSApp.orderedWindows, visible: \.isVisible, sheet: \.attachedSheet)
+            ?? NSApp.windows.first ?? ASPresentationAnchor()
+    }
+
+    /// The key window if there is one, else the frontmost visible one; then down its attached sheets to the last.
+    nonisolated static func pick<W: AnyObject>(key: W?, windows: [W], visible: (W) -> Bool, sheet: (W) -> W?) -> W? {
+        guard var w = key ?? windows.first(where: visible) else { return nil }
+        while let s = sheet(w), s !== w { w = s }
+        return w
     }
 }
 #endif

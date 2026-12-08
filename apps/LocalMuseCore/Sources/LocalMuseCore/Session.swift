@@ -250,8 +250,11 @@ public final class Session {
     /// How long this session's wake may take.
     var wakeGraceNow: TimeInterval { isHosted ? hostedWakeGrace : Self.wakeGrace }
     /// A hosted assistant is being woken or reached (not dozing quietly): a message waiting more than 3 s says
-    /// "Starting your assistant…".
-    public var isStartingAssistant: Bool { isHosted && state != .connected && (state != .dozing || wakingSince != nil) }
+    /// "Starting your assistant…". Not while the banner says it isn't starting, or is paused.
+    public var isStartingAssistant: Bool {
+        isHosted && state != .connected && (state != .dozing || wakingSince != nil)
+            && !(offlineShown.map { $0.isNotStarting || $0.isSubscriptionEnded } ?? false)
+    }
     /// How long Apple being unreachable (or the relay's identity pool being full) is retried quietly before
     /// "try again later" is shown (design §4).
     nonisolated static let attestGrace: TimeInterval = 180
@@ -321,9 +324,13 @@ public final class Session {
         watchSystemWake()
     }
 
-    public func stop() {
+    public func stop() { stop(pausing: false) }
+
+    /// `pausing`: not starting stays (the iPhone in the background, or another assistant in front, during a retry boot).
+    private func stop(pausing: Bool) {
         stopped = true
         wakingSince = nil
+        if !pausing { notStarting = nil }
         settleWakeWaiters(.failure(ConnectionError.closed))
         generation += 1
         runTask?.cancel()
@@ -347,7 +354,7 @@ public final class Session {
     /// device instead of sending to a connection iOS has frozen. `resume` connects again.
     public func pause() {
         guard !stopped else { return }
-        stop()
+        stop(pausing: true)
         paused = true
         if state == .connected { state = .connecting }
         // Nothing is tried while in the background: the time away isn't time spent failing. `start` counts afresh
@@ -432,7 +439,7 @@ public final class Session {
         runTask = nil
         attempting = false
         connection?.close()
-        doze()
+        doze(goodnight: false)
     }
 
     /// A reconnect nobody asked for (a network change, the Mac waking) goes to the watch instead of knocking:
@@ -440,10 +447,12 @@ public final class Session {
     var watchesInsteadOfKnocking: Bool { isHosted && watchesRelay }
 
     /// The assistant is going to sleep: let the connection go and wait for the person. A call that was
-    /// already waiting for a wake asks for another.
-    private func doze() {
+    /// already waiting for a wake asks for another. `goodnight`: the assistant said so (`sleeping`), so it isn't
+    /// not starting any more; a doze of this device's own (a network change, no TURN) keeps it.
+    private func doze(goodnight: Bool) {
         connection = nil
         wakingSince = nil
+        if goodnight { notStarting = nil }
         unreachableSince = nil
         state = .dozing
         if !wakeWaiters.isEmpty { wake() }
@@ -530,6 +539,42 @@ public final class Session {
     /// A watch is held (or being made again after a drop).
     var isWatchingRelay: Bool { watchTask != nil }
 
+    /// The gateway said this hosted assistant isn't starting: its wakes are refused only while the last failed boot is
+    /// under an hour old, then a knock starts a retry boot and the relay says a plain asleep meanwhile. Until a connect
+    /// succeeds or the relay or gateway refuses for another reason, that asleep is still shown as not starting (owner,
+    /// 2026-12-07), so the banner and Pair again don't come and go with each knock, nor with a network blip, a pause
+    /// or a doze of this device's own. Shown only: `state` keeps the plain asleep, so a call still waits for the wake
+    /// (`conn()`). In memory only; gone when the session stops or the assistant says goodnight, and `notStartingMemory`
+    /// after it was last said (the cloud retries a boot hourly, so one still not starting says so again within it).
+    private var notStarting: (error: ConnectionError, at: Date)?
+    /// How long not_starting is remembered after it was last said (tests: shorter).
+    var notStartingMemory: TimeInterval = 3600
+
+    /// The not_starting still remembered (said within `notStartingMemory`).
+    private var notStartingNow: ConnectionError? {
+        guard let notStarting, Date().timeIntervalSince(notStarting.at) < notStartingMemory else { return nil }
+        return notStarting.error
+    }
+
+    /// A failed connect: not_starting is remembered; another refusal forgets it; the network, a drop or a timeout
+    /// (and the plain asleep of the retry boot) leave it be, unless it's older than `notStartingMemory`.
+    private func remember(_ e: ConnectionError) {
+        if e.isNotStarting { notStarting = (e, Date()) } else if !e.isPlainAsleep, !e.isNetworkLevel { notStarting = nil }
+        if notStarting != nil, notStartingNow == nil {
+            notStarting = nil
+            updateOfflineShown() // the same asleep as before doesn't change `state`
+        }
+    }
+
+    /// An offline error as shown: a plain asleep after not_starting is shown as not starting.
+    private func shown(_ e: ConnectionError) -> ConnectionError { e.isPlainAsleep ? notStartingNow ?? e : e }
+
+    /// The offline error as the screens that show it at once say it (`offlineShown` waits): nil unless offline.
+    public var offlineError: ConnectionError? {
+        if case .offline(let e) = state { return shown(e) }
+        return nil
+    }
+
     /// Watch while not connected (dozing, or offline after failures); stop once connected, or when the pairing
     /// won't work as it stands. `connecting` changes nothing: the run loop passes through it between retries.
     private func stateChanged() {
@@ -537,7 +582,8 @@ public final class Session {
         case .connected:
             unreachableSince = nil
             macAsleep = false
-        case .dozing: break // doze() clears it; a wake sets it
+            notStarting = nil
+        case .dozing: break // a goodnight's doze() clears it
         case .connecting, .offline: if unreachableSince == nil { unreachableSince = Date() }
         }
         updateOfflineShown()
@@ -563,7 +609,7 @@ public final class Session {
         offlineShownTask?.cancel()
         offlineShownTask = nil
         guard case .offline(let e) = state else { offlineShown = nil; return }
-        if e.needsPairing || macAsleep || unreachableLong() { offlineShown = e; return }
+        if e.needsPairing || macAsleep || unreachableLong() { offlineShown = shown(e); return }
         offlineShown = nil
         guard let since = unreachableSince else { return } // paused: nothing is being tried; `start` counts again
         let wait = since.addingTimeInterval(quietGrace).timeIntervalSinceNow + 0.1
@@ -908,6 +954,9 @@ public final class Session {
         // Now, not after the backoff, when it's an error the assistant waking fixes (asleep, unreachable, a
         // dropped connection); not while a no-TURN or rate-limit wait runs, which the assistant waking doesn't end.
         case .offline(let e) where e.assistantWakingFixes: retryNow(automatic: true)
+        // Not one of those for `conn()` (its wake doesn't wait for a machine that isn't starting), but the
+        // assistant being up ends it: the banner goes now, not after the backoff.
+        case .offline(let e) where e.isNotStarting: retryNow(automatic: true)
         case .offline, .connecting, .connected: break
         }
     }
@@ -1054,8 +1103,9 @@ public final class Session {
                 if wakingSince == nil { state = .connecting }
             } catch let e as ConnectionError {
                 guard current() else { conn?.close(); return }
+                remember(e)
                 // A hosted machine: nothing retries, the person's next action wakes it. A Mac: retried until it wakes.
-                if e == .sleeping { if isHosted { return doze() } else { macAsleep = true } }
+                if e == .sleeping { if isHosted { return doze(goodnight: true) } else { macAsleep = true } }
                 if !wakeIsQuiet(e) { state = .offline(e) }
                 if e == .assistantDeleted { return deletedWithAccount() } // remembered, as the goodbye
                 if e == .noTurn {
@@ -1079,7 +1129,7 @@ public final class Session {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 // A hosted assistant: after the wait, doze (a Mac watches) rather than knock again; the
                 // assistant being up anyway, or the person, brings the next try.
-                if isHosted, current() { return doze() }
+                if isHosted, current() { return doze(goodnight: false) }
                 continue
             }
             try? await Task.sleep(nanoseconds: delay * 1_000_000_000)

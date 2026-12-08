@@ -23,7 +23,6 @@ final class AppModel {
     var pairingLink = ""
     /// Connect mode's first run chose "Pair with a code instead".
     var pairingByCode = false
-    /// Host mode's first run offered Sign in with Apple and it was done or skipped.
     /// The Add sheet over the app (the rail's +, or a link said yes to).
     var adding = false
     /// A clicked pairing link while no assistant is here, waiting for the person to say yes (anything can open a link).
@@ -117,6 +116,30 @@ final class AppModel {
             await account.refreshIfStale(maxAge: 0)
             await join.joinAll()
         }
+    }
+
+    /// The first run's "Get a private server" (after a relaunch, the page offers the one bought: Set it up): this Mac uses the hosted assistant
+    /// `aid` instead of its own unfinished one, as after a move: Connect mode (its server stopped, nothing deleted;
+    /// Run KrewBot on this Mac stays in Settings), the hosted assistant joined from the account and in front, where its
+    /// own first run comes next. False when it couldn't be joined (the page says why and offers it again).
+    func useHosted(_ aid: String) async -> Bool {
+        #if DEBUG
+        if let hosted = UITestServer.hostedStandIn() {
+            // UI tests: the test server, reached as a device (not the host), stands in for the hosted assistant;
+            // the mode isn't saved (it would outlive the test).
+            if let host = hostSession { assistants.drop(host.credentials.serverId) }
+            mode = .connect
+            assistants.add(hosted)
+            return true
+        }
+        #endif
+        // Approved (as the first device of a new account is, or after the ask before Checkout): on its key and chain,
+        // no Apple sheet. Whatever an earlier try left (gone: not on the relay yet) is tried afresh.
+        if assistants.session(for: aid) == nil { try? await AccountJoin.shared.setUp(aid) }
+        guard let s = assistants.session(for: aid) else { return false }
+        assistants.activate(s.credentials.serverId)
+        choose(.connect)
+        return true
     }
 
     /// This Mac's own assistant's aid, once its server says (relay.status): the account never joins it.
@@ -413,10 +436,13 @@ struct LocalMuseMacApp: App {
                 }
                 Group {
                     if let session = model.session, session.info == nil {
-                        SessionLoadingView(session: session, onUnpair: session.thisDeviceIsHost ? nil : { model.unpair() })
+                        SessionLoadingView(session: session, onUnpair: session.thisDeviceIsHost ? nil : { model.unpair() },
+                                           onHostInstead: model.mode == .connect ? { model.choose(.host) } : nil)
                     } else if let session = model.session, session.info?.setupDone == false {
-                        // Host mode's first run has no Sign in with Apple step; this Mac's assistant isn't on an account.
+                        // This Mac's own first run offers a private server instead (bought on its page, in a sheet):
+                        // the hosted assistant's own first run doesn't.
                         FirstRunView(session: session)
+                            .environment(\.museUseHosted, session.thisDeviceIsHost ? { await model.useHosted($0) } : nil)
                     } else if let session = model.session {
                         RootView(session: session, features: features(session))
                             .environment(\.appUpdate, Updates.shared.state)
