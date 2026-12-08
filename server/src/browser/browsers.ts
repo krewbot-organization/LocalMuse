@@ -184,7 +184,8 @@ export class Browsers {
   }
 
   start(): void {
-    this.timer = setInterval(() => void this.sweep(), 60_000);
+    // A throw here would be an unhandled rejection: the process would exit.
+    this.timer = setInterval(() => void this.sweep().catch((err) => log.warn("browser sweep failed", { error: String(err) })), 60_000);
   }
 
   async stop(): Promise<void> {
@@ -918,7 +919,11 @@ export class Browsers {
         log.info("closing idle browser", { id: b.id });
         const unsolved = b.challenge ? this.info(b) : undefined;
         await this.close(b.id);
-        if (unsolved) this.o.onChallengeExpired?.(unsolved);
+        try {
+          if (unsolved) this.o.onChallengeExpired?.(unsolved);
+        } catch (err) {
+          log.warn("couldn't tell the agent its bot check closed", { id: b.id, error: String(err) });
+        }
       }
     }
     await this.stopIfUnused();

@@ -949,20 +949,26 @@ export async function startApp(opts: AppOptions): Promise<App> {
         if (found && !found.card.done) completeCard(chats, found);
       }
     },
-    onChallengeCleared: (b) =>
-      void services.turns.sendSystem(
+    onChallengeCleared: (b) => {
+      if (!chats.exists(b.chatId)) return; // deleted meanwhile
+      services.turns.sendSystem(
         b.chatId,
         `The bot check in browser ${b.id} is solved (now at ${b.url}). Take a fresh snapshot and carry on.`,
         {
           hidden: true,
         },
-      ),
-    onChallengeExpired: (b) =>
-      void services.turns.sendSystem(
-        b.chatId,
+      );
+    },
+    onChallengeExpired: (b) => {
+      // Told where the user sees it: a worker's or a scheduled run's, in the chat that started it; nowhere once deleted.
+      const chatId = chats.exists(b.chatId) ? (chats.parentOf(b.chatId) ?? b.chatId) : undefined;
+      if (!chatId || !chats.exists(chatId)) return;
+      services.turns.sendSystem(
+        chatId,
         `Nobody solved the bot check in browser ${b.id} (${b.url}) within ${HOLD_MS / 60_000} minutes, so its page was closed. Tell the user that step didn't happen, and ask whether to try again.`,
         { hidden: true },
-      ),
+      );
+    },
   });
   // Proof of concept: browser-harness drives the pages, through this gate, when it's installed on this Mac.
   const harnessGate = new HarnessGate(browsers);

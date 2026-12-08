@@ -152,3 +152,26 @@ test("a bot check nobody solved closes with its hold, and the agent is told so",
   expect(expired.map((x) => [x.id, x.chatId])).toEqual([[id, "chat"]]);
   await b.stop();
 });
+
+test("a note about a closed bot check that can't be sent doesn't stop the sweep", async () => {
+  let now = 1_000_000;
+  const b = new Browsers({
+    profileDir: join(dir, "challenge-throws"),
+    events,
+    now: () => now,
+    idleMs: 1000,
+    launch: async () => fakeEngine(),
+    reveal: async () => {},
+    challengePollMs: 60 * 60_000,
+    onChallengeExpired: () => {
+      throw new Error("Chat not found");
+    },
+  });
+  const one = (await b.openPage("gone", "about:blank")).id;
+  await b.pauseForChallenge(one, "recaptcha");
+  await b.openPage("other", "about:blank");
+  now += HOLD_MS + 60_000;
+  await (b as unknown as { sweep(): Promise<void> }).sweep();
+  expect(b.list()).toEqual([]);
+  await b.stop();
+});

@@ -213,6 +213,24 @@ describe("chatting", () => {
     await expect(t.host.call("approvals.decide", { id: own.id, decision: "approve" })).rejects.toThrow("already expired");
   }, 60_000);
 
+  test("a bot check that closed unsolved is told in the chat the user sees; a deleted chat's, nowhere", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Bot check" });
+    const worker = t.app.services.chats.createWorker(chat.id, "Tickets");
+    const expired = (chatId: string) =>
+      (t.app.services.browsers as unknown as { o: { onChallengeExpired(b: object): void } }).o.onChallengeExpired({
+        id: "b9",
+        chatId,
+        url: "https://tickets.example/",
+      });
+    t.fake.enqueue({ text: "The check wasn't solved." });
+    expired(worker.id);
+    await t.app.services.turns.idle(chat.id);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("Nobody solved the bot check in browser b9");
+    await t.host.call("chats.delete", { chatId: chat.id });
+    expect(() => expired(chat.id)).not.toThrow();
+    expect(() => expired(worker.id)).not.toThrow();
+  }, 60_000);
+
   test("Stop ends only the running reply: a message sent while it ran still gets its answer", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Stop keeps the queue" });
     t.fake.enqueue({ text: "x".repeat(400), chunkDelayMs: 100 }, { text: "Answering the follow-up." });
