@@ -104,6 +104,11 @@ COPY server/src ./src
 # The release's version (src/core/version.ts): image.yml passes the tag.
 ARG KREWBOT_VERSION=dev
 ENV KREWBOT_VERSION=$KREWBOT_VERSION
+# The server's database schema version (its migrations' count) as a label, readable from the registry without pulling
+# the image: a server refuses a database a newer one wrote, so hosted assistants must never be moved back to an image
+# with a lower one. fly-image.yml sets it; unset, the label is empty.
+ARG KREWBOT_SCHEMA
+LABEL krewbot.schema=$KREWBOT_SCHEMA
 COPY --from=helper /krewbot-tailscale bin/krewbot-tailscale
 COPY container/firewall.sh bin/firewall.sh
 COPY --from=netd /krewbot-netd bin/krewbot-netd
