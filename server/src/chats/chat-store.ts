@@ -27,7 +27,8 @@ interface MessageRow {
   chat_id: string;
   author: Author;
   created_at: number;
-  status: Message["status"];
+  /** "taken": a hidden message a running turn took (markTaken). */
+  status: Message["status"] | "taken";
   parts: string;
   error: string | null;
   client_msg_id?: string | null;
@@ -37,11 +38,30 @@ interface MessageRow {
 export const MAIN_CHAT_TITLE = "Main";
 /** A stopped reply's note (on the message's `error`, with status complete). */
 export const STOPPED = "Stopped";
+/** The reply to a person's message a restart left unanswered and didn't resume (TurnRunner.resumeQueued). */
+export const RESTARTED_NOTE = "KrewBot restarted before answering this. Send it again.";
 
 /**
  * Engine-neutral chat storage (design §5, §6): chats, messages with parts, unread state, full-text
  * index and checkpoints. Every change is published on the event hub.
  */
+/**
+ * Whose Mac a chat's Mac tools run on (security #15): the account of the device whose message started its turn, a
+ * worker's as it was made; "" is the owner's (and any chat no one wrote in: background work).
+ */
+export function askerOf(db: Db, chatId: string): string {
+  for (let id: string | null = chatId, n = 0; id && n < 20; n++) {
+    const r = db.query("SELECT parent_chat_id, asker FROM chats WHERE id = ?").get(id) as {
+      parent_chat_id: string | null;
+      asker: string | null;
+    } | null;
+    if (!r) break;
+    if (r.asker !== null) return r.asker;
+    id = r.parent_chat_id;
+  }
+  return "";
+}
+
 export class ChatStore {
   /** Chats with a turn running; owned by the turn runner, reported in Chat.busy. */
   readonly busy = new Set<string>();
@@ -102,7 +122,11 @@ export class ChatStore {
 
   // ---- workers: chats with a parent ----
 
-  createWorker(parentChatId: string, title: string, opts: { taskId?: string; scheduleId?: string; waiting?: boolean } = {}): Worker {
+  createWorker(
+    parentChatId: string,
+    title: string,
+    opts: { taskId?: string; scheduleId?: string; waiting?: boolean; asker?: string } = {},
+  ): Worker {
     const now = Date.now();
     const id = newId();
     this.db
@@ -118,8 +142,9 @@ export class ChatStore {
         opts.taskId ?? null,
         opts.scheduleId ?? null,
         opts.waiting ? 1 : 0,
-        // A scheduled run uses the Mac of whoever made the task; any other worker, its chat's asker's (security #15).
-        opts.scheduleId ? this.creatorOf(opts.scheduleId) : this.askerOf(parentChatId),
+        // A scheduled run uses the Mac of whoever made the task; any other worker, the person's whose turn started it,
+        // or its chat's asker's (security #15).
+        opts.scheduleId ? this.creatorOf(opts.scheduleId) : (opts.asker ?? this.askerOf(parentChatId)),
       );
     return this.publishWorker(id);
   }
@@ -160,21 +185,31 @@ export class ChatStore {
     return this.row(workerId).task_id ?? undefined;
   }
 
+  /** A chat's worker by its engine task id. */
+  workerOfTask(chatId: string, taskId: string): string | undefined {
+    const r = this.db.query("SELECT id FROM chats WHERE parent_chat_id = ? AND task_id = ?").get(chatId, taskId) as { id: string } | null;
+    return r?.id;
+  }
+
   /**
    * Whose Mac this chat's Mac tools run on (security #15): the account of the device whose message started its
    * turn, a worker's as it was made; "" is the owner's (and any chat no one wrote in: background work).
    */
   askerOf(chatId: string): string {
-    for (let id: string | null = chatId, n = 0; id && n < 20; n++) {
-      const r = this.db.query("SELECT parent_chat_id, asker FROM chats WHERE id = ?").get(id) as {
-        parent_chat_id: string | null;
-        asker: string | null;
-      } | null;
-      if (!r) break;
-      if (r.asker !== null) return r.asker;
-      id = r.parent_chat_id;
-    }
-    return "";
+    return askerOf(this.db, chatId);
+  }
+
+  /**
+   * Whose a card or KrewBot's note is (security #15): the person whose turn, worker or schedule made it ("" the
+   * owner's); one from before that was kept, the chat's asker's now.
+   */
+  personOf(messageId: string): string {
+    const r = this.db.query("SELECT chat_id, sender FROM messages WHERE id = ?").get(messageId) as {
+      chat_id: string;
+      sender: string | null;
+    } | null;
+    if (!r) throw RpcError.notFound("Message");
+    return r.sender ?? this.askerOf(r.chat_id);
   }
 
   setAsker(chatId: string, asker: string): void {
@@ -222,7 +257,8 @@ export class ChatStore {
     return this.publishChat(chatId);
   }
 
-  delete(chatId: string): void {
+  /** Deletes the chat with its workers' chats; the ids of all of them. */
+  delete(chatId: string): string[] {
     const row = this.row(chatId);
     if (row.kind === "main") throw RpcError.forbidden("The main chat can't be deleted");
     // Its workers' chats go with it (the rows by ON DELETE CASCADE).
@@ -234,6 +270,7 @@ export class ChatStore {
     for (const workerId of workers) this.events.publish({ type: "worker.deleted", workerId });
     if (row.parent_chat_id) this.events.publish({ type: "worker.deleted", workerId: chatId });
     else this.events.publish({ type: "chat.deleted", chatId });
+    return [chatId, ...workers];
   }
 
   markRead(chatId: string): Chat {
@@ -278,12 +315,14 @@ export class ChatStore {
     return r ? this.getMessage(r.id) : undefined;
   }
 
+  /** `sender`: a person's message's sending account (Account.macAccount; "" the owner's). */
   addMessage(
     chatId: string,
     author: Author,
     parts: Part[],
     status: Message["status"] = "complete",
     clientMsgId?: string,
+    sender?: string,
     /** A user message sent by an idea's Let's do it (ideas.md). */
     ideaId?: string,
   ): Message {
@@ -292,9 +331,20 @@ export class ChatStore {
     const now = Date.now();
     this.db
       .query(
-        "INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id, sender, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(id, chatId, author, now, status, JSON.stringify(parts), clientMsgId ?? null, ideaId ?? null);
+      .run(
+        id,
+        chatId,
+        author,
+        now,
+        status,
+        JSON.stringify(parts),
+        clientMsgId ?? null,
+        // A card is the person's whose turn posted it (personOf): acting on it is for them.
+        sender ?? (author === "system" && parts.some((p) => p.type === "card") ? this.askerOf(chatId) : null),
+        ideaId ?? null,
+      );
     this.db.query("UPDATE chats SET last_activity_at = ? WHERE id = ?").run(now, chatId);
     // The sender has obviously read their own message.
     if (author === "user") this.db.query("UPDATE chats SET read_up_to = ? WHERE id = ?").run(id, chatId);
@@ -310,13 +360,25 @@ export class ChatStore {
    * A message only the agent reads (e.g. "#N approved, do it now"): stored with the chat's history but
    * never listed, searched, counted as unread or sent to the apps.
    */
-  addHiddenMessage(chatId: string, author: Author, parts: Part[]): Message {
+  addHiddenMessage(chatId: string, author: Author, parts: Part[], sender?: string): Message {
     this.row(chatId);
     const id = newId();
     this.db
-      .query("INSERT INTO messages (id, chat_id, author, created_at, status, parts, hidden) VALUES (?, ?, ?, ?, 'complete', ?, 1)")
-      .run(id, chatId, author, Date.now(), JSON.stringify(parts));
+      .query(
+        "INSERT INTO messages (id, chat_id, author, created_at, status, parts, hidden, sender) VALUES (?, ?, ?, ?, 'complete', ?, 1, ?)",
+      )
+      .run(id, chatId, author, Date.now(), JSON.stringify(parts), sender ?? null);
     return this.getMessage(id);
+  }
+
+  /** Removes a hidden message (one saved again after a reply, so a restart still resumes it). */
+  deleteHiddenMessage(id: string): boolean {
+    return this.db.query("DELETE FROM messages WHERE id = ? AND hidden = 1").run(id).changes > 0;
+  }
+
+  /** A hidden message a running turn took: kept in the chat's history (seeds), but a restart doesn't resume it. */
+  markTaken(id: string): void {
+    this.db.query("UPDATE messages SET status = 'taken' WHERE id = ? AND hidden = 1").run(id);
   }
 
   /** Persist the message's current parts and publish it. Used for streaming updates and completion. */
@@ -404,6 +466,48 @@ export class ChatStore {
       for (const p of m.parts) if (p.type === "tool" && p.status === "running") p.status = "error";
       this.updateMessage(m);
     }
+  }
+
+  /**
+   * After a restart: the messages a chat's agent was still to answer, oldest first (the turn queue lives in memory).
+   * Those after the chat's last reply or Start fresh: the person's, and the hidden ones KrewBot queued for the agent
+   * (an approval's go-ahead, a worker's report). A reply that ended in an error answered what came before it.
+   * Workers' chats rerun from their briefs instead.
+   */
+  unansweredMessages(chatId: string): Array<{ message: Message; sender?: string; askedAgain?: true }> {
+    const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 50").all(chatId) as Array<
+      MessageRow & { hidden: number; sender: string | null }
+    >;
+    // A person's message's sender: undefined when it was sent before senders were kept. `askedAgain`: a restart's
+    // ask-again reply came after it (it was told, or resumed and not answered yet: a second restart before it ran).
+    const left: Array<{ message: Message; sender?: string; askedAgain?: true }> = [];
+    let askedAgain = false;
+    for (const row of rows) {
+      const m = toMessage(row);
+      if (m.author === "agent" && m.error === RESTARTED_NOTE) {
+        askedAgain = true;
+        continue;
+      }
+      if (m.author === "agent" || m.parts.some((p) => p.type === "card" && p.card === "started_fresh")) break;
+      if (m.author === "user" || (row.hidden && row.status !== "taken"))
+        left.unshift({
+          message: m,
+          ...(row.sender !== null ? { sender: row.sender } : {}),
+          ...(askedAgain && m.author === "user" ? { askedAgain: true as const } : {}),
+        });
+    }
+    return left;
+  }
+
+  /** The chats (not workers'), the one with the latest message first. */
+  chatsByActivity(): string[] {
+    return (
+      this.db
+        .query(
+          "SELECT id FROM chats c WHERE parent_chat_id IS NULL ORDER BY (SELECT MAX(created_at) FROM messages m WHERE m.chat_id = c.id) DESC",
+        )
+        .all() as Array<{ id: string }>
+    ).map((r) => r.id);
   }
 
   // ---- checkpoints ----
@@ -610,7 +714,7 @@ function toMessage(row: MessageRow): Message {
     chatId: row.chat_id,
     author: row.author,
     createdAt: row.created_at,
-    status: row.status,
+    status: row.status === "taken" ? "complete" : row.status,
     parts: JSON.parse(row.parts),
   };
   if (row.error) m.error = row.error;

@@ -20,7 +20,7 @@ export interface LoginFromCard {
  * still on the card's site. The card is done, the login saved and the agent told only once it worked.
  */
 export async function loginFromCard(
-  d: { chats: ChatStore; browsers: Browsers; vault: Vault; tellAgent: (chatId: string, text: string) => void },
+  d: { chats: ChatStore; browsers: Browsers; vault: Vault; tellAgent: (chatId: string, text: string, asker?: string) => void },
   p: LoginFromCard,
 ): Promise<Message> {
   const found = findCard(d.chats, p.messageId, "browser_login", { open: true });
@@ -38,16 +38,17 @@ export async function loginFromCard(
       throw RpcError.conflict("That didn't log in. Check the username and password and try again.");
     }
     if (p.saveAs && !p.useSaved) {
-      // Saved as the chat's asker's: a guest's own login (security review 2026-12-06).
+      // Saved as the card's person's: a guest's own login (security review 2026-12-06), whoever wrote since.
       await d.vault.set(
         { name: p.saveAs, kind: "login", site: login.site, username: creds.username ?? "", password: creds.password },
-        d.chats.askerOf(found.message.chatId),
+        d.chats.personOf(found.message.id),
       );
     }
     const message = completeCard(d.chats, found);
     d.tellAgent(
       message.chatId,
       `The user logged in on ${login.site} (browser ${login.browserId}, now at ${page.url()}). Take a fresh snapshot and carry on.`,
+      d.chats.personOf(found.message.id),
     );
     return message;
   });
@@ -59,7 +60,7 @@ export async function loginFromCard(
  * the card stays open with the site's message, and the agent hears nothing until the user gives up.
  */
 function setNewPassword(
-  d: { chats: ChatStore; browsers: Browsers; vault: Vault; tellAgent: (chatId: string, text: string) => void },
+  d: { chats: ChatStore; browsers: Browsers; vault: Vault; tellAgent: (chatId: string, text: string, asker?: string) => void },
   found: FoundCard,
   p: LoginFromCard,
 ): Promise<Message> {
@@ -88,13 +89,14 @@ function setNewPassword(
     const name = login.saved ?? vaultName(login.site);
     await d.vault.set(
       { name, kind: "login", site: login.site, username: saved?.username ?? "", password: p.newPassword },
-      d.chats.askerOf(found.message.chatId),
+      d.chats.personOf(found.message.id),
     );
     delete login.rejected;
     const message = completeCard(d.chats, found);
     d.tellAgent(
       message.chatId,
       `The new password is set on ${login.site} and saved in the vault as ${name} (browser ${login.browserId}, now at ${page.url()}). Take a fresh snapshot and carry on.`,
+      d.chats.personOf(found.message.id),
     );
     return message;
   });

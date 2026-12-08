@@ -30,8 +30,13 @@ export interface OutsideSandboxDeps {
   guard: () => GuardContext;
   /** Where the command runs, and where "Use this file" copies a file to (under files/). */
   cwd: string;
-  /** Tells the agent in its chat (a hidden system message, so it carries on): the output of a long command. */
-  tell: (chatId: string, text: string) => void;
+  /**
+   * Tells the agent in its chat (a hidden system message, so it carries on): the output of a long command, as the
+   * person whose turn started it (`asker`, security #15), in a turn of theirs.
+   */
+  tell: (chatId: string, text: string, asker: string) => void;
+  /** Whose the chat's running turn is (ChatStore.askerOf). */
+  askerOf: (chatId: string) => string;
   /**
    * The sandbox profile a command crossing the boundary runs under: full access's, which still closes the
    * credential stores and persistence points. Undefined: none (tests, or the sandbox turned off).
@@ -80,10 +85,11 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
             const how = r.timedOut ? `stopped after ${LIMIT_MS / 60_000} minutes` : `exit code ${r.code}`;
             return { text: `Ran outside the sandbox: ${command} (${how}):\n${clip(r.output)}`, isError: r.code !== 0 || r.timedOut };
           };
+          const asker = d.askerOf(ctx.chatId);
           const running = run(command, d.cwd, d.profile?.());
           const early = await Promise.race([running, Bun.sleep(d.waitMs ?? WAIT_MS).then(() => undefined)]);
           if (early) return report(early);
-          void running.then((r) => d.tell(ctx.chatId, `[system] ${report(r).text}`));
+          void running.then((r) => d.tell(ctx.chatId, `[system] ${report(r).text}`, asker));
           return {
             text: `Started outside the sandbox and still running: ${command}. Its output comes in a message when it finishes (up to ${LIMIT_MS / 60_000} minutes). Tell the user it's running; carry on with what doesn't need it.`,
           };

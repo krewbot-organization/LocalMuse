@@ -139,7 +139,7 @@ export interface SiteLoginsDeps {
   mac: MacBridge;
   /** KrewBot's own browser on this Mac (not the user's own Chrome, not a server's browser). */
   active: () => boolean;
-  tellAgent: (chatId: string, text: string) => void;
+  tellAgent: (chatId: string, text: string, asker?: string) => void;
   /** The site's cookie names in the user's browser profiles, when the Mac app can't say (tests; a Mac that lets the server read them). */
   readLocal?: (site: string) => ProfileCookies[];
   /** When KrewBot last borrowed each site's cookies (ms), kept across restarts. */
@@ -318,6 +318,7 @@ export class SiteLogins {
           r.imported
             ? `KrewBot's browser now has ${info.site}'s cookies from the user's browser. Open ${info.site} again and carry on.`
             : `Open ${info.site} again and carry on; if it shows a bot check, the user solves it.`,
+          this.d.chats.personOf(message.id),
         );
         return message;
       }
@@ -329,6 +330,7 @@ export class SiteLogins {
         this.d.tellAgent(
           message.chatId,
           `The user lets KrewBot check which of their browser profiles are signed in to a site. Open ${info.site} again and carry on.`,
+          this.d.chats.personOf(message.id),
         );
         return message;
       }
@@ -354,6 +356,7 @@ export class SiteLogins {
         imported
           ? `The user signed KrewBot's browser in to ${info.site} from their profile "${chosen.name}". Open ${info.site} again and carry on.`
           : `Nothing came over from "${chosen.name}" for ${info.site} (it may have signed out). Open it again; if it asks to log in, use browser_login.`,
+        this.d.chats.personOf(message.id),
       );
       return message;
     });

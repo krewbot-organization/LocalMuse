@@ -149,6 +149,8 @@ RUN groupadd -g 2000 lmshare \
     '      echo "warning: can'"'"'t make $f private (a read-only mount?): make sure only its owner can read it" >&2' \
     '    fi' \
     '  done' \
+    '  # Hosted, a full volume: its reserve goes first (server/src/core/disk-reserve.ts), so the storage folder'"'"'s mount can write its settings and the server can start; the server tells the person.' \
+    '  if [ "${KREWBOT_HOSTED:-}" = 1 ] && [ -e /data/.disk-reserve ] && [ "$(df -Pk /data | awk '"'"'NR==2{print $4}'"'"')" -lt 65536 ]; then rm -f /data/.disk-reserve && : >/data/.disk-reserve-released; fi' \
     '  # Hosted: the storage folder. Without it the server still starts; the folder stays unwritable.' \
     '  if [ -e /run/secrets/krewbot_files ] && ! sh /opt/krewbot/bin/storage.sh; then echo "warning: no storage folder" >&2; fi' \
     '  for f in /run/krewbot/policy.json /run/krewbot/generation; do' \

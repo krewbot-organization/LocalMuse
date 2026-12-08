@@ -5,7 +5,7 @@
 // chat for 30 minutes. The test shortens 90 seconds to 5: at 1.5 a busy CI machine's engine took that long to start
 // the next turn, which was stopped as silent too.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { SILENT_NOTE, retryLine } from "../../src/turns/stuck.ts";
+import { SILENT_NOTE, SILENT_SYSTEM_NOTE, WAITING_FOR_MODEL, retryLine } from "../../src/turns/stuck.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
@@ -63,3 +63,24 @@ test("a tool running longer than that isn't silence", async () => {
   expect(reply.status).toBe("complete");
   expect(textOf(reply)).toBe("Waited.");
 }, 90_000);
+
+test("a turn KrewBot started that never answers doesn't say to send a message again: a stuck card offers Retry", async () => {
+  const { chat } = await t.host.call("chats.create", { title: "Approved, then hung" });
+  const hang = { text: "never", hangMs: 30_000 };
+  t.fake.enqueue(hang, hang, hang, { text: "Done it now." });
+  const ended = agentEnded(chat.id);
+  t.app.services.turns.sendSystem(chat.id, "#1 approved, do it now", { hidden: true });
+  const first = await ended;
+  if (first.type !== "message.upserted") throw new Error("unreachable");
+  expect(first.message.error).toBe(SILENT_SYSTEM_NOTE);
+  await t.app.services.turns.idle(chat.id);
+  const card = (await t.host.call("messages.list", { chatId: chat.id })).messages.findLast((m) => m.parts[0]?.type === "card")!;
+  const part = card.parts[0]!;
+  if (part.type !== "card") throw new Error("unreachable");
+  expect(part.card).toBe("stuck");
+  expect(part.stuck?.on).toBe(WAITING_FOR_MODEL);
+  await t.host.call("cards.retry", { messageId: card.id });
+  await t.app.services.turns.idle(chat.id);
+  const replies = (await t.host.call("messages.list", { chatId: chat.id })).messages.filter((m) => m.author === "agent");
+  expect(textOf(replies.at(-1)!)).toBe("Done it now.");
+}, 120_000);

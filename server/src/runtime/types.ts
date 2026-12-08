@@ -50,6 +50,8 @@ export interface TurnRequest {
    */
   afterShell?: (output: string) => string | undefined;
   signal: AbortSignal;
+  /** Whose turn it is ("" the owner's; security #15): background work it starts is that person's. */
+  asker?: string;
   /**
    * Set when the turn's processes are watched (stuck-task detection, hosted): the engine says which process
    * runs the turn (its tree is the turn's). Absent: the engine starts its process as it always does.
@@ -71,9 +73,33 @@ export interface TurnRequest {
 
 /** The runner's side of a chat's workers: each is its own chat, with its transcript and its end. */
 export interface WorkerHost {
-  started(w: { taskId: string; title: string; brief: string }): StartedWorker;
-  /** The main agent started a reply on its own (a worker's result): the runner takes it with a `wake` turn. */
-  woke(): void;
+  /** `person`: whose turn started it (none known: the chat's asker's). */
+  started(w: { taskId: string; title: string; brief: string; person?: string }): StartedWorker;
+  /** A background command of the main agent's ended (Claude Code's Bash): its result, kept as its person's note. */
+  commandEnded?(c: { taskId: string; title: string; summary: string; person?: string }): void;
+  /**
+   * The main agent started a reply on its own: the runner takes it with a `wake` turn. `results`: the background
+   * tasks whose results woke it.
+   */
+  woke(results: BackgroundResult[]): void;
+  /**
+   * A runner turn of their person's took the wake carrying `results`: answered there. (A turn of another person's
+   * stops it instead: `during`, with the results that turn's.)
+   */
+  taken(results: BackgroundResult[]): void;
+  /**
+   * Results that came while a turn of `person`'s ran: put into it (Claude Code adds what ended before the turn's next
+   * model call), or kept out of it (OpenCode: another person's).
+   */
+  during(results: BackgroundResult[], person: string | undefined): void;
+}
+
+/** A background task's result reaching the main agent: whose it is, the person whose turn started it. */
+export interface BackgroundResult {
+  taskId: string;
+  person?: string;
+  /** A background command's that reads from outside (a curl or wget): the turn it goes into has read from outside. */
+  untrusted?: boolean;
 }
 
 export interface StartedWorker {

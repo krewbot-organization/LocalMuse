@@ -57,7 +57,7 @@ export interface MacAccessDeps {
   events: EventHub;
   bridge: MacBridge;
   db: Db;
-  tellAgent: (chatId: string, text: string) => void;
+  tellAgent: (chatId: string, text: string, asker?: string) => void;
   /** How often to ask the Mac while a card is open, and for how long after it opened or was checked. */
   pollMs?: number;
   watchMs?: number;
@@ -116,7 +116,7 @@ export class MacAccess {
   async check(messageId: string): Promise<Message> {
     const found = findCard(this.d.chats, messageId, "mac_access", { open: true });
     const kind = found.card.access!.kind;
-    const state = await this.state(kind, this.d.chats.askerOf(found.message.chatId));
+    const state = await this.state(kind, this.d.chats.personOf(found.message.id));
     if (state === "on") return this.done(found);
     if (state && state !== found.card.access!.state) {
       found.card.access = { ...found.card.access!, state };
@@ -130,7 +130,7 @@ export class MacAccess {
   async remind(messageId: string): Promise<Message> {
     const kind = this.d.chats.getMessage(messageId).parts.find((p) => p.type === "card" && p.card in REMIND);
     const found = findCard(this.d.chats, messageId, kind?.type === "card" ? kind.card : "mac_access", { open: true });
-    const account = this.d.chats.askerOf(found.message.chatId);
+    const account = this.d.chats.personOf(found.message.id);
     // A Mac that hasn't let this assistant use it lists no tools, so it can't be reminded: it's done there, in Settings.
     if (!this.d.bridge.has(NOTIFY_TOOL, account)) throw RpcError.conflict("Your Mac isn't connected: open KrewBot on it.");
     const r = await this.d.bridge.call(
@@ -197,7 +197,7 @@ export class MacAccess {
         const message = this.d.chats.getMessage(id);
         const card = message.parts.find((p): p is CardPart => p.type === "card" && p.card === "mac_access");
         if (!card || card.done) return this.stopWatching(id);
-        if ((await this.state(card.access!.kind, this.d.chats.askerOf(message.chatId))) === "on") {
+        if ((await this.state(card.access!.kind, this.d.chats.personOf(message.id))) === "on") {
           const now = this.d.chats.getMessage(id);
           const current = now.parts.find((p): p is CardPart => p.type === "card");
           if (current && !current.done) this.done({ message: now, card: current });
@@ -221,7 +221,12 @@ export class MacAccess {
     const kind = found.card.access!.kind;
     const message = completeCard(this.d.chats, found, (c) => void (c.access = { ...c.access!, state: "on" }));
     log.info("a Mac permission was granted", { kind });
-    if (kind !== "login-item") this.d.tellAgent(message.chatId, `The user allowed ${ACCESS[kind].what}. Carry on with their request.`);
+    if (kind !== "login-item")
+      this.d.tellAgent(
+        message.chatId,
+        `The user allowed ${ACCESS[kind].what}. Carry on with their request.`,
+        this.d.chats.personOf(message.id),
+      );
     return message;
   }
 

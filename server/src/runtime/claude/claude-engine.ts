@@ -19,11 +19,20 @@ import { logger } from "../../core/log.ts";
 import { lowPriority } from "../../core/low-priority.ts";
 import { writeInside } from "../../core/no-links.ts";
 import { sha256Hex } from "../../core/ids.ts";
-import type { NeutralCall } from "../../permissions/guard.ts";
+import { readsUntrusted, type NeutralCall } from "../../permissions/guard.ts";
 import type { SearchResult } from "../../search/web-search.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { heldSink } from "../held-sink.ts";
-import type { Generation, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink, WorkerHost } from "../types.ts";
+import type {
+  BackgroundResult,
+  Generation,
+  ModelRuntime,
+  StartedWorker,
+  TurnOutcome,
+  TurnRequest,
+  TurnSink,
+  WorkerHost,
+} from "../types.ts";
 import { disclaimed } from "../disclaim.ts";
 
 const log = logger("claude");
@@ -340,11 +349,17 @@ class Turn {
   reported: Set<string> | undefined;
   /** The last elapsed time each running tool reported (tool_progress). */
   readonly toolElapsed = new Map<string, number>();
+  /** Whose turn it is: background work it starts is theirs. A wake's, until a runner turn takes it: its results' person. */
+  person: string | undefined;
+  /** A wake's: the results it carries, and whether they're several people's (no runner turn takes it: it's stopped). */
+  results: BackgroundResult[] = [];
+  split = false;
 
   constructor(
     public req: TurnRequest,
     sink?: TurnSink,
   ) {
+    this.person = req.asker;
     this.done = new Promise((r) => (this.finish = r));
     this.held = sink ? undefined : heldSink();
     this.sink = sink ?? this.held!.sink;
@@ -353,6 +368,7 @@ class Turn {
   /** A runner turn takes this one: what it said so far is replayed, the rest goes straight there. */
   attach(req: TurnRequest, sink: TurnSink) {
     this.req = req;
+    this.person = req.asker;
     this.sink = sink;
     this.held?.attach(sink);
     this.held = undefined;
@@ -363,6 +379,7 @@ class Turn {
 interface RunningWorker {
   worker: StartedWorker;
   turn: Turn;
+  person: string | undefined;
 }
 
 /**
@@ -394,6 +411,17 @@ class Live {
   private readonly byToolUse = new Map<string, RunningWorker>();
   /** Workers the user stopped: their `stopped` is their end, not a cut-off. */
   private readonly stopping = new Set<string>();
+  /**
+   * The main agent's other tasks (Bash commands): whose turn started each, whether it runs in the background, and
+   * whether it reads from outside (a curl or wget, as the guard sees it).
+   */
+  private readonly commands = new Map<string, { person: string | undefined; title: string; background: boolean; untrusted: boolean }>();
+  /** The main agent's allowed calls that read from outside, by tool call id: a command they start is marked so. */
+  private readonly fromOutside = new Set<string>();
+  /** Background tasks ended and not yet in a model call: Claude Code adds their results to the main agent's next one. */
+  private ended: BackgroundResult[] = [];
+  /** Results a model call took with no turn of ours: the reply it starts (a wake) carries them. */
+  private taken: BackgroundResult[] = [];
   /** Background tasks the engine says are live (background_tasks_changed). */
   private background = 0;
   /** A reply the main agent started on its own (a worker's result) that no runner turn has taken yet. */
@@ -455,7 +483,16 @@ class Live {
     // it alone; a user's turn shows it first, then answers (it waits for that reply to end).
     const w = this.unclaimed;
     this.unclaimed = undefined;
-    if (w) {
+    // Another person's reply (or several people's) isn't this turn's: it's stopped, nothing shown, and its results
+    // are answered apart, each in a turn of its person's (this one's in this turn).
+    if (w && (w.split || (w.person !== undefined && w.person !== req.asker))) {
+      // A split one's were answered apart as it woke.
+      if (!w.split) this.workers?.during(w.results, req.asker);
+      if (this.cur === w) this.stop(w);
+      await w.done;
+      if (req.live?.wake || req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+    } else if (w) {
+      this.workers?.taken(w.results);
       w.attach(req, sink);
       const outcome = await this.track(w, req);
       if (req.live?.wake || req.signal.aborted) return outcome;
@@ -474,6 +511,8 @@ class Live {
   private track(t: Turn, req: TurnRequest): Promise<TurnOutcome> {
     const onAbort = () => this.stop(t);
     req.signal.addEventListener("abort", onAbort);
+    // Stopped already (a removed guest's wake: the held text it replayed stopped it).
+    if (req.signal.aborted) onAbort();
     if (this.pid !== undefined) req.onProcess?.(this.pid, this.exited!);
     return t.done.finally(() => req.signal.removeEventListener("abort", onAbort));
   }
@@ -563,11 +602,17 @@ class Live {
           if (w) await this.handle(w.turn, m);
           continue;
         }
-        // The main agent speaking with no turn of ours: a worker's result woke it.
+        // The main agent speaking with no turn of ours: a background task's result woke it. It's the person's whose
+        // results it carries (several people's: the runner stops it and answers each apart).
         if (!this.cur && this.workers && (m.type === "stream_event" || m.type === "assistant")) {
           clearTimeout(this.idle);
+          const results = this.taken.splice(0);
+          const people = new Set(results.map((r) => r.person).filter((p) => p !== undefined));
           this.cur = this.unclaimed = this.last = new Turn(this.last.req);
-          this.workers.woke();
+          this.cur.person = people.size === 1 ? [...people][0] : undefined;
+          this.cur.results = results;
+          this.cur.split = people.size > 1;
+          this.workers.woke(results);
         }
         if (this.cur) await this.handle(this.cur, m);
       }
@@ -594,15 +639,41 @@ class Live {
     this.engine.ended(this, this.replaced);
   }
 
-  /** The engine's task events: a worker starts, ends with the engine's own end, and what's still live. */
+  /**
+   * The engine's task events: a worker or a command starts (the person of the turn running is its person), ends with
+   * the engine's own end, and what's still live; and a model call of the main agent's, which takes the results ended
+   * before it: a running turn's (folded into it), or a wake's.
+   */
   private tasks(m: Extract<SDKMessage, { type: "system" }>) {
     if (m.subtype === "task_started" && this.workers && m.tool_use_id && (m.task_type === "local_agent" || m.subagent_type)) {
-      const worker = this.workers.started({ taskId: m.task_id, title: m.description, brief: m.prompt ?? m.description });
-      const w = { worker, turn: new Turn(this.last.req, worker.sink) };
+      const person = this.cur?.person;
+      const worker = this.workers.started({
+        taskId: m.task_id,
+        title: m.description,
+        brief: m.prompt ?? m.description,
+        ...(person !== undefined ? { person } : {}),
+      });
+      const w = { worker, turn: new Turn(this.last.req, worker.sink), person };
       w.turn.reported = new Set();
       this.running.set(m.task_id, w);
       this.byToolUse.set(m.tool_use_id, w);
+    } else if (m.subtype === "task_started" && !m.parent_task_id) {
+      const untrusted = !!m.tool_use_id && this.fromOutside.delete(m.tool_use_id);
+      this.commands.set(m.task_id, { person: this.cur?.person, title: m.description, background: !!m.is_backgrounded, untrusted });
+    } else if (m.subtype === "task_updated" && m.patch.is_backgrounded) {
+      const c = this.commands.get(m.task_id);
+      if (c) c.background = true;
     } else if (m.subtype === "task_notification") {
+      const c = this.commands.get(m.task_id);
+      // A command's: in the background its result reaches the main agent; in the foreground it's its tool's output.
+      // One its process closing stopped has nothing to tell.
+      if (c) {
+        this.commands.delete(m.task_id);
+        if (!c.background || m.ambient || this.ending) return;
+        this.ended.push({ taskId: m.task_id, person: c.person, ...(c.untrusted ? { untrusted: true } : {}) });
+        this.workers?.commandEnded?.({ taskId: m.task_id, title: c.title, summary: m.summary, person: c.person });
+        return;
+      }
       const w = this.running.get(m.task_id);
       if (!w) return;
       this.running.delete(m.task_id);
@@ -611,11 +682,20 @@ class Live {
       const cut = m.status === "stopped" && (m.reason === "worker_restart" || (this.ending && !this.stopping.has(m.task_id)));
       this.stopping.delete(m.task_id);
       if (cut) w.worker.cutOff();
-      else w.worker.end(m.status, m.summary);
+      else {
+        this.ended.push({ taskId: m.task_id, person: w.person });
+        w.worker.end(m.status, m.summary);
+      }
       this.maybeIdle();
     } else if (m.subtype === "background_tasks_changed") {
       this.background = m.tasks.filter((t) => !t.ambient).length;
       this.maybeIdle();
+    } else if (m.subtype === "status" && m.status === "requesting" && this.ended.length) {
+      // A reply under way takes them: the runner answers another person's in a turn of theirs after it (Claude Code
+      // can't be kept from showing them to this one).
+      const results = this.ended.splice(0);
+      if (!this.cur) this.taken.push(...results);
+      else this.workers?.during(results, this.cur.person);
     }
   }
 
@@ -764,6 +844,7 @@ class Live {
     const call = toNeutralCall(input.tool_name, input.tool_input as Record<string, unknown>, req.cwd);
     const d = await (w?.guard ?? req.guard)({ chatId, toolCallId: input.tool_use_id, rawName: input.tool_name, call });
     if (d.decision === "allow") {
+      if (!w && call.kind === "bash" && readsUntrusted(call)) this.fromOutside.add(input.tool_use_id);
       if (input.tool_name.startsWith("mcp__krewbot__")) {
         // Always set here, so a value the model wrote itself never reaches the server.
         const { [WORKER_ARG]: _, ...rest } = input.tool_input as Record<string, unknown>;

@@ -8,7 +8,7 @@ import type { Browsers } from "./browsers.ts";
  * Settings. The agent is told only how many.
  */
 export async function importCookies(
-  d: { chats: ChatStore; browsers: Browsers; tellAgent: (chatId: string, text: string) => void },
+  d: { chats: ChatStore; browsers: Browsers; tellAgent: (chatId: string, text: string, asker?: string) => void },
   p: { messageId?: string; browser: CookieBrowser; site?: string; cookies: Cookie[] },
 ): Promise<{ imported: number; message?: Message }> {
   if (!p.messageId) return { imported: await d.browsers.addCookies(p.cookies) };
@@ -21,6 +21,7 @@ export async function importCookies(
     d.tellAgent(
       message.chatId,
       `The user imported ${imported} cookies from ${p.browser} ${p.site ? `for ${p.site}` : "for all sites"}. Open or reload the site in the browser and carry on.`,
+      d.chats.personOf(message.id),
     );
     return { imported, message };
   });

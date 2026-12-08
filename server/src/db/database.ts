@@ -580,6 +580,29 @@ const MIGRATIONS: string[] = [
   CREATE INDEX ideas_kind_state ON ideas(kind, state, created_at);
   ALTER TABLE messages ADD COLUMN idea_id TEXT;
   `,
+  // Who sent each message of the person's: the sending device's account ("": the owner's), so one resumed after a
+  // restart runs on its sender's Mac (security #15). NULL: sent before this version.
+  `
+  ALTER TABLE messages ADD COLUMN sender TEXT;
+  `,
+  // When an approval's minutes started: the agent's turn picking up its go-ahead (NULL: not yet). Approvals given
+  // before count from their tap, as they did; those already past it lapsed then, unseen: their cards say so
+  // (approvals.ts GRANT_LAPSED) but the agent isn't told. Friends' cards aren't the agent's.
+  `
+  ALTER TABLE approvals ADD COLUMN grant_from INTEGER;
+  UPDATE approvals SET grant_from = decided_at WHERE status = 'approved';
+  UPDATE approvals SET status = 'expired', told_agent = 1, expired_reason = 'approved, but not used in time: ask again'
+    WHERE status = 'approved' AND substr(tool, 1, 7) != 'friend_' AND (decided_at IS NULL OR decided_at <= unixepoch('now') * 1000 - 600000);
+  `,
+  // Whose a card or KrewBot's note is, and so whose Mac and vault acting on it uses (security #15); null before.
+  `
+  ALTER TABLE approvals ADD COLUMN asker TEXT;
+  `,
+  // How many times a scheduled task's cut-off run was run again at start (at most twice: one that crashes the
+  // server would otherwise run at every start).
+  `
+  ALTER TABLE schedules ADD COLUMN owed_tries INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export type Db = Database;

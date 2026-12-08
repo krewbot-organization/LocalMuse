@@ -72,7 +72,7 @@ export interface ChromeSetupDeps {
   chats: ChatStore;
   events: EventHub;
   settings: SettingsFile;
-  tellAgent: (chatId: string, text: string) => void;
+  tellAgent: (chatId: string, text: string, asker?: string) => void;
   /** Whether the assistant's browser is the user's own Chrome (the only one that needs setting up). */
   usesUserChrome: () => boolean;
   /** Chrome is running with its remote debugging switch on. */
@@ -190,6 +190,7 @@ export class ChromeSetup {
         p.action === "retry"
           ? "The user fixed Chrome access. Open the browser again and carry on."
           : "The user chose not to let you use their Chrome: use KrewBot's own browser (no logins; a site that needs one gets a login card). Open the browser again and carry on.",
+        this.d.chats.personOf(message.id),
       );
       return message;
     });
@@ -252,7 +253,11 @@ export class ChromeSetup {
       c.chrome = { ...c.chrome!, missing: [], outcome: "ready" };
     });
     log.info("the user's Chrome is set up", { chatId: message.chatId });
-    this.d.tellAgent(message.chatId, "The user set up their Chrome for you. Open the browser now and carry on with their request.");
+    this.d.tellAgent(
+      message.chatId,
+      "The user set up their Chrome for you. Open the browser now and carry on with their request.",
+      this.d.chats.personOf(message.id),
+    );
     return message;
   }
 

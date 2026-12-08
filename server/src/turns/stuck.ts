@@ -39,6 +39,10 @@ export const SILENT_CONTINUE =
 export const SILENT_CHECK_MS = 5_000;
 /** What a turn stopped for silence says. */
 export const SILENT_NOTE = "This stopped responding, so I ended it. Send your message again to retry.";
+/** What a turn KrewBot started (an approval's go-ahead, a worker's report) says when stopped for silence; a stuck card offers Retry. */
+export const SILENT_SYSTEM_NOTE = "This stopped responding before it finished, so I ended it. Press Retry to have it try again.";
+/** What a task stopped for silence was waiting on (the stuck card's "Stuck on"). */
+export const WAITING_FOR_MODEL = "waiting for the model to answer";
 /** "Almost no CPU": less than this share of one CPU between two looks. */
 export const IDLE_CPU_SHARE = 0.01;
 
@@ -156,6 +160,6 @@ export class TaskWatch {
     this.cpu = { seconds, at: now };
     if (now - this.lastSignAt < afterMs) return undefined;
     const running = [...this.tools.values()];
-    return running.length ? running.join("; ") : "waiting for the model to answer";
+    return running.length ? running.join("; ") : WAITING_FOR_MODEL;
   }
 }
