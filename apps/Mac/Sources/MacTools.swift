@@ -206,8 +206,12 @@ final class MacToolsHost: MacHost {
                 return .error("apple_unavailable")
             }
         case "mac_notify":
-            Notifier.remind(title: try a.string("title"), body: try a.string("body"), chatId: a.optional("chatId"))
-            return MacToolResult(text: "Shown on the Mac.")
+            // Errors, so the iPhone shows why (the server passes only an error's text on).
+            switch await Notifier.remind(title: try a.string("title"), body: try a.string("body"), chatId: a.optional("chatId")) {
+            case .delivered: return MacToolResult(text: "Shown on the Mac.")
+            case .asking: return .error(Notifier.askingText)
+            case .off: return .error(Notifier.offText)
+            }
         case "mac_pasteboard":
             let count = NSPasteboard.general.changeCount
             let since = a.int("since")

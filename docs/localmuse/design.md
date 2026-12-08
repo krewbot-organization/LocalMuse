@@ -265,7 +265,27 @@ This document records every decision from the two design interviews (2026-11-05 
   why (`reason: "monthly_limit"`, `resetsAt`: the gateway refused the wake because the month's hours are used
   up) shows "Monthly limit reached, resets on Dec 1" (the day in the person's time zone and locale) instead of
   "Your assistant is asleep and couldn't be woken", on the iPhone and the Mac alike (also as a message's "Not
-  sent" reason); any other reason, or none, keeps today's text. "Pair again" and "Unpair this
+  sent" reason). `reason: "subscription_ended"` says the assistant is paused because its owner's KrewBot Cloud
+  subscription ended (its data is kept); `reason: "not_starting"` (the hosted assistant keeps failing as it
+  starts) says "Your assistant isn't starting. We've been told and are looking into it.", offers no "Pair
+  again" (it can't help), and a Mac connects as soon as the relay says the assistant is up. Both are retried, and
+  while either is shown a message waiting to go doesn't say "Starting your assistant…". The relay says
+  `not_starting` only for an hour after a failed start; a knock after that starts the assistant again, and
+  meanwhile the relay says a plain `asleep`. So once a session has seen `not_starting`, a plain `asleep` is still
+  shown as not starting (same words, still no "Pair again") until a connect succeeds or the relay refuses for
+  another reason (paused, monthly limit, unpaired, …); a network error or a dropped connection in between doesn't
+  end it. It's only what's shown: a call that needs the connection still waits for the wake as for any `asleep`.
+  It's kept in memory only. It stays while the session is paused (an iPhone in the background, or another
+  assistant brought to the front) and while it dozes on its own account (a hosted Mac's network change, the wait
+  after no TURN); it's forgotten when the session stops, when the assistant says goodnight, and an hour after the
+  relay last said `not_starting` (an assistant that still isn't starting says so again within that hour, so one
+  that's simply asleep later isn't shown as not starting).
+  On the first run's list of the account's assistants, a row that isn't starting, or is being woken, is joined
+  again every 30 s while the list shows, one knock each time and never with Apple's sheet: a fresh sign-in or an
+  approved device's key. A device that has neither (its sign-in is more than 9 minutes old and it isn't approved)
+  shows "Add your assistant" instead (one tap, one Face ID). A knock the network loses (a timeout, a dropped
+  connection, no TURN) keeps the row being joined again. A row the relay rate-limits, a busy assistant, or one
+  limited by the month's hours or the account's device vouchers isn't joined again by itself. Any other reason, or none, keeps today's text. "Pair again" and "Unpair this
   device…" always ask first, on the iPhone and the Mac: "Forget {name} on this iPhone/Mac? You'll need a new
   code or to sign in again to reconnect.", and forget the credentials only on Forget. The unpaired message names the
   way back for the route: relay only (hosted) "…Sign in with Apple again, or Add device on a paired Mac."; with a
@@ -372,8 +392,11 @@ This document records every decision from the two design interviews (2026-11-05 
     still offers Try again), any other (`device_limit`, `bad_token`, `relay_not_allowed`, …)
     shows the join step's error. Containers, VPS installs and self-built apps don't join (2026-11-28);
     the relay keeps one account per DeviceCheck-registered assistant.
-    `relay.status` says `registeredBy: "device"`. (`relay.registerDevice {deviceCheck}`, host only, still
-    registers with a token the caller made; the apps no longer call it.)
+    `relay.status` says `registeredBy: "device"`. (`relay.registerDevice {deviceCheck, voucher?}`, host only,
+    registers with a token the Mac app made: its Try again and tries when back online.) Past `device_limit`
+    (one new relay identity a Mac a month, its device and its assistant together), a Mac signed in to a KrewBot
+    account sends the account's voucher for its aid (`v1/account/voucher`, counted like a device's), which the
+    relay takes in place of the month's allowance (2026-12-08).
   - **A banned Mac:** a Mac the relay banned (`device_banned` at its join) can't join (1304
     `DeviceBanned`); the join step, Settings and
     `krewbot relay status` show "This Mac can't use KrewBot away from home." and the assistant's full ID
@@ -2485,6 +2508,15 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - **Approvals by voice, except Ask-only.** The assistant reads a card aloud and you say yes or no; the
     card also shows on screen and a tap works too. Ask-only cards (`looseningChanges`, alpha features) can't be
     approved by voice: they wait on screen and the call says so.
+  - **A late answer never counts (owner, 2026-12-08).** An answer on a call (spoken or tapped) may take 15 s
+    once connected, and the wait for the connection (a dozing assistant woken) 15 s too; past the wait nothing
+    is sent, and the call says the assistant is still waking up. Past the answer's 15 s, or when the connection
+    drops while it's on its way, the app withdraws it (`approvals.decide` carries an `answerId`;
+    `approvals.withdraw` refuses that decide, from that device, for the next 10 minutes) and the call says it
+    couldn't only once the assistant confirms the card is still waiting; if the answer got there first, it says
+    "Okay." The withdrawal gets 15 s in all (two tries), so a call waits at most about 45 s for an answer. With no
+    reply to the withdrawal either, the call says it can't tell yet (never "couldn't"); answering again is safe. A
+    server without `approvals.withdraw` (older) gets today's behaviour: "couldn't" at 15 s.
   - **Details (decided by precedent, 2026-12-01):** a call joins the chat it's started from; from Siri or
     CarPlay it goes to the main chat (like Quick Ask). Settings → Voice picks the Kokoro voice (one default).
     FluidAudio's streaming recognition is English only, so other languages use Apple's speech recognition.
@@ -2607,12 +2639,22 @@ zone with **Erase everything…**, so the user can start clean.
 - It is a critical action: any paired device can do it after a confirmation that says what goes, where the
   user types "erase" (2026-11-15; it was the passcode). The server checks the word from every device, the host
   too (2026-11-16). The method is `server.erase`; the agent has no tool for it.
-- After the reply the server stops and deletes every secret (the Keychain items or the encrypted file),
+- After the reply the server stops and deletes every secret (the Keychain items or the encrypted file) but the
+  assistant's relay key in the Keychain (2026-12-08: it isn't personal data, and a Mac gets one new relay
+  identity a month, so joining again is a renewal; the old pairings go with the database, so their passes are
+  refused; after a move to the cloud the key is the hosted assistant's and goes too),
   everything inside the data folder (database, attachments, settings.json, certificates, engine and
   browser state, Tailscale state, the host token) and the `memory`, `workspace`, `skills` and `spaces`
   folders of the user folder (the user folder itself only if that leaves it empty). Nothing outside
   KrewBot's own folders is touched (`core/erase.ts` refuses the root and the home folder). Then it exits,
   and its supervisor (the Mac app, Docker) starts it again empty, at its first run.
+- Erasing can take minutes (a big workspace, a Keychain prompt nobody answers), so the server first writes an
+  `erasing` file in its data folder, holding its process ID, and removes it as its last step before exiting
+  (2026-12-08). While that file names a running process, the Mac app never stops that server (its own or one it
+  found running, even on Quit) and never starts another: past 2 minutes it says "Still erasing…", with Retry, which
+  looks again; a Mac app opened meanwhile waits the same way. A server that stopped partway (a crash) leaves the
+  file behind with no process running: the Mac app starts the server as usual, and a server that starts with the
+  file there finishes the erase before anything else, then removes it.
 - The host Mac also forgets its own state (its Keychain items under "KrewBot", its preferences except
   Host mode, its cache) and shows the first run again. Any other device that erased just unpairs; the
   rest find their pairing gone.

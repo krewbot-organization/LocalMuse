@@ -42,4 +42,13 @@ final class AttestUXTests: XCTestCase {
         XCTAssertEqual(Pairing.afterSignIn(PairingError.codeSpent).localizedDescription, "Scan the code again.")
         XCTAssertEqual(PairingError.notUsableHere.localizedDescription, "KrewBot can't be used on this Mac.")
     }
+
+    /// Waiting on the relay hides Pair again only for errors that pairing wouldn't fix: a removed device still gets it.
+    func testATryLaterStillOffersPairAgainWhenTheErrorNeedsPairing() {
+        let s = Session(credentials: ServerCredentials(serverId: "s1", name: "Muse", token: "t", addresses: [], fingerprint: "f", deviceId: "d1"))
+        s.noteRelayRefusal("rate_limited", relay: URL(string: "wss://relay.example")!)
+        XCTAssertTrue(s.relayTryLater)
+        XCTAssertTrue(s.offersPairAgain(.deviceRemoved))
+        XCTAssertFalse(s.offersPairAgain(.closed))
+    }
 }

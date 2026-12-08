@@ -477,6 +477,39 @@ describe("the account at an assistant", () => {
     expect(await refusal(join(phone, [await approve(mac, phone.id, oh)]))).toBe("admitted"); // signed in again since
   });
 
+  test("hosted: a device the admin key just approved (the cloud's automatic join) is to be announced, once", async () => {
+    const admin = await generateIdentity();
+    host(mac, admin);
+    autoJoinOff(); // the assistant's own automatic join is off: the cloud's approval alone lets it in
+    await devices.addRelayDevice(mac.id, "Lee's Mac", "mac", { oh, joinedVia: "account" });
+    const phone = await generateIdentity();
+    const chain = [await approve(admin, phone.id, oh)];
+    const joined = await join(phone, chain);
+    // Announced once it's added (the relay session does), not before: a join whose session closes isn't news.
+    expect(joined.announce).toBe(true);
+    expect(pushed).toEqual([]);
+    account.announceJoin(oh, { did: phone.id, name: "iPad Pro", platform: "iphone" });
+    expect(pushed.map((p) => p.n.join)).toEqual([{ did: phone.id, name: "iPad Pro", platform: "iphone", oh, joined: true }]);
+    await devices.addRelayDevice(phone.id, "iPad Pro", "iphone", { oh, joinedVia: "account", joinIat: joined.joinIat });
+    // Reconnecting, with or without a token, it's no news.
+    const tokenless = await account.admitJoin({
+      did: phone.id,
+      key: phone.publicJwk,
+      oh,
+      join: { chain },
+      name: "iPad Pro",
+      platform: "iphone",
+    });
+    expect(tokenless.announce).toBeUndefined();
+    expect((await join(phone, chain)).announce).toBeUndefined();
+    // Nor is a device that another device approved.
+    const ipad = await generateIdentity();
+    expect((await join(ipad, [await approve(mac, ipad.id, oh)])).announce).toBeUndefined();
+    // Nor one the admin key approved long ago (another assistant of the account, a server rebuilt empty).
+    const old = await generateIdentity();
+    expect((await join(old, [await approve(admin, old.id, oh, nowS - 3600)])).announce).toBeUndefined();
+  });
+
   test("hosted: the policy's owner; its first device becomes the root; the admin key approves; a forget does nothing", async () => {
     host();
     const first = await generateIdentity();

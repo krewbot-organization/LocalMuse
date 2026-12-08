@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
@@ -184,6 +184,79 @@ describe("chatting", () => {
     const said = t.fake.mainRequests.slice(-2).map((r) => r.lastUser);
     expect(said[0]).toContain("Your previous reply was stopped (the user pressed Stop)");
     expect(said[1]).not.toContain("previous reply was stopped");
+  }, 60_000);
+
+  test("an attachment that can't be read ends the reply with an error, not typing dots", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Lost attachment" });
+    const a = await t.app.services.attachments.save(new Blob(["jpeg bytes"]), "photo.jpeg", "image/jpeg");
+    rmSync(t.app.services.attachments.filePath(a.id));
+    await t.host.call("messages.send", { chatId: chat.id, text: "look", attachmentIds: [a.id] });
+    await t.app.services.turns.idle(chat.id);
+    const reply = (await t.host.call("messages.list", { chatId: chat.id })).messages.at(-1)!;
+    expect(reply.author).toBe("agent");
+    expect(reply.status).toBe("error");
+    expect(reply.error).toContain("an attachment couldn't be read");
+  }, 60_000);
+
+  test("deleting a chat withdraws its cards and its workers' cards: no reminders, nothing left to approve", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Delete with cards" });
+    const worker = t.app.services.chats.createWorker(chat.id, "Push");
+    const approvals = t.app.services.approvals;
+    const own = approvals.queue(chat.id, "Bash", JSON.stringify({ command: "rm -rf build" }), "Delete the build folder");
+    const workers = approvals.queue(worker.id, "Bash", JSON.stringify({ command: "git push" }), "Push the code");
+    await t.host.call("chats.delete", { chatId: chat.id });
+    const cards = (await t.host.call("approvals.list", {})).approvals.filter((a) => a.id === own.id || a.id === workers.id);
+    expect(cards.map((a) => [a.status, a.expiredReason])).toEqual([
+      ["expired", "its chat was deleted"],
+      ["expired", "its chat was deleted"],
+    ]);
+    await expect(t.host.call("approvals.decide", { id: own.id, decision: "approve" })).rejects.toThrow("already expired");
+  }, 60_000);
+
+  test("a bot check that closed unsolved is told in the chat the user sees; a deleted chat's, nowhere", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Bot check" });
+    const worker = t.app.services.chats.createWorker(chat.id, "Tickets");
+    const expired = (chatId: string) =>
+      (t.app.services.browsers as unknown as { o: { onChallengeExpired(b: object): void } }).o.onChallengeExpired({
+        id: "b9",
+        chatId,
+        url: "https://tickets.example/",
+      });
+    t.fake.enqueue({ text: "The check wasn't solved." });
+    expired(worker.id);
+    await t.app.services.turns.idle(chat.id);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("Nobody solved the bot check in browser b9");
+    await t.host.call("chats.delete", { chatId: chat.id });
+    expect(() => expired(chat.id)).not.toThrow();
+    expect(() => expired(worker.id)).not.toThrow();
+  }, 60_000);
+
+  test("an approval's minutes start when the agent's turn picks up its go-ahead, not at the tap", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Go-ahead" });
+    const a = t.app.services.approvals.queue(chat.id, "Bash", JSON.stringify({ command: "make deploy" }), "Deploy");
+    const grantFrom = () =>
+      (t.app.services.db.query("SELECT grant_from FROM approvals WHERE id = ?").get(a.id) as { grant_from: number | null }).grant_from;
+    t.fake.enqueue({ text: "x".repeat(300), chunkDelayMs: 50 }, { text: "Deploying." });
+    await t.host.call("messages.send", { chatId: chat.id, text: "a long answer first" });
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chat.id);
+    await t.host.call("approvals.decide", { id: a.id, decision: "approve" });
+    expect(grantFrom()).toBeNull(); // the go-ahead waits behind the running reply
+    const tapped = Date.now();
+    await t.app.services.turns.idle(chat.id);
+    expect(grantFrom()).toBeGreaterThanOrEqual(tapped);
+  }, 60_000);
+
+  test("Stop ends only the running reply: a message sent while it ran still gets its answer", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Stop keeps the queue" });
+    t.fake.enqueue({ text: "x".repeat(400), chunkDelayMs: 100 }, { text: "Answering the follow-up." });
+    await t.host.call("messages.send", { chatId: chat.id, text: "go" });
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chat.id);
+    await t.host.call("messages.send", { chatId: chat.id, text: "and also this" });
+    expect((await t.host.call("turn.cancel", { chatId: chat.id })).cancelled).toBe(true);
+    await t.app.services.turns.idle(chat.id);
+    const replies = (await t.host.call("messages.list", { chatId: chat.id })).messages.filter((m) => m.author === "agent");
+    expect(replies.map((m) => m.error ?? textOf(m))).toEqual(["Stopped", "Answering the follow-up."]);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and also this");
   }, 60_000);
 
   test("turning full access off stops running turns and what the engine started (decisions of 2026-11-15)", async () => {

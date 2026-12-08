@@ -116,7 +116,10 @@ export interface BrowsersOptions {
   /** A hosted assistant: at most HOSTED_MAX_BROWSERS at once. */
   hosted?: () => boolean;
   /** A bot check the user solved is gone: the agent is told and carries on. */
-  onChallengeCleared?: (b: BrowserInfo) => void;
+  /** `card`: the bot check's "I need you in the browser" card (its person's: security #15). */
+  onChallengeCleared?: (b: BrowserInfo, card?: string) => void;
+  /** A bot check nobody solved closed with its hold: the agent is told, to tell the user. */
+  onChallengeExpired?: (b: BrowserInfo, card?: string) => void;
   /** The user gave the browser back: its "I need you in the browser" cards (message ids) are done. */
   onCardsDone?: (messageIds: string[]) => void;
   /** How often a bot check is looked at while the user solves it. */
@@ -182,7 +185,8 @@ export class Browsers {
   }
 
   start(): void {
-    this.timer = setInterval(() => void this.sweep(), 60_000);
+    // A throw here would be an unhandled rejection: the process would exit.
+    this.timer = setInterval(() => void this.sweep().catch((err) => log.warn("browser sweep failed", { error: String(err) })), 60_000);
   }
 
   async stop(): Promise<void> {
@@ -592,7 +596,8 @@ export class Browsers {
         if (clear < 2 || b.challenge !== vendor) return;
         clearInterval(timer);
         log.info("bot check: solved", { id, url: b.page.url() });
-        this.o.onChallengeCleared?.(this.setTakenOver(id, false));
+        const card = b.cards?.at(-1);
+        this.o.onChallengeCleared?.(this.setTakenOver(id, false), card);
       })().finally(() => (looking = false));
     }, this.o.challengePollMs ?? 2_000);
   }
@@ -914,7 +919,14 @@ export class Browsers {
       const waiting = (b.takenOver && !b.challenge) || watched(b) || (b.heldUntil ?? 0) > now;
       if (b.lastUsedAt < cutoff && !waiting) {
         log.info("closing idle browser", { id: b.id });
+        const unsolved = b.challenge ? this.info(b) : undefined;
+        const card = b.cards?.at(-1);
         await this.close(b.id);
+        try {
+          if (unsolved) this.o.onChallengeExpired?.(unsolved, card);
+        } catch (err) {
+          log.warn("couldn't tell the agent its bot check closed", { id: b.id, error: String(err) });
+        }
       }
     }
     await this.stopIfUnused();

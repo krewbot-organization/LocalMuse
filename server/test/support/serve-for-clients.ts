@@ -30,6 +30,9 @@ import { startTestServer } from "./harness.ts";
 import { seedForUi } from "./seed-ui.ts";
 import { seedShowcase } from "./seed-showcase.ts";
 
+// The apps' UI tests: never the developer's Keychain (a `krewbot` started from here inherits it; preload.ts).
+process.env.KREWBOT_SECRETS ??= "file";
+
 let goodnight: (() => Promise<void>) | undefined;
 // --new-pick: the update server's model manifest (signed with a key made here) and its tiny weights.
 const newPick = process.argv.includes("--new-pick");

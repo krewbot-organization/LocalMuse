@@ -69,6 +69,10 @@
     "decision": "approve",
     "always": true
   },
+  "approvals.withdraw": {
+    "id": 4,
+    "answerId": "6f1c2b9e-4d3a-4f5e-8a7b-1c2d3e4f5a6b"
+  },
   "approvals.retry": {
     "id": 4
   },
@@ -368,7 +372,8 @@
   "account.status": {},
   "relay.status": {},
   "relay.registerDevice": {
-    "deviceCheck": "AgAAAJbS7uFjTk5Y"
+    "deviceCheck": "AgAAAJbS7uFjTk5Y",
+    "voucher": "eyJhbGciOiJFUzI1NiJ9.e30.c2ln"
   },
   "relay.enroll": {
     "publicJwk": {

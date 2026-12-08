@@ -62,6 +62,19 @@ final class FreshInstallTests: XCTestCase {
         XCTAssertNil(try RelayKeychain.read(account: "krewbot-account", service: other))
     }
 
+    func testForgettingEveryAssistantKeepsTheServersRelayKey() throws {
+        // Erase everything on the Mac: the server keeps its relay key in the same service as the app's assistants.
+        let creds = ServerCredentials(serverId: "a1", name: "A", token: "t", addresses: ["ws://192.168.1.20:7777"], fingerprint: "f")
+        try CredentialStore.save(creds)
+        try RelayKeychain.write(Data("key".utf8), account: "relay-identity", service: CredentialStore.service)
+        defer { RelayKeychain.delete(account: "relay-identity", service: CredentialStore.service) }
+
+        CredentialStore.deleteAll()
+
+        XCTAssertNil(CredentialStore.load(serverId: "a1"))
+        XCTAssertEqual(try RelayKeychain.read(account: "relay-identity", service: CredentialStore.service), Data("key".utf8))
+    }
+
     func testAResetWipesSettingsAndFilesButKeepsTheVoiceModels() throws {
         let fm = FileManager.default
         let support = cache.appendingPathComponent("Application Support"), caches = cache.appendingPathComponent("Caches")

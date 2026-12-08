@@ -113,6 +113,21 @@ public enum UITestServer {
         #endif
     }
 
+    /// A Mac UI test buying a private server on the first run (KREWBOT_UI_TEST_CHECKOUT, a server started with --phone):
+    /// the hosted assistant Set it up joins is the test server itself, reached as a device.
+    public static func hostedStandIn() -> ServerCredentials? {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_CHECKOUT"] != nil, let json = ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_SERVER"],
+              let data = json.data(using: .utf8) else { return nil }
+        struct Info: Decodable { let baseUrl: String; let fingerprint: String; let serverId: String; let phoneToken: String? }
+        guard let info = try? JSONDecoder().decode(Info.self, from: data), let token = info.phoneToken else { return nil }
+        let address = info.baseUrl.replacingOccurrences(of: "http", with: "ws").replacingOccurrences(of: "127.0.0.1", with: "localhost")
+        return ServerCredentials(serverId: info.serverId, name: "UI test server", token: token, addresses: [address], fingerprint: info.fingerprint)
+        #else
+        return nil
+        #endif
+    }
+
     /// Screenshots with several assistants (KREWBOT_UI_TEST_EXTRA_SERVERS: a JSON array of test servers' infos, each
     /// started with --phone): each joins as a paired device, not the host, beside the main test server.
     public static func extraCredentials() -> [ServerCredentials] {

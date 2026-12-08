@@ -5,30 +5,51 @@ import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } fro
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { logger } from "./log.ts";
-import type { SecretStore } from "../secrets/secret-store.ts";
+import { isAppItem, type SecretStore } from "../secrets/secret-store.ts";
+import { IDENTITY_SECRET } from "../relay/identity.ts";
 import type { Paths } from "./paths.ts";
 import { mountVirtual } from "../migration/manifest.ts";
 
 const log = logger("erase");
 
-/** Deletes every secret, everything inside `paths.dataDir`, and the wiki, workspace, skills, spaces and storage. */
-export async function eraseData(paths: Paths, secrets: SecretStore, home = homedir()): Promise<void> {
+/**
+/**
+ * Kept in the data folder while Erase everything runs, holding the erasing process's PID: the Mac app neither stops
+ * that process nor starts another meanwhile. Left by a server stopped mid-erase, the next one finishes the erase.
+ */
+export function erasingMarker(dataDir: string): string {
+  return join(dataDir, "erasing");
+}
+
+/**
+ * Deletes every secret, everything inside `paths.dataDir`, and the wiki, workspace, skills, spaces and storage.
+ * `keepIdentity`: the assistant's relay key stays (it isn't personal data): a Mac gets one new relay identity a
+ * month, so joining again after an erase is a renewal. Its devices, tickets and push grants go with the database,
+ * so nothing paired before gets in. Not after a move to the cloud: the key is the hosted assistant's then.
+ */
+export async function eraseData(paths: Paths, secrets: SecretStore, home = homedir(), keepIdentity = true): Promise<void> {
   const dataDir = resolve(paths.dataDir);
   const userDir = resolve(paths.userDir);
   assertOwnDir(dataDir, home);
   assertOwnDir(userDir, home);
-  // Only a folder that really is KrewBot's (it holds the database), never one it was pointed at by mistake.
-  if (!existsSync(paths.db)) throw new Error(`Refusing to erase ${dataDir}: no KrewBot database in it`);
+  // Only a folder that really is KrewBot's (it holds the database, or an unfinished erase's marker), never one it was
+  // pointed at by mistake.
+  if (!existsSync(paths.db) && !existsSync(erasingMarker(dataDir)))
+    throw new Error(`Refusing to erase ${dataDir}: no KrewBot database in it`);
   const own = [paths.memory, paths.workspace, paths.skills, paths.spaces, paths.storage].map((p) => resolve(p));
   for (const dir of own) if (dirname(dir) !== userDir) throw new Error(`Refusing to erase ${dir}: not in ${userDir}`);
 
   // Secrets first: the Keychain keeps them outside the data folder (the file store's go with the folder).
-  for (const name of await secrets.list()) await secrets.delete(name);
+  // The file store (a container: no DeviceCheck join) loses it with the data folder anyway.
+  for (const name of await secrets.list()) {
+    if ((keepIdentity && name === IDENTITY_SECRET) || isAppItem(name)) continue;
+    await secrets.delete(name);
+  }
   // The folder itself stays (in the container it's the mounted volume). Hosted, the user folder is inside it (its
   // folders are erased below, one by one), and `.storage` is the storage mount's root-only cache: both are left.
   for (const entry of readdirSync(dataDir)) {
     const full = join(dataDir, entry);
-    if (entry === ".storage" || inside(userDir, full)) continue;
+    if (entry === ".storage" || entry === "erasing" || inside(userDir, full)) continue;
     rmSync(full, { recursive: true, force: true });
   }
   for (const dir of own) emptyOwn(dir);

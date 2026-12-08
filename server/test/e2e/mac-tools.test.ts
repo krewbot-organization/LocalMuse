@@ -19,6 +19,8 @@ const site = Bun.serve({
 let t: TestServer;
 const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
 let off: (() => void) | undefined;
+/** The Mac's next call of this tool stops for a macOS permission (`needs`). */
+let needsOnce: { tool: string; needs: "screen-recording" } | undefined;
 
 beforeAll(async () => {
   t = await startTestServer();
@@ -39,6 +41,11 @@ function actAsMac() {
   off = t.host.onEvent((e) => {
     if (e.type !== "mac.call") return;
     calls.push({ tool: e.tool, args: e.args });
+    if (needsOnce?.tool === e.tool) {
+      const needs = needsOnce.needs;
+      needsOnce = undefined;
+      return void t.host.call("mac.result", { callId: e.callId, text: "needs it", isError: true, needs });
+    }
     const text =
       e.tool === "mac_contacts_search"
         ? `Lee Park <lee@example.com> (matched “${e.args.query}”)`
@@ -194,6 +201,26 @@ describe("Mac tools", () => {
       expect(textOf(await t.ask(t.mainChatId, `use ${name} again`))).toStartWith(`ran ${name}`);
     }
   }, 120_000);
+
+  test("an approved call that stops for a macOS permission stays approved: the retry runs without asking again", async () => {
+    actAsMac();
+    await t.host.call("mac.register", { tools: ["mac_window_screenshot"] });
+    // Asks again (an earlier test set it to Always).
+    for (const a of (await t.host.call("always.list", {})).always.filter((x) => x.kind === "mac-screenshot"))
+      await t.host.call("always.backToAsk", { kind: a.kind, scope: a.scope });
+    t.fake.enqueue({ tools: [tool("mac_window_screenshot", { window: "Safari" })] }, (req) => ({ text: lastResult(req) }));
+    await t.ask(t.mainChatId, "screenshot Safari");
+    const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === "mac_window_screenshot")!;
+    needsOnce = { tool: "mac_window_screenshot", needs: "screen-recording" };
+    t.fake.enqueue({ tools: [tool("mac_window_screenshot", { window: "Safari" })] }, (req) => ({ text: lastResult(req) }));
+    await t.host.call("approvals.decide", { id: card.id, decision: "approve" });
+    await t.app.services.turns.idle(t.mainChatId);
+    expect((await t.host.call("approvals.list", {})).approvals.find((a) => a.id === card.id)!.status).toBe("approved");
+    // Allowed on the Mac: the agent's retry runs on that approval.
+    t.fake.enqueue({ tools: [tool("mac_window_screenshot", { window: "Safari" })] }, (req) => ({ text: lastResult(req) }));
+    expect(textOf(await t.ask(t.mainChatId, "it's on now"))).toStartWith("ran mac_window_screenshot");
+    expect((await t.host.call("approvals.list", {})).approvals.find((a) => a.id === card.id)!.status).toBe("used");
+  }, 60_000);
 
   test("only a Mac can run Mac tools or import cookies", async () => {
     const { link } = await t.host.call("pairing.create", {});

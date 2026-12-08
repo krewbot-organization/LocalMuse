@@ -23,7 +23,6 @@ final class AppModel {
     var pairingLink = ""
     /// Connect mode's first run chose "Pair with a code instead".
     var pairingByCode = false
-    /// Host mode's first run offered Sign in with Apple and it was done or skipped.
     /// The Add sheet over the app (the rail's +, or a link said yes to).
     var adding = false
     /// A clicked pairing link while no assistant is here, waiting for the person to say yes (anything can open a link).
@@ -119,6 +118,30 @@ final class AppModel {
         }
     }
 
+    /// The first run's "Get a private server" (after a relaunch, the page offers the one bought: Set it up): this Mac uses the hosted assistant
+    /// `aid` instead of its own unfinished one, as after a move: Connect mode (its server stopped, nothing deleted;
+    /// Run KrewBot on this Mac stays in Settings), the hosted assistant joined from the account and in front, where its
+    /// own first run comes next. False when it couldn't be joined (the page says why and offers it again).
+    func useHosted(_ aid: String) async -> Bool {
+        #if DEBUG
+        if let hosted = UITestServer.hostedStandIn() {
+            // UI tests: the test server, reached as a device (not the host), stands in for the hosted assistant;
+            // the mode isn't saved (it would outlive the test).
+            if let host = hostSession { assistants.drop(host.credentials.serverId) }
+            mode = .connect
+            assistants.add(hosted)
+            return true
+        }
+        #endif
+        // Approved (as the first device of a new account is, or after the ask before Checkout): on its key and chain,
+        // no Apple sheet. Whatever an earlier try left (gone: not on the relay yet) is tried afresh.
+        if assistants.session(for: aid) == nil { try? await AccountJoin.shared.setUp(aid) }
+        guard let s = assistants.session(for: aid) else { return false }
+        assistants.activate(s.credentials.serverId)
+        choose(.connect)
+        return true
+    }
+
     /// This Mac's own assistant's aid, once its server says (relay.status): the account never joins it.
     func learnOwnAid(_ s: Session) {
         guard s.thisDeviceIsHost, AccountJoin.shared.ownAid == nil else { return }
@@ -202,8 +225,11 @@ final class AppModel {
         assistants.drop(s.credentials.serverId)
         s.forgetLocalData()
         knownPending[s.credentials.serverId] = nil
+        // A server this app didn't start restarts empty with no exit this app sees, and its session is gone.
+        server.erasedWithoutOwnProcess()
         guard assistants.isEmpty else { return }
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "KrewBot"] as CFDictionary)
+        // Only the app's own items: the server keeps its relay key (and erases its other secrets) in the same service.
+        CredentialStore.deleteAll()
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
         AppMode.saved = .host
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("KrewBot")
@@ -259,7 +285,24 @@ final class AppModel {
         }
         watchApprovals(s)
         watchPower(s)
+        if s.thisDeviceIsHost { watchHostConnection(s) }
         return s
+    }
+
+    /// This Mac's own assistant going offline: the server may be gone without an exit this app sees (ServerController);
+    /// connected again: it answers.
+    private func watchHostConnection(_ session: Session) {
+        withObservationTracking {
+            _ = session.state
+        } onChange: { [weak self, weak session] in
+            Task { @MainActor in
+                guard let self, let session, self.assistants.sessions.contains(where: { $0 === session }) else { return }
+                if case .offline = session.state { self.server.connectionDropped(hostMode: self.mode == .host) }
+                // Connected, and still this Mac's own assistant: its server answers again (hangs count afresh).
+                if session.state == .connected, self.hostSession === session { self.server.connectionSucceeded() }
+                self.watchHostConnection(session)
+            }
+        }
     }
 
     /// The assistant whose settings.json `power` drives this Mac's keep-awake: its own, else the one in front.
@@ -393,10 +436,13 @@ struct LocalMuseMacApp: App {
                 }
                 Group {
                     if let session = model.session, session.info == nil {
-                        SessionLoadingView(session: session, onUnpair: session.thisDeviceIsHost ? nil : { model.unpair() })
+                        SessionLoadingView(session: session, onUnpair: session.thisDeviceIsHost ? nil : { model.unpair() },
+                                           onHostInstead: model.mode == .connect ? { model.choose(.host) } : nil)
                     } else if let session = model.session, session.info?.setupDone == false {
-                        // Host mode's first run has no Sign in with Apple step; this Mac's assistant isn't on an account.
+                        // This Mac's own first run offers a private server instead (bought on its page, in a sheet):
+                        // the hosted assistant's own first run doesn't.
                         FirstRunView(session: session)
+                            .environment(\.museUseHosted, session.thisDeviceIsHost ? { await model.useHosted($0) } : nil)
                     } else if let session = model.session {
                         RootView(session: session, features: features(session))
                             .environment(\.appUpdate, Updates.shared.state)
@@ -408,7 +454,15 @@ struct LocalMuseMacApp: App {
                         ConnectView(dialer: model.dialer, link: $model.pairingLink, onPaired: { model.paired($0) },
                                     onHostInstead: { model.choose(.host) })
                     } else {
-                        StartingView(status: model.server.status)
+                        StartingView(status: model.server.status, onRetry: { model.server.retry() },
+                                     onConnectInstead: { model.choose(.connect) })
+                    }
+                }
+                // Other assistants in front: this Mac's own, stopped (not in the rail, or not connected), says why here.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if model.mode == .host, model.session != nil, model.hostSession?.isConnected != true,
+                       case .stopped(let reason) = model.server.status {
+                        ServerStoppedBanner(reason: reason) { model.server.retry() }
                     }
                 }
                 // Switching assistants starts each screen afresh (its selection, its sheets).
@@ -557,19 +611,50 @@ enum MenuBarFace {
 
 struct StartingView: View {
     let status: ServerController.Status
+    var onRetry: () -> Void = {}
+    var onConnectInstead: () -> Void = {}
     var body: some View {
         VStack(spacing: 12) {
             switch status {
-            case .starting, .running:
+            case .starting:
                 ProgressView()
                 Text("Starting KrewBot…")
+            case .running:
+                // Running, but no assistant came of it (Erase on a server this app didn't start): Retry starts it afresh.
+                ProgressView()
+                Text("Starting KrewBot…")
+                Button("Retry", action: onRetry).buttonStyle(MuseQuietButtonStyle())
             case .stopped(let reason):
                 Image(systemName: "exclamationmark.triangle").font(.largeTitle)
-                Text(reason).multilineTextAlignment(.center)
+                Text(reason).multilineTextAlignment(.center).frame(maxWidth: 420)
+                Button("Retry", action: onRetry).buttonStyle(MusePrimaryButtonStyle())
+                // As the Connect screen's "Run KrewBot on this Mac instead".
+                Button("Connect to an assistant elsewhere instead", action: onConnectInstead).buttonStyle(MuseQuietButtonStyle())
             }
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// This Mac's own assistant stopped while another is in front: why, with Retry (as HandoffBanner).
+struct ServerStoppedBanner: View {
+    let reason: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
+            Text(reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Retry", action: onRetry).buttonStyle(MuseSecondaryButtonStyle())
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.line))
+        .frame(maxWidth: MuseTheme.column)
+        .padding(.horizontal)
+        .padding(.top, 4)
     }
 }
 
@@ -585,7 +670,9 @@ struct MenuBarContent: View {
             switch model.server.status {
             case .running: Text("KrewBot is running on this Mac")
             case .starting: Text("Starting…")
-            case .stopped(let reason): Text(reason)
+            case .stopped(let reason):
+                Text(reason)
+                Button("Retry") { model.server.retry() }
             }
         } else if model.mode == nil {
             Text("Not set up yet")

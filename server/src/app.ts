@@ -1,4 +1,5 @@
 // The composition root: builds every service, wires them together and starts the listeners.
+import { Database } from "bun:sqlite";
 import { Directory } from "./apps/directory.ts";
 import { lastChatModel } from "./runtime/claude/default-model.ts";
 import { ChatTitler } from "./chats/auto-title.ts";
@@ -16,7 +17,7 @@ import { completeCard, findCard, takeSkippedNotes } from "./chats/cards.ts";
 import { EventHub } from "./core/events.ts";
 import { logger, setPrintMask } from "./core/log.ts";
 import { resolvePaths, storageFolders, type Paths } from "./core/paths.ts";
-import { eraseData } from "./core/erase.ts";
+import { eraseData, erasingMarker } from "./core/erase.ts";
 import { kvGet, kvSet, openDatabase, type Db } from "./db/database.ts";
 import { isValidTimeZone } from "./schedules/recurrence.ts";
 import { RpcError } from "./core/errors.ts";
@@ -104,6 +105,7 @@ import { MacSleep, RESUME_PROMPT } from "./core/mac-sleep.ts";
 import { Parking } from "./core/parking.ts";
 import { machineSize } from "./core/machine-size.ts";
 import { procMemory, Quotas, scratchDir } from "./core/quotas.ts";
+import { DiskReserve, diskFull, STORAGE_FULL_TEXT } from "./core/disk-reserve.ts";
 import { quotaTools } from "./mcp/tools/quotas.ts";
 import { GatewayClock, InProcessClock, isUserAction, type WakeClock } from "./core/wake-clock.ts";
 import { DirectReach, type DirectReachDeps } from "./net/direct-reach.ts";
@@ -120,6 +122,7 @@ import { SystemFiles } from "./files/system-files.ts";
 import { Tracking } from "./tracking/tracking.ts";
 import { TurnRunner } from "./turns/turn-runner.ts";
 import { procCpuSeconds, type CpuReader } from "./turns/stuck.ts";
+import { stopProcesses, treeOf } from "./turns/process-tree.ts";
 import { CheckIn, checkInOffsetMs } from "./checkin/check-in.ts";
 import { Feed } from "./feed/feed.ts";
 import { MemoryPage } from "./memory/page.ts";
@@ -142,7 +145,7 @@ import { skillTools } from "./mcp/tools/skills.ts";
 import { vaultTools } from "./mcp/tools/vault.ts";
 import { Vault } from "./vault/vault.ts";
 import { Connectors } from "./connectors/connectors.ts";
-import { Browsers, VIEWPORT } from "./browser/browsers.ts";
+import { Browsers, HOLD_MS, VIEWPORT } from "./browser/browsers.ts";
 import { FfmpegScreenVideo } from "./browser/screen-video.ts";
 import { BrowserMachines, netdAllow } from "./browser/browser-machine.ts";
 import { ThrottleMeter } from "./core/throttle.ts";
@@ -265,6 +268,10 @@ export const DEFAULT_INTERFACES: Interfaces = {
 };
 
 export interface AppOptions {
+  /** Tests: the volume's free space (the disk reserve's checks); default: the real disk's. */
+  statfs?: (path: string) => { free: number };
+  /** Tests: the housekeeping tick's interval (approvals, the disk reserve, pruning); default a minute. */
+  tickMs?: number;
   /** What differs between deployments; absent: the defaults (reached directly, as on a Mac or a VPS). */
   interfaces?: Partial<Interfaces>;
   /** The relay when settings.json doesn't set relay.url: the KrewBot relay; null: none (tests). */
@@ -350,6 +357,8 @@ export interface AppOptions {
   claude?: { executable?: string; extraEnv?: Record<string, string> };
   /** Stops this process so its supervisor (the Mac app, Docker) starts it again; absent: no restart_server. */
   restart?: () => void;
+  /** How long Erase everything waits for the app to stop before erasing anyway (tests shorten it). */
+  eraseStopMs?: number;
   opencode?: { executable?: string; extraEnv?: Record<string, string>; guardReadyMs?: number };
   /**
    * Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux), llama-server's binary, and the
@@ -518,9 +527,57 @@ function browserApprovalOf(tool: string, inputKey: string): string | undefined {
   }
 }
 
+/**
+ * A server stopped mid-erase (crashed, killed) left the erasing marker: the erase is finished before anything opens,
+ * the marker holding this process's PID meanwhile (the Mac app waits for it). Failing again, it starts on what's left.
+ */
+async function finishErase(paths: Paths, opts: AppOptions): Promise<void> {
+  const marker = erasingMarker(paths.dataDir);
+  if (!existsSync(marker)) return;
+  log.warn("An erase didn't finish: finishing it");
+  try {
+    writeFileSync(marker, String(process.pid));
+    // Moved to the cloud: the relay key is the hosted assistant's, so it goes too, if the database is left to say so.
+    let keepIdentity = true;
+    if (existsSync(paths.db)) {
+      try {
+        const old = new Database(paths.db, { readonly: true });
+        keepIdentity = cloudMovedAt(old) === undefined;
+        old.close();
+      } catch {
+        // unreadable, half erased: kept, as before a move
+      }
+    }
+    const secrets =
+      opts.secrets === "keychain"
+        ? new KeychainSecretStore()
+        : new FileSecretStore(join(paths.dataDir, "secrets.json"), secretKey(paths.dataDir, process.env, opts.dataKeyFile).key);
+    await eraseData(paths, secrets, opts.home ?? homedir(), keepIdentity);
+    resolvePaths(paths.dataDir, paths.userDir); // its folders, made again
+    log.info("Erased; KrewBot starts empty");
+  } catch (e) {
+    log.error("Finishing the erase failed", { error: String(e) });
+  }
+  rmSync(marker, { force: true });
+}
+
 export async function startApp(opts: AppOptions): Promise<App> {
   const paths = resolvePaths(opts.dataDir, opts.userDir);
-  const db = openDatabase(paths.db);
+  await finishErase(paths, opts);
+  // A full volume (hosted): the reserve goes first, so the migrations and the start's writes fit (core/disk-reserve.ts).
+  const reserve = new DiskReserve(paths.dataDir, opts.statfs);
+  let storageFull = reserve.releaseIfFull();
+  /** A start's write: if the disk is full it's done again once the reserve is gone. */
+  const startWrite = <T>(write: () => T): T => {
+    try {
+      return write();
+    } catch (err) {
+      if (!diskFull(err) || !reserve.release()) throw err;
+      storageFull = true;
+      return write();
+    }
+  };
+  const db = startWrite(() => openDatabase(paths.db));
   const events = new EventHub(db);
   const onMac = opts.onMac;
   // Set once the listeners start, further down; what reads them earlier (closures) must wait for that.
@@ -907,6 +964,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // run may still hold) and the switch's (security review 2026-11-25).
   const closedPorts = [SWITCH_PORT];
   const chromeDebugPort = debugPorts(closedPorts, leftoverDebugPort(join(paths.dataDir, "browser")));
+  /** A card's person (chats.personOf), when it's still there. */
+  const cardPerson = (messageId: string | undefined): { asker?: string } => {
+    try {
+      return messageId ? { asker: chats.personOf(messageId) } : {};
+    } catch {
+      return {}; // its chat was deleted
+    }
+  };
   const browsers = new Browsers({
     profileDir: join(paths.dataDir, "browser"),
     debugPort: chromeDebugPort,
@@ -960,14 +1025,25 @@ export async function startApp(opts: AppOptions): Promise<App> {
         if (found && !found.card.done) completeCard(chats, found);
       }
     },
-    onChallengeCleared: (b) =>
-      void services.turns.sendSystem(
+    // Whose the bot check is: its card's person (security #15).
+    onChallengeCleared: (b, card) => {
+      if (!chats.exists(b.chatId)) return; // deleted meanwhile
+      services.turns.sendSystem(
         b.chatId,
         `The bot check in browser ${b.id} is solved (now at ${b.url}). Take a fresh snapshot and carry on.`,
-        {
-          hidden: true,
-        },
-      ),
+        { hidden: true, ...cardPerson(card) },
+      );
+    },
+    onChallengeExpired: (b, card) => {
+      // Told where the user sees it: a worker's or a scheduled run's, in the chat that started it; nowhere once deleted.
+      const chatId = chats.exists(b.chatId) ? (chats.parentOf(b.chatId) ?? b.chatId) : undefined;
+      if (!chatId || !chats.exists(chatId)) return;
+      services.turns.sendSystem(
+        chatId,
+        `Nobody solved the bot check in browser ${b.id} (${b.url}) within ${HOLD_MS / 60_000} minutes, so its page was closed. Tell the user that step didn't happen, and ask whether to try again.`,
+        { hidden: true, ...cardPerson(card) },
+      );
+    },
   });
   // Proof of concept: browser-harness drives the pages, through this gate, when it's installed on this Mac.
   const harnessGate = new HarnessGate(browsers);
@@ -977,7 +1053,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     chats,
     events,
     settings: settingsFile,
-    tellAgent: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+    tellAgent: (chatId, text, asker) =>
+      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
     usesUserChrome: () => browserEngine() === "your-chrome",
     debuggingOn: () => debuggingOn(chromeData, readPortFile),
     // Only the real Chrome shows an Allow prompt (a test's home has none to click).
@@ -993,7 +1070,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
     bridge: mac,
     db,
-    tellAgent: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+    tellAgent: (chatId, text, asker) =>
+      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
   });
   const siteLogins = new SiteLogins({
     chats,
@@ -1001,7 +1079,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     browsers,
     mac,
     active: () => onMac && browserEngine() !== "your-chrome",
-    tellAgent: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+    tellAgent: (chatId, text, asker) =>
+      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
     readLocal: (site) => localProfileCookies(site, opts.home ?? homedir()),
     carried: {
       get: (site) => Number(kvGet(db, `browser.borrowed.${site}`)) || undefined,
@@ -1020,7 +1099,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     profileDir: join(paths.dataDir, "browser"),
     engine: browserEngine,
     chromeData,
-    tellAgent: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+    tellAgent: (chatId, text, asker) =>
+      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
   });
   const attachments = new AttachmentStore(db, paths.attachments, paths.workspace);
   const wiki = new Wiki(paths.memory, paths.memoryHistory);
@@ -1063,8 +1143,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
   });
 
-  chats.ensureMainChat();
-  chats.failInterruptedMessages();
+  startWrite(() => chats.ensureMainChat());
+  startWrite(() => chats.failInterruptedMessages());
+  // Started on the reserve: the person is told (the start reports in as any other does).
+  if (storageFull) notify(STORAGE_FULL_TEXT, "warning");
 
   // ---- permissions ----
   // KrewBot was LocalMuse (2026-11-17, a clean break): its old private folder (database, certificates, host
@@ -1349,8 +1431,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     erase: async () => {
       log.warn("Erasing everything (design §17)");
       try {
-        await stop();
-        await eraseData(paths, secrets, opts.home ?? homedir());
+        // Moved to the cloud: the relay key is the hosted assistant's, so it goes with the local copy.
+        const keepIdentity = cloudMovedAt(db) === undefined;
+        // First, and removed last: a server stopped before the end finishes the erase when it starts (finishErase).
+        writeFileSync(erasingMarker(paths.dataDir), String(process.pid));
+        await stopForErase();
+        await eraseData(paths, secrets, opts.home ?? homedir(), keepIdentity);
+        rmSync(erasingMarker(paths.dataDir), { force: true });
         log.info("Erased; KrewBot starts again empty");
       } catch (e) {
         log.error("Erasing failed", { error: String(e) });
@@ -1533,6 +1620,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     maxWorkers: () => settings.maxWorkers,
     modelEndpoint: () => modelAccess.endpoint(),
     hold: (reason) => clock.hold(reason),
+    guests: () => (account.hosted ? account.mirror().guests : undefined),
+    diskFull: () => {
+      if (reserve.release()) notify(STORAGE_FULL_TEXT, "warning");
+    },
     agentNotes: (chatId) => {
       // Friends off: their notes wait (dormant) until it's back on.
       const fromFriends = friendsOn() ? (friendNotes.get(chatId) ?? []) : [];
@@ -1542,7 +1633,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         { heading: "To-do updates", notes: services.tracking.takeAgentNotes(chatId) },
         { heading: "Browsers", notes: services.browsers.takeAgentNotes(chatId) },
         { heading: "Cards", notes: takeSkippedNotes(chatId) },
-        { heading: "Resources", notes: quotas.takeAgentNotes() },
+        { heading: "Resources", notes: quotas.takeAgentNotes(!chats.parentOf(chatId)) },
         // An idea the user started (ideas.start): its instructions, which the user doesn't see as their own words.
         { heading: "From Ideas", notes: ideasOn() ? services.ideas.takeAgentNotes(chatId) : [] },
         {
@@ -1654,7 +1745,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // Workers the last run cut off; a scheduled task's run comes back through its schedule instead, so
   // its old one goes, unseen. Then those waiting for a slot get the free ones.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);
-  if (!opts.standby) {
+  // Not on a Mac whose assistant moved to the cloud: the cloud runs them, and here they'd be done twice.
+  if (!opts.standby && !hasMoved(db)) {
+    // What the chats' agents were still to answer runs first (queued before the reruns below add their own).
+    void services.turns.resumeQueued().catch((err) => log.warn("couldn't resume the queued messages", { error: String(err) }));
     services.turns.rerun(
       chats
         .unendedWorkers()
@@ -1911,7 +2005,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
           sandboxed: () => !fullAccess(),
           guard: () => ({ policy, cwd: paths.workspace }),
           cwd: paths.workspace,
-          tell: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+          tell: (chatId, text, asker) => void services.turns.sendSystem(chatId, text, { hidden: true, asker }),
+          askerOf: (chatId) => chats.askerOf(chatId),
           // Allow once crosses the boundary, not the forbidden list: credential stores stay closed.
           profile: () => (useSandbox ? fullAccessProfile(sandboxPaths, { card: true }) : undefined),
         })
@@ -1922,7 +2017,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
     chats,
     () => setupDone(services),
-    (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+    (chatId, text, asker) => void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
   );
   services.migration = new Migration({
     services,
@@ -2278,11 +2373,17 @@ export async function startApp(opts: AppOptions): Promise<App> {
   };
   const ticker = setInterval(() => {
     approvalsTick();
+    // Hosted (a Mac's disk isn't the plan's): a full disk frees the reserve, so the person can still be answered and is
+    // told (a write failing first reports SQLITE_FULL, not the reserve); it's made again once there's room.
+    if (runsOn() === "hosted") {
+      if (reserve.releaseIfFull()) notify(STORAGE_FULL_TEXT, "warning");
+      else reserve.refill();
+    }
     services.tracking.prune();
     services.feed.prune();
     // Ideas retire on their own (ideas.md); off, nothing of it runs.
     if (ideasOn()) services.ideas.retireDue();
-  }, 60_000);
+  }, opts.tickMs ?? 60_000);
   approvalsTick();
   // Moved to the cloud: what's left here is a read-only local copy, kept LOCAL_COPY_DAYS, then erased.
   const movedAt = cloudMovedAt(db);
@@ -2294,7 +2395,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       setTimeout(() => void services.erase(), 0);
     }
   }
-  const localCopy = movedAt !== undefined;
+  // Moved away, to the cloud or another server (its own copy runs them now): none here.
+  const localCopy = movedAt !== undefined || hasMoved(db);
   if ((opts.autoSchedules ?? true) && !opts.standby && !localCopy) services.schedules.start();
   if ((opts.autoCheckIn ?? true) && !opts.standby && !localCopy) {
     services.checkIn.start();
@@ -2374,8 +2476,51 @@ export async function startApp(opts: AppOptions): Promise<App> {
     return stopping;
   }
 
+  /**
+   * Erase everything's stop, with a time limit: a step that never ends (a turn that never finishes) would leave the
+   * server holding its erasing marker forever, and the Mac app waiting on it ("Still erasing…"). Past the limit, what
+   * could still write into the data folder closes here (the listeners, settings.json's watcher, the database), and the
+   * erase goes on; the process's own shutdown after it doesn't wait for that stop again, and the process exits.
+   */
+  async function stopForErase(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = opts.eraseStopMs ?? ERASE_STOP_MS;
+    const stopped = await Promise.race([stop().then(() => true), new Promise<false>((r) => (timer = setTimeout(() => r(false), limit)))]);
+    clearTimeout(timer);
+    if (stopped) return;
+    log.warn("the app didn't stop in time: erasing anyway", { limitMs: limit });
+    // No new turn starts and the running ones are told to end (both at once, before its wait), no device reaches the
+    // server, and the database closes last: a write after it throws rather than make a new database in the erased folder.
+    void services.turns.shutdown().catch(() => {});
+    settingsFile.stop();
+    await Promise.race([servers.stop().catch(() => {}), Bun.sleep(1_000)]);
+    // Nothing the server started outlives it into the erased folder (on a Mac a child outlives its parent, and a write
+    // re-creates missing folders): OpenCode's and Chrome's own stops (Chrome isn't a child on the Mac), then every
+    // child left (MCP servers, idle Claude processes…), TERM and KILL for those still there two seconds later.
+    const capped = (f: () => Promise<unknown>) => Promise.race([f().catch(() => {}), Bun.sleep(3_000)]);
+    await Promise.all([capped(() => opencode.stop()), capped(() => browsers.stop())]);
+    stopProcesses(treeOf([process.pid]));
+    for (let i = 0; i < 20 && treeOf([process.pid]).length; i++) await Bun.sleep(100);
+    for (const p of treeOf([process.pid])) {
+      try {
+        process.kill(p, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+    db.close();
+    stopping = Promise.resolve();
+  }
+
   return { services, ports, hostTokenPath, stop };
 }
+
+/**
+ * How long Erase everything waits for the app to stop: a normal stop takes well under a second, and its slowest
+ * bounded steps are a stopped turn's grace (5 s, claude-engine.ts STOP_GRACE_MS) and the final flush (10 s,
+ * FLUSH_TIMEOUT_MS); twice their sum.
+ */
+const ERASE_STOP_MS = 30_000;
 
 /** This Mac's Bonjour host name (System Settings → Sharing → Local hostname), or undefined elsewhere. */
 function bonjourName(): string | undefined {

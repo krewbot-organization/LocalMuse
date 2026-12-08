@@ -198,9 +198,19 @@ final class AccountTests: XCTestCase {
         var approval = ""
         /// The hosted assistant a paid Checkout placed (nil: not yet).
         var placed: String?
+        /// An approved device says no to every ask.
+        var denies = false
+        /// The assistants whose subscription ended (paused).
+        var ended: Set<String> = []
+        /// What approvals/answer is refused with (nil: taken).
+        var answerRefusal: String?
+        /// What approvals/ask is refused with (nil: taken); whether it answers an approved device at once with its chain.
+        var askRefusal: String?
+        var askAnswers = false
 
         func status() -> String {
-            let a = assistants.map { #"{"aid":"\#($0.aid)","name":"\#($0.name)","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"relayUrl":"wss://relay.example","place":"hosted","lastUsedAt":\#($0.lastUsedAt)}"# }
+            let a = assistants.map { #"{"aid":"\#($0.aid)","name":"\#($0.name)","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"relayUrl":"wss://relay.example","place":"hosted","lastUsedAt":\#($0.lastUsedAt)"#
+                + (ended.contains($0.aid) ? #","subscription":{"state":"ended","autoRenew":false}"# : "") + "}" }
             let p = approvals.map { #"{"id":"\#($0.id)","did":"\#($0.did)","name":"\#($0.name)","platform":"ipad","createdAt":1794470400}"# }
             if hidden {
                 return #"{"code":"","email":null,"emailPrivate":false,"autoJoin":\#(autoJoin),"plan":"free","status":"active","features":{"moveToCloud":false},"maxDevices":{"mac":1,"mobile":1},"hosted":[],"devices":[{"did":"","name":"iPhone","platform":"iphone","approvedAt":0},{"did":"","name":"iPhone","platform":"iphone","approvedAt":0},{"did":"","name":"Mac","platform":"mac","approvedAt":0}],"assistants":[],"approvals":[]}"#
@@ -229,9 +239,14 @@ final class AccountTests: XCTestCase {
                     : #"{"token":"tok","code":"7Q4M-2XRT","email":"ann@example.com","emailPrivate":false,"device":{"first":\#(root == did),"approved":\#(root == did || approved)},"autoJoin":\#(autoJoin),"root":"\#(root)"}"#
                 return try ok(.string(AccountTests.seal(plain, to: body["key"]!, requestId: id)))
             case "status": return try ok(.string(AccountTests.seal(status(), to: body["key"]!, requestId: id)))
-            case "approvals/ask": return try ok(.object(["id": .string("ask-1")]))
+            case "approvals/ask":
+                if let askRefusal { return refuse(askRefusal) }
+                if askAnswers { return try ok(.object(["id": .string("ask-1"), "approval": .string(approval), "chain": .array(approverChain.map(JSONValue.string))])) }
+                return try ok(.object(["id": .string("ask-1")]))
             case "approvals/wait":
+                if denies { return try ok(.object(["denied": .bool(true)])) }
                 return try ok(.object(["approval": .string(approval), "chain": .array(approverChain.map(JSONValue.string))]))
+            case "approvals/answer" where answerRefusal != nil: return refuse(answerRefusal!)
             case "approvals/answer", "devices/remove", "assistants/forget", "assistants/name", "settings", "sign-out", "cloud/apply-tier":
                 return try ok(.object([:]))
             case "voucher": return try ok(.object(["voucher": .string("v-\(body["did"]?.stringValue ?? "")")]))
@@ -523,6 +538,23 @@ extension AccountTests {
         XCTAssertTrue(RelayError.refused("subscription_ended").localizedDescription.contains("paused"))
     }
 
+    // A hosted assistant whose machine keeps dying as it boots: its wakes are refused until it's looked at. Said in
+    // words, in the chat's banner too, and retried (not pair again, not a stop).
+    func testAnAssistantThatIsntStartingIsSaidInWordsAndRetried() {
+        let e = RelayError.from(["code": .string("asleep"), "reason": .string("not_starting")])
+        XCTAssertEqual(e, .refused("not_starting"))
+        XCTAssertEqual(e.localizedDescription, "Your assistant isn't starting. We've been told and are looking into it.")
+        let shown = Routing.connectionError(e)
+        XCTAssertEqual(shown, .relayUnreachable("Your assistant isn't starting. We've been told and are looking into it."))
+        XCTAssertFalse(shown.needsPairing)
+        XCTAssertFalse(shown.stopsRetrying)
+        XCTAssertFalse(Routing.terminalRelayCodes.contains("not_starting"))
+        // Pairing again can't help it: the banner doesn't offer it.
+        XCTAssertTrue(shown.isNotStarting)
+        XCTAssertFalse(ConnectionError.relayUnreachable(RelayError.refused("asleep").localizedDescription).isNotStarting)
+        XCTAssertFalse(ConnectionError.unauthorized.isNotStarting)
+    }
+
     // The cloud's new refusals, in words (`update_app` never reaches this app: it's for older builds).
     func testTheRedesignsRefusalsAreSaidInWords() {
         XCTAssertTrue(AccountError.refused("subscription_active").localizedDescription.contains("Manage subscription"))
@@ -531,6 +563,8 @@ extension AccountTests {
 
     @MainActor
     func testWhatAJoinsRefusalLeavesTheRowIn() {
+        // A banned account's hosted assistant: the relay's ban, not "Waking…".
+        XCTAssertEqual(AccountJoin.state(after: RelayError.refused("assistant_banned")), .refused("This assistant can't be reached through KrewBot."))
         XCTAssertEqual(AccountJoin.state(after: RelayError.refused("approval_needed")), .approval)
         for c in ["not_fresh", "bad_token", "removed_key"] { XCTAssertEqual(AccountJoin.state(after: RelayError.refused(c)), .needsApple, c) }
         for c in ["account_off", "wrong_account"] { XCTAssertEqual(AccountJoin.state(after: RelayError.refused(c)), .gone, c) }
@@ -539,6 +573,14 @@ extension AccountTests {
         let used = AccountError.deviceLimit(limit: 3, resetsAt: Date(timeIntervalSince1970: 1_800_000_000))
         XCTAssertEqual(AccountJoin.state(after: used), .full(used.localizedDescription))
         XCTAssertEqual(AccountJoin.state(after: URLError(.timedOut)), .waking, "asleep or offline: it joins when it's next up")
+        XCTAssertEqual(AccountJoin.state(after: RelayError.refused("subscription_ended")), .paused)
+        // Not starting: said, not "Waking…", and joined again on the next try (not removed).
+        XCTAssertEqual(AccountJoin.state(after: RelayError.refused("not_starting")),
+                       .refused("Your assistant isn't starting. We've been told and are looking into it."))
+        // Refused for a reason of the relay's or the assistant's own: its words, not "Waking…".
+        for c in ["unsupported_version", "device_banned", "attest_unsupported", "relay_not_allowed", "self_built", "bad_proof", "assistant_banned"] {
+            XCTAssertEqual(AccountJoin.state(after: RelayError.refused(c)), .refused(RelayError.refused(c).localizedDescription), c)
+        }
         // The account's assistants are hosted: never "Waiting for your Mac".
         XCTAssertEqual(AccountJoin.text(.waking, name: "Ada"), "Waking your assistant…")
         XCTAssertEqual(AccountJoin.text(.needsApple, name: "Ada"), "Add your assistant Ada")
@@ -601,6 +643,250 @@ extension AccountTests {
         XCTAssertFalse(join.connecting)
         join.reset()
         XCTAssertTrue(join.rows.isEmpty)
+    }
+
+    /// The first run's rows (owner, 2026-12-07): one not starting, or waking, is joined again every 30 s while the screen
+    /// shows, never with Apple's sheet; the loop ends once no row is stuck.
+    @MainActor
+    func testStuckRowsAreJoinedAgainUntilNoneIsStuckWithNoSheet() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let sheets = Sheets()
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral(), sheets: sheets)
+        try await account.signIn() // the root: approved
+        XCTAssertEqual(sheets.shown, 1)
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        let answers: [Error?] = [RelayError.refused("not_starting"), RelayError.refused("asleep"), RelayError.refused("not_starting"), nil]
+        var joins = 0
+        join.join = { a, _, _ in
+            let i = await MainActor.run { joins += 1; return joins - 1 }
+            if let e = answers[min(i, answers.count - 1)] { throw e }
+            return Self.creds(aid: a.aid)
+        }
+        await join.joinAll()
+        XCTAssertEqual(join.rows.first?.state, AccountJoin.state(after: RelayError.refused("not_starting")))
+        XCTAssertTrue(join.stuck)
+        await join.rejoinWhileStuck(every: .milliseconds(20)) // returns once none is stuck
+        XCTAssertEqual(joins, 4, "not starting, waking, not starting, joined")
+        XCTAssertFalse(join.stuck)
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"])
+        XCTAssertEqual(sheets.shown, 1, "never Apple's sheet")
+
+        // Nothing stuck: no join. Stuck, the screen gone (its task cancelled): the loop ends.
+        await join.rejoinWhileStuck(every: .milliseconds(20))
+        XCTAssertEqual(joins, 4)
+        here = []
+        cloud.assistants = [("B", "Bo", 2)]
+        try await account.refresh()
+        join.join = { _, _, _ in await MainActor.run { joins += 1 }; throw RelayError.refused("not_starting") }
+        await join.joinAll()
+        XCTAssertTrue(join.stuck)
+        let loop = Task { await join.rejoinWhileStuck(every: .milliseconds(20)) }
+        // Until it joined again at least twice (a slow runner takes longer than 20 ms a round).
+        let deadline = ContinuousClock.now + .seconds(5)
+        while joins <= 6, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        loop.cancel()
+        await loop.value
+        let after = joins
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(joins, after, "no join once the screen is gone")
+        XCTAssertGreaterThan(after, 6, "joined again while it showed")
+    }
+
+    /// A second device, not approved: its Apple token for an assistant lasts 9 minutes. A row still not starting after
+    /// that can't be joined without asking: it says "Add your assistant" (one tap, one Face ID), and the loop ends.
+    @MainActor
+    func testAnUnapprovedDevicesStuckRowAsksForAppleOnceItsTokenIsOldAndTheLoopEnds() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        cloud.root = "rootDid"
+        cloud.approved = false
+        let sheets = Sheets()
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral(), sheets: sheets)
+        try await account.signIn()
+        XCTAssertFalse(account.approved)
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        let joins = Proofs()
+        join.join = { _, _, proof in joins.add(proof); throw RelayError.refused("not_starting") }
+        try await join.add("A") // a tap: a token, then not starting
+        XCTAssertEqual(join.rows.first?.state, AccountJoin.state(after: RelayError.refused("not_starting")))
+        XCTAssertTrue(join.stuck)
+        let shown = sheets.shown
+        if let t = account.freshJoinToken(aid: "A") { account.dropJoinToken(t) } // 9 minutes on
+        let loop = Task { await join.rejoinWhileStuck(every: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(join.rows.first?.state, .needsApple, "Add your assistant")
+        XCTAssertFalse(join.stuck)
+        loop.cancel()
+        await loop.value
+        XCTAssertEqual(sheets.shown, shown, "no sheet by itself")
+        XCTAssertEqual(joins.all.count, 1, "nothing sent without a token")
+    }
+
+    /// A row's tap while the loop is about to join (Apple's sheet up): the loop's join doesn't run meanwhile, so the
+    /// tap's own join, with its new token, does (it was dropped: the loop's join was under way).
+    @MainActor
+    func testATapWhileTheLoopJoinsIsntDropped() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var shut = false
+            private var n = 0
+            var closed: Bool {
+                get { lock.withLock { shut } }
+                set { lock.withLock { shut = newValue } }
+            }
+            var sheets: Int { lock.withLock { n } }
+            func next() -> Int { lock.withLock { n += 1; return n } }
+        }
+        let gate = Gate()
+        let account = KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in try cloud.post(url, body) }),
+                                     keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
+                                     apple: { nonce in
+                                         while gate.closed { try await Task.sleep(for: .milliseconds(10)) }
+                                         return AppleCredential(identityToken: "apple-\(nonce)-\(gate.next())", authorizationCode: "code", user: "001234.apple")
+                                     },
+                                     identity: { try DeviceIdentity.ephemeral() })
+        try await account.signIn() // the root: approved, joins on its key alone
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        // Not starting, but for a join with the tap's new token (the second sheet's).
+        join.join = { a, _, proof in
+            try await Task.sleep(for: .milliseconds(200))
+            guard proof.apple?.hasSuffix("-2") == true else { throw RelayError.refused("not_starting") }
+            return Self.creds(aid: a.aid)
+        }
+        if let t = account.freshJoinToken(aid: "A") { account.dropJoinToken(t) }
+        await join.joinAll()
+        XCTAssertTrue(join.stuck)
+        gate.closed = true
+        let tap = Task { try await join.add("A") } // its sheet is up
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(join.adding)
+        let loop = Task { await join.joinAll() } // the loop's join, meanwhile
+        try await Task.sleep(for: .milliseconds(50))
+        gate.closed = false // Face ID done
+        try await tap.value
+        await loop.value
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"], "the tap joined it")
+        XCTAssertEqual(gate.sheets, 2)
+    }
+
+    /// Only a row waiting on the assistant (not starting, or asleep: being woken) or on the network keeps the loop
+    /// going. One the relay rate-limits, a busy assistant, past the monthly limit or the account's vouchers: not
+    /// joined again every 30 s for ever.
+    @MainActor
+    func testOnlyNotStartingAsleepOrNetworkRowsAreStuck() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn() // the root: approved
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        let errors: [(Error, Bool)] = [
+            (RelayError.refused("rate_limited"), false), (RelayError.refused("busy"), false), (RelayError.refused("too_many"), false),
+            (RelayError.monthlyLimit(resetsAt: Date()), false), (AccountError.deviceLimit(limit: 3, resetsAt: Date()), false),
+            (RelayError.refused("asleep"), true), (RelayError.refused("not_starting"), true), (RelayError.timedOut, true),
+            (RelayError.closed("dropped"), true), (RelayError.noTurn, true), (AccountError.unreachable, true), (URLError(.timedOut), true),
+            (RelayError.refused("timeout"), true), (RelayError.refused("resting"), true),
+        ]
+        for (error, stuck) in errors {
+            join.join = { _, _, _ in throw error }
+            await join.joinAll()
+            XCTAssertEqual(join.stuck, stuck, "\(error)")
+        }
+        // A rate-limited row: the loop ends at once.
+        join.join = { _, _, _ in throw RelayError.refused("rate_limited") }
+        await join.joinAll()
+        await join.rejoinWhileStuck(every: .milliseconds(20))
+        XCTAssertEqual(join.rows.first?.state, .waking)
+    }
+
+    /// Not starting for an hour, knocked every 30 s: a relay timeout or a dropped connection on one of the knocks
+    /// doesn't end the loop (the row would say "Waking your assistant…" for good); the next knocks still come.
+    @MainActor
+    func testANetworkBlipDoesntEndTheLoop() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn() // the root: approved
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        let knocks = Proofs()
+        join.join = { _, _, proof in
+            knocks.add(proof)
+            switch knocks.all.count {
+            case 1: throw RelayError.refused("not_starting")
+            case 2: throw RelayError.timedOut
+            case 3: throw URLError(.networkConnectionLost)
+            default: throw RelayError.refused("rate_limited") // ends it
+            }
+        }
+        await join.joinAll()
+        XCTAssertEqual(join.rows.first?.state, AccountJoin.notStarting)
+        let loop = Task { await join.rejoinWhileStuck(every: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(knocks.all.count, 4, "joined again after the timeout and after the dropped connection")
+        loop.cancel()
+        await loop.value
+    }
+
+    /// The relay's `timeout` and `resting` replies to a join read "Waking your assistant…": a stuck row that gets
+    /// one is joined again, not left saying it until the person taps.
+    @MainActor
+    func testARelayTimeoutOrRestingDoesntEndTheLoop() async throws {
+        for code in ["timeout", "resting"] {
+            let cloud = Cloud()
+            cloud.assistants = [("A", "Ada", 1)]
+            let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+            try await account.signIn() // the root: approved
+            let join = AccountJoin(account: account)
+            join.have = { [] }
+            let knocks = Proofs()
+            join.join = { _, _, proof in
+                knocks.add(proof)
+                switch knocks.all.count {
+                case 1: throw RelayError.refused("not_starting")
+                case 2, 3: throw RelayError.refused(code)
+                default: throw RelayError.refused("rate_limited") // ends it
+                }
+            }
+            await join.joinAll()
+            XCTAssertEqual(join.rows.first?.state, AccountJoin.notStarting)
+            let loop = Task { await join.rejoinWhileStuck(every: .milliseconds(20)) }
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(knocks.all.count, 4, "joined again after the relay's \(code)")
+            XCTAssertEqual(join.rows.first?.state, .waking, code)
+            loop.cancel()
+            await loop.value
+        }
+    }
+
+    /// The loop's joins knock once: no 90 s of knocks every 2 s while the relay says asleep (a first join's do).
+    @MainActor
+    func testTheLoopsJoinsKnockOnce() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        let once = Proofs()
+        join.join = { _, _, proof in
+            if AccountJoin.knockOnce.get() { once.add(proof) }
+            throw RelayError.refused(once.all.count < 2 ? "asleep" : "rate_limited")
+        }
+        await join.joinAll()
+        XCTAssertTrue(once.all.isEmpty, "a first join waits for the wake")
+        await join.rejoinWhileStuck(every: .milliseconds(20))
+        XCTAssertEqual(once.all.count, 2, "the loop's knock once")
     }
 
     /// Added after the sign-in went stale: "Sign in again to add it", then one sheet joins it.
@@ -835,6 +1121,324 @@ extension AccountTests {
 
     /// 2026-12-02: two subscriptions listed at once (TestFlight): the one Apple's renewal status follows is the one
     /// shown, so a cancelled one reads "Ends …", not "Active until …".
+    /// 2026-12-07: with automatic join on, a device the owner denied (one the account removed before waits for an
+    /// Allow) was asked for again at every status read, a new card for the owner each time. A deny holds for the
+    /// sign-in; the person can ask again (the waiting screen's Ask again).
+    @MainActor
+    func testADeniedDeviceIsntAskedForAgainByItself() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.autoJoin = true
+        cloud.denies = true
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        let asks = { cloud.paths.filter { $0 == "approvals/ask" }.count }
+        try await account.signIn()
+        for _ in 0..<200 where asks() == 0 || account.waitingForApproval { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(asks(), 1)
+        for _ in 0..<3 {
+            try await account.refresh()
+            for _ in 0..<20 where !account.waitingForApproval { try await Task.sleep(nanoseconds: 2_000_000) }
+            for _ in 0..<200 where account.waitingForApproval { try await Task.sleep(nanoseconds: 5_000_000) }
+        }
+        XCTAssertEqual(asks(), 1, "no new card at each status read")
+        XCTAssertFalse(account.approved)
+        XCTAssertEqual(account.askRefusal, .refused("denied"))
+        await account.askAgain()
+        for _ in 0..<200 where asks() < 2 || account.waitingForApproval { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(asks(), 2, "the person asked again")
+        cloud.denies = false
+        cloud.approval = "admin-link"
+        await account.askAgain()
+        for _ in 0..<200 where !account.approved { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(account.chain, ["admin-link"])
+        XCTAssertNil(account.askRefusal)
+    }
+
+    /// A denied ask isn't left as "Waiting for approval": the row is a tap that asks again (and nothing asks by itself),
+    /// with why under it. The approver's card goes when another device answered it or its hour is over, saying so.
+    @MainActor
+    func testADeniedAskLeavesARowThatAsksAgainAndAStaleCardGoes() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.denies = true
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        join.join = { a, _, proof in
+            if proof.chain.isEmpty { throw RelayError.refused("approval_needed") }
+            return Self.creds(aid: a.aid)
+        }
+        let asks = { cloud.paths.filter { $0 == "approvals/ask" }.count }
+        try await account.signIn()
+        try await join.add("A")
+        XCTAssertEqual(join.rows.map(\.state), [.needsApple], "not left waiting")
+        XCTAssertEqual(account.askRefusal?.localizedDescription, "Your other device didn't allow this one. You can ask again in an hour.")
+        await join.joinAll()
+        XCTAssertEqual(asks(), 1, "nothing asks again by itself")
+        XCTAssertEqual(join.rows.map(\.state), [.needsApple])
+        cloud.denies = false
+        cloud.approval = "link"
+        try await join.add("A")
+        XCTAssertEqual(asks(), 2)
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"])
+
+        // The approver: answered on another device: its card goes, and says so.
+        let other = Cloud()
+        other.approvals = [("ask-1", "iPadDid", "iPad Pro")]
+        let approver = Self.account(other, identity: try DeviceIdentity.ephemeral())
+        try await approver.signIn()
+        let card = try XCTUnwrap(approver.status?.approvals.first)
+        other.answerRefusal = "answered"
+        do {
+            try await approver.answer(card, allow: true)
+            XCTFail("refused")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "One of your devices already answered that request.")
+        }
+        XCTAssertEqual(approver.status?.approvals, [])
+    }
+
+    /// Ask again on the waiting screen: approved, the account's assistants are joined at once (not left as "Add your
+    /// assistant" rows).
+    @MainActor
+    func testAskAgainJoinsOnceApproved() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.denies = true
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        join.join = { a, _, proof in
+            if proof.chain.isEmpty { throw RelayError.refused("approval_needed") }
+            return Self.creds(aid: a.aid)
+        }
+        try await account.signIn()
+        try await join.add("A")
+        XCTAssertEqual(join.rows.map(\.state), [.needsApple])
+        cloud.denies = false
+        cloud.approval = "link"
+        await join.askAgain()
+        XCTAssertTrue(account.approved)
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"])
+        XCTAssertTrue(join.rows.isEmpty)
+    }
+
+    /// Only an answer to the ask is a refusal to show: the cloud's limit, its 5xx or no connection are retried as
+    /// before (the join rows stay). `approved` isn't one either (the purchase goes on to the cloud). An approved
+    /// device's ask answered at once with its chain is taken without waiting.
+    @MainActor
+    func testOnlyAnAnswerToTheAskIsARefusal() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        for code in ["rate_limited", "internal", "try_later", "approved"] {
+            cloud.askRefusal = code
+            await XCTAssertThrowsErrorAsync(try await account.askForApproval())
+            XCTAssertNil(account.askRefusal, code)
+        }
+        cloud.askRefusal = nil
+        cloud.askAnswers = true
+        cloud.approverChain = ["root-link"]
+        cloud.approval = "mine"
+        try await account.askForApproval()
+        XCTAssertEqual(account.chain, ["root-link", "mine"])
+        XCTAssertFalse(cloud.paths.contains("approvals/wait"))
+    }
+
+    /// An ask answered after this device signed out is dropped: no refusal shown, no approval kept. A new sign-in
+    /// starts with no refusal from the last.
+    @MainActor
+    func testAnAskAnsweredAfterSigningOutIsDropped() async throws {
+        final class Gate: @unchecked Sendable {
+            var waiting: CheckedContinuation<Void, Never>?
+            var reached = false
+        }
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.denies = true
+        let gate = Gate()
+        let me = try DeviceIdentity.ephemeral()
+        let account = KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in
+            if url.path.hasSuffix("approvals/wait"), !gate.reached {
+                await withCheckedContinuation { c in
+                    gate.waiting = c
+                    gate.reached = true
+                }
+            }
+            return try cloud.post(url, body)
+        }), keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
+            apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)", authorizationCode: "code", user: "001234.apple") },
+            identity: { me })
+        try await account.signIn()
+        let ask = Task { try? await account.askForApproval() }
+        for _ in 0..<200 where !gate.reached { try await Task.sleep(nanoseconds: 5_000_000) }
+        try await account.signOut()
+        gate.waiting?.resume()
+        await ask.value
+        XCTAssertNil(account.askRefusal, "not for a sign-in that ended")
+        XCTAssertFalse(account.signedIn, "nothing saved again")
+
+        try await account.signIn()
+        await XCTAssertThrowsErrorAsync(try await account.askForApproval())
+        XCTAssertEqual(account.askRefusal, .refused("denied"))
+        try await account.signIn()
+        XCTAssertNil(account.askRefusal, "a new sign-in starts afresh")
+    }
+
+    /// A second tap on Check again while the first one's ask is under way does nothing: it would drop that ask and raise
+    /// a second card on the other devices.
+    @MainActor
+    func testADoubleTapOnCheckAgainAsksOnce() async throws {
+        final class Gate: @unchecked Sendable {
+            var waiting: CheckedContinuation<Void, Never>?
+            var asks = 0
+        }
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.approval = "link"
+        let gate = Gate()
+        let me = try DeviceIdentity.ephemeral()
+        let account = KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in
+            if url.path.hasSuffix("approvals/ask") {
+                gate.asks += 1
+                if gate.asks == 1 { await withCheckedContinuation { gate.waiting = $0 } }
+            }
+            return try cloud.post(url, body)
+        }), keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
+            apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)", authorizationCode: "code", user: "001234.apple") },
+            identity: { me })
+        try await account.signIn()
+        let first = Task { await account.askAgain() }
+        for _ in 0..<200 where gate.waiting == nil { try await Task.sleep(nanoseconds: 5_000_000) }
+        await account.askAgain() // the second tap
+        gate.waiting?.resume()
+        await first.value
+        XCTAssertEqual(gate.asks, 1)
+        XCTAssertTrue(account.approved)
+    }
+
+    /// The same on the waiting screen's button (the join after it would otherwise ask again).
+    @MainActor
+    func testADoubleTapOnTheWaitingScreensButtonAsksOnce() async throws {
+        final class Gate: @unchecked Sendable {
+            var waiting: CheckedContinuation<Void, Never>?
+            var asks = 0
+        }
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.denies = true
+        cloud.assistants = [("A", "Ada", 1)]
+        let gate = Gate()
+        let me = try DeviceIdentity.ephemeral()
+        let account = KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in
+            if url.path.hasSuffix("approvals/ask") {
+                gate.asks += 1
+                if gate.asks == 2 { await withCheckedContinuation { gate.waiting = $0 } }
+            }
+            return try cloud.post(url, body)
+        }), keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
+            apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)", authorizationCode: "code", user: "001234.apple") },
+            identity: { me })
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        join.join = { _, _, _ in throw RelayError.refused("approval_needed") }
+        try await account.signIn()
+        try await join.add("A") // asked once, denied: its row waits for a tap
+        XCTAssertEqual(gate.asks, 1)
+        let first = Task { await join.askAgain() }
+        for _ in 0..<200 where gate.waiting == nil { try await Task.sleep(nanoseconds: 5_000_000) }
+        await join.askAgain() // the second tap: denied answers would come back at once and its join would ask again
+        XCTAssertEqual(gate.asks, 2, "the first tap's ask only")
+        gate.waiting?.resume()
+        await first.value
+    }
+
+    /// "Ask again in an hour" only where the cloud holds the deny that long (auto-join on).
+    @MainActor
+    func testADenySaysAnHourOnlyWithAutoJoin() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.denies = true
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        await XCTAssertThrowsErrorAsync(try await account.askForApproval())
+        XCTAssertEqual(account.askRefusalText, "Your other device didn't allow this one.", "auto-join off")
+        cloud.autoJoin = true
+        try await account.refresh()
+        XCTAssertEqual(account.askRefusalText, "Your other device didn't allow this one. You can ask again in an hour.")
+    }
+
+    /// Set it up after a try that left the new server gone (not on the relay yet): it's joined now, not skipped.
+    @MainActor
+    func testSetUpJoinsAServerAnEarlierTryLeftGone() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        var onRelay = false
+        join.join = { a, _, _ in
+            guard onRelay else { throw RelayError.refused("account_off") }
+            return Self.creds(aid: a.aid)
+        }
+        try await account.signIn() // the root: joins on its key
+        await join.joinAll()
+        XCTAssertEqual(join.states["A"], .gone)
+        onRelay = true
+        await join.joinAll()
+        XCTAssertTrue(here.isEmpty, "a gone one isn't tried again by itself")
+        try await join.setUp("A")
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"])
+    }
+
+    /// The approvals' refusals are said as what happened, not "Try again later".
+    func testApprovalRefusalsAreSaidInWords() {
+        let later = AccountError.refused("something_new").localizedDescription
+        for c in ["denied", "expired", "answered", "bad_approval", "approved"] {
+            XCTAssertNotEqual(AccountError.refused(c).localizedDescription, later, c)
+        }
+    }
+
+    /// A paused hosted assistant (its subscription ended) on a new iPhone: "paused", with Resubscribe, not "Waking…"
+    /// forever, even when the relay only says asleep.
+    @MainActor
+    func testAPausedAssistantIsPausedNotWaking() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        cloud.ended = ["A"]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        join.join = { _, _, _ in throw RelayError.refused("asleep") }
+        try await account.signIn() // the root: joins on its key
+        await join.joinAll()
+        XCTAssertEqual(join.rows.map(\.state), [.paused])
+        XCTAssertEqual(AccountJoin.text(.paused, name: "Ada"),
+                       "Your subscription ended, so Ada is paused. Its data is kept: resubscribe to bring it back.")
+        // Running: asleep is waking, as before.
+        cloud.ended = []
+        try await account.refresh()
+        await join.joinAll()
+        XCTAssertEqual(join.rows.map(\.state), [.waking])
+    }
+
     func testTheSubscriptionShownIsTheOneAppleFollows() {
         let day = { (d: Double) in Date(timeIntervalSince1970: d * 86400) }
         let listed: [(id: UInt64, ends: Date)] = [(854604, day(10)), (993320, day(11))]

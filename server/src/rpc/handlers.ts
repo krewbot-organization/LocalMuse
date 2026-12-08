@@ -82,7 +82,8 @@ export function buildRouter(s: Services): RpcRouter {
     const session = s.chats.engineSession(chatId, "opencode");
     if (session) s.localModel.gate.drop(session);
     s.turns.forget(chatId);
-    s.chats.delete(chatId);
+    // Its cards and its workers' go too, as a stopped worker's do: no reminders, nothing left to approve.
+    for (const id of s.chats.delete(chatId)) s.approvals.expire("its chat was deleted", () => true, id);
     return { ok: true as const };
   });
   r.on("chats.startFresh", async () => {
@@ -150,7 +151,9 @@ export function buildRouter(s: Services): RpcRouter {
   }));
 
   r.on("approvals.list", ({ status }) => ({ approvals: s.approvals.list(status === "pending") }));
-  r.on("approvals.decide", async ({ id, decision, fullAccess, always, text, details }, { device }) => {
+  r.on("approvals.decide", async ({ id, decision, fullAccess, always, text, details, answerId }, { device }) => {
+    // An answer the device withdrew (it gave up waiting) never takes effect, however late it arrives.
+    s.approvals.refuseWithdrawn(answerId, device.id);
     const a = s.approvals.get(id);
     // On a hosted assistant a guest decides no owner-only card: removing a device (but its own).
     if (s.account.roleOf(device) === "guest" && a.kind === "devices" && s.approvals.argsOf(id)?.id !== device.id)
@@ -166,6 +169,7 @@ export function buildRouter(s: Services): RpcRouter {
     if (fullAccess && !s.settings.fullAccess) applyChange(s, a.chatId, { fullAccess: true }, false);
     return { approval };
   });
+  r.on("approvals.withdraw", ({ id, answerId }, { device }) => ({ approval: s.approvals.withdraw(id, answerId, device.id) }));
   r.on("approvals.retry", ({ id }) => {
     // The turn starts first, then the card is marked: one whose chat is gone stays as it was, and says why.
     const approval = s.approvals.retry(id, (a) => {
@@ -371,9 +375,9 @@ export function buildRouter(s: Services): RpcRouter {
     return s.account.status();
   });
   // Only the Mac running the server holds the DeviceCheck token that speaks for it (design §4).
-  r.on("relay.registerDevice", ({ deviceCheck }, { device }) => {
+  r.on("relay.registerDevice", ({ deviceCheck, voucher }, { device }) => {
     if (!device.isHost) throw RpcError.forbidden("Join from the Mac running KrewBot");
-    return s.relay.registerDevice(deviceCheck);
+    return s.relay.registerDevice(deviceCheck, voucher);
   });
   // A device paired before this server joined the relay: its key, over its own (authenticated) connection, gets
   // it the relay route, as /pair would have (approved 2026-11-12, "relay.enroll").
@@ -696,7 +700,12 @@ export function buildRouter(s: Services): RpcRouter {
     return { info: s.info() };
   });
   // Request cards tell the agent when the user finishes them, so it can carry on (never with the values).
-  const tellAgent = (chatId: string, text: string) => void s.turns.sendSystem(chatId, text, { hidden: true });
+  // `asker`: the card's person (security #15): the agent carries on in a turn of theirs.
+  const tellAgent = (chatId: string, text: string, asker?: string) =>
+    void s.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) });
+  /** About a card: the agent carries on in a turn of the card's person's (security #15). */
+  const tellCard = (found: { message: { id: string; chatId: string } }, text: string) =>
+    tellAgent(found.message.chatId, text, s.chats.personOf(found.message.id));
   r.on("secrets.submit", async ({ messageId, value, confirmServers }, { device }) => {
     // The model's key and the search key are the owner's; a guest's mail password is its own.
     const kind = findCard(s.chats, messageId, "secret_request").card.secret?.kind;
@@ -704,7 +713,7 @@ export function buildRouter(s: Services): RpcRouter {
     const message = await submitSecret(s, device, messageId, value, confirmServers);
     const secret = message.parts.find((p) => p.type === "card" && p.card === "secret_request");
     const what = secret?.type === "card" ? secretLabel(secret.secret) : "the secret";
-    tellAgent(message.chatId, `The user entered ${what}; it's saved. Carry on.`);
+    tellCard({ message }, `The user entered ${what}; it's saved. Carry on.`);
     return { message };
   });
   r.on("skills.list", () => ({ skills: s.skills.list() }));
@@ -742,16 +751,16 @@ export function buildRouter(s: Services): RpcRouter {
         const added = c.accounts?.find((a) => a.id === found.card.connector?.accountId);
         if (added?.status !== "ok") continue;
         completeCard(s.chats, found);
-        tellAgent(
-          found.message.chatId,
+        tellCard(
+          found,
           `Another ${c.name} account is connected: "${added.label}". ${c.name}'s tools now take \`account\` (${c.accounts!.map((a) => a.label).join(", ")}). Carry on.`,
         );
         continue;
       }
       const fresh = found.card.connector.action === "signin";
       completeCard(s.chats, found);
-      tellAgent(
-        found.message.chatId,
+      tellCard(
+        found,
         fresh ? `${c.name} is connected; its tools are yours from your next turn. Carry on.` : `${c.name} is working again. Carry on.`,
       );
     }
@@ -760,7 +769,7 @@ export function buildRouter(s: Services): RpcRouter {
   const cardAdded = (found: ReturnType<typeof findCard>, c: Connector) => {
     if (c.enabled && c.status === "ok") {
       completeCard(s.chats, found);
-      tellAgent(found.message.chatId, `The user connected ${c.name}; its tools are yours from your next turn. Carry on.`);
+      tellCard(found, `The user connected ${c.name}; its tools are yours from your next turn. Carry on.`);
       return;
     }
     found.card.connector = { ...found.card.connector!, action: "signin", connectorId: c.id };
@@ -805,7 +814,7 @@ export function buildRouter(s: Services): RpcRouter {
       if (!hit) {
         const c = card.card.connector;
         completeCard(s.chats, card, (x) => void (x.connector = { ...c, action: "unavailable" }));
-        tellAgent(card.message.chatId, `${c.name} isn't available through Composio. Carry on without it.`);
+        tellCard(card, `${c.name} isn't available through Composio. Carry on without it.`);
         throw RpcError.conflict(`${c.name} isn't available through Composio`);
       }
       id = hit.toolkit;
@@ -829,7 +838,7 @@ export function buildRouter(s: Services): RpcRouter {
         .then((hit) => {
           if (!hit) {
             completeCard(s.chats, found, (card) => void (card.connector = { ...c, action: "unavailable" }));
-            tellAgent(found.message.chatId, `${c.name} isn't available through Composio. Carry on without it.`);
+            tellCard(found, `${c.name} isn't available through Composio. Carry on without it.`);
             return;
           }
           const { action: _, ...rest } = c;
@@ -902,10 +911,10 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
   r.on("browser.takeOver", ({ id }) => ({ browser: s.browsers.setTakenOver(id, true) }));
-  r.on("browser.handBack", ({ id }) => {
+  r.on("browser.handBack", ({ id }, { device }) => {
     const { browser, note } = s.browsers.handBack(id, "button");
-    // The agent is told, and carries on (design §14).
-    s.turns.sendSystem(browser.chatId, `${note} Take a fresh snapshot and carry on.`, { hidden: true });
+    // The agent is told, and carries on (design §14), as the person who handed it back (security #15).
+    tellAgent(browser.chatId, `${note} Take a fresh snapshot and carry on.`, s.account.macAccount(device));
     return { browser };
   });
   r.on("browser.input", async ({ id, ...input }) => {
@@ -930,7 +939,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.turns.sendSystem(
       message.chatId,
       `The user pressed Retry on the task that was stopped (it was stuck on ${found.card.stuck?.on ?? "something"}). Try it again; if the same step hangs, take another way.`,
-      { hidden: true },
+      { hidden: true, asker: s.chats.personOf(message.id) },
     );
     return { message };
   });
@@ -939,7 +948,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.macAccess.declined(messageId);
     s.siteLogins.onDeclined(message);
     s.bugReports.declined(message);
-    if (note) s.turns.sendSystem(message.chatId, note, { hidden: true });
+    if (note) tellAgent(message.chatId, note, s.chats.personOf(message.id));
     return { message };
   });
   r.on("browser.answerSiteLogin", async (p) => ({ message: await s.siteLogins.answer(p) }));
@@ -958,9 +967,9 @@ export function buildRouter(s: Services): RpcRouter {
     // In answer to a "turn on Messages" card: done once Messages is really on.
     const card = messageId ? findCard(s.chats, messageId, "mac_access") : undefined;
     if (card && !card.card.done && card.card.access?.kind === "this-mac" && tools.length) {
-      tellAgent(completeCard(s.chats, card).chatId, "The user let their Mac be used. Carry on.");
+      tellCard({ message: completeCard(s.chats, card) }, "The user let their Mac be used. Carry on.");
     } else if (card && !card.card.done && MESSAGES_ON.every((t) => tools.includes(t))) {
-      tellAgent(completeCard(s.chats, card).chatId, "The user turned on Messages. Carry on.");
+      tellCard({ message: completeCard(s.chats, card) }, "The user turned on Messages. Carry on.");
     }
     return { ok: true as const };
   });
@@ -999,7 +1008,7 @@ export function buildRouter(s: Services): RpcRouter {
     const entries = vaultFor(device, await s.vault.set(input, s.account.macAccount(device)));
     if (card && !card.card.done) {
       completeCard(s.chats, card);
-      tellAgent(card.message.chatId, `The user saved "${input.name}" to the vault (${input.kind}). Carry on.`);
+      tellCard(card, `The user saved "${input.name}" to the vault (${input.kind}). Carry on.`);
     }
     return { entries };
   });

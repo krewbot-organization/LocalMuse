@@ -175,7 +175,7 @@ export class RelaySessions {
       gate: Pick<RelayGate, "issuePass" | "redeemTicket">;
       devices: Pick<DeviceRegistry, "byDid" | "get" | "addRelayDevice" | "full"> & Partial<Pick<DeviceRegistry, "setAccount">>;
       /** The KrewBot account (hosted only): joins and invites redeemed signed in with Apple. */
-      account?: Pick<Account, "admitJoin" | "checkInvite" | "admitInvite" | "hosted">;
+      account?: Pick<Account, "admitJoin" | "announceJoin" | "checkInvite" | "admitInvite" | "hosted">;
       /**
        * Serves the app's RPC on a connection (HttpServers.attachPeer); `renewFirst`: only relay.enroll until it
        * has renewed the pass.
@@ -486,11 +486,12 @@ export class RelaySessions {
     const name = typeof hello.name === "string" && hello.name.trim() ? hello.name.trim() : "Device";
     let device: Device;
     let joinIat: number | undefined;
+    let announce: true | undefined;
     if (join) {
       if (!this.d.account) return this.refuse(s, "account_off");
       try {
         const proof = (hello.join ?? {}) as { apple?: unknown; chain?: unknown };
-        ({ joinIat } = await this.d.account.admitJoin({ did: s.did, key: join.key, oh: join.join, join: proof, name, platform }));
+        ({ joinIat, announce } = await this.d.account.admitJoin({ did: s.did, key: join.key, oh: join.join, join: proof, name, platform }));
       } catch (err) {
         if (err instanceof AccountRefusal) return this.refuse(s, err.code, undefined, err);
         throw err;
@@ -500,6 +501,7 @@ export class RelaySessions {
     if (join && isNew) {
       device = await this.d.devices.addRelayDevice(s.did, name, platform, { oh: join.join, joinedVia: "account", joinIat });
       log.info("device joined through its account", { device: device.id });
+      if (announce) this.d.account!.announceJoin(join.join, { did: s.did, name, platform });
     } else if (join) {
       device = this.d.devices.setAccount?.(known!.id, { oh: join.join, joinedVia: "account", joinIat }) ?? this.d.devices.get(known!.id);
     } else if (ticket !== undefined && isNew) {

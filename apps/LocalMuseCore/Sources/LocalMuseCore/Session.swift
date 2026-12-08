@@ -250,8 +250,11 @@ public final class Session {
     /// How long this session's wake may take.
     var wakeGraceNow: TimeInterval { isHosted ? hostedWakeGrace : Self.wakeGrace }
     /// A hosted assistant is being woken or reached (not dozing quietly): a message waiting more than 3 s says
-    /// "Starting your assistant…".
-    public var isStartingAssistant: Bool { isHosted && state != .connected && (state != .dozing || wakingSince != nil) }
+    /// "Starting your assistant…". Not while the banner says it isn't starting, or is paused.
+    public var isStartingAssistant: Bool {
+        isHosted && state != .connected && (state != .dozing || wakingSince != nil)
+            && !(offlineShown.map { $0.isNotStarting || $0.isSubscriptionEnded } ?? false)
+    }
     /// How long Apple being unreachable (or the relay's identity pool being full) is retried quietly before
     /// "try again later" is shown (design §4).
     nonisolated static let attestGrace: TimeInterval = 180
@@ -321,9 +324,13 @@ public final class Session {
         watchSystemWake()
     }
 
-    public func stop() {
+    public func stop() { stop(pausing: false) }
+
+    /// `pausing`: not starting stays (the iPhone in the background, or another assistant in front, during a retry boot).
+    private func stop(pausing: Bool) {
         stopped = true
         wakingSince = nil
+        if !pausing { notStarting = nil }
         settleWakeWaiters(.failure(ConnectionError.closed))
         generation += 1
         runTask?.cancel()
@@ -347,7 +354,7 @@ public final class Session {
     /// device instead of sending to a connection iOS has frozen. `resume` connects again.
     public func pause() {
         guard !stopped else { return }
-        stop()
+        stop(pausing: true)
         paused = true
         if state == .connected { state = .connecting }
         // Nothing is tried while in the background: the time away isn't time spent failing. `start` counts afresh
@@ -432,7 +439,7 @@ public final class Session {
         runTask = nil
         attempting = false
         connection?.close()
-        doze()
+        doze(goodnight: false)
     }
 
     /// A reconnect nobody asked for (a network change, the Mac waking) goes to the watch instead of knocking:
@@ -440,10 +447,12 @@ public final class Session {
     var watchesInsteadOfKnocking: Bool { isHosted && watchesRelay }
 
     /// The assistant is going to sleep: let the connection go and wait for the person. A call that was
-    /// already waiting for a wake asks for another.
-    private func doze() {
+    /// already waiting for a wake asks for another. `goodnight`: the assistant said so (`sleeping`), so it isn't
+    /// not starting any more; a doze of this device's own (a network change, no TURN) keeps it.
+    private func doze(goodnight: Bool) {
         connection = nil
         wakingSince = nil
+        if goodnight { notStarting = nil }
         unreachableSince = nil
         state = .dozing
         if !wakeWaiters.isEmpty { wake() }
@@ -530,6 +539,42 @@ public final class Session {
     /// A watch is held (or being made again after a drop).
     var isWatchingRelay: Bool { watchTask != nil }
 
+    /// The gateway said this hosted assistant isn't starting: its wakes are refused only while the last failed boot is
+    /// under an hour old, then a knock starts a retry boot and the relay says a plain asleep meanwhile. Until a connect
+    /// succeeds or the relay or gateway refuses for another reason, that asleep is still shown as not starting (owner,
+    /// 2026-12-07), so the banner and Pair again don't come and go with each knock, nor with a network blip, a pause
+    /// or a doze of this device's own. Shown only: `state` keeps the plain asleep, so a call still waits for the wake
+    /// (`conn()`). In memory only; gone when the session stops or the assistant says goodnight, and `notStartingMemory`
+    /// after it was last said (the cloud retries a boot hourly, so one still not starting says so again within it).
+    private var notStarting: (error: ConnectionError, at: Date)?
+    /// How long not_starting is remembered after it was last said (tests: shorter).
+    var notStartingMemory: TimeInterval = 3600
+
+    /// The not_starting still remembered (said within `notStartingMemory`).
+    private var notStartingNow: ConnectionError? {
+        guard let notStarting, Date().timeIntervalSince(notStarting.at) < notStartingMemory else { return nil }
+        return notStarting.error
+    }
+
+    /// A failed connect: not_starting is remembered; another refusal forgets it; the network, a drop or a timeout
+    /// (and the plain asleep of the retry boot) leave it be, unless it's older than `notStartingMemory`.
+    private func remember(_ e: ConnectionError) {
+        if e.isNotStarting { notStarting = (e, Date()) } else if !e.isPlainAsleep, !e.isNetworkLevel { notStarting = nil }
+        if notStarting != nil, notStartingNow == nil {
+            notStarting = nil
+            updateOfflineShown() // the same asleep as before doesn't change `state`
+        }
+    }
+
+    /// An offline error as shown: a plain asleep after not_starting is shown as not starting.
+    private func shown(_ e: ConnectionError) -> ConnectionError { e.isPlainAsleep ? notStartingNow ?? e : e }
+
+    /// The offline error as the screens that show it at once say it (`offlineShown` waits): nil unless offline.
+    public var offlineError: ConnectionError? {
+        if case .offline(let e) = state { return shown(e) }
+        return nil
+    }
+
     /// Watch while not connected (dozing, or offline after failures); stop once connected, or when the pairing
     /// won't work as it stands. `connecting` changes nothing: the run loop passes through it between retries.
     private func stateChanged() {
@@ -537,7 +582,8 @@ public final class Session {
         case .connected:
             unreachableSince = nil
             macAsleep = false
-        case .dozing: break // doze() clears it; a wake sets it
+            notStarting = nil
+        case .dozing: break // a goodnight's doze() clears it
         case .connecting, .offline: if unreachableSince == nil { unreachableSince = Date() }
         }
         updateOfflineShown()
@@ -563,7 +609,7 @@ public final class Session {
         offlineShownTask?.cancel()
         offlineShownTask = nil
         guard case .offline(let e) = state else { offlineShown = nil; return }
-        if e.needsPairing || macAsleep || unreachableLong() { offlineShown = e; return }
+        if e.needsPairing || macAsleep || unreachableLong() { offlineShown = shown(e); return }
         offlineShown = nil
         guard let since = unreachableSince else { return } // paused: nothing is being tried; `start` counts again
         let wait = since.addingTimeInterval(quietGrace).timeIntervalSinceNow + 0.1
@@ -908,6 +954,9 @@ public final class Session {
         // Now, not after the backoff, when it's an error the assistant waking fixes (asleep, unreachable, a
         // dropped connection); not while a no-TURN or rate-limit wait runs, which the assistant waking doesn't end.
         case .offline(let e) where e.assistantWakingFixes: retryNow(automatic: true)
+        // Not one of those for `conn()` (its wake doesn't wait for a machine that isn't starting), but the
+        // assistant being up ends it: the banner goes now, not after the backoff.
+        case .offline(let e) where e.isNotStarting: retryNow(automatic: true)
         case .offline, .connecting, .connected: break
         }
     }
@@ -1054,8 +1103,9 @@ public final class Session {
                 if wakingSince == nil { state = .connecting }
             } catch let e as ConnectionError {
                 guard current() else { conn?.close(); return }
+                remember(e)
                 // A hosted machine: nothing retries, the person's next action wakes it. A Mac: retried until it wakes.
-                if e == .sleeping { if isHosted { return doze() } else { macAsleep = true } }
+                if e == .sleeping { if isHosted { return doze(goodnight: true) } else { macAsleep = true } }
                 if !wakeIsQuiet(e) { state = .offline(e) }
                 if e == .assistantDeleted { return deletedWithAccount() } // remembered, as the goodbye
                 if e == .noTurn {
@@ -1079,7 +1129,7 @@ public final class Session {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 // A hosted assistant: after the wait, doze (a Mac watches) rather than knock again; the
                 // assistant being up anyway, or the person, brings the next try.
-                if isHosted, current() { return doze() }
+                if isHosted, current() { return doze(goodnight: false) }
                 continue
             }
             try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
@@ -1649,6 +1699,9 @@ public final class Session {
         if relayTryLater, !e.needsPairing { return finishesByItselfMessage }
         return e.message(place: place, name: info?.assistantName ?? credentials.name)
     }
+    /// Pair again for this error: not while Apple or the relay asked to wait (it finishes by itself), unless the
+    /// error itself needs pairing.
+    public func offersPairAgain(_ e: ConnectionError) -> Bool { !relayTryLater || e.needsPairing }
     /// A card that needs someone at the Mac, on another device, while its screen is locked.
     public static let unlockMacText = "Unlock your Mac to continue."
     /// That line when it applies: the Mac that runs the Mac tools is locked, and this isn't it.
@@ -1708,11 +1761,16 @@ public final class Session {
     /// the relay answered `asleep`), the call waits for the connection too, up to the wake's grace, as a sent
     /// message does (production 2026-11-23: a model picked as the iPhone came back failed with "Not connected").
     /// Nothing waits when nothing will connect: pairing needed, or a refusal that stops retrying.
-    private func conn() async throws -> Connection {
+    /// `waiting`: waits at most that long (a voice call's answer), dozing too; past it, the call gives up and isn't made.
+    private func conn(waiting: TimeInterval? = nil) async throws -> Connection {
         if let connection, state == .connected { return connection }
         guard !stopped else { throw ConnectionError.unreachable("Not connected") }
+        // A voice answer past its wait for a hosted assistant waking: said as such, not "Can't reach".
+        let timedOut: Error = waiting != nil && isHosted ? AssistantStillWaking()
+            : ConnectionError.unreachable(isHosted ? Self.couldntStartText : "Not connected")
         switch state {
         case .dozing:
+            if let waiting { return try await connectedNow(within: waiting, timedOut: timedOut) }
             wake()
             return try await withCheckedThrowingContinuation { wakeWaiters[UUID()] = $0 }
         case .connecting:
@@ -1722,8 +1780,7 @@ public final class Session {
         case .offline, .connected:
             throw ConnectionError.unreachable("Not connected")
         }
-        let timedOut = ConnectionError.unreachable(isHosted ? Self.couldntStartText : "Not connected")
-        return try await connectedNow(within: wakeGraceNow, timedOut: timedOut)
+        return try await connectedNow(within: min(wakeGraceNow, waiting ?? wakeGraceNow), timedOut: timedOut)
     }
 
     /// The connection, waiting for it whatever the state (connecting, offline, dozing: woken), until it's
@@ -1832,10 +1889,84 @@ public final class Session {
     /// `always`: Always allow, so this kind and scope stop asking (only for an approval that offersAlways).
     /// `text`: an editable card's text as the user left it (a drafted answer to a friend).
     /// `details`: approve and let the form's details go in forms on any site (only for an approval that offersDetails).
+    /// `within` (a voice call's answer): the wait for the connection (a dozing assistant woken) and then the call
+    /// once connected may each take that long. Past the first, the connection's error (a hosted assistant:
+    /// AssistantStillWaking) and nothing is sent. Past the second, or the connection lost with the answer on its way,
+    /// the answer is withdrawn (`withdrawLate`, half as long again in all) so it never takes effect, and the error
+    /// (RelayError.refused("timeout"), the connection's) only once the server said so (a server without
+    /// approvals.withdraw: at once, as before). The assistant's own refusal (ConnectionError.rpc) is thrown as is.
     public func decide(_ approvalId: Int, approve: Bool, fullAccess: Bool = false, always: Bool = false, text: String? = nil,
-                       details: Bool = false) async throws {
-        _ = try await conn().decide(approvalId, approve: approve, fullAccess: fullAccess ? true : nil, always: always ? true : nil, text: text,
-                                    details: details ? true : nil)
+                       details: Bool = false, within: TimeInterval? = nil) async throws {
+        let c = try await conn(waiting: within)
+        let answerId = within != nil ? UUID().uuidString : nil
+        let late = decideLatency
+        let slowReply = decideReplyLatency
+        let call = {
+            if late > 0 { try await Task.sleep(nanoseconds: UInt64(late * 1_000_000_000)) }
+            _ = try await c.decide(approvalId, approve: approve, fullAccess: fullAccess ? true : nil, always: always ? true : nil, text: text,
+                                   details: details ? true : nil, answerId: answerId)
+            if slowReply > 0 {
+                try await Task.sleep(nanoseconds: UInt64(slowReply * 1_000_000_000))
+                if let lost = c.closeReason { throw lost } // the reply was lost with the connection
+            }
+        }
+        guard let within, let answerId else { return try await call() }
+        do {
+            try await Self.within(within, call)
+        } catch {
+            if case .rpc? = error as? ConnectionError { throw error } // the assistant's answer: as it said
+            // No answer in time, or the connection lost on the way: it may still get there.
+            let now = try await Self.withdrawLate(within / 2, retry: { [weak self] in self?.reconnect() }) { [weak self] in
+                guard let self else { throw ConnectionError.closed }
+                return try await self.conn(waiting: within).withdraw(approvalId, answerId: answerId)
+            }
+            // Decided after all (this answer, or another): the call says so from the approval's status. As asked: done
+            // (its event may have been lost with the connection).
+            if let now, let i = allApprovals.firstIndex(where: { $0.id == now.id }) { allApprovals[i] = now }
+            if let done = now?.status, approve ? done == .approved || done == .used : done == .rejected { return }
+            throw error
+        }
+    }
+
+    /// Tests: a slow link, the decide reaches the server this many seconds late.
+    var decideLatency: TimeInterval = 0
+    /// Tests: a slow link, the decide's reply comes back this many seconds late (lost if the connection closes meanwhile).
+    var decideReplyLatency: TimeInterval = 0
+
+    /// A decide that didn't answer in time, withdrawn so it never takes effect if it still gets there: `withdraw`,
+    /// up to `tries` times, `seconds` each, `retry` before each (a connection that stopped answering is checked and
+    /// replaced). The approval as the server has it once it answers (pending: withdrawn; decided: it got there, or
+    /// another answer did); nil from a server without approvals.withdraw (can't be withdrawn: as before). No answer:
+    /// AnswerUnconfirmed (whether it got there isn't known).
+    static func withdrawLate(_ seconds: TimeInterval, tries: Int = 2, retry: () -> Void,
+                             _ withdraw: @escaping () async throws -> Approval) async throws -> Approval? {
+        for _ in 0..<tries {
+            retry()
+            do {
+                return try await within(seconds, withdraw)
+            } catch ConnectionError.rpc(let code, let message) {
+                if code == -32601 { return nil } // MethodNotFound: an older server
+                throw ConnectionError.rpc(code: code, message: message) // the approval is gone: neither counts
+            } catch {
+                continue // no answer, or no connection: try again
+            }
+        }
+        throw AnswerUnconfirmed()
+    }
+
+    /// `work`, or RelayError.refused("timeout") after `seconds` (`work` can't be cancelled: it's left to end).
+    static func within<T>(_ seconds: TimeInterval, _ work: @escaping () async throws -> T) async throws -> T {
+        let once = WithinDone()
+        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
+            func end(_ r: Result<T, Error>) { if !once.done { once.done = true; c.resume(with: r) } }
+            Task { @MainActor in
+                do { end(.success(try await work())) } catch { end(.failure(error)) }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                end(.failure(RelayError.refused("timeout")))
+            }
+        }
     }
     /// Try again on a card that expired because its page closed: the agent opens the page again and asks anew.
     public func retryApproval(_ approvalId: Int) async throws {
@@ -2077,12 +2208,47 @@ public final class Session {
     }
 
     /// The Mac running it tries its own relay join now when the last try couldn't reach Apple or the relay
-    /// (`joinCanBeTriedNow`): at Add device and when it's back online. Quiet: nil when it didn't join (the server
-    /// keeps why, and its own next try).
+    /// (`joinCanBeTriedNow`), or was past the month's limit and this Mac is signed in to a KrewBot account: at Add
+    /// device and when it's back online. Quiet: nil when it didn't join (the server keeps why, and its own next try).
     @discardableResult public func joinRelayIfItCanNow() async -> RelayStatus? {
-        guard thisDeviceIsHost, let s = try? await relayStatus(), s.joinCanBeTriedNow,
-              let token = try? await SystemAttestation().deviceCheckToken() else { return nil }
-        return try? await relayRegisterDevice(deviceCheck: token.base64EncodedString())
+        guard let s = try? await relayStatus(), canJoinRelayNow(s) else { return nil }
+        return try? await joinRelayNow(s)
+    }
+
+    /// Whether the Mac running it can try its own relay join now (`joinRelayNow`). Past the month's limit, only until
+    /// a voucher was refused (relay without vouchers yet, the account out of them, suspended): then its tailnet.
+    public func canJoinRelayNow(_ s: RelayStatus, signedIn: Bool? = nil) -> Bool {
+        thisDeviceIsHost && (s.joinCanBeTriedNow || (s.pastMonthlyLimit && (signedIn ?? KrewBotAccount.shared.signedIn) && !voucherRefused))
+    }
+
+    /// A vouched join past the month's limit was refused this launch: Try again isn't offered for it any more.
+    public private(set) var voucherRefused = false
+
+    /// A refusal of the voucher itself, not a try that failed on the way (offline, a restart, Apple unreachable):
+    /// the account's (out of vouchers, suspended, deleted) or the relay's (still past the limit, banned).
+    static func refusesVoucher(_ error: Error) -> Bool {
+        if let e = error as? AccountError { return ["device_limit", "no_vouchers", "suspended", "deleted"].contains(e.code ?? "") }
+        if case .rpc(let code, _)? = error as? ConnectionError {
+            return code == RelayPassErrors.deviceLimit || code == RelayPassErrors.deviceBanned
+        }
+        return false
+    }
+
+    /// The Mac running it joins the relay now with a fresh DeviceCheck token; past the month's limit, with the
+    /// voucher of the KrewBot account it's signed in to, for its assistant's aid.
+    public func joinRelayNow(_ s: RelayStatus, voucher: ((String) async throws -> String)? = nil) async throws -> RelayStatus {
+        guard s.pastMonthlyLimit else {
+            let token = try await SystemAttestation().deviceCheckToken()
+            return try await conn().relayRegisterDevice(deviceCheck: token.base64EncodedString())
+        }
+        do {
+            let v = try await (voucher ?? KrewBotAccount.shared.voucher)(s.aid)
+            let token = try await SystemAttestation().deviceCheckToken()
+            return try await conn().relayRegisterDevice(deviceCheck: token.base64EncodedString(), voucher: v)
+        } catch {
+            if Self.refusesVoucher(error) { voucherRefused = true }
+            throw error
+        }
     }
 
     public func setCheckIn(enabled: Bool? = nil, startHour: Int? = nil, endHour: Int? = nil, everyHours: Int? = nil) async throws {
@@ -2795,6 +2961,20 @@ public struct PasscodeRequest: Identifiable {
     public let problem: String?
     let done: (String?) -> Void
     public func finish(_ code: String?) { done(code) }
+}
+
+/// Session.within's: the first of the work and the timer ends it.
+private final class WithinDone { var done = false }
+
+/// A voice answer that didn't answer in time and couldn't be withdrawn either (the assistant isn't answering): it may
+/// or may not have gone through.
+public struct AnswerUnconfirmed: Error, LocalizedError {
+    public var errorDescription: String? { "Your assistant isn't answering, so I can't tell yet if that went through." }
+}
+
+/// A voice answer whose wait for a hosted assistant waking ran out: nothing was sent.
+public struct AssistantStillWaking: Error, LocalizedError {
+    public var errorDescription: String? { "Your assistant is still waking up. Answer again in a moment." }
 }
 
 /// The user closed the passcode keypad.

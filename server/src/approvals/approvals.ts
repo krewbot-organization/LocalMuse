@@ -1,5 +1,6 @@
 import { DETAILS_KIND, normalizeDetail } from "../browser/details.ts";
 import { hostOf } from "../browser/login-card.ts";
+import { askerOf } from "../chats/chat-store.ts";
 import type { Db } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
 import { RpcError } from "../core/errors.ts";
@@ -32,10 +33,25 @@ export const PAGE_CLOSED = "the page was closed";
 /** Try again is offered on such a card this long after it expired: an old one's step is long past. */
 export const RETRY_WINDOW_MS = 24 * 3600_000;
 const FOUR_HOURS_MS = 4 * 3600_000;
-/** An approval the agent hasn't used lapses this long after it was given. */
+/** How long a withdrawn answer is refused (approvals.withdraw): ample for a frame still on its way. */
+const WITHDRAWN_MS = 10 * 60_000;
+/**
+ * An approval the agent hasn't used lapses this long after its turn picked up the go-ahead (`pickedUp`), not after the
+ * tap: a go-ahead waiting behind a long turn, or a macOS permission the action stopped for (`hold`), doesn't eat it.
+ * Not picked up yet, it lasts as long as a card waits for the user.
+ */
 export const GRANT_TTL_MS = 10 * 60_000;
-/** A given approval still usable: `decided_at > ?` takes now - GRANT_TTL_MS. */
-const GRANTED = "status = 'approved' AND decided_at > ?";
+/** Why an approval the agent didn't use in time expired: its card says Expired with this; the agent is told. */
+export const GRANT_LAPSED = "approved, but not used in time: ask again";
+/** Friends' cards: the friends service acts on them (friends/answer.ts), never the agent. */
+const NOT_FRIENDS = "substr(tool, 1, 7) != 'friend_'";
+/**
+ * The approval is the turn's person's (security #15): the `?` takes askerOf the chat whose turn uses it. One from
+ * before its person was kept, any turn's, as before.
+ */
+const MINE = "(asker IS NULL OR asker = ?)";
+/** A given approval still usable: the two `?` take grantCuts(). */
+const GRANTED = "status = 'approved' AND (grant_from > ? OR (grant_from IS NULL AND decided_at > ?))";
 
 interface Row {
   id: number;
@@ -53,6 +69,7 @@ interface Row {
   critical: number;
   expired_reason: string | null;
   retried_at: number | null;
+  grant_from: number | null;
   kind: string | null;
   scope: string | null;
   asks: string | null;
@@ -102,8 +119,8 @@ export class Approvals {
     const now = this.now();
     const row = this.db
       .query(
-        `INSERT INTO approvals (chat_id, tool, input_key, action, status, created_at, expires_at, critical, kind, scope, asks, data, draft)
-         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+        `INSERT INTO approvals (chat_id, tool, input_key, action, status, created_at, expires_at, critical, kind, scope, asks, data, draft, asker)
+         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       )
       .get(
         chatId,
@@ -119,15 +136,22 @@ export class Approvals {
         what.asks && what.asks.length > 1 ? JSON.stringify(what.asks) : null,
         what.data !== undefined ? JSON.stringify(what.data) : what.details?.length ? JSON.stringify({ details: what.details }) : null,
         what.draft ?? null,
+        // Whose it is: the person whose turn asked (security #15). Acting on it is for them, whoever taps.
+        askerOf(this.db, chatId),
       ) as Row;
     return this.publish(row);
+  }
+
+  /** Whose the approval is (security #15); undefined for one from before that was kept. */
+  askerOf(id: number): string | undefined {
+    return (this.db.query("SELECT asker FROM approvals WHERE id = ?").get(id) as { asker: string | null } | null)?.asker ?? undefined;
   }
 
   /** If this exact call was approved and not yet used, mark it used and return true. */
   consumeApproved(chatId: string, inputKey: string): Approval | undefined {
     const row = this.db
-      .query(`SELECT * FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND ${GRANTED} ORDER BY id LIMIT 1`)
-      .get(chatId, chatId, inputKey, this.now() - GRANT_TTL_MS) as Row | null;
+      .query(`SELECT * FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND ${MINE} AND ${GRANTED} ORDER BY id LIMIT 1`)
+      .get(chatId, chatId, inputKey, askerOf(this.db, chatId), ...this.grantCuts()) as Row | null;
     if (!row) return undefined;
     return this.publish(this.db.query("UPDATE approvals SET status = 'used' WHERE id = ? RETURNING *").get(row.id) as Row);
   }
@@ -135,8 +159,30 @@ export class Approvals {
   /** An approved call that hasn't run yet (consumeApproved without using it). */
   hasApproved(chatId: string, inputKey: string): boolean {
     return !!this.db
-      .query(`SELECT 1 FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND ${GRANTED} LIMIT 1`)
-      .get(chatId, chatId, inputKey, this.now() - GRANT_TTL_MS);
+      .query(`SELECT 1 FROM approvals WHERE ${OF_CHAT} AND input_key = ? AND ${MINE} AND ${GRANTED} LIMIT 1`)
+      .get(chatId, chatId, inputKey, askerOf(this.db, chatId), ...this.grantCuts());
+  }
+
+  private grantCuts(): [number, number] {
+    const now = this.now();
+    return [now - GRANT_TTL_MS, now - APPROVAL_TTL_MS];
+  }
+
+  /**
+   * A turn of the chat's agent started: the go-aheads it now has (its workers' too) count their minutes from here;
+   * only its person's (another person's turn can't use them).
+   */
+  pickedUp(chatId: string): void {
+    this.db
+      .query(`UPDATE approvals SET grant_from = ? WHERE ${OF_CHAT} AND ${MINE} AND status = 'approved' AND grant_from IS NULL`)
+      .run(this.now(), chatId, chatId, askerOf(this.db, chatId));
+  }
+
+  /** The approved call stopped for a macOS permission: its minutes start again at the turn told it's on. */
+  hold(chatId: string, inputKey: string): void {
+    this.db
+      .query(`UPDATE approvals SET grant_from = NULL WHERE ${OF_CHAT} AND input_key = ? AND ${MINE} AND ${GRANTED}`)
+      .run(chatId, chatId, inputKey, askerOf(this.db, chatId), ...this.grantCuts());
   }
 
   /**
@@ -178,6 +224,36 @@ export class Approvals {
     const approval = this.publish(updated);
     for (const l of this.listeners) (decision === "approve" ? l.approved : l.rejected).call(l, approval);
     return approval;
+  }
+
+  /**
+   * Answers withdrawn (approvals.withdraw), by device and answerId, with when: a decide carrying one, from that device,
+   * is refused. Kept 10 minutes (ample for a late frame), at most 1000 per device, so one device withdrawing many
+   * (a guest flooding) never drops another's. In memory: a restart drops what was on its way to the old process anyway.
+   */
+  private withdrawn = new Map<string, Map<string, number>>();
+
+  /** Withdraw a slow answer: from now on a decide carrying `answerId` from `deviceId` is refused. The approval as it stands. */
+  withdraw(id: number, answerId: string, deviceId: string): Approval {
+    const since = this.now() - WITHDRAWN_MS;
+    for (const [device, answers] of this.withdrawn) {
+      for (const [answer, at] of answers) {
+        if (at >= since) break; // in the order withdrawn
+        answers.delete(answer);
+      }
+      if (answers.size === 0) this.withdrawn.delete(device);
+    }
+    const mine = this.withdrawn.get(deviceId) ?? new Map<string, number>();
+    this.withdrawn.set(deviceId, mine);
+    mine.delete(answerId); // to the end: the order withdrawn
+    mine.set(answerId, this.now());
+    if (mine.size > 1000) mine.delete(mine.keys().next().value!);
+    return this.get(id);
+  }
+
+  /** Throws if `deviceId` withdrew `answerId` (approvals.withdraw). */
+  refuseWithdrawn(answerId: string | undefined, deviceId: string): void {
+    if (answerId !== undefined && this.withdrawn.get(deviceId)?.has(answerId)) throw RpcError.conflict("That answer was withdrawn");
   }
 
   /** Kinds whose Always is set elsewhere (connections.ts: the connection's level), by kind: given the scope. */
@@ -336,9 +412,11 @@ export class Approvals {
     return rows.map((r) =>
       r.status === "rejected"
         ? `#${r.id} (${r.action}) was rejected by the user. Don't retry it.`
-        : r.expired_reason
-          ? `#${r.id} (${r.action}) expired before the user decided: ${r.expired_reason}. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
-          : `#${r.id} (${r.action}) expired without approval, which counts as a rejection. Don't retry it.`,
+        : r.expired_reason === GRANT_LAPSED
+          ? `#${r.id} (${r.action}) was approved, but it lapsed before your turn got to it. It wasn't done. If the task still needs it, do it again: that asks the user again.`
+          : r.expired_reason
+            ? `#${r.id} (${r.action}) expired before the user decided: ${r.expired_reason}. It wasn't done. If the task still needs it, do it again (it needs a new approval).`
+            : `#${r.id} (${r.action}) expired without approval, which counts as a rejection. Don't retry it.`,
     );
   }
 
@@ -360,6 +438,17 @@ export class Approvals {
           .query("UPDATE approvals SET status = 'expired', decided_at = ?, expired_reason = ? WHERE id = ? RETURNING *")
           .get(this.now(), reason, r.id) as Row,
       ),
+    );
+  }
+
+  /** An approval that can't apply any more (pending or approved): Expired, with why; the agent isn't told. */
+  drop(id: number, reason: string): Approval {
+    return this.publish(
+      this.db
+        .query(
+          "UPDATE approvals SET status = 'expired', decided_at = coalesce(decided_at, ?), expired_reason = ?, told_agent = 1 WHERE id = ? RETURNING *",
+        )
+        .get(this.now(), reason, id) as Row,
     );
   }
 
@@ -385,6 +474,8 @@ export class Approvals {
       if (!r.reminded_expiry_day) times.push(startOfLocalDay(r.expires_at));
       for (const t of times) if (next === undefined || t < next) next = t;
     }
+    // Not when an approved one lapses: it can't be used past then anyway, and its card turns Expired at the next
+    // tick (a hosted machine isn't woken for that).
     return next;
   }
 
@@ -400,6 +491,16 @@ export class Approvals {
       .all(now, now) as Row[];
     for (const r of expired) this.publish(r);
     did ||= expired.length > 0;
+    // Approved but not used in time: the card says so. The agent is told (takeAgentNotes) only of one its turn never
+    // picked up: one a turn had and didn't use, it rightly skipped (done another way, or no longer needed).
+    const [picked, unpicked] = this.grantCuts();
+    const lapsed = this.db
+      .query(
+        `UPDATE approvals SET status = 'expired', expired_reason = ?, told_agent = (grant_from IS NOT NULL) WHERE status = 'approved' AND (grant_from <= ? OR (grant_from IS NULL AND decided_at <= ?)) AND ${NOT_FRIENDS} RETURNING *`,
+      )
+      .all(GRANT_LAPSED, picked, unpicked) as Row[];
+    for (const r of lapsed) this.publish(r);
+    did ||= lapsed.length > 0;
 
     const due4h = this.db
       .query("UPDATE approvals SET reminded_4h = 1 WHERE status = 'pending' AND reminded_4h = 0 AND created_at <= ? RETURNING *")
@@ -462,9 +563,10 @@ export class Approvals {
     const rows = this.db
       .query(
         `SELECT a.* FROM approvals a JOIN chats c ON c.id = a.chat_id
-         WHERE c.parent_chat_id = ? AND c.ended_at IS NOT NULL AND a.status = 'approved' AND a.decided_at > ? AND a.kind = 'purchase' ORDER BY a.id`,
+         WHERE c.parent_chat_id = ? AND c.ended_at IS NOT NULL AND a.kind = 'purchase'
+           AND a.id IN (SELECT id FROM approvals WHERE ${MINE} AND ${GRANTED}) ORDER BY a.id`,
       )
-      .all(chatId, this.now() - GRANT_TTL_MS) as Row[];
+      .all(chatId, askerOf(this.db, chatId), ...this.grantCuts()) as Row[];
     const row = rows.find((r) => {
       const at = (JSON.parse(r.input_key) as { args?: { url?: string } }).args?.url;
       return !!at && hostOf(at) === hostOf(url);

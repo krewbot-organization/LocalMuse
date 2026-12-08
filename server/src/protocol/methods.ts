@@ -270,7 +270,23 @@ export const Methods = {
       details: Type.Optional(
         Type.Boolean({ description: "Approve and let this form's details go to any site (only where the approval offersDetails)" }),
       ),
+      answerId: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: 64,
+          description: "The device's own ID for this answer, so it can be withdrawn (approvals.withdraw) if it's slow to arrive",
+        }),
+      ),
     }),
+    result: one("approval", Approval),
+  },
+  /**
+   * Withdraw an answer sent with answerId that the device stopped waiting for (a voice call gives up after 15 s): an
+   * approvals.decide carrying it that arrives from now on is refused, so it never takes effect. The approval as it
+   * stands: still pending means the answer didn't and won't count; decided means it (or another) already did.
+   */
+  "approvals.withdraw": {
+    params: Type.Object({ id: Type.Integer(), answerId: Type.String({ minLength: 1, maxLength: 64 }) }),
     result: one("approval", Approval),
   },
   /**
@@ -1106,9 +1122,15 @@ export const Methods = {
    * (design §4, "Device attestation"). Host only. Refused with the relay's code in the error's data; `device_limit`
    * and `bad_token` with ErrorCodes.DeviceLimit, `device_banned` with ErrorCodes.DeviceBanned (home network only),
    * `apple_unavailable` / `identity_pool_full` / `rate_limited` with ErrorCodes.TryLater (try again later).
+   * Past the month's limit, `voucher`: the KrewBot account the Mac app is signed in to vouches for this aid.
    */
   "relay.registerDevice": {
-    params: Type.Object({ deviceCheck: Type.String({ minLength: 1, maxLength: 8192, description: "A DeviceCheck token, base64" }) }),
+    params: Type.Object({
+      deviceCheck: Type.String({ minLength: 1, maxLength: 8192, description: "A DeviceCheck token, base64" }),
+      voucher: Type.Optional(
+        Type.String({ minLength: 1, maxLength: 8192, description: "The account's lm-gwvoucher for this aid, past the month's limit" }),
+      ),
+    }),
     result: RelayStatus,
   },
   "push.test": {

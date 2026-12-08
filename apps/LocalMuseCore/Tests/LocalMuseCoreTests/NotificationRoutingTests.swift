@@ -168,4 +168,25 @@ final class NotificationRoutingTests: XCTestCase {
         // Closed before the tap: the main chat, where the assistant says what happened.
         XCTAssertEqual(PendingStep.next(action, mainChat: "main", state: .connected, browsers: []), .openChat("main"))
     }
+
+    /// "Remind me on my Mac" with the Mac's notifications off: nothing delivered, and it says so (the iPhone shows why).
+    @MainActor
+    func testARemindAskedFromElsewhereFailsWhenNotificationsAreOff() async {
+        let request = UNNotificationRequest(identifier: "r", content: UNMutableNotificationContent(), trigger: nil)
+        let outcome = await LocalNotifications.deliverUnlessOff(request, status: { .denied })
+        XCTAssertEqual(outcome, .off)
+    }
+
+    /// Several reminders while macOS's question is up: each is kept, to be delivered once it's allowed.
+    @MainActor
+    func testRemindersAskedWhileMacOSAsksAreAllKept() async {
+        LocalNotifications.waitingForPermission = [] // the question is up
+        defer { LocalNotifications.waitingForPermission = nil }
+        for id in ["a", "b"] {
+            let request = UNNotificationRequest(identifier: id, content: UNMutableNotificationContent(), trigger: nil)
+            let outcome = await LocalNotifications.deliverUnlessOff(request, status: { .notDetermined })
+            XCTAssertEqual(outcome, .asking)
+        }
+        XCTAssertEqual(LocalNotifications.waitingForPermission?.map(\.identifier), ["a", "b"])
+    }
 }

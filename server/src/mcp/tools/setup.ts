@@ -182,7 +182,7 @@ export function watchSetupCards(
   events: EventHub,
   chats: ChatStore,
   done: () => (offer: SetupOffer) => boolean,
-  tellAgent: (chatId: string, text: string) => void,
+  tellAgent: (chatId: string, text: string, asker?: string) => void,
 ): () => void {
   const sweep = (tell: boolean) => {
     const open = chats.openCards("setup");
@@ -192,7 +192,12 @@ export function watchSetupCards(
       const offer = found.card.setup;
       if (!offer || !isDone({ ...offer, since: found.message.createdAt })) continue;
       completeCard(chats, found);
-      if (tell) tellAgent(found.message.chatId, `The user finished the setup your card offered (${describeOffer(offer)}). Carry on.`);
+      if (tell)
+        tellAgent(
+          found.message.chatId,
+          `The user finished the setup your card offered (${describeOffer(offer)}). Carry on.`,
+          chats.personOf(found.message.id),
+        );
     }
   };
   // Cards finished before this server started (or before this watcher existed) are old news: mark them

@@ -77,6 +77,30 @@ extension ConnectionError {
         return false
     }
 
+    /// The gateway refused the wake: the hosted assistant keeps failing to start. Retried; pairing again can't help.
+    public var isNotStarting: Bool {
+        if case .relayUnreachable(let why) = self { return why == RelayError.refused("not_starting").errorDescription }
+        return false
+    }
+
+    /// The relay's plain asleep, with no reason: after not_starting, a retry boot under way (Session keeps it not starting).
+    var isPlainAsleep: Bool {
+        if case .relayUnreachable(let why) = self { return why == RelayError.refused("asleep").errorDescription }
+        return false
+    }
+
+    /// The network, a drop or a timeout: no word from the relay or the gateway on the assistant itself.
+    var isNetworkLevel: Bool {
+        if self == .noTurn || self == .relayUnreachable(RelayError.refused("timeout").errorDescription ?? "") { return true }
+        return assistantWakingFixes && !isPlainAsleep
+    }
+
+    /// The gateway refused the wake: the owner's subscription ended, so the assistant is paused. Retried.
+    public var isSubscriptionEnded: Bool {
+        if case .relayUnreachable(let why) = self { return why == RelayError.refused("subscription_ended").errorDescription }
+        return false
+    }
+
     /// The assistant coming up (the relay watch's `awake`) fixes it: it was asleep, unreachable, or the connection
     /// dropped. Not a no-TURN network, a rate limit, a busy assistant or a refusal.
     public var assistantWakingFixes: Bool {

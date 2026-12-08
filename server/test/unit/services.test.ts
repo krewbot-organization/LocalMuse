@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Approvals, GRANT_TTL_MS } from "../../src/approvals/approvals.ts";
+import { APPROVAL_TTL_MS, Approvals, GRANT_LAPSED, GRANT_TTL_MS } from "../../src/approvals/approvals.ts";
 import { ChatStore, toFtsQuery } from "../../src/chats/chat-store.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
@@ -88,17 +88,85 @@ describe("approvals over time", () => {
     expect(approvals.consumeApproved(chat.id, "k")).toBeUndefined();
   });
 
-  test("an approval the agent hasn't used lapses 10 minutes after it was given", () => {
+  test("an approval's 10 minutes start when the agent's turn picks it up; one held for a macOS permission waits", () => {
     const { db, events, chats } = setup();
     let now = 1_000_000;
     const approvals = new Approvals(db, events, () => now);
     const chat = chats.create("x");
-    approvals.decide(approvals.queue(chat.id, "Bash", "k", "x").id, "approve");
+    const a = approvals.queue(chat.id, "Bash", "k", "x");
+    approvals.decide(a.id, "approve");
+    // The go-ahead waits behind a long turn: its minutes haven't started.
+    now += 3 * GRANT_TTL_MS;
+    approvals.tick();
+    expect(approvals.hasApproved(chat.id, "k")).toBe(true);
+    approvals.pickedUp(chat.id);
     now += GRANT_TTL_MS - 1;
     expect(approvals.hasApproved(chat.id, "k")).toBe(true);
-    now += 1;
+    // Stopped for a macOS permission: held until the turn told it's on picks it up again.
+    approvals.hold(chat.id, "k");
+    now += 3 * GRANT_TTL_MS;
+    approvals.tick();
+    expect(approvals.hasApproved(chat.id, "k")).toBe(true);
+    approvals.pickedUp(chat.id);
+    now += GRANT_TTL_MS;
     expect(approvals.hasApproved(chat.id, "k")).toBe(false);
     expect(approvals.consumeApproved(chat.id, "k")).toBeUndefined();
+    // Lapsed: the card says Expired, ask again (not Approved), at the next tick: no machine is woken for it. The turn
+    // that had it didn't use it (done another way, or no longer needed): the agent isn't told to do it again.
+    expect(approvals.nextDueAt()).toBeUndefined();
+    expect(approvals.tick()).toBe(true);
+    expect(approvals.get(a.id)).toMatchObject({ status: "expired", expiredReason: GRANT_LAPSED });
+    expect(approvals.takeAgentNotes(chat.id)).toEqual([]);
+  });
+
+  test("an approval is its person's: another person's turn in the chat can't use it, nor start its minutes", () => {
+    const { db, events, chats } = setup();
+    let now = 1_000_000;
+    const approvals = new Approvals(db, events, () => now);
+    const chat = chats.create("x");
+    chats.setAsker(chat.id, "guest-account");
+    const a = approvals.queue(chat.id, "mac_window_screenshot", "k", "Screenshot");
+    approvals.decide(a.id, "approve");
+    // The owner's turn: not theirs to use (it would run on the owner's Mac), and their turn doesn't start its clock.
+    chats.setAsker(chat.id, "");
+    approvals.pickedUp(chat.id);
+    now += GRANT_TTL_MS;
+    expect(approvals.hasApproved(chat.id, "k")).toBe(false);
+    expect(approvals.consumeApproved(chat.id, "k")).toBeUndefined();
+    // The guest's turn: theirs.
+    chats.setAsker(chat.id, "guest-account");
+    approvals.pickedUp(chat.id);
+    expect(approvals.hasApproved(chat.id, "k")).toBe(true);
+    expect(approvals.consumeApproved(chat.id, "k")?.status).toBe("used");
+    // A guest's worker's approved checkout isn't paid from the owner's turn.
+    const worker = chats.createWorker(chat.id, "Shop");
+    const pay = approvals.queue(worker.id, "browser_click", JSON.stringify({ args: { url: "https://shop.example/cart" } }), "Pay", {
+      kind: "purchase",
+    });
+    approvals.decide(pay.id, "approve");
+    chats.endWorker(worker.id);
+    chats.setAsker(chat.id, "");
+    expect(approvals.takeCheckout(chat.id, "https://shop.example/cart")).toBeUndefined();
+    chats.setAsker(chat.id, "guest-account");
+    expect(approvals.takeCheckout(chat.id, "https://shop.example/cart")?.id).toBe(pay.id);
+  });
+
+  test("a go-ahead never picked up lapses as a card would, 3 days after the tap, and the agent is told; friends' cards never do", () => {
+    const { db, events, chats } = setup();
+    let now = 1_000_000;
+    const approvals = new Approvals(db, events, () => now);
+    const chat = chats.create("x");
+    const a = approvals.queue(chat.id, "Bash", "k", "x");
+    const friend = approvals.queue(chat.id, "friend_answer", "f", "Send Sam the answer");
+    approvals.decide(a.id, "approve");
+    approvals.decide(friend.id, "approve");
+    now += APPROVAL_TTL_MS + 1;
+    approvals.tick();
+    expect(approvals.get(a.id).status).toBe("expired");
+    expect(approvals.get(friend.id).status).toBe("approved");
+    // No turn ever had it: the agent is told it wasn't done.
+    const [note] = approvals.takeAgentNotes(chat.id);
+    expect(note).toContain(`#${a.id} (x) was approved, but it lapsed before your turn got to it`);
   });
 });
 

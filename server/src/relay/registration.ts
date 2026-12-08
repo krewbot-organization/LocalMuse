@@ -116,11 +116,12 @@ export class RelayRegistration {
   /**
    * Registers with a DeviceCheck token the Mac app made (POST /v1/register/device).
    * Refusals keep their code in the error's data.
-   * The proof of work is the attestation challenge's, over this assistant's ID.
+   * The proof of work is the attestation challenge's, over this assistant's ID. `voucher`: past the month's limit,
+   * the signed-in account's lm-gwvoucher for this aid.
    */
-  async registerDevice(deviceCheck: string): Promise<RelayStatus> {
+  async registerDevice(deviceCheck: string, voucher?: string): Promise<RelayStatus> {
     try {
-      await this.joinByDevice(deviceCheck);
+      await this.joinByDevice(deviceCheck, voucher);
     } catch (err) {
       // Kept like the Mac's own tries (the app shows why).
       this.d.attestation?.failed(err, true);
@@ -133,7 +134,7 @@ export class RelayRegistration {
    * The DeviceCheck join itself (`/v1/register/device` with the token; for an aid it registered before, a renewal:
    * no new identity); refusals as they come (Refused).
    */
-  async joinByDevice(deviceCheck: string): Promise<void> {
+  async joinByDevice(deviceCheck: string, voucher?: string): Promise<void> {
     const a = this.d.attestation;
     let answer: { attest?: string } | undefined;
     for (let attempt = 0; !answer; attempt++) {
@@ -142,6 +143,7 @@ export class RelayRegistration {
         answer = await this.post("/v1/register/device", {
           registration: await this.registration(),
           deviceCheck,
+          ...(voucher ? { voucher: { gateway: voucher } } : {}),
           ...(pow ? { challenge: pow.challenge, ...(pow.nonce ? { pow: { nonce: pow.nonce } } : {}) } : {}),
         });
       } catch (err) {

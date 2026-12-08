@@ -938,6 +938,10 @@ public struct RelayStatus: Codable, Hashable, Sendable {
         byDevice == true && registeredBy == nil && ["unavailable", "apple_unavailable"].contains(retry?.error ?? "")
     }
 
+    /// The Mac's own join was refused for the month's limit (its one new relay identity a month is used): a KrewBot
+    /// account it's signed in to can vouch for it.
+    public var pastMonthlyLimit: Bool { byDevice == true && registeredBy == nil && retry?.error == "device_limit" }
+
     /// Set to a relay but not joined it, and it won't join by itself (the month's limit, a token Apple didn't vouch
     /// for, no published Mac app): devices can't reach it away from home.
     public var needsJoining: Bool {
