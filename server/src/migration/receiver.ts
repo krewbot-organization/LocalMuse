@@ -15,6 +15,7 @@ import { AREAS, areaRoots, describe, listFiles, tableCounts, type Area, type Man
 import { runDiagnostics, type Check } from "./diagnostics.ts";
 import { checkSettings, type SettingsData } from "../settings/settings-file.ts";
 import { systemBin } from "../core/system-bin.ts";
+import { SCHEMA } from "../db/database.ts";
 
 const log = logger("transfer");
 export const TRANSFER_PORT = 47111;
@@ -96,7 +97,8 @@ export function receiveTransfer(o: ReceiverOptions): Promise<RunningApp> {
       try {
         switch (`${req.method} ${url.pathname}`) {
           case "GET /transfer/status":
-            return json({ state, error, checks: lastChecks });
+            // Its schema: a source on a newer one stops before copying a database this side couldn't open.
+            return json({ state, error, checks: lastChecks, schema: SCHEMA });
           case "PUT /transfer/files": {
             const area = url.searchParams.get("area") as Area;
             if (!AREAS.includes(area)) return json({ error: "bad area" }, 400);

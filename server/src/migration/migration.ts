@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { randomToken } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
 import { lowPriority } from "../core/low-priority.ts";
-import { kvGet, kvSet } from "../db/database.ts";
+import { SCHEMA, kvGet, kvSet } from "../db/database.ts";
 import { encodePairingLink, type PairingPayload } from "../protocol/http.ts";
 import type { MigrationStatus } from "../protocol/models.ts";
 import type { Services } from "../app.ts";
@@ -86,12 +86,15 @@ export const CLOUD_FAILED = {
   network: "Your Mac lost its connection during the move. Nothing changed. Try again.",
   update: "This version of KrewBot can't move to the cloud. Update KrewBot, then try again.",
   running: "A move is already running.",
+  outdated: "The cloud isn't up to date with this Mac's KrewBot yet. Nothing changed. Try again later.",
 } as const;
 
 /** The Mac couldn't reach the move's other end (the splice, the channel). */
 class LostConnection extends Error {}
 /** This KrewBot can't check the cloud's ticket (no or an old move key): only an update helps. */
 class CantCheckTicket extends Error {}
+/** The target runs an older KrewBot than this one: it couldn't open this database. */
+class TargetTooOld extends Error {}
 /** The person cancelled the running attempt: not a failure. */
 class Stopped extends Error {}
 
@@ -99,6 +102,8 @@ class Stopped extends Error {}
 export function cloudFailText(err: unknown): string {
   if (err instanceof CantCheckTicket) return CLOUD_FAILED.update;
   const msg = err instanceof Error ? err.message : String(err);
+  // A target from before it told its schema refuses the copy at its check, in its database's own words.
+  if (err instanceof TargetTooOld || /from a newer KrewBot/.test(msg)) return CLOUD_FAILED.outdated;
   if (err instanceof LostConnection || /^the move's connection/i.test(msg)) return CLOUD_FAILED.network;
   return CLOUD_FAILED.generic;
 }
@@ -822,6 +827,12 @@ export class Migration {
   private manifest?: Manifest;
 
   private async copy() {
+    // A target on an older schema couldn't open this database: stopped before anything is copied.
+    const { schema } = (await this.call("GET", "/transfer/status")) as { schema?: number };
+    if (schema !== undefined && schema < SCHEMA)
+      throw new TargetTooOld(
+        `The new server runs an older KrewBot (schema ${schema}, this one ${SCHEMA}): update its image, then try again`,
+      );
     this.set({ phase: "copying" });
     log.info("copying the data to the new server");
     this.manifest = await this.send(true);
