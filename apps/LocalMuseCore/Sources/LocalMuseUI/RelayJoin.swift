@@ -27,6 +27,9 @@ struct RelayJoinStep: View {
         if session.thisDeviceIsHost && !PublishedBuild.isPublished {
             return "This build of KrewBot can't connect through KrewBot's servers. Reach \(name) over your own tailnet instead (also in Settings → Advanced)."
         }
+        if canTryAgain, current?.pastMonthlyLimit == true {
+            return "This Mac was already set up with KrewBot this month. Your KrewBot account can vouch for it: try again."
+        }
         if session.thisDeviceIsHost, current?.retry?.error == "device_limit" {
             return "This Mac was already set up with KrewBot this month, so \(name) can't be reached through KrewBot yet. Reach it over your own tailnet meanwhile (also in Settings → Advanced)."
         }
@@ -34,9 +37,10 @@ struct RelayJoinStep: View {
         return "\(name) runs without the KrewBot Mac app, so it's reached on your home network or over Tailscale, not through KrewBot."
     }
 
-    /// The Mac running it couldn't reach Apple or the relay for its own join: it can try now.
+    /// The Mac running it couldn't reach Apple or the relay for its own join, or its KrewBot account can vouch for
+    /// it past the month's limit: it can try now.
     private var canTryAgain: Bool {
-        session.thisDeviceIsHost && current?.joinCanBeTriedNow == true
+        current.map(session.canJoinRelayNow) ?? false
     }
 
     var body: some View {
@@ -73,16 +77,16 @@ struct RelayJoinStep: View {
         .frame(maxWidth: 520, alignment: .leading)
     }
 
-    /// "Try again": the Mac's own join now, with a fresh DeviceCheck token (relay.registerDevice), not when its
-    /// next try is due.
+    /// "Try again": the Mac's own join now, with a fresh DeviceCheck token (relay.registerDevice) and past the
+    /// month's limit the account's voucher, not when its next try is due.
     private func tryAgain() {
+        guard let current else { return }
         retrying = true
         error = nil
         Task {
             defer { retrying = false }
             do {
-                let token = try await SystemAttestation().deviceCheckToken()
-                _ = try await session.relayRegisterDevice(deviceCheck: token.base64EncodedString())
+                _ = try await session.joinRelayNow(current)
                 onJoined()
             } catch AttestError.appleUnavailable {
                 // Apple's DeviceCheck couldn't be reached (its usual words say it finishes by itself: not here).
@@ -275,7 +279,7 @@ struct PairingFlow<Start: View>: View {
                 waitingForJoin = nil
             }
             // Its last try couldn't reach Apple or the relay: try now ("Setting up…"), not after the wait.
-            if !justTried, session.thisDeviceIsHost, status.joinCanBeTriedNow {
+            if !justTried, session.canJoinRelayNow(status) {
                 var trying = status
                 trying.retry = nil
                 joinStatus = status

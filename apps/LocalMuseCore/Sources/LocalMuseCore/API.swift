@@ -700,9 +700,12 @@ public extension Connection {
         try await call("relay.enroll", RelayEnrollParams(publicJwk: publicJWK, proof: proof))
     }
     /// The Mac running the server joins the relay with a DeviceCheck token (design §4). Refused with
-    /// RelayPassErrors.deviceLimit when this Mac already did this month.
-    func relayRegisterDevice(deviceCheck: String) async throws -> RelayStatus {
-        try await call("relay.registerDevice", ["deviceCheck": deviceCheck])
+    /// RelayPassErrors.deviceLimit when this Mac already did this month, unless `voucher` (the KrewBot account's for
+    /// this aid) comes along.
+    func relayRegisterDevice(deviceCheck: String, voucher: String? = nil) async throws -> RelayStatus {
+        var params = ["deviceCheck": deviceCheck]
+        if let voucher { params["voucher"] = voucher }
+        return try await call("relay.registerDevice", params)
     }
     /// The assistant's account: its owner, guests, the devices that came in through an account (host only).
     func accountStatus() async throws -> AssistantAccount { try await call("account.status") }

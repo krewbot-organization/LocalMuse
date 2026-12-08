@@ -2061,12 +2061,24 @@ public final class Session {
     }
 
     /// The Mac running it tries its own relay join now when the last try couldn't reach Apple or the relay
-    /// (`joinCanBeTriedNow`): at Add device and when it's back online. Quiet: nil when it didn't join (the server
-    /// keeps why, and its own next try).
+    /// (`joinCanBeTriedNow`), or was past the month's limit and this Mac is signed in to a KrewBot account: at Add
+    /// device and when it's back online. Quiet: nil when it didn't join (the server keeps why, and its own next try).
     @discardableResult public func joinRelayIfItCanNow() async -> RelayStatus? {
-        guard thisDeviceIsHost, let s = try? await relayStatus(), s.joinCanBeTriedNow,
-              let token = try? await SystemAttestation().deviceCheckToken() else { return nil }
-        return try? await relayRegisterDevice(deviceCheck: token.base64EncodedString())
+        guard let s = try? await relayStatus(), canJoinRelayNow(s) else { return nil }
+        return try? await joinRelayNow(s)
+    }
+
+    /// Whether the Mac running it can try its own relay join now (`joinRelayNow`).
+    public func canJoinRelayNow(_ s: RelayStatus) -> Bool {
+        thisDeviceIsHost && (s.joinCanBeTriedNow || (s.pastMonthlyLimit && KrewBotAccount.shared.signedIn))
+    }
+
+    /// The Mac running it joins the relay now with a fresh DeviceCheck token; past the month's limit, with the
+    /// voucher of the KrewBot account it's signed in to, for its assistant's aid.
+    public func joinRelayNow(_ s: RelayStatus) async throws -> RelayStatus {
+        let voucher = s.pastMonthlyLimit ? try await KrewBotAccount.shared.voucher(did: s.aid) : nil
+        let token = try await SystemAttestation().deviceCheckToken()
+        return try await conn().relayRegisterDevice(deviceCheck: token.base64EncodedString(), voucher: voucher)
     }
 
     public func setCheckIn(enabled: Bool? = nil, startHour: Int? = nil, endHour: Int? = nil, everyHours: Int? = nil) async throws {

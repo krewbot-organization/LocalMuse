@@ -132,6 +132,10 @@ final class PairingTests: XCTestCase {
         }
         XCTAssertFalse(try status(#"{"url":"wss://r","aid":"a","link":"off","byDevice":true}"#).joinCanBeTriedNow) // under way
         XCTAssertFalse(try status(#"{"url":"wss://r","aid":"a","link":"ready","registeredBy":"device","retry":{"at":1,"error":"unavailable"}}"#).joinCanBeTriedNow) // joined
+        // Past the month's limit: a KrewBot account the Mac is signed in to can vouch for it, so it can try again.
+        XCTAssertTrue(try status(failed("device_limit")).pastMonthlyLimit)
+        for code in ["unavailable", "device_banned", "bad_token"] { XCTAssertFalse(try status(failed(code)).pastMonthlyLimit, code) }
+        XCTAssertFalse(try status(#"{"url":"wss://r","aid":"a","link":"ready","registeredBy":"device","retry":{"at":1,"error":"device_limit"}}"#).pastMonthlyLimit)
     }
 
     /// A plain ws:// address is used only on this device: elsewhere the token would go in the clear, unpinned.

@@ -92,8 +92,9 @@ describe("relay registration", () => {
       data: { error: "rate_limited" },
     });
 
-    await t.host.call("relay.registerDevice", { deviceCheck: "dc-token" });
-    expect(relay.deviceRegistered).toContainEqual({ deviceCheck: "dc-token", aid });
+    // Past the month's limit, the Mac app signed in to a KrewBot account brings the account's voucher for the aid.
+    await t.host.call("relay.registerDevice", { deviceCheck: "dc-token", voucher: "lm-gwvoucher" });
+    expect(relay.deviceRegistered).toContainEqual({ deviceCheck: "dc-token", aid, voucher: { gateway: "lm-gwvoucher" } });
     for (let i = 0; i < 40 && (await t.host.call("relay.status", {})).link !== "ready"; i++) await Bun.sleep(50);
     expect(await t.host.call("relay.status", {})).toMatchObject({ link: "ready", registeredBy: "device" });
     expect(relay.linked).toContain(aid);

@@ -36,6 +36,6 @@ export async function eraseExpiredLocalCopy(o: {
   }
   if (movedAt === undefined) return "none";
   if (!localCopyExpired(movedAt, o.now ?? Date.now())) return "kept";
-  await eraseData(paths, o.secrets(), o.home ?? homedir());
+  await eraseData(paths, o.secrets(), o.home ?? homedir(), false); // the key moved with the assistant
   return "erased";
 }

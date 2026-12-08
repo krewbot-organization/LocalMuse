@@ -16,7 +16,7 @@ export async function standInRelay() {
     linked: [] as string[],
     refused: [] as string[],
     /** DeviceCheck tokens /register/device took (any non-empty token is good here). */
-    deviceRegistered: [] as Array<{ deviceCheck: string; aid: string }>,
+    deviceRegistered: [] as Array<{ deviceCheck: string; aid: string; voucher?: unknown }>,
     /** Refuse /register/device with this code (device_limit, …) once. */
     refuseNextDevice: undefined as string | undefined,
     /** The link needs a valid lm-attest in its hello (as the relay with ATTEST=required). */
@@ -162,6 +162,7 @@ export async function standInRelay() {
           deviceCheck?: string;
           challenge?: string;
           pow?: { nonce: string };
+          voucher?: unknown;
         };
         let devAid: string;
         try {
@@ -181,7 +182,7 @@ export async function standInRelay() {
           if (error === "identity_pool_full") return Response.json({ error }, { status: 429, headers: { "retry-after": "7200" } });
           return Response.json({ error }, { status: error === "apple_unavailable" ? 503 : error === "bad_token" ? 400 : 403 });
         }
-        relay.deviceRegistered.push({ deviceCheck: b.deviceCheck, aid: devAid });
+        relay.deviceRegistered.push({ deviceCheck: b.deviceCheck, aid: devAid, ...(b.voucher ? { voucher: b.voucher } : {}) });
         if (!relay.registered.some((r) => r.aid === devAid)) relay.registered.push({ aid: devAid });
         return Response.json({ aid: devAid, attest: await relay.issue(devAid, "devicecheck") });
       }

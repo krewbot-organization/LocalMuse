@@ -1066,9 +1066,15 @@ export const Methods = {
    * (design §4, "Device attestation"). Host only. Refused with the relay's code in the error's data; `device_limit`
    * and `bad_token` with ErrorCodes.DeviceLimit, `device_banned` with ErrorCodes.DeviceBanned (home network only),
    * `apple_unavailable` / `identity_pool_full` / `rate_limited` with ErrorCodes.TryLater (try again later).
+   * Past the month's limit, `voucher`: the KrewBot account the Mac app is signed in to vouches for this aid.
    */
   "relay.registerDevice": {
-    params: Type.Object({ deviceCheck: Type.String({ minLength: 1, maxLength: 8192, description: "A DeviceCheck token, base64" }) }),
+    params: Type.Object({
+      deviceCheck: Type.String({ minLength: 1, maxLength: 8192, description: "A DeviceCheck token, base64" }),
+      voucher: Type.Optional(
+        Type.String({ minLength: 1, maxLength: 8192, description: "The account's lm-gwvoucher for this aid, past the month's limit" }),
+      ),
+    }),
     result: RelayStatus,
   },
   "push.test": {
