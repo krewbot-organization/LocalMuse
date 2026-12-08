@@ -549,6 +549,10 @@ extension AccountTests {
         XCTAssertFalse(shown.needsPairing)
         XCTAssertFalse(shown.stopsRetrying)
         XCTAssertFalse(Routing.terminalRelayCodes.contains("not_starting"))
+        // Pairing again can't help it: the banner doesn't offer it.
+        XCTAssertTrue(shown.isNotStarting)
+        XCTAssertFalse(ConnectionError.relayUnreachable(RelayError.refused("asleep").localizedDescription).isNotStarting)
+        XCTAssertFalse(ConnectionError.unauthorized.isNotStarting)
     }
 
     // The cloud's new refusals, in words (`update_app` never reaches this app: it's for older builds).
