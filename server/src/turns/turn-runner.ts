@@ -433,6 +433,23 @@ export class TurnRunner {
     }
   }
 
+  /**
+   * At start: what was queued and never answered before the last stop (the queue lives in memory) runs now, as if
+   * nothing happened. A person's message runs on the Mac a turn KrewBot starts there would (the chat's), its time zone
+   * the user's. Again after another restart, until a reply answers it.
+   */
+  resumeQueued(): void {
+    for (const messages of this.chats.unansweredMessages()) {
+      const chatId = messages[0]!.chatId;
+      log.info("resuming queued messages", { chatId, n: messages.length });
+      const q = this.queues.get(chatId) ?? [];
+      for (const message of messages)
+        q.push(message.author === "user" ? { kind: "user", message, asker: this.chats.askerOf(chatId) } : { kind: "system", message });
+      this.queues.set(chatId, q);
+      if (!this.running.has(chatId) && !this.frozen && !this.shuttingDown) void this.drain(chatId);
+    }
+  }
+
   /** Resolves when the chat has no running or queued turn (used by tests and shutdown). */
   idle(chatId: string): Promise<void> {
     if (!this.running.has(chatId) && !this.queues.get(chatId)?.length) return Promise.resolve();

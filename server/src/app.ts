@@ -1645,6 +1645,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // its old one goes, unseen. Then those waiting for a slot get the free ones.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);
   if (!opts.standby) {
+    // What the chats' agents were still to answer runs first: the reruns below add their own.
+    services.turns.resumeQueued();
     services.turns.rerun(
       chats
         .unendedWorkers()

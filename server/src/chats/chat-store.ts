@@ -397,6 +397,30 @@ export class ChatStore {
     }
   }
 
+  /**
+   * After a restart: the messages each chat's agent was still to answer, oldest first, by chat (the turn queue lives
+   * in memory). Those after the chat's last reply or Start fresh: the person's, and the hidden ones KrewBot queued for
+   * the agent (an approval's go-ahead, a worker's report). A reply that ended in an error answered what came before
+   * it. Workers' chats rerun from their briefs instead.
+   */
+  unansweredMessages(): Message[][] {
+    const chats = this.db.query("SELECT id FROM chats WHERE parent_chat_id IS NULL").all() as Array<{ id: string }>;
+    const out: Message[][] = [];
+    for (const { id } of chats) {
+      const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 50").all(id) as Array<
+        MessageRow & { hidden: number }
+      >;
+      const left: Message[] = [];
+      for (const row of rows) {
+        const m = toMessage(row);
+        if (m.author === "agent" || m.parts.some((p) => p.type === "card" && p.card === "started_fresh")) break;
+        if (m.author === "user" || row.hidden) left.unshift(m);
+      }
+      if (left.length) out.push(left);
+    }
+    return out;
+  }
+
   // ---- checkpoints ----
 
   clearEngineSession(chatId: string, engine: string): void {
