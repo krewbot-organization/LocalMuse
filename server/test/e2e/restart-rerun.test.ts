@@ -107,7 +107,7 @@ test("resuming: only what's recent, and with guests here a person's message runs
   }
 }, 60_000);
 
-test("a Mac whose assistant moved to the cloud doesn't resume the copy's queue: the cloud does", async () => {
+test("a Mac whose assistant moved to the cloud resumes neither the copy's queue nor its workers: the cloud does", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "krewbot-moved-")));
   try {
     const first = await startTestServer({ onMac: false, home });
@@ -115,6 +115,7 @@ test("a Mac whose assistant moved to the cloud doesn't resume the copy's queue: 
       await first.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
       const chatId = (await first.host.call("chats.create", { title: "Moved" })).chat.id;
       first.app.services.chats.addMessage(chatId, "user", [{ type: "text", text: "queued before the move" }]);
+      first.app.services.chats.createWorker(chatId, "Count before the move");
       kvSet(
         first.app.services.db,
         MOVED_KEY,
@@ -130,8 +131,9 @@ test("a Mac whose assistant moved to the cloud doesn't resume the copy's queue: 
     }
     const t = await startTestServer({ onMac: false, home });
     try {
-      await Bun.sleep(1_000);
+      await Bun.sleep(6_000);
       expect(t.fake.mainRequests.some((r) => r.lastUser.includes("queued before the move"))).toBe(false);
+      expect(t.fake.mainRequests.some((r) => r.lastUser.includes("Count before the move"))).toBe(false); // nor its workers
     } finally {
       await t.stop();
     }

@@ -1651,11 +1651,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // Workers the last run cut off; a scheduled task's run comes back through its schedule instead, so
   // its old one goes, unseen. Then those waiting for a slot get the free ones.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);
-  if (!opts.standby) {
-    // What the chats' agents were still to answer runs first (queued before the reruns below add their own): not on a
-    // Mac whose assistant moved to the cloud (the cloud runs them), where it would do them twice.
-    if (!hasMoved(db))
-      void services.turns.resumeQueued().catch((err) => log.warn("couldn't resume the queued messages", { error: String(err) }));
+  // Not on a Mac whose assistant moved to the cloud: the cloud runs them, and here they'd be done twice.
+  if (!opts.standby && !hasMoved(db)) {
+    // What the chats' agents were still to answer runs first (queued before the reruns below add their own).
+    void services.turns.resumeQueued().catch((err) => log.warn("couldn't resume the queued messages", { error: String(err) }));
     services.turns.rerun(
       chats
         .unendedWorkers()
