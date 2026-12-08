@@ -92,6 +92,19 @@ public enum LocalNotifications {
         }
     }
 
+    /// As `deliver`, for one asked for from another device ("Remind me on my Mac"): false, and nothing delivered,
+    /// when notifications are off (said no to, then or before), so that device can say why.
+    public static func deliverUnlessOff(_ request: UNNotificationRequest, status: () async -> UNAuthorizationStatus = {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }) async -> Bool {
+        if await status() == .notDetermined {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        }
+        guard await status() != .denied else { return false }
+        try? await UNUserNotificationCenter.current().add(request)
+        return true
+    }
+
     /// Makes the pending reminder notifications of one assistant (`source`) match its schedules: one per upcoming fire
     /// time of each active reminder (iOS keeps at most 64 pending, so the soonest win; `limit` shares them out between
     /// several assistants). The other assistants' reminders are left alone; ones from before several are replaced.

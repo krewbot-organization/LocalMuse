@@ -168,4 +168,11 @@ final class NotificationRoutingTests: XCTestCase {
         // Closed before the tap: the main chat, where the assistant says what happened.
         XCTAssertEqual(PendingStep.next(action, mainChat: "main", state: .connected, browsers: []), .openChat("main"))
     }
+
+    /// "Remind me on my Mac" with the Mac's notifications off: nothing delivered, and it says so (the iPhone shows why).
+    func testARemindAskedFromElsewhereFailsWhenNotificationsAreOff() async {
+        let request = UNNotificationRequest(identifier: "r", content: UNMutableNotificationContent(), trigger: nil)
+        let delivered = await LocalNotifications.deliverUnlessOff(request, status: { .denied })
+        XCTAssertFalse(delivered)
+    }
 }
