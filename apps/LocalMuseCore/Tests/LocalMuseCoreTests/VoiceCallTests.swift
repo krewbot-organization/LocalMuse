@@ -147,6 +147,18 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(f.update(messages: m, approvals: decided, now: t0), [.turnDone])
     }
 
+    /// A spoken or tapped answer says "Okay." only once the approval is decided; a failed one says it couldn't.
+    @MainActor
+    func testAnApprovalAnswerSaysOkayOnlyOnceDecided() async {
+        struct Down: LocalizedError { var errorDescription: String? { "Not connected." } }
+        let ok = await VoiceCallController.answered(approve: true) {}
+        XCTAssertEqual(ok.line, "Okay.")
+        XCTAssertTrue(ok.decided)
+        let failed = await VoiceCallController.answered(approve: true) { throw Down() }
+        XCTAssertEqual(failed.line, "I couldn't answer that. Not connected.")
+        XCTAssertFalse(failed.decided)
+    }
+
     func testInterruptingDropsTheRestOfTheReply() {
         let t0 = Date(timeIntervalSince1970: 0)
         var f = CallFollower(chatId: "c1", after: nil)

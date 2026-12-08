@@ -154,9 +154,23 @@ public final class VoiceCallController {
     /// Tapping the approval on the call screen (the only way for an Ask-only one).
     public func decide(_ approve: Bool) {
         guard let a = approvalOnScreen, let session else { return }
-        approvalOnScreen = nil
-        if voiceApproval == a.id { voiceApproval = nil }
-        Task { try? await session.decide(a.id, approve: approve) }
+        Task {
+            let (line, decided) = await Self.answered(approve: approve) { try await session.decide(a.id, approve: approve) }
+            if decided {
+                if approvalOnScreen?.id == a.id { approvalOnScreen = nil }
+                if voiceApproval == a.id { voiceApproval = nil }
+            } else if audio != nil {
+                say(line)
+                phase = .speaking
+            }
+        }
+    }
+
+    /// What the call says once it answered an approval: "Okay." only once it's decided, else that it couldn't
+    /// (the card stays, to answer again).
+    static func answered(approve: Bool, _ decide: () async throws -> Void) async -> (line: String, decided: Bool) {
+        do { try await decide() } catch { return ("I couldn't answer that. \(error.localizedDescription)", false) }
+        return (approve ? "Okay." : "Okay, I won't.", true)
     }
 
     private func finish(_ message: String?) {
@@ -279,10 +293,18 @@ public final class VoiceCallController {
         guard let session, let chatId, let audio else { return }
         if let id = voiceApproval, let answer = VoiceAnswer.parse(text) {
             voiceApproval = nil
-            approvalOnScreen = nil
-            Task { try? await session.decide(id, approve: answer == .yes) }
-            say(answer == .yes ? "Okay." : "Okay, I won't.")
-            phase = .speaking
+            phase = .thinking
+            Task {
+                let (line, decided) = await Self.answered(approve: answer == .yes) { try await session.decide(id, approve: answer == .yes) }
+                guard self.audio === audio else { return } // the call ended meanwhile
+                if decided {
+                    if approvalOnScreen?.id == id { approvalOnScreen = nil }
+                } else {
+                    voiceApproval = id
+                }
+                say(line)
+                phase = .speaking
+            }
             return
         }
         waitingForReply = true
