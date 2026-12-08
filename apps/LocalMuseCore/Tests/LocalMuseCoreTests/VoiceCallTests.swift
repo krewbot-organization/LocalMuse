@@ -157,6 +157,14 @@ final class VoiceCallTests: XCTestCase {
         let failed = await VoiceCallController.answered(approve: true) { throw Down() }
         XCTAssertEqual(failed.line, "I couldn't answer that. Not connected.")
         XCTAssertFalse(failed.decided)
+        // Already decided (elsewhere): done, without the server's approval number.
+        let already = await VoiceCallController.answered(approve: false) {
+            throw ConnectionError.rpc(code: 409, message: "Approval #7 is already approved")
+        }
+        XCTAssertEqual(already.line, "Okay, I won't.")
+        XCTAssertTrue(already.decided)
+        let seen = await VoiceCallController.answered(approve: true, alreadyDecided: { true }) { throw Down() }
+        XCTAssertTrue(seen.decided)
     }
 
     func testInterruptingDropsTheRestOfTheReply() {
