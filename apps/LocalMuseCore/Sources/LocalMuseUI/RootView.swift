@@ -1359,15 +1359,18 @@ enum PairAgain {
 
 /// Before the server has said anything about itself (no server info yet, not even cached): a quiet wait instead of
 /// the main screen, which would flash before the first run takes over. Offline, it says why, with Retry
-/// (or Pair again).
+/// (or Pair again; for a hosted assistant that isn't starting, the Mac's "Use KrewBot on this Mac instead").
 public struct SessionLoadingView: View {
     let session: Session
     let onUnpair: (() -> Void)?
+    /// The Mac, when it doesn't run its own KrewBot: its "Run KrewBot on this Mac" (Settings' mode switch).
+    let onHostInstead: (() -> Void)?
     @State private var confirmPairAgain = false
 
-    public init(session: Session, onUnpair: (() -> Void)? = nil) {
+    public init(session: Session, onUnpair: (() -> Void)? = nil, onHostInstead: (() -> Void)? = nil) {
         self.session = session
         self.onUnpair = onUnpair
+        self.onHostInstead = onHostInstead
     }
 
     public var body: some View {
@@ -1384,6 +1387,10 @@ public struct SessionLoadingView: View {
                     } else if onUnpair != nil, !session.relayTryLater, !e.isNotStarting {
                         Button("Pair again") { confirmPairAgain = true }.buttonStyle(MuseSecondaryButtonStyle())
                     }
+                }
+                // Pair again can't help an assistant that isn't starting: the Mac can run its own instead (owner, 2026-12-08).
+                if e.isNotStarting, let onHostInstead {
+                    Button("Use KrewBot on this Mac instead", action: onHostInstead).buttonStyle(MuseQuietButtonStyle())
                 }
             } else {
                 ProgressView()
