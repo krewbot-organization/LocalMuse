@@ -84,9 +84,12 @@ The update server (`updates/`, the `krewbot-updates` Worker and R2 bucket) serve
 | `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent) |
 | `/models/llm/<file>.gguf` | "Run on this Mac"'s model weights, uploaded once and never changed. After adding a model to `server/src/runtime/local/models.ts`, add it to `.github/workflows/upload-local-models.yml` and run that workflow: it copies the file from its publisher and checks its SHA-256 |
 
-A Mac reads its channel's feed (`KrewBot.updateChannel`: `dev`, `beta` or `prod`). On its first launch it picks
-the most stable channel whose feed already lists its own version: from krewbot.com that's prod, from the beta link
-beta, from a GitHub pre-release dev. **Settings → Advanced → About → Updates** changes it. A Mac that moves to a
+A Mac reads its channel's feed (`KrewBot.updateChannel`: `dev`, `beta` or `prod`). On its first launch it compares
+its own version with each feed's current one: at most prod's → prod, else at most beta's → beta, else dev (a GitHub
+pre-release newer than both). A Mac saved as `dev` before this rule is decided again once (prod when its version is
+at most prod's, `KrewBot.updateChannelDecidedByVersion` records it). Until the channel is decided no update check runs:
+a feed that doesn't answer, or answers 404, means the next launch (or Check for Updates…) tries again.
+**Settings → Advanced → About → Updates** changes it. A Mac that moves to a
 less advanced channel stays on its newer version until that channel catches up.
 
 ## Local models

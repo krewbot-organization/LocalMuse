@@ -102,6 +102,11 @@ public enum AttestError: Error, Equatable, Sendable, LocalizedError {
         "Lost every device signed in to your KrewBot account? Write to \(supportContact)."
     }
 
+    /// A forgotten passcode on a hosted assistant: there's no machine of the person's to reset it on, so support does.
+    public static var hostedPasscodeReset: String {
+        "Contact KrewBot support at \(supportContact) to reset your passcode."
+    }
+
     /// How a device is added to (or paired again with) a hosted assistant: it signs in with Apple, or
     /// another of the owner's devices, Mac or iPhone, shows a code.
     public static var hostedAddDevice: String {

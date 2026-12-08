@@ -544,7 +544,15 @@ This document records every decision from the two design interviews (2026-11-05 
   10 min), a heartbeat at the next beat, an idle hand-over after another window. `lm-heartbeat` goes every 60 s
   while up (not once handed over), each timed from the last, so a resumed machine sends one rather than the
   ones it missed while frozen; the first one after OpenCode's free models refused a turn carries
-  `freeLimit: true` (optional; the gateway warns the owner). `lm-devices {dids, names?, removed?, guests?, assistantName?}` is the relay device list, sent on
+  `freeLimit: true` (optional; the gateway warns the owner). Two optional asks ride a heartbeat's answer (older
+  gateways never send them, older servers ignore them): `handOver: "hours"` (also on an up report's answer) means
+  the month's hours are used up: the server tells every device as a wake refused for the monthly limit does
+  ("Monthly limit reached. Resets on Jan 1.", the day from the answer's `hours.resetsAt` when it's there; an
+  `alert` and a note in the main chat, once per month), then makes the idle hand-over at once, even with work
+  running or due (that work freezes with the machine); the gateway suspends the machine itself if none comes.
+  `passcodeReset: "<id>"` means the owner asked KrewBot support to reset the passcode: the server forgets it as
+  `krewbot passcode reset` does (a notice in the main chat), once per id, and its heartbeats carry
+  `passcodeReset: "<id>"` back until the answer no longer asks. `lm-devices {dids, names?, removed?, guests?, assistantName?}` is the relay device list, sent on
   start and on resume (the **up report**, even when nothing changed) and on every add or remove, so the
   gateway wakes the machine only for current devices. It lists, as `removed`, the keys removed from its
   KrewBot accounts (a join's wake is refused for them) and, as `guests`, the accounts it's shared with (whose
@@ -2780,7 +2788,9 @@ key is a new relay identity, which Apple allows once a month.
   miss means a wait: 1, 5, 15, then 60 minutes. Every miss is logged and posts a Feed alert to all
   devices. A right code resets the count.
 - **Forgotten passcode.** Reset it only on the host: `krewbot passcode reset` there, or through
-  `docker exec`. There's no reset from a phone or through the assistant.
+  `docker exec`. There's no reset from a phone or through the assistant. A hosted assistant's owner has no
+  host: KrewBot support (info@krewbot.com) resets it through the gateway (`passcodeReset`, above), after
+  confirming it's the owner; the apps' passcode screen names that address on a hosted assistant.
 - **The host is trusted.** The CLI and hand edits of settings.json on the host don't need the passcode.
   When a critical change is made that way, a Feed notice goes to all devices. Not for a pairing code
   (2026-11-13): it changes nothing by itself, and one is made on every QR refresh, every `krewbot pair`

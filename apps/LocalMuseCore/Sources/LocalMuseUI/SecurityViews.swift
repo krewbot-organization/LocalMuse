@@ -210,7 +210,7 @@ struct AppLock: ViewModifier {
     /// Where a forgotten passcode is reset: on the server's own machine, or (hosted) by KrewBot support.
     private var forgotHelp: String {
         session.isHosted
-            ? "Contact KrewBot support to reset your passcode."
+            ? AttestError.hostedPasscodeReset
             : "On the computer running KrewBot, run `krewbot passcode reset`, then set a new passcode."
     }
 

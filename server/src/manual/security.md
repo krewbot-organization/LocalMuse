@@ -89,8 +89,8 @@ installs, full access, vault secrets) is on the `access` page.
 - **New devices:** an iPhone paired while no passcode is set (even during the first run) posts "Set a
   passcode? Without one, anyone holding your unlocked phone can approve things."
 - **A forgotten passcode** can only be reset on the machine running KrewBot, with `krewbot passcode reset`.
-  Neither you nor a phone can reset it. A hosted assistant's user has no such machine and their KrewBot
-  account can't reset it yet: tell them to contact KrewBot support.
+  Neither you nor a phone can reset it. A hosted assistant's user has no such machine: tell them to contact
+  KrewBot support at info@krewbot.com, who can reset it for them.
 - **Erasing everything** is only in the apps' Settings (Advanced → Danger zone), and the user types "erase"
   to confirm; you have no tool for it. It deletes all of KrewBot's data on the server (chats, memory,
   workspace, skills, Spaces, settings, secrets, the vault, accounts, paired devices), then KrewBot starts again

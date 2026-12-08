@@ -214,7 +214,7 @@ _Ask:_ "Which model provider should the assistant use?"
    ```
 
    A forgotten passcode can be reset only on this machine: `krewbot passcode reset`. (A hosted assistant's
-   user has no such machine: KrewBot support resets it.)
+   user has no such machine: KrewBot support, info@krewbot.com, resets it.)
 
 4. _Ask_ whether they want to share their conversations with the KrewBot team to help improve it
    (secrets and personal details like names, emails and phone numbers are hidden first; an anonymous ID per install). The default is no: change
@@ -457,7 +457,7 @@ What is **not** in `settings.json`:
 
   | Key | Default | What |
   | --- | --- | --- |
-  | `KrewBot.updateChannel` | decided at the first update check | `dev`, `beta` or `prod`: the feed this Mac updates from ([releasing.md](docs/releasing.md)) |
+  | `KrewBot.updateChannel` | decided before the first update check, by version | `dev`, `beta` or `prod`: the feed this Mac updates from ([releasing.md](docs/releasing.md)) |
 
 ## Command reference
 

@@ -237,6 +237,48 @@ describe("deleted with its account", () => {
   }, 30_000);
 });
 
+describe("asked by the gateway", () => {
+  test("out of this month's hours: the devices are told as for a refused wake, then the hand-over at once, though busy", async () => {
+    const { gw, files } = await machineFiles(1);
+    // A long idle window: only the gateway's ask can bring the hand-over.
+    const t = await startTestServer({ onMac: false, ...files, idleMs: 600_000, heartbeatMs: 1100 });
+    try {
+      await until("a heartbeat", () => gw.of("lm-heartbeat").length > 0);
+      t.app.services.clock.hold("a long task");
+      const text = "Monthly limit reached. Resets on Jan 1.";
+      const alert = t.host.waitFor((e) => e.type === "alert" && e.body === text, 20_000);
+      gw.heartbeatAnswer = { handOver: "hours", hours: { used: 290, budget: 232, resetsAt: Date.UTC(2027, 0, 1) / 1000 } };
+      await alert;
+      const [idle] = await until("the hand-over", () => gw.of("lm-idle").length > 0 && gw.of("lm-idle"), 20_000);
+      expect(idle).toMatchObject({ aid: gw.assistant.aid, generation: 1 });
+      // Said goodnight: the devices are gone; the main chat holds the notice, once.
+      const { messages } = t.app.services.chats.listMessages(t.mainChatId);
+      expect(JSON.stringify(messages).split(text)).toHaveLength(2);
+    } finally {
+      await t.stop();
+      gw.stop();
+    }
+  }, 30_000);
+
+  test("a passcode reset: forgotten as `krewbot passcode reset` does, said back on the next heartbeat", async () => {
+    const { gw, files } = await machineFiles(1);
+    const t = await startTestServer({ onMac: false, ...files, heartbeatMs: 1100 });
+    try {
+      await t.host.call("passcode.set", { code: "1234" });
+      expect(t.app.services.passcode.isSet).toBe(true);
+      await until("a heartbeat", () => gw.of("lm-heartbeat").length > 0);
+      gw.heartbeatAnswer = { passcodeReset: "reset-1" };
+      await until("said back", () => gw.of("lm-heartbeat").some((c) => c.passcodeReset === "reset-1"), 20_000);
+      expect(t.app.services.passcode.isSet).toBe(false);
+      const { messages } = await t.host.call("messages.list", { chatId: t.mainChatId });
+      expect(JSON.stringify(messages)).toContain("The passcode was reset by KrewBot support.");
+    } finally {
+      await t.stop();
+      gw.stop();
+    }
+  }, 30_000);
+});
+
 describe("Add device on a hosted assistant", () => {
   test("Owner devices make codes; a guest's device (another Apple ID) can't, and is listed as a guest", async () => {
     const owner = "O".repeat(43);

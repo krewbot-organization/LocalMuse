@@ -101,6 +101,8 @@ export interface FakeGateway {
   /** Added to its answers, as the gateway's parking adds them: `{parksAt, parkNoticeAt}`, `{parkedSince}`. */
   idleAnswer: Record<string, unknown>;
   devicesAnswer: Record<string, unknown>;
+  /** Added to heartbeat answers (`handOver`, `passcodeReset`, `hours`). */
+  heartbeatAnswer: Record<string, unknown>;
   of(kind: MessageKind): Claims[];
   stop(): void;
 }
@@ -126,6 +128,7 @@ export function startFakeGateway(assistant: HostedAssistant): FakeGateway {
     failGoodbyes: 0,
     idleAnswer: {},
     devicesAnswer: {},
+    heartbeatAnswer: {},
     of: (kind) => g.messages.filter((m) => m.kind === kind).map((m) => m.claims),
     stop: () => void server.stop(true),
   };
@@ -146,7 +149,7 @@ export function startFakeGateway(assistant: HostedAssistant): FakeGateway {
       if (kind === "lm-heartbeat") {
         lastHeartbeat = claims.iat;
         g.messages.push({ kind, claims });
-        return Response.json(g.goodbye ? { goodbye: true } : {});
+        return Response.json({ ...(g.goodbye ? { goodbye: true } : {}), ...g.heartbeatAnswer });
       }
       if (nonces.has(claims.nonce as string)) return refuse(kind, "replayed");
       nonces.add(claims.nonce as string);

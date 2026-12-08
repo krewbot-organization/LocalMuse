@@ -38,6 +38,11 @@ export interface WakeClock {
   userAction(): void;
   /** How many devices are connected now (the server's own sockets and relay sessions). */
   devicesConnected(count: number): void;
+  /**
+   * The gateway asks for the idle hand-over now (this month's hours are used up): a hosted machine hands over at
+   * once, whatever is running or due. Nothing elsewhere.
+   */
+  handOverNow?(): void;
 }
 
 /**
@@ -239,6 +244,8 @@ export class GatewayClock extends WakeRecord implements WakeClock {
   private waitedFor?: number;
   /** Devices connected now; none until one connects (a timer wake has nobody). */
   private connected = 0;
+  /** A hand-over on its way: a second one (another answer asking for it) waits for its outcome. */
+  private handingOver = false;
 
   constructor(private readonly o: GatewayClockOptions) {
     super();
@@ -388,10 +395,32 @@ export class GatewayClock extends WakeRecord implements WakeClock {
     return true;
   }
 
-  private async askToSleep(): Promise<void> {
-    if (this.stopped || this.busy().length || this.replaced(this.o.gateway.stopped)) return;
+  /**
+   * The gateway asks for the hand-over now (the month's hours are used up; it suspends the machine itself a little
+   * later if none comes): the usual one at once, even with work running or due. Running work freezes with the
+   * machine, as work that starts while asking already does, and carries on if it's woken again.
+   */
+  handOverNow(): void {
+    if (this.stopped || this.asleep) return;
+    log.info("the gateway asks for the hand-over now: this month's hours are used up");
+    clearTimeout(this.timer);
+    void this.askToSleep(true);
+  }
+
+  private async askToSleep(now = false): Promise<void> {
+    if (this.handingOver) return;
+    this.handingOver = true;
+    try {
+      await this.handOver(now);
+    } finally {
+      this.handingOver = false;
+    }
+  }
+
+  private async handOver(now: boolean): Promise<void> {
+    if (this.stopped || this.asleep || (!now && this.busy().length) || this.replaced(this.o.gateway.stopped)) return;
     const due = this.nextDue();
-    if (due && due.at - (this.o.now ?? Date.now)() < DUE_SOON_MS && this.waitedFor !== due.at) {
+    if (!now && due && due.at - (this.o.now ?? Date.now)() < DUE_SOON_MS && this.waitedFor !== due.at) {
       this.waitedFor = due.at;
       log.info("work due now: running it before handing over", { owner: due.owner });
       this.arm();

@@ -190,4 +190,9 @@ final class UXReviewTests: XCTestCase {
         #endif
         XCTAssertEqual(AttestError.lostOnlyDevice, "Lost every device signed in to your KrewBot account? Write to info@krewbot.com.")
     }
+
+    /// A hosted assistant's forgotten passcode names where to write: support resets it (there's no machine of theirs).
+    func testAHostedForgottenPasscodeNamesTheSupportAddress() {
+        XCTAssertEqual(AttestError.hostedPasscodeReset, "Contact KrewBot support at info@krewbot.com to reset your passcode.")
+    }
 }
