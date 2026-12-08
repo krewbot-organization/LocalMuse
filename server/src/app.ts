@@ -138,7 +138,7 @@ import { skillTools } from "./mcp/tools/skills.ts";
 import { vaultTools } from "./mcp/tools/vault.ts";
 import { Vault } from "./vault/vault.ts";
 import { Connectors } from "./connectors/connectors.ts";
-import { Browsers, VIEWPORT } from "./browser/browsers.ts";
+import { Browsers, HOLD_MS, VIEWPORT } from "./browser/browsers.ts";
 import { FfmpegScreenVideo } from "./browser/screen-video.ts";
 import { BrowserMachines, netdAllow } from "./browser/browser-machine.ts";
 import { ThrottleMeter } from "./core/throttle.ts";
@@ -956,6 +956,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
         {
           hidden: true,
         },
+      ),
+    onChallengeExpired: (b) =>
+      void services.turns.sendSystem(
+        b.chatId,
+        `Nobody solved the bot check in browser ${b.id} (${b.url}) within ${HOLD_MS / 60_000} minutes, so its page was closed. Tell the user that step didn't happen, and ask whether to try again.`,
+        { hidden: true },
       ),
   });
   // Proof of concept: browser-harness drives the pages, through this gate, when it's installed on this Mac.

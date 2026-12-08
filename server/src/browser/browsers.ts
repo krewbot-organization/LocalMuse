@@ -117,6 +117,8 @@ export interface BrowsersOptions {
   hosted?: () => boolean;
   /** A bot check the user solved is gone: the agent is told and carries on. */
   onChallengeCleared?: (b: BrowserInfo) => void;
+  /** A bot check nobody solved closed with its hold: the agent is told, to tell the user. */
+  onChallengeExpired?: (b: BrowserInfo) => void;
   /** The user gave the browser back: its "I need you in the browser" cards (message ids) are done. */
   onCardsDone?: (messageIds: string[]) => void;
   /** How often a bot check is looked at while the user solves it. */
@@ -914,7 +916,9 @@ export class Browsers {
       const waiting = (b.takenOver && !b.challenge) || watched(b) || (b.heldUntil ?? 0) > now;
       if (b.lastUsedAt < cutoff && !waiting) {
         log.info("closing idle browser", { id: b.id });
+        const unsolved = b.challenge ? this.info(b) : undefined;
         await this.close(b.id);
+        if (unsolved) this.o.onChallengeExpired?.(unsolved);
       }
     }
     await this.stopIfUnused();

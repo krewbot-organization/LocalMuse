@@ -6,11 +6,12 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Browsers } from "../../src/browser/browsers.ts";
+import { Browsers, HOLD_MS } from "../../src/browser/browsers.ts";
 import { CdpError } from "../../src/browser/cdp.ts";
 import { type Engine, freeLoopbackPort, launchChrome } from "../../src/browser/chrome.ts";
 import type { Tab } from "../../src/browser/tab.ts";
 import type { EventHub } from "../../src/core/events.ts";
+import type { BrowserInfo } from "../../src/protocol/models.ts";
 import { workerMayOpen } from "../../src/mcp/tools/browser.ts";
 import { treeOf } from "../../src/turns/process-tree.ts";
 import { alive, fakeChrome } from "../support/fake-chrome.ts";
@@ -124,3 +125,30 @@ test("a page whose close hangs: overlapping sweeps close it once, and its frozen
   expect(browsers.list()).toEqual([]);
   await until("all of Chrome's processes gone", () => tree.every((p) => !alive(p)), 5_000);
 }, 20_000);
+
+test("a bot check nobody solved closes with its hold, and the agent is told so", async () => {
+  let now = 1_000_000;
+  const expired: BrowserInfo[] = [];
+  const b = new Browsers({
+    profileDir: join(dir, "challenge"),
+    events,
+    now: () => now,
+    idleMs: 1000,
+    launch: async () => fakeEngine(),
+    reveal: async () => {},
+    challengePollMs: 60 * 60_000, // never looked at again here
+    onChallengeExpired: (x) => void expired.push(x),
+  });
+  const { id } = await b.openPage("chat", "about:blank");
+  await b.pauseForChallenge(id, "recaptcha");
+  const sweep = () => (b as unknown as { sweep(): Promise<void> }).sweep();
+  now += 10 * 60_000;
+  await sweep();
+  expect(b.list().map((x) => x.id)).toEqual([id]); // still held for the user
+  expect(expired).toEqual([]);
+  now += HOLD_MS;
+  await sweep();
+  expect(b.list()).toEqual([]);
+  expect(expired.map((x) => [x.id, x.chatId])).toEqual([[id, "chat"]]);
+  await b.stop();
+});
