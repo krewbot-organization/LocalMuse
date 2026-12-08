@@ -1,8 +1,9 @@
 // Web search (feed-design.md, approved changes): the model provider's built-in search, run by our own
 // small backend through the key proxy, so the server sees every result (Feed posts about a web page must
-// cite a URL from these results). A provider without built-in search (the ChatGPT plan, OpenRouter, the free
-// models) searches with Exa, which needs no key (owner's choice, 2026-12-01). Tavily is the fallback when its
-// key is saved. Search is in the Allow tier, disclosed: Settings names the service.
+// cite a URL from these results). The order (owner, 2026-12-08): Tavily when its key is saved, then the
+// provider's own search, then Exa, which needs no key; a failure moves to the next. The ChatGPT plan searches
+// through OpenCode's ChatGPT sign-in; OpenRouter and the free models have no search of their own. Search is in
+// the Allow tier, disclosed: Settings names the service.
 //
 // The Claude subscription is the exception (approved 2026-11-08): Anthropic takes that token only from
 // Claude Code itself, so the Claude engine searches with Claude Code's built-in WebSearch, and the engine
@@ -39,6 +40,10 @@ export interface WebSearchDeps {
   tavilyUrl?: string;
   /** Exa's MCP server (tests point it at a fake). */
   exaUrl?: string;
+  /** The ChatGPT plan's sign-in as OpenCode keeps it. Never renewed here: a renewal would sign OpenCode out. */
+  chatgptSignIn?(): Promise<{ access: string } | undefined>;
+  /** ChatGPT's origin (tests point it at a fake). */
+  chatgptUrl?: string;
 }
 
 type Native = (query: string) => Promise<SearchOutcome>;
@@ -48,33 +53,31 @@ export class WebSearch {
 
   /** The service searches go to, as named in Settings, or undefined when there's none. */
   service(): string | undefined {
-    if (this.inEngine() || this.native()) return NATIVE_LABEL[this.d.provider()!];
-    return "Exa";
+    if (this.inEngine()) return NATIVE_LABEL[this.d.provider()!];
+    if (this.d.hasTavilyKey()) return "Tavily";
+    return this.native() ? NATIVE_LABEL[this.d.provider()!] : "Exa";
   }
 
   async search(query: string): Promise<SearchOutcome> {
     // Our web_search isn't offered on the Claude engine; this only answers a call that slips through.
     if (this.inEngine()) throw new Error("With a Claude subscription, search with your built-in WebSearch tool instead.");
-    const native = this.native();
-    if (native) {
-      try {
-        return await native(query);
-      } catch (err) {
-        if (!(await this.d.tavilyKey())) throw err;
-        log.warn("built-in search failed; using Tavily", { error: String(err) });
-      }
-    }
-    if (!native) {
-      try {
-        return await this.exa(query);
-      } catch (err) {
-        if (!(await this.d.tavilyKey())) throw err;
-        log.warn("Exa search failed; using Tavily", { error: String(err) });
-      }
-    }
     const key = await this.d.tavilyKey();
-    if (!key) throw new Error("Web search failed. Try again in a moment.");
-    return this.tavily(query, key);
+    const native = this.native();
+    const tries: Native[] = [
+      ...(key ? [(q: string) => this.tavily(q, key)] : []),
+      ...(native ? [native] : []),
+      (q: string) => this.exa(q),
+    ];
+    let first: unknown;
+    for (const run of tries) {
+      try {
+        return await run(query);
+      } catch (err) {
+        first ??= err;
+        log.warn("search failed; trying the next service", { error: String(err) });
+      }
+    }
+    throw first; // the first choice's error says the most
   }
 
   /** Searches run in the engine, as Claude Code's WebSearch (the Claude subscription). */
@@ -91,10 +94,12 @@ export class WebSearch {
         return (q) => this.anthropic(q, model);
       case "openai":
         return (q) => this.openai(q, model);
+      case "chatgpt-subscription":
+        return this.d.chatgptSignIn ? (q) => this.chatgpt(q, model) : undefined;
       case "google":
         return (q) => this.gemini(q, model);
       default:
-        return undefined; // the ChatGPT plan, OpenRouter, the free models: Exa
+        return undefined; // OpenRouter, the free models: Exa
     }
   }
 
@@ -142,17 +147,47 @@ export class WebSearch {
       { model, tools: [{ type: "web_search" }], input: `Search the web for: ${query}` },
       (token) => ({ authorization: `Bearer ${token}` }),
     );
-    const results: SearchResult[] = [];
-    let summary = "";
-    for (const item of r.output ?? []) {
-      if (item.type !== "message") continue;
-      for (const c of item.content ?? []) {
-        if (c.type !== "output_text") continue;
-        summary += c.text ?? "";
-        for (const a of c.annotations ?? []) if (a.type === "url_citation" && a.url) results.push({ title: a.title ?? a.url, url: a.url });
+    return responsesOutcome(r.output ?? [], NATIVE_LABEL.openai);
+  }
+
+  /** The ChatGPT plan's web search: the Codex backend's Responses API, called as Codex calls it. It only streams. */
+  private async chatgpt(query: string, model: string): Promise<SearchOutcome> {
+    const access = (await this.d.chatgptSignIn!())?.access;
+    if (!access) throw new Error("ChatGPT search failed: not signed in.");
+    const res = await fetch(`${this.d.chatgptUrl ?? PROVIDERS["chatgpt-subscription"].upstream}/backend-api/codex/responses`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "text/event-stream",
+        authorization: `Bearer ${access}`,
+        "chatgpt-account-id": accountId(access),
+        originator: "codex_cli_rs",
+        version: "1.0.0",
+      },
+      body: JSON.stringify({
+        model,
+        instructions: "Search the web, then answer in a few lines.",
+        input: [{ role: "user", content: [{ type: "input_text", text: `Search the web for: ${query}` }] }],
+        tools: [{ type: "web_search" }],
+        stream: true,
+        store: false,
+      }),
+    });
+    const raw = await res.text();
+    if (!res.ok) throw new Error(`ChatGPT search failed (${res.status}): ${raw.slice(0, 300)}`);
+    const output: unknown[] = [];
+    for (const line of raw.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      let e: { type?: string; item?: unknown; response?: { error?: { message?: string } } };
+      try {
+        e = JSON.parse(line.slice(5));
+      } catch {
+        continue;
       }
+      if (e.type === "response.output_item.done") output.push(e.item);
+      if (e.type === "response.failed") throw new Error(`ChatGPT search failed: ${e.response?.error?.message ?? "unknown error"}`);
     }
-    return { service: NATIVE_LABEL.openai, results: dedupe(results), ...(summary.trim() ? { summary: summary.trim() } : {}) };
+    return responsesOutcome(output, NATIVE_LABEL["chatgpt-subscription"]);
   }
 
   /** Gemini's Google Search grounding. Its links are redirects, resolved here to the real page. */
@@ -225,7 +260,7 @@ export class WebSearch {
 
 const NATIVE_LABEL: Record<ProviderId, string> = {
   "claude-subscription": "Anthropic web search",
-  "chatgpt-subscription": "Exa",
+  "chatgpt-subscription": "OpenAI web search",
   anthropic: "Anthropic web search",
   openai: "OpenAI web search",
   google: "Google Search (Gemini)",
@@ -267,6 +302,30 @@ export function normalizeUrl(raw: string): string | undefined {
   let s = `${u.hostname}${u.port ? `:${u.port}` : ""}${u.pathname.replace(/\/+$/, "")}${u.search}`;
   if (!s) s = u.hostname;
   return s;
+}
+
+/** A Responses API answer's output items: its text is the summary, its URL citations the results. */
+function responsesOutcome(output: any[], service: string): SearchOutcome {
+  const results: SearchResult[] = [];
+  let summary = "";
+  for (const item of output) {
+    if (item?.type !== "message") continue;
+    for (const c of item.content ?? []) {
+      if (c.type !== "output_text") continue;
+      summary += c.text ?? "";
+      for (const a of c.annotations ?? []) if (a.type === "url_citation" && a.url) results.push({ title: a.title ?? a.url, url: a.url });
+    }
+  }
+  return { service, results: dedupe(results), ...(summary.trim() ? { summary: summary.trim() } : {}) };
+}
+
+/** The ChatGPT account an access token is for: a claim in the token, where Codex reads it. */
+function accountId(access: string): string {
+  try {
+    return JSON.parse(Buffer.from(access.split(".")[1] ?? "", "base64url").toString())["https://api.openai.com/auth"]?.chatgpt_account_id ?? "";
+  } catch {
+    return "";
+  }
 }
 
 function dedupe(results: SearchResult[]): SearchResult[] {

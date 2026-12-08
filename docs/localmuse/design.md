@@ -1443,8 +1443,13 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
     free models) searches with Exa's free MCP server, which needs no key.** The ChatGPT plan searched only
     with a Tavily key, so the agent asked for one mid-task. OpenCode's own `websearch` tool is no longer
     offered: `web_search` is the one search tool.
-  - The fallback is Tavily if its key is added. It backs `web_search` only, so it isn't used with a
-    Claude subscription.
+  - **Owner's choice 2026-12-08: the order is Tavily (once its key is added), then the provider's own
+    search, then Exa; each failure moves to the next.** The ChatGPT plan's own search is OpenAI's
+    `web_search` on the Codex backend (chatgpt.com), with the plan's sign-in as OpenCode keeps it: read
+    from OpenCode, never renewed by us (a renewal would sign OpenCode out). It runs on the fast model and
+    uses the plan's usage, the Feed's news pass included; Settings calls it "OpenAI web search". Hosted
+    assistants share two outbound IPs, so keyless Exa's per-IP quota was shared by every hosted ChatGPT plan.
+  - Tavily backs `web_search` only, so it isn't used with a Claude subscription.
   - Search is in the **Allow** tier, with disclosure: Settings names the service, and news posts show their
     query.
   - Chats can use it too.

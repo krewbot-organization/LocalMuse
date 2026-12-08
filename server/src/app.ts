@@ -1838,6 +1838,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     hasTavilyKey: () => settings.hasTavilyKey,
     tavilyUrl: opts.tavilyUrl,
     ...(opts.exaUrl ? { exaUrl: opts.exaUrl } : {}),
+    chatgptSignIn: async () => (await opencode.signIns())[0]?.value,
   });
   mcp.register(
     ...chatSearchTools(chats),

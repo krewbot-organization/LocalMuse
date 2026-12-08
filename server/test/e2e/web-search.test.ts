@@ -27,7 +27,7 @@ const tavily = {
 
 // The Claude subscription (Claude engine): Claude Code's own WebSearch (approved 2026-11-08).
 let t: TestServer;
-// An API key (OpenCode engine): KrewBot's web_search tool, with Tavily as the fallback.
+// An API key (OpenCode engine): KrewBot's web_search tool; Tavily first once its key is saved.
 let api: TestServer;
 beforeAll(async () => {
   [t, api] = await Promise.all([
@@ -124,7 +124,7 @@ describe("web search with an API key", () => {
     expect(api.fake.searches[0]!.headers["x-api-key"]).toBe(REAL_TOKEN);
   }, 60_000);
 
-  test("Tavily: the fallback when the built-in search fails, once its key is saved", async () => {
+  test("Tavily: first once its key is saved", async () => {
     api.fake.searchResults = () => {
       throw new Error("down");
     };
@@ -132,7 +132,7 @@ describe("web search with an API key", () => {
     expect(textOf(await api.ask(api.mainChatId, "search"))).toContain("Search failed (500)");
 
     const { info } = await api.host.call("settings.setSearchKey", { service: "tavily", key: "tvly-test-key-123" });
-    expect(info.webSearch).toEqual({ service: "Anthropic web search", tavilyKey: true });
+    expect(info.webSearch).toEqual({ service: "Tavily", tavilyKey: true });
     api.fake.enqueue({ tools: [apiSearch("q2")] }, (req) => ({ text: req.toolResults[0]!.text }));
     expect(textOf(await api.ask(api.mainChatId, "search again"))).toContain(
       "Searched with Tavily for “q2”.\n1. Tavily result\n   https://tavily-found.example.com/a\n   Some text",
