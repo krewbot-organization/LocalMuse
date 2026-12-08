@@ -105,6 +105,8 @@ export async function startTestServer(
     /** A hosted machine's heartbeat interval (default 60 s). */
     heartbeatMs?: number;
     stuck?: AppOptions["stuck"];
+    /** The volume's free space as the disk reserve sees it (default: the real disk's). */
+    statfs?: AppOptions["statfs"];
     /** The container's engine user (design §6); the engines would start through sudo as it. */
     engineUser?: AppOptions["engineUser"];
     /** OpenCode's options (e.g. a short guard check-in window). */
@@ -198,6 +200,7 @@ export async function startTestServer(
     githubApi: opts.githubApi,
     onMac,
     interfaces: opts.interfaces,
+    ...(opts.statfs ? { statfs: opts.statfs } : {}),
     // Never the live relay from tests: a test that wants one sets relay.url.
     defaultRelayUrl: null,
     // Nor the live telemetry ingestor.

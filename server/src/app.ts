@@ -104,6 +104,7 @@ import { MacSleep, RESUME_PROMPT } from "./core/mac-sleep.ts";
 import { Parking } from "./core/parking.ts";
 import { machineSize } from "./core/machine-size.ts";
 import { procMemory, Quotas, scratchDir } from "./core/quotas.ts";
+import { DiskReserve, diskFull, STORAGE_FULL_TEXT } from "./core/disk-reserve.ts";
 import { quotaTools } from "./mcp/tools/quotas.ts";
 import { GatewayClock, InProcessClock, isUserAction, type WakeClock } from "./core/wake-clock.ts";
 import { DirectReach, type DirectReachDeps } from "./net/direct-reach.ts";
@@ -261,6 +262,8 @@ export const DEFAULT_INTERFACES: Interfaces = {
 };
 
 export interface AppOptions {
+  /** Tests: the volume's free space (the disk reserve's checks); default: the real disk's. */
+  statfs?: (path: string) => { free: number };
   /** What differs between deployments; absent: the defaults (reached directly, as on a Mac or a VPS). */
   interfaces?: Partial<Interfaces>;
   /** The relay when settings.json doesn't set relay.url: the KrewBot relay; null: none (tests). */
@@ -511,7 +514,20 @@ function browserApprovalOf(tool: string, inputKey: string): string | undefined {
 
 export async function startApp(opts: AppOptions): Promise<App> {
   const paths = resolvePaths(opts.dataDir, opts.userDir);
-  const db = openDatabase(paths.db);
+  // A full volume (hosted): the reserve goes first, so the migrations and the start's writes fit (core/disk-reserve.ts).
+  const reserve = new DiskReserve(paths.dataDir, opts.statfs);
+  let storageFull = reserve.releaseIfFull();
+  /** A start's write: if the disk is full it's done again once the reserve is gone. */
+  const startWrite = <T>(write: () => T): T => {
+    try {
+      return write();
+    } catch (err) {
+      if (!diskFull(err) || !reserve.release()) throw err;
+      storageFull = true;
+      return write();
+    }
+  };
+  const db = startWrite(() => openDatabase(paths.db));
   const events = new EventHub(db);
   const onMac = opts.onMac;
   // Set once the listeners start, further down; what reads them earlier (closures) must wait for that.
@@ -1075,8 +1091,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
   });
 
-  chats.ensureMainChat();
-  chats.failInterruptedMessages();
+  startWrite(() => chats.ensureMainChat());
+  startWrite(() => chats.failInterruptedMessages());
+  // Started on the reserve: the person is told (the start reports in as any other does).
+  if (storageFull) notify(STORAGE_FULL_TEXT, "warning");
 
   // ---- permissions ----
   // KrewBot was LocalMuse (2026-11-17, a clean break): its old private folder (database, certificates, host
@@ -2254,6 +2272,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   };
   const ticker = setInterval(() => {
     approvalsTick();
+    // Hosted: the disk reserve is made again once there's room (a Mac's disk isn't the plan's).
+    if (runsOn() === "hosted") reserve.refill();
     services.tracking.prune();
     services.feed.prune();
   }, 60_000);
