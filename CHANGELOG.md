@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.5](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.4...v1.2.5) (2026-12-08)
+
+
+### Bug Fixes
+
+* a local model chat keeps the llama slot holding its cache ([#87](https://github.com/krewbot-organization/LocalMuse/issues/87)) ([81e57ab](https://github.com/krewbot-organization/LocalMuse/commit/81e57abfc552284b0656d15b9216494d4b7674b8))
+
 ## [1.2.4](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.3...v1.2.4) (2026-12-08)
 
 
