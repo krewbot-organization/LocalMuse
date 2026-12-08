@@ -394,6 +394,8 @@ class Live {
   private readonly byToolUse = new Map<string, RunningWorker>();
   /** Workers the user stopped: their `stopped` is their end, not a cut-off. */
   private readonly stopping = new Set<string>();
+  /** Workers ended since the last wake (task ids, latest last): the results a wake may carry. */
+  private ended: string[] = [];
   /** Background tasks the engine says are live (background_tasks_changed). */
   private background = 0;
   /** A reply the main agent started on its own (a worker's result) that no runner turn has taken yet. */
@@ -567,7 +569,7 @@ class Live {
         if (!this.cur && this.workers && (m.type === "stream_event" || m.type === "assistant")) {
           clearTimeout(this.idle);
           this.cur = this.unclaimed = this.last = new Turn(this.last.req);
-          this.workers.woke();
+          this.workers.woke(this.ended.splice(0));
         }
         if (this.cur) await this.handle(this.cur, m);
       }
@@ -611,7 +613,10 @@ class Live {
       const cut = m.status === "stopped" && (m.reason === "worker_restart" || (this.ending && !this.stopping.has(m.task_id)));
       this.stopping.delete(m.task_id);
       if (cut) w.worker.cutOff();
-      else w.worker.end(m.status, m.summary);
+      else {
+        this.ended.push(m.task_id);
+        w.worker.end(m.status, m.summary);
+      }
       this.maybeIdle();
     } else if (m.subtype === "background_tasks_changed") {
       this.background = m.tasks.filter((t) => !t.ambient).length;

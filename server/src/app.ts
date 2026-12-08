@@ -264,6 +264,8 @@ export const DEFAULT_INTERFACES: Interfaces = {
 export interface AppOptions {
   /** Tests: the volume's free space (the disk reserve's checks); default: the real disk's. */
   statfs?: (path: string) => { free: number };
+  /** Tests: the housekeeping tick's interval (approvals, the disk reserve, pruning); default a minute. */
+  tickMs?: number;
   /** What differs between deployments; absent: the defaults (reached directly, as on a Mac or a VPS). */
   interfaces?: Partial<Interfaces>;
   /** The relay when settings.json doesn't set relay.url: the KrewBot relay; null: none (tests). */
@@ -1560,7 +1562,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     maxWorkers: () => settings.maxWorkers,
     modelEndpoint: () => modelAccess.endpoint(),
     hold: (reason) => clock.hold(reason),
-    guests: () => account.mirror().guests,
+    guests: () => (account.hosted ? account.mirror().guests : undefined),
     diskFull: () => {
       if (reserve.release()) notify(STORAGE_FULL_TEXT, "warning");
     },
@@ -2275,11 +2277,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
   };
   const ticker = setInterval(() => {
     approvalsTick();
-    // Hosted: the disk reserve is made again once there's room (a Mac's disk isn't the plan's).
-    if (runsOn() === "hosted") reserve.refill();
+    // Hosted (a Mac's disk isn't the plan's): a full disk frees the reserve, so the person can still be answered and is
+    // told (a write failing first reports SQLITE_FULL, not the reserve); it's made again once there's room.
+    if (runsOn() === "hosted") {
+      if (reserve.releaseIfFull()) notify(STORAGE_FULL_TEXT, "warning");
+      else reserve.refill();
+    }
     services.tracking.prune();
     services.feed.prune();
-  }, 60_000);
+  }, opts.tickMs ?? 60_000);
   approvalsTick();
   // Moved to the cloud: what's left here is a read-only local copy, kept LOCAL_COPY_DAYS, then erased.
   const movedAt = cloudMovedAt(db);

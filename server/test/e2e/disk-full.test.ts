@@ -106,3 +106,23 @@ test("a turn whose write fails for want of space releases the reserve and tells 
     await t.stop();
   }
 }, 60_000);
+
+test("hosted: the disk filling up while it runs releases the reserve within the minute's tick and tells the person", async () => {
+  const { home, reserve } = homeWithReserve();
+  const policyFile = join(home, "policy.json");
+  writeFileSync(policyFile, JSON.stringify({ enforced: { gateway: { url: "http://127.0.0.1:9/" } } }));
+  let free = 10 * 1024 ** 3;
+  const t = await startTestServer({ onMac: false, home, policyFile, tickMs: 50, statfs: () => ({ free }) });
+  try {
+    await Bun.sleep(200);
+    expect(existsSync(reserve)).toBe(true);
+    expect(await told(t)).toBe(false);
+    free = 1024;
+    const start = Date.now();
+    while (existsSync(reserve) && Date.now() - start < 5_000) await Bun.sleep(50);
+    expect(existsSync(reserve)).toBe(false);
+    expect(await told(t)).toBe(true);
+  } finally {
+    await t.stop();
+  }
+}, 60_000);

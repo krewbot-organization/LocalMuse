@@ -87,10 +87,10 @@ export interface TurnEnvironment {
   /** Other things the agent should hear at the start of its next turn in a chat, by heading. */
   agentNotes?(chatId: string): Array<{ heading: string; notes: string[] }>;
   /**
-   * The guests' accounts here (hosted): a resumed message of one no longer here doesn't run, nor an approval of
-   * theirs someone else approved.
+   * The guests' accounts here (hosted; undefined otherwise): nothing of one no longer here runs (a resumed or queued
+   * message or note, a wake with their worker's result, an approval of theirs someone else approved).
    */
-  guests?(): string[];
+  guests?(): string[] | undefined;
   /** A write failed for want of space: the disk reserve goes and the person is told (core/disk-reserve.ts). */
   diskFull?(): void;
   /**
@@ -285,12 +285,6 @@ export class TurnRunner {
   /** Chats whose running turn the owner started (their message is in it): friend_ask's check (friends.md). */
   /** Chats with a turn a person started, by whose account ("": the owner's). */
   private ownerTurns = new Map<string, string>();
-  /**
-   * The person of the chat's latest worker to end while no turn ran: the engine wakes the agent with its result (one
-   * wake for results that come together), and the reply is theirs. A turn starting or ending clears it: a result
-   * that came during a turn went into that turn.
-   */
-  private wokeBy = new Map<string, string>();
   /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
   private sessionChats = new Map<string, string>();
   /** Why a chat's running turn was stopped, shown on its reply instead of "Stopped". */
@@ -384,7 +378,6 @@ export class TurnRunner {
   /** Nothing of the chat runs any more (deleted, started fresh, a worker stopped): its queue goes too. */
   private drop(chatId: string): boolean {
     this.queues.delete(chatId);
-    this.wokeBy.delete(chatId);
     // Waiting to resume: it just goes (no stopped reply: that's the person's Stop).
     if (this.resumeWaiting.delete(chatId)) this.chats.setBusy(chatId, false);
     return this.cancel(chatId);
@@ -786,9 +779,7 @@ export class TurnRunner {
     // A friend's answer, a wider sharing or a friend's proposal: the friends service acts on it (friends.md).
     if (isFriendCard(a.tool)) return;
     // A removed guest's: nothing runs as them any more (as resumeQueued drops their messages).
-    const asker = this.approvals.askerOf(a.id);
-    const guests = this.env.guests?.();
-    if (asker && guests && !guests.includes(asker)) return void this.approvals.drop(a.id, GONE_REASON);
+    if (this.gone(this.approvals.askerOf(a.id))) return void this.approvals.drop(a.id, GONE_REASON);
     // The approval card already shows the decision: this note is for the agent only. A worker's goes to its
     // chat's agent: the worker has moved on, and was told not to wait. Except a checkout: a running worker
     // waits on it and pays itself; an ended one's is finished by the chat's agent.
@@ -826,6 +817,12 @@ export class TurnRunner {
         "Finish it in your own browser (same profile: its login, and a signed-in site's cart). Pay only if the order matches what was approved; if anything differs (items, total), ask in the chat instead.",
       { hidden: true, asker: this.approvals.askerOf(a.id) },
     );
+  }
+
+  /** A removed guest's account (hosted): nothing runs as them any more. */
+  private gone(asker: string | undefined): boolean {
+    const guests = this.env.guests?.();
+    return !!asker && !!guests && !guests.includes(asker);
   }
 
   /** `first`: ahead of what's queued (a wake: the reply it takes is already coming). */
@@ -885,20 +882,23 @@ export class TurnRunner {
       const q = this.queues.get(chatId)!;
       const asker = q.map(personOf).find((a) => a !== undefined);
       const other = q.findIndex((i) => personOf(i) !== undefined && personOf(i) !== asker);
-      const items = q.splice(0, other < 0 ? q.length : other).filter((i): i is MessageItem => i.kind !== "wake");
+      const batch = q.splice(0, other < 0 ? q.length : other);
+      // A removed guest's: nothing runs as them (as resumeQueued drops theirs); a reply the engine started with their
+      // worker's result is stopped.
+      const gone = this.gone(asker);
+      if (gone && !batch.some((i) => i.kind === "wake")) continue;
+      const items = gone ? [] : batch.filter((i): i is MessageItem => i.kind !== "wake");
       // A wake alone: its reply runs on its worker's person's Mac.
-      if (!items.length && asker !== undefined && this.chats.exists(chatId)) this.chats.setAsker(chatId, asker);
+      if (!gone && !items.length && asker !== undefined && this.chats.exists(chatId)) this.chats.setAsker(chatId, asker);
       const ctl = new AbortController();
       this.running.set(chatId, ctl);
       this.chats.setBusy(chatId, true);
-      this.wokeBy.delete(chatId);
       try {
         if (items.length) await this.runTurn(chatId, items, ctl.signal);
-        else await this.runWake(chatId, ctl.signal, () => ctl.abort());
+        else await this.runWake(chatId, ctl.signal, () => ctl.abort(), gone);
       } catch (err) {
         log.error("turn crashed", { chatId, error: String(err) });
       } finally {
-        this.wokeBy.delete(chatId);
         this.running.delete(chatId);
         this.stopNotes.delete(chatId);
         this.chats.setBusy(chatId, false);
@@ -917,11 +917,12 @@ export class TurnRunner {
   private workerHost(chatId: string, engine: EngineId): WorkerHost {
     return {
       started: (w) => this.workerStarted(chatId, engine, w),
-      // The result that woke it is the latest ended worker's: its reply is that person's (security #15). It goes
-      // first: the next turn takes the reply the engine started, so no other person's turn may come before it.
-      woke: () => {
-        const asker = this.wokeBy.get(chatId);
-        this.wokeBy.delete(chatId);
+      // The results it carries are the workers' that ended since the last wake: its reply is the latest one's
+      // person's (security #15); a removed guest's is stopped (drainHeld). It goes first: the next turn
+      // takes the reply the engine started, so no other person's turn may come before it.
+      woke: (taskIds) => {
+        const worker = taskIds.map((id) => this.chats.workerOfTask(chatId, id)).findLast((w) => w !== undefined);
+        const asker = worker === undefined ? undefined : this.chats.askerOf(worker);
         this.enqueue(chatId, { kind: "wake", ...(asker !== undefined ? { asker } : {}) }, true);
       },
     };
@@ -975,31 +976,28 @@ export class TurnRunner {
         else stream.finish("error", summary || "The worker failed");
         const ended = this.chats.endWorker(worker.id);
         const asker = this.chats.askerOf(worker.id);
-        // Its result reaches the chat's agent in its process only. With a turn running, it goes into that turn (its
-        // reply answers it). Otherwise it wakes the agent, as this person, and is kept as a hidden note too, so a
-        // restart before the agent answered it resumes it (resumeQueued); the reply to it answers it.
-        const idle = !this.running.has(chatId);
-        if (idle) this.wokeBy.set(chatId, asker);
+        // Its result reaches the chat's agent in its process only: it wakes the agent (woke, as this person), or goes
+        // into a turn running then. It's kept as a hidden note too, so a restart before the agent answered it resumes
+        // it (resumeQueued): a reply after it answers it (a running turn's started before it, so doesn't).
         const last = this.chats
           .listMessages(worker.id, { limit: 5 })
           .messages.filter((m) => m.author === "agent")
           .pop();
         const report = last ? textOf(last) || last.error || "" : "";
-        if (idle)
-          this.chats.addHiddenMessage(
-            chatId,
-            "system",
-            [
-              {
-                type: "text",
-                text:
-                  ended.state === "done"
-                    ? `The worker "${ended.title}" finished. Its report:\n${report}`
-                    : `The worker "${ended.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
-              },
-            ],
-            asker,
-          );
+        this.chats.addHiddenMessage(
+          chatId,
+          "system",
+          [
+            {
+              type: "text",
+              text:
+                ended.state === "done"
+                  ? `The worker "${ended.title}" finished. Its report:\n${report}`
+                  : `The worker "${ended.title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
+            },
+          ],
+          asker,
+        );
         if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
         this.fillSlots();
         // A checkout approved while it ran that it didn't pay: its chat's agent finishes it.
@@ -1287,8 +1285,11 @@ export class TurnRunner {
     return batch.done;
   }
 
-  /** A reply the main agent started on its own (a worker's result): a turn of its own, if no other took it. */
-  private async runWake(chatId: string, signal: AbortSignal, stop: () => void) {
+  /**
+   * A reply the main agent started on its own (a worker's result): a turn of its own, if no other took it. `gone`:
+   * its person was removed: it's stopped at its first sign, nothing shown.
+   */
+  private async runWake(chatId: string, signal: AbortSignal, stop: () => void, gone = false) {
     const runtime = this.env.runtime();
     const open = runtime && this.open.get(`${runtime.engine} ${chatId}`);
     if (!runtime || !open || !this.chats.exists(chatId)) return;
@@ -1299,7 +1300,7 @@ export class TurnRunner {
         this.mcp.title(n),
       ));
     const watched = this.watch(stop);
-    const sink: TurnSink = this.watchedSink(watched, {
+    const shown: TurnSink = this.watchedSink(watched, {
       textDelta: (key, text) => out().text(key, text),
       toolStarted: (t) => out().toolStarted(t.toolCallId, t.rawName, t.input),
       toolFinished: (t) => out().toolFinished(t.toolCallId, t.ok, t.output),
@@ -1309,6 +1310,7 @@ export class TurnRunner {
       session: (id) => this.chats.setEngineSession(chatId, runtime.engine, id),
       waiting: (on) => out().waiting(on),
     });
+    const sink: TurnSink = gone ? { ...shown, textDelta: stop, toolStarted: stop, toolFinished: () => {}, waiting: () => {} } : shown;
     try {
       const o = this.limited(
         await runtime.runTurn(
@@ -1322,7 +1324,7 @@ export class TurnRunner {
             mcp: { url: this.env.mcpUrl, token: open.token, listed: this.mcp.listedNames(chatId) },
             modelEndpoint: this.env.modelEndpoint(),
             sandboxProfile: this.env.sandboxProfile(),
-            guard: (g) => this.guard(g, out()),
+            guard: (g) => (gone ? Promise.resolve({ decision: "deny", reason: GONE_REASON }) : this.guard(g, out())),
             signal,
             sessionId: this.chats.engineSession(chatId, runtime.engine),
             live: { idleMs: this.env.keepOpenMs?.() ?? 0, closed: () => this.closed(runtime.engine, chatId, open.token), wake: true },

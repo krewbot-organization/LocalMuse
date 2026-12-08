@@ -178,6 +178,12 @@ export class ChatStore {
     return this.row(workerId).task_id ?? undefined;
   }
 
+  /** A chat's worker by its engine task id. */
+  workerOfTask(chatId: string, taskId: string): string | undefined {
+    const r = this.db.query("SELECT id FROM chats WHERE parent_chat_id = ? AND task_id = ?").get(chatId, taskId) as { id: string } | null;
+    return r?.id;
+  }
+
   /**
    * Whose Mac this chat's Mac tools run on (security #15): the account of the device whose message started its
    * turn, a worker's as it was made; "" is the owner's (and any chat no one wrote in: background work).

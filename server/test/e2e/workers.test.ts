@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { readFileSync } from "node:fs";
 import { LocalMuseClient } from "../../src/client/client.ts";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
+import { TurnRunner } from "../../src/turns/turn-runner.ts";
 import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
@@ -43,6 +44,14 @@ describe("workers", () => {
     // The main agent's reply when the worker's result wakes it.
     t.fake.enqueue((req) => ({ text: `The worker is back: ${req.lastUser.includes("89") ? "89 euros is the cheapest" : "?"}` }));
 
+    // The engine says which workers' results its wake carries (whose person the reply is).
+    const proto = TurnRunner.prototype as unknown as { workerHost(c: string, e: string): { woke(ids: string[]): void } };
+    const host = proto.workerHost;
+    const wokeWith: string[][] = [];
+    proto.workerHost = function (c, e) {
+      const h = host.call(this, c, e);
+      return { ...h, woke: (ids: string[]) => (wokeWith.push(ids), h.woke(ids)) };
+    };
     const reply = await t.ask(chat.id, "find me flights to Lisbon");
     expect(textOf(reply)).toContain("started a worker");
     expect(reply.parts.find((p) => p.type === "tool")).toMatchObject({ name: "Start a worker", summary: "Compare flights" });
@@ -68,6 +77,8 @@ describe("workers", () => {
       return last.status === "complete" && textOf(last).includes("The worker is back");
     });
     expect(textOf((await messagesOf(chat.id)).at(-1)!)).toContain("89 euros is the cheapest");
+    proto.workerHost = host;
+    expect(wokeWith).toEqual([[t.app.services.chats.taskOf(worker.id)!]]);
     expect(t.fake.workerRequests[0]!.lastUser).toContain("cheapest flights to Lisbon");
     // Its tokens count, and its context is its own chat's, kept out of Settings → Usage's list (Usage ripple).
     expect(t.app.services.usage.context(worker.id)).toBeDefined();

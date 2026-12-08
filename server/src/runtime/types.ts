@@ -72,8 +72,11 @@ export interface TurnRequest {
 /** The runner's side of a chat's workers: each is its own chat, with its transcript and its end. */
 export interface WorkerHost {
   started(w: { taskId: string; title: string; brief: string }): StartedWorker;
-  /** The main agent started a reply on its own (a worker's result): the runner takes it with a `wake` turn. */
-  woke(): void;
+  /**
+   * The main agent started a reply on its own (a worker's result): the runner takes it with a `wake` turn.
+   * `taskIds`: the workers that ended since the last wake, latest last: the results it may carry.
+   */
+  woke(taskIds: string[]): void;
 }
 
 export interface StartedWorker {

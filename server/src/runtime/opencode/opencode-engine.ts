@@ -189,6 +189,8 @@ interface OpenChat {
   wake?: ActiveTurn;
   /** Briefs of `subagent` calls the guard let through, until their child session shows up. */
   briefs: Array<{ title: string; brief: string }>;
+  /** Its workers ended since the last wake (child session ids, latest last): the results a wake may carry. */
+  ended: string[];
 }
 
 /** A worker: a child session the `subagent` tool started (OpenCode 2's subagents always run in the background). */
@@ -451,7 +453,7 @@ export class OpenCodeEngine implements ModelRuntime {
 
   private openChat(sessionId: string, req: TurnRequest): OpenChat {
     let chat = this.chats.get(sessionId);
-    if (!chat) this.chats.set(sessionId, (chat = { chatId: req.chatId, sessionId, req, briefs: [] }));
+    if (!chat) this.chats.set(sessionId, (chat = { chatId: req.chatId, sessionId, req, briefs: [], ended: [] }));
     chat.req = req;
     clearTimeout(chat.idle);
     return chat;
@@ -498,7 +500,7 @@ export class OpenCodeEngine implements ModelRuntime {
     this.turns.set(chat.sessionId, turn);
     chat.wake = turn;
     clearTimeout(chat.idle);
-    chat.req.live?.workers?.woke();
+    chat.req.live?.workers?.woke(chat.ended.splice(0));
     return turn;
   }
 
@@ -535,6 +537,7 @@ export class OpenCodeEngine implements ModelRuntime {
     if (!w) return;
     this.workers.delete(sessionId);
     this.turns.delete(sessionId);
+    w.chat.ended.push(sessionId);
     // A worker refused for a limit says so in our words, as a chat's reply does.
     const limit = !outcome.ok && outcome.code === "model_limit" ? outcome.limit : undefined;
     const label = PROVIDERS[this.opts.provider()!]?.label ?? "model provider";

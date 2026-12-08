@@ -232,40 +232,56 @@ test("queued live behind a running turn, each person's messages run as their own
   }
 }, 60_000);
 
-test("a worker's result wakes the agent as the latest ended worker's person; one that came during a turn went into it", async () => {
+test("a worker's result wakes the agent as the person of the latest worker it carries; kept for a restart until answered", async () => {
   const t = await startTestServer({ onMac: false });
   try {
     await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
-    const { chats, turns, db } = t.app.services;
+    const { chats, turns } = t.app.services;
+    const env = (turns as unknown as { env: { guests: () => string[] } }).env;
+    env.guests = () => ["guest-account"];
     const chatId = (await t.host.call("chats.create", { title: "Woken" })).chat.id;
-    type Host = { started(w: object): { end(status: string, summary: string): void }; woke(): void };
+    type Host = { started(w: object): { end(status: string, summary: string): void }; woke(taskIds: string[]): void };
     const host = (turns as unknown as { workerHost(chatId: string, engine: string): Host }).workerHost(chatId, "claude");
     const start = (asker: string, title: string) => {
       chats.setAsker(chatId, asker);
       return host.started({ taskId: title, title, brief: "b" });
     };
-    const notes = (title: string) =>
-      (db.query("SELECT parts FROM messages WHERE chat_id = ? AND hidden = 1").all(chatId) as Array<{ parts: string }>).filter((r) =>
-        r.parts.includes(`The worker \\"${title}\\"`),
-      ).length;
-    // A guest's worker ends while the owner's turn runs: its result goes into that turn (no wake, no note).
+    const unanswered = (title: string) =>
+      chats.unansweredMessages(chatId).filter(({ message }) => JSON.stringify(message.parts).includes(`The worker \\"${title}\\"`)).length;
+    const askers: string[] = [];
+    const setAsker = chats.setAsker.bind(chats);
+    chats.setAsker = (id, asker) => (id === chatId && askers.push(asker), setAsker(id, asker));
+    // A guest's worker ends while the owner's turn runs; the engine wakes after it: the wake is the guest's, and the
+    // result is kept (a restart before it's answered resumes it).
     const guests = start("guest-account", "Guest's");
     t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
     turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
     await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
     guests.end("completed", "done");
     await turns.idle(chatId);
-    expect(notes("Guest's")).toBe(0);
-    // Then two end together, the owner's last: the one wake is the owner's (the latest), not a turn behind.
+    expect(unanswered("Guest's")).toBe(1);
+    askers.length = 0;
+    host.woke(["Guest's"]);
+    await turns.idle(chatId);
+    expect(askers).toEqual(["guest-account"]);
+    // Two end together: the wake is the latest's person, whichever the chat's last turn was.
     start("guest-account", "Another guest's").end("completed", "done");
     start("", "Owner's").end("completed", "done");
-    expect(notes("Owner's")).toBe(1);
-    const askers: string[] = [];
-    const setAsker = chats.setAsker.bind(chats);
-    chats.setAsker = (id, asker) => (id === chatId && askers.push(asker), setAsker(id, asker));
-    host.woke();
+    askers.length = 0;
+    host.woke(["Another guest's", "Owner's"]);
     await turns.idle(chatId);
     expect(askers).toEqual([""]);
+    // A reply after them answers them.
+    t.fake.enqueue({ text: "Both done." });
+    await t.ask(chatId, "and?");
+    expect(unanswered("Owner's") + unanswered("Guest's")).toBe(0);
+    // A removed guest's worker's wake runs nothing as them.
+    start("guest-account", "Gone").end("completed", "done");
+    env.guests = () => [];
+    askers.length = 0;
+    host.woke(["Gone"]);
+    await turns.idle(chatId);
+    expect(askers).toEqual([]);
   } finally {
     await t.stop();
   }
@@ -301,6 +317,11 @@ test("a guest's go-ahead starts its minutes in the guest's turn; a removed guest
     await turns.idle(chatId);
     expect(t.fake.mainRequests.length).toBe(before);
     expect(approvals.get(b.id)).toMatchObject({ status: "expired", expiredReason: "its person is no longer on this assistant" });
+    // Nor a Try again on their expired card, nor a note of theirs queued before.
+    turns.retryApproval(approvals.get(b.id)!);
+    turns.sendSystem(chatId, "A note for the guest's turn.", { hidden: true, asker: "guest-account" });
+    await turns.idle(chatId);
+    expect(t.fake.mainRequests.length).toBe(before);
   } finally {
     await t.stop();
   }
