@@ -1,17 +1,5 @@
 # Changelog
 
-## [1.3.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.0...v1.3.0) (2026-12-08)
-
-
-### Features
-
-* **mac:** show the rail's icon names at once, with a wiggle, as Muse does ([#71](https://github.com/krewbot-organization/LocalMuse/issues/71)) ([a566236](https://github.com/krewbot-organization/LocalMuse/commit/a56623680a9813ce2e612ddd4aaeab00e3a9196b))
-
-
-### Bug Fixes
-
-* no stuck states in turns, Mac erase and hosted-assistant start ([#74](https://github.com/krewbot-organization/LocalMuse/issues/74)) ([83bda61](https://github.com/krewbot-organization/LocalMuse/commit/83bda61a4395550446adc05dd7738a5cee11e162))
-
 ## [1.2.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.11...v1.2.0) (2026-12-08)
 
 
