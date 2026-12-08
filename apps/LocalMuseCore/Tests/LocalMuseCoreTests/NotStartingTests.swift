@@ -100,18 +100,20 @@ final class NotStartingTests: XCTestCase {
         return (s, { dials })
     }
 
-    /// The gateway refuses a wake (not_starting) only while the last failed boot is under an hour old; the knock after
-    /// that starts a retry boot, and meanwhile the relay says a plain asleep. Seen not starting, the session keeps
-    /// showing so (no "asleep and couldn't be woken", no Pair again) until a connect succeeds or another refusal comes.
-    func testAPlainAsleepAfterNotStartingStillSaysNotStartingUntilAConnectOrAnotherError() async throws {
+    /// Seen not starting, the session keeps showing so for a plain asleep until a connect succeeds, another refusal
+    /// comes, or an hour passes with no not_starting said again (the cloud retries a boot hourly: an assistant still
+    /// not starting says so within it; one that's simply asleep isn't shown as not starting hours later).
+    func testNotStartingIsForgottenOnAConnectAnotherRefusalOrAnHourOn() async throws {
         XCTAssertTrue(notStarting.isNotStarting)
         XCTAssertFalse(asleep.isNotStarting)
 
-        // not_starting, then plain asleep knock after knock: still shown as not starting.
+        // An hour on (here half a second): the plain asleep is a plain asleep again.
         var (s, dials) = try session([notStarting, asleep])
+        s.notStartingMemory = 0.5
         s.start()
-        try await eventually(10, "a few plain asleeps after not_starting") { dials() >= 3 }
-        XCTAssertEqual(s.offlineShown, notStarting, "a plain asleep doesn't undo not starting")
+        try await eventually(10, "plain asleeps after not_starting") { dials() >= 3 }
+        XCTAssertEqual(s.offlineShown, notStarting, "within the hour")
+        try await eventually(10, "forgotten after the hour") { s.offlineShown == self.asleep }
         s.stop()
 
         // Connected once: a plain asleep after that is a plain asleep again.
@@ -166,15 +168,56 @@ final class NotStartingTests: XCTestCase {
         s.stop()
     }
 
-    /// Paused (the iPhone in the background) and back hours later: it starts afresh, a plain asleep is a plain asleep.
-    func testPausingForgetsNotStarting() async throws {
+    /// The gateway refuses a wake (not_starting) only while the last failed boot is under an hour old; the knock after
+    /// that starts a retry boot (about 7 minutes), and meanwhile the relay says a plain asleep. That asleep is still
+    /// shown as not starting (no "asleep and couldn't be woken", no Pair again), also after the iPhone went to the
+    /// background or another assistant came to the front (both pause the session) and back.
+    func testPausingKeepsNotStarting() async throws {
         let (s, dials) = try session([notStarting, asleep])
         s.start()
         try await eventually(10, "plain asleeps after not_starting") { dials() >= 3 }
-        XCTAssertEqual(s.offlineShown, notStarting)
+        XCTAssertEqual(s.offlineShown, notStarting, "a plain asleep doesn't undo not starting")
         s.pause()
+        let before = dials()
         s.resume()
-        try await eventually(10, "asleep after coming back") { s.offlineShown == self.asleep }
+        try await eventually(10, "plain asleeps after coming back") { dials() >= before + 2 && s.offlineShown != nil }
+        XCTAssertEqual(s.offlineShown, notStarting)
+        s.stop()
+    }
+
+    /// A doze of this device's own (a hosted Mac's network change, the wait after no TURN) isn't the assistant's
+    /// goodnight: woken again, its plain asleep is still shown as not starting. The assistant saying goodnight
+    /// (`sleeping`) is: after that, a plain asleep is a plain asleep.
+    func testOnlyTheAssistantsGoodnightForgetsNotStarting() async throws {
+        // A network change on a hosted Mac.
+        var (s, dials) = try session([notStarting, asleep])
+        s.start()
+        try await eventually(10, "plain asleeps after not_starting") { dials() >= 3 }
+        s.dozeInsteadOfKnocking()
+        XCTAssertEqual(s.state, .dozing)
+        var before = dials()
+        s.wake()
+        try await eventually(10, "plain asleeps after the doze") { dials() >= before + 2 && s.offlineShown != nil }
+        XCTAssertEqual(s.offlineShown, notStarting, "network change")
+        s.stop()
+
+        // No TURN, then the wait, then a doze.
+        (s, dials) = try session([notStarting, asleep, .noTurn, asleep])
+        s.noTurnDelay = { _ in 0 }
+        s.start()
+        try await eventually(10, "dozing after no TURN") { s.state == .dozing }
+        before = dials()
+        s.wake()
+        try await eventually(10, "plain asleeps after the doze") { dials() >= before + 2 && s.offlineShown != nil }
+        XCTAssertEqual(s.offlineShown, notStarting, "no TURN")
+        s.stop()
+
+        // The assistant's goodnight.
+        (s, dials) = try session([notStarting, asleep, .sleeping, asleep])
+        s.start()
+        try await eventually(10, "dozing after goodnight") { s.state == .dozing }
+        s.wake()
+        try await eventually(10, "a plain asleep after goodnight") { s.offlineShown == self.asleep }
         s.stop()
     }
 }

@@ -274,12 +274,17 @@ This document records every decision from the two design interviews (2026-11-05 
   shown as not starting (same words, still no "Pair again") until a connect succeeds or the relay refuses for
   another reason (paused, monthly limit, unpaired, …); a network error or a dropped connection in between doesn't
   end it. It's only what's shown: a call that needs the connection still waits for the wake as for any `asleep`.
-  It's kept in memory only, and forgotten when the session stops, is paused (an iPhone in the background) or dozes.
+  It's kept in memory only. It stays while the session is paused (an iPhone in the background, or another
+  assistant brought to the front) and while it dozes on its own account (a hosted Mac's network change, the wait
+  after no TURN); it's forgotten when the session stops, when the assistant says goodnight, and an hour after the
+  relay last said `not_starting` (an assistant that still isn't starting says so again within that hour, so one
+  that's simply asleep later isn't shown as not starting).
   On the first run's list of the account's assistants, a row that isn't starting, or is being woken, is joined
   again every 30 s while the list shows, one knock each time and never with Apple's sheet: a fresh sign-in or an
   approved device's key. A device that has neither (its sign-in is more than 9 minutes old and it isn't approved)
-  shows "Add your assistant" instead (one tap, one Face ID). A row limited by the relay or by the month's hours
-  isn't joined again by itself. Any other reason, or none, keeps today's text. "Pair again" and "Unpair this
+  shows "Add your assistant" instead (one tap, one Face ID). A knock the network loses (a timeout, a dropped
+  connection, no TURN) keeps the row being joined again. A row the relay rate-limits, a busy assistant, or one
+  limited by the month's hours or the account's device vouchers isn't joined again by itself. Any other reason, or none, keeps today's text. "Pair again" and "Unpair this
   device…" always ask first, on the iPhone and the Mac: "Forget {name} on this iPhone/Mac? You'll need a new
   code or to sign in again to reconnect.", and forget the credentials only on Forget. The unpaired message names the
   way back for the route: relay only (hosted) "…Sign in with Apple again, or Add device on a paired Mac."; with a

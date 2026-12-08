@@ -94,13 +94,25 @@ public final class AccountJoin {
 
     /// A not starting row's state.
     static let notStarting = State.refused(RelayError.refused("not_starting").errorDescription ?? "")
-    /// The assistants whose last join the relay answered with a plain asleep (waking, as opposed to a rate limit, a
-    /// monthly limit or the network, which also read "Waking your assistant…").
-    private var asleep: Set<String> = []
+    /// The assistants whose last join is worth trying again by itself (`retries(after:)`): of the rows that read
+    /// "Waking your assistant…", not those a rate limit, a busy assistant or a monthly limit holds back.
+    private var retry: Set<String> = []
 
-    /// A row waiting on the assistant rather than on the person: not starting, or asleep (being woken).
+    /// A join's failure that the loop tries again: a plain asleep (being woken), or the network on the way (a relay
+    /// timeout, a dropped connection, no TURN, no answer from the accounts service, a URL error), so a blip in an hour
+    /// of not starting doesn't end the loop. Not a rate limit, a busy assistant, a monthly limit or the account's
+    /// vouchers used up: knocking again every 30 s won't help.
+    static func retries(after error: Error) -> Bool {
+        switch error {
+        case RelayError.refused("asleep"), RelayError.timedOut, RelayError.closed(_), RelayError.noTurn, AccountError.unreachable: return true
+        case is RelayError, is AccountError: return false
+        default: return true
+        }
+    }
+
+    /// A row waiting on the assistant rather than on the person: not starting, or being woken (`retry`).
     public var stuck: Bool {
-        rows.contains { $0.state == Self.notStarting || ($0.state == .waking && asleep.contains($0.assistant.aid)) }
+        rows.contains { $0.state == Self.notStarting || ($0.state == .waking && retry.contains($0.assistant.aid)) }
     }
 
     /// The loop's joins knock once each: no 90 s of knocks while the relay says asleep (`Pairing.whileWaking`).
@@ -219,7 +231,7 @@ public final class AccountJoin {
     /// Signed out: nothing waits any more.
     public func reset() {
         states = [:]
-        asleep = []
+        retry = []
     }
 
     private func run(_ todo: [AccountStatus.Assistant], oh: String, tokens: [String: String]) async {
@@ -238,13 +250,13 @@ public final class AccountJoin {
                 switch result {
                 case .success(let creds):
                     states[aid] = nil
-                    asleep.remove(aid)
+                    retry.remove(aid)
                     onJoined?(creds)
                 case .failure(let error):
                     // Paused: the account says so even when the relay only says asleep.
                     let paused = todo.first { $0.aid == aid }?.subscription?.ended == true
                     states[aid] = paused && Self.state(after: error) == .waking ? .paused : Self.state(after: error)
-                    if case RelayError.refused("asleep") = error { asleep.insert(aid) } else { asleep.remove(aid) }
+                    if Self.retries(after: error) { retry.insert(aid) } else { retry.remove(aid) }
                     Self.log.error("join \(aid, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                     // Refused (2026-12-02: bad_token seven times in a row): a new token next, not this one again.
                     if let token = tokens[aid], error is RelayError, states[aid] == .needsApple { account.dropJoinToken(token) }

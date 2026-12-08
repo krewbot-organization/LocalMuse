@@ -777,18 +777,24 @@ extension AccountTests {
         XCTAssertEqual(gate.sheets, 2)
     }
 
-    /// Only a row waiting on the assistant keeps the loop going: not starting, or asleep (being woken). One the relay
-    /// rate-limits, past the monthly limit, or the network: not joined again every 30 s for ever.
+    /// Only a row waiting on the assistant (not starting, or asleep: being woken) or on the network keeps the loop
+    /// going. One the relay rate-limits, a busy assistant, past the monthly limit or the account's vouchers: not
+    /// joined again every 30 s for ever.
     @MainActor
-    func testOnlyNotStartingOrAsleepRowsAreStuck() async throws {
+    func testOnlyNotStartingAsleepOrNetworkRowsAreStuck() async throws {
         let cloud = Cloud()
         cloud.assistants = [("A", "Ada", 1)]
         let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
         try await account.signIn() // the root: approved
         let join = AccountJoin(account: account)
         join.have = { [] }
-        for (error, stuck) in [(RelayError.refused("rate_limited"), false), (.monthlyLimit(resetsAt: Date()), false), (.timedOut, false),
-                               (.refused("asleep"), true), (.refused("not_starting"), true)] as [(RelayError, Bool)] {
+        let errors: [(Error, Bool)] = [
+            (RelayError.refused("rate_limited"), false), (RelayError.refused("busy"), false), (RelayError.refused("too_many"), false),
+            (RelayError.monthlyLimit(resetsAt: Date()), false), (AccountError.deviceLimit(limit: 3, resetsAt: Date()), false),
+            (RelayError.refused("asleep"), true), (RelayError.refused("not_starting"), true), (RelayError.timedOut, true),
+            (RelayError.closed("dropped"), true), (RelayError.noTurn, true), (AccountError.unreachable, true), (URLError(.timedOut), true),
+        ]
+        for (error, stuck) in errors {
             join.join = { _, _, _ in throw error }
             await join.joinAll()
             XCTAssertEqual(join.stuck, stuck, "\(error)")
@@ -798,6 +804,35 @@ extension AccountTests {
         await join.joinAll()
         await join.rejoinWhileStuck(every: .milliseconds(20))
         XCTAssertEqual(join.rows.first?.state, .waking)
+    }
+
+    /// Not starting for an hour, knocked every 30 s: a relay timeout or a dropped connection on one of the knocks
+    /// doesn't end the loop (the row would say "Waking your assistant…" for good); the next knocks still come.
+    @MainActor
+    func testANetworkBlipDoesntEndTheLoop() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn() // the root: approved
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        let knocks = Proofs()
+        join.join = { _, _, proof in
+            knocks.add(proof)
+            switch knocks.all.count {
+            case 1: throw RelayError.refused("not_starting")
+            case 2: throw RelayError.timedOut
+            case 3: throw URLError(.networkConnectionLost)
+            default: throw RelayError.refused("rate_limited") // ends it
+            }
+        }
+        await join.joinAll()
+        XCTAssertEqual(join.rows.first?.state, AccountJoin.notStarting)
+        let loop = Task { await join.rejoinWhileStuck(every: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(knocks.all.count, 4, "joined again after the timeout and after the dropped connection")
+        loop.cancel()
+        await loop.value
     }
 
     /// The loop's joins knock once: no 90 s of knocks every 2 s while the relay says asleep (a first join's do).
