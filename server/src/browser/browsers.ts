@@ -1033,7 +1033,7 @@ export const NO_CHROME =
 export const NO_CHROME_MAC =
   "Chrome isn't installed on this Mac. Install Google Chrome (https://www.google.com/chrome/), then try again; or set KREWBOT_CHROME to its path.";
 export const NO_CHROMIUM_MAC =
-  "Chromium isn't available in the Mac app. Install Google Chrome (https://www.google.com/chrome/), then set browser.engine back to chrome.";
+  "Chromium isn't available in the Mac app. Install Google Chrome (https://www.google.com/chrome/), then choose Your Chrome or KrewBot's own Chrome in Settings › Browser.";
 
 /**
  * Chromium, downloaded through Playwright's installer (the container has no Chrome), fetched once on first use. Only the download is Playwright's: it's driven over CDP like Chrome.
