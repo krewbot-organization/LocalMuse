@@ -212,6 +212,42 @@ final class CloudSetupFlowTests: XCTestCase {
         XCTAssertEqual(flow2.phase, .failed(AccountError.refused("denied").localizedDescription))
     }
 
+    // Approved on the account with its chain not here (its answer pruned): the ask's `approved` lets the purchase go on,
+    // and cloud/create decides.
+    func testAnAskAnsweredApprovedGoesOnToThePurchase() async {
+        let backend = Backend(), store = Store()
+        store.backend = backend
+        backend.approved = false
+        backend.askRefusal = AccountError.refused("approved")
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(store.purchases, [true])
+        XCTAssertEqual(backend.creates, ["bought"])
+    }
+
+    // other_account for another account's subscription (on this Apple ID) leaves this account's own purchase,
+    // bought earlier and not made yet, to be made at the next launch.
+    func testAnotherAccountsRefusalKeepsThisAccountsPurchaseMarked() async {
+        let backend = Backend(), store = Store()
+        backend.failures = 1
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow) // bought, its server not made: marked
+        store.signedEntitlement = "theirs"
+        store.entitlementAccount = KrewBotAccount.purchaseToken(accountHash: "them")
+        backend.fail = AccountError.refused("other_account")
+        flow.subscribe()
+        await settle(flow)
+        backend.fail = nil
+        store.signedEntitlement = "bought"
+        store.entitlementAccount = backend.purchaseToken
+        let relaunched = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        relaunched.resume()
+        await settle(relaunched)
+        XCTAssertEqual(backend.creates, ["bought", "theirs", "bought"])
+    }
+
     // Refused not_approved after buying (approval lost): kept for the next launch, and the screen asks for approval,
     // then makes the server with the subscription bought.
     func testNotApprovedIsKeptAndAskingForApprovalFinishesIt() async {

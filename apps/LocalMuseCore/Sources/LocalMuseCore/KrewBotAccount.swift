@@ -250,7 +250,8 @@ public enum AccountError: Error, Equatable, LocalizedError {
             case "retired": "KrewBot now uses Sign in with Apple. Sign in again to continue."
             case "not_approved": "This device isn't approved on your account yet."
             // Asking for approval (this device), or answering one (an approved device's card).
-            case "denied": "Your other device didn't allow this one. You can ask again."
+            // The cloud answers asks in the hour after a deny with that deny.
+            case "denied": "Your other device didn't allow this one. You can ask again in an hour."
             case "expired": "That approval request ran out after an hour. Ask again."
             case "answered": "One of your devices already answered that request."
             case "bad_approval": "That approval didn't go through. Try again."
@@ -417,6 +418,9 @@ public final class KrewBotAccount {
     /// Why the last ask didn't end in an approval (`denied`, `expired`, …); nil while none was refused. A deny holds for
     /// this sign-in: nothing asks again by itself (the owner got a new card at each status read), only the person does.
     public private(set) var askRefusal: AccountError?
+    /// The ask's answers that are a refusal to show (a way on: Ask again). Anything else (not reached, the cloud's 5xx or
+    /// limit) is retried as before, and `approved` (approved on the account already) lets a purchase go on to the cloud.
+    static let askRefusals: Set<String> = ["denied", "expired", "answered", "bad_approval"]
     public var denied: Bool { askRefusal == .refused("denied") }
     /// The ask automatic join makes by itself, while it runs.
     private var autoAsk: Task<Void, Never>?
@@ -550,6 +554,7 @@ public final class KrewBotAccount {
         deleted = false
         stoppedUsing = false
         signedOutElsewhere = false
+        askRefusal = nil
         try? await refresh()
     }
 
@@ -605,20 +610,23 @@ public final class KrewBotAccount {
         asking += 1
         defer { asking -= 1 }
         askRefusal = nil
-        do { try await ask(s, me) } catch let e as AccountError where e.code != nil && !Task.isCancelled {
-            askRefusal = e
+        do { try await ask(s, me) } catch let e as AccountError where Self.askRefusals.contains(e.code ?? "") && !Task.isCancelled {
+            // Not for a sign-in that ended (or changed) meanwhile.
+            if saved?.oh == s.oh { askRefusal = e }
             throw e
         }
     }
 
     /// Check again / Ask again (the waiting screen): the ask under way is dropped and made again, so an approval given
     /// meanwhile comes back at once; after a refusal (a deny, an hour unanswered) it's the person asking again.
+    /// Returns once that ask is answered.
     public func askAgain() async {
         autoAsk?.cancel()
         autoAsk = nil
         askRefusal = nil
         try? await refresh()
         if autoAsk == nil { startAsk() }
+        await autoAsk?.value
     }
 
     private func startAsk() {
@@ -633,12 +641,17 @@ public final class KrewBotAccount {
             "token": .string(s.token),
             "device": .object(["did": .string(me.did), "name": .string(String(deviceName().prefix(64))), "platform": .string(platform)]),
         ])
-        guard let id = asked.result["id"]?.stringValue else { throw AccountError.refused("bad_answer") }
-        let answer = try await service.call("v1/account/approvals/wait", ["token": .string(s.token), "id": .string(id)], patience: 3700).result
+        // An approved device's ask may come back with its approval at once (the stored chain); else wait for the answer.
+        var answer = asked.result
+        if answer["approval"] == nil {
+            guard let id = asked.result["id"]?.stringValue else { throw AccountError.refused("bad_answer") }
+            answer = try await service.call("v1/account/approvals/wait", ["token": .string(s.token), "id": .string(id)], patience: 3700).result
+        }
         if answer["denied"] == .bool(true) { throw AccountError.refused("denied") }
         guard let approval = answer["approval"]?.stringValue, case .array(let links)? = answer["chain"] else { throw AccountError.refused("bad_answer") }
+        // Signed out (or into another account) meanwhile: this answer isn't for the sign-in there is now.
+        guard var updated = saved, updated.oh == s.oh else { return }
         // The approver's chain, then the link naming this device.
-        var updated = saved ?? s
         updated.chain = links.compactMap(\.stringValue) + [approval]
         try save(updated)
     }

@@ -142,7 +142,7 @@ public struct AccountWelcome: View {
                     Text(refusal.localizedDescription).font(MuseTheme.headline).multilineTextAlignment(.center)
                         .accessibilityIdentifier("account.askRefused")
                 }
-                Button(account.waitingForApproval ? "Check again" : "Ask again") { Task { await account.askAgain() } }
+                Button(account.waitingForApproval ? "Check again" : "Ask again") { Task { await join.askAgain() } }
                     .buttonStyle(MuseSecondaryButtonStyle())
                     .accessibilityIdentifier("account.askAgain")
                 pairButton("Pair with a code")

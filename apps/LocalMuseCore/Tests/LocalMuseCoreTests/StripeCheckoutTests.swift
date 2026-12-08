@@ -124,6 +124,7 @@ final class StripeCheckoutTests: XCTestCase {
         var placedInStatus: String?
         var sheets = 0, nudged = 0, statusReads = 0, asks = 0
         var approved = true
+        var askError: AccountError?
         /// The plan each checkout was asked for.
         var tiers: [CloudTier] = []
 
@@ -139,6 +140,7 @@ final class StripeCheckoutTests: XCTestCase {
                 return self.placedInStatus
             }, ask: {
                 self.asks += 1
+                if let e = self.askError { throw e }
                 self.approved = true
             }, approved: { self.approved }))
             c.nudgeEvery = .milliseconds(5)
@@ -242,6 +244,16 @@ final class StripeCheckoutTests: XCTestCase {
         await c2.buy()
         XCTAssertEqual(r.asks, 1)
         XCTAssertEqual(c2.phase, .failed(AccountError.refused("not_approved").localizedDescription))
+
+        // Approved on the account, its chain not here: the ask's `approved` goes on to Checkout, which decides.
+        let p = Stand()
+        p.approved = false
+        p.askError = .refused("approved")
+        p.nudges = [.success("A1")]
+        let c3 = p.checkout()
+        await c3.buy()
+        XCTAssertEqual(p.sheets, 1)
+        XCTAssertEqual(c3.phase, .ready(aid: "A1"))
     }
 
     // one_per_account (the account has its server: bought elsewhere meanwhile) is the "You have a private server" step,

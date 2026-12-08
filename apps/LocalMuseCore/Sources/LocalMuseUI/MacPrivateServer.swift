@@ -85,7 +85,9 @@ final class MacCheckout {
             // This Mac isn't approved on the account (nothing was paid): it asks, then Checkout opens once it's allowed,
             // unless Not now left the page meanwhile.
             phase = .approving
-            do { try await backend.ask() } catch {
+            do { try await backend.ask() } catch AccountError.refused("approved") {
+                // Approved on the account, its chain not here: Checkout decides.
+            } catch {
                 if phase == .approving { phase = .failed(error.localizedDescription) }
                 return
             }

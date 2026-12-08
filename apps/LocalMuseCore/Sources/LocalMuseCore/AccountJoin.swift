@@ -168,6 +168,12 @@ public final class AccountJoin {
         await joinAll(asking: true)
     }
 
+    /// Ask again / Check again (the waiting screen): the ask made again, then, approved, the account's assistants joined.
+    public func askAgain() async {
+        await account.askAgain()
+        await joinAll(asking: true)
+    }
+
     /// Signed out: nothing waits any more.
     public func reset() { states = [:] }
 

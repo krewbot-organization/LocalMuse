@@ -385,7 +385,9 @@ public final class CloudSetupFlow {
     private func deviceApproved() async -> Bool {
         if backend.approved { return true }
         phase = .approvingDevice
-        do { try await backend.askForApproval() } catch {
+        do { try await backend.askForApproval() } catch AccountError.refused("approved") {
+            // Approved on the account, its chain not here (its answer pruned): cloud/create decides.
+        } catch {
             phase = .failed(error.localizedDescription)
             return false
         }
@@ -416,7 +418,9 @@ public final class CloudSetupFlow {
         } catch {
             // Refused for good (another account's, ended, one per account): not tried again at each launch. Anything
             // else: made at the next launch (or Try again).
-            if let e = error as? AccountError, case .refused(let code) = e, Self.finalRefusals.contains(code) {
+            // other_account for another account's subscription (sent by a tap) leaves this account's purchase marked.
+            if let e = error as? AccountError, case .refused(let code) = e, Self.finalRefusals.contains(code),
+               code != "other_account" || mine(store.entitlementAccount) {
                 boughtNoServer = false
             }
             phase = .failed(error.localizedDescription)

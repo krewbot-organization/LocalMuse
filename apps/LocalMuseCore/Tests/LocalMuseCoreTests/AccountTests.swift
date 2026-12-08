@@ -204,6 +204,9 @@ final class AccountTests: XCTestCase {
         var ended: Set<String> = []
         /// What approvals/answer is refused with (nil: taken).
         var answerRefusal: String?
+        /// What approvals/ask is refused with (nil: taken); whether it answers an approved device at once with its chain.
+        var askRefusal: String?
+        var askAnswers = false
 
         func status() -> String {
             let a = assistants.map { #"{"aid":"\#($0.aid)","name":"\#($0.name)","publicJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"relayUrl":"wss://relay.example","place":"hosted","lastUsedAt":\#($0.lastUsedAt)"#
@@ -236,7 +239,10 @@ final class AccountTests: XCTestCase {
                     : #"{"token":"tok","code":"7Q4M-2XRT","email":"ann@example.com","emailPrivate":false,"device":{"first":\#(root == did),"approved":\#(root == did || approved)},"autoJoin":\#(autoJoin),"root":"\#(root)"}"#
                 return try ok(.string(AccountTests.seal(plain, to: body["key"]!, requestId: id)))
             case "status": return try ok(.string(AccountTests.seal(status(), to: body["key"]!, requestId: id)))
-            case "approvals/ask": return try ok(.object(["id": .string("ask-1")]))
+            case "approvals/ask":
+                if let askRefusal { return refuse(askRefusal) }
+                if askAnswers { return try ok(.object(["id": .string("ask-1"), "approval": .string(approval), "chain": .array(approverChain.map(JSONValue.string))])) }
+                return try ok(.object(["id": .string("ask-1")]))
             case "approvals/wait":
                 if denies { return try ok(.object(["denied": .bool(true)])) }
                 return try ok(.object(["approval": .string(approval), "chain": .array(approverChain.map(JSONValue.string))]))
@@ -905,7 +911,7 @@ extension AccountTests {
         try await account.signIn()
         try await join.add("A")
         XCTAssertEqual(join.rows.map(\.state), [.needsApple], "not left waiting")
-        XCTAssertEqual(account.askRefusal?.localizedDescription, "Your other device didn't allow this one. You can ask again.")
+        XCTAssertEqual(account.askRefusal?.localizedDescription, "Your other device didn't allow this one. You can ask again in an hour.")
         await join.joinAll()
         XCTAssertEqual(asks(), 1, "nothing asks again by itself")
         XCTAssertEqual(join.rows.map(\.state), [.needsApple])
@@ -929,6 +935,100 @@ extension AccountTests {
             XCTAssertEqual(error.localizedDescription, "One of your devices already answered that request.")
         }
         XCTAssertEqual(approver.status?.approvals, [])
+    }
+
+    /// Ask again on the waiting screen: approved, the account's assistants are joined at once (not left as "Add your
+    /// assistant" rows).
+    @MainActor
+    func testAskAgainJoinsOnceApproved() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.denies = true
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        join.join = { a, _, proof in
+            if proof.chain.isEmpty { throw RelayError.refused("approval_needed") }
+            return Self.creds(aid: a.aid)
+        }
+        try await account.signIn()
+        try await join.add("A")
+        XCTAssertEqual(join.rows.map(\.state), [.needsApple])
+        cloud.denies = false
+        cloud.approval = "link"
+        await join.askAgain()
+        XCTAssertTrue(account.approved)
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"])
+        XCTAssertTrue(join.rows.isEmpty)
+    }
+
+    /// Only an answer to the ask is a refusal to show: the cloud's limit, its 5xx or no connection are retried as
+    /// before (the join rows stay). `approved` isn't one either (the purchase goes on to the cloud). An approved
+    /// device's ask answered at once with its chain is taken without waiting.
+    @MainActor
+    func testOnlyAnAnswerToTheAskIsARefusal() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        for code in ["rate_limited", "internal", "try_later", "approved"] {
+            cloud.askRefusal = code
+            await XCTAssertThrowsErrorAsync(try await account.askForApproval())
+            XCTAssertNil(account.askRefusal, code)
+        }
+        cloud.askRefusal = nil
+        cloud.askAnswers = true
+        cloud.approverChain = ["root-link"]
+        cloud.approval = "mine"
+        try await account.askForApproval()
+        XCTAssertEqual(account.chain, ["root-link", "mine"])
+        XCTAssertFalse(cloud.paths.contains("approvals/wait"))
+    }
+
+    /// An ask answered after this device signed out is dropped: no refusal shown, no approval kept. A new sign-in
+    /// starts with no refusal from the last.
+    @MainActor
+    func testAnAskAnsweredAfterSigningOutIsDropped() async throws {
+        final class Gate: @unchecked Sendable {
+            var waiting: CheckedContinuation<Void, Never>?
+            var reached = false
+        }
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.denies = true
+        let gate = Gate()
+        let me = try DeviceIdentity.ephemeral()
+        let account = KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in
+            if url.path.hasSuffix("approvals/wait"), !gate.reached {
+                await withCheckedContinuation { c in
+                    gate.waiting = c
+                    gate.reached = true
+                }
+            }
+            return try cloud.post(url, body)
+        }), keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
+            apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)", authorizationCode: "code", user: "001234.apple") },
+            identity: { me })
+        try await account.signIn()
+        let ask = Task { try? await account.askForApproval() }
+        for _ in 0..<200 where !gate.reached { try await Task.sleep(nanoseconds: 5_000_000) }
+        try await account.signOut()
+        gate.waiting?.resume()
+        await ask.value
+        XCTAssertNil(account.askRefusal, "not for a sign-in that ended")
+        XCTAssertFalse(account.signedIn, "nothing saved again")
+
+        try await account.signIn()
+        await XCTAssertThrowsErrorAsync(try await account.askForApproval())
+        XCTAssertEqual(account.askRefusal, .refused("denied"))
+        try await account.signIn()
+        XCTAssertNil(account.askRefusal, "a new sign-in starts afresh")
     }
 
     /// The approvals' refusals are said as what happened, not "Try again later".
