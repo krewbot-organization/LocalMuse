@@ -170,6 +170,8 @@ final class SpaceSnapshots {
         #else
         guard let host = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return nil }
         controller.webView.frame.origin = CGPoint(x: -10_000, y: 0)
+        // No room for the status bar: the picture starts at the page's top.
+        controller.webView.scrollView.contentInsetAdjustmentBehavior = .never
         host.addSubview(controller.webView)
         defer { controller.webView.removeFromSuperview() }
         #endif
@@ -223,7 +225,10 @@ private struct MadeFileCard: View {
         .task(id: "\(item.libraryId ?? "")-\(session.libraryRevision)-\(session.isConnected)") {
             guard thumbnail == nil, session.isConnected, let li = item.libraryItem else { return }
             // Quick Look's picture of the first page (a slide, a sheet); none for a file that's gone.
-            if let image = await libraryThumbnail(session, li, size: CGSize(width: MadeCardStyle.width, height: MadeCardStyle.previewHeight * 2)) {
+            // A real picture of it only: without one (a deck where Quick Look can't draw it), the card's own symbol, not
+            // a generic file icon.
+            if let image = await libraryThumbnail(session, li, size: CGSize(width: MadeCardStyle.width, height: MadeCardStyle.previewHeight * 2),
+                                                  types: .thumbnail) {
                 thumbnail = image
                 missing = false
             } else if (try? await session.library())?.contains(where: { $0.id == li.id }) == false {

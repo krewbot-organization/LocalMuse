@@ -636,9 +636,10 @@ struct MuseTileButtonStyle: ButtonStyle {
 }
 
 /// Loads a Quick Look thumbnail for a Library item.
-@MainActor func libraryThumbnail(_ session: Session, _ item: LocalMuseCore.LibraryItem, size: CGSize) async -> PlatformImage? {
+@MainActor func libraryThumbnail(_ session: Session, _ item: LocalMuseCore.LibraryItem, size: CGSize,
+                                  types: QLThumbnailGenerator.Request.RepresentationTypes = .all) async -> PlatformImage? {
     guard let url = try? await session.downloadLibraryItem(item) else { return nil }
-    let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: 2, representationTypes: .all)
+    let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: 2, representationTypes: types)
     guard let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return nil }
     #if os(macOS)
     return representation.nsImage
