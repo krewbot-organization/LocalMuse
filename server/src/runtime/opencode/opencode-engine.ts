@@ -189,7 +189,7 @@ interface OpenChat {
   wake?: ActiveTurn;
   /** Briefs of `subagent` calls the guard let through, until their child session shows up. */
   briefs: Array<{ title: string; brief: string }>;
-  /** Its workers ended since the last wake (child session ids, latest last): the results a wake may carry. */
+  /** Its workers ended since the last wake or turn (child session ids, latest last): the results a wake may carry. */
   ended: string[];
 }
 
@@ -427,6 +427,8 @@ export class OpenCodeEngine implements ModelRuntime {
         // Context only: OpenCode stores it in the session without running the model (design §6).
         await oc.client.session.synthetic({ sessionID: id, text: req.seed, resume: false });
       }
+      // A turn starting clears them: results that ended before it are its own, not a later wake's.
+      if (chat) chat.ended.length = 0;
       await oc.client.session.prompt({
         sessionID: id,
         text: req.prompt,
@@ -481,6 +483,8 @@ export class OpenCodeEngine implements ModelRuntime {
     w.held = undefined;
     const onAbort = () => void this.running?.client.session.interrupt({ sessionID: chat.sessionId }).catch(() => {});
     req.signal.addEventListener("abort", onAbort);
+    // Stopped already (a removed guest's wake: the held text it replayed stopped it).
+    if (req.signal.aborted) onAbort();
     try {
       const result = await Promise.race([w.ended, stopped(req.signal)]);
       if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };

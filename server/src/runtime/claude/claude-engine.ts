@@ -394,7 +394,7 @@ class Live {
   private readonly byToolUse = new Map<string, RunningWorker>();
   /** Workers the user stopped: their `stopped` is their end, not a cut-off. */
   private readonly stopping = new Set<string>();
-  /** Workers ended since the last wake (task ids, latest last): the results a wake may carry. */
+  /** Workers ended since the last wake or turn (task ids, latest last): the results a wake may carry. */
   private ended: string[] = [];
   /** Background tasks the engine says are live (background_tasks_changed). */
   private background = 0;
@@ -468,6 +468,8 @@ class Live {
     req.signal.addEventListener("abort", onAbort);
     // A process already running is this turn's too (the first turn's is reported when it spawns).
     if (this.pid !== undefined) req.onProcess?.(this.pid, this.exited!);
+    // A turn starting clears them: results that ended before it are its own, not a later wake's.
+    this.ended.length = 0;
     this.send(userMessage(req));
     return t.done.finally(() => req.signal.removeEventListener("abort", onAbort));
   }
@@ -476,6 +478,8 @@ class Live {
   private track(t: Turn, req: TurnRequest): Promise<TurnOutcome> {
     const onAbort = () => this.stop(t);
     req.signal.addEventListener("abort", onAbort);
+    // Stopped already (a removed guest's wake: the held text it replayed stopped it).
+    if (req.signal.aborted) onAbort();
     if (this.pid !== undefined) req.onProcess?.(this.pid, this.exited!);
     return t.done.finally(() => req.signal.removeEventListener("abort", onAbort));
   }

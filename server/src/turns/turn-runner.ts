@@ -882,11 +882,15 @@ export class TurnRunner {
       const q = this.queues.get(chatId)!;
       const asker = q.map(personOf).find((a) => a !== undefined);
       const other = q.findIndex((i) => personOf(i) !== undefined && personOf(i) !== asker);
-      const batch = q.splice(0, other < 0 ? q.length : other);
+      let batch = q.splice(0, other < 0 ? q.length : other);
       // A removed guest's: nothing runs as them (as resumeQueued drops theirs); a reply the engine started with their
-      // worker's result is stopped.
+      // worker's result is stopped. What's no one's goes back first, to run on its own.
       const gone = this.gone(asker);
-      if (gone && !batch.some((i) => i.kind === "wake")) continue;
+      if (gone) {
+        q.unshift(...batch.filter((i) => personOf(i) === undefined));
+        batch = batch.filter((i) => personOf(i) !== undefined);
+        if (!batch.some((i) => i.kind === "wake")) continue;
+      }
       const items = gone ? [] : batch.filter((i): i is MessageItem => i.kind !== "wake");
       // A wake alone: its reply runs on its worker's person's Mac.
       if (!gone && !items.length && asker !== undefined && this.chats.exists(chatId)) this.chats.setAsker(chatId, asker);

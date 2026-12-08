@@ -4,6 +4,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { readFileSync } from "node:fs";
 import { LocalMuseClient } from "../../src/client/client.ts";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
+import { heldSink } from "../../src/runtime/held-sink.ts";
+import { OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
+import type { TurnRequest, TurnSink } from "../../src/runtime/types.ts";
 import { TurnRunner } from "../../src/turns/turn-runner.ts";
 import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -504,6 +507,96 @@ describe("workers", () => {
     const gone = chats.createWorker(chat.id, "Gone", { taskId: "no-such-task" });
     await t.host.call("workers.stop", { id: gone.id });
     expect(chats.worker(gone.id).state).toBe("stopped");
+    await t.host.call("chats.delete", { chatId: chat.id });
+  }, 30_000);
+
+  test("a guest's worker whose result went into the guest's own turn doesn't make the owner's next wake the guest's", async () => {
+    const { chats, turns } = t.app.services;
+    const env = (turns as unknown as { env: { guests: () => string[] | undefined } }).env;
+    const guests = env.guests;
+    env.guests = () => ["guest-account"];
+    try {
+      const { chat } = await t.host.call("chats.create", { title: "Shared" });
+      const askers: string[] = [];
+      const setAsker = chats.setAsker.bind(chats);
+      chats.setAsker = (id, asker) => (id === chat.id && askers.push(asker), setAsker(id, asker));
+      // The guest's worker ends while the guest's turn runs a command: its result goes into that turn, no wake.
+      t.fake.enqueue(
+        startWorker("Look it up.", "Lookup"),
+        { tools: [{ name: "Bash", input: { command: "sleep 3", description: "Wait" } }] },
+        { text: "Here's what it found." },
+      );
+      t.fake.enqueueWorker({ text: "the guest's result" });
+      turns.send(chat.id, "look it up in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+      await turns.idle(chat.id);
+      await until("the guest's worker", async () => (await t.host.call("workers.list", {})).workers.every((w) => w.state !== "running"));
+      await turns.idle(chat.id);
+      // The owner's background command ends after the owner's turn: its wake is no worker's, so no guest's.
+      t.fake.enqueue(
+        { tools: [{ name: "Bash", input: { command: "sleep 1; echo bgdone", description: "Count", run_in_background: true } }] },
+        { text: "Started it." },
+      );
+      await t.ask(chat.id, "count in the background");
+      askers.length = 0;
+      const asked = t.fake.mainRequests.length;
+      await until("the command's wake", () => t.fake.mainRequests.length > asked, 30_000);
+      await turns.idle(chat.id);
+      expect(askers).not.toContain("guest-account");
+      chats.setAsker = setAsker;
+      await t.host.call("chats.delete", { chatId: chat.id });
+    } finally {
+      env.guests = guests;
+    }
+  }, 90_000);
+
+  test("a removed guest's wake reply is stopped though the text it held stops it before the turn listens", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Held" });
+    await t.ask(chat.id, "hi");
+    const live = lives().get(chat.id);
+    expect(live).toBeDefined();
+    type Wake = { attach(req: TurnRequest, sink: TurnSink): void; done: Promise<unknown> };
+    const proto = Object.getPrototypeOf(live) as { turn(req: TurnRequest, sink: TurnSink): Promise<unknown> };
+    const ctl = new AbortController();
+    // The runner's sink for a removed guest's wake: its first text stops it.
+    const sink = { textDelta: () => ctl.abort() } as unknown as TurnSink;
+    const req = { chatId: chat.id, signal: ctl.signal, live: { wake: true } } as unknown as TurnRequest;
+    const cancelled = { ok: false, cancelled: true, error: "Cancelled" };
+
+    // Claude Code: the reply held its text; attaching replays it, which stops the turn at once.
+    let finish!: (o: unknown) => void;
+    const wake: Wake = { attach: (_, s) => s.textDelta("0", "held"), done: new Promise((r) => (finish = r)) };
+    const stopped: Wake[] = [];
+    const claude = Object.assign(Object.create(proto) as object, { unclaimed: wake, stop: (w: Wake) => stopped.push(w) });
+    const replied = proto.turn.call(claude, req, sink);
+    expect(stopped).toEqual([wake]);
+    finish(cancelled);
+    expect(await replied).toEqual(cancelled);
+
+    // OpenCode: the same with its wake reply.
+    const ctl2 = new AbortController();
+    const held = heldSink();
+    held.sink.textDelta("0", "held");
+    let end!: (o: unknown) => void;
+    const w = { held, ended: new Promise((r) => (end = r)) };
+    const interrupted: string[] = [];
+    const opencode = {
+      running: { client: { session: { interrupt: (a: { sessionID: string }) => (interrupted.push(a.sessionID), Promise.resolve()) } } },
+      turns: new Map(),
+      maybeIdle: () => {},
+    };
+    const follow = (OpenCodeEngine.prototype as unknown as { follow(...a: unknown[]): Promise<unknown> }).follow;
+    const followed = follow.call(
+      opencode,
+      { sessionId: "main" },
+      w,
+      { ...req, signal: ctl2.signal },
+      {
+        textDelta: () => ctl2.abort(),
+      },
+    );
+    expect(interrupted).toEqual(["main"]);
+    end(cancelled);
+    expect(await followed).toEqual(cancelled);
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 30_000);
 });

@@ -287,6 +287,45 @@ test("a worker's result wakes the agent as the person of the latest worker it ca
   }
 }, 60_000);
 
+test("a removed guest's queued messages are dropped; a note or wake that's no one's, queued with them, still runs", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { turns } = t.app.services;
+    const env = (turns as unknown as { env: { guests: () => string[] } }).env;
+    const chatId = (await t.host.call("chats.create", { title: "Shared" })).chat.id;
+    const host = (turns as unknown as { workerHost(chatId: string, engine: string): { woke(taskIds: string[]): void } }).workerHost(
+      chatId,
+      "claude",
+    );
+    type Runner = { runWake(chatId: string, signal: AbortSignal, stop: () => void, gone?: boolean): Promise<void> };
+    const runWake = (turns as unknown as Runner).runWake.bind(turns);
+    const wakes: boolean[] = [];
+    (turns as unknown as Runner).runWake = (c, s, stop, gone = false) => (wakes.push(gone), runWake(c, s, stop, gone));
+    const sent = (text: string) => t.fake.mainRequests.some((r) => JSON.stringify(r).includes(text));
+    // Queued behind the owner's turn: the guest's message, then a note of KrewBot's (as a restart's or the setup's).
+    for (const queue of [
+      () => turns.sendSystem(chatId, "A note for anyone's turn.", { hidden: true }),
+      () => host.woke([]), // a wake that's no one's (a background command's), ahead of the guest's message
+    ]) {
+      env.guests = () => ["guest-account"];
+      t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
+      turns.send(chatId, "the owner asks", [], undefined, undefined, undefined, undefined, "");
+      await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
+      turns.send(chatId, "the removed guest asks", [], undefined, undefined, undefined, undefined, "guest-account");
+      queue();
+      env.guests = () => [];
+      await turns.idle(chatId);
+    }
+    expect(sent("A note for anyone's turn.")).toBe(true);
+    expect(sent("the removed guest asks")).toBe(false);
+    // The wake runs as no one's, not stopped as the guest's.
+    expect(wakes).toEqual([false]);
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
 test("a guest's go-ahead starts its minutes in the guest's turn; a removed guest's approval runs nothing", async () => {
   const t = await startTestServer({ onMac: false });
   try {
