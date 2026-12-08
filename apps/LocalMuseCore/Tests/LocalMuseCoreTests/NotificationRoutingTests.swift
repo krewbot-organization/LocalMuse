@@ -176,4 +176,17 @@ final class NotificationRoutingTests: XCTestCase {
         let outcome = await LocalNotifications.deliverUnlessOff(request, status: { .denied })
         XCTAssertEqual(outcome, .off)
     }
+
+    /// Several reminders while macOS's question is up: each is kept, to be delivered once it's allowed.
+    @MainActor
+    func testRemindersAskedWhileMacOSAsksAreAllKept() async {
+        LocalNotifications.waitingForPermission = [] // the question is up
+        defer { LocalNotifications.waitingForPermission = nil }
+        for id in ["a", "b"] {
+            let request = UNNotificationRequest(identifier: id, content: UNMutableNotificationContent(), trigger: nil)
+            let outcome = await LocalNotifications.deliverUnlessOff(request, status: { .notDetermined })
+            XCTAssertEqual(outcome, .asking)
+        }
+        XCTAssertEqual(LocalNotifications.waitingForPermission?.map(\.identifier), ["a", "b"])
+    }
 }

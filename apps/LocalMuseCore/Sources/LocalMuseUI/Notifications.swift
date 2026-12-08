@@ -95,8 +95,8 @@ public enum LocalNotifications {
     /// How one asked for from another device went ("Remind me on my Mac"): delivered; asking (never asked:
     /// macOS asks now, and it shows once allowed); off (said no, then or before).
     public enum AskedDelivery: Equatable { case delivered, asking, off }
-    /// macOS's question is up: another one asked meanwhile isn't added again once allowed.
-    @MainActor private static var asking = false
+    /// While macOS's question is up: every one asked meanwhile, each delivered once it's allowed.
+    @MainActor static var waitingForPermission: [UNNotificationRequest]?
 
     /// As `deliver`, for one asked for from another device, saying how it went (that device says why). Never waits
     /// for the person to answer macOS's question.
@@ -108,12 +108,17 @@ public enum LocalNotifications {
         case .denied:
             return .off
         case .notDetermined:
-            guard !asking else { return .asking }
-            asking = true
+            guard waitingForPermission == nil else {
+                waitingForPermission?.append(request)
+                return .asking
+            }
+            waitingForPermission = [request]
             Task { @MainActor in
                 let center = UNUserNotificationCenter.current()
-                if (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true { try? await center.add(request) }
-                asking = false
+                let allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true
+                let waiting = waitingForPermission ?? []
+                waitingForPermission = nil
+                if allowed { for r in waiting { try? await center.add(r) } }
             }
             return .asking
         default:
