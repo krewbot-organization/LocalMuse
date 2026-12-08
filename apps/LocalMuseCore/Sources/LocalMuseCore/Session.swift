@@ -2074,8 +2074,18 @@ public final class Session {
         thisDeviceIsHost && (s.joinCanBeTriedNow || (s.pastMonthlyLimit && (signedIn ?? KrewBotAccount.shared.signedIn) && !voucherRefused))
     }
 
-    /// A vouched join past the month's limit failed this launch: Try again isn't offered for it any more.
+    /// A vouched join past the month's limit was refused this launch: Try again isn't offered for it any more.
     public private(set) var voucherRefused = false
+
+    /// A refusal of the voucher itself, not a try that failed on the way (offline, a restart, Apple unreachable):
+    /// the account's (out of vouchers, suspended, deleted) or the relay's (still past the limit, banned).
+    static func refusesVoucher(_ error: Error) -> Bool {
+        if let e = error as? AccountError { return ["device_limit", "no_vouchers", "suspended", "deleted"].contains(e.code ?? "") }
+        if case .rpc(let code, _)? = error as? ConnectionError {
+            return code == RelayPassErrors.deviceLimit || code == RelayPassErrors.deviceBanned
+        }
+        return false
+    }
 
     /// The Mac running it joins the relay now with a fresh DeviceCheck token; past the month's limit, with the
     /// voucher of the KrewBot account it's signed in to, for its assistant's aid.
@@ -2089,7 +2099,7 @@ public final class Session {
             let token = try await SystemAttestation().deviceCheckToken()
             return try await conn().relayRegisterDevice(deviceCheck: token.base64EncodedString(), voucher: v)
         } catch {
-            if !(error is AttestError) { voucherRefused = true } // Apple unreachable isn't the voucher's refusal
+            if Self.refusesVoucher(error) { voucherRefused = true }
             throw error
         }
     }

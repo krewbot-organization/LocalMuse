@@ -141,14 +141,29 @@ final class PairingTests: XCTestCase {
     @MainActor
     func testARefusedVoucherIsntOfferedAgain() async throws {
         // Relay without vouchers yet, account out of them, suspended: Try again stops, the tailnet stays.
+        for refusal: Error in [AccountError.refused("suspended"), AccountError.deviceLimit(limit: 3, resetsAt: Date()),
+                               ConnectionError.rpc(code: RelayPassErrors.deviceLimit, message: "x")] {
+            let s = Session(credentials: ServerCredentials(serverId: "s", name: "Muse", token: "t", addresses: ["ws://127.0.0.1:1"], fingerprint: "f"))
+            let past = try JSONDecoder().decode(RelayStatus.self, from: Data(#"{"url":"wss://r","aid":"a","link":"off","byDevice":true,"retry":{"at":1,"error":"device_limit"}}"#.utf8))
+            XCTAssertTrue(s.canJoinRelayNow(past, signedIn: true))
+            do {
+                _ = try await s.joinRelayNow(past) { _ in throw refusal }
+                XCTFail("joined")
+            } catch {}
+            XCTAssertFalse(s.canJoinRelayNow(past, signedIn: true), "\(refusal)")
+        }
+    }
+
+    @MainActor
+    func testAFlakyVouchedJoinStillOffersTheVoucher() async throws {
+        // Offline after wake, the server restarting, KrewBot unreachable: not a refusal, so Try again stays.
         let s = Session(credentials: ServerCredentials(serverId: "s", name: "Muse", token: "t", addresses: ["ws://127.0.0.1:1"], fingerprint: "f"))
         let past = try JSONDecoder().decode(RelayStatus.self, from: Data(#"{"url":"wss://r","aid":"a","link":"off","byDevice":true,"retry":{"at":1,"error":"device_limit"}}"#.utf8))
-        XCTAssertTrue(s.canJoinRelayNow(past, signedIn: true))
-        do {
-            _ = try await s.joinRelayNow(past) { _ in throw AccountError.refused("no_vouchers") }
-            XCTFail("joined")
-        } catch {}
-        XCTAssertFalse(s.canJoinRelayNow(past, signedIn: true))
+        for error: Error in [URLError(.notConnectedToInternet), ConnectionError.rpc(code: RelayPassErrors.tryLater, message: "x"),
+                             AccountError.unreachable] {
+            _ = try? await s.joinRelayNow(past) { _ in throw error }
+            XCTAssertTrue(s.canJoinRelayNow(past, signedIn: true), "\(error)")
+        }
     }
 
     /// A plain ws:// address is used only on this device: elsewhere the token would go in the clear, unpinned.

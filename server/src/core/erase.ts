@@ -30,7 +30,10 @@ export async function eraseData(paths: Paths, secrets: SecretStore, home = homed
 
   // Secrets first: the Keychain keeps them outside the data folder (the file store's go with the folder).
   // The file store (a container: no DeviceCheck join) loses it with the data folder anyway.
-  for (const name of await secrets.list()) if (!(keepIdentity && name === IDENTITY_SECRET)) await secrets.delete(name);
+  for (const name of await secrets.list()) {
+    if ((keepIdentity && name === IDENTITY_SECRET) || isAppItem(name)) continue;
+    await secrets.delete(name);
+  }
   // The folder itself stays (in the container it's the mounted volume). Hosted, the user folder is inside it (its
   // folders are erased below, one by one), and `.storage` is the storage mount's root-only cache: both are left.
   for (const entry of readdirSync(dataDir)) {
@@ -40,6 +43,14 @@ export async function eraseData(paths: Paths, secrets: SecretStore, home = homed
   }
   for (const dir of own) emptyOwn(dir);
   if (existsSync(userDir) && readdirSync(userDir).length === 0) rmdirSync(userDir);
+}
+
+/**
+ * The Mac app keeps its own items in the same Keychain service (CredentialStore: `assistant:<serverId>` for each
+ * assistant it's paired with, `server` from before several): they aren't this server's to erase.
+ */
+function isAppItem(name: string): boolean {
+  return name.startsWith("assistant:") || name === "server";
 }
 
 /** `child` is `dir` or inside it. */
