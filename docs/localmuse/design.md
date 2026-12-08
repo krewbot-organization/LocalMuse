@@ -2612,6 +2612,13 @@ zone with **Erase everything…**, so the user can start clean.
   folders of the user folder (the user folder itself only if that leaves it empty). Nothing outside
   KrewBot's own folders is touched (`core/erase.ts` refuses the root and the home folder). Then it exits,
   and its supervisor (the Mac app, Docker) starts it again empty, at its first run.
+- Erasing can take minutes (a big workspace, a Keychain prompt nobody answers), so the server first writes an
+  `erasing` file in its data folder, holding its process ID, and removes it as its last step before exiting
+  (2026-12-08). While that file names a running process, the Mac app never stops that server (its own or one it
+  found running, even on Quit) and never starts another: past 2 minutes it says "Still erasing…", with Retry, which
+  looks again; a Mac app opened meanwhile waits the same way. A server that stopped partway (a crash) leaves the
+  file behind with no process running: the Mac app starts the server as usual, and a server that starts with the
+  file there finishes the erase before anything else, then removes it.
 - The host Mac also forgets its own state (its Keychain items under "KrewBot", its preferences except
   Host mode, its cache) and shows the first run again. Any other device that erased just unpairs; the
   rest find their pairing gone.

@@ -16,7 +16,7 @@ import { completeCard, findCard, takeSkippedNotes } from "./chats/cards.ts";
 import { EventHub } from "./core/events.ts";
 import { logger, setPrintMask } from "./core/log.ts";
 import { resolvePaths, storageFolders, type Paths } from "./core/paths.ts";
-import { eraseData } from "./core/erase.ts";
+import { eraseData, erasingMarker } from "./core/erase.ts";
 import { kvGet, kvSet, openDatabase, type Db } from "./db/database.ts";
 import { isValidTimeZone } from "./schedules/recurrence.ts";
 import { RpcError } from "./core/errors.ts";
@@ -509,8 +509,32 @@ function browserApprovalOf(tool: string, inputKey: string): string | undefined {
   }
 }
 
+/**
+ * A server stopped mid-erase (crashed, killed) left the erasing marker: the erase is finished before anything opens,
+ * the marker holding this process's PID meanwhile (the Mac app waits for it). Failing again, it starts on what's left.
+ */
+async function finishErase(paths: Paths, opts: AppOptions): Promise<void> {
+  const marker = erasingMarker(paths.dataDir);
+  if (!existsSync(marker)) return;
+  log.warn("An erase didn't finish: finishing it");
+  try {
+    writeFileSync(marker, String(process.pid));
+    const secrets =
+      opts.secrets === "keychain"
+        ? new KeychainSecretStore()
+        : new FileSecretStore(join(paths.dataDir, "secrets.json"), secretKey(paths.dataDir, process.env, opts.dataKeyFile).key);
+    await eraseData(paths, secrets, opts.home ?? homedir());
+    resolvePaths(paths.dataDir, paths.userDir); // its folders, made again
+    log.info("Erased; KrewBot starts empty");
+  } catch (e) {
+    log.error("Finishing the erase failed", { error: String(e) });
+  }
+  rmSync(marker, { force: true });
+}
+
 export async function startApp(opts: AppOptions): Promise<App> {
   const paths = resolvePaths(opts.dataDir, opts.userDir);
+  await finishErase(paths, opts);
   const db = openDatabase(paths.db);
   const events = new EventHub(db);
   const onMac = opts.onMac;
@@ -1335,8 +1359,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     erase: async () => {
       log.warn("Erasing everything (design §17)");
       try {
+        // First, and removed last: a server stopped before the end finishes the erase when it starts (finishErase).
+        writeFileSync(erasingMarker(paths.dataDir), String(process.pid));
         await stop();
         await eraseData(paths, secrets, opts.home ?? homedir());
+        rmSync(erasingMarker(paths.dataDir), { force: true });
         log.info("Erased; KrewBot starts again empty");
       } catch (e) {
         log.error("Erasing failed", { error: String(e) });

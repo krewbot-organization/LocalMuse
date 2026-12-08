@@ -18,16 +18,20 @@ final class ServerController {
     private var process: Process?
     private var stopping = false
     private var restarts = 0
-    /// Its own process stopped for hanging, since the last start, Retry or connection to it: past `restartLimit`, it
-    /// says it didn't start, with Retry, and tries again every few minutes (stoppedRetrying).
+    /// Its own process stopped for hanging, since the last start or Retry, or a connection to it that stayed up 10
+    /// minutes: past `restartLimit`, it says it didn't start, with Retry, and tries again every few minutes
+    /// (stoppedRetrying).
     private var hangKills = 0
+    /// When this Mac's own assistant last connected (connectionSucceeded), until the connection drops.
+    private var connectedAt: Date?
     /// A dropped connection's check is under way: one at a time (each change of the session's state reports a drop).
     private var checkingDrop = false
     /// The process listening when this app connected to a server it didn't start: an Erase waits for it to exit.
     private var adoptedPid: pid_t?
     /// A server this app didn't start, erasing after Erase everything: nothing starts until it has exited (never on a
-    /// half-erased folder); past the first 2 minutes, it says so, with Retry.
-    private var erasingPid: pid_t?
+    /// half-erased folder); past the first 2 minutes, it says so, with Retry. Besides the server's erasing marker
+    /// (erasingMarkerPid), for one that hasn't written it yet.
+    private var erasingPid: ServerProcess?
     /// Each launch's number: a launch overtaken by a newer one (a restart, Retry) leaves the status alone.
     private var generation = 0
     /// Exits in a row without ever answering (a Keychain prompt said no each time): then it says it stopped, with
@@ -38,7 +42,7 @@ final class ServerController {
     private var waitingLong = false
 
     static let port = 47110
-    static let dataDir = FileManager.default.homeDirectoryForCurrentUser
+    nonisolated static let dataDir = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/KrewBot")
     private var baseURL: URL { URL(string: "http://127.0.0.1:\(Self.port)")! }
 
@@ -50,8 +54,13 @@ final class ServerController {
         Task { await launch() }
     }
 
-    /// The stopped screen's Retry: the server starts afresh (one still running but stuck stops first).
+    /// The stopped screen's Retry: the server starts afresh (one still running but stuck stops first). One erasing is
+    /// never stopped: Retry looks again, and it starts by itself once the erase is over.
     func retry() {
+        if erasing {
+            status = .stopped(Self.stillErasingText)
+            return
+        }
         Task {
             let mine = generation + 1 // stop() moves it on at once
             await stop()
@@ -77,17 +86,18 @@ final class ServerController {
     private func launch(auto: Bool = false) async {
         generation += 1
         let gen = generation
-        if let pid = erasingPid {
-            // Retry looks again: still erasing, it says so; it starts as usual the moment that process has gone.
-            if kill(pid, 0) == 0 { status = .stopped(Self.stillErasingText) }
-            while kill(pid, 0) == 0 {
+        if erasing {
+            // A server erasing (this app relaunched meanwhile, too): it says so, and starts as usual the moment the erase
+            // is over. A marker left with no process erasing (one stopped mid-erase): its server, started, finishes it.
+            status = .stopped(Self.stillErasingText)
+            while erasing {
                 guard gen == generation, !stopping else { return }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
             guard gen == generation, !stopping else { return }
-            erasingPid = nil
             status = .starting
         }
+        erasingPid = nil
         if !waitingLong { status = .starting }
         // A server already running (e.g. started from the terminal while developing): just use it, in a debug build or
         // when it's this app's own bundled server. Unless it's
@@ -127,7 +137,10 @@ final class ServerController {
                 return
             }
             polls += 1
-            if polls == 120, gen == generation, !waitingLong { status = .stopped(Self.didntStartText) }
+            // Finishing an erase a server stopped partway (its marker names this process): "Still erasing…".
+            if polls == 120, gen == generation, !waitingLong {
+                status = .stopped(Self.erasingMarkerPid() == p.processIdentifier ? Self.stillErasingText : Self.didntStartText)
+            }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
     }
@@ -179,10 +192,11 @@ final class ServerController {
         status = .running
     }
 
-    /// This Mac's own assistant connected: its server answers again, so hangs count afresh.
+    /// This Mac's own assistant connected: its server answers again. Hangs count afresh once it has stayed connected
+    /// 10 minutes (connectionDropped): one hanging soon after each start still reaches the limit.
     func connectionSucceeded() {
         guard status == .running else { return }
-        hangKills = 0
+        connectedAt = Date()
     }
 
     private func exited(_ proc: Process) {
@@ -219,12 +233,14 @@ final class ServerController {
     /// port, it starts again (HostProof.restartsAfterDrop), never stopping another copy's server. Its own process is
     /// stopped when it hangs: it holds the port and every check times out. Refused means it's exiting (an Erase
     /// from the iPhone, a crash): exited() takes it from there, unless it's still running 2 minutes later without
-    /// listening (a step of its shutdown hung, or Erase waits on a Keychain prompt), when it's stopped too.
-    /// One check at a time.
+    /// listening (a step of its shutdown hung), when it's stopped too. A server erasing (its marker) is never
+    /// stopped: its own exits when done, one it found is waited for. One check at a time.
     func connectionDropped(hostMode: Bool) {
         func restarts(answering: Bool) -> Bool {
             HostProof.restartsAfterDrop(hostMode: hostMode, running: status == .running, stopping: stopping, answering: answering)
         }
+        if let since = connectedAt, Date().timeIntervalSince(since) >= 600 { hangKills = 0 }
+        connectedAt = nil
         guard restarts(answering: false), !checkingDrop else { return }
         checkingDrop = true
         let gen = generation
@@ -232,6 +248,17 @@ final class ServerController {
             defer { checkingDrop = false }
             guard let hangs = await hangsThrice() else { return }
             guard gen == generation, restarts(answering: false) else { return }
+            if erasing {
+                await waitWhileErasing(gen: gen)
+                guard gen == generation, !stopping else { return }
+                // Its own: exited() starts it again; past 2 minutes, it says it's still erasing.
+                if let p = process, p.isRunning {
+                    if erasing { status = .stopped(Self.stillErasingText) }
+                    return
+                }
+                Task { await launch(auto: true) } // waits, saying so, until the erase is over
+                return
+            }
             if let p = process, p.isRunning {
                 guard hangs else {
                     for _ in 0..<120 where p.isRunning && gen == generation {
@@ -239,11 +266,11 @@ final class ServerController {
                     }
                     guard p.isRunning, p === process, gen == generation, restarts(answering: false),
                           Self.listeningPid(port: Self.port) != p.processIdentifier, await hangsThrice() == false,
-                          p.isRunning, p === process, gen == generation else { return }
+                          p.isRunning, p === process, gen == generation, !erasing else { return }
                     NSLog("KrewBot: this Mac's server stopped listening but hasn't exited; stopping it to start again")
                     return await terminate(p) // exited() starts it again
                 }
-                guard Self.listeningPid(port: Self.port) == p.processIdentifier else { return }
+                guard Self.listeningPid(port: Self.port) == p.processIdentifier, !erasing else { return }
                 guard hangKills < Self.restartLimit else {
                     NSLog("KrewBot: this Mac's server keeps hanging; stopping it, and trying again every few minutes")
                     stoppedRetrying(Self.didntStartText, gen: gen)
@@ -284,28 +311,72 @@ final class ServerController {
         return hangs
     }
 
-    /// After Erase everything on a server this app didn't start: it erases a moment after answering, closing its
-    /// listeners before it wipes the data folder, and then exits, with no exit this app sees. Once that process has
-    /// exited, this app starts as after an exit, never on a half-erased folder: past 2 minutes it says it's still
-    /// erasing, with Retry, and starts the moment it has exited (launch).
+    /// After Erase everything on a server this app didn't start: it erases a moment after answering (its erasing
+    /// marker written first), closing its listeners before it wipes the data folder, and then exits, with no exit
+    /// this app sees. Once the erase is over, this app starts as after an exit, never on a half-erased folder: past
+    /// 2 minutes it says it's still erasing, with Retry, and starts the moment it's over (launch).
     func erasedWithoutOwnProcess() {
         guard process == nil, status == .running, !stopping else { return }
         // The process erasing, looked up now, before it closes its listeners: the session reconnects by itself to
         // whatever answers on the port, so the one this app first connected to may have been replaced since.
         // Any launch meanwhile (Retry) waits for it too.
-        let pid = Self.listeningPid(port: Self.port) ?? adoptedPid
-        erasingPid = pid
+        erasingPid = (Self.listeningPid(port: Self.port) ?? adoptedPid).flatMap(ServerProcess.init)
+        adoptedPid = nil
         let gen = generation
         Task {
-            await waitForAdoptedExit(pid)
+            // Its marker, a moment after it answered (a few seconds at most), unless it has gone already.
+            for _ in 0..<20 where Self.erasingMarkerPid() == nil && erasingPid?.running != false {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            await waitWhileErasing(gen: gen)
             guard gen == generation, !stopping else { return }
             await launch(auto: true)
         }
     }
 
-    /// Until the server this app found running (`pid`, else the one it connected to) has exited (up to 2 minutes).
-    private func waitForAdoptedExit(_ pid: pid_t? = nil) async {
-        guard let pid = pid ?? adoptedPid else { return }
+    /// A server erasing everything: its marker names a running process, or the one this app saw start erasing runs.
+    private var erasing: Bool { Self.erasingMarkerPid() != nil || erasingPid?.running == true }
+
+    /// Up to 2 minutes, while a server is erasing.
+    private func waitWhileErasing(gen: Int) async {
+        for _ in 0..<120 where erasing && gen == generation { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+    }
+
+    /// The server erasing everything: the PID in the `erasing` marker it keeps in the data folder meanwhile, while that
+    /// process runs (one started after the marker was written only reuses its PID). Nil: no erase under way, or one a
+    /// server stopped partway, which the next one finishes when it starts.
+    nonisolated static func erasingMarkerPid() -> pid_t? {
+        let marker = dataDir.appendingPathComponent("erasing")
+        guard let text = try? String(contentsOf: marker, encoding: .utf8),
+              let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let written = (try? FileManager.default.attributesOfItem(atPath: marker.path))?[.modificationDate] as? Date,
+              let start = startTime(pid), start <= UInt64(written.timeIntervalSince1970) else { return nil }
+        return pid
+    }
+
+    /// A process by its PID and start time: another process reusing the PID later isn't it.
+    struct ServerProcess {
+        let pid: pid_t
+        let start: UInt64
+        init?(_ pid: pid_t) {
+            guard let start = ServerController.startTime(pid) else { return nil }
+            self.pid = pid
+            self.start = start
+        }
+        var running: Bool { ServerController.startTime(pid) == start }
+    }
+
+    /// When a process started (seconds since 1970), nil once it has gone.
+    nonisolated static func startTime(_ pid: pid_t) -> UInt64? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return info.pbi_start_tvsec
+    }
+
+    /// Until the server this app found running (the one it connected to) has exited (up to 2 minutes).
+    private func waitForAdoptedExit() async {
+        guard let pid = adoptedPid else { return }
         for _ in 0..<120 where kill(pid, 0) == 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
         adoptedPid = nil
     }
@@ -314,7 +385,13 @@ final class ServerController {
     func stop() async {
         stopping = true
         generation += 1 // a launch under way stops where it is
+        erasingPid = nil
         guard let p = process, p.isRunning else { return }
+        // Erasing: left to finish (Quit, Connect mode); a relaunch waits for it (launch).
+        if Self.erasingMarkerPid() == p.processIdentifier {
+            process = nil
+            return
+        }
         p.terminate()
         for _ in 0..<40 where p.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
         if p.isRunning { kill(p.processIdentifier, SIGKILL) }
