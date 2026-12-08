@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
@@ -184,6 +184,18 @@ describe("chatting", () => {
     const said = t.fake.mainRequests.slice(-2).map((r) => r.lastUser);
     expect(said[0]).toContain("Your previous reply was stopped (the user pressed Stop)");
     expect(said[1]).not.toContain("previous reply was stopped");
+  }, 60_000);
+
+  test("an attachment that can't be read ends the reply with an error, not typing dots", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Lost attachment" });
+    const a = await t.app.services.attachments.save(new Blob(["jpeg bytes"]), "photo.jpeg", "image/jpeg");
+    rmSync(t.app.services.attachments.filePath(a.id));
+    await t.host.call("messages.send", { chatId: chat.id, text: "look", attachmentIds: [a.id] });
+    await t.app.services.turns.idle(chat.id);
+    const reply = (await t.host.call("messages.list", { chatId: chat.id })).messages.at(-1)!;
+    expect(reply.author).toBe("agent");
+    expect(reply.status).toBe("error");
+    expect(reply.error).toContain("an attachment couldn't be read");
   }, 60_000);
 
   test("Stop ends only the running reply: a message sent while it ran still gets its answer", async () => {

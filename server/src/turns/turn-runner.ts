@@ -1165,7 +1165,20 @@ export class TurnRunner {
     const said = items.filter((i) => i.kind === "user").flatMap((i) => i.message.parts);
     if (said.length) this.approvals.newTurn(chatId, namedSites(said.map((p) => (p.type === "text" ? p.text : "")).join("\n")));
     if (said.some((p) => p.type === "attachment")) this.approvals.readUntrusted(chatId);
-    const { prompt, images } = this.buildPrompt(chatId, items, timeZone);
+    let prompt: string, images: ImageInput[];
+    try {
+      ({ prompt, images } = this.buildPrompt(chatId, items, timeZone));
+    } catch (err) {
+      // Reading or copying an attachment failed: the reply says so instead of streaming forever.
+      log.warn("couldn't build the prompt", { chatId, error: String(err) });
+      reply.status = "error";
+      reply.error =
+        (err as { code?: string }).code === "ENOSPC"
+          ? "Couldn't start: the storage is full. Free up some space, then send it again."
+          : "Couldn't start: an attachment couldn't be read. Send it again, or attach it again.";
+      this.chats.updateMessage(reply);
+      return;
+    }
     const worker = !!this.chats.parentOf(chatId);
     const chat = this.chats.get(chatId);
     // friend_ask runs only in a turn the owner started (friends.md); a process's token can't say so per turn.
