@@ -620,9 +620,11 @@ public final class KrewBotAccount {
     /// Check again / Ask again (the waiting screen): the ask under way is dropped and made again, so an approval given
     /// meanwhile comes back at once; after a refusal (a deny, an hour unanswered) it's the person asking again.
     /// Returns once that ask is answered.
-    public func askAgain() async {
+    /// False (nothing done) while one is under way.
+    @discardableResult
+    public func askAgain() async -> Bool {
         // A second tap while one is under way: it would drop that ask and raise a second card on the other devices.
-        guard !askingAgain else { return }
+        guard !askingAgain else { return false }
         askingAgain = true
         defer { askingAgain = false }
         autoAsk?.cancel()
@@ -631,6 +633,7 @@ public final class KrewBotAccount {
         try? await refresh()
         if autoAsk == nil { startAsk() }
         await autoAsk?.value
+        return true
     }
 
     private var askingAgain = false

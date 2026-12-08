@@ -190,6 +190,21 @@ final class StripeCheckoutTests: XCTestCase {
         XCTAssertEqual(c.phase, .idle)
     }
 
+    // Paid, the server not ready in time, then the sheet closed: the payment is kept, and Try again after reopening
+    // makes the server without a second Checkout.
+    @MainActor
+    func testClosingAfterAPaidFailureKeepsThePayment() async {
+        let s = Stand()
+        let c = s.checkout()
+        await c.buy()
+        guard case .failed = c.phase else { return XCTFail("\(c.phase)") }
+        c.reset() // the sheet closed
+        s.placedInStatus = "A1"
+        await c.buy()
+        XCTAssertEqual(c.phase, .ready(aid: "A1"))
+        XCTAssertEqual(s.sheets, 1, "paid once: no second Checkout")
+    }
+
     // The plan chosen on the Mac's page is the one Checkout is opened for; Base by default.
     @MainActor
     func testTheChosenPlanIsTheOneCheckedOut() async {

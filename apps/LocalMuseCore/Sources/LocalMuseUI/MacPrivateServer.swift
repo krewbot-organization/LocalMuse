@@ -107,6 +107,8 @@ final class MacCheckout {
     func reset() {
         // Not now while this Mac waits for approval: the ask carries on, and nothing opens after it.
         guard phase != .opening, phase != .creating else { return }
+        // Paid, its server not ready in time: kept, so Try again (here or after reopening) makes it without paying again.
+        if case .failed = phase, session != nil { return }
         phase = .idle
         session = nil
     }
@@ -479,7 +481,8 @@ struct PrivateServerPage: View {
             Text("You have a private server").font(MuseTheme.display)
             // From this Mac's first run (bought there before, e.g. the app quit before Set it up): use it here.
             // Elsewhere, the words for "Get another private server" when there's already one.
-            Text(useHosted != nil ? "Set it up to use it on this Mac." : "At the moment you can only have one hosted server.")
+            Text(useHosted != nil && hostedAid.map { assistants?.session(for: $0) == nil } == true
+                 ? "Set it up to use it on this Mac." : "At the moment you can only have one hosted server.")
                 .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
             // The one it has: open it, or set it up on this Mac (joined from the account).
             if let aid = hostedAid {

@@ -1064,6 +1064,41 @@ extension AccountTests {
         XCTAssertTrue(account.approved)
     }
 
+    /// The same on the waiting screen's button (the join after it would otherwise ask again).
+    @MainActor
+    func testADoubleTapOnTheWaitingScreensButtonAsksOnce() async throws {
+        final class Gate: @unchecked Sendable {
+            var waiting: CheckedContinuation<Void, Never>?
+            var asks = 0
+        }
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.denies = true
+        cloud.assistants = [("A", "Ada", 1)]
+        let gate = Gate()
+        let me = try DeviceIdentity.ephemeral()
+        let account = KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in
+            if url.path.hasSuffix("approvals/ask") {
+                gate.asks += 1
+                if gate.asks == 1 { await withCheckedContinuation { gate.waiting = $0 } }
+            }
+            return try cloud.post(url, body)
+        }), keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
+            apple: { nonce in AppleCredential(identityToken: "apple-\(nonce)", authorizationCode: "code", user: "001234.apple") },
+            identity: { me })
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        join.join = { _, _, _ in throw RelayError.refused("approval_needed") }
+        try await account.signIn()
+        let first = Task { await join.askAgain() }
+        for _ in 0..<200 where gate.waiting == nil { try await Task.sleep(nanoseconds: 5_000_000) }
+        await join.askAgain() // the second tap: denied answers would come back at once and its join would ask again
+        XCTAssertEqual(gate.asks, 1)
+        gate.waiting?.resume()
+        await first.value
+    }
+
     /// "Ask again in an hour" only where the cloud holds the deny that long (auto-join on).
     @MainActor
     func testADenySaysAnHourOnlyWithAutoJoin() async throws {

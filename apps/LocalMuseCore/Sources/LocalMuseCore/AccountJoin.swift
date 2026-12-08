@@ -178,7 +178,8 @@ public final class AccountJoin {
 
     /// Ask again / Check again (the waiting screen): the ask made again, then, approved, the account's assistants joined.
     public func askAgain() async {
-        await account.askAgain()
+        // A second tap while the first is under way: nothing (its join would ask again, a second card).
+        guard await account.askAgain() else { return }
         await joinAll(asking: true)
     }
 
