@@ -1380,7 +1380,7 @@ struct AttachmentPreview: View {
                 Text(url.lastPathComponent).font(MuseTheme.headline).foregroundStyle(MuseTheme.ink).lineLimit(1)
                 Spacer(minLength: 8)
                 // Its arrow rises above the box: up a little, so the box and the ✕ share a middle (by eye, as Apple's).
-                ShareLink(item: url) { symbol("square.and.arrow.up", lift: 2) }
+                ShareLink(item: url) { symbol("square.and.arrow.up", lift: 3.5) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Share")
                 Button(action: done) { symbol("xmark") }
