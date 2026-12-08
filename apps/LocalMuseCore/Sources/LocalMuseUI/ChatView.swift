@@ -1379,7 +1379,8 @@ struct AttachmentPreview: View {
             HStack(spacing: 4) {
                 Text(url.lastPathComponent).font(MuseTheme.headline).foregroundStyle(MuseTheme.ink).lineLimit(1)
                 Spacer(minLength: 8)
-                ShareLink(item: url) { symbol("square.and.arrow.up") }
+                // Its arrow rises above the box: up a little, so the box and the ✕ share a middle (by eye, as Apple's).
+                ShareLink(item: url) { symbol("square.and.arrow.up", lift: 2) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Share")
                 Button(action: done) { symbol("xmark") }
@@ -1399,9 +1400,10 @@ struct AttachmentPreview: View {
     }
 
     /// One bar button: the symbol centred in a 44-point square, so both line up.
-    private func symbol(_ name: String) -> some View {
+    private func symbol(_ name: String, lift: CGFloat = 0) -> some View {
         Image(systemName: name).font(.system(size: 17, weight: .medium))
             .foregroundStyle(MuseTheme.ink.opacity(0.75))
+            .offset(y: -lift)
             .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 }
