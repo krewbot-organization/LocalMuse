@@ -845,7 +845,7 @@ public struct RootView: View {
         .sheet(isPresented: $addingAssistant) { PhoneAddAssistant { addingAssistant = false } }
         .modifier(ChatDialogs(session: session, renamingChat: $renamingChat, newTitle: $newTitle, deletingChat: $deletingChat,
                               startingFresh: $startingFresh))
-        // Where a destination opens on the iPhone: a chat on the Chat tab; Feed, To-do and Library are tabs;
+        // Where a destination opens on the iPhone: a chat on the Chat tab; Feed, Ideas (alpha), To-do and Library are tabs;
         // Approvals, Schedules and Workers in the assistant's panel; the rest as a page over the tabs.
         .onChange(of: selection, initial: true) { _, d in
             if let d { phoneOpen(d) }
@@ -857,6 +857,7 @@ public struct RootView: View {
         switch d {
         case .chat(let id): phoneChat = id; tab = .chat; phonePath = NavigationPath()
         case .feed: tab = .feed
+        case .ideas: tab = .ideas
         case .tracking: tab = .tracking
         case .library: tab = .library
         case .space(let name):
@@ -883,6 +884,7 @@ public struct RootView: View {
     /// The tabs along the bottom. Choosing a tab starts it at its top (what was pushed on the last one goes).
     private var phoneTabBar: some View {
         PhoneTabBar(tab: .init(get: { tab }, set: { tab = $0; phonePath = NavigationPath() }),
+                    tabs: PhoneTab.shown(ideas: session.ideasGate.showsIdeasRow),
                     badges: [.chat: session.unreadTotal, .tracking: openTracking])
     }
 
@@ -902,6 +904,7 @@ public struct RootView: View {
                         ContentUnavailableView("KrewBot", systemImage: "sparkles", description: Text("Connecting…"))
                     }
                 case .feed: screen(.feed)
+                case .ideas: screen(.ideas)
                 case .tracking: screen(.tracking)
                 case .library: screen(.library)
                 }
@@ -1085,9 +1088,6 @@ public struct RootView: View {
             // Turned off while open (from another device): its page says so.
             if session.ideasGate.showsIdeasPage {
                 IdeasView(session: session, openChat: { id in
-                    #if os(iOS)
-                    phoneSheet = nil // on the iPhone it's a page over the tabs: the chat opens on the Chat tab
-                    #endif
                     openChat(id)
                 })
             } else {

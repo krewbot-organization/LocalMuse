@@ -43,7 +43,7 @@ struct IdeasView: View {
         }
         .background(MuseTheme.canvas)
         .navigationTitle("Ideas")
-        .overlay(alignment: .bottom) {
+        .overlay(alignment: .top) {
             if let toast { toastView(toast) }
         }
         .animation(.snappy(duration: 0.25), value: toast)
@@ -101,8 +101,9 @@ struct IdeasView: View {
                         .frame(width: 44, height: 44)
                         .background(MuseTheme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(idea.title).font(.body.weight(.semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        Text(idea.summary).font(.callout).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        // Titles in full, summaries up to five lines, as Muse lists them (owner, 2026-12-08: two lines cut them off).
+                        Text(idea.title).font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                        Text(idea.summary).font(.callout).foregroundStyle(.secondary).lineLimit(5).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                 }
@@ -177,11 +178,13 @@ struct IdeasView: View {
             }
         }
         .padding(.horizontal, 18).padding(.vertical, 11)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(MuseTheme.line.opacity(0.6)))
-        .shadow(color: .black.opacity(0.1), radius: 12, y: 4)
-        .padding(.bottom, 24)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        // Opaque and at the top, as Muse shows it: a see-through one at the bottom was hard to read over the list on
+        // the iPhone, and the tab bar is there now (2026-12-08).
+        .background(MuseTheme.surface, in: Capsule())
+        .overlay(Capsule().strokeBorder(MuseTheme.line))
+        .shadow(color: .black.opacity(0.16), radius: 14, y: 4)
+        .padding(.top, 12)
+        .transition(.move(edge: .top).combined(with: .opacity))
         .accessibilityElement(children: .combine)
     }
 

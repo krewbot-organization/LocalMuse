@@ -18,11 +18,13 @@ new storage place, and we want to see what the assistant proposes before everyon
 
 ## What you see
 
-- **Where:** an **Ideas** page (lightbulb) on the Mac's rail and in the iPhone's tabs/drawer, after Feed.
+- **Where:** an **Ideas** page (lightbulb) after Feed: on the Mac's rail and iPad's sidebar, and on the iPhone a
+  fifth tab, full screen like Muse's (Chat, Feed, Ideas, To-do, Library; 2026-12-08). It shows only while the alpha
+  is on.
 - **The list:** personal ideas first, with no heading; then the catalog in sections (Everyday, Mail and
   calendar, Spaces, On the web, On your Mac). Catalog ideas that need something you haven't set up (mail, a web
   search service, the browser, the Mac) aren't shown.
-- **A row:** its emoji, a first-person title ("I can…", "Give me X, I'll…"), one line under it, and a ⋯ menu
+- **A row:** its emoji, a first-person title ("I can…", "Give me X, I'll…") in full, up to five lines under it, and a ⋯ menu
   (Mac) or a long press (iPhone) with **Let's do it**, **More like this** and **Not interested**. A started idea
   shows a ✓.
 - **Tapping a row opens its preview** (a sheet): the title, the summary, **What's included** (its parts, each a
