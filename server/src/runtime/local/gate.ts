@@ -37,6 +37,7 @@ export interface GateDeps {
 
 interface Waiter {
   first: boolean;
+  session?: string;
   go(slot: number): void;
 }
 
@@ -72,7 +73,7 @@ export class LocalGate {
       }
       if (!body) return this.forward(target, path, req.method, undefined);
       this.use(target);
-      slot = await this.acquire(this.d.first(session));
+      slot = await this.acquire(this.d.first(session), session);
       // Another model or context loaded while it waited: that one's ready() instead of a stopped llama-server.
       if (this.d.current() === target) break;
       this.release(slot);
@@ -155,14 +156,14 @@ export class LocalGate {
     this.slots = Array.from({ length: target.slots }, (_, i) => ({ busy: waiting[i]?.busy ?? false, usedAt: 0 }));
   }
 
-  private acquire(first: boolean): Promise<number> {
-    const free = this.freeSlot();
+  private acquire(first: boolean, session: string | undefined): Promise<number> {
+    const free = this.freeSlot(session);
     if (free !== undefined && !this.queue.length && !this.held) {
       this.slots[free]!.busy = true;
       return Promise.resolve(free);
     }
     return new Promise((go) => {
-      const w = { first, go };
+      const w = { first, session, go };
       // After the other first ones, before every background call.
       const at = first ? this.queue.findIndex((q) => !q.first) : -1;
       if (at === -1) this.queue.push(w);
@@ -171,8 +172,11 @@ export class LocalGate {
     });
   }
 
-  /** A free slot, the one used longest ago (its cache is the least likely to be wanted). */
-  private freeSlot(): number | undefined {
+  /** A free slot: the one already holding `session`'s cache, else the one used longest ago (its cache is the
+   *  least likely to be wanted). */
+  private freeSlot(session?: string): number | undefined {
+    const own = session ? this.slots.findIndex((s) => s.owner === session && !s.busy) : -1;
+    if (own !== -1) return own;
     let best: number | undefined;
     this.slots.forEach((s, i) => {
       if (!s.busy && (best === undefined || s.usedAt < this.slots[best]!.usedAt)) best = i;
@@ -192,7 +196,7 @@ export class LocalGate {
 
   private next() {
     if (this.held) return;
-    const free = this.freeSlot();
+    const free = this.freeSlot(this.queue[0]?.session);
     if (free === undefined || !this.queue.length) return;
     this.slots[free]!.busy = true;
     this.queue.shift()!.go(free);

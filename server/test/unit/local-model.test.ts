@@ -177,6 +177,51 @@ test("the queue: one slot; the person's chat goes before background calls; waiti
   upstream.stop(true);
 });
 
+// Seen in the local model eval: with two slots, a chat's calls took the slot used longest ago, so each one moved to
+// the other slot, its cache saved and restored there, often read again from the start.
+test("a chat's calls stay in the slot holding its cache; another chat takes the other one", async () => {
+  const slots: number[] = [];
+  const actions: string[] = [];
+  const upstream = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname.startsWith("/slots/")) {
+        actions.push(`${url.pathname} ${url.searchParams.get("action")}`);
+        return Response.json({});
+      }
+      const body = (await req.json()) as { id_slot: number };
+      slots.push(body.id_slot);
+      return Response.json({ ok: true });
+    },
+  });
+  const target = { url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 2 };
+  const gate = new LocalGate({
+    ready: async () => target,
+    current: () => target,
+    crashed: async () => {},
+    first: () => true,
+    activity() {},
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  const call = async (session: string) =>
+    (
+      await gate.handle(
+        new Request("http://x/v1/chat/completions", {
+          method: "POST",
+          headers: { "x-opencode-session": session },
+          body: "{}",
+        }),
+        "/v1/chat/completions",
+      )
+    ).text();
+  for (const s of ["chat", "chat", "chat", "other", "chat", "other"]) await call(s);
+  expect(slots).toEqual([0, 0, 0, 1, 0, 1]);
+  expect(actions).toEqual([]);
+  upstream.stop(true);
+});
+
 // Seen on a base M2: with Keep loaded off, llama-server stayed loaded long after the last call. A call whose caller
 // went away (its turn stopped, OpenCode exited) without reading its answer to the end kept its slot busy, so the
 // idle unload never ran.
