@@ -23,12 +23,24 @@ struct RailIcon: View {
     var shortcut: String? = nil
     let action: () -> Void
     @State private var hovering = false
+    /// Counts hovers: each one wiggles the icon once, as Muse's do.
+    @State private var wiggles = 0
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(selected ? MuseTheme.ink : .secondary)
+                .keyframeAnimator(initialValue: 0.0, trigger: wiggles) { icon, angle in
+                    icon.rotationEffect(.degrees(angle))
+                } keyframes: { _ in
+                    KeyframeTrack {
+                        SpringKeyframe(-14, duration: 0.12)
+                        SpringKeyframe(9, duration: 0.12)
+                        SpringKeyframe(-4, duration: 0.1)
+                        SpringKeyframe(0, duration: 0.12)
+                    }
+                }
                 .frame(width: 40, height: 40)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(selected ? MuseTheme.wash : hovering ? MuseTheme.wash.opacity(0.5) : .clear))
@@ -38,7 +50,10 @@ struct RailIcon: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onHover { on in
+            hovering = on
+            if on && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { wiggles += 1 }
+        }
         .hoverTip(title, shortcut: shortcut, edge: .trailing)
         .accessibilityLabel(badge > 0 ? "\(title), \(badge)" : title)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -290,39 +305,58 @@ struct UpdateRailIcon: View {
 final class HoverTipWindow {
     static let shared = HoverTipWindow()
     private var panel: NSPanel?
-    private var pending: DispatchWorkItem?
+    /// When the last bubble went away: one shown right after (the pointer moving down the rail) skips the fade-in.
+    private var hiddenAt: Date = .distantPast
     /// The bubble draws its own shadow: room for it around the bubble.
     private let margin: CGFloat = 12
 
+    /// Shown at once, as Muse's: the name appears with the hover highlight (a delay left people guessing what an
+    /// icon was), fading in while sliding a few points out of the icon.
     func show(_ text: String, shortcut: String?, from view: NSView, edge: Edge) {
-        pending?.cancel()
-        let work = DispatchWorkItem { [weak self, weak view] in
-            guard let self, let view, let window = view.window, view.superview != nil else { return }
-            let host = NSHostingView(rootView: HoverTipBubble(text: text, shortcut: shortcut).padding(margin))
-            let size = host.fittingSize
-            let r = window.convertToScreen(view.convert(view.bounds, to: nil))
-            let gap: CGFloat = 4 - margin
-            let origin: CGPoint
-            switch edge {
-            case .trailing: origin = CGPoint(x: r.maxX + gap, y: r.midY - size.height / 2)
-            case .leading: origin = CGPoint(x: r.minX - gap - size.width, y: r.midY - size.height / 2)
-            case .top: origin = CGPoint(x: r.midX - size.width / 2, y: r.maxY + gap)
-            case .bottom: origin = CGPoint(x: r.midX - size.width / 2, y: r.minY - gap - size.height)
+        guard let window = view.window, view.superview != nil else { return }
+        let host = NSHostingView(rootView: HoverTipBubble(text: text, shortcut: shortcut).padding(margin))
+        let size = host.fittingSize
+        let r = window.convertToScreen(view.convert(view.bounds, to: nil))
+        let gap: CGFloat = 4 - margin
+        let origin: CGPoint
+        // Where the slide starts: a few points back toward the icon.
+        let nudge: CGVector
+        switch edge {
+        case .trailing:
+            origin = CGPoint(x: r.maxX + gap, y: r.midY - size.height / 2); nudge = CGVector(dx: -6, dy: 0)
+        case .leading:
+            origin = CGPoint(x: r.minX - gap - size.width, y: r.midY - size.height / 2); nudge = CGVector(dx: 6, dy: 0)
+        case .top:
+            origin = CGPoint(x: r.midX - size.width / 2, y: r.maxY + gap); nudge = CGVector(dx: 0, dy: -6)
+        case .bottom:
+            origin = CGPoint(x: r.midX - size.width / 2, y: r.minY - gap - size.height); nudge = CGVector(dx: 0, dy: 6)
+        }
+        let p = panel ?? makePanel()
+        p.contentView = host
+        let frame = NSRect(origin: origin, size: size)
+        let animate = !p.isVisible && Date().timeIntervalSince(hiddenAt) > 0.25
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animate {
+            p.alphaValue = 0
+            p.setFrame(frame.offsetBy(dx: nudge.dx, dy: nudge.dy), display: true)
+            p.orderFront(nil)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.15
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                p.animator().alphaValue = 1
+                p.animator().setFrame(frame, display: true)
             }
-            let p = self.panel ?? self.makePanel()
-            p.contentView = host
-            p.setFrame(NSRect(origin: origin, size: size), display: true)
+        } else {
+            p.alphaValue = 1
+            p.setFrame(frame, display: true)
             p.orderFront(nil)
         }
-        pending = work
-        // Quicker than the system's tooltip, still not on every pass of the pointer.
-        DispatchQueue.main.asyncAfter(deadline: .now() + (panel?.isVisible == true ? 0.05 : 0.35), execute: work)
     }
 
     func hide() {
-        pending?.cancel()
-        pending = nil
-        panel?.orderOut(nil)
+        guard let panel, panel.isVisible else { return }
+        hiddenAt = Date()
+        panel.orderOut(nil)
     }
 
     private func makePanel() -> NSPanel {
