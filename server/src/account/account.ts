@@ -251,7 +251,7 @@ export class Account {
     join: JoinProof;
     name: string;
     platform: Platform;
-  }): Promise<{ joinIat: number }> {
+  }): Promise<{ joinIat: number; announce?: true }> {
     if (this.owner()?.oh !== j.oh) throw new AccountRefusal("account_off");
     if (!(await this.fresh(j.oh))) throw new AccountRefusal("log_unavailable");
     // As the log left it (a setting).
@@ -275,8 +275,7 @@ export class Account {
         (await chainApproves(j.join.chain, { ...this.chainCheck(j.oh, trust, j.did), strict: true }));
       if (approvedKey) {
         this.pending.delete(j.did);
-        if (await this.newByAdmin(j)) this.tell(j.oh, j, true);
-        return { joinIat: now };
+        return { joinIat: now, ...((await this.newByAdmin(j, maxAge)) ? { announce: true as const } : {}) };
       }
     }
     // Apple's token otherwise (the purchase-made accounts, which joined without one, are gone),
@@ -324,22 +323,29 @@ export class Account {
     }
     this.d.tokens.use(t, "join", pendingFor + maxAge, spender);
     this.pending.delete(j.did);
-    // Automatic join (here, or the cloud's: its admin key approved the device): the account's other devices hear of it.
-    if (!approved || (await this.newByAdmin(j))) this.tell(j.oh, j, true);
-    return { joinIat: t.iat };
+    if (!approved) this.tell(j.oh, j, true); // automatic join: the account's other devices hear of it
+    // The cloud's automatic join (its admin key approved the device just now): announced once it's added (announceJoin).
+    return { joinIat: t.iat, ...((await this.newByAdmin(j, maxAge)) ? { announce: true as const } : {}) };
+  }
+
+  /** A device the cloud let in by automatic join was added here: the account's other devices hear of it. */
+  announceJoin(oh: string, j: { did: string; name: string; platform: Platform }): void {
+    this.tell(oh, j, true);
   }
 
   /**
-   * A device new here whose own approval the account's admin key signed: the cloud let it in by automatic join, so
-   * the account's other devices hear of it, once (a device already here is reconnecting).
+   * A device new here whose own approval the account's admin key signed within `maxAgeSeconds` (a join's Apple token
+   * is as fresh): the cloud let it in by automatic join just now, so the account's other devices hear of it, once.
+   * A device already here is reconnecting; an older approval is a device the account had long before (another
+   * assistant of the account, a hosted server rebuilt empty).
    */
-  private async newByAdmin(j: { did: string; join: JoinProof }): Promise<boolean> {
+  private async newByAdmin(j: { did: string; join: JoinProof }, maxAgeSeconds: number): Promise<boolean> {
     const admin = this.d.hosted()?.adminKey;
     const last = Array.isArray(j.join.chain) ? j.join.chain.at(-1) : undefined;
     const here = this.d.devices.byDid(j.did);
     if (!admin || typeof last !== "string" || (here && !here.removed)) return false;
     try {
-      return (await verify("lm-approve", last, { now: this.nowSeconds() })).keyId === admin;
+      return (await verify("lm-approve", last, { now: this.nowSeconds(), maxAgeSeconds })).keyId === admin;
     } catch (err) {
       if (err instanceof SignedError) return false;
       throw err;
