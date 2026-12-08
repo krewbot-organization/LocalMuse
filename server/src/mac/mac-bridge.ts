@@ -24,6 +24,8 @@ export const OWNER = "";
 
 interface Provider {
   connectionId: string;
+  /** Whose Mac (OWNER, or a guest's account). */
+  account: string;
   tools: Set<string>;
   send: (e: EventEnvelope) => void;
   /** The Mac app running this server (not a Mac paired to it): only it may vouch for the server (DeviceCheck). */
@@ -41,13 +43,15 @@ interface Pending {
 /**
  * The Mac tools' bridge (design §13, decisions of 2026-11-07). The Mac app registers the tools it can run
  * over its own socket; each call goes to it as a `mac.call` event and comes back as `mac.result`. The
- * server owns the tools' definitions and permission rules; the Mac only runs them. One Mac per Apple account
- * (security #15): a call runs only on the Mac of the account asking, never another person's. With no Mac
+ * server owns the tools' definitions and permission rules; the Mac only runs them. One Mac per Apple account runs
+ * them (security #15): a call runs only on the Mac of the account asking, never another person's. The account's
+ * other connected Macs stay known: when the one in use leaves (it sleeps), the latest of them takes over. With no Mac
  * connected for that account (a container whose Mac is away), calls say so. A Mac that registers no tools is
  * there but hasn't let this assistant use it (security #27).
  */
 export class MacBridge {
-  private providers = new Map<string, Provider>();
+  /** Every connected Mac, the latest to register last. */
+  private macs: Provider[] = [];
   private pending = new Map<string, Pending>();
   private registeredListeners = new Set<() => void>();
   /** Connections whose Mac said its screen is locked: kept apart, as the lock can come before the register. */
@@ -68,14 +72,12 @@ export class MacBridge {
     account = OWNER,
     name = "your Mac",
   ): void {
-    const current = this.providers.get(account);
-    if (current && current.connectionId !== connectionId) {
-      if (!tools.length && current.tools.size) return;
+    const current = this.provider(account);
+    if (current && current.connectionId !== connectionId && (tools.length || !current.tools.size))
       this.failPending(current.connectionId, "Your Mac reconnected; try again.");
-    }
-    for (const [a, p] of this.providers) if (p.connectionId === connectionId && a !== account) this.providers.delete(a);
     const before = this.locked;
-    this.providers.set(account, { connectionId, tools: new Set(tools), send, isHost, name });
+    this.macs = this.macs.filter((p) => p.connectionId !== connectionId);
+    this.macs.push({ connectionId, account, tools: new Set(tools), send, isHost, name });
     log.info("mac tools registered", { tools: tools.length });
     if (this.locked !== before) for (const l of this.lockListeners) l(this.locked);
     for (const l of this.registeredListeners) l();
@@ -100,7 +102,7 @@ export class MacBridge {
 
   /** The owner's Mac that runs the tools has its screen locked: someone has to unlock it for what only it can do. */
   get locked(): boolean {
-    const p = this.providers.get(OWNER);
+    const p = this.provider(OWNER);
     return !!p && this.lockedConnections.has(p.connectionId);
   }
 
@@ -112,40 +114,46 @@ export class MacBridge {
   unregister(connectionId: string): void {
     const before = this.locked;
     this.lockedConnections.delete(connectionId);
-    const account = [...this.providers].find(([, p]) => p.connectionId === connectionId)?.[0];
-    if (account === undefined) return;
-    this.providers.delete(account);
+    if (!this.macs.some((p) => p.connectionId === connectionId)) return;
+    // The account's other Mac, if one is connected, takes over.
+    this.macs = this.macs.filter((p) => p.connectionId !== connectionId);
     this.failPending(connectionId, "Your Mac disconnected before answering.");
-    if (before) for (const l of this.lockListeners) l(false);
+    if (this.locked !== before) for (const l of this.lockListeners) l(this.locked);
+  }
+
+  /** The account's Mac in use: the latest connected that runs the tools, else the latest connected. */
+  private provider(account = OWNER): Provider | undefined {
+    const mine = this.macs.filter((p) => p.account === account);
+    return mine.findLast((p) => p.tools.size) ?? mine.at(-1);
   }
 
   /** Some Mac is connected (anyone's). */
   get connected(): boolean {
-    return this.providers.size > 0;
+    return this.macs.length > 0;
   }
 
   /** The account's Mac is connected (allowed here or not). */
   connectedFor(account = OWNER): boolean {
-    return this.providers.has(account);
+    return !!this.provider(account);
   }
 
   /** The account's Mac is connected but hasn't let this assistant use it (it registered no tools). */
   notAllowed(account = OWNER): boolean {
-    return this.providers.get(account)?.tools.size === 0;
+    return this.provider(account)?.tools.size === 0;
   }
 
   /** The account's Mac's name (said with each tool result). */
   nameOf(account = OWNER): string | undefined {
-    return this.providers.get(account)?.name;
+    return this.provider(account)?.name;
   }
 
   has(tool: string, account = OWNER): boolean {
-    return !!this.providers.get(account)?.tools.has(tool);
+    return !!this.provider(account)?.tools.has(tool);
   }
 
   /** The Mac app running this server can run `tool` now. */
   hostHas(tool: string): boolean {
-    const p = this.providers.get(OWNER);
+    const p = this.provider(OWNER);
     return !!p?.isHost && p.tools.has(tool);
   }
 
@@ -160,7 +168,7 @@ export class MacBridge {
     timeoutMs = this.timeoutMs,
     account = OWNER,
   ): Promise<ToolResult> {
-    const p = this.providers.get(account);
+    const p = this.provider(account);
     if (!p) return { text: "Your Mac isn't connected: Mac tools work only while KrewBot is open on your own Mac.", isError: true };
     if (!p.tools.has(tool)) return { text: `Your Mac can't run ${tool} right now.`, isError: true };
     const callId = randomToken(12);
