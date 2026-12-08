@@ -12,7 +12,7 @@ import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
-import type { GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
+import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
 import { correctionText } from "../claude/claude-engine.ts";
 import { WORKER_NOTE } from "../../memory/instructions.ts";
@@ -173,6 +173,8 @@ interface ActiveTurn {
   envReady?: Promise<unknown>;
   /** A wake reply's calls until a runner turn takes it. */
   held?: ReturnType<typeof heldSink>;
+  /** Whose turn it is: workers it starts are theirs. A wake's, until a runner turn takes it: its results' person. */
+  person?: string;
 }
 
 /**
@@ -189,8 +191,10 @@ interface OpenChat {
   wake?: ActiveTurn;
   /** Briefs of `subagent` calls the guard let through, until their child session shows up. */
   briefs: Array<{ title: string; brief: string }>;
-  /** Its workers ended since the last wake or turn (child session ids, latest last): the results a wake may carry. */
-  ended: string[];
+  /** Whose each of its workers is (by child session id): the person whose turn started it. */
+  people: Map<string, string | undefined>;
+  /** Its workers' results OpenCode queued for the session and hasn't put into a run yet, by inbox id. */
+  inbox: Map<string, BackgroundResult>;
 }
 
 /** A worker: a child session the `subagent` tool started (OpenCode 2's subagents always run in the background). */
@@ -427,8 +431,6 @@ export class OpenCodeEngine implements ModelRuntime {
         // Context only: OpenCode stores it in the session without running the model (design §6).
         await oc.client.session.synthetic({ sessionID: id, text: req.seed, resume: false });
       }
-      // A turn starting clears them: results that ended before it are its own, not a later wake's.
-      if (chat) chat.ended.length = 0;
       await oc.client.session.prompt({
         sessionID: id,
         text: req.prompt,
@@ -455,7 +457,7 @@ export class OpenCodeEngine implements ModelRuntime {
 
   private openChat(sessionId: string, req: TurnRequest): OpenChat {
     let chat = this.chats.get(sessionId);
-    if (!chat) this.chats.set(sessionId, (chat = { chatId: req.chatId, sessionId, req, briefs: [], ended: [] }));
+    if (!chat) this.chats.set(sessionId, (chat = { chatId: req.chatId, sessionId, req, briefs: [], people: new Map(), inbox: new Map() }));
     chat.req = req;
     clearTimeout(chat.idle);
     return chat;
@@ -478,6 +480,7 @@ export class OpenCodeEngine implements ModelRuntime {
   /** A runner turn takes a wake reply: what it said so far, then the rest until its run is over. */
   private async follow(chat: OpenChat, w: ActiveTurn, req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
     w.req = req;
+    w.person = req.asker;
     w.sink = sink;
     w.held?.attach(sink);
     w.held = undefined;
@@ -496,16 +499,48 @@ export class OpenCodeEngine implements ModelRuntime {
     }
   }
 
-  /** The main session started a run on its own: a worker's result woke it. The runner takes it with a wake turn. */
+  /**
+   * The main session started a run on its own: its workers' results waiting in its inbox woke it (the run takes them).
+   * The runner takes it with a wake turn, as their person's.
+   */
   private woke(chat: OpenChat): ActiveTurn {
     const held = heldSink();
     const turn = newTurn(chat.req, held.sink);
     turn.held = held;
+    const results = [...chat.inbox.values()];
+    chat.inbox.clear();
+    const people = new Set(results.map((r) => r.person).filter((p) => p !== undefined));
+    turn.person = people.size === 1 ? [...people][0] : undefined;
     this.turns.set(chat.sessionId, turn);
     chat.wake = turn;
     clearTimeout(chat.idle);
-    chat.req.live?.workers?.woke(chat.ended.splice(0));
+    chat.req.live?.workers?.woke(results);
     return turn;
+  }
+
+  /**
+   * A worker's result queued for its chat's session. While a turn of another person's runs, it's taken back (OpenCode
+   * would put it into that run): the runner answers its note in a turn of its person's, after it.
+   */
+  private resultQueued(chat: OpenChat, inboxId: string, item: { type: string; payload: object }) {
+    const meta = item.type === "synthetic" ? (item.payload as { metadata?: Record<string, unknown> }).metadata : undefined;
+    const child = meta?.source === "subagent" ? meta.childID : undefined;
+    if (typeof child !== "string") return;
+    const result = { taskId: child, person: chat.people.get(child) };
+    const turn = this.turns.get(chat.sessionId);
+    if (!turn || turn.over || result.person === undefined || turn.person === result.person) return void chat.inbox.set(inboxId, result);
+    chat.req.live?.workers?.during([result], turn.person);
+    void this.running?.client.session.inbox
+      .cancel({ sessionID: chat.sessionId, inboxID: inboxId })
+      .catch((err) => log.warn("couldn't keep a worker's result out of another person's turn", { error: describeError(err) }));
+  }
+
+  /** A run took a worker's result: a running turn's (its wake's were taken as it woke). */
+  private resultDelivered(chat: OpenChat, inboxId: string) {
+    const result = chat.inbox.get(inboxId);
+    if (!result) return;
+    chat.inbox.delete(inboxId);
+    chat.req.live?.workers?.during([result], this.turns.get(chat.sessionId)?.person);
   }
 
   /**
@@ -520,7 +555,10 @@ export class OpenCodeEngine implements ModelRuntime {
     if (!chat || !host || this.workers.has(sessionId)) return undefined;
     const i = chat.briefs.findIndex((b) => b.title === title);
     const { brief } = chat.briefs.splice(i >= 0 ? i : 0, 1)[0] ?? { brief: "" };
-    const worker = host.started({ taskId: sessionId, title: title || "Worker", brief });
+    // Whose it is: the person of the turn that started it.
+    const person = this.turns.get(chat.sessionId)?.person;
+    chat.people.set(sessionId, person);
+    const worker = host.started({ taskId: sessionId, title: title || "Worker", brief, ...(person !== undefined ? { person } : {}) });
     this.workers.set(sessionId, { chat, worker });
     const turn = newTurn(chat.req, worker.sink);
     turn.worker = worker;
@@ -541,7 +579,6 @@ export class OpenCodeEngine implements ModelRuntime {
     if (!w) return;
     this.workers.delete(sessionId);
     this.turns.delete(sessionId);
-    w.chat.ended.push(sessionId);
     // A worker refused for a limit says so in our words, as a chat's reply does.
     const limit = !outcome.ok && outcome.code === "model_limit" ? outcome.limit : undefined;
     const label = PROVIDERS[this.opts.provider()!]?.label ?? "model provider";
@@ -1002,10 +1039,13 @@ export class OpenCodeEngine implements ModelRuntime {
     const compaction = this.compactions.get(sessionId);
     if (compaction && e.type === "session.compaction.ended") compaction({ ok: true, summary: e.data.text.trim() });
     if (compaction && e.type === "session.compaction.failed") compaction({ ok: false, error: e.data.error.message });
+    const open = this.chats.get(sessionId);
+    if (open && e.type === "session.inbox.enqueued") this.resultQueued(open, e.data.inboxID, e.data.item);
+    if (open && e.type === "session.inbox.delivered") this.resultDelivered(open, e.data.inboxID);
     let turn = this.turns.get(sessionId);
-    // The main session starting a run with no turn of ours: a worker's result woke it.
-    const chat = turn ? undefined : this.chats.get(sessionId);
-    if (chat && e.type === "session.execution.started") turn = this.woke(chat);
+    // The main session starting a run with no turn of ours (one that just ended doesn't count): a worker's result
+    // woke it.
+    if (open && (!turn || turn.over) && e.type === "session.execution.started") turn = this.woke(open);
     if (!turn) return;
     // Every event for the turn (text, a tool's progress) is a sign of life.
     turn.sink.activity?.();
@@ -1456,5 +1496,5 @@ async function sessionFound(client: OpenCodeClient, sessionID: string): Promise<
 function newTurn(req: TurnRequest, sink: TurnSink): ActiveTurn {
   let end: (e: Ended) => void = () => {};
   const ended = new Promise<Ended>((r) => (end = r));
-  return { req, sink, emitted: new Map(), toolNames: new Map(), tools: new Map(), steps: new Map(), ended, end };
+  return { req, sink, emitted: new Map(), toolNames: new Map(), tools: new Map(), steps: new Map(), ended, end, person: req.asker };
 }

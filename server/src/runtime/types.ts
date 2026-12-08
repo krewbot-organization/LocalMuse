@@ -50,6 +50,8 @@ export interface TurnRequest {
    */
   afterShell?: (output: string) => string | undefined;
   signal: AbortSignal;
+  /** Whose turn it is ("" the owner's; security #15): background work it starts is that person's. */
+  asker?: string;
   /**
    * Set when the turn's processes are watched (stuck-task detection, hosted): the engine says which process
    * runs the turn (its tree is the turn's). Absent: the engine starts its process as it always does.
@@ -71,12 +73,26 @@ export interface TurnRequest {
 
 /** The runner's side of a chat's workers: each is its own chat, with its transcript and its end. */
 export interface WorkerHost {
-  started(w: { taskId: string; title: string; brief: string }): StartedWorker;
+  /** `person`: whose turn started it (none known: the chat's asker's). */
+  started(w: { taskId: string; title: string; brief: string; person?: string }): StartedWorker;
+  /** A background command of the main agent's ended (Claude Code's Bash): its result, kept as its person's note. */
+  commandEnded?(c: { taskId: string; title: string; summary: string; person?: string }): void;
   /**
-   * The main agent started a reply on its own (a worker's result): the runner takes it with a `wake` turn.
-   * `taskIds`: the workers that ended since the last wake, latest last: the results it may carry.
+   * The main agent started a reply on its own: the runner takes it with a `wake` turn. `results`: the background
+   * tasks whose results woke it.
    */
-  woke(taskIds: string[]): void;
+  woke(results: BackgroundResult[]): void;
+  /**
+   * Results that came while a turn of `person`'s ran: put into it (Claude Code adds what ended before the turn's next
+   * model call), or kept out of it (OpenCode: another person's).
+   */
+  during(results: BackgroundResult[], person: string | undefined): void;
+}
+
+/** A background task's result reaching the main agent: whose it is, the person whose turn started it. */
+export interface BackgroundResult {
+  taskId: string;
+  person?: string;
 }
 
 export interface StartedWorker {

@@ -120,7 +120,11 @@ export class ChatStore {
 
   // ---- workers: chats with a parent ----
 
-  createWorker(parentChatId: string, title: string, opts: { taskId?: string; scheduleId?: string; waiting?: boolean } = {}): Worker {
+  createWorker(
+    parentChatId: string,
+    title: string,
+    opts: { taskId?: string; scheduleId?: string; waiting?: boolean; asker?: string } = {},
+  ): Worker {
     const now = Date.now();
     const id = newId();
     this.db
@@ -136,8 +140,9 @@ export class ChatStore {
         opts.taskId ?? null,
         opts.scheduleId ?? null,
         opts.waiting ? 1 : 0,
-        // A scheduled run uses the Mac of whoever made the task; any other worker, its chat's asker's (security #15).
-        opts.scheduleId ? this.creatorOf(opts.scheduleId) : this.askerOf(parentChatId),
+        // A scheduled run uses the Mac of whoever made the task; any other worker, the person's whose turn started it,
+        // or its chat's asker's (security #15).
+        opts.scheduleId ? this.creatorOf(opts.scheduleId) : (opts.asker ?? this.askerOf(parentChatId)),
       );
     return this.publishWorker(id);
   }

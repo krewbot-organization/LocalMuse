@@ -6,7 +6,7 @@ import { LocalMuseClient } from "../../src/client/client.ts";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
 import { heldSink } from "../../src/runtime/held-sink.ts";
 import { OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
-import type { TurnRequest, TurnSink } from "../../src/runtime/types.ts";
+import type { BackgroundResult, TurnRequest, TurnSink } from "../../src/runtime/types.ts";
 import { TurnRunner } from "../../src/turns/turn-runner.ts";
 import { settle, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -47,13 +47,13 @@ describe("workers", () => {
     // The main agent's reply when the worker's result wakes it.
     t.fake.enqueue((req) => ({ text: `The worker is back: ${req.lastUser.includes("89") ? "89 euros is the cheapest" : "?"}` }));
 
-    // The engine says which workers' results its wake carries (whose person the reply is).
-    const proto = TurnRunner.prototype as unknown as { workerHost(c: string, e: string): { woke(ids: string[]): void } };
+    // The engine says which tasks' results its wake carries, each with its person (whose the reply is).
+    const proto = TurnRunner.prototype as unknown as { workerHost(c: string, e: string): { woke(results: BackgroundResult[]): void } };
     const host = proto.workerHost;
-    const wokeWith: string[][] = [];
+    const wokeWith: BackgroundResult[][] = [];
     proto.workerHost = function (c, e) {
       const h = host.call(this, c, e);
-      return { ...h, woke: (ids: string[]) => (wokeWith.push(ids), h.woke(ids)) };
+      return { ...h, woke: (results: BackgroundResult[]) => (wokeWith.push(results), h.woke(results)) };
     };
     const reply = await t.ask(chat.id, "find me flights to Lisbon");
     expect(textOf(reply)).toContain("started a worker");
@@ -81,7 +81,7 @@ describe("workers", () => {
     });
     expect(textOf((await messagesOf(chat.id)).at(-1)!)).toContain("89 euros is the cheapest");
     proto.workerHost = host;
-    expect(wokeWith).toEqual([[t.app.services.chats.taskOf(worker.id)!]]);
+    expect(wokeWith).toEqual([[{ taskId: t.app.services.chats.taskOf(worker.id)!, person: "" }]]);
     expect(t.fake.workerRequests[0]!.lastUser).toContain("cheapest flights to Lisbon");
     // Its tokens count, and its context is its own chat's, kept out of Settings → Usage's list (Usage ripple).
     expect(t.app.services.usage.context(worker.id)).toBeDefined();
@@ -547,6 +547,81 @@ describe("workers", () => {
     } finally {
       env.guests = guests;
     }
+  }, 90_000);
+
+  test("a guest's background command after the owner's worker went into the guest's turn: its wake is the guest's", async () => {
+    const { chats, turns } = t.app.services;
+    const { chat } = await t.host.call("chats.create", { title: "Shared" });
+    const askers: string[] = [];
+    const setAsker = chats.setAsker.bind(chats);
+    chats.setAsker = (id, asker) => (id === chat.id && askers.push(asker), setAsker(id, asker));
+    try {
+      // The owner's worker ends while the guest's turn runs a command: Claude Code puts its result into that turn.
+      t.fake.enqueue(startWorker("Look it up.", "Owner's lookup"), { text: "Started." });
+      t.fake.enqueueWorker({ text: "the owner's result", chunkDelayMs: 300 });
+      await t.ask(chat.id, "look it up in the background");
+      t.fake.enqueue(
+        { tools: [{ name: "Bash", input: { command: "sleep 4", description: "Wait" } }] },
+        { tools: [{ name: "Bash", input: { command: "sleep 3; echo x", description: "Count", run_in_background: true } }] },
+        { text: "Started it." },
+      );
+      turns.send(chat.id, "count in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+      await until("the guest's turn", async () => (await messagesOf(chat.id)).some((m) => textOf(m) === "Started it."));
+      const last = (r: { body: { messages: unknown[] } }) => JSON.stringify(r.body.messages.at(-1));
+      expect(t.fake.mainRequests.some((r) => last(r).includes("the owner's result"))).toBe(true);
+      // The guest's command ends later: its wake is the guest's, not the owner's whose worker ended last.
+      await until("the command's wake", () => t.fake.mainRequests.some((r) => last(r).includes('Background command \\"Count\\"')), 30_000);
+      await until("the wake's turn", () => askers.at(-1) === "guest-account" && chats.askerOf(chat.id) === "guest-account", 10_000);
+      await turns.idle(chat.id);
+      expect(chats.askerOf(chat.id)).toBe("guest-account");
+      // The owner's result, shown to the guest's turn, was answered again in a turn of the owner's.
+      const apart = t.fake.mainRequests.findIndex((r) => r.lastUser.includes('[KrewBot] The worker "Owner\'s lookup" finished'));
+      expect(apart).toBeGreaterThan(-1);
+    } finally {
+      chats.setAsker = setAsker;
+    }
+    await t.host.call("chats.delete", { chatId: chat.id });
+  }, 90_000);
+
+  test("the owner's and a guest's workers ending together: each person's result gets a reply of its own, as them", async () => {
+    const { chats, turns } = t.app.services;
+    const { chat } = await t.host.call("chats.create", { title: "Both" });
+    // Both workers' only model call answers at the same moment, so their results reach the agent together.
+    let at = 0;
+    const together = (text: string) => () => ({ text, hangMs: Math.max(0, at - Date.now()) });
+    t.fake.enqueueWorker(together("the owner's result"), together("the guest's result"));
+    t.fake.enqueue(startWorker("Owner's part.", "Owner's part"), { text: "Started." });
+    at = Date.now() + 6_000;
+    await t.ask(chat.id, "do my part in the background");
+    t.fake.enqueue(startWorker("Guest's part.", "Guest's part"), { text: "Started." });
+    turns.send(chat.id, "do my part in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    await turns.idle(chat.id);
+    const before = (await messagesOf(chat.id)).length;
+    // Each reply says whose turn it ran in, and which results it was asked to answer.
+    const answered: Array<{ asker: string; text: string }> = [];
+    t.fake.route = (req) => {
+      if (!req.lastUser.includes("<task-notification>") && !req.lastUser.includes('[KrewBot] The worker "')) return undefined;
+      answered.push({ asker: chats.askerOf(chat.id), text: req.lastUser });
+      return { text: `Answered for ${chats.askerOf(chat.id) || "the owner"}.` };
+    };
+    await until("both workers", async () => (await t.host.call("workers.list", {})).workers.every((w) => w.state !== "running"), 30_000);
+    await until(
+      "both replies",
+      async () => (await messagesOf(chat.id)).filter((m) => textOf(m).startsWith("Answered for")).length >= 2,
+      30_000,
+    );
+    await turns.idle(chat.id);
+    await Bun.sleep(500);
+    await turns.idle(chat.id);
+    const replies = (await messagesOf(chat.id)).slice(before).filter((m) => m.author === "agent" && textOf(m));
+    expect(replies.map(textOf).sort()).toEqual(["Answered for guest-account.", "Answered for the owner."]);
+    const owners = answered.filter((a) => a.text.includes('[KrewBot] The worker "Owner\'s part"'));
+    const guests = answered.filter((a) => a.text.includes('[KrewBot] The worker "Guest\'s part"'));
+    expect(owners.map((a) => a.asker)).toEqual([""]);
+    expect(guests.map((a) => a.asker)).toEqual(["guest-account"]);
+    expect(owners[0]!.text).not.toContain("Guest's part");
+    expect(guests[0]!.text).not.toContain("Owner's part");
+    await t.host.call("chats.delete", { chatId: chat.id });
   }, 90_000);
 
   test("a removed guest's wake reply is stopped though the text it held stops it before the turn listens", async () => {

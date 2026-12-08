@@ -9,7 +9,7 @@ import { kvSet } from "../../src/db/database.ts";
 import { MOVED_KEY } from "../../src/migration/migration.ts";
 import { RESTARTED_NOTE } from "../../src/chats/chat-store.ts";
 import { RESTARTED_TOLD_MS, RESUME_WITHIN_MS } from "../../src/turns/turn-runner.ts";
-import { REAL_TOKEN, startTestServer } from "../support/harness.ts";
+import { REAL_TOKEN, startTestServer, textOf } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
 test("a worker cut off by a restart is rerun by its chat's agent as the server starts", async () => {
@@ -232,7 +232,7 @@ test("queued live behind a running turn, each person's messages run as their own
   }
 }, 60_000);
 
-test("a worker's result wakes the agent as the person of the latest worker it carries; kept for a restart until answered", async () => {
+test("a worker's result wakes the agent as its person's; several people's are answered apart; kept for a restart until answered", async () => {
   const t = await startTestServer({ onMac: false });
   try {
     await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
@@ -240,7 +240,7 @@ test("a worker's result wakes the agent as the person of the latest worker it ca
     const env = (turns as unknown as { env: { guests: () => string[] } }).env;
     env.guests = () => ["guest-account"];
     const chatId = (await t.host.call("chats.create", { title: "Woken" })).chat.id;
-    type Host = { started(w: object): { end(status: string, summary: string): void }; woke(taskIds: string[]): void };
+    type Host = { started(w: object): { end(status: string, summary: string): void }; woke(results: object[]): void };
     const host = (turns as unknown as { workerHost(chatId: string, engine: string): Host }).workerHost(chatId, "claude");
     const start = (asker: string, title: string) => {
       chats.setAsker(chatId, asker);
@@ -261,16 +261,24 @@ test("a worker's result wakes the agent as the person of the latest worker it ca
     await turns.idle(chatId);
     expect(unanswered("Guest's")).toBe(1);
     askers.length = 0;
-    host.woke(["Guest's"]);
+    host.woke([{ taskId: "Guest's", person: "guest-account" }]);
     await turns.idle(chatId);
     expect(askers).toEqual(["guest-account"]);
-    // Two end together: the wake is the latest's person, whichever the chat's last turn was.
+    // Two people's end together: the engine's reply is stopped, and each one's result is answered in a turn of theirs.
     start("guest-account", "Another guest's").end("completed", "done");
     start("", "Owner's").end("completed", "done");
     askers.length = 0;
-    host.woke(["Another guest's", "Owner's"]);
+    const asked = t.fake.mainRequests.length;
+    host.woke([
+      { taskId: "Another guest's", person: "guest-account" },
+      { taskId: "Owner's", person: "" },
+    ]);
     await turns.idle(chatId);
-    expect(askers).toEqual([""]);
+    expect(askers).toEqual(["guest-account", ""]);
+    const notes = t.fake.mainRequests.slice(asked).map((r) => r.lastUser);
+    expect(notes[0]).toContain('The worker "Another guest\'s" finished');
+    expect(notes[0]).not.toContain('The worker "Owner\'s"');
+    expect(notes[1]).toContain('The worker "Owner\'s" finished');
     // A reply after them answers them.
     t.fake.enqueue({ text: "Both done." });
     await t.ask(chatId, "and?");
@@ -279,7 +287,7 @@ test("a worker's result wakes the agent as the person of the latest worker it ca
     start("guest-account", "Gone").end("completed", "done");
     env.guests = () => [];
     askers.length = 0;
-    host.woke(["Gone"]);
+    host.woke([{ taskId: "Gone", person: "guest-account" }]);
     await turns.idle(chatId);
     expect(askers).toEqual([]);
   } finally {
@@ -306,7 +314,7 @@ test("a removed guest's queued messages are dropped; a note or wake that's no on
     // Queued behind the owner's turn: the guest's message, then a note of KrewBot's (as a restart's or the setup's).
     for (const queue of [
       () => turns.sendSystem(chatId, "A note for anyone's turn.", { hidden: true }),
-      () => host.woke([]), // a wake that's no one's (a background command's), ahead of the guest's message
+      () => host.woke([]), // a wake that's no one's (no result of a known task), ahead of the guest's message
     ]) {
       env.guests = () => ["guest-account"];
       t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
@@ -325,6 +333,78 @@ test("a removed guest's queued messages are dropped; a note or wake that's no on
     await t.stop();
   }
 }, 60_000);
+
+test("a removed guest's batch puts back a note or wake that's no one's: it runs as the owner, not as that guest", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { chats, turns } = t.app.services;
+    const env = (turns as unknown as { env: { guests: () => string[] } }).env;
+    env.guests = () => ["guest-account"];
+    const chatId = (await t.host.call("chats.create", { title: "Shared" })).chat.id;
+    let noteAsker: string | undefined;
+    t.fake.route = (req) =>
+      req.lastUser.includes("A note for anyone's turn.") ? ((noteAsker = chats.askerOf(chatId)), { text: "ok" }) : undefined;
+    // The guest's turn runs; their next message and a note of no one's wait behind it; then the guest is removed.
+    t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
+    turns.send(chatId, "the guest asks", [], undefined, undefined, undefined, undefined, "guest-account");
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
+    turns.send(chatId, "the guest asks again", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.sendSystem(chatId, "A note for anyone's turn.", { hidden: true });
+    env.guests = () => [];
+    await turns.idle(chatId);
+    expect(noteAsker).toBe("");
+    // A wake that's no one's, with the removed guest still the chat's asker: as the owner too.
+    chats.setAsker(chatId, "guest-account");
+    (turns as unknown as { workerHost(chatId: string, engine: string): { woke(r: unknown[]): void } })
+      .workerHost(chatId, "claude")
+      .woke([]);
+    await turns.idle(chatId);
+    expect(chats.askerOf(chatId)).toBe("");
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
+test("a guest's background command's result the agent hadn't answered yet survives a restart: it resumes as the guest's", async () => {
+  const t = await startTestServer({ onMac: false, keepOpenMs: 30_000 });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { chats, turns } = t.app.services;
+    (turns as unknown as { env: { guests: () => string[] } }).env.guests = () => ["guest-account"];
+    const chatId = (await t.host.call("chats.create", { title: "Count" })).chat.id;
+    t.fake.enqueue(
+      { tools: [{ name: "Bash", input: { command: "sleep 1; echo x", description: "Count", run_in_background: true } }] },
+      { text: "Started it." },
+    );
+    turns.send(chatId, "count in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    await turns.idle(chatId);
+    // Its end wakes the agent, whose model call doesn't answer before a restart.
+    t.fake.route = (req) => (req.lastUser.includes("<task-notification>") ? { hangMs: 20_000 } : undefined);
+    const kept = () => chats.unansweredMessages(chatId).find(({ message }) => textOf(message).startsWith('The background command "Count"'));
+    await until("the command's result kept", () => !!kept(), 15_000);
+    expect(kept()!.sender).toBe("guest-account");
+    const runtime = (
+      turns as unknown as { env: { runtime(): { closeChat(id: string): void; lives: Map<string, unknown> } } }
+    ).env.runtime();
+    runtime.closeChat(chatId);
+    await until("the process to end", () => !runtime.lives.has(chatId), 15_000);
+    t.fake.route = undefined;
+    const askers: string[] = [];
+    const setAsker = chats.setAsker.bind(chats);
+    chats.setAsker = (id, asker) => (id === chatId && askers.push(asker), setAsker(id, asker));
+    t.fake.mainRequests.length = 0;
+    t.fake.enqueue({ text: "It's done." });
+    await turns.resumeQueued();
+    await turns.idle(chatId);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain('[KrewBot] The background command "Count" ended');
+    expect(askers).toEqual(["guest-account"]);
+    // What it printed is from outside, as it was live: what sends data out asks.
+    expect(t.app.services.approvals.afterUntrusted(chatId)).toBe(true);
+  } finally {
+    await t.stop();
+  }
+}, 90_000);
 
 test("a guest's go-ahead starts its minutes in the guest's turn; a removed guest's approval runs nothing", async () => {
   const t = await startTestServer({ onMac: false });

@@ -23,7 +23,16 @@ import type { NeutralCall } from "../../permissions/guard.ts";
 import type { SearchResult } from "../../search/web-search.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { heldSink } from "../held-sink.ts";
-import type { Generation, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink, WorkerHost } from "../types.ts";
+import type {
+  BackgroundResult,
+  Generation,
+  ModelRuntime,
+  StartedWorker,
+  TurnOutcome,
+  TurnRequest,
+  TurnSink,
+  WorkerHost,
+} from "../types.ts";
 import { disclaimed } from "../disclaim.ts";
 
 const log = logger("claude");
@@ -340,11 +349,14 @@ class Turn {
   reported: Set<string> | undefined;
   /** The last elapsed time each running tool reported (tool_progress). */
   readonly toolElapsed = new Map<string, number>();
+  /** Whose turn it is: background work it starts is theirs. A wake's, until a runner turn takes it: its results' person. */
+  person: string | undefined;
 
   constructor(
     public req: TurnRequest,
     sink?: TurnSink,
   ) {
+    this.person = req.asker;
     this.done = new Promise((r) => (this.finish = r));
     this.held = sink ? undefined : heldSink();
     this.sink = sink ?? this.held!.sink;
@@ -353,6 +365,7 @@ class Turn {
   /** A runner turn takes this one: what it said so far is replayed, the rest goes straight there. */
   attach(req: TurnRequest, sink: TurnSink) {
     this.req = req;
+    this.person = req.asker;
     this.sink = sink;
     this.held?.attach(sink);
     this.held = undefined;
@@ -363,6 +376,7 @@ class Turn {
 interface RunningWorker {
   worker: StartedWorker;
   turn: Turn;
+  person: string | undefined;
 }
 
 /**
@@ -394,8 +408,12 @@ class Live {
   private readonly byToolUse = new Map<string, RunningWorker>();
   /** Workers the user stopped: their `stopped` is their end, not a cut-off. */
   private readonly stopping = new Set<string>();
-  /** Workers ended since the last wake or turn (task ids, latest last): the results a wake may carry. */
-  private ended: string[] = [];
+  /** The main agent's other tasks (Bash commands): whose turn started each, and whether it runs in the background. */
+  private readonly commands = new Map<string, { person: string | undefined; title: string; background: boolean }>();
+  /** Background tasks ended and not yet in a model call: Claude Code adds their results to the main agent's next one. */
+  private ended: BackgroundResult[] = [];
+  /** Results a model call took with no turn of ours: the reply it starts (a wake) carries them. */
+  private taken: BackgroundResult[] = [];
   /** Background tasks the engine says are live (background_tasks_changed). */
   private background = 0;
   /** A reply the main agent started on its own (a worker's result) that no runner turn has taken yet. */
@@ -468,8 +486,6 @@ class Live {
     req.signal.addEventListener("abort", onAbort);
     // A process already running is this turn's too (the first turn's is reported when it spawns).
     if (this.pid !== undefined) req.onProcess?.(this.pid, this.exited!);
-    // A turn starting clears them: results that ended before it are its own, not a later wake's.
-    this.ended.length = 0;
     this.send(userMessage(req));
     return t.done.finally(() => req.signal.removeEventListener("abort", onAbort));
   }
@@ -569,11 +585,15 @@ class Live {
           if (w) await this.handle(w.turn, m);
           continue;
         }
-        // The main agent speaking with no turn of ours: a worker's result woke it.
+        // The main agent speaking with no turn of ours: a background task's result woke it. It's the person's whose
+        // results it carries (several people's: the runner stops it and answers each apart).
         if (!this.cur && this.workers && (m.type === "stream_event" || m.type === "assistant")) {
           clearTimeout(this.idle);
+          const results = this.taken.splice(0);
+          const people = new Set(results.map((r) => r.person).filter((p) => p !== undefined));
           this.cur = this.unclaimed = this.last = new Turn(this.last.req);
-          this.workers.woke(this.ended.splice(0));
+          this.cur.person = people.size === 1 ? [...people][0] : undefined;
+          this.workers.woke(results);
         }
         if (this.cur) await this.handle(this.cur, m);
       }
@@ -600,15 +620,40 @@ class Live {
     this.engine.ended(this, this.replaced);
   }
 
-  /** The engine's task events: a worker starts, ends with the engine's own end, and what's still live. */
+  /**
+   * The engine's task events: a worker or a command starts (the person of the turn running is its person), ends with
+   * the engine's own end, and what's still live; and a model call of the main agent's, which takes the results ended
+   * before it: a running turn's (folded into it), or a wake's.
+   */
   private tasks(m: Extract<SDKMessage, { type: "system" }>) {
     if (m.subtype === "task_started" && this.workers && m.tool_use_id && (m.task_type === "local_agent" || m.subagent_type)) {
-      const worker = this.workers.started({ taskId: m.task_id, title: m.description, brief: m.prompt ?? m.description });
-      const w = { worker, turn: new Turn(this.last.req, worker.sink) };
+      const person = this.cur?.person;
+      const worker = this.workers.started({
+        taskId: m.task_id,
+        title: m.description,
+        brief: m.prompt ?? m.description,
+        ...(person !== undefined ? { person } : {}),
+      });
+      const w = { worker, turn: new Turn(this.last.req, worker.sink), person };
       w.turn.reported = new Set();
       this.running.set(m.task_id, w);
       this.byToolUse.set(m.tool_use_id, w);
+    } else if (m.subtype === "task_started" && !m.parent_task_id) {
+      this.commands.set(m.task_id, { person: this.cur?.person, title: m.description, background: !!m.is_backgrounded });
+    } else if (m.subtype === "task_updated" && m.patch.is_backgrounded) {
+      const c = this.commands.get(m.task_id);
+      if (c) c.background = true;
     } else if (m.subtype === "task_notification") {
+      const c = this.commands.get(m.task_id);
+      // A command's: in the background its result reaches the main agent; in the foreground it's its tool's output.
+      // One its process closing stopped has nothing to tell.
+      if (c) {
+        this.commands.delete(m.task_id);
+        if (!c.background || m.ambient || this.ending) return;
+        this.ended.push({ taskId: m.task_id, person: c.person });
+        this.workers?.commandEnded?.({ taskId: m.task_id, title: c.title, summary: m.summary, person: c.person });
+        return;
+      }
       const w = this.running.get(m.task_id);
       if (!w) return;
       this.running.delete(m.task_id);
@@ -618,13 +663,19 @@ class Live {
       this.stopping.delete(m.task_id);
       if (cut) w.worker.cutOff();
       else {
-        this.ended.push(m.task_id);
+        this.ended.push({ taskId: m.task_id, person: w.person });
         w.worker.end(m.status, m.summary);
       }
       this.maybeIdle();
     } else if (m.subtype === "background_tasks_changed") {
       this.background = m.tasks.filter((t) => !t.ambient).length;
       this.maybeIdle();
+    } else if (m.subtype === "status" && m.status === "requesting" && this.ended.length) {
+      // A reply under way takes them: the runner answers another person's in a turn of theirs after it (Claude Code
+      // can't be kept from showing them to this one).
+      const results = this.ended.splice(0);
+      if (!this.cur) this.taken.push(...results);
+      else this.workers?.during(results, this.cur.person);
     }
   }
 

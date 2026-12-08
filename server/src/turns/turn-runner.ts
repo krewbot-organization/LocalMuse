@@ -15,6 +15,7 @@ import { blockedMessage, sandboxHint } from "../permissions/access.ts";
 import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart } from "../protocol/models.ts";
 import type { EventHub } from "../core/events.ts";
 import type {
+  BackgroundResult,
   EngineId,
   GuardDecision,
   GuardRequest,
@@ -220,6 +221,8 @@ type MessageItem = (
       note?: string;
       /** Whose it is (an approval's, a worker's or a schedule's person: security #15); none, the chat's asker's. */
       asker?: string;
+      /** A background task's result note, answered in a turn of its person's (what it read is from outside). */
+      result?: true;
     }
 ) & {
   /** Resumed after a restart (resumeQueued): one from before RESUME_WITHIN_MS reads as old. */
@@ -229,14 +232,14 @@ type MessageItem = (
 /** Told in a turn whose message was said on a voice call (alpha voiceCalls); the voice-call skill has the rest. */
 export const VOICE_CALL_NOTE =
   "The user is on a voice call with you: they said this message out loud, and your reply will be read aloud to them as you write it. Reply in one to three short spoken sentences, with no Markdown, lists, links or emoji; put anything long in the chat and say so. Follow the voice-call skill.";
-/** `wake`: take the reply the main agent started on its own (a worker's result woke it). */
-/** `asker`: the person of the worker whose result woke the agent (security #15). */
-type QueueItem = MessageItem | { kind: "wake"; asker?: string };
+/** `wake`: take the reply the main agent started on its own (a background task's result woke it). */
+/** `asker`: the person whose results woke the agent (security #15). `split`: several people's: it's stopped, each answered apart. */
+type QueueItem = MessageItem | { kind: "wake"; asker?: string; split?: true };
 
 /** KrewBot's note with a worker's or a scheduled run's result (what it read is from outside). */
 /** Why a removed guest's approval expired. */
 const GONE_REASON = "its person is no longer on this assistant";
-const RESULT_NOTE = /^The (worker|scheduled task) "/;
+const RESULT_NOTE = /^The (worker|scheduled task|background command) "/;
 
 /** Whose an item is: a person's message, its sender's; KrewBot's note or a wake, its person's if it has one. */
 function personOf(i: QueueItem): string | undefined {
@@ -269,6 +272,8 @@ const SESSION_MISSING = /no conversation found|session.*not found/i;
  */
 export class TurnRunner {
   private queues = new Map<string, QueueItem[]>();
+  /** Background tasks' result notes not yet in a model call, by chat and task id: answered apart when they must be. */
+  private resultNotes = new Map<string, MessageItem>();
   private running = new Map<string, AbortController>();
   private idleWaiters = new Map<string, Array<() => void>>();
   /** Set during a migration's handoff (design §17): why new turns can't start right now. */
@@ -880,20 +885,26 @@ export class TurnRunner {
       // One person's messages per turn: its Mac tools run on that person's Mac (security #15).
       // KrewBot's notes and wakes go as their person's (an approval's, a worker's); those with none, with any turn.
       const q = this.queues.get(chatId)!;
-      const asker = q.map(personOf).find((a) => a !== undefined);
-      const other = q.findIndex((i) => personOf(i) !== undefined && personOf(i) !== asker);
+      // A wake with several people's results: stopped on its own (their notes, queued after it, answer each).
+      const split = q[0]!.kind === "wake" && !!q[0]!.split;
+      const asker = split ? undefined : q.map(personOf).find((a) => a !== undefined);
+      const other = split ? 1 : q.findIndex((i) => personOf(i) !== undefined && personOf(i) !== asker);
       let batch = q.splice(0, other < 0 ? q.length : other);
       // A removed guest's: nothing runs as them (as resumeQueued drops theirs); a reply the engine started with their
       // worker's result is stopped. What's no one's goes back first, to run on its own.
-      const gone = this.gone(asker);
-      if (gone) {
+      const gone = split || this.gone(asker);
+      if (gone && !split) {
         q.unshift(...batch.filter((i) => personOf(i) === undefined));
         batch = batch.filter((i) => personOf(i) !== undefined);
         if (!batch.some((i) => i.kind === "wake")) continue;
       }
       const items = gone ? [] : batch.filter((i): i is MessageItem => i.kind !== "wake");
-      // A wake alone: its reply runs on its worker's person's Mac.
-      if (!gone && !items.length && asker !== undefined && this.chats.exists(chatId)) this.chats.setAsker(chatId, asker);
+      // A wake alone: its reply runs on its results' person's Mac; one that's no one's, on the chat's asker's (the
+      // owner's if that guest was removed).
+      if (!gone && !items.length && this.chats.exists(chatId)) {
+        if (asker !== undefined) this.chats.setAsker(chatId, asker);
+        else if (this.gone(this.chats.askerOf(chatId))) this.chats.setAsker(chatId, "");
+      }
       const ctl = new AbortController();
       this.running.set(chatId, ctl);
       this.chats.setBusy(chatId, true);
@@ -921,20 +932,61 @@ export class TurnRunner {
   private workerHost(chatId: string, engine: EngineId): WorkerHost {
     return {
       started: (w) => this.workerStarted(chatId, engine, w),
-      // The results it carries are the workers' that ended since the last wake: its reply is the latest one's
-      // person's (security #15); a removed guest's is stopped (drainHeld). It goes first: the next turn
-      // takes the reply the engine started, so no other person's turn may come before it.
-      woke: (taskIds) => {
-        const worker = taskIds.map((id) => this.chats.workerOfTask(chatId, id)).findLast((w) => w !== undefined);
-        const asker = worker === undefined ? undefined : this.chats.askerOf(worker);
+      // Kept as a hidden note too, as a worker's report is (its end): a restart before the agent answered it resumes it.
+      commandEnded: (c) => {
+        if (!this.chats.exists(chatId)) return;
+        const text = `The background command "${c.title}" ended: ${c.summary}`;
+        this.keepResult(chatId, c.taskId, this.chats.addHiddenMessage(chatId, "system", [{ type: "text", text }], c.person), c.person);
+      },
+      // Its reply is the person's whose results it carries (security #15); a removed guest's is stopped (drainHeld).
+      // It goes first: the next turn takes the reply the engine started, so no other person's turn may come before
+      // it. Several people's: it's stopped, and each one's results are answered in a turn of theirs, after it.
+      woke: (results) => {
+        const people = new Set(results.map((r) => r.person).filter((p) => p !== undefined));
+        if (people.size > 1) {
+          this.enqueue(chatId, { kind: "wake", split: true }, true);
+          return this.answerApart(chatId, results);
+        }
+        for (const r of results) this.resultNotes.delete(`${chatId} ${r.taskId}`);
+        const [asker] = people;
         this.enqueue(chatId, { kind: "wake", ...(asker !== undefined ? { asker } : {}) }, true);
+      },
+      // Into a turn of the same person's (or no one's results): answered there, as before. Another person's (put into
+      // it, or kept out of it): answered in a turn of theirs, after it.
+      during: (results, person) => {
+        const apart = results.filter((r) => r.person !== undefined && r.person !== person);
+        for (const r of results) if (!apart.includes(r)) this.resultNotes.delete(`${chatId} ${r.taskId}`);
+        this.answerApart(chatId, apart);
       },
     };
   }
 
-  private workerStarted(chatId: string, engine: EngineId, w: { taskId: string; title: string; brief: string }): StartedWorker {
+  /** A background task's result note, kept until the main agent's model call takes it. */
+  private keepResult(chatId: string, taskId: string, message: Message, person: string | undefined) {
+    this.resultNotes.set(`${chatId} ${taskId}`, {
+      kind: "system",
+      message,
+      ...(person !== undefined ? { asker: person } : {}),
+      result: true,
+    });
+  }
+
+  /** Results answered in a turn of their own person's each (in order, through the queue). */
+  private answerApart(chatId: string, results: BackgroundResult[]) {
+    for (const r of results) {
+      const note = this.resultNotes.get(`${chatId} ${r.taskId}`);
+      this.resultNotes.delete(`${chatId} ${r.taskId}`);
+      if (note) this.enqueue(chatId, note);
+    }
+  }
+
+  private workerStarted(
+    chatId: string,
+    engine: EngineId,
+    w: { taskId: string; title: string; brief: string; person?: string },
+  ): StartedWorker {
     this.startingWorkers.shift();
-    const worker = this.chats.createWorker(chatId, w.title, { taskId: w.taskId });
+    const worker = this.chats.createWorker(chatId, w.title, { taskId: w.taskId, ...(w.person !== undefined ? { asker: w.person } : {}) });
     // Its brief may carry what its chat read from outside; its report carries what it read (end).
     if (this.approvals.afterUntrusted(chatId)) this.approvals.readUntrusted(worker.id);
     // The brief is its first message.
@@ -981,14 +1033,15 @@ export class TurnRunner {
         const ended = this.chats.endWorker(worker.id);
         const asker = this.chats.askerOf(worker.id);
         // Its result reaches the chat's agent in its process only: it wakes the agent (woke, as this person), or goes
-        // into a turn running then. It's kept as a hidden note too, so a restart before the agent answered it resumes
-        // it (resumeQueued): a reply after it answers it (a running turn's started before it, so doesn't).
+        // into a turn running then (during: another person's is answered in a turn of theirs). It's kept as a
+        // hidden note too, so a restart before the agent answered it resumes it (resumeQueued): a reply after it
+        // answers it (a running turn's started before it, so doesn't).
         const last = this.chats
           .listMessages(worker.id, { limit: 5 })
           .messages.filter((m) => m.author === "agent")
           .pop();
         const report = last ? textOf(last) || last.error || "" : "";
-        this.chats.addHiddenMessage(
+        const kept = this.chats.addHiddenMessage(
           chatId,
           "system",
           [
@@ -1002,6 +1055,7 @@ export class TurnRunner {
           ],
           asker,
         );
+        this.keepResult(chatId, w.taskId, kept, asker);
         if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
         this.fillSlots();
         // A checkout approved while it ran that it didn't pay: its chat's agent finishes it.
@@ -1330,6 +1384,7 @@ export class TurnRunner {
             sandboxProfile: this.env.sandboxProfile(),
             guard: (g) => (gone ? Promise.resolve({ decision: "deny", reason: GONE_REASON }) : this.guard(g, out())),
             signal,
+            asker: this.chats.askerOf(chatId),
             sessionId: this.chats.engineSession(chatId, runtime.engine),
             live: { idleMs: this.env.keepOpenMs?.() ?? 0, closed: () => this.closed(runtime.engine, chatId, open.token), wake: true },
           },
@@ -1368,8 +1423,10 @@ export class TurnRunner {
     const said = items.filter((i) => i.kind === "user").flatMap((i) => i.message.parts);
     if (said.length) this.approvals.newTurn(chatId, namedSites(said.map((p) => (p.type === "text" ? p.text : "")).join("\n")));
     if (said.some((p) => p.type === "attachment")) this.approvals.readUntrusted(chatId);
-    // A resumed result of a worker or a scheduled run carries what it read from outside (as it did live).
-    if (items.some((i) => i.kind === "system" && i.resumed && RESULT_NOTE.test(textOf(i.message)))) this.approvals.readUntrusted(chatId);
+    // A resumed result of a worker or a scheduled run, or one answered apart for its person, carries what it read from
+    // outside (as it did live).
+    if (items.some((i) => i.kind === "system" && (i.resumed || i.result) && RESULT_NOTE.test(textOf(i.message))))
+      this.approvals.readUntrusted(chatId);
     let prompt: string, images: ImageInput[];
     try {
       ({ prompt, images } = this.buildPrompt(chatId, items, timeZone));
@@ -1393,6 +1450,8 @@ export class TurnRunner {
     // started (friends.md); a process's token can't say so per turn.
     const asker = items.map(personOf).findLast((a) => a !== undefined);
     if (asker !== undefined) this.chats.setAsker(chatId, asker);
+    // No one's (a note put back from a removed guest's batch): not as that guest, as the owner.
+    else if (this.gone(this.chats.askerOf(chatId))) this.chats.setAsker(chatId, "");
     if (items.some((i) => i.kind === "user")) this.ownerTurns.set(chatId, asker ?? "");
     else this.ownerTurns.delete(chatId);
     // The go-aheads this turn's person now has start their minutes (approvals.ts GRANT_TTL_MS).
@@ -1450,6 +1509,7 @@ export class TurnRunner {
         sandboxProfile: this.env.sandboxProfile(),
         afterShell: this.afterShell(),
         guard,
+        asker: this.chats.askerOf(chatId),
         onProcess: (pid: number, exited: Promise<unknown>) => this.process(pid, exited, watched),
       };
       const firstId = items[0]!.message.id;

@@ -137,6 +137,36 @@ describe("OpenCode workers", () => {
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 120_000);
 
+  test("a guest's worker ending while the owner's turn runs: its result waits for that turn, then wakes the agent as the guest's", async () => {
+    const { chats, turns } = t.app.services;
+    const { chat } = await t.host.call("chats.create", { title: "Shared" });
+    // The worker's model call answers a few seconds from now: while the owner's reply streams.
+    const at = Date.now() + 5_000;
+    t.fake.enqueueWorker(() => ({ text: "the guest's result", hangMs: Math.max(0, at - Date.now()) }));
+    t.fake.enqueue(startWorker("Look it up.", "Guest's lookup"), { text: "Started." });
+    turns.send(chat.id, "look it up in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    await turns.idle(chat.id);
+    await until("the worker", async () => !!(await workerOf(chat.id)));
+    const worker = await workerOf(chat.id);
+    t.fake.route = (req) => (req.lastUser.includes("the guest's result") ? { text: "About the guest's lookup." } : undefined);
+    const askers: string[] = [];
+    const setAsker = chats.setAsker.bind(chats);
+    chats.setAsker = (id, asker) => (id === chat.id && askers.push(asker), setAsker(id, asker));
+    try {
+      // The owner's reply streams for a few seconds; the guest's worker ends meanwhile.
+      t.fake.enqueue({ text: "owner ".repeat(100), chunkDelayMs: 100 });
+      const reply = await t.ask(chat.id, "tell me something long");
+      expect(await stateOf(worker.id)).toBe("done");
+      expect(textOf(reply)).not.toContain("About the guest's lookup.");
+      await until("the wake's reply", async () => (await messagesOf(chat.id)).some((m) => textOf(m) === "About the guest's lookup."));
+      await turns.idle(chat.id);
+      expect(askers.at(-1)).toBe("guest-account");
+    } finally {
+      chats.setAsker = setAsker;
+    }
+    await t.host.call("chats.delete", { chatId: chat.id });
+  }, 120_000);
+
   test("Stop on a worker ends it as stopped; deleting the chat removes its workers", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Long" });
     t.fake.enqueue(startWorker("Count slowly.", "Slow count"), { text: "Started." });
