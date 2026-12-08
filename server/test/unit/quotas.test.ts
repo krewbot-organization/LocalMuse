@@ -27,6 +27,15 @@ function setup() {
   return { q, disks, mem, dev, unmount: () => (mounted = false), selfHosted: () => (hosted = false) };
 }
 
+// A worker's or a scheduled run's chat tells no one: the warning waits for a chat the user sees.
+test("The warning goes only to a chat the user sees, not to a worker's or a scheduled run's", () => {
+  const { q, disks } = setup();
+  disks["/data/files/storage"]!.free = 0.8 * GB; // 92%
+  q.check();
+  expect(q.takeAgentNotes(false)).toEqual([]);
+  expect(q.takeAgentNotes(true)[0]).toContain("Storage folder (/data/files/storage, the plan's limit): 92% used");
+});
+
 // One notice per quota, at 90%, saying what happens at 100% (owner, 2026-12-05; it was 80% and 95%).
 test("The agent is told once, at 90%, what happens at 100%; again only after use drops back", () => {
   const { q, disks } = setup();

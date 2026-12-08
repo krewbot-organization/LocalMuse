@@ -219,8 +219,12 @@ export class Quotas {
     }
   }
 
-  /** The warnings not yet given to the agent (each once, in the next turn of any chat). */
-  takeAgentNotes(): string[] {
+  /**
+   * The warnings not yet given to the agent (each once, in the next turn of a chat the user sees). A worker's or a
+   * scheduled run's chat (`seen` false) gets none: it would tell no one.
+   */
+  takeAgentNotes(seen = true): string[] {
+    if (!seen) return [];
     const n = this.notes;
     this.notes = [];
     return n;
