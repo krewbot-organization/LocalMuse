@@ -128,6 +128,10 @@ const site = {
         case "/typed":
           site.typed.push(await req.text());
           return new Response("ok");
+        case "/table":
+          return html(`<h1>Book a table</h1><label>Time <select name="time"
+            onchange="document.getElementById('picked').textContent = 'Time: ' + this.value"><option>19:00</option><option>20:00</option><option>21:00</option></select></label>
+            <p id="picked"></p>`);
         case "/account":
           return html(user ? `<h1>Welcome ${user}</h1>` : `<h1>Not logged in</h1><a href="/login">Log in</a>`);
       }
@@ -179,6 +183,17 @@ describe("browser", () => {
     expect(text).toContain("More items: soft gripper");
     // The final answer is given: the task's browser closes (the agent didn't keep it open).
     await until("the browser to close", async () => (await t.host.call("browsers.list", {})).browsers.length === 0);
+  }, 90_000);
+
+  test("choosing an option in a dropdown picks that option, not the first one", async () => {
+    t.fake.enqueue(
+      { tools: [tool("browser_open", { url: at("/table") })] },
+      (req) => ({ tools: [tool("browser_select", { browser: browserIn(lastResult(req)), ref: refOf(lastResult(req), "combobox", "Time"), values: ["20:00"] })] }),
+      (req) => ({ text: lastResult(req) }),
+    );
+    const text = textOf(await t.ask(t.mainChatId, "pick 8pm"));
+    expect(text).toContain("Selected “20:00”");
+    expect(text).toContain("Time: 20:00");
   }, 90_000);
 
   test("submitting a form or a buy-like link asks first; approved, exactly that click happens", async () => {
