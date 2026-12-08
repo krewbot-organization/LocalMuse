@@ -1,15 +1,25 @@
 // Run on this Mac's signed model manifest: what an app reads from it (known fields, its version's entries), the
-// signature, the last good one kept on disk, models it drops kept for whoever has them, and a changed pick offered,
-// never switched to.
+// signature (two trusted keys), its channel and serial (no rollback, no other channel's list), the last good one kept
+// on disk, models it drops or changes kept for whoever has them, a changed pick offered, never switched to, revoked
+// files, and nothing downloaded or loaded that wasn't chosen or doesn't fit.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { generateKeyPairSync, sign } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import builtIn from "../../src/runtime/local/local-models.json";
-import { compareVersions, manifestUrl, parseManifest, verifyManifest } from "../../src/runtime/local/manifest.ts";
-import { LocalModel } from "../../src/runtime/local/local-model.ts";
-import { gpuLimit, type LocalModelSpec } from "../../src/runtime/local/models.ts";
+import {
+  compareVersions,
+  LocalModelCatalog,
+  manifestUrl,
+  parseManifest,
+  REFRESH_MS,
+  RETRY_MAX_MS,
+  RETRY_MS,
+  verifyManifest,
+} from "../../src/runtime/local/manifest.ts";
+import { LocalModel, tooBig, withdrawn } from "../../src/runtime/local/local-model.ts";
+import { BUILT_IN, BYTES_PER_TOKEN, fits, gpuLimit, type LocalModelSpec } from "../../src/runtime/local/models.ts";
 
 const GB = 2 ** 30;
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -75,10 +85,65 @@ describe("reading a manifest", () => {
     expect(parseManifest({ ...builtIn, schema: 2 }, "1.0.0").list).toBeUndefined();
   });
 
-  test("versions: a pre-release counts as its version; a build from source is newest", () => {
-    expect(compareVersions("1.2.0", "1.2.0-dev.3")).toBe(0);
+  test("versions: a pre-release comes before its release; a build from source is newest", () => {
+    expect(compareVersions("1.2.0", "1.2.0-dev.3")).toBe(1);
+    expect(compareVersions("1.2.0-dev.3", "1.2.0")).toBe(-1);
+    expect(compareVersions("1.2.0-dev.10", "1.2.0-dev.9")).toBe(1);
+    expect(compareVersions("1.2.0-dev.3", "1.2.0-dev.3")).toBe(0);
     expect(compareVersions("1.2.0", "1.10.0")).toBe(-1);
     expect(compareVersions("1.2.0", "dev")).toBe(-1);
+    // An entry for 1.2.0 isn't for its pre-releases; one for a pre-release is.
+    const m = { schema: 1, models: [model("a", { minApp: "1.2.0" }), model("b", { minApp: "1.2.0-dev.2" })], tiers: [] };
+    expect(parseManifest(m, "1.2.0-dev.3").skipped).toEqual(["a"]);
+    expect(parseManifest(m, "1.2.0").skipped).toEqual([]);
+  });
+
+  test("two entries with one file: the second is left out", () => {
+    const { list, problems } = parseManifest({ schema: 1, models: [model("a"), model("b", { file: "a.gguf" })], tiers: [] }, "1.2.0");
+    expect([list!.models.map((m) => m.id), problems]).toEqual([["a"], ["models[1] (b): file: another entry has it"]]);
+  });
+
+  test("revoked files: listed SHA-256s, an entry with one left out", () => {
+    const bad = "b".repeat(64);
+    const { list, problems } = parseManifest(
+      { schema: 1, revoked: [bad, "nope"], models: [model("a"), model("b", { sha256: bad })], tiers: [] },
+      "1.2.0",
+    );
+    expect([list!.models.map((m) => m.id), list!.revoked, problems]).toEqual([
+      ["a"],
+      [bad],
+      ["revoked[1]: 64 lowercase hex digits", "models[1] (b): sha256: revoked"],
+    ]);
+  });
+
+  test("a model's memory per token of context: its own when given, else the default", () => {
+    const { list, problems } = parseManifest(
+      { schema: 1, models: [model("a", { bytesPerToken: 40_000 }), model("b"), model("c", { bytesPerToken: 5 })], tiers: [] },
+      "1.2.0",
+    );
+    expect(problems).toEqual(["models[2] (c): bytesPerToken: a whole number from 1000 to 10000000"]);
+    const [a, b] = list!.models;
+    expect([a!.bytesPerToken, b!.bytesPerToken]).toEqual([40_000, undefined]);
+    // 1000 bytes of weights, 2 slots of 1000 tokens: only the per-token figure differs.
+    const hw = { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 1000 + 2000 * BYTES_PER_TOKEN };
+    expect([fits(a!, hw, 1000), fits(b!, hw, 1000)]).toEqual([false, true]);
+    // The built-in list's figures come from each GGUF's attention layers.
+    expect(BUILT_IN.models.map((m) => [m.id, m.bytesPerToken])).toEqual([
+      ["qwen3.5-9b", 40_288],
+      ["gpt-oss-20b", 32_096],
+      ["gemma-4-26b-a4b", 28_000],
+      ["muse-glimmer-30b", 20_832],
+    ]);
+  });
+
+  test("channel and serial: read when there", () => {
+    expect(parseManifest({ ...builtIn, channel: "beta", serial: 7 }, "1.2.0").list).toMatchObject({ channel: "beta", serial: 7 });
+    const { list, problems } = parseManifest({ ...builtIn, channel: "nightly", serial: -1 }, "1.2.0");
+    expect([list!.channel, list!.serial, problems]).toEqual([
+      undefined,
+      undefined,
+      ["channel: dev, beta or prod, not nightly", "serial: a whole number above 0"],
+    ]);
   });
 
   test("the signature: over the exact bytes, by the key", () => {
@@ -87,6 +152,10 @@ describe("reading a manifest", () => {
     expect(verifyManifest(`${text} `, signed(text), PUBLIC)).toBe(false);
     expect(verifyManifest(text, signed(text))).toBe(false); // not the key compiled in
     expect(verifyManifest(text, "nonsense", PUBLIC)).toBe(false);
+    // The current key or the next one (a rotation); an empty slot is skipped.
+    const other = Buffer.from(generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x!, "base64url").toString("base64");
+    expect(verifyManifest(text, signed(text), [other, PUBLIC])).toBe(true);
+    expect(verifyManifest(text, signed(text), [other, ""])).toBe(false);
   });
 
   test("the address: the Mac's channel's, or the testing override; none without a channel", () => {
@@ -108,8 +177,10 @@ describe("the list on a Mac", () => {
       return new Response(path.endsWith(".sig") ? served.sig : served.text);
     },
   });
-  const publish = (m: object, sig?: string) => {
-    const text = JSON.stringify(m);
+  // Signed for dev, each publish with a higher serial (as CI stamps them).
+  let serial = 1000;
+  const publish = (m: object, sig?: string, stamp: { channel?: string; serial?: number } = {}) => {
+    const text = JSON.stringify({ ...m, channel: "dev", serial: ++serial, ...stamp });
     served = { text, sig: sig ?? signed(text) };
   };
   process.env.KREWBOT_LOCAL_MODEL_MANIFEST_URL = `http://127.0.0.1:${files.port}/models/llm/dev/manifest.json`;
@@ -131,21 +202,27 @@ describe("the list on a Mac", () => {
     ],
   };
 
-  function mac(dataDir: string, settings: { model?: string }, version = "1.2.0") {
+  function mac(
+    dataDir: string,
+    settings: { model?: string; active?: boolean; context?: number },
+    o: { version?: string; channel?: string; memoryGB?: number; appleSilicon?: boolean } = {},
+  ) {
+    const memoryGB = o.memoryGB ?? 64;
     return new LocalModel({
       dataDir,
       runsOn: () => "mac",
-      active: () => true,
+      active: () => settings.active ?? true,
       modelId: () => settings.model,
       keepLoaded: () => true,
-      context: () => 65_536,
+      context: () => settings.context ?? 65_536,
       changed() {},
       binary: "/bin/true",
-      hardware: { appleSilicon: true, memoryGB: 64, gpuLimitBytes: gpuLimit(64 * GB) },
+      hardware: { appleSilicon: o.appleSilicon ?? true, memoryGB, gpuLimitBytes: gpuLimit(memoryGB * GB) },
       first: () => false,
       activity() {},
       manifestKey: PUBLIC,
-      appVersion: version,
+      appVersion: o.version ?? "1.2.0",
+      channel: o.channel ?? "dev",
     });
   }
   const download = (dataDir: string, id: string) => {
@@ -155,7 +232,7 @@ describe("the list on a Mac", () => {
 
   test("unread or unsigned: the built-in list; a signed one replaces it and is kept for the next launch offline", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-manifest-"));
-    const lm = mac(dataDir, {});
+    const lm = mac(dataDir, { active: false });
     await lm.refreshList();
     expect(lm.info().models.map((m) => m.id)).toEqual(builtIn.models.map((m) => m.id));
     // Signed by another key: logged and ignored.
@@ -168,7 +245,7 @@ describe("the list on a Mac", () => {
     lm.stop();
     // Next launch, the server unreachable: the last good one.
     served = { text: "", sig: "" };
-    const again = mac(dataDir, {});
+    const again = mac(dataDir, { active: false });
     await again.refreshList();
     expect(again.info().models.map((m) => m.id)).toEqual(["old"]);
     again.stop();
@@ -228,5 +305,300 @@ describe("the list on a Mac", () => {
     await lm.refreshList();
     expect([lm.info().recommended, lm.info().newRecommended, lm.current()?.id]).toEqual(["new", "new", "muse-glimmer-30b"]);
     lm.stop();
+  });
+});
+
+describe("a published list can't be replayed, swapped or used to download unasked", () => {
+  let served = { text: "", sig: "" };
+  let reads = 0;
+  let weights = 0;
+  const files = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path.endsWith(".gguf")) {
+        weights++;
+        return new Response(path.split("/").pop());
+      }
+      if (!path.endsWith(".sig")) reads++;
+      if (!served.text) return new Response("no", { status: 404 });
+      return new Response(path.endsWith(".sig") ? served.sig : served.text);
+    },
+  });
+  const sign1 = (text: string) => sign(null, Buffer.from(text), privateKey).toString("base64");
+  const publish = (m: object, stamp: { channel: string; serial: number }) => {
+    const text = JSON.stringify({ ...m, ...stamp });
+    served = { text, sig: sign1(text) };
+  };
+  beforeEach(() => {
+    served = { text: "", sig: "" };
+    reads = 0;
+    weights = 0;
+    process.env.KREWBOT_LOCAL_MODEL_MANIFEST_URL = `http://127.0.0.1:${files.port}/models/llm/dev/manifest.json`;
+    process.env.KREWBOT_LOCAL_MODEL_BASE_URL = `http://127.0.0.1:${files.port}/models/llm/`;
+  });
+  afterAll(() => {
+    files.stop(true);
+    delete process.env.KREWBOT_LOCAL_MODEL_MANIFEST_URL;
+    delete process.env.KREWBOT_LOCAL_MODEL_BASE_URL;
+  });
+  const list = (pick: string, ...models: ReturnType<typeof model>[]) => ({ schema: 1, models, tiers: [{ minMemoryGB: 32, model: pick }] });
+  function mac(
+    dataDir: string,
+    settings: { model?: string; active?: boolean; context?: number },
+    o: { channel?: string; memoryGB?: number; appleSilicon?: boolean } = {},
+  ) {
+    const memoryGB = o.memoryGB ?? 64;
+    return new LocalModel({
+      dataDir,
+      runsOn: () => "mac",
+      active: () => settings.active ?? true,
+      modelId: () => settings.model,
+      keepLoaded: () => true,
+      context: () => settings.context ?? 65_536,
+      changed() {},
+      binary: "/bin/true",
+      hardware: { appleSilicon: o.appleSilicon ?? true, memoryGB, gpuLimitBytes: gpuLimit(memoryGB * GB) },
+      first: () => false,
+      activity() {},
+      manifestKey: PUBLIC,
+      appVersion: "1.2.0",
+      channel: o.channel ?? "dev",
+    });
+  }
+  const error = (p: Promise<unknown>) =>
+    p.then(
+      () => "ready",
+      (e: Error) => e.message,
+    );
+  const ids = (lm: LocalModel) => lm.info().models.map((m) => m.id);
+
+  test("another channel's list, an older one, or the same serial again is refused, also after a restart", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-replay-"));
+    const lm = mac(dataDir, { active: false });
+    publish(list("b", model("b")), { channel: "dev", serial: 20 });
+    expect(await lm.refreshList()).toBe(true);
+    expect(ids(lm)).toEqual(["b"]);
+    // Signed by the key, but for prod: a Mac on dev never takes it.
+    publish(list("c", model("c")), { channel: "prod", serial: 30 });
+    expect(await lm.refreshList()).toBe(false);
+    // An older dev list (a replayed one): refused; so is another list with the same serial.
+    publish(list("a", model("a")), { channel: "dev", serial: 10 });
+    expect(await lm.refreshList()).toBe(false);
+    publish(list("a", model("a")), { channel: "dev", serial: 20 });
+    expect(await lm.refreshList()).toBe(false);
+    // No channel or serial (the repo's file signed as it is): refused.
+    const bare = JSON.stringify(list("a", model("a")));
+    served = { text: bare, sig: sign1(bare) };
+    expect(await lm.refreshList()).toBe(false);
+    expect(ids(lm)).toEqual(["b"]);
+    lm.stop();
+    // After a restart the serial it took is remembered.
+    publish(list("a", model("a")), { channel: "dev", serial: 15 });
+    const again = mac(dataDir, { active: false });
+    expect([await again.refreshList(), ids(again)]).toEqual([false, ["b"]]);
+    publish(list("d", model("d")), { channel: "dev", serial: 21 });
+    expect([await again.refreshList(), ids(again)]).toEqual([true, ["d"]]);
+    again.stop();
+    // The Mac moved to beta: dev's list isn't beta's; the built-in one until beta's comes.
+    const beta = mac(dataDir, { active: false }, { channel: "beta" });
+    expect(ids(beta)).toEqual(builtIn.models.map((m) => m.id));
+    publish(list("e", model("e")), { channel: "beta", serial: 5 });
+    expect([await beta.refreshList(), ids(beta)]).toEqual([true, ["e"]]);
+    beta.stop();
+  });
+
+  test("a changed file or SHA-256 under the same id: the one on this Mac stays and is used; the new one isn't downloaded", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-swap-"));
+    const settings: { model?: string } = {};
+    publish(list("a", model("a")), { channel: "dev", serial: 1 });
+    const lm = mac(dataDir, settings);
+    await lm.refreshList();
+    settings.model = lm.choose(undefined);
+    lm.chosen(settings.model, false);
+    mkdirSync(join(dataDir, "models"), { recursive: true });
+    writeFileSync(join(dataDir, "models", "a.gguf"), "w");
+    publish(list("a", model("a", { sha256: "c".repeat(64) })), { channel: "dev", serial: 2 });
+    await lm.refreshList();
+    expect([lm.current()?.sha256, lm.info().newRecommended]).toEqual(["a".repeat(64), undefined]);
+    publish(list("a", model("a", { file: "a2.gguf" })), { channel: "dev", serial: 3 });
+    await lm.refreshList();
+    expect([lm.current()?.file, lm.current()?.sha256]).toEqual(["a.gguf", "a".repeat(64)]);
+    // Loading checks the file against the SHA-256 it was chosen with: no download.
+    await error(lm.ready());
+    expect(weights).toBe(0);
+    lm.stop();
+  });
+
+  test("set up by settings.json alone: the pick downloads; a later list's new pick or changed file never does", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-unnamed-"));
+    // Each file's content is its name: an entry's SHA-256 is the hash of its name.
+    const real = (id: string, more: Partial<LocalModelSpec> = {}) =>
+      model(id, { sha256: createHash("sha256").update(`${id}.gguf`).digest("hex"), sizeBytes: `${id}.gguf`.length, ...more });
+    publish(list("a", real("a")), { channel: "dev", serial: 1 });
+    const settings: { model?: string; active?: boolean } = { active: false };
+    const before = mac(dataDir, settings);
+    await before.refreshList();
+    before.stop();
+    // An agent writes provider mac-local with no model into settings.json: KrewBot's pick, chosen.
+    settings.active = true;
+    const lm = mac(dataDir, settings);
+    await error(lm.ready());
+    expect([weights, existsSync(join(dataDir, "models", "a.gguf"))]).toEqual([1, true]);
+
+    // A later list changes a's file: the one here stays in use, nothing downloads.
+    publish(list("a", real("a", { sha256: "c".repeat(64) })), { channel: "dev", serial: 2 });
+    await lm.refreshList();
+    await error(lm.ready());
+    expect([weights, lm.current()?.sha256]).toEqual([1, real("a").sha256]);
+    // A later list picks b: offered, not downloaded.
+    publish(list("b", real("a", { sha256: "c".repeat(64) }), real("b")), { channel: "dev", serial: 3 });
+    await lm.refreshList();
+    await error(lm.ready());
+    expect([weights, lm.current()?.id, lm.info().newRecommended]).toEqual([1, "a", "b"]);
+
+    // model.model edited by hand to b: the person's choice, as in Settings → Model; it downloads.
+    settings.model = "b";
+    await error(lm.ready());
+    expect([weights, existsSync(join(dataDir, "models", "b.gguf"))]).toEqual([2, true]);
+    lm.stop();
+  });
+
+  test("a model named in settings.json downloads; a later change of its file under the same id doesn't", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-named-"));
+    const sha = createHash("sha256").update("a.gguf").digest("hex");
+    publish(list("a", model("a", { sha256: sha })), { channel: "dev", serial: 1 });
+    const settings = { model: "a", active: false };
+    const before = mac(dataDir, settings);
+    await before.refreshList();
+    before.stop();
+    settings.active = true;
+    const lm = mac(dataDir, settings);
+    // The list changes a's file before it was ever downloaded: what was chosen (the old file) is what downloads.
+    publish(list("a", model("a", { file: "a2.gguf", sha256: "d".repeat(64) })), { channel: "dev", serial: 2 });
+    await lm.refreshList();
+    await error(lm.ready());
+    expect([weights, existsSync(join(dataDir, "models", "a.gguf")), existsSync(join(dataDir, "models", "a2.gguf"))]).toEqual([
+      1,
+      true,
+      false,
+    ]);
+    lm.stop();
+  });
+
+  test("a model that doesn't fit this Mac's memory isn't downloaded or loaded", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-fits-"));
+    const settings = { model: "a", context: 65_536 };
+    publish(list("a", model("a", { sizeBytes: 15 * GB })), { channel: "dev", serial: 1 });
+    const lm = mac(dataDir, settings, { memoryGB: 32 });
+    await lm.refreshList();
+    lm.choose("a");
+    // settings.json's context changed by hand to more than fits beside it.
+    settings.context = 131_072 * 4;
+    expect(await error(lm.ready())).toBe(tooBig("A"));
+    expect([weights, lm.info().state]).toEqual([0, "error"]);
+    lm.stop();
+  });
+
+  test("a revoked file never loads, even kept; it can be deleted once another is chosen", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-revoked-"));
+    const settings: { model?: string } = { model: "a" };
+    publish(list("a", model("a"), model("b", { sha256: "b".repeat(64) })), { channel: "dev", serial: 1 });
+    const lm = mac(dataDir, settings);
+    await lm.refreshList();
+    lm.choose("a");
+    mkdirSync(join(dataDir, "models"), { recursive: true });
+    writeFileSync(join(dataDir, "models", "a.gguf"), "w");
+    // The next list drops a and revokes its file.
+    publish({ ...list("b", model("b", { sha256: "b".repeat(64) })), revoked: ["a".repeat(64)] }, { channel: "dev", serial: 2 });
+    await lm.refreshList();
+    expect(ids(lm)).toEqual(["b", "a"]);
+    expect(await error(lm.ready())).toBe(withdrawn("A"));
+    expect(() => lm.choose("a")).toThrow(withdrawn("A"));
+    settings.model = lm.choose("b");
+    await lm.delete("a");
+    expect([ids(lm), existsSync(join(dataDir, "models", "a.gguf"))]).toEqual([["b"], false]);
+    lm.stop();
+  });
+
+  test("only a Mac that can run a model, or has it chosen, reads the list", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-who-"));
+    publish(list("a", model("a")), { channel: "dev", serial: 1 });
+    for (const o of [{ appleSilicon: false }, { memoryGB: 16 }]) {
+      const lm = mac(dataDir, { active: false }, o);
+      await lm.refreshList();
+      lm.stop();
+    }
+    expect(reads).toBe(0);
+    const chosen = mac(dataDir, { active: true }, { memoryGB: 16 });
+    await chosen.refreshList();
+    chosen.stop();
+    const can = mac(mkdtempSync(join(tmpdir(), "lm-who-")), { active: false });
+    await can.refreshList();
+    can.stop();
+    expect(reads).toBe(2);
+  });
+
+  test("catalog.json is read with the manifest's rules: null or a bad kept entry is dropped", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lm-catalog-"));
+    const catalog = (fetchFn?: typeof fetch) =>
+      new LocalModelCatalog({
+        dir,
+        builtIn: { models: [], tiers: [] },
+        appVersion: "1.2.0",
+        channel: "dev",
+        url: () => undefined,
+        downloaded: () => true,
+        inUse: () => undefined,
+        changed() {},
+        ...(fetchFn ? { fetch: fetchFn } : {}),
+      });
+    writeFileSync(join(dir, "catalog.json"), "null");
+    expect(catalog().list().models).toEqual([]);
+    writeFileSync(
+      join(dir, "catalog.json"),
+      JSON.stringify({ kept: [model("a", { file: "../../evil.gguf" }), model("b"), null], approved: ["x", "b".repeat(64)] }),
+    );
+    const c = catalog();
+    expect([c.list().models.map((m) => m.id), c.approved("b".repeat(64))]).toEqual([["b"], true]);
+    c.approve("d".repeat(64));
+    expect(JSON.parse(readFileSync(join(dir, "catalog.json"), "utf8")).approved).toEqual(["b".repeat(64), "d".repeat(64)]);
+  });
+
+  test("a read that failed is tried again in a few minutes, backing off to an hour; a good one waits a day", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lm-retry-"));
+    const waits: number[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    let ok = false;
+    globalThis.setTimeout = ((_fn: () => void, ms: number) => {
+      waits.push(ms);
+      return realSetTimeout(() => {}, 0);
+    }) as unknown as typeof setTimeout;
+    const c = new LocalModelCatalog({
+      dir,
+      builtIn: { models: [], tiers: [] },
+      appVersion: "1.2.0",
+      channel: "dev",
+      // Read: nothing more to do once it's fine.
+      url: () => (ok ? undefined : "http://127.0.0.1:1/m.json"),
+      downloaded: () => false,
+      inUse: () => undefined,
+      changed() {},
+      fetch: (async () => new Response("no", { status: 503 })) as unknown as typeof fetch,
+    });
+    try {
+      // Each start() reads once, as the timer would.
+      for (let i = 0; i < 6; i++) {
+        c.start();
+        await Bun.sleep(5);
+      }
+      ok = true;
+      c.start();
+      await Bun.sleep(5);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      c.stop();
+    }
+    expect(waits).toEqual([RETRY_MS, 2 * RETRY_MS, 4 * RETRY_MS, 8 * RETRY_MS, RETRY_MAX_MS, RETRY_MAX_MS, REFRESH_MS]);
   });
 });

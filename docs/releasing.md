@@ -95,35 +95,50 @@ less advanced channel stays on its newer version until that channel catches up.
 `server/src/runtime/local/local-models.json`, the single source: the app builds it in as its own list, and CI
 publishes it as a signed manifest, so models and their safe settings change without an app release.
 
-- **What it may say:** per model `id`, `name`, `file` (its GGUF, under `/models/llm/` on the update server),
-  `sha256`, `sizeBytes`, `minMemoryGB` (smaller Macs get a warning when picking it), `slots`, an optional `note`
-  (shown under it) and `reasoning: "off"`, and `minApp`, the oldest app version that runs it; and `tiers`, the pick
-  for each memory size. Never llama-server flags or the engine. Fields the app doesn't know (like `comment`) are
-  ignored; an entry with a bad field, or for a newer app than the one reading it, is left out.
-- **Reading it:** each Mac reads its update channel's copy at launch and once a day (the Mac app passes the channel
-  to its server as `KREWBOT_UPDATE_CHANNEL`), checks its Ed25519 signature against the key built into the app,
-  and keeps the last good one in its models folder (`catalog.json`); offline it uses that, and with none the
-  built-in list. A manifest whose signature fails is ignored (and logged). A build with no update channel (built
-  from source) uses only its built-in list. `KREWBOT_LOCAL_MODEL_MANIFEST_URL` reads another address (testing;
-  its signature is still checked).
-- **What changes on a Mac:** a model the list drops keeps working for whoever has downloaded it, until deleted. A
-  changed pick is offered, never forced: a Mac running its earlier pick (never picked by hand) keeps it, and
-  Settings → Model shows the new recommended model with **Switch** and its download size. Nothing downloads
-  unasked.
+- **What it may say:** per model `id`, `name`, `file` (its GGUF, under `/models/llm/` on the update server; one file
+  per id), `sha256`, `sizeBytes`, `minMemoryGB` (smaller Macs get a warning when picking it), `slots`, an optional
+  `bytesPerToken` (memory per token of context, for whether the model and its context fit; a default otherwise),
+  an optional `note` (shown under it) and `reasoning: "off"`, `minApp`, the oldest app version that runs it (a
+  pre-release counts as older than its release), and `source`, where `upload-local-models` copies the file from
+  (ignored by the app); `tiers`, the pick for each memory size; and `revoked`, SHA-256s of files that must never
+  run again. Never llama-server flags or the engine. Fields the app doesn't know (like `comment`) are ignored; an
+  entry with a bad field, or for a newer app than the one reading it, is left out. A model's `file` and `sha256`
+  never change once published: new weights get a new `id` (CI refuses otherwise).
+- **Reading it:** each Mac that can run a model (Apple Silicon with the memory for it), or has chosen one, reads its
+  update channel's copy at launch and once a day (the Mac app passes the channel to its server as
+  `KREWBOT_UPDATE_CHANNEL`), checks its Ed25519 signature against the keys built into the app, and keeps the last
+  good one in its models folder (`catalog.json`); offline it uses that, and with none the built-in list. CI stamps
+  each published copy with its `channel` and a `serial` that only goes up: a Mac ignores (and logs) a manifest whose
+  signature fails, one signed for another channel, and one whose serial isn't above the one it has, and tries again
+  in a few minutes (up to an hour apart). A build with no update channel (built from source) uses only its built-in
+  list. `KREWBOT_LOCAL_MODEL_MANIFEST_URL` reads another address (testing; its signature, channel and serial are
+  still checked).
+- **What changes on a Mac:** a model the list drops (or whose file it changes) keeps working for whoever has
+  downloaded it, until deleted. A changed pick is offered, never forced: a Mac running its earlier pick (never
+  picked by hand, or none named in `settings.json`) keeps it, and Settings → Model shows the new recommended model
+  with **Switch** and its download size. Nothing downloads unasked: only a model the person chose is downloaded, in
+  Settings → Model or by setting `model` in `settings.json` (no model named: the Mac's pick at that moment). A
+  later list never chooses: a new pick is only offered, and a changed file under the same id keeps the one chosen. A model whose file
+  is revoked, or that doesn't fit the Mac's memory with its context length, doesn't load and says why.
 
-**Changing a model:** upload its weights to R2 first (`models/llm/<file>`, never changed once there), then open a
-pull request changing `local-models.json`. Merging it runs `local-models-manifest.yml`, which checks every entry
-(the fields; each file is in R2 with that size; a new or changed file's SHA-256, read back from R2), signs the
-manifest and uploads it to `/models/llm/dev/`. **Promoting** it, only when the maintainers say so, offers the very
-same file and signature:
+**Changing a model:** add it (with its `source`) to `local-models.json` and run `upload-local-models.yml`, which
+copies each file not yet in R2 to a staging key, checks the SHA-256 of the bytes R2 holds, and only then copies it
+to `models/llm/<file>` (never changed once there). Then open a pull request changing `local-models.json`. Merging it
+runs `local-models-manifest.yml`, which checks every entry (the fields; each file is in R2 with that size; no
+published model's file or SHA-256 changed under its id; a new or changed file's SHA-256, read back from R2), stamps
+it for dev with a new serial, signs it and uploads it to `/models/llm/dev/`. **Promoting** it, only when the
+maintainers say so, takes the SHA-256 of the dev manifest being promoted, refuses if dev's differs, and publishes
+the same models stamped and signed for the channel:
 
 ```sh
-gh workflow run local-models-manifest.yml -f channel=beta   # later: -f channel=prod
+sha=$(curl -fsS https://krewbot-updates.threenineosevenllc.workers.dev/models/llm/dev/manifest.json | sha256sum | cut -d' ' -f1)
+gh workflow run local-models-manifest.yml -f channel=beta -f dev_sha256=$sha   # later: -f channel=prod
 ```
 
 The signing key is the `release` environment secret `LOCAL_MODELS_MANIFEST_KEY` (an Ed25519 private key, PEM); its
-public half is `MANIFEST_PUBLIC_KEY` in `server/src/runtime/local/manifest.ts`. A new key needs an app release with
-the new public half before CI signs with it: until then the Macs ignore what it signs and keep the last good list.
+public half is the first of `MANIFEST_PUBLIC_KEYS` in `server/src/runtime/local/manifest.ts`. The second is the
+next key (empty for now): a new key ships there in an app release first, then CI signs with it and it becomes the
+first. A key the app doesn't have is ignored: the Macs keep the last good list.
 
 ## Hosted assistants (decided 2026-11-29)
 

@@ -36,6 +36,7 @@ const newPick = process.argv.includes("--new-pick");
 const manifestKey = generateKeyPairSync("ed25519");
 const weights = Buffer.from("tiny weights for the UI tests");
 let manifest = "";
+let serial = 0;
 const pickIs = (pick: string, name: string) => {
   const m = (id: string, label: string, sizeBytes: number) => ({
     id,
@@ -48,8 +49,11 @@ const pickIs = (pick: string, name: string) => {
     minApp: "1.0.0",
   });
   // The size shown is the listed one; the file served is tiny.
+  // Stamped as CI does: for dev, with a higher serial each time.
   manifest = JSON.stringify({
     schema: 1,
+    channel: "dev",
+    serial: ++serial,
     models: [m("old-pick", "Gemma 4 26B", weights.length), ...(pick === "old-pick" ? [] : [m(pick, name, 15_878_222_368)])],
     tiers: [{ minMemoryGB: 32, model: pick }],
   });
@@ -67,6 +71,8 @@ if (newPick) {
   });
   process.env.KREWBOT_LOCAL_MODEL_MANIFEST_URL = `http://127.0.0.1:${updates.port}/models/llm/dev/manifest.json`;
   process.env.KREWBOT_LOCAL_MODEL_BASE_URL = `http://127.0.0.1:${updates.port}/models/llm/`;
+  // The Mac's update channel: only a manifest signed for it is read.
+  process.env.KREWBOT_UPDATE_CHANNEL = "dev";
   pickIs("old-pick", "Gemma 4 26B");
 }
 const seedBrowser = process.env.KREWBOT_SEED_BROWSER === "1";
