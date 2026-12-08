@@ -170,9 +170,10 @@ final class NotificationRoutingTests: XCTestCase {
     }
 
     /// "Remind me on my Mac" with the Mac's notifications off: nothing delivered, and it says so (the iPhone shows why).
+    @MainActor
     func testARemindAskedFromElsewhereFailsWhenNotificationsAreOff() async {
         let request = UNNotificationRequest(identifier: "r", content: UNMutableNotificationContent(), trigger: nil)
-        let delivered = await LocalNotifications.deliverUnlessOff(request, status: { .denied })
-        XCTAssertFalse(delivered)
+        let outcome = await LocalNotifications.deliverUnlessOff(request, status: { .denied })
+        XCTAssertEqual(outcome, .off)
     }
 }

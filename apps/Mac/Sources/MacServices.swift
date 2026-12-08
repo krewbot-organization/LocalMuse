@@ -88,9 +88,9 @@ enum LoginItem {
 /// Local notifications for "Remind me on my Mac" (approvals: LocalNotifications.approval). Permission is
 /// asked when the first one goes out, never at launch (design §13).
 enum Notifier {
-    /// From the iPhone: a permission only this Mac can grant (a mac_access card); tapping opens its chat. False
-    /// when this Mac's notifications are off.
-    static func remind(title: String, body: String, chatId: String?) async -> Bool {
+    /// From the iPhone: a permission only this Mac can grant (a mac_access card); tapping opens its chat.
+    @MainActor
+    static func remind(title: String, body: String, chatId: String?) async -> LocalNotifications.AskedDelivery {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -99,5 +99,6 @@ enum Notifier {
         return await LocalNotifications.deliverUnlessOff(UNNotificationRequest(identifier: "remind-\(UUID().uuidString)", content: content, trigger: nil))
     }
 
+    static let askingText = "Asked your Mac for permission to notify you; the reminder shows there once it's allowed."
     static let offText = "KrewBot's notifications are off on your Mac, so it can't remind you there. Turn them on at the Mac: System Settings → Notifications → KrewBot."
 }

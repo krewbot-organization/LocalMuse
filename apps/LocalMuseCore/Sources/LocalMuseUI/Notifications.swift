@@ -92,17 +92,34 @@ public enum LocalNotifications {
         }
     }
 
-    /// As `deliver`, for one asked for from another device ("Remind me on my Mac"): false, and nothing delivered,
-    /// when notifications are off (said no to, then or before), so that device can say why.
+    /// How one asked for from another device went ("Remind me on my Mac"): delivered; asking (never asked:
+    /// macOS asks now, and it shows once allowed); off (said no, then or before).
+    public enum AskedDelivery: Equatable { case delivered, asking, off }
+    /// macOS's question is up: another one asked meanwhile isn't added again once allowed.
+    @MainActor private static var asking = false
+
+    /// As `deliver`, for one asked for from another device, saying how it went (that device says why). Never waits
+    /// for the person to answer macOS's question.
+    @MainActor
     public static func deliverUnlessOff(_ request: UNNotificationRequest, status: () async -> UNAuthorizationStatus = {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-    }) async -> Bool {
-        if await status() == .notDetermined {
-            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+    }) async -> AskedDelivery {
+        switch await status() {
+        case .denied:
+            return .off
+        case .notDetermined:
+            guard !asking else { return .asking }
+            asking = true
+            Task { @MainActor in
+                let center = UNUserNotificationCenter.current()
+                if (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true { try? await center.add(request) }
+                asking = false
+            }
+            return .asking
+        default:
+            try? await UNUserNotificationCenter.current().add(request)
+            return .delivered
         }
-        guard await status() != .denied else { return false }
-        try? await UNUserNotificationCenter.current().add(request)
-        return true
     }
 
     /// Makes the pending reminder notifications of one assistant (`source`) match its schedules: one per upcoming fire
