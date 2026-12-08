@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.11...v1.2.0) (2026-12-08)
+
+
+### Features
+
+* Ideas, things the assistant offers to build or do for you (alpha) ([#68](https://github.com/krewbot-organization/LocalMuse/issues/68)) ([a062a6e](https://github.com/krewbot-organization/LocalMuse/commit/a062a6e529816834318c38b723f8aa22c200bfc7))
+
 ## [1.1.11](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.10...v1.1.11) (2026-12-08)
 
 
