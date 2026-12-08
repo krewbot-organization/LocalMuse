@@ -197,9 +197,12 @@ struct AddAssistantCard: View {
     }
 }
 
-/// The private server's page: sign in, what you get, checkout (Stripe's, in a sheet), creating, ready.
+/// The private server's page: sign in, what you get, checkout (Stripe's, in a sheet), creating, ready. Also over the
+/// first run's screens with no assistant here (no session): in a sheet, `close` ending it.
 struct PrivateServerPage: View {
-    let session: Session
+    let session: Session?
+    /// No session: what Not now and Set it up end with (the sheet closes).
+    var close: (() -> Void)? = nil
     var account: KrewBotAccount = .shared
     var checkout: MacCheckout = .shared
     @Environment(\.museAssistants) private var assistants
@@ -260,7 +263,8 @@ struct PrivateServerPage: View {
     /// Back to the main chat (Not now, OK).
     private func leave() {
         checkout.reset()
-        if let main = session.mainChat { navigate?(.chat(main.id)) }
+        if let main = session?.mainChat { navigate?(.chat(main.id)) }
+        close?()
     }
 
     /// The new server in front: its first run (FirstRunView: name, then the AI and its key) shows at once. Not on
@@ -271,6 +275,7 @@ struct PrivateServerPage: View {
         if let s = assistants?.session(for: aid) {
             checkout.reset()
             assistants?.activate(s.credentials.serverId)
+            close?()
             return
         }
         let list = assistants
@@ -281,6 +286,7 @@ struct PrivateServerPage: View {
             if let s = list?.session(for: aid) {
                 checkout.reset()
                 list?.activate(s.credentials.serverId)
+                close?()
             }
         }
     }
@@ -319,7 +325,7 @@ struct PrivateServerPage: View {
             VStack(spacing: 12) {
                 hero
                 Text("Your private server").font(MuseTheme.display)
-                Text("\(session.info?.assistantName ?? "Your assistant") gets a server of its own, run by KrewBot.")
+                Text("\(session?.info?.assistantName ?? "Your assistant") gets a server of its own, run by KrewBot.")
                     .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 14)], spacing: 14) {
@@ -439,6 +445,24 @@ struct PrivateServerPage: View {
                 Button("OK", action: leave).buttonStyle(MusePrimaryButtonStyle())
             }
         }
+    }
+}
+
+/// The private server's page over the first run's screens (no assistant here yet: "No assistant yet", a paused
+/// assistant's row), in a sheet.
+struct PrivateServerSheet: View {
+    let close: () -> Void
+
+    var body: some View {
+        PrivateServerPage(session: nil, close: close)
+            .frame(width: 680, height: 640)
+            .overlay(alignment: .topTrailing) {
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 26, height: 26) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Close")
+                    .padding(12)
+            }
     }
 }
 

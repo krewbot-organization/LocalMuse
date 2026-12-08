@@ -204,6 +204,8 @@ struct NoAssistantYet: View {
     var account: KrewBotAccount = .shared
     var join: AccountJoin = .shared
     let onPair: () -> Void
+    /// The Mac's private server page is open.
+    @State private var buying = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -215,9 +217,12 @@ struct NoAssistantYet: View {
             PrivateServerCard()
             PrivateServerTerms()
             #else
-            // The Mac sells it with Stripe from Add an assistant (the rail's +), which needs KrewBot running on a Mac.
-            Text("No private server yet? Get one in KrewBot on your iPhone, or with Add an assistant on a Mac that runs KrewBot.")
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            // The Mac sells it with Stripe: the same page as the rail's + (Get a private server), in a sheet.
+            Button { buying = true } label: { Text("Get a private server").frame(maxWidth: .infinity) }
+                .buttonStyle(MusePrimaryButtonStyle())
+                .accessibilityIdentifier("account.getPrivateServer")
+                .sheet(isPresented: $buying) { PrivateServerSheet { buying = false } }
+            Text(MacCheckout.price).font(.footnote).foregroundStyle(.secondary)
             #endif
             Button(action: onPair) { Text("Pair with a code").frame(maxWidth: .infinity) }
                 .buttonStyle(MuseSecondaryButtonStyle())
@@ -335,6 +340,8 @@ public struct AccountJoinRows: View {
     var join: AccountJoin = .shared
     @State private var error: String?
     @Environment(\.museNavigate) private var navigate
+    /// The Mac's private server page, over a screen with no navigation (the first run).
+    @State private var resubscribing = false
 
     public init(join: AccountJoin? = nil) { self.join = join ?? .shared }
 
@@ -364,29 +371,24 @@ public struct AccountJoinRows: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(join.busy || row.state == .approval || { if case .full = row.state { true } else { false } }()
-                      || (row.state == .paused && !Self.canResubscribe(navigate)))
+            .disabled(join.busy || row.state == .approval || { if case .full = row.state { true } else { false } }())
             .accessibilityIdentifier("account.join.\(row.assistant.aid)")
         }
         // A refused ask for approval (denied, unanswered for an hour): why; the row's tap asks again.
         if let refusal = join.account.askRefusal, join.rows.contains(where: { $0.state == .needsApple }) { ErrorLine(refusal.localizedDescription) }
         if let error { ErrorLine(error) }
+        #if os(macOS)
+        Color.clear.frame(height: 0).sheet(isPresented: $resubscribing) { PrivateServerSheet { resubscribing = false } }
+        #endif
     }
 
-    /// As the paused banner's Resubscribe: the iPhone's plan screen; the Mac's private server page, where there is one.
+    /// As the paused banner's Resubscribe: the iPhone's plan screen; the Mac's private server page (in a sheet on the
+    /// first run, which has no navigation).
     private func resubscribe() {
         #if os(iOS)
         CloudSetupFlow.shared.choose()
         #else
-        navigate?(.privateServer)
-        #endif
-    }
-
-    static func canResubscribe(_ navigate: ((Destination) -> Void)?) -> Bool {
-        #if os(iOS)
-        true
-        #else
-        navigate != nil
+        if let navigate { navigate(.privateServer) } else { resubscribing = true }
         #endif
     }
 }
