@@ -80,6 +80,8 @@ private struct MadeCardMenu<Items: View>: View {
         #if os(macOS)
         .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
         #endif
+        // Gray, as Muse's (a menu's label takes the accent color otherwise).
+        .tint(MuseTheme.ink.opacity(0.55))
         .padding(.trailing, 6).padding(.bottom, 7)
         .accessibilityLabel(label)
     }
