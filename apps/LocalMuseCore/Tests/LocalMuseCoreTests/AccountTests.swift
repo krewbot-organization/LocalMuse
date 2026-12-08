@@ -685,7 +685,9 @@ extension AccountTests {
         await join.joinAll()
         XCTAssertTrue(join.stuck)
         let loop = Task { await join.rejoinWhileStuck(every: .milliseconds(20)) }
-        try await Task.sleep(for: .milliseconds(200))
+        // Until it joined again at least twice (a slow runner takes longer than 20 ms a round).
+        let deadline = ContinuousClock.now + .seconds(5)
+        while joins <= 6, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         loop.cancel()
         await loop.value
         let after = joins
