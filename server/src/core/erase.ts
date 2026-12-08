@@ -5,7 +5,7 @@ import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } fro
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { logger } from "./log.ts";
-import type { SecretStore } from "../secrets/secret-store.ts";
+import { isAppItem, type SecretStore } from "../secrets/secret-store.ts";
 import { IDENTITY_SECRET } from "../relay/identity.ts";
 import type { Paths } from "./paths.ts";
 import { mountVirtual } from "../migration/manifest.ts";
@@ -43,14 +43,6 @@ export async function eraseData(paths: Paths, secrets: SecretStore, home = homed
   }
   for (const dir of own) emptyOwn(dir);
   if (existsSync(userDir) && readdirSync(userDir).length === 0) rmdirSync(userDir);
-}
-
-/**
- * The Mac app keeps its own items in the same Keychain service (CredentialStore: `assistant:<serverId>` for each
- * assistant it's paired with, `server` from before several): they aren't this server's to erase.
- */
-function isAppItem(name: string): boolean {
-  return name.startsWith("assistant:") || name === "server";
 }
 
 /** `child` is `dir` or inside it. */
