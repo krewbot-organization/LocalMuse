@@ -408,7 +408,14 @@ struct LocalMuseMacApp: App {
                         ConnectView(dialer: model.dialer, link: $model.pairingLink, onPaired: { model.paired($0) },
                                     onHostInstead: { model.choose(.host) })
                     } else {
-                        StartingView(status: model.server.status)
+                        StartingView(status: model.server.status, onRetry: { model.server.retry() },
+                                     onConnectInstead: { model.choose(.connect) })
+                    }
+                }
+                // Other assistants in front: this Mac's own, stopped, isn't in the rail, so why and Retry show here.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if model.mode == .host, model.session != nil, model.hostSession == nil, case .stopped(let reason) = model.server.status {
+                        ServerStoppedBanner(reason: reason) { model.server.retry() }
                     }
                 }
                 // Switching assistants starts each screen afresh (its selection, its sheets).
@@ -557,6 +564,8 @@ enum MenuBarFace {
 
 struct StartingView: View {
     let status: ServerController.Status
+    var onRetry: () -> Void = {}
+    var onConnectInstead: () -> Void = {}
     var body: some View {
         VStack(spacing: 12) {
             switch status {
@@ -565,11 +574,35 @@ struct StartingView: View {
                 Text("Starting KrewBot…")
             case .stopped(let reason):
                 Image(systemName: "exclamationmark.triangle").font(.largeTitle)
-                Text(reason).multilineTextAlignment(.center)
+                Text(reason).multilineTextAlignment(.center).frame(maxWidth: 420)
+                Button("Retry", action: onRetry).buttonStyle(MusePrimaryButtonStyle())
+                // As the Connect screen's "Run KrewBot on this Mac instead".
+                Button("Connect to an assistant elsewhere instead", action: onConnectInstead).buttonStyle(MuseQuietButtonStyle())
             }
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// This Mac's own assistant stopped while another is in front: why, with Retry (as HandoffBanner).
+struct ServerStoppedBanner: View {
+    let reason: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
+            Text(reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Retry", action: onRetry).buttonStyle(MuseSecondaryButtonStyle())
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.line))
+        .frame(maxWidth: MuseTheme.column)
+        .padding(.horizontal)
+        .padding(.top, 4)
     }
 }
 
