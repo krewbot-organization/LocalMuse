@@ -31,6 +31,9 @@ jobs:
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
         with:
           version: 0.5.14
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
       - name: Build and push to Fly's registry
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_ASSISTANTS_DEPLOY_TOKEN }}
@@ -38,10 +41,13 @@ jobs:
         run: |
           [ -n "$FLY_API_TOKEN" ] || { echo "::error::FLY_ASSISTANTS_DEPLOY_TOKEN isn't set (docs/releasing.md)"; exit 1; }
           label=$(git rev-parse --short=12 HEAD)
+          # The image's krewbot.schema label (container/Dockerfile): hosted assistants never go back to a lower one.
+          schema=$(cd server && bun -e 'import { MIGRATIONS } from "./src/db/database.ts"; console.log(MIGRATIONS.length)')
           config=$(mktemp -d)/fly.toml
           printf 'app = "krewbot-assistants"\nprimary_region = "iad"\n' > "$config"
           flyctl deploy . --config "$config" --dockerfile container/Dockerfile --app krewbot-assistants \
-            --build-only --push --remote-only --image-label "$label" --build-arg "KREWBOT_VERSION=$KREWBOT_VERSION"
+            --build-only --push --remote-only --image-label "$label" --build-arg "KREWBOT_VERSION=$KREWBOT_VERSION" \
+            --build-arg "KREWBOT_SCHEMA=$schema"
           echo "### Hosted assistant image" >> "$GITHUB_STEP_SUMMARY"
           echo "\`registry.fly.io/krewbot-assistants:$label\`: not rolled out. Roll out from the console or with startRollout." >> "$GITHUB_STEP_SUMMARY"
       # The browser machine's image (container/browser.Dockerfile, design §14) under the same label, in the browsers

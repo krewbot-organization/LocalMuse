@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 
-/** Ordered schema migrations. Append only; never edit a shipped migration. */
-const MIGRATIONS: string[] = [
+/** Ordered schema migrations. Append only; never edit a shipped migration. Their count is the schema version. */
+export const MIGRATIONS: string[] = [
   `
   CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
