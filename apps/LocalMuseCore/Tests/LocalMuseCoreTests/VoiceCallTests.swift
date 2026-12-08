@@ -147,6 +147,197 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(f.update(messages: m, approvals: decided, now: t0), [.turnDone])
     }
 
+    /// A spoken or tapped answer says "Okay." only once the approval is decided; a failed one says it couldn't.
+    @MainActor
+    func testAnApprovalAnswerSaysOkayOnlyOnceDecided() async {
+        struct Down: LocalizedError { var errorDescription: String? { "Not connected." } }
+        let ok = await VoiceCallController.answered(approve: true) {}
+        XCTAssertEqual(ok.line, "Okay.")
+        XCTAssertTrue(ok.decided)
+        let failed = await VoiceCallController.answered(approve: true) { throw Down() }
+        XCTAssertEqual(failed.line, "I couldn't answer that. Not connected.")
+        XCTAssertFalse(failed.decided)
+        // Already decided as asked (elsewhere): done, without the server's approval number.
+        let already = await VoiceCallController.answered(approve: false) {
+            throw ConnectionError.rpc(code: 409, message: "Approval #7 is already rejected")
+        }
+        XCTAssertEqual(already.line, "Okay, I won't.")
+        XCTAssertTrue(already.decided && already.asAsked)
+        let seen = await VoiceCallController.answered(approve: true, stored: { .approved }) { throw Down() }
+        XCTAssertTrue(seen.decided && seen.asAsked)
+        // Decided otherwise, or expired: said so, never "Okay."
+        let other = await VoiceCallController.answered(approve: true) {
+            throw ConnectionError.rpc(code: 409, message: "Approval #7 is already rejected")
+        }
+        XCTAssertEqual(other.line, "That one was already declined.")
+        XCTAssertTrue(other.decided)
+        XCTAssertFalse(other.asAsked)
+        let expired = await VoiceCallController.answered(approve: false, stored: { .expired }) { throw Down() }
+        XCTAssertEqual(expired.line, "That one had expired.")
+    }
+
+    /// A half-open connection never answers the decide call: the call says it couldn't, and the card answers again.
+    @MainActor
+    func testAnApprovalAnswerThatNeverComesBackGivesUp() async {
+        let hung = await VoiceCallController.answered(approve: true) {
+            try await Session.within(0.2) { try await Task.sleep(nanoseconds: 30_000_000_000) }
+        }
+        XCTAssertEqual(hung.line, "I couldn't answer that. Your assistant didn't answer in time. Try again in a moment.")
+        XCTAssertFalse(hung.decided)
+        // An answer in time is the answer.
+        let quick = await VoiceCallController.answered(approve: true) { try await Session.within(5) {} }
+        XCTAssertEqual(quick.line, "Okay.")
+    }
+
+    /// The answer's time starts once connected: a slow reconnect isn't "didn't answer in time" (the answer would
+    /// still go once connected, after the call said it couldn't).
+    @MainActor
+    func testAnApprovalAnswersTimeDoesntCountTheWaitForTheConnection() async {
+        let s = Session(credentials: ServerCredentials(serverId: "s", name: "Muse", token: "t", addresses: ["ws://127.0.0.1:1"], fingerprint: "f"))
+        s.hostedForTests = true
+        s.hostedWakeGrace = 1 // still connecting: the connection gives up after this
+        let r = await VoiceCallController.answered(approve: true) { try await s.decide(7, approve: true, within: 0.2) }
+        XCTAssertEqual(r.line, "Your assistant is still waking up. Answer again in a moment.", "not \"didn't answer in time\"")
+        XCTAssertFalse(r.decided)
+    }
+
+    /// A voice answer that reaches the assistant after the call gave up on it never counts (owner, 2026-12-08): it's
+    /// withdrawn, the call says it couldn't once the assistant confirms, and the card stays pending; answered again in
+    /// time, it counts. Against the real test server, the decide sent late as over a slow link.
+    @MainActor
+    func testALateVoiceAnswerIsWithdrawnAndNeverCounts() async throws {
+        let server = try TestServer()
+        defer { server.stop() }
+        let s = Session(credentials: server.hostCredentials)
+        s.start()
+        defer { s.stop() }
+        try await eventually(15, "connected") { s.isConnected }
+        let chat = try await s.createChat(title: "Call")
+        try await s.send("run:git push origin main", in: chat.id)
+        try await eventually(60, "the card") { !s.pendingApprovals.isEmpty }
+        let id = try XCTUnwrap(s.pendingApprovals.first?.id)
+        let status = { s.approvals.first { $0.id == id }?.status }
+
+        s.decideLatency = 1.5
+        let late = await VoiceCallController.answered(approve: true, stored: status) { try await s.decide(id, approve: true, within: 0.3) }
+        XCTAssertEqual(late.line, "I couldn't answer that. Your assistant didn't answer in time. Try again in a moment.")
+        XCTAssertFalse(late.decided)
+        try await Task.sleep(nanoseconds: 2_500_000_000) // the late decide has reached the server by now
+        let onServer = try await s.connectedNow().approvals(pendingOnly: true).map(\.id)
+        XCTAssertTrue(onServer.contains(id), "the late yes didn't count")
+        XCTAssertEqual(status(), .pending)
+
+        s.decideLatency = 0
+        let quick = await VoiceCallController.answered(approve: true, stored: status) { try await s.decide(id, approve: true, within: 5) }
+        XCTAssertEqual(quick.line, "Okay.")
+        try await eventually(5, "approved") { status() == .approved }
+    }
+
+    /// The connection drops while a voice answer is on its way (it reached the assistant, its reply is lost): it's
+    /// withdrawn like a late one, so the call never says it couldn't while the card ends up approved.
+    @MainActor
+    func testAVoiceAnswerWhoseConnectionDropsIsWithdrawnNotCouldnt() async throws {
+        let server = try TestServer()
+        defer { server.stop() }
+        let s = Session(credentials: server.hostCredentials)
+        s.start()
+        defer { s.stop() }
+        try await eventually(15, "connected") { s.isConnected }
+        let chat = try await s.createChat(title: "Call")
+        try await s.send("run:git push origin main", in: chat.id)
+        try await eventually(60, "the card") { !s.pendingApprovals.isEmpty }
+        let id = try XCTUnwrap(s.pendingApprovals.first?.id)
+
+        s.decideReplyLatency = 1.5
+        let dropped = Task { @MainActor in
+            // The card's event is lost with the connection too: only the withdrawal tells.
+            await VoiceCallController.answered(approve: true, stored: { nil }) { try await s.decide(id, approve: true, within: 5) }
+        }
+        try await Task.sleep(nanoseconds: 700_000_000) // the yes has reached the assistant; its reply hasn't come back
+        s.connection?.close()
+        let r = await dropped.value
+        XCTAssertFalse(r.line.hasPrefix("I couldn't"), r.line)
+        XCTAssertEqual(r.line, "Okay.")
+        XCTAssertTrue(r.decided)
+        let onServer = try await s.connectedNow().approvals(pendingOnly: false).first { $0.id == id }?.status
+        XCTAssertEqual(onServer, .approved)
+    }
+
+    /// A late answer the server can't withdraw: an older server (no approvals.withdraw) says it couldn't at once, as
+    /// before; one that already counted says "Okay."; no answer to the withdrawal either is never "couldn't".
+    @MainActor
+    func testALateAnswerOnAnOlderServerOrWithNoAnswerAtAll() async throws {
+        var tries = 0
+        let old = try await Session.withdrawLate(0.2, retry: { tries += 1 }) {
+            throw ConnectionError.rpc(code: -32601, message: "Unknown method approvals.withdraw")
+        }
+        XCTAssertNil(old, "an older server: as before")
+        XCTAssertEqual(tries, 1)
+
+        let approved = approval(7, "x", status: .approved)
+        let counted = try await Session.withdrawLate(0.2, retry: {}) { approved }
+        XCTAssertEqual(counted?.status, .approved)
+        let okay = await VoiceCallController.answered(approve: true, stored: { counted?.status }) { throw RelayError.refused("timeout") }
+        XCTAssertEqual(okay.line, "Okay.")
+
+        tries = 0
+        let silent = await VoiceCallController.answered(approve: true) {
+            _ = try await Session.withdrawLate(0.1, retry: { tries += 1 }) { try await Task.sleep(nanoseconds: 30_000_000_000); return approved }
+        }
+        XCTAssertEqual(tries, 2, "the withdrawal's time is capped: a call waits at most about 45 s for an answer")
+        XCTAssertEqual(silent.line, "Your assistant isn't answering, so I can't tell yet if that went through.")
+        XCTAssertFalse(silent.decided, "it can be answered again")
+    }
+
+    /// A voice answer while the assistant dozes waits for the wake only as long as an answer may take (15 s on a
+    /// call), then says it couldn't, and is never sent: not "One moment." to every yes for the whole wake.
+    @MainActor
+    func testAVoiceAnswerWaitsForADozingAssistantOnlySoLong() async throws {
+        let server = try TestServer()
+        defer { server.stop() }
+        let s = Session(credentials: server.hostCredentials)
+        s.hostedForTests = true
+        s.hostedWakeGrace = 20
+        var dials = 0
+        let endpoint = try XCTUnwrap(server.hostCredentials.endpoints.first)
+        s.dial = {
+            dials += 1
+            if dials > 1 { throw ConnectionError.relayUnreachable(RelayError.refused("asleep").errorDescription!) }
+            let c = Connection(endpoint: endpoint)
+            try await c.open()
+            return c
+        }
+        s.start()
+        defer { s.stop() }
+        try await eventually(15, "connected") { s.state == .connected }
+        server.sayGoodnight()
+        try await eventually(5, "dozing") { s.state == .dozing }
+
+        let started = Date()
+        let r = await VoiceCallController.answered(approve: true) { try await s.decide(7, approve: true, within: 0.5) }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5, "not the whole wake")
+        XCTAssertEqual(r.line, "Your assistant is still waking up. Answer again in a moment.")
+        XCTAssertFalse(r.decided)
+    }
+
+    @MainActor
+    func eventually(_ timeout: TimeInterval, _ what: String, _ cond: @escaping @MainActor () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !cond() {
+            if Date() > deadline { return XCTFail("Timed out waiting for \(what)") }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    /// A spoken yes while a tapped answer is on its way waits ("One moment."), never sent as a message; anything
+    /// longer, or no answer on its way, goes on as usual.
+    @MainActor
+    func testAYesDuringATappedAnswerWaits() {
+        XCTAssertTrue(VoiceCallController.waitsForAnswer(answering: 7, "yes"))
+        XCTAssertFalse(VoiceCallController.waitsForAnswer(answering: nil, "yes"))
+        XCTAssertFalse(VoiceCallController.waitsForAnswer(answering: 7, "what's the weather like tomorrow in Rome"))
+    }
+
     func testInterruptingDropsTheRestOfTheReply() {
         let t0 = Date(timeIntervalSince1970: 0)
         var f = CallFollower(chatId: "c1", after: nil)

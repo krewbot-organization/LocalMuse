@@ -13,6 +13,15 @@ import { mountVirtual } from "../migration/manifest.ts";
 const log = logger("erase");
 
 /**
+/**
+ * Kept in the data folder while Erase everything runs, holding the erasing process's PID: the Mac app neither stops
+ * that process nor starts another meanwhile. Left by a server stopped mid-erase, the next one finishes the erase.
+ */
+export function erasingMarker(dataDir: string): string {
+  return join(dataDir, "erasing");
+}
+
+/**
  * Deletes every secret, everything inside `paths.dataDir`, and the wiki, workspace, skills, spaces and storage.
  * `keepIdentity`: the assistant's relay key stays (it isn't personal data): a Mac gets one new relay identity a
  * month, so joining again after an erase is a renewal. Its devices, tickets and push grants go with the database,
@@ -23,8 +32,10 @@ export async function eraseData(paths: Paths, secrets: SecretStore, home = homed
   const userDir = resolve(paths.userDir);
   assertOwnDir(dataDir, home);
   assertOwnDir(userDir, home);
-  // Only a folder that really is KrewBot's (it holds the database), never one it was pointed at by mistake.
-  if (!existsSync(paths.db)) throw new Error(`Refusing to erase ${dataDir}: no KrewBot database in it`);
+  // Only a folder that really is KrewBot's (it holds the database, or an unfinished erase's marker), never one it was
+  // pointed at by mistake.
+  if (!existsSync(paths.db) && !existsSync(erasingMarker(dataDir)))
+    throw new Error(`Refusing to erase ${dataDir}: no KrewBot database in it`);
   const own = [paths.memory, paths.workspace, paths.skills, paths.spaces, paths.storage].map((p) => resolve(p));
   for (const dir of own) if (dirname(dir) !== userDir) throw new Error(`Refusing to erase ${dir}: not in ${userDir}`);
 
@@ -38,7 +49,7 @@ export async function eraseData(paths: Paths, secrets: SecretStore, home = homed
   // folders are erased below, one by one), and `.storage` is the storage mount's root-only cache: both are left.
   for (const entry of readdirSync(dataDir)) {
     const full = join(dataDir, entry);
-    if (entry === ".storage" || inside(userDir, full)) continue;
+    if (entry === ".storage" || entry === "erasing" || inside(userDir, full)) continue;
     rmSync(full, { recursive: true, force: true });
   }
   for (const dir of own) emptyOwn(dir);

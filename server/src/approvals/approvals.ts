@@ -33,6 +33,8 @@ export const PAGE_CLOSED = "the page was closed";
 /** Try again is offered on such a card this long after it expired: an old one's step is long past. */
 export const RETRY_WINDOW_MS = 24 * 3600_000;
 const FOUR_HOURS_MS = 4 * 3600_000;
+/** How long a withdrawn answer is refused (approvals.withdraw): ample for a frame still on its way. */
+const WITHDRAWN_MS = 10 * 60_000;
 /**
  * An approval the agent hasn't used lapses this long after its turn picked up the go-ahead (`pickedUp`), not after the
  * tap: a go-ahead waiting behind a long turn, or a macOS permission the action stopped for (`hold`), doesn't eat it.
@@ -222,6 +224,36 @@ export class Approvals {
     const approval = this.publish(updated);
     for (const l of this.listeners) (decision === "approve" ? l.approved : l.rejected).call(l, approval);
     return approval;
+  }
+
+  /**
+   * Answers withdrawn (approvals.withdraw), by device and answerId, with when: a decide carrying one, from that device,
+   * is refused. Kept 10 minutes (ample for a late frame), at most 1000 per device, so one device withdrawing many
+   * (a guest flooding) never drops another's. In memory: a restart drops what was on its way to the old process anyway.
+   */
+  private withdrawn = new Map<string, Map<string, number>>();
+
+  /** Withdraw a slow answer: from now on a decide carrying `answerId` from `deviceId` is refused. The approval as it stands. */
+  withdraw(id: number, answerId: string, deviceId: string): Approval {
+    const since = this.now() - WITHDRAWN_MS;
+    for (const [device, answers] of this.withdrawn) {
+      for (const [answer, at] of answers) {
+        if (at >= since) break; // in the order withdrawn
+        answers.delete(answer);
+      }
+      if (answers.size === 0) this.withdrawn.delete(device);
+    }
+    const mine = this.withdrawn.get(deviceId) ?? new Map<string, number>();
+    this.withdrawn.set(deviceId, mine);
+    mine.delete(answerId); // to the end: the order withdrawn
+    mine.set(answerId, this.now());
+    if (mine.size > 1000) mine.delete(mine.keys().next().value!);
+    return this.get(id);
+  }
+
+  /** Throws if `deviceId` withdrew `answerId` (approvals.withdraw). */
+  refuseWithdrawn(answerId: string | undefined, deviceId: string): void {
+    if (answerId !== undefined && this.withdrawn.get(deviceId)?.has(answerId)) throw RpcError.conflict("That answer was withdrawn");
   }
 
   /** Kinds whose Always is set elsewhere (connections.ts: the connection's level), by kind: given the scope. */

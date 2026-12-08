@@ -1317,7 +1317,7 @@ struct ConnectionBanner: View {
                     // The assistant is gone: nothing to pair again with, only to forget.
                     if error == .assistantDeleted, let onUnpair {
                         Button("Forget it", action: onUnpair).buttonStyle(MuseSecondaryButtonStyle()).accessibilityIdentifier("deleted.forget")
-                    } else if onUnpair != nil, !session.relayTryLater {
+                    } else if onUnpair != nil, session.offersPairAgain(error) {
                         Button("Pair again") { confirmUnpair = true }.buttonStyle(MuseSecondaryButtonStyle())
                     }
                 }
@@ -1398,7 +1398,7 @@ public struct SessionLoadingView: View {
                     if !e.needsPairing { Button("Retry") { session.reconnect() }.buttonStyle(MusePrimaryButtonStyle()) }
                     if e == .assistantDeleted, let onUnpair {
                         Button("Forget it", action: onUnpair).buttonStyle(MuseSecondaryButtonStyle())
-                    } else if onUnpair != nil, !session.relayTryLater {
+                    } else if onUnpair != nil, session.offersPairAgain(e) {
                         Button("Pair again") { confirmPairAgain = true }.buttonStyle(MuseSecondaryButtonStyle())
                     }
                 }

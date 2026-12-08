@@ -92,6 +92,41 @@ public enum LocalNotifications {
         }
     }
 
+    /// How one asked for from another device went ("Remind me on my Mac"): delivered; asking (never asked:
+    /// macOS asks now, and it shows once allowed); off (said no, then or before).
+    public enum AskedDelivery: Equatable { case delivered, asking, off }
+    /// While macOS's question is up: every one asked meanwhile, each delivered once it's allowed.
+    @MainActor static var waitingForPermission: [UNNotificationRequest]?
+
+    /// As `deliver`, for one asked for from another device, saying how it went (that device says why). Never waits
+    /// for the person to answer macOS's question.
+    @MainActor
+    public static func deliverUnlessOff(_ request: UNNotificationRequest, status: () async -> UNAuthorizationStatus = {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }) async -> AskedDelivery {
+        switch await status() {
+        case .denied:
+            return .off
+        case .notDetermined:
+            guard waitingForPermission == nil else {
+                waitingForPermission?.append(request)
+                return .asking
+            }
+            waitingForPermission = [request]
+            Task { @MainActor in
+                let center = UNUserNotificationCenter.current()
+                let allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true
+                let waiting = waitingForPermission ?? []
+                waitingForPermission = nil
+                if allowed { for r in waiting { try? await center.add(r) } }
+            }
+            return .asking
+        default:
+            try? await UNUserNotificationCenter.current().add(request)
+            return .delivered
+        }
+    }
+
     /// Makes the pending reminder notifications of one assistant (`source`) match its schedules: one per upcoming fire
     /// time of each active reminder (iOS keeps at most 64 pending, so the soonest win; `limit` shares them out between
     /// several assistants). The other assistants' reminders are left alone; ones from before several are replaced.

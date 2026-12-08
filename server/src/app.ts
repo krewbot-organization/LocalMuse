@@ -1,4 +1,5 @@
 // The composition root: builds every service, wires them together and starts the listeners.
+import { Database } from "bun:sqlite";
 import { Directory } from "./apps/directory.ts";
 import { lastChatModel } from "./runtime/claude/default-model.ts";
 import { ChatTitler } from "./chats/auto-title.ts";
@@ -16,7 +17,7 @@ import { completeCard, findCard, takeSkippedNotes } from "./chats/cards.ts";
 import { EventHub } from "./core/events.ts";
 import { logger, setPrintMask } from "./core/log.ts";
 import { resolvePaths, storageFolders, type Paths } from "./core/paths.ts";
-import { eraseData } from "./core/erase.ts";
+import { eraseData, erasingMarker } from "./core/erase.ts";
 import { kvGet, kvSet, openDatabase, type Db } from "./db/database.ts";
 import { isValidTimeZone } from "./schedules/recurrence.ts";
 import { RpcError } from "./core/errors.ts";
@@ -121,6 +122,7 @@ import { SystemFiles } from "./files/system-files.ts";
 import { Tracking } from "./tracking/tracking.ts";
 import { TurnRunner } from "./turns/turn-runner.ts";
 import { procCpuSeconds, type CpuReader } from "./turns/stuck.ts";
+import { stopProcesses, treeOf } from "./turns/process-tree.ts";
 import { CheckIn, checkInOffsetMs } from "./checkin/check-in.ts";
 import { Feed } from "./feed/feed.ts";
 import { MemoryPage } from "./memory/page.ts";
@@ -355,6 +357,8 @@ export interface AppOptions {
   claude?: { executable?: string; extraEnv?: Record<string, string> };
   /** Stops this process so its supervisor (the Mac app, Docker) starts it again; absent: no restart_server. */
   restart?: () => void;
+  /** How long Erase everything waits for the app to stop before erasing anyway (tests shorten it). */
+  eraseStopMs?: number;
   opencode?: { executable?: string; extraEnv?: Record<string, string>; guardReadyMs?: number };
   /**
    * Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux), llama-server's binary, and the
@@ -523,8 +527,43 @@ function browserApprovalOf(tool: string, inputKey: string): string | undefined {
   }
 }
 
+/**
+ * A server stopped mid-erase (crashed, killed) left the erasing marker: the erase is finished before anything opens,
+ * the marker holding this process's PID meanwhile (the Mac app waits for it). Failing again, it starts on what's left.
+ */
+async function finishErase(paths: Paths, opts: AppOptions): Promise<void> {
+  const marker = erasingMarker(paths.dataDir);
+  if (!existsSync(marker)) return;
+  log.warn("An erase didn't finish: finishing it");
+  try {
+    writeFileSync(marker, String(process.pid));
+    // Moved to the cloud: the relay key is the hosted assistant's, so it goes too, if the database is left to say so.
+    let keepIdentity = true;
+    if (existsSync(paths.db)) {
+      try {
+        const old = new Database(paths.db, { readonly: true });
+        keepIdentity = cloudMovedAt(old) === undefined;
+        old.close();
+      } catch {
+        // unreadable, half erased: kept, as before a move
+      }
+    }
+    const secrets =
+      opts.secrets === "keychain"
+        ? new KeychainSecretStore()
+        : new FileSecretStore(join(paths.dataDir, "secrets.json"), secretKey(paths.dataDir, process.env, opts.dataKeyFile).key);
+    await eraseData(paths, secrets, opts.home ?? homedir(), keepIdentity);
+    resolvePaths(paths.dataDir, paths.userDir); // its folders, made again
+    log.info("Erased; KrewBot starts empty");
+  } catch (e) {
+    log.error("Finishing the erase failed", { error: String(e) });
+  }
+  rmSync(marker, { force: true });
+}
+
 export async function startApp(opts: AppOptions): Promise<App> {
   const paths = resolvePaths(opts.dataDir, opts.userDir);
+  await finishErase(paths, opts);
   // A full volume (hosted): the reserve goes first, so the migrations and the start's writes fit (core/disk-reserve.ts).
   const reserve = new DiskReserve(paths.dataDir, opts.statfs);
   let storageFull = reserve.releaseIfFull();
@@ -1394,8 +1433,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
       try {
         // Moved to the cloud: the relay key is the hosted assistant's, so it goes with the local copy.
         const keepIdentity = cloudMovedAt(db) === undefined;
-        await stop();
+        // First, and removed last: a server stopped before the end finishes the erase when it starts (finishErase).
+        writeFileSync(erasingMarker(paths.dataDir), String(process.pid));
+        await stopForErase();
         await eraseData(paths, secrets, opts.home ?? homedir(), keepIdentity);
+        rmSync(erasingMarker(paths.dataDir), { force: true });
         log.info("Erased; KrewBot starts again empty");
       } catch (e) {
         log.error("Erasing failed", { error: String(e) });
@@ -2434,8 +2476,51 @@ export async function startApp(opts: AppOptions): Promise<App> {
     return stopping;
   }
 
+  /**
+   * Erase everything's stop, with a time limit: a step that never ends (a turn that never finishes) would leave the
+   * server holding its erasing marker forever, and the Mac app waiting on it ("Still erasing…"). Past the limit, what
+   * could still write into the data folder closes here (the listeners, settings.json's watcher, the database), and the
+   * erase goes on; the process's own shutdown after it doesn't wait for that stop again, and the process exits.
+   */
+  async function stopForErase(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = opts.eraseStopMs ?? ERASE_STOP_MS;
+    const stopped = await Promise.race([stop().then(() => true), new Promise<false>((r) => (timer = setTimeout(() => r(false), limit)))]);
+    clearTimeout(timer);
+    if (stopped) return;
+    log.warn("the app didn't stop in time: erasing anyway", { limitMs: limit });
+    // No new turn starts and the running ones are told to end (both at once, before its wait), no device reaches the
+    // server, and the database closes last: a write after it throws rather than make a new database in the erased folder.
+    void services.turns.shutdown().catch(() => {});
+    settingsFile.stop();
+    await Promise.race([servers.stop().catch(() => {}), Bun.sleep(1_000)]);
+    // Nothing the server started outlives it into the erased folder (on a Mac a child outlives its parent, and a write
+    // re-creates missing folders): OpenCode's and Chrome's own stops (Chrome isn't a child on the Mac), then every
+    // child left (MCP servers, idle Claude processes…), TERM and KILL for those still there two seconds later.
+    const capped = (f: () => Promise<unknown>) => Promise.race([f().catch(() => {}), Bun.sleep(3_000)]);
+    await Promise.all([capped(() => opencode.stop()), capped(() => browsers.stop())]);
+    stopProcesses(treeOf([process.pid]));
+    for (let i = 0; i < 20 && treeOf([process.pid]).length; i++) await Bun.sleep(100);
+    for (const p of treeOf([process.pid])) {
+      try {
+        process.kill(p, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+    db.close();
+    stopping = Promise.resolve();
+  }
+
   return { services, ports, hostTokenPath, stop };
 }
+
+/**
+ * How long Erase everything waits for the app to stop: a normal stop takes well under a second, and its slowest
+ * bounded steps are a stopped turn's grace (5 s, claude-engine.ts STOP_GRACE_MS) and the final flush (10 s,
+ * FLUSH_TIMEOUT_MS); twice their sum.
+ */
+const ERASE_STOP_MS = 30_000;
 
 /** This Mac's Bonjour host name (System Settings → Sharing → Local hostname), or undefined elsewhere. */
 function bonjourName(): string | undefined {

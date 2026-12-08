@@ -202,6 +202,8 @@ final class AppModel {
         assistants.drop(s.credentials.serverId)
         s.forgetLocalData()
         knownPending[s.credentials.serverId] = nil
+        // A server this app didn't start restarts empty with no exit this app sees, and its session is gone.
+        server.erasedWithoutOwnProcess()
         guard assistants.isEmpty else { return }
         // Only the app's own items: the server keeps its relay key (and erases its other secrets) in the same service.
         CredentialStore.deleteAll()
@@ -260,7 +262,24 @@ final class AppModel {
         }
         watchApprovals(s)
         watchPower(s)
+        if s.thisDeviceIsHost { watchHostConnection(s) }
         return s
+    }
+
+    /// This Mac's own assistant going offline: the server may be gone without an exit this app sees (ServerController);
+    /// connected again: it answers.
+    private func watchHostConnection(_ session: Session) {
+        withObservationTracking {
+            _ = session.state
+        } onChange: { [weak self, weak session] in
+            Task { @MainActor in
+                guard let self, let session, self.assistants.sessions.contains(where: { $0 === session }) else { return }
+                if case .offline = session.state { self.server.connectionDropped(hostMode: self.mode == .host) }
+                // Connected, and still this Mac's own assistant: its server answers again (hangs count afresh).
+                if session.state == .connected, self.hostSession === session { self.server.connectionSucceeded() }
+                self.watchHostConnection(session)
+            }
+        }
     }
 
     /// The assistant whose settings.json `power` drives this Mac's keep-awake: its own, else the one in front.
@@ -409,7 +428,15 @@ struct LocalMuseMacApp: App {
                         ConnectView(dialer: model.dialer, link: $model.pairingLink, onPaired: { model.paired($0) },
                                     onHostInstead: { model.choose(.host) })
                     } else {
-                        StartingView(status: model.server.status)
+                        StartingView(status: model.server.status, onRetry: { model.server.retry() },
+                                     onConnectInstead: { model.choose(.connect) })
+                    }
+                }
+                // Other assistants in front: this Mac's own, stopped (not in the rail, or not connected), says why here.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if model.mode == .host, model.session != nil, model.hostSession?.isConnected != true,
+                       case .stopped(let reason) = model.server.status {
+                        ServerStoppedBanner(reason: reason) { model.server.retry() }
                     }
                 }
                 // Switching assistants starts each screen afresh (its selection, its sheets).
@@ -558,19 +585,50 @@ enum MenuBarFace {
 
 struct StartingView: View {
     let status: ServerController.Status
+    var onRetry: () -> Void = {}
+    var onConnectInstead: () -> Void = {}
     var body: some View {
         VStack(spacing: 12) {
             switch status {
-            case .starting, .running:
+            case .starting:
                 ProgressView()
                 Text("Starting KrewBot…")
+            case .running:
+                // Running, but no assistant came of it (Erase on a server this app didn't start): Retry starts it afresh.
+                ProgressView()
+                Text("Starting KrewBot…")
+                Button("Retry", action: onRetry).buttonStyle(MuseQuietButtonStyle())
             case .stopped(let reason):
                 Image(systemName: "exclamationmark.triangle").font(.largeTitle)
-                Text(reason).multilineTextAlignment(.center)
+                Text(reason).multilineTextAlignment(.center).frame(maxWidth: 420)
+                Button("Retry", action: onRetry).buttonStyle(MusePrimaryButtonStyle())
+                // As the Connect screen's "Run KrewBot on this Mac instead".
+                Button("Connect to an assistant elsewhere instead", action: onConnectInstead).buttonStyle(MuseQuietButtonStyle())
             }
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// This Mac's own assistant stopped while another is in front: why, with Retry (as HandoffBanner).
+struct ServerStoppedBanner: View {
+    let reason: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
+            Text(reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Retry", action: onRetry).buttonStyle(MuseSecondaryButtonStyle())
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.line))
+        .frame(maxWidth: MuseTheme.column)
+        .padding(.horizontal)
+        .padding(.top, 4)
     }
 }
 
@@ -586,7 +644,9 @@ struct MenuBarContent: View {
             switch model.server.status {
             case .running: Text("KrewBot is running on this Mac")
             case .starting: Text("Starting…")
-            case .stopped(let reason): Text(reason)
+            case .stopped(let reason):
+                Text(reason)
+                Button("Retry") { model.server.retry() }
             }
         } else if model.mode == nil {
             Text("Not set up yet")

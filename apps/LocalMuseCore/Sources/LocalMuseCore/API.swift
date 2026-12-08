@@ -334,11 +334,16 @@ public extension Connection {
         try await call("approvals.list", pendingOnly ? ["status": "pending"] : [:], as: ApprovalsResult.self).approvals
     }
     func decide(_ id: Int, approve: Bool, fullAccess: Bool? = nil, always: Bool? = nil, text: String? = nil,
-                details: Bool? = nil) async throws -> Approval {
+                details: Bool? = nil, answerId: String? = nil) async throws -> Approval {
         try await call("approvals.decide",
                        DecideParams(id: id, decision: approve ? "approve" : "reject", passcode: nil, fullAccess: fullAccess, always: always,
-                                    text: text, details: details),
+                                    text: text, details: details, answerId: answerId),
                        as: ApprovalResult.self).approval
+    }
+    /// Withdraw a decide sent with `answerId` that's taking too long: arriving later, it's refused. The approval as it
+    /// stands (still pending: the answer didn't and won't count).
+    func withdraw(_ id: Int, answerId: String) async throws -> Approval {
+        try await call("approvals.withdraw", WithdrawParams(id: id, answerId: answerId), as: ApprovalResult.self).approval
     }
     /// Try again on a card whose page closed: the agent redoes that step and asks for a new approval.
     func retryApproval(_ id: Int) async throws -> Approval {
@@ -747,7 +752,10 @@ struct DecideParams: Encodable {
     var text: String? = nil
     /// Let this form's details go in forms on any site.
     var details: Bool? = nil
+    /// This answer's own ID, so it can be withdrawn (approvals.withdraw) if it's slow to arrive.
+    var answerId: String? = nil
 }
+struct WithdrawParams: Encodable { let id: Int; let answerId: String }
 struct EraseParams: Encodable { let confirm: String }
 struct BackToAskParams: Encodable { let kind: String; let scope: String }
 public struct AlwaysResult: Decodable, Sendable { public let always: [AlwaysChoice] }

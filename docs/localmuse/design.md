@@ -2488,6 +2488,15 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - **Approvals by voice, except Ask-only.** The assistant reads a card aloud and you say yes or no; the
     card also shows on screen and a tap works too. Ask-only cards (`looseningChanges`, alpha features) can't be
     approved by voice: they wait on screen and the call says so.
+  - **A late answer never counts (owner, 2026-12-08).** An answer on a call (spoken or tapped) may take 15 s
+    once connected, and the wait for the connection (a dozing assistant woken) 15 s too; past the wait nothing
+    is sent, and the call says the assistant is still waking up. Past the answer's 15 s, or when the connection
+    drops while it's on its way, the app withdraws it (`approvals.decide` carries an `answerId`;
+    `approvals.withdraw` refuses that decide, from that device, for the next 10 minutes) and the call says it
+    couldn't only once the assistant confirms the card is still waiting; if the answer got there first, it says
+    "Okay." The withdrawal gets 15 s in all (two tries), so a call waits at most about 45 s for an answer. With no
+    reply to the withdrawal either, the call says it can't tell yet (never "couldn't"); answering again is safe. A
+    server without `approvals.withdraw` (older) gets today's behaviour: "couldn't" at 15 s.
   - **Details (decided by precedent, 2026-12-01):** a call joins the chat it's started from; from Siri or
     CarPlay it goes to the main chat (like Quick Ask). Settings → Voice picks the Kokoro voice (one default).
     FluidAudio's streaming recognition is English only, so other languages use Apple's speech recognition.
@@ -2619,6 +2628,13 @@ zone with **Erase everything…**, so the user can start clean.
   folders of the user folder (the user folder itself only if that leaves it empty). Nothing outside
   KrewBot's own folders is touched (`core/erase.ts` refuses the root and the home folder). Then it exits,
   and its supervisor (the Mac app, Docker) starts it again empty, at its first run.
+- Erasing can take minutes (a big workspace, a Keychain prompt nobody answers), so the server first writes an
+  `erasing` file in its data folder, holding its process ID, and removes it as its last step before exiting
+  (2026-12-08). While that file names a running process, the Mac app never stops that server (its own or one it
+  found running, even on Quit) and never starts another: past 2 minutes it says "Still erasing…", with Retry, which
+  looks again; a Mac app opened meanwhile waits the same way. A server that stopped partway (a crash) leaves the
+  file behind with no process running: the Mac app starts the server as usual, and a server that starts with the
+  file there finishes the erase before anything else, then removes it.
 - The host Mac also forgets its own state (its Keychain items under "KrewBot", its preferences except
   Host mode, its cache) and shows the first run again. Any other device that erased just unpairs; the
   rest find their pairing gone.

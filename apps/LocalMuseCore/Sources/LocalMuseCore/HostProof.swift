@@ -25,4 +25,11 @@ public enum HostProof {
         guard want.count == got.count else { return false }
         return zip(want, got).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
+
+    /// Whether this Mac's own assistant going offline restarts its server: in Host mode, the server was running and
+    /// nothing is stopping it (Quit, Connect mode, an update), and nothing answers on the port (a transient drop, or
+    /// another copy's healthy server, is left alone). This app's own process too: running but not answering, it hung.
+    public static func restartsAfterDrop(hostMode: Bool, running: Bool, stopping: Bool, answering: Bool) -> Bool {
+        hostMode && running && !stopping && !answering
+    }
 }

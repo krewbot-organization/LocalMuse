@@ -270,7 +270,23 @@ export const Methods = {
       details: Type.Optional(
         Type.Boolean({ description: "Approve and let this form's details go to any site (only where the approval offersDetails)" }),
       ),
+      answerId: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: 64,
+          description: "The device's own ID for this answer, so it can be withdrawn (approvals.withdraw) if it's slow to arrive",
+        }),
+      ),
     }),
+    result: one("approval", Approval),
+  },
+  /**
+   * Withdraw an answer sent with answerId that the device stopped waiting for (a voice call gives up after 15 s): an
+   * approvals.decide carrying it that arrives from now on is refused, so it never takes effect. The approval as it
+   * stands: still pending means the answer didn't and won't count; decided means it (or another) already did.
+   */
+  "approvals.withdraw": {
+    params: Type.Object({ id: Type.Integer(), answerId: Type.String({ minLength: 1, maxLength: 64 }) }),
     result: one("approval", Approval),
   },
   /**
