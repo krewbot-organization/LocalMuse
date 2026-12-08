@@ -265,7 +265,8 @@ final class AppModel {
         return s
     }
 
-    /// This Mac's own assistant going offline: the server may be gone without an exit this app sees (ServerController).
+    /// This Mac's own assistant going offline: the server may be gone without an exit this app sees (ServerController);
+    /// connected again: it answers.
     private func watchHostConnection(_ session: Session) {
         withObservationTracking {
             _ = session.state
@@ -273,6 +274,8 @@ final class AppModel {
             Task { @MainActor in
                 guard let self, let session, self.assistants.sessions.contains(where: { $0 === session }) else { return }
                 if case .offline = session.state { self.server.connectionDropped(hostMode: self.mode == .host) }
+                // Connected, and still this Mac's own assistant: its server answers again (hangs count afresh).
+                if session.state == .connected, self.hostSession === session { self.server.connectionSucceeded() }
                 self.watchHostConnection(session)
             }
         }

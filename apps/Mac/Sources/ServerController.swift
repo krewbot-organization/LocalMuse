@@ -18,11 +18,16 @@ final class ServerController {
     private var process: Process?
     private var stopping = false
     private var restarts = 0
-    /// Its own process stopped for hanging, since the last start or Retry (not reset by answering again): past
-    /// `restartLimit`, it says it didn't start, with Retry.
+    /// Its own process stopped for hanging, since the last start, Retry or connection to it: past `restartLimit`, it
+    /// says it didn't start, with Retry, and tries again every few minutes (stoppedRetrying).
     private var hangKills = 0
+    /// A dropped connection's check is under way: one at a time (each change of the session's state reports a drop).
+    private var checkingDrop = false
     /// The process listening when this app connected to a server it didn't start: an Erase waits for it to exit.
     private var adoptedPid: pid_t?
+    /// A server this app didn't start, erasing after Erase everything: nothing starts until it has exited (never on a
+    /// half-erased folder); past the first 2 minutes, it says so, with Retry.
+    private var erasingPid: pid_t?
     /// Each launch's number: a launch overtaken by a newer one (a restart, Retry) leaves the status alone.
     private var generation = 0
     /// Exits in a row without ever answering (a Keychain prompt said no each time): then it says it stopped, with
@@ -72,6 +77,17 @@ final class ServerController {
     private func launch(auto: Bool = false) async {
         generation += 1
         let gen = generation
+        if let pid = erasingPid {
+            // Retry looks again: still erasing, it says so; it starts as usual the moment that process has gone.
+            if kill(pid, 0) == 0 { status = .stopped(Self.stillErasingText) }
+            while kill(pid, 0) == 0 {
+                guard gen == generation, !stopping else { return }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            guard gen == generation, !stopping else { return }
+            erasingPid = nil
+            status = .starting
+        }
         if !waitingLong { status = .starting }
         // A server already running (e.g. started from the terminal while developing): just use it, in a debug build or
         // when it's this app's own bundled server. Unless it's
@@ -80,19 +96,14 @@ final class ServerController {
         // app's own starts.
         if let serverId = await health() {
             guard gen == generation, !stopping else { return }
-            guard !auto, await stopLeftoverServer() else {
-                guard gen == generation else { return }
-                // The Mac's own token goes only to this app's server: another program holding the port gets nothing.
-                guard await listenerIsOurs() else {
-                    NSLog("KrewBot: the server port is held by a program that isn't KrewBot's server for this Mac")
-                    return stoppedRetrying(Self.portTakenText, gen: gen)
-                }
-                await connect(serverId: serverId, gen: gen)
-                return
-            }
+            if await use(serverId, gen: gen, auto: auto, timeout: 1) { return }
         }
         guard gen == generation, !stopping else { return }
-        if !auto { await stopHungServer() }
+        // A KrewBot server answering, but slower than a second: used just the same (its own couldn't listen).
+        if !auto, let serverId = await stopHungServer() {
+            guard gen == generation, !stopping else { return }
+            if await use(serverId, gen: gen, auto: auto, timeout: 5) { return }
+        }
         guard gen == generation, !stopping else { return }
         let p: Process
         do {
@@ -121,8 +132,29 @@ final class ServerController {
         }
     }
 
+    /// A server already answering on the port: connected to, or (another app's leftover) stopped, in which case it's
+    /// false and this app's own starts. `timeout`: for the host-token challenge (a slow server's answer).
+    private func use(_ serverId: String, gen: Int, auto: Bool, timeout: TimeInterval) async -> Bool {
+        guard !auto, await stopLeftoverServer() else {
+            guard gen == generation else { return true }
+            // The Mac's own token goes only to this app's server: another program holding the port gets nothing.
+            guard await listenerIsOurs(timeout: timeout) else {
+                NSLog("KrewBot: the server port is held by a program that isn't KrewBot's server for this Mac")
+                stoppedRetrying(Self.portTakenText, gen: gen)
+                return true
+            }
+            await connect(serverId: serverId, gen: gen)
+            return true
+        }
+        return false
+    }
+
     static let didntStartText =
-        "KrewBot didn't start on this Mac. Quit and reopen KrewBot. (Details for support are in ~/Library/Logs/KrewBot/server.log.)"
+        "KrewBot didn't start on this Mac. Click Retry. (Details for support are in ~/Library/Logs/KrewBot/server.log.)"
+
+    /// After Erase everything, while the server this app didn't start is still erasing (past 2 minutes).
+    static let stillErasingText =
+        "Still erasing… KrewBot starts again on this Mac by itself once everything is erased."
 
     /// When another program holds KrewBot's port (one that can't answer with this Mac's host token).
     static let portTakenText =
@@ -145,6 +177,12 @@ final class ServerController {
         credentials = ServerCredentials(serverId: serverId, name: "This Mac", token: token,
                                         addresses: ["ws://127.0.0.1:\(Self.port)"], fingerprint: "")
         status = .running
+    }
+
+    /// This Mac's own assistant connected: its server answers again, so hangs count afresh.
+    func connectionSucceeded() {
+        guard status == .running else { return }
+        hangKills = 0
     }
 
     private func exited(_ proc: Process) {
@@ -179,38 +217,56 @@ final class ServerController {
     /// This Mac's own assistant's connection dropped. A server this app started tells it by exiting, unless it hung;
     /// one it found running (another copy's, left when that copy quit) just goes. So when nothing answers on the
     /// port, it starts again (HostProof.restartsAfterDrop), never stopping another copy's server. Its own process is
-    /// stopped only when it hangs: it holds the port and every check times out. Refused means it's exiting (an Erase
-    /// from the iPhone, a crash): exited() takes it from there.
+    /// stopped when it hangs: it holds the port and every check times out. Refused means it's exiting (an Erase
+    /// from the iPhone, a crash): exited() takes it from there, unless it's still running 2 minutes later without
+    /// listening (a step of its shutdown hung, or Erase waits on a Keychain prompt), when it's stopped too.
+    /// One check at a time.
     func connectionDropped(hostMode: Bool) {
         func restarts(answering: Bool) -> Bool {
             HostProof.restartsAfterDrop(hostMode: hostMode, running: status == .running, stopping: stopping, answering: answering)
         }
-        guard restarts(answering: false) else { return }
+        guard restarts(answering: false), !checkingDrop else { return }
+        checkingDrop = true
         let gen = generation
         Task {
+            defer { checkingDrop = false }
             guard let hangs = await hangsThrice() else { return }
             guard gen == generation, restarts(answering: false) else { return }
             if let p = process, p.isRunning {
-                guard hangs, Self.listeningPid(port: Self.port) == p.processIdentifier else { return }
+                guard hangs else {
+                    for _ in 0..<120 where p.isRunning && gen == generation {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    }
+                    guard p.isRunning, p === process, gen == generation, restarts(answering: false),
+                          Self.listeningPid(port: Self.port) != p.processIdentifier, await hangsThrice() == false,
+                          p.isRunning, p === process, gen == generation else { return }
+                    NSLog("KrewBot: this Mac's server stopped listening but hasn't exited; stopping it to start again")
+                    return await terminate(p) // exited() starts it again
+                }
+                guard Self.listeningPid(port: Self.port) == p.processIdentifier else { return }
                 guard hangKills < Self.restartLimit else {
-                    NSLog("KrewBot: this Mac's server keeps hanging; not stopping it again until Retry")
-                    status = .stopped(Self.didntStartText)
-                    return
+                    NSLog("KrewBot: this Mac's server keeps hanging; stopping it, and trying again every few minutes")
+                    stoppedRetrying(Self.didntStartText, gen: gen)
+                    return await terminate(p)
                 }
                 hangKills += 1
                 NSLog("KrewBot: this Mac's server holds its port but doesn't answer; stopping it to start again")
-                p.terminate()
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                if p.isRunning { kill(p.processIdentifier, SIGKILL) } // exited() starts it again
-                return
+                return await terminate(p) // exited() starts it again
             }
             // One it found running, refusing: it may be exiting (an Erase from the iPhone wipes after closing its
             // listeners), so a new one waits for it rather than start on a half-erased folder.
             if !hangs { await waitForAdoptedExit() }
             guard gen == generation, !stopping else { return }
             NSLog("KrewBot: this Mac's server stopped answering; starting it again")
-            await launch(auto: true)
+            Task { await launch(auto: true) } // the check is over: a launch can be long
         }
+    }
+
+    /// Its own process: asked to stop, then killed 4 s later if it hasn't (exited() takes it from there).
+    private func terminate(_ p: Process) async {
+        p.terminate()
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
     }
 
     /// Three health checks, 5 s each, a second apart (a busy or briefly blocked server may miss one): nil if one
@@ -230,20 +286,26 @@ final class ServerController {
 
     /// After Erase everything on a server this app didn't start: it erases a moment after answering, closing its
     /// listeners before it wipes the data folder, and then exits, with no exit this app sees. Once that process has
-    /// exited (up to 2 minutes), this app starts as after an exit, never on a half-erased folder.
+    /// exited, this app starts as after an exit, never on a half-erased folder: past 2 minutes it says it's still
+    /// erasing, with Retry, and starts the moment it has exited (launch).
     func erasedWithoutOwnProcess() {
         guard process == nil, status == .running, !stopping else { return }
+        // The process erasing, looked up now, before it closes its listeners: the session reconnects by itself to
+        // whatever answers on the port, so the one this app first connected to may have been replaced since.
+        // Any launch meanwhile (Retry) waits for it too.
+        let pid = Self.listeningPid(port: Self.port) ?? adoptedPid
+        erasingPid = pid
         let gen = generation
         Task {
-            await waitForAdoptedExit()
+            await waitForAdoptedExit(pid)
             guard gen == generation, !stopping else { return }
             await launch(auto: true)
         }
     }
 
-    /// Until the server this app found running has exited (up to 2 minutes).
-    private func waitForAdoptedExit() async {
-        guard let pid = adoptedPid else { return }
+    /// Until the server this app found running (`pid`, else the one it connected to) has exited (up to 2 minutes).
+    private func waitForAdoptedExit(_ pid: pid_t? = nil) async {
+        guard let pid = pid ?? adoptedPid else { return }
         for _ in 0..<120 where kill(pid, 0) == 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
         adoptedPid = nil
     }
@@ -275,14 +337,18 @@ final class ServerController {
 
     /// A fresh launch or Retry: a `krewbot-server` of this macOS user holding the port without answering (hung,
     /// whichever app or folder it came from: every check times out, none refused) stops, so this app's own can start.
-    private func stopHungServer() async {
+    /// One that answers after all, slowly (within a check's 5 s): its server id, for launch to use it.
+    private func stopHungServer() async -> String? {
         guard let pid = Self.listeningPid(port: Self.port),
               Self.executablePath(pid).map({ URL(fileURLWithPath: $0).lastPathComponent }) == "krewbot-server",
-              Self.ownerUid(pid) == getuid(), await hangsThrice() == true, Self.listeningPid(port: Self.port) == pid else { return }
+              Self.ownerUid(pid) == getuid() else { return nil }
+        guard let hangs = await hangsThrice() else { return await health(timeout: 5) }
+        guard hangs, Self.listeningPid(port: Self.port) == pid else { return nil }
         NSLog("KrewBot: stopping a server that holds the port but doesn't answer (%d)", pid)
         kill(pid, SIGTERM)
         for _ in 0..<40 where kill(pid, 0) == 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
         if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+        return nil
     }
 
     nonisolated private static func ownerUid(_ pid: pid_t) -> uid_t? {
@@ -295,11 +361,11 @@ final class ServerController {
     /// Whether the server answering on the port is KrewBot's for this Mac: it answers the host-token challenge (one
     /// started by the app or from the terminal alike), or it's the one this app started, or its bundled `krewbot-server`
     /// (an older one, from before the challenge). A debug build takes any.
-    private func listenerIsOurs() async -> Bool {
+    private func listenerIsOurs(timeout: TimeInterval = 1) async -> Bool {
         #if DEBUG
         return true
         #else
-        if await answersChallenge() { return true }
+        if await answersChallenge(timeout: timeout) { return true }
         guard let pid = Self.listeningPid(port: Self.port) else { return false }
         if let p = process, p.isRunning, p.processIdentifier == pid { return true }
         let ours = Bundle.main.resourceURL!.appendingPathComponent("server/krewbot-server").resolvingSymlinksInPath().path
@@ -309,7 +375,7 @@ final class ServerController {
     }
 
     /// The server's answer to a fresh nonce, checked against the host token in the data folder.
-    private func answersChallenge() async -> Bool {
+    private func answersChallenge(timeout: TimeInterval) async -> Bool {
         let tokenURL = Self.dataDir.appendingPathComponent("host-token")
         guard let token = try? String(contentsOf: tokenURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
               !token.isEmpty else { return false }
@@ -317,7 +383,7 @@ final class ServerController {
         var parts = URLComponents(url: baseURL.appendingPathComponent("health"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "challenge", value: nonce)]
         var r = URLRequest(url: parts.url!)
-        r.timeoutInterval = 1
+        r.timeoutInterval = timeout
         guard let (data, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
               let body = try? JSONDecoder().decode([String: AnyCodableValue].self, from: data),
               case .string(let proof) = body["proof"] else { return false }
