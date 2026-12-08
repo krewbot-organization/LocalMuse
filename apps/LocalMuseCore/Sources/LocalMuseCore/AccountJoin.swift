@@ -98,13 +98,14 @@ public final class AccountJoin {
     /// "Waking your assistant…", not those a rate limit, a busy assistant or a monthly limit holds back.
     private var retry: Set<String> = []
 
-    /// A join's failure that the loop tries again: a plain asleep (being woken), or the network on the way (a relay
+    /// A join's failure that the loop tries again: a plain asleep (being woken), the relay's resting or timeout (both
+    /// read "Waking your assistant…"), or the network on the way (a relay
     /// timeout, a dropped connection, no TURN, no answer from the accounts service, a URL error), so a blip in an hour
     /// of not starting doesn't end the loop. Not a rate limit, a busy assistant, a monthly limit or the account's
     /// vouchers used up: knocking again every 30 s won't help.
     static func retries(after error: Error) -> Bool {
         switch error {
-        case RelayError.refused("asleep"), RelayError.timedOut, RelayError.closed(_), RelayError.noTurn, AccountError.unreachable: return true
+        case RelayError.refused("asleep"), RelayError.refused("resting"), RelayError.refused("timeout"), RelayError.timedOut, RelayError.closed(_), RelayError.noTurn, AccountError.unreachable: return true
         case is RelayError, is AccountError: return false
         default: return true
         }

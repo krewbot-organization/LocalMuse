@@ -793,6 +793,7 @@ extension AccountTests {
             (RelayError.monthlyLimit(resetsAt: Date()), false), (AccountError.deviceLimit(limit: 3, resetsAt: Date()), false),
             (RelayError.refused("asleep"), true), (RelayError.refused("not_starting"), true), (RelayError.timedOut, true),
             (RelayError.closed("dropped"), true), (RelayError.noTurn, true), (AccountError.unreachable, true), (URLError(.timedOut), true),
+            (RelayError.refused("timeout"), true), (RelayError.refused("resting"), true),
         ]
         for (error, stuck) in errors {
             join.join = { _, _, _ in throw error }
@@ -833,6 +834,37 @@ extension AccountTests {
         XCTAssertEqual(knocks.all.count, 4, "joined again after the timeout and after the dropped connection")
         loop.cancel()
         await loop.value
+    }
+
+    /// The relay's `timeout` and `resting` replies to a join read "Waking your assistant…": a stuck row that gets
+    /// one is joined again, not left saying it until the person taps.
+    @MainActor
+    func testARelayTimeoutOrRestingDoesntEndTheLoop() async throws {
+        for code in ["timeout", "resting"] {
+            let cloud = Cloud()
+            cloud.assistants = [("A", "Ada", 1)]
+            let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+            try await account.signIn() // the root: approved
+            let join = AccountJoin(account: account)
+            join.have = { [] }
+            let knocks = Proofs()
+            join.join = { _, _, proof in
+                knocks.add(proof)
+                switch knocks.all.count {
+                case 1: throw RelayError.refused("not_starting")
+                case 2, 3: throw RelayError.refused(code)
+                default: throw RelayError.refused("rate_limited") // ends it
+                }
+            }
+            await join.joinAll()
+            XCTAssertEqual(join.rows.first?.state, AccountJoin.notStarting)
+            let loop = Task { await join.rejoinWhileStuck(every: .milliseconds(20)) }
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(knocks.all.count, 4, "joined again after the relay's \(code)")
+            XCTAssertEqual(join.rows.first?.state, .waking, code)
+            loop.cancel()
+            await loop.value
+        }
     }
 
     /// The loop's joins knock once: no 90 s of knocks every 2 s while the relay says asleep (a first join's do).
