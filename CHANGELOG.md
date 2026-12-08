@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.11](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.10...v1.1.11) (2026-12-08)
+
+
+### Features
+
+* signed manifest for the local model list ([#62](https://github.com/krewbot-organization/LocalMuse/issues/62)) ([829ad13](https://github.com/krewbot-organization/LocalMuse/commit/829ad13088c3db080580a000f8be5dfdb8d5fbbf))
+
+
+### Bug Fixes
+
+* harden the signed local-model manifest ([#67](https://github.com/krewbot-organization/LocalMuse/issues/67)) ([0302cc9](https://github.com/krewbot-organization/LocalMuse/commit/0302cc9717846da53718f4722e2ac9a05d7eee5a))
+
 ## [1.1.10](https://github.com/krewbot-organization/LocalMuse/compare/v1.1.9...v1.1.10) (2026-12-07)
 
 
