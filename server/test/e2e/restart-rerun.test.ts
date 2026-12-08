@@ -158,7 +158,7 @@ test("resuming: a stale message of the person's next to a fresh one goes with it
   }
 }, 60_000);
 
-test("resuming with guests here: each message runs as its sender, one sender per turn; a removed guest's doesn't run", async () => {
+test("resuming with guests here: each message runs as its sender, one sender per turn; one that can't is asked again", async () => {
   const t = await startTestServer({ onMac: false });
   try {
     await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
@@ -175,6 +175,10 @@ test("resuming with guests here: each message runs as its sender, one sender per
     chats.addMessage(chatId, "user", [{ type: "text", text: "the owner asks" }], "complete", undefined, "");
     const gone = (await t.host.call("chats.create", { title: "Gone" })).chat.id;
     chats.addMessage(gone, "user", [{ type: "text", text: "a removed guest asks" }], "complete", undefined, "removed-account");
+    // From before senders were kept, next to one that resumes: it can't run (whose was it?), so it's asked again.
+    const mixed = (await t.host.call("chats.create", { title: "Mixed" })).chat.id;
+    chats.addMessage(mixed, "user", [{ type: "text", text: "whose was this" }]);
+    chats.addMessage(mixed, "user", [{ type: "text", text: "the owner again" }], "complete", undefined, "");
     (turns as unknown as { env: { guests: () => string[] } }).env.guests = () => ["guest-account"];
     const askers: string[] = [];
     const setAsker = chats.setAsker.bind(chats);
@@ -183,9 +187,67 @@ test("resuming with guests here: each message runs as its sender, one sender per
     await turns.resumeQueued();
     await turns.idle(chatId);
     const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
-    expect(asked).toEqual(["the guest asks", "the owner asks"]);
+    expect(asked.filter((a) => a.includes("asks"))).toEqual(["the guest asks", "the owner asks"]);
     expect(askers).toEqual(["guest-account", ""]);
-    expect((await t.host.call("messages.list", { chatId: gone })).messages.map((m) => m.author)).toEqual(["user"]);
+    expect(asked).toContain("the owner again");
+    expect(asked.join("\n")).not.toContain("whose was this");
+    const errors = async (id: string) =>
+      (await t.host.call("messages.list", { chatId: id })).messages.filter((m) => m.author === "agent").map((m) => m.error ?? "");
+    expect(await errors(gone)).toEqual([RESTARTED_NOTE]);
+    expect(await errors(mixed)).toEqual([RESTARTED_NOTE, ""]);
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
+test("queued live behind a running turn, each person's messages run as their own turn, on their own Mac", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { chats, turns } = t.app.services;
+    const chatId = (await t.host.call("chats.create", { title: "Shared live" })).chat.id;
+    const askers: string[] = [];
+    const owner: boolean[] = [];
+    const setAsker = chats.setAsker.bind(chats);
+    chats.setAsker = (id, asker) => (id === chatId && askers.push(asker), setAsker(id, asker));
+    t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
+    for (let n = 0; n < 4; n++) t.fake.enqueue(() => (owner.push(turns.ownerTurn(chatId)), { text: "ok" }));
+    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
+    for (const [text, asker] of [
+      ["owner 1", ""],
+      ["guest 1", "guest-account"],
+      ["owner 2", ""],
+      ["guest 2", "guest-account"],
+    ] as const)
+      turns.send(chatId, text, [], undefined, undefined, undefined, undefined, asker);
+    await turns.idle(chatId);
+    const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
+    expect(asked.slice(-4)).toEqual(["owner 1", "guest 1", "owner 2", "guest 2"]);
+    expect(askers).toEqual(["", "", "guest-account", "", "guest-account"]);
+    // friend_ask is the owner's alone: a guest's turn isn't the owner's.
+    expect(owner).toEqual([true, false, true, false]);
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
+test("only a resumed message is marked as sent before a restart: one that waited for its turn isn't", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { turns } = t.app.services;
+    const chatId = (await t.host.call("chats.create", { title: "Waited" })).chat.id;
+    t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 }, { text: "ok" });
+    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
+    // A brief that waited (here: its message object, as old as one that waited for a slot for hours).
+    const brief = turns.sendSystem(chatId, "The worker brief that waited.", { hidden: true });
+    brief.createdAt -= 2 * RESUME_WITHIN_MS;
+    await turns.idle(chatId);
+    const asked = t.fake.mainRequests.at(-1)!.lastUser;
+    expect(asked).toContain("The worker brief that waited.");
+    expect(asked).not.toContain("before a restart");
   } finally {
     await t.stop();
   }

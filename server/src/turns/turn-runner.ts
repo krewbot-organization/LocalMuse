@@ -207,8 +207,12 @@ export interface HiddenTurnResult {
 }
 
 /** `via: "call"`: said on a voice call (design §16), so the reply is spoken. */
-type MessageItem =
-  { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string } | { kind: "system"; message: Message; note?: string };
+type MessageItem = (
+  { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string } | { kind: "system"; message: Message; note?: string }
+) & {
+  /** Resumed after a restart (resumeQueued): one from before RESUME_WITHIN_MS reads as old. */
+  resumed?: true;
+};
 
 /** Told in a turn whose message was said on a voice call (alpha voiceCalls); the voice-call skill has the rest. */
 export const VOICE_CALL_NOTE =
@@ -256,7 +260,8 @@ export class TurnRunner {
   private open = new Map<string, { token: string; release: () => void }>();
   private hiddenStops = new Set<AbortController>();
   /** Chats whose running turn the owner started (their message is in it): friend_ask's check (friends.md). */
-  private ownerTurns = new Set<string>();
+  /** Chats with a turn a person started, by whose account ("": the owner's). */
+  private ownerTurns = new Map<string, string>();
   /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
   private sessionChats = new Map<string, string>();
   /** Why a chat's running turn was stopped, shown on its reply instead of "Stopped". */
@@ -432,7 +437,7 @@ export class TurnRunner {
 
   /** Whether the chat's running turn is one the owner started (friend_ask, friends.md). */
   ownerTurn(chatId: string): boolean {
-    return this.ownerTurns.has(chatId);
+    return this.ownerTurns.get(chatId) === "";
   }
 
   /** The local model's queue: a call of this engine session is for a chat turn the person started, so it goes first. */
@@ -469,29 +474,43 @@ export class TurnRunner {
     const waiting: string[] = [];
     for (const chatId of this.chats.chatsByActivity()) {
       // Each of the person's runs as its sender (security #15); one sent before senders were kept, as the chat's
-      // last, but only with no guests here. A sender no longer here (a removed guest) gets nothing.
-      const left = this.chats.unansweredMessages(chatId).flatMap(({ message, sender }) => {
-        if (message.author !== "user") return [{ message, asker: undefined as string | undefined }];
-        if (sender === undefined) return [{ message, asker: guests.length ? undefined : this.chats.askerOf(chatId) }];
-        return sender === "" || guests.includes(sender) ? [{ message, asker: sender }] : [];
+      // last, but only with no guests here. Null: it can't run (that, with guests; or a guest no longer here).
+      const left = this.chats.unansweredMessages(chatId).map(({ message, sender, askedAgain }) => {
+        const asker =
+          message.author !== "user"
+            ? undefined
+            : sender === undefined
+              ? guests.length
+                ? null
+                : this.chats.askerOf(chatId)
+              : sender === "" || guests.includes(sender)
+                ? sender
+                : null;
+        return { message, asker, askedAgain };
       });
       if (!left.length) continue;
-      // The person's resume when one is recent (and its sender known): then those of the last RESTARTED_TOLD_MS go
-      // with it (they wait as well); none resuming, those get a reply to send them again. KrewBot's notes resume when
-      // recent. Anything older stays as it is.
-      const told = left.filter((l) => l.message.author === "user" && l.message.createdAt >= now - RESTARTED_TOLD_MS);
-      const resumeUser = told.some((l) => l.asker !== undefined && l.message.createdAt >= since);
-      if (told.length && !resumeUser) {
+      type Left = (typeof left)[number];
+      const recent = (l: Left) => l.message.createdAt >= since;
+      const today = (l: Left) => l.message.createdAt >= now - RESTARTED_TOLD_MS;
+      const users = left.filter((l) => l.message.author === "user");
+      // The person's resume when one that can is recent: those of the last RESTARTED_TOLD_MS go with it (they wait as
+      // well), but not one told to send it again by an earlier restart. Any other of the day gets a reply to send it
+      // again, once. KrewBot's notes resume when recent. Anything older stays as it is.
+      const resumeUser = users.some((l) => l.asker !== null && recent(l));
+      const runs = (l: Left) => l.asker !== null && (recent(l) || (resumeUser && today(l) && !l.askedAgain));
+      if (users.some((l) => !runs(l) && today(l) && !l.askedAgain)) {
         const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
         reply.status = "error";
         reply.error = RESTARTED_NOTE;
         this.chats.updateMessage(reply);
       }
       const items: QueueItem[] = left
-        .filter((l) =>
-          l.message.author === "user" ? resumeUser && l.asker !== undefined && told.includes(l) : l.message.createdAt >= since,
-        )
-        .map(({ message, asker }) => (message.author === "user" ? { kind: "user", message, asker } : { kind: "system", message }));
+        .filter((l) => (l.message.author === "user" ? runs(l) : recent(l)))
+        .map(({ message, asker }) =>
+          message.author === "user"
+            ? { kind: "user", message, asker: asker ?? "", resumed: true }
+            : { kind: "system", message, resumed: true },
+        );
       if (!items.length) continue;
       log.info("resuming queued messages", { chatId, n: items.length });
       this.queues.set(chatId, [...items, ...(this.queues.get(chatId) ?? [])]);
@@ -1268,12 +1287,14 @@ export class TurnRunner {
     }
     const worker = !!this.chats.parentOf(chatId);
     const chat = this.chats.get(chatId);
-    // friend_ask runs only in a turn the owner started (friends.md); a process's token can't say so per turn.
-    if (items.some((i) => i.kind === "user")) this.ownerTurns.add(chatId);
-    else this.ownerTurns.delete(chatId);
-    // The turn's Mac tools run on the Mac of whoever wrote its last message; system turns keep the chat's (security #15).
+    // The turn's Mac tools run on the Mac of whoever wrote its messages (one person's per turn); system turns keep the
+    // chat's (security #15). friend_ask runs only in a turn the owner started (friends.md); a process's token can't
+    // say so per turn.
     const asker = items.findLast((i) => i.kind === "user");
-    if (asker?.kind === "user") this.chats.setAsker(chatId, asker.asker ?? "");
+    if (asker?.kind === "user") {
+      this.chats.setAsker(chatId, asker.asker ?? "");
+      this.ownerTurns.set(chatId, asker.asker ?? "");
+    } else this.ownerTurns.delete(chatId);
     // A process that outlives the turn keeps its token (its MCP header can't change): one per open process.
     const turnToken = runtime.live ? undefined : this.mcp.issueToken({ chatId, timeZone });
     const mcpFor = () => ({
@@ -1667,7 +1688,7 @@ export class TurnRunner {
       }
       if (item.kind === "system" && item.note) lines.push(item.note);
       // Resumed after a restart from longer ago: it reads as old, not as said now ("tonight" was then).
-      if (item.message.createdAt < Date.now() - RESUME_WITHIN_MS)
+      if (item.resumed && item.message.createdAt < Date.now() - RESUME_WITHIN_MS)
         lines.unshift(`(sent ${formatNow(tz, item.message.createdAt)}, before a restart)`);
       body.push(item.kind === "system" ? `[KrewBot] ${lines.join("\n")}` : lines.join("\n"));
     }
