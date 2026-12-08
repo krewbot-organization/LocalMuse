@@ -563,6 +563,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE approvals ADD COLUMN grant_from INTEGER;
   UPDATE approvals SET grant_from = decided_at WHERE status = 'approved';
   `,
+  // Whose a card or KrewBot's note is, and so whose Mac and vault acting on it uses (security #15); null before.
+  `
+  ALTER TABLE approvals ADD COLUMN asker TEXT;
+  `,
 ];
 
 export type Db = Database;

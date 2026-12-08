@@ -43,6 +43,23 @@ export const RESTARTED_NOTE = "KrewBot restarted before answering this. Send it 
  * Engine-neutral chat storage (design §5, §6): chats, messages with parts, unread state, full-text
  * index and checkpoints. Every change is published on the event hub.
  */
+/**
+ * Whose Mac a chat's Mac tools run on (security #15): the account of the device whose message started its turn, a
+ * worker's as it was made; "" is the owner's (and any chat no one wrote in: background work).
+ */
+export function askerOf(db: Db, chatId: string): string {
+  for (let id: string | null = chatId, n = 0; id && n < 20; n++) {
+    const r = db.query("SELECT parent_chat_id, asker FROM chats WHERE id = ?").get(id) as {
+      parent_chat_id: string | null;
+      asker: string | null;
+    } | null;
+    if (!r) break;
+    if (r.asker !== null) return r.asker;
+    id = r.parent_chat_id;
+  }
+  return "";
+}
+
 export class ChatStore {
   /** Chats with a turn running; owned by the turn runner, reported in Chat.busy. */
   readonly busy = new Set<string>();
@@ -166,16 +183,20 @@ export class ChatStore {
    * turn, a worker's as it was made; "" is the owner's (and any chat no one wrote in: background work).
    */
   askerOf(chatId: string): string {
-    for (let id: string | null = chatId, n = 0; id && n < 20; n++) {
-      const r = this.db.query("SELECT parent_chat_id, asker FROM chats WHERE id = ?").get(id) as {
-        parent_chat_id: string | null;
-        asker: string | null;
-      } | null;
-      if (!r) break;
-      if (r.asker !== null) return r.asker;
-      id = r.parent_chat_id;
-    }
-    return "";
+    return askerOf(this.db, chatId);
+  }
+
+  /**
+   * Whose a card or KrewBot's note is (security #15): the person whose turn, worker or schedule made it ("" the
+   * owner's); one from before that was kept, the chat's asker's now.
+   */
+  personOf(messageId: string): string {
+    const r = this.db.query("SELECT chat_id, sender FROM messages WHERE id = ?").get(messageId) as {
+      chat_id: string;
+      sender: string | null;
+    } | null;
+    if (!r) throw RpcError.notFound("Message");
+    return r.sender ?? this.askerOf(r.chat_id);
   }
 
   setAsker(chatId: string, asker: string): void {
@@ -295,7 +316,17 @@ export class ChatStore {
     const now = Date.now();
     this.db
       .query("INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id, sender) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, chatId, author, now, status, JSON.stringify(parts), clientMsgId ?? null, sender ?? null);
+      .run(
+        id,
+        chatId,
+        author,
+        now,
+        status,
+        JSON.stringify(parts),
+        clientMsgId ?? null,
+        // A card is the person's whose turn posted it (personOf): acting on it is for them.
+        sender ?? (author === "system" && parts.some((p) => p.type === "card") ? this.askerOf(chatId) : null),
+      );
     this.db.query("UPDATE chats SET last_activity_at = ? WHERE id = ?").run(now, chatId);
     // The sender has obviously read their own message.
     if (author === "user") this.db.query("UPDATE chats SET read_up_to = ? WHERE id = ?").run(id, chatId);
@@ -311,12 +342,14 @@ export class ChatStore {
    * A message only the agent reads (e.g. "#N approved, do it now"): stored with the chat's history but
    * never listed, searched, counted as unread or sent to the apps.
    */
-  addHiddenMessage(chatId: string, author: Author, parts: Part[]): Message {
+  addHiddenMessage(chatId: string, author: Author, parts: Part[], sender?: string): Message {
     this.row(chatId);
     const id = newId();
     this.db
-      .query("INSERT INTO messages (id, chat_id, author, created_at, status, parts, hidden) VALUES (?, ?, ?, ?, 'complete', ?, 1)")
-      .run(id, chatId, author, Date.now(), JSON.stringify(parts));
+      .query(
+        "INSERT INTO messages (id, chat_id, author, created_at, status, parts, hidden, sender) VALUES (?, ?, ?, ?, 'complete', ?, 1, ?)",
+      )
+      .run(id, chatId, author, Date.now(), JSON.stringify(parts), sender ?? null);
     return this.getMessage(id);
   }
 

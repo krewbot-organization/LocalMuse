@@ -327,6 +327,23 @@ describe("workers", () => {
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 90_000);
 
+  test("a guest's worker: its result wakes the agent in a turn of the guest's, on their Mac, though the owner wrote since", async () => {
+    const { chats, turns } = t.app.services;
+    const { chat } = await t.host.call("chats.create", { title: "Sam's" });
+    t.fake.enqueue(startWorker("Read every page slowly.", "Slow read"), { text: "Started." });
+    t.fake.enqueueWorker({ text: "a b c d", chunkDelayMs: 1_000 });
+    turns.send(chat.id, "read in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    await turns.idle(chat.id);
+    expect(chats.askerOf((await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!.id)).toBe("guest-account");
+    t.fake.enqueue({ text: "It's sunny." });
+    expect(textOf(await t.ask(chat.id, "what's the weather?"))).toContain("It's sunny.");
+    expect(chats.askerOf(chat.id)).toBe("");
+    await until("the wake", () => t.fake.mainRequests.some((r) => r.lastUser.includes("<task-notification>")), 30_000);
+    await until("the wake's turn", () => chats.askerOf(chat.id) === "guest-account", 10_000);
+    await turns.idle(chat.id);
+    await t.host.call("chats.delete", { chatId: chat.id });
+  }, 90_000);
+
   test("a worker's approval, approved: the chat's agent is told and does it, with the worker's approval (as a checkout handoff is)", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Push" });
     const push = { name: "Bash", input: { command: "git push origin main", description: "Push" } };

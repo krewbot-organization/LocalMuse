@@ -78,6 +78,21 @@ describe("Mac tools per Apple account", () => {
     ]);
   }, 90_000);
 
+  test("the owner approving a guest's card runs it on the guest's Mac, though the owner wrote since", async () => {
+    await ownerMac.call("mac.register", { tools: ["mac_contacts_search", "mac_window_screenshot"] });
+    await guestMac.call("mac.register", { tools: ["mac_contacts_search", "mac_window_screenshot"] });
+    ran.length = 0;
+    t.fake.enqueue({ tools: [tool("mac_window_screenshot", {})] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    expect(textOf(await askFrom(guestPhone, "screenshot my window"))).toContain("needs the user's approval");
+    const card = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.tool === "mac_window_screenshot")!;
+    t.fake.enqueue({ text: "Hi Lee." });
+    await t.ask(t.mainChatId, "hi");
+    t.fake.enqueue({ tools: [tool("mac_window_screenshot", {})] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
+    await t.host.call("approvals.decide", { id: card.id, decision: "approve" });
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(ran).toEqual([{ mac: "Sam's Mac", tool: "mac_window_screenshot" }]);
+  }, 90_000);
+
   test("a guest whose Mac isn't connected is told so; the owner's Mac is never used for them", async () => {
     guestMac.close();
     await Bun.sleep(200);

@@ -896,6 +896,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // run may still hold) and the switch's (security review 2026-11-25).
   const closedPorts = [SWITCH_PORT];
   const chromeDebugPort = debugPorts(closedPorts, leftoverDebugPort(join(paths.dataDir, "browser")));
+  /** A card's person (chats.personOf), when it's still there. */
+  const cardPerson = (messageId: string | undefined): { asker?: string } => {
+    try {
+      return messageId ? { asker: chats.personOf(messageId) } : {};
+    } catch {
+      return {}; // its chat was deleted
+    }
+  };
   const browsers = new Browsers({
     profileDir: join(paths.dataDir, "browser"),
     debugPort: chromeDebugPort,
@@ -949,24 +957,23 @@ export async function startApp(opts: AppOptions): Promise<App> {
         if (found && !found.card.done) completeCard(chats, found);
       }
     },
-    onChallengeCleared: (b) => {
+    // Whose the bot check is: its card's person (security #15).
+    onChallengeCleared: (b, card) => {
       if (!chats.exists(b.chatId)) return; // deleted meanwhile
       services.turns.sendSystem(
         b.chatId,
         `The bot check in browser ${b.id} is solved (now at ${b.url}). Take a fresh snapshot and carry on.`,
-        {
-          hidden: true,
-        },
+        { hidden: true, ...cardPerson(card) },
       );
     },
-    onChallengeExpired: (b) => {
+    onChallengeExpired: (b, card) => {
       // Told where the user sees it: a worker's or a scheduled run's, in the chat that started it; nowhere once deleted.
       const chatId = chats.exists(b.chatId) ? (chats.parentOf(b.chatId) ?? b.chatId) : undefined;
       if (!chatId || !chats.exists(chatId)) return;
       services.turns.sendSystem(
         chatId,
         `Nobody solved the bot check in browser ${b.id} (${b.url}) within ${HOLD_MS / 60_000} minutes, so its page was closed. Tell the user that step didn't happen, and ask whether to try again.`,
-        { hidden: true },
+        { hidden: true, ...cardPerson(card) },
       );
     },
   });
@@ -994,7 +1001,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
     bridge: mac,
     db,
-    tellAgent: (chatId, text) => void services.turns.sendSystem(chatId, text, { hidden: true }),
+    tellAgent: (chatId, text, asker) =>
+      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
   });
   const siteLogins = new SiteLogins({
     chats,

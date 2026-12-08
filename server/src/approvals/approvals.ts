@@ -1,5 +1,6 @@
 import { DETAILS_KIND, normalizeDetail } from "../browser/details.ts";
 import { hostOf } from "../browser/login-card.ts";
+import { askerOf } from "../chats/chat-store.ts";
 import type { Db } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
 import { RpcError } from "../core/errors.ts";
@@ -111,8 +112,8 @@ export class Approvals {
     const now = this.now();
     const row = this.db
       .query(
-        `INSERT INTO approvals (chat_id, tool, input_key, action, status, created_at, expires_at, critical, kind, scope, asks, data, draft)
-         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+        `INSERT INTO approvals (chat_id, tool, input_key, action, status, created_at, expires_at, critical, kind, scope, asks, data, draft, asker)
+         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       )
       .get(
         chatId,
@@ -128,8 +129,15 @@ export class Approvals {
         what.asks && what.asks.length > 1 ? JSON.stringify(what.asks) : null,
         what.data !== undefined ? JSON.stringify(what.data) : what.details?.length ? JSON.stringify({ details: what.details }) : null,
         what.draft ?? null,
+        // Whose it is: the person whose turn asked (security #15). Acting on it is for them, whoever taps.
+        askerOf(this.db, chatId),
       ) as Row;
     return this.publish(row);
+  }
+
+  /** Whose the approval is (security #15); undefined for one from before that was kept. */
+  askerOf(id: number): string | undefined {
+    return (this.db.query("SELECT asker FROM approvals WHERE id = ?").get(id) as { asker: string | null } | null)?.asker ?? undefined;
   }
 
   /** If this exact call was approved and not yet used, mark it used and return true. */

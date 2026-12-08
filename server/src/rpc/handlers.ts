@@ -657,7 +657,9 @@ export function buildRouter(s: Services): RpcRouter {
     return { info: s.info() };
   });
   // Request cards tell the agent when the user finishes them, so it can carry on (never with the values).
-  const tellAgent = (chatId: string, text: string) => void s.turns.sendSystem(chatId, text, { hidden: true });
+  // `asker`: the card's person (security #15): the agent carries on in a turn of theirs.
+  const tellAgent = (chatId: string, text: string, asker?: string) =>
+    void s.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) });
   r.on("secrets.submit", async ({ messageId, value, confirmServers }, { device }) => {
     // The model's key and the search key are the owner's; a guest's mail password is its own.
     const kind = findCard(s.chats, messageId, "secret_request").card.secret?.kind;
@@ -891,7 +893,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.turns.sendSystem(
       message.chatId,
       `The user pressed Retry on the task that was stopped (it was stuck on ${found.card.stuck?.on ?? "something"}). Try it again; if the same step hangs, take another way.`,
-      { hidden: true },
+      { hidden: true, asker: s.chats.personOf(message.id) },
     );
     return { message };
   });
@@ -900,7 +902,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.macAccess.declined(messageId);
     s.siteLogins.onDeclined(message);
     s.bugReports.declined(message);
-    if (note) s.turns.sendSystem(message.chatId, note, { hidden: true });
+    if (note) tellAgent(message.chatId, note, s.chats.personOf(message.id));
     return { message };
   });
   r.on("browser.answerSiteLogin", async (p) => ({ message: await s.siteLogins.answer(p) }));
