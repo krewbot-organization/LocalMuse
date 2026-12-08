@@ -4,7 +4,8 @@
 // A job detached with `nohup … &` whose command already returned isn't in any tree any more (a known gap, chosen
 // over wrapping every command).
 
-/** Every live process in these trees: the roots and all their descendants. */
+/** Every live process in these trees: the roots and all their descendants (never this process: `treeOf([process.pid])`
+ * is everything it started). */
 import { systemBin } from "../core/system-bin.ts";
 export function treeOf(roots: number[]): number[] {
   const r = Bun.spawnSync([systemBin("ps"), "-axo", "pid=,ppid="], { stdout: "pipe", stderr: "ignore" });
@@ -18,8 +19,9 @@ export function treeOf(roots: number[]): number[] {
   const todo = roots.filter((p) => live.has(p));
   while (todo.length) {
     const p = todo.pop()!;
-    if (out.has(p) || p === process.pid) continue;
-    out.add(p);
+    if (out.has(p)) continue;
+    // This process itself is never in a tree (as a root, only its descendants are).
+    if (p !== process.pid) out.add(p);
     todo.push(...(children.get(p) ?? []));
   }
   return [...out];

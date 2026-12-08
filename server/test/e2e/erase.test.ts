@@ -151,11 +151,25 @@ test("a stop step that never ends doesn't hold the erase: past the time limit it
       eraseStopMs: 1_000,
     });
     writeFileSync(join(dirs.userDir, "workspace", "notes.md"), "erase me");
-    // A turn that never finishes: the turns' step of the stop waits forever.
-    app.services.turns.shutdown = () => new Promise<void>(() => {});
+    // The browsers have their own stop (on the Mac Chrome isn't a child of the server); no Chrome here.
+    let browsersStopped = false;
+    app.services.browsers.stop = async () => void (browsersStopped = true);
+    // A turn that never finishes: the turns' step of the stop waits forever (after the stop's own browsers step).
+    app.services.turns.shutdown = () => new Promise<void>(() => void (browsersStopped = false));
+    // A child of the server still running (an engine's reply in flight): it writes into the data folder after the wipe.
+    const late = join(dirs.dataDir, "engines", "opencode", "late.txt");
+    const child = Bun.spawn(["bun", "-e", `await Bun.sleep(2500); await Bun.write(${JSON.stringify(late)}, "late")`], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
     const started = Date.now();
     await Promise.race([app.services.erase(), Bun.sleep(5_000)]);
     expect(Date.now() - started).toBeLessThan(5_000);
+    // The child was stopped before the wipe: nothing comes back into the erased folder, and it's gone.
+    await Bun.sleep(Math.max(0, started + 3_000 - Date.now()));
+    expect(existsSync(late)).toBe(false);
+    expect(child.exitCode === null && child.signalCode === null).toBe(false);
+    expect(browsersStopped).toBe(true);
     expect(existsSync(join(dirs.dataDir, "erasing"))).toBe(false);
     expect(existsSync(join(dirs.dataDir, "krewbot.sqlite"))).toBe(false);
     expect(existsSync(join(dirs.userDir, "workspace", "notes.md"))).toBe(false);

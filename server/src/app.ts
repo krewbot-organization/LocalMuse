@@ -120,6 +120,7 @@ import { SystemFiles } from "./files/system-files.ts";
 import { Tracking } from "./tracking/tracking.ts";
 import { TurnRunner } from "./turns/turn-runner.ts";
 import { procCpuSeconds, type CpuReader } from "./turns/stuck.ts";
+import { stopProcesses, treeOf } from "./turns/process-tree.ts";
 import { CheckIn, checkInOffsetMs } from "./checkin/check-in.ts";
 import { Feed } from "./feed/feed.ts";
 import { MemoryPage } from "./memory/page.ts";
@@ -2365,6 +2366,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
     void services.turns.shutdown().catch(() => {});
     settingsFile.stop();
     await Promise.race([servers.stop().catch(() => {}), Bun.sleep(1_000)]);
+    // Nothing the server started outlives it into the erased folder (on a Mac a child outlives its parent, and a write
+    // re-creates missing folders): OpenCode's and Chrome's own stops (Chrome isn't a child on the Mac), then every
+    // child left (MCP servers, idle Claude processes…), TERM and KILL for those still there two seconds later.
+    const capped = (f: () => Promise<unknown>) => Promise.race([f().catch(() => {}), Bun.sleep(3_000)]);
+    await Promise.all([capped(() => opencode.stop()), capped(() => browsers.stop())]);
+    stopProcesses(treeOf([process.pid]));
+    for (let i = 0; i < 20 && treeOf([process.pid]).length; i++) await Bun.sleep(100);
+    for (const p of treeOf([process.pid])) {
+      try {
+        process.kill(p, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
     db.close();
     stopping = Promise.resolve();
   }
