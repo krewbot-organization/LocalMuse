@@ -85,7 +85,7 @@ public final class AccountJoin {
             return .gone
         case let e as AccountError where e == .cancelled: return .needsApple
         case RelayError.refused("subscription_ended"): return .paused
-        case RelayError.refused(let c) where ["unsupported_version", "bad_proof"].contains(c) || AttestError.homeOnlyCodes.contains(c):
+        case RelayError.refused(let c) where ["unsupported_version", "bad_proof", "assistant_banned"].contains(c) || AttestError.homeOnlyCodes.contains(c):
             return .refused(error.localizedDescription)
         default: return .waking // asleep, offline, the relay or the network: it joins when it's next up
         }

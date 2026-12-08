@@ -546,6 +546,8 @@ extension AccountTests {
 
     @MainActor
     func testWhatAJoinsRefusalLeavesTheRowIn() {
+        // A banned account's hosted assistant: the relay's ban, not "Waking…".
+        XCTAssertEqual(AccountJoin.state(after: RelayError.refused("assistant_banned")), .refused("This assistant can't be reached through KrewBot."))
         XCTAssertEqual(AccountJoin.state(after: RelayError.refused("approval_needed")), .approval)
         for c in ["not_fresh", "bad_token", "removed_key"] { XCTAssertEqual(AccountJoin.state(after: RelayError.refused(c)), .needsApple, c) }
         for c in ["account_off", "wrong_account"] { XCTAssertEqual(AccountJoin.state(after: RelayError.refused(c)), .gone, c) }
@@ -556,7 +558,7 @@ extension AccountTests {
         XCTAssertEqual(AccountJoin.state(after: URLError(.timedOut)), .waking, "asleep or offline: it joins when it's next up")
         XCTAssertEqual(AccountJoin.state(after: RelayError.refused("subscription_ended")), .paused)
         // Refused for a reason of the relay's or the assistant's own: its words, not "Waking…".
-        for c in ["unsupported_version", "device_banned", "attest_unsupported", "relay_not_allowed", "self_built", "bad_proof"] {
+        for c in ["unsupported_version", "device_banned", "attest_unsupported", "relay_not_allowed", "self_built", "bad_proof", "assistant_banned"] {
             XCTAssertEqual(AccountJoin.state(after: RelayError.refused(c)), .refused(RelayError.refused(c).localizedDescription), c)
         }
         // The account's assistants are hosted: never "Waiting for your Mac".

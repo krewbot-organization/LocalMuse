@@ -63,6 +63,8 @@ public enum RelayError: Error, Equatable, Sendable, LocalizedError {
         // Device attestation (design §4): home only, an email step, or Apple to try again later.
         case .refused("device_banned"), .refused("attest_unsupported"), .refused("relay_not_allowed"): AttestError.homeOnly
         case .refused("self_built"): AttestError.selfBuiltMessage
+        // The relay banned the assistant (a hosted one has no home network to fall back on).
+        case .refused("assistant_banned"): "This assistant can't be reached through KrewBot."
         case .refused("device_limit"): AttestError.signInToUseAway
         // A join through the KrewBot account (the cloud's protocol).
         case .refused("approval_needed"): "Waiting for approval on your other devices."
