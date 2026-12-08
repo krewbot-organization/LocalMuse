@@ -33,6 +33,8 @@ import {
   SILENT_CHECK_MS,
   SILENT_CONTINUE,
   SILENT_NOTE,
+  SILENT_SYSTEM_NOTE,
+  WAITING_FOR_MODEL,
   SILENT_RETRIES,
   STUCK_AFTER_MS,
   STUCK_CHECK_MS,
@@ -1142,12 +1144,18 @@ export class TurnRunner {
       if (!stream) return;
       if (this.chats.engineSession(chatId, runtime.engine))
         this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
-      if (watched?.silent) stream.finish("error", SILENT_NOTE);
+      if (watched?.silent) this.endSilentSystemTurn(chatId, stream);
       else if (o.ok) stream.finish("complete");
       else stream.finish(o.cancelled ? "complete" : "error", o.cancelled ? (this.stopNotes.get(chatId) ?? STOPPED) : o.error);
     } finally {
       this.unwatch(watched);
     }
+  }
+
+  /** A turn KrewBot started (no message of the user's) stopped for silence: the reply says so, and a stuck card offers Retry (cards.retry). */
+  private endSilentSystemTurn(chatId: string, stream: ReplyStream) {
+    stream.finish("error", SILENT_SYSTEM_NOTE);
+    this.chats.addMessage(chatId, "system", [{ type: "card", card: "stuck", stuck: { on: WAITING_FOR_MODEL } }]);
   }
 
   private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal) {
@@ -1304,8 +1312,10 @@ export class TurnRunner {
       if (this.chats.engineSession(chatId, runtime.engine))
         this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
       if (watched?.silent) {
-        // Stopped for silence: the reply says to send it again; the next queued message runs (drain).
-        stream.finish("error", SILENT_NOTE);
+        // Stopped for silence: the reply says to send it again; the next queued message runs (drain). A turn KrewBot
+        // started has no message to send again: a stuck card offers Retry.
+        if (asked.length) stream.finish("error", SILENT_NOTE);
+        else this.endSilentSystemTurn(chatId, stream);
       } else if (watched?.stuckOn) {
         // Stopped as stuck: the reply says so, and a card offers Retry (cards.retry).
         stream.finish("error", stuckNote(watched.stuckOn, this.stuckAfterMs));
