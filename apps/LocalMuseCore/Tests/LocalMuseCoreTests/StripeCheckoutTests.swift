@@ -280,4 +280,26 @@ final class StripeCheckoutTests: XCTestCase {
         await c3.buy()
         XCTAssertEqual(c3.phase, .failed(AccountError.refused("other_account").localizedDescription))
     }
+
+    #if os(macOS)
+    /// Sign in with Apple and Stripe go on the window the person sees: the sheet over the main window (the first
+    /// run's private server page), also with the app inactive (no key window), never the window the sheet blocks.
+    func testTheSheetsAttachToTheTopmostSheet() {
+        final class W {
+            let visible: Bool
+            var sheet: W?
+            init(_ visible: Bool = true) { self.visible = visible }
+        }
+        let hidden = W(false), main = W(), page = W(), apple = W()
+        main.sheet = page
+        let pick = { (key: W?) in PresentingWindow.pick(key: key, windows: [hidden, main], visible: \.visible, sheet: \.sheet) }
+        XCTAssertTrue(pick(nil) === page, "inactive: the sheet, not the main window it blocks")
+        XCTAssertTrue(pick(main) === page)
+        XCTAssertTrue(pick(page) === page)
+        page.sheet = apple
+        XCTAssertTrue(pick(nil) === apple, "down to the last sheet")
+        main.sheet = nil
+        XCTAssertTrue(pick(nil) === main)
+    }
+    #endif
 }

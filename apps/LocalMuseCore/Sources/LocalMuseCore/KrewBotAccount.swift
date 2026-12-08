@@ -1042,6 +1042,9 @@ public final class AppleIDSheet: NSObject, ASAuthorizationControllerDelegate, AS
             let controller = ASAuthorizationController(authorizationRequests: [request])
             controller.delegate = self
             controller.presentationContextProvider = self
+            #if os(macOS)
+            NSApp.activate() // as Stripe's sheet: in front, on the window presenting it
+            #endif
             controller.performRequests()
         }
     }
@@ -1074,7 +1077,7 @@ public final class AppleIDSheet: NSObject, ASAuthorizationControllerDelegate, AS
         #if os(iOS)
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
         #else
-        NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+        PresentingWindow.anchor()
         #endif
     }
 }
@@ -1125,7 +1128,7 @@ public final class StripeSheet: NSObject, ASWebAuthenticationPresentationContext
     }
 
     public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+        PresentingWindow.anchor()
     }
 }
 
@@ -1195,7 +1198,27 @@ public final class AppleWebSignIn: NSObject, ASWebAuthenticationPresentationCont
     }
 
     public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+        PresentingWindow.anchor()
+    }
+}
+#endif
+
+#if os(macOS)
+/// The window Sign in with Apple and Stripe's sheet attach to: the one the person is looking at. A sheet over the
+/// main window (the first run's private server page) blocks it, so they go on that sheet, the topmost one attached,
+/// also when the app isn't active (no key window: the main window would be the one the sheet blocks).
+@MainActor
+enum PresentingWindow {
+    static func anchor() -> ASPresentationAnchor {
+        pick(key: NSApp.keyWindow, windows: NSApp.orderedWindows, visible: \.isVisible, sheet: \.attachedSheet)
+            ?? NSApp.windows.first ?? ASPresentationAnchor()
+    }
+
+    /// The key window if there is one, else the frontmost visible one; then down its attached sheets to the last.
+    nonisolated static func pick<W: AnyObject>(key: W?, windows: [W], visible: (W) -> Bool, sheet: (W) -> W?) -> W? {
+        guard var w = key ?? windows.first(where: visible) else { return nil }
+        while let s = sheet(w), s !== w { w = s }
+        return w
     }
 }
 #endif
