@@ -412,9 +412,10 @@ struct LocalMuseMacApp: App {
                                      onConnectInstead: { model.choose(.connect) })
                     }
                 }
-                // Other assistants in front: this Mac's own, stopped, isn't in the rail, so why and Retry show here.
+                // Other assistants in front: this Mac's own, stopped (not in the rail, or not connected), says why here.
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if model.mode == .host, model.session != nil, model.hostSession == nil, case .stopped(let reason) = model.server.status {
+                    if model.mode == .host, model.session != nil, model.hostSession?.isConnected != true,
+                       case .stopped(let reason) = model.server.status {
                         ServerStoppedBanner(reason: reason) { model.server.retry() }
                     }
                 }
@@ -618,7 +619,9 @@ struct MenuBarContent: View {
             switch model.server.status {
             case .running: Text("KrewBot is running on this Mac")
             case .starting: Text("Starting…")
-            case .stopped(let reason): Text(reason)
+            case .stopped(let reason):
+                Text(reason)
+                Button("Retry") { model.server.retry() }
             }
         } else if model.mode == nil {
             Text("Not set up yet")

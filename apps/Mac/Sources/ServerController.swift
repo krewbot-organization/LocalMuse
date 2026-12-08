@@ -20,8 +20,12 @@ final class ServerController {
     private var restarts = 0
     /// Each launch's number: a launch overtaken by a newer one (a restart, Retry) leaves the status alone.
     private var generation = 0
-    /// Exits in a row without ever answering (a Keychain prompt said no each time): then it stops, with Retry.
+    /// Exits in a row without ever answering (a Keychain prompt said no each time): then it says it stopped, with
+    /// Retry, and tries again only every `longWait` seconds (an unattended Mac still comes back for the iPhone).
     static let restartLimit = 5
+    static let longWait: UInt64 = 300
+    /// Past the limit, or the port taken: the stopped text stays up while it tries again.
+    private var waitingLong = false
 
     static let port = 47110
     static let dataDir = FileManager.default.homeDirectoryForCurrentUser
@@ -30,12 +34,13 @@ final class ServerController {
 
     func start() {
         stopping = false
+        restarts = 0
+        waitingLong = false
         Task { await launch() }
     }
 
     /// The stopped screen's Retry: the server starts afresh (one still running but stuck stops first).
     func retry() {
-        restarts = 0
         Task {
             await stop()
             start()
@@ -45,7 +50,7 @@ final class ServerController {
     private func launch() async {
         generation += 1
         let gen = generation
-        status = .starting
+        if !waitingLong { status = .starting }
         // A server already running (e.g. started from the terminal while developing): just use it, in a debug build or
         // when it's this app's own bundled server. Unless it's
         // another KrewBot.app's bundled server, left running when that app crashed or was force-quit (an app only
@@ -64,6 +69,7 @@ final class ServerController {
                 return
             }
         }
+        guard gen == generation, !stopping else { return }
         let p: Process
         do {
             p = try makeProcess()
@@ -84,11 +90,12 @@ final class ServerController {
             if let serverId = await health(), await listenerIsOurs() {
                 guard gen == generation else { return }
                 restarts = 0
+                waitingLong = false
                 await connect(serverId: serverId)
                 return
             }
             polls += 1
-            if polls == 120, gen == generation { status = .stopped(Self.didntStartText) }
+            if polls == 120, gen == generation, !waitingLong { status = .stopped(Self.didntStartText) }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
     }
@@ -125,22 +132,30 @@ final class ServerController {
         restarts += 1
         let gen = generation
         Task {
-            // Another program holds the port without answering as KrewBot's server: the server can't listen, and
-            // starting it again won't change that.
-            if Self.listeningPid(port: Self.port) != nil, await health() == nil {
+            var stopped: String?
+            // Something else holds the port without answering: the server can't listen. A KrewBot server left by
+            // another copy of the app stops (as at launch); this app's own, slow to answer, is waited for (it
+            // restarts as usual); any other program: starting again won't help until it's gone.
+            if let pid = Self.listeningPid(port: Self.port), await health() == nil, !(await stopLeftoverServer()),
+               Self.executablePath(pid)?.hasSuffix(".app/Contents/Resources/server/krewbot-server") != true {
                 NSLog("KrewBot: the server exited (%d): another program holds its port", proc.terminationStatus)
-                if gen == generation { status = .stopped(Self.portTakenText) }
-                return
+                stopped = Self.portTakenText
+            } else if restarts >= Self.restartLimit {
+                NSLog("KrewBot: the server exited (%d) %d times without starting", proc.terminationStatus, restarts)
+                stopped = Self.didntStartText
             }
-            guard restarts < Self.restartLimit else {
-                NSLog("KrewBot: the server exited (%d) %d times without starting; stopped", proc.terminationStatus, restarts)
-                if gen == generation { status = .stopped(Self.didntStartText) }
-                return
+            guard gen == generation, !stopping else { return }
+            if let stopped {
+                // Said once; it keeps trying, quietly, every few minutes.
+                if !waitingLong { status = .stopped(stopped) }
+                waitingLong = true
+            } else {
+                // Restarting by itself is transparent (2026-11-13): "Starting…", not a stop the menu bar flags.
+                NSLog("KrewBot: the server exited (%d); restarting", proc.terminationStatus)
+                status = .starting
             }
-            // Restarting by itself is transparent (2026-11-13): "Starting…", not a stop the menu bar flags.
-            NSLog("KrewBot: the server exited (%d); restarting", proc.terminationStatus)
-            if gen == generation { status = .starting }
-            try? await Task.sleep(nanoseconds: UInt64(min(30, restarts * 2)) * 1_000_000_000)
+            let wait = waitingLong ? Self.longWait : UInt64(min(30, restarts * 2))
+            try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
             if !stopping, gen == generation { await launch() }
         }
     }
@@ -148,6 +163,7 @@ final class ServerController {
     /// Stop the server and wait for it (used when quitting).
     func stop() async {
         stopping = true
+        generation += 1 // a launch under way stops where it is
         guard let p = process, p.isRunning else { return }
         p.terminate()
         for _ in 0..<40 where p.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
