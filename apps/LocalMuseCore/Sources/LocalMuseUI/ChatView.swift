@@ -1376,11 +1376,11 @@ struct AttachmentPreview: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 10) {
                 Text(url.lastPathComponent).font(MuseTheme.headline).foregroundStyle(MuseTheme.ink).lineLimit(1)
                 Spacer(minLength: 8)
-                // Its arrow rises above the box: up a little, so the box and the ✕ share a middle (by eye, as Apple's).
-                ShareLink(item: url) { symbol("square.and.arrow.up", lift: 3.5) }
+                // Its arrow rises above the box: up a hair, so it looks centred in its circle.
+                ShareLink(item: url) { symbol("square.and.arrow.up", lift: 1) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Share")
                 Button(action: done) { symbol("xmark") }
@@ -1388,7 +1388,7 @@ struct AttachmentPreview: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityLabel("Close")
             }
-            .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 6)
+            .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 10)
             Divider()
             QuickLookView(url: url)
         }
@@ -1399,12 +1399,14 @@ struct AttachmentPreview: View {
         .museAppearance()
     }
 
-    /// One bar button: the symbol centred in a 44-point square, so both line up.
+    /// One bar button, Muse's: the symbol in a round button, all the same size, so they line up.
     private func symbol(_ name: String, lift: CGFloat = 0) -> some View {
-        Image(systemName: name).font(.system(size: 17, weight: .medium))
-            .foregroundStyle(MuseTheme.ink.opacity(0.75))
+        Image(systemName: name).font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(MuseTheme.ink.opacity(0.8))
             .offset(y: -lift)
-            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .frame(width: 36, height: 36)
+            .background(MuseTheme.ink.opacity(0.06), in: Circle())
+            .contentShape(Circle())
     }
 }
 
