@@ -1412,8 +1412,8 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 **Background check-in:**
 
 - **Timing:** every 2 hours from 07:00 to 22:00, plus a morning pass. Configurable, and can be turned off.
-  On a hosted assistant (`gateway.url` set) each check-in runs a stable 0–10 min after its slot (Cost 3,
-  2026-11-12): the offset comes from a hash of the assistant's id (`checkInOffsetMs`, nothing stored), so
+  On a hosted assistant (`gateway.url` set) each check-in runs a stable 0–60 min after its slot (Cost 3,
+  2026-11-12; 0–10 min until 2026-12-08): the offset comes from a hash of the assistant's id (`checkInOffsetMs`, nothing stored), so
   hosted assistants on the default schedule don't all wake in the same minute. The slots themselves, the
   settings and the news pass's place after the morning check-in don't change. User schedules and
   reminders are never shifted; they fire on time.

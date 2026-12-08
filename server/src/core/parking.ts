@@ -8,6 +8,8 @@
 //   devices get "Check-ins will pause tomorrow. Open KrewBot to keep them." through the normal push path, once
 //   per park date. New use moves the date (the next answer brings the new one). The cloud wakes it then;
 //   resumed, it says it at once and goes idle again, parked state and last use untouched.
+// - While its subscription has ended, the up report's answer carries the park date and its notice time too
+//   (it's never idle before the park, so no idle answer would bring them).
 // - The up report's answer carries `parkedSince`. Parked (and not used since), no built-in check-in
 //   runs (woken for its own task, it runs only that); the first use runs the missed morning pass, and the park
 //   clears.
@@ -85,6 +87,9 @@ export class Parking {
    * that came before this answer (placed again by a knock, the report slow or retried) is the first use since.
    */
   upReported(answer: Record<string, unknown>): void {
+    // An assistant whose subscription ended never idles before its park: the up report's answer brings the park
+    // date then. Absent (older clouds, or nothing to say), the date the last idle answer brought stays.
+    if (Number.isSafeInteger(answer.parksAt) && Number.isSafeInteger(answer.parkNoticeAt)) this.idleAnswered(answer);
     const since = answer.parkedSince;
     if (!Number.isSafeInteger(since)) return this.del(PARKED_SINCE);
     kvSet(this.d.db, PARKED_SINCE, String(since));

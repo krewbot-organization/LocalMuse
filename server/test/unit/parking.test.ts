@@ -66,6 +66,22 @@ test("The notice goes out at the time the gateway named, once per park date, and
   expect(notices).toHaveLength(2);
 });
 
+test("An ended subscription's park date comes in the up report's answer; one without it changes nothing", () => {
+  const { p, notices, sec, at } = parking();
+  const parksAt = sec() + 2 * DAY;
+  p.upReported({ devices: 1 }); // an older cloud: no date, no notice
+  expect(p.noticeDueAt()).toBeUndefined();
+  p.upReported({ devices: 1, parksAt, parkNoticeAt: parksAt - DAY });
+  expect(p.noticeDueAt()).toBe((parksAt - DAY) * 1000);
+  // Woken for the notice: the up report goes out again, with or without the date; the notice is said once.
+  at(parksAt - DAY);
+  p.upReported({ devices: 1 });
+  expect(p.tick()).toBe(true);
+  p.upReported({ devices: 1, parksAt, parkNoticeAt: parksAt - DAY });
+  expect(p.tick()).toBe(false);
+  expect(notices).toEqual([PARK_NOTICE]);
+});
+
 test("No notice with parking off, past the park date, or while parked", () => {
   const { p, sec, at } = parking();
   p.used();
