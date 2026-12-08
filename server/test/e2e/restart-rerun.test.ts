@@ -147,6 +147,9 @@ test("resuming: a stale message of the person's next to a fresh one goes with it
     const asked = t.fake.mainRequests.at(-1)!.lastUser.split("</context>").at(-1)!;
     expect(asked).toContain("first, two hours ago");
     expect(asked).toContain("and now this");
+    // The old one reads as old ("tonight" was then); the fresh one as now.
+    expect(asked.match(/\(sent .*, before a restart\)\nfirst, two hours ago/)).not.toBeNull();
+    expect(asked.match(/before a restart/g)).toHaveLength(1);
     const replies = (await t.host.call("messages.list", { chatId })).messages.filter((m) => m.author === "agent");
     expect(replies.map((m) => m.error ?? "")).toEqual([""]);
   } finally {
@@ -201,7 +204,7 @@ test("resuming runs a few chats at a time, the latest active first; the others s
       ids.push(id);
       await Bun.sleep(5); // each later than the one before
     }
-    for (const _ of [1, 2, 3]) t.fake.enqueue({ text: "ok ".repeat(20), chunkDelayMs: 50 });
+    for (const _ of [1, 2]) t.fake.enqueue({ text: "ok ".repeat(20), chunkDelayMs: 50 });
     let most = 0;
     const look = setInterval(() => (most = Math.max(most, turns.busyCount())), 10);
     const done = turns.resumeQueued();
@@ -212,11 +215,15 @@ test("resuming runs a few chats at a time, the latest active first; the others s
     // Stopped as a running reply is: a later restart doesn't run it after all.
     const stopped = (await t.host.call("messages.list", { chatId: ids[0]! })).messages.at(-1)!;
     expect([stopped.author, stopped.error]).toEqual(["agent", "Stopped"]);
+    // Chat 2 started fresh while waiting: its messages just go, with no Stopped reply (that's the person's Stop).
+    await turns.startFresh(ids[1]!);
+    expect((await t.host.call("messages.list", { chatId: ids[1]! })).messages.some((m) => m.author === "agent")).toBe(false);
+    expect(chats.get(ids[1]!).busy).toBe(false);
     await done;
     clearInterval(look);
     const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
-    // The two latest start together (in either order), then the next.
-    expect([...asked.slice(0, 2).sort(), asked[2]]).toEqual(["message 3", "message 4", "message 2"]);
+    // The two latest start together (in either order); the others were stopped or started fresh meanwhile.
+    expect(asked.sort()).toEqual(["message 3", "message 4"]);
     expect(most).toBe(2);
     await turns.resumeQueued();
     expect(t.fake.mainRequests.some((r) => r.lastUser.includes("message 1"))).toBe(false);

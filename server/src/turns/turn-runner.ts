@@ -342,6 +342,8 @@ export class TurnRunner {
   /** Nothing of the chat runs any more (deleted, started fresh, a worker stopped): its queue goes too. */
   private drop(chatId: string): boolean {
     this.queues.delete(chatId);
+    // Waiting to resume: it just goes (no stopped reply: that's the person's Stop).
+    if (this.resumeWaiting.delete(chatId)) this.chats.setBusy(chatId, false);
     return this.cancel(chatId);
   }
 
@@ -1655,6 +1657,9 @@ export class TurnRunner {
         else if (p.type === "attachment") lines.push(this.attachmentLine(p, images));
       }
       if (item.kind === "system" && item.note) lines.push(item.note);
+      // Resumed after a restart from longer ago: it reads as old, not as said now ("tonight" was then).
+      if (item.message.createdAt < Date.now() - RESUME_WITHIN_MS)
+        lines.unshift(`(sent ${formatNow(tz, item.message.createdAt)}, before a restart)`);
       body.push(item.kind === "system" ? `[KrewBot] ${lines.join("\n")}` : lines.join("\n"));
     }
     const note = `<context>\n${context.join("\n\n")}\n</context>`;
@@ -1845,8 +1850,8 @@ function stuckNote(on: string, afterMs: number): string {
   return `Stopped: nothing happened for ${Math.round(afterMs / 60_000)} minutes (stuck on ${on})`;
 }
 
-function formatNow(timeZone: string): string {
-  const now = new Date();
+function formatNow(timeZone: string, at = Date.now()): string {
+  const now = new Date(at);
   try {
     return `${now.toLocaleString("en-US", { timeZone, dateStyle: "full", timeStyle: "short" })} (${timeZone})`;
   } catch {
