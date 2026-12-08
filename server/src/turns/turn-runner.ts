@@ -326,10 +326,13 @@ export class TurnRunner {
   cancel(chatId: string): boolean {
     const ctl = this.running.get(chatId);
     if (!ctl) {
-      // Waiting for its turn after a restart (resumeQueued): Stop drops what was resumed.
+      // Waiting for its turn after a restart (resumeQueued): Stop drops what was resumed, and a stopped reply says
+      // so (it answers what came before it, so a later restart doesn't resume it again).
       if (!this.resumeWaiting.delete(chatId)) return false;
       this.queues.delete(chatId);
       this.chats.setBusy(chatId, false);
+      const stopped = this.chats.addMessage(chatId, "agent", [], "complete");
+      this.chats.updateMessage({ ...stopped, error: STOPPED });
       return true;
     }
     ctl.abort();
@@ -465,17 +468,19 @@ export class TurnRunner {
     for (const chatId of this.chats.chatsByActivity()) {
       const left = this.chats.unansweredMessages(chatId);
       if (!left.length) continue;
-      // Not resumed: the person's when guests are here, and anything older than `since`.
-      const unrun = left.filter((m) => m.author === "user" && (guests || m.createdAt < since));
-      const told = unrun.filter((m) => m.createdAt >= now - RESTARTED_TOLD_MS);
-      if (told.length) {
+      // The person's resume when no guests are here (whose Mac each was isn't stored) and one is recent: then those of
+      // the last RESTARTED_TOLD_MS go with it (they wait as well); none resuming, those get a reply to send them again.
+      // KrewBot's notes resume when recent. Anything older stays as it is.
+      const told = left.filter((m) => m.author === "user" && m.createdAt >= now - RESTARTED_TOLD_MS);
+      const resumeUser = !guests && told.some((m) => m.createdAt >= since);
+      if (told.length && !resumeUser) {
         const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
         reply.status = "error";
         reply.error = RESTARTED_NOTE;
         this.chats.updateMessage(reply);
       }
       const items: QueueItem[] = left
-        .filter((m) => !unrun.includes(m) && m.createdAt >= since)
+        .filter((m) => (m.author === "user" ? resumeUser && told.includes(m) : m.createdAt >= since))
         .map((message) =>
           message.author === "user" ? { kind: "user", message, asker: this.chats.askerOf(chatId) } : { kind: "system", message },
         );

@@ -133,6 +133,27 @@ test("resuming: a stale message of the person's, or any with guests here, is ans
   }
 }, 60_000);
 
+test("resuming: a stale message of the person's next to a fresh one goes with it, in one turn", async () => {
+  const t = await startTestServer({ onMac: false });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { chats, db, turns } = t.app.services;
+    const chatId = (await t.host.call("chats.create", { title: "Both" })).chat.id;
+    const first = chats.addMessage(chatId, "user", [{ type: "text", text: "first, two hours ago" }]);
+    db.query("UPDATE messages SET created_at = ? WHERE id = ?").run(Date.now() - 2 * RESUME_WITHIN_MS, first.id);
+    chats.addMessage(chatId, "user", [{ type: "text", text: "and now this" }]);
+    await turns.resumeQueued();
+    // No ask-again (a later restart would take it for an answer to the fresh one too): one turn answers both.
+    const asked = t.fake.mainRequests.at(-1)!.lastUser.split("</context>").at(-1)!;
+    expect(asked).toContain("first, two hours ago");
+    expect(asked).toContain("and now this");
+    const replies = (await t.host.call("messages.list", { chatId })).messages.filter((m) => m.author === "agent");
+    expect(replies.map((m) => m.error ?? "")).toEqual([""]);
+  } finally {
+    await t.stop();
+  }
+}, 60_000);
+
 test("a Mac whose assistant moved to the cloud resumes neither the copy's queue nor its workers: the cloud does", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "krewbot-moved-")));
   try {
@@ -188,12 +209,17 @@ test("resuming runs a few chats at a time, the latest active first; the others s
     expect(chats.get(ids[0]!).busy).toBe(true);
     expect((await t.host.call("turn.cancel", { chatId: ids[0]! })).cancelled).toBe(true);
     expect(chats.get(ids[0]!).busy).toBe(false);
+    // Stopped as a running reply is: a later restart doesn't run it after all.
+    const stopped = (await t.host.call("messages.list", { chatId: ids[0]! })).messages.at(-1)!;
+    expect([stopped.author, stopped.error]).toEqual(["agent", "Stopped"]);
     await done;
     clearInterval(look);
     const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
     // The two latest start together (in either order), then the next.
     expect([...asked.slice(0, 2).sort(), asked[2]]).toEqual(["message 3", "message 4", "message 2"]);
     expect(most).toBe(2);
+    await turns.resumeQueued();
+    expect(t.fake.mainRequests.some((r) => r.lastUser.includes("message 1"))).toBe(false);
   } finally {
     await t.stop();
   }
