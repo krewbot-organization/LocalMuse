@@ -19,7 +19,7 @@ import { logger } from "../../core/log.ts";
 import { lowPriority } from "../../core/low-priority.ts";
 import { writeInside } from "../../core/no-links.ts";
 import { sha256Hex } from "../../core/ids.ts";
-import type { NeutralCall } from "../../permissions/guard.ts";
+import { readsUntrusted, type NeutralCall } from "../../permissions/guard.ts";
 import type { SearchResult } from "../../search/web-search.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { heldSink } from "../held-sink.ts";
@@ -411,8 +411,13 @@ class Live {
   private readonly byToolUse = new Map<string, RunningWorker>();
   /** Workers the user stopped: their `stopped` is their end, not a cut-off. */
   private readonly stopping = new Set<string>();
-  /** The main agent's other tasks (Bash commands): whose turn started each, and whether it runs in the background. */
-  private readonly commands = new Map<string, { person: string | undefined; title: string; background: boolean }>();
+  /**
+   * The main agent's other tasks (Bash commands): whose turn started each, whether it runs in the background, and
+   * whether it reads from outside (a curl or wget, as the guard sees it).
+   */
+  private readonly commands = new Map<string, { person: string | undefined; title: string; background: boolean; untrusted: boolean }>();
+  /** The main agent's allowed calls that read from outside, by tool call id: a command they start is marked so. */
+  private readonly fromOutside = new Set<string>();
   /** Background tasks ended and not yet in a model call: Claude Code adds their results to the main agent's next one. */
   private ended: BackgroundResult[] = [];
   /** Results a model call took with no turn of ours: the reply it starts (a wake) carries them. */
@@ -481,7 +486,8 @@ class Live {
     // Another person's reply (or several people's) isn't this turn's: it's stopped, nothing shown, and its results
     // are answered apart, each in a turn of its person's (this one's in this turn).
     if (w && (w.split || (w.person !== undefined && w.person !== req.asker))) {
-      this.workers?.during(w.results, req.asker);
+      // A split one's were answered apart as it woke.
+      if (!w.split) this.workers?.during(w.results, req.asker);
       if (this.cur === w) this.stop(w);
       await w.done;
       if (req.live?.wake || req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
@@ -652,7 +658,8 @@ class Live {
       this.running.set(m.task_id, w);
       this.byToolUse.set(m.tool_use_id, w);
     } else if (m.subtype === "task_started" && !m.parent_task_id) {
-      this.commands.set(m.task_id, { person: this.cur?.person, title: m.description, background: !!m.is_backgrounded });
+      const untrusted = !!m.tool_use_id && this.fromOutside.delete(m.tool_use_id);
+      this.commands.set(m.task_id, { person: this.cur?.person, title: m.description, background: !!m.is_backgrounded, untrusted });
     } else if (m.subtype === "task_updated" && m.patch.is_backgrounded) {
       const c = this.commands.get(m.task_id);
       if (c) c.background = true;
@@ -663,7 +670,7 @@ class Live {
       if (c) {
         this.commands.delete(m.task_id);
         if (!c.background || m.ambient || this.ending) return;
-        this.ended.push({ taskId: m.task_id, person: c.person });
+        this.ended.push({ taskId: m.task_id, person: c.person, ...(c.untrusted ? { untrusted: true } : {}) });
         this.workers?.commandEnded?.({ taskId: m.task_id, title: c.title, summary: m.summary, person: c.person });
         return;
       }
@@ -837,6 +844,7 @@ class Live {
     const call = toNeutralCall(input.tool_name, input.tool_input as Record<string, unknown>, req.cwd);
     const d = await (w?.guard ?? req.guard)({ chatId, toolCallId: input.tool_use_id, rawName: input.tool_name, call });
     if (d.decision === "allow") {
+      if (!w && call.kind === "bash" && readsUntrusted(call)) this.fromOutside.add(input.tool_use_id);
       if (input.tool_name.startsWith("mcp__krewbot__")) {
         // Always set here, so a value the model wrote itself never reaches the server.
         const { [WORKER_ARG]: _, ...rest } = input.tool_input as Record<string, unknown>;

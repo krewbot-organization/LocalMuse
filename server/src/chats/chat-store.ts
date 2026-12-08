@@ -27,7 +27,8 @@ interface MessageRow {
   chat_id: string;
   author: Author;
   created_at: number;
-  status: Message["status"];
+  /** "taken": a hidden message a running turn took (markTaken). */
+  status: Message["status"] | "taken";
   parts: string;
   error: string | null;
   client_msg_id?: string | null;
@@ -364,9 +365,14 @@ export class ChatStore {
     return this.getMessage(id);
   }
 
-  /** Removes a hidden message the agent was told otherwise (a running turn took it): a restart doesn't resume it. */
+  /** Removes a hidden message (one saved again after a reply, so a restart still resumes it). */
   deleteHiddenMessage(id: string): boolean {
     return this.db.query("DELETE FROM messages WHERE id = ? AND hidden = 1").run(id).changes > 0;
+  }
+
+  /** A hidden message a running turn took: kept in the chat's history (seeds), but a restart doesn't resume it. */
+  markTaken(id: string): void {
+    this.db.query("UPDATE messages SET status = 'taken' WHERE id = ? AND hidden = 1").run(id);
   }
 
   /** Persist the message's current parts and publish it. Used for streaming updates and completion. */
@@ -477,7 +483,7 @@ export class ChatStore {
         continue;
       }
       if (m.author === "agent" || m.parts.some((p) => p.type === "card" && p.card === "started_fresh")) break;
-      if (m.author === "user" || row.hidden)
+      if (m.author === "user" || (row.hidden && row.status !== "taken"))
         left.unshift({
           message: m,
           ...(row.sender !== null ? { sender: row.sender } : {}),
@@ -702,7 +708,7 @@ function toMessage(row: MessageRow): Message {
     chatId: row.chat_id,
     author: row.author,
     createdAt: row.created_at,
-    status: row.status,
+    status: row.status === "taken" ? "complete" : row.status,
     parts: JSON.parse(row.parts),
   };
   if (row.error) m.error = row.error;

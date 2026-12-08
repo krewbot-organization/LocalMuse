@@ -98,6 +98,8 @@ export interface WorkerHost {
 export interface BackgroundResult {
   taskId: string;
   person?: string;
+  /** A background command's that reads from outside (a curl or wget): the turn it goes into has read from outside. */
+  untrusted?: boolean;
 }
 
 export interface StartedWorker {

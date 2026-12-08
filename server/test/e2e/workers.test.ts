@@ -732,4 +732,37 @@ describe("workers", () => {
     }
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 30_000);
+
+  test("a split wake's results, answered apart as it woke, aren't answered apart again when a runner turn stops it", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Split" });
+    await t.ask(chat.id, "hi");
+    const runner = t.app.services.turns as unknown as { workerHost(chatId: string, engine: string): object; apartEarly: Set<string> };
+    const workers = runner.workerHost(chat.id, "claude");
+    const results = [
+      { taskId: "owner's", person: "" },
+      { taskId: "guest's", person: "guest-account" },
+    ];
+    const cancelled = { ok: false, cancelled: true, error: "Cancelled" };
+    const req = { chatId: chat.id, signal: new AbortController().signal, asker: "", live: { wake: true } } as unknown as TurnRequest;
+    const sink = { textDelta: () => {} } as unknown as TurnSink;
+
+    // Claude Code.
+    const proto = Object.getPrototypeOf(lives().get(chat.id)) as { turn(req: TurnRequest, sink: TurnSink): Promise<unknown> };
+    const wake = { person: undefined, results, split: true, done: Promise.resolve(cancelled) };
+    const claude = Object.assign(Object.create(proto) as object, { unclaimed: wake, cur: wake, workers, stop: () => {} });
+    expect(await proto.turn.call(claude, req, sink)).toEqual(cancelled);
+    expect([...runner.apartEarly].filter((k) => k.startsWith(`${chat.id} `))).toEqual([]);
+
+    // OpenCode.
+    const w = { results, split: true, held: heldSink(), ended: Promise.resolve(cancelled) };
+    const opencode = Object.assign(Object.create(OpenCodeEngine.prototype) as OpenCodeEngine, {
+      running: { client: { session: { interrupt: () => Promise.resolve() } } },
+      chats: new Map([["main", { chatId: chat.id, sessionId: "main", wake: w, req: { live: { workers } } }]]),
+      turns: new Map(),
+      maybeIdle: () => {},
+    }) as { runTurn(req: TurnRequest, sink: TurnSink): Promise<unknown> };
+    expect(await opencode.runTurn(req, sink)).toEqual(cancelled);
+    expect([...runner.apartEarly].filter((k) => k.startsWith(`${chat.id} `))).toEqual([]);
+    await t.host.call("chats.delete", { chatId: chat.id });
+  }, 30_000);
 });

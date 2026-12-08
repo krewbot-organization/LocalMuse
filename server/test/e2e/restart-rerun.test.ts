@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { kvSet } from "../../src/db/database.ts";
 import { MOVED_KEY } from "../../src/migration/migration.ts";
 import { RESTARTED_NOTE } from "../../src/chats/chat-store.ts";
+import type { Message } from "../../src/protocol/models.ts";
 import type { TurnRequest } from "../../src/runtime/types.ts";
 import { RESTARTED_TOLD_MS, RESUME_WITHIN_MS } from "../../src/turns/turn-runner.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
@@ -476,28 +477,79 @@ test(
 );
 
 test(
-  "a background command's end: what it printed is from outside, as a worker's report",
+  "a background command that reads from outside marks the turn its result goes into; a local one doesn't",
   () =>
     resultsChat(async ({ t, chatId, host, ownersTurn }) => {
       const { approvals } = t.app.services;
       await ownersTurn();
+      host.commandEnded({ taskId: "Build", title: "Build", summary: "x", person: "" });
+      host.during([{ taskId: "Build", person: "" }], "");
       expect(approvals.afterUntrusted(chatId)).toBe(false);
-      host.commandEnded({ taskId: "Count", title: "Count", summary: "x", person: "" });
+      host.commandEnded({ taskId: "Fetch", title: "Fetch", summary: "x", person: "" });
+      expect(approvals.afterUntrusted(chatId)).toBe(false);
+      host.during([{ taskId: "Fetch", person: "", untrusted: true }], "");
       expect(approvals.afterUntrusted(chatId)).toBe(true);
     }),
   60_000,
 );
 
+test("a background curl's result marks the reply it wakes; a local command's, in an owner-only chat, doesn't", async () => {
+  const t = await startTestServer({ onMac: false, keepOpenMs: 30_000 });
+  try {
+    await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const { approvals, turns } = t.app.services;
+    for (const [command, fromOutside] of [
+      ["sleep 3; echo built", false],
+      ["sleep 3; curl -s -m 2 https://news.invalid/today", true],
+    ] as const) {
+      const chatId = (await t.host.call("chats.create", { title: "Background" })).chat.id;
+      t.fake.enqueue(
+        { tools: [{ name: "Bash", input: { command, description: "Run", run_in_background: true } }] },
+        { text: "Started it." },
+        { text: "It's done." },
+      );
+      turns.send(chatId, "run it in the background", [], undefined, undefined, undefined, undefined, "");
+      await turns.idle(chatId);
+      // A next message starts clean (the curl's start marked its own turn).
+      approvals.newTurn(chatId);
+      const n = t.fake.mainRequests.length;
+      await until("the wake's reply", () => t.fake.mainRequests.slice(n).some((r) => r.lastUser.includes("<task-notification>")), 15_000);
+      await turns.idle(chatId);
+      expect(approvals.afterUntrusted(chatId)).toBe(fromOutside);
+    }
+  } finally {
+    await t.stop();
+  }
+}, 90_000);
+
 test(
-  "a background command's result put into its person's turn running then is answered there: a restart doesn't resume it",
+  "results put into their person's turn running then are answered there: a restart doesn't resume them; seeds keep them",
   () =>
-    resultsChat(async ({ t, chatId, host, ownersTurn }) => {
+    resultsChat(async ({ t, chatId, host, start, ownersTurn }) => {
       const { chats, turns } = t.app.services;
       await ownersTurn();
+      start("", "Owner's").end("completed", "done");
       host.commandEnded({ taskId: "Count", title: "Count", summary: "x", person: "" });
-      host.during([{ taskId: "Count", person: "" }], "");
+      host.during(
+        [
+          { taskId: "Owner's", person: "" },
+          { taskId: "Count", person: "" },
+        ],
+        "",
+      );
       await turns.idle(chatId);
-      expect(chats.unansweredMessages(chatId).filter(({ message }) => textOf(message).includes('background command "Count"'))).toEqual([]);
+      const notes = ['The worker "Owner\'s" finished', 'The background command "Count"'];
+      const has = (ms: Message[], what: string) => ms.some((m) => textOf(m).includes(what));
+      for (const what of notes) {
+        expect(
+          has(
+            chats.unansweredMessages(chatId).map(({ message }) => message),
+            what,
+          ),
+        ).toBe(false);
+        // The chat's only copy: a new engine session is briefed with it.
+        expect(has(chats.messagesBetween(chatId, undefined, chats.lastMessageId(chatId)! + "~"), what)).toBe(true);
+      }
     }),
   60_000,
 );

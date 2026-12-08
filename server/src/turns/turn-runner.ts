@@ -939,8 +939,6 @@ export class TurnRunner {
         if (!this.chats.exists(chatId)) return;
         const text = `The background command "${c.title}" ended: ${c.summary}`;
         this.keepResult(chatId, c.taskId, this.chats.addHiddenMessage(chatId, "system", [{ type: "text", text }], c.person), c.person);
-        // What it printed is from outside, as a worker's report is.
-        this.approvals.readUntrusted(chatId);
       },
       // Its reply is the person's whose results it carries (security #15); a removed guest's is stopped (drainHeld).
       // It goes first: the next turn takes the reply the engine started, so no other person's turn may come before
@@ -955,24 +953,29 @@ export class TurnRunner {
         const [asker] = people;
         this.enqueue(chatId, { kind: "wake", ...(asker !== undefined ? { asker } : {}) }, true);
       },
+      // A command's that read from outside (a curl or wget): what the turn sends out asks first, as after a foreground one.
       taken: (results) => {
         for (const r of results) this.resultNotes.delete(`${chatId} ${r.taskId}`);
+        if (results.some((r) => r.untrusted)) this.approvals.readUntrusted(chatId);
       },
       // Into a turn of the same person's (or no one's results): answered there, so its note isn't resumed after a
-      // restart. Another person's (put into it, or kept out of it): answered in a turn of theirs, after it; one put
-      // into this turn, what it read is from outside, so what this turn sends out asks first.
+      // restart (a command's that read from outside: what this turn sends out asks first). Another person's (put into
+      // it, or kept out of it): answered in a turn of theirs, after it; one put into this turn, what it read is from
+      // outside, so what this turn sends out asks first.
       during: (results, person) => {
         const apart = results.filter((r) => r.person !== undefined && r.person !== person);
-        for (const r of results) {
-          if (apart.includes(r)) continue;
-          const note = this.resultNotes.get(`${chatId} ${r.taskId}`);
-          this.resultNotes.delete(`${chatId} ${r.taskId}`);
-          if (note) this.chats.deleteHiddenMessage(note.message.id);
-        }
-        if (apart.length) this.approvals.readUntrusted(chatId);
+        for (const r of results) if (!apart.includes(r)) this.took(chatId, r.taskId);
+        if (apart.length || results.some((r) => r.untrusted)) this.approvals.readUntrusted(chatId);
         this.answerApart(chatId, apart);
       },
     };
+  }
+
+  /** A turn took a result: its note stays in the chat's history (seeds) but isn't resumed after a restart. */
+  private took(chatId: string, taskId: string) {
+    const note = this.resultNotes.get(`${chatId} ${taskId}`);
+    this.resultNotes.delete(`${chatId} ${taskId}`);
+    if (note) this.chats.markTaken(note.message.id);
   }
 
   /** A background task's result note, kept until the main agent's model call takes it. */

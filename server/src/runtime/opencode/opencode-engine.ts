@@ -487,7 +487,8 @@ export class OpenCodeEngine implements ModelRuntime {
       chat.req.live?.workers?.taken(w.results ?? []);
       return this.follow(chat, w, req, sink);
     }
-    chat.req.live?.workers?.during(w.results ?? [], req.asker);
+    // A split one's were answered apart as it woke.
+    if (!w.split) chat.req.live?.workers?.during(w.results ?? [], req.asker);
     if (!w.over) void this.running?.client.session.interrupt({ sessionID: chat.sessionId }).catch(() => {});
     try {
       await Promise.race([w.ended, stopped(req.signal)]);
