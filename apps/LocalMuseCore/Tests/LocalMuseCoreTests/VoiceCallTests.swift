@@ -197,7 +197,7 @@ final class VoiceCallTests: XCTestCase {
         s.hostedForTests = true
         s.hostedWakeGrace = 1 // still connecting: the connection gives up after this
         let r = await VoiceCallController.answered(approve: true) { try await s.decide(7, approve: true, within: 0.2) }
-        XCTAssertEqual(r.line, "I couldn't answer that. \(ConnectionError.unreachable("").localizedDescription)", "not \"didn't answer in time\"")
+        XCTAssertEqual(r.line, "Your assistant is still waking up. Answer again in a moment.", "not \"didn't answer in time\"")
         XCTAssertFalse(r.decided)
     }
 
@@ -233,6 +233,36 @@ final class VoiceCallTests: XCTestCase {
         try await eventually(5, "approved") { status() == .approved }
     }
 
+    /// The connection drops while a voice answer is on its way (it reached the assistant, its reply is lost): it's
+    /// withdrawn like a late one, so the call never says it couldn't while the card ends up approved.
+    @MainActor
+    func testAVoiceAnswerWhoseConnectionDropsIsWithdrawnNotCouldnt() async throws {
+        let server = try TestServer()
+        defer { server.stop() }
+        let s = Session(credentials: server.hostCredentials)
+        s.start()
+        defer { s.stop() }
+        try await eventually(15, "connected") { s.isConnected }
+        let chat = try await s.createChat(title: "Call")
+        try await s.send("run:git push origin main", in: chat.id)
+        try await eventually(60, "the card") { !s.pendingApprovals.isEmpty }
+        let id = try XCTUnwrap(s.pendingApprovals.first?.id)
+
+        s.decideReplyLatency = 1.5
+        let dropped = Task { @MainActor in
+            // The card's event is lost with the connection too: only the withdrawal tells.
+            await VoiceCallController.answered(approve: true, stored: { nil }) { try await s.decide(id, approve: true, within: 5) }
+        }
+        try await Task.sleep(nanoseconds: 700_000_000) // the yes has reached the assistant; its reply hasn't come back
+        s.connection?.close()
+        let r = await dropped.value
+        XCTAssertFalse(r.line.hasPrefix("I couldn't"), r.line)
+        XCTAssertEqual(r.line, "Okay.")
+        XCTAssertTrue(r.decided)
+        let onServer = try await s.connectedNow().approvals(pendingOnly: false).first { $0.id == id }?.status
+        XCTAssertEqual(onServer, .approved)
+    }
+
     /// A late answer the server can't withdraw: an older server (no approvals.withdraw) says it couldn't at once, as
     /// before; one that already counted says "Okay."; no answer to the withdrawal either is never "couldn't".
     @MainActor
@@ -254,7 +284,7 @@ final class VoiceCallTests: XCTestCase {
         let silent = await VoiceCallController.answered(approve: true) {
             _ = try await Session.withdrawLate(0.1, retry: { tries += 1 }) { try await Task.sleep(nanoseconds: 30_000_000_000); return approved }
         }
-        XCTAssertEqual(tries, 3)
+        XCTAssertEqual(tries, 2, "the withdrawal's time is capped: a call waits at most about 45 s for an answer")
         XCTAssertEqual(silent.line, "Your assistant isn't answering, so I can't tell yet if that went through.")
         XCTAssertFalse(silent.decided, "it can be answered again")
     }
@@ -286,7 +316,7 @@ final class VoiceCallTests: XCTestCase {
         let started = Date()
         let r = await VoiceCallController.answered(approve: true) { try await s.decide(7, approve: true, within: 0.5) }
         XCTAssertLessThan(Date().timeIntervalSince(started), 5, "not the whole wake")
-        XCTAssertEqual(r.line, "I couldn't answer that. \(ConnectionError.unreachable("").localizedDescription)")
+        XCTAssertEqual(r.line, "Your assistant is still waking up. Answer again in a moment.")
         XCTAssertFalse(r.decided)
     }
 
