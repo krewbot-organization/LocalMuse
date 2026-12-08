@@ -23,12 +23,24 @@ struct RailIcon: View {
     var shortcut: String? = nil
     let action: () -> Void
     @State private var hovering = false
+    /// Counts hovers: each one wiggles the icon once, as Muse's do.
+    @State private var wiggles = 0
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(selected ? MuseTheme.ink : .secondary)
+                .keyframeAnimator(initialValue: 0.0, trigger: wiggles) { icon, angle in
+                    icon.rotationEffect(.degrees(angle))
+                } keyframes: { _ in
+                    KeyframeTrack {
+                        SpringKeyframe(-14, duration: 0.12)
+                        SpringKeyframe(9, duration: 0.12)
+                        SpringKeyframe(-4, duration: 0.1)
+                        SpringKeyframe(0, duration: 0.12)
+                    }
+                }
                 .frame(width: 40, height: 40)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(selected ? MuseTheme.wash : hovering ? MuseTheme.wash.opacity(0.5) : .clear))
@@ -38,7 +50,10 @@ struct RailIcon: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onHover { on in
+            hovering = on
+            if on && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { wiggles += 1 }
+        }
         .hoverTip(title, shortcut: shortcut, edge: .trailing)
         .accessibilityLabel(badge > 0 ? "\(title), \(badge)" : title)
         .accessibilityAddTraits(selected ? .isSelected : [])
