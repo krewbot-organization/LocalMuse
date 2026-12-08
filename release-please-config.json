@@ -1,5 +1,8 @@
 {
   "packages": {
-    ".": { "release-type": "simple" }
+    ".": {
+      "release-type": "simple",
+      "versioning": "always-bump-patch"
+    }
   }
 }
