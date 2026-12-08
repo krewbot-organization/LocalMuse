@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kvSet } from "../../src/db/database.ts";
 import { MOVED_KEY } from "../../src/migration/migration.ts";
-import { RESTARTED_NOTE, RESUME_WITHIN_MS } from "../../src/turns/turn-runner.ts";
+import { RESTARTED_NOTE } from "../../src/chats/chat-store.ts";
+import { RESTARTED_TOLD_MS, RESUME_WITHIN_MS } from "../../src/turns/turn-runner.ts";
 import { REAL_TOKEN, startTestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
@@ -100,12 +101,27 @@ test("resuming: a stale message of the person's, or any with guests here, is ans
     const recent = (await t.host.call("chats.create", { title: "Recent" })).chat.id;
     chats.addMessage(recent, "user", [{ type: "text", text: "a guest's follow-up" }]);
     chats.addHiddenMessage(recent, "system", [{ type: "text", text: "#4 approved, do it now" }]);
+    // Days old: left as it is, nothing posted (an old chat suddenly answered with an error would look broken).
+    const ancient = (await t.host.call("chats.create", { title: "Ancient" })).chat.id;
+    const long = chats.addMessage(ancient, "user", [{ type: "text", text: "a question from last month" }]);
+    db.query("UPDATE messages SET created_at = ? WHERE id = ?").run(Date.now() - RESTARTED_TOLD_MS - 60_000, long.id);
+    // A second restart before a note resumed past the ask-again reply ran: the note still runs.
+    const again = (await t.host.call("chats.create", { title: "Again" })).chat.id;
+    aged(chats.addMessage(again, "user", [{ type: "text", text: "asked before the first restart" }]).id);
+    chats.addHiddenMessage(again, "system", [{ type: "text", text: 'The worker "Flights" finished.' }]);
+    const asked1 = chats.addMessage(again, "agent", [], "streaming");
+    chats.updateMessage({ ...asked1, status: "error", error: RESTARTED_NOTE });
     (turns as unknown as { env: { guestsHere: () => boolean } }).env.guestsHere = () => true;
     await turns.resumeQueued();
+    expect((await t.host.call("messages.list", { chatId: ancient })).messages.map((m) => m.author)).toEqual(["user"]);
+    const againReplies = (await t.host.call("messages.list", { chatId: again })).messages.filter((m) => m.author === "agent");
+    expect(againReplies.map((m) => m.error ?? "")).toEqual([RESTARTED_NOTE, ""]); // no second ask-again
     const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)).join("\n");
     expect(asked).toContain('The worker "Prices" finished.');
     expect(asked).toContain("#4 approved, do it now");
-    for (const gone of ["an old question", "weeks ago", "a guest's follow-up"]) expect(asked).not.toContain(gone);
+    expect(asked).toContain('The worker "Flights" finished.');
+    for (const gone of ["an old question", "weeks ago", "a guest's follow-up", "last month", "before the first restart"])
+      expect(asked).not.toContain(gone);
     for (const chatId of [stale, recent]) {
       const replies = (await t.host.call("messages.list", { chatId })).messages.filter((m) => m.author === "agent");
       // The ask-again reply first: the note's reply doesn't silently stand for the person's message.

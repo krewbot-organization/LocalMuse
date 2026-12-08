@@ -6,7 +6,7 @@ import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
 import type { Approvals } from "../approvals/approvals.ts";
-import { STOPPED, type ChatStore } from "../chats/chat-store.ts";
+import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
@@ -222,8 +222,8 @@ const STARTING_MS = 60_000;
 export const RESUME_WITHIN_MS = 60 * 60_000;
 /** Chats resumed at once after a restart. */
 const RESUME_AT_ONCE = 2;
-/** What a person's message left unanswered by a restart, and not run after it, gets as its reply. */
-export const RESTARTED_NOTE = "KrewBot restarted before answering this. Send it again.";
+/** A person's message left unanswered by a restart and not resumed is told so only this recent: older ones stay as they are. */
+export const RESTARTED_TOLD_MS = 24 * 60 * 60_000;
 /** Scheduled results landing this close together reach the chat's agent once, together. */
 const RESULT_WINDOW_MS = 60_000;
 /** How a scheduled run ends its report: its Schedules row's words, and whether it's worth telling. */
@@ -453,7 +453,8 @@ export class TurnRunner {
    * At start: what was queued and never answered before the last stop (the queue lives in memory) runs now, as if
    * nothing happened, the chat busy meanwhile: what was sent in the last RESUME_WITHIN_MS (older is stale: an approval
    * Stopped weeks ago), RESUME_AT_ONCE chats at a time (a small machine), the latest active first. A person's message
-   * that doesn't run (stale; or, with guests here, whose Mac it was isn't stored) gets a reply saying to send it again.
+   * that doesn't run (stale; or, with guests here, whose Mac it was isn't stored) gets a reply saying to send it again,
+   * if it's from the last RESTARTED_TOLD_MS (an old chat suddenly answered with an error would look broken).
    * Queued at once, so a message sent meanwhile runs with them, after them. Again after another restart, until a reply
    * answers it.
    */
@@ -464,8 +465,10 @@ export class TurnRunner {
     for (const chatId of this.chats.chatsByActivity()) {
       const left = this.chats.unansweredMessages(chatId);
       if (!left.length) continue;
+      // Not resumed: the person's when guests are here, and anything older than `since`.
       const unrun = left.filter((m) => m.author === "user" && (guests || m.createdAt < since));
-      if (unrun.length) {
+      const told = unrun.filter((m) => m.createdAt >= now - RESTARTED_TOLD_MS);
+      if (told.length) {
         const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
         reply.status = "error";
         reply.error = RESTARTED_NOTE;

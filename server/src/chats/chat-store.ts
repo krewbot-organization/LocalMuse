@@ -36,6 +36,8 @@ interface MessageRow {
 export const MAIN_CHAT_TITLE = "Main";
 /** A stopped reply's note (on the message's `error`, with status complete). */
 export const STOPPED = "Stopped";
+/** The reply to a person's message a restart left unanswered and didn't resume (TurnRunner.resumeQueued). */
+export const RESTARTED_NOTE = "KrewBot restarted before answering this. Send it again.";
 
 /**
  * Engine-neutral chat storage (design §5, §6): chats, messages with parts, unread state, full-text
@@ -408,10 +410,17 @@ export class ChatStore {
       MessageRow & { hidden: number }
     >;
     const left: Message[] = [];
+    // Past a restart's ask-again reply only hidden notes are left: it answered the person's messages before it, not
+    // the notes resumed after it posted (a second restart before they ran).
+    let askedAgain = false;
     for (const row of rows) {
       const m = toMessage(row);
+      if (m.author === "agent" && m.error === RESTARTED_NOTE) {
+        askedAgain = true;
+        continue;
+      }
       if (m.author === "agent" || m.parts.some((p) => p.type === "card" && p.card === "started_fresh")) break;
-      if (m.author === "user" || row.hidden) left.unshift(m);
+      if ((m.author === "user" && !askedAgain) || row.hidden) left.unshift(m);
     }
     return left;
   }
