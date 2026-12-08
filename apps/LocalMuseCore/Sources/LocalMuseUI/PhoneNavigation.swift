@@ -1,7 +1,7 @@
 // The iPhone's navigation, as Muse's (owner, 2026-12-02; design §16): a floating bar of icons at the bottom (Chat,
 // Feed, To-do, Library); at the top of every tab ≡ (the drawer), the assistant's face and name (its panel, a
 // full-screen sheet: AssistantPanelViews.swift) and the page's own button; the drawer has the tabs, the Spaces, the
-// side chats, the other assistants and Add an assistant, with Settings, Search and New chat at its foot.
+// side chats, the other assistants and Add an assistant (and Ideas after Feed, while that alpha is on), with Settings, Search and New chat at its foot.
 #if os(iOS)
 import LocalMuseCore
 import SwiftUI
@@ -137,6 +137,11 @@ struct PhoneDrawer<ChatMenu: View>: View {
                             }
                             // A long press on the main chat offers Start fresh.
                             if t == .chat, let main = session.mainChat { tabRow.contextMenu { menu(main) } } else { tabRow }
+                            // Ideas is alpha (ideas.md, 2026-12-06): with the tabs, right after Feed (the tab bar keeps
+                            // its four); no row at all while it's off. It opens as a page over the tabs, as Friends does.
+                            if t == .feed, session.ideasGate.showsIdeasRow {
+                                row("Ideas", symbol: "lightbulb", id: "drawer.ideas") { open(.ideas) }
+                            }
                         }
                         divider
                         // Muse's: each Space (pinned first), then Create a space; all of them are in the Library too.

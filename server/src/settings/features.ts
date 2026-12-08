@@ -30,6 +30,12 @@ export const ALPHA_FEATURES = [
     title: "Local models on 16 and 24 GB Macs",
     description: "Lets an Apple Silicon Mac with 16 or 24 GB of memory run a model on the Mac. It may be slow.",
   },
+  {
+    // Ideas (docs/localmuse/ideas.md): a daily pass proposes things the assistant can build or do for you.
+    id: "ideas",
+    title: "Ideas",
+    description: "Things your assistant offers to build or do for you, written for you each morning.",
+  },
 ] as const satisfies readonly AlphaFeature[];
 
 export type AlphaId = (typeof ALPHA_FEATURES)[number]["id"];
@@ -61,3 +67,6 @@ export const VOICE_CALLS_OFF = "Voice calls is an alpha feature: turn it on in S
 
 /** What's said where Friends is asked for while it's off (the apps say the same, with a button to Settings). */
 export const FRIENDS_OFF = "Friends is an alpha feature: turn it on in Settings → Alpha features.";
+
+/** What's said where Ideas is asked for while it's off (ideas.md). */
+export const IDEAS_OFF = "Ideas is an alpha feature: turn it on in Settings → Alpha features.";

@@ -285,6 +285,8 @@ export class TurnRunner {
     via?: "call",
     /** The sending device's account (Account.macAccount): its turn's Mac tools run on that account's Mac (security #15). */
     asker = "",
+    /** Sent by an idea's Let's do it (ideas.md): the message names it. */
+    ideaId?: string,
   ): Message {
     if (this.frozen) throw RpcError.conflict(this.frozen);
     const parts: Part[] = [];
@@ -294,7 +296,7 @@ export class TurnRunner {
     }
     if (text.trim()) parts.push({ type: "text", text });
     if (!parts.length) throw new Error("Empty message");
-    const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId);
+    const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId, ideaId);
     if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
     if (platform) this.env.sawPlatform?.(platform);
     this.enqueue(chatId, { kind: "user", message, timeZone, asker, ...(via ? { via } : {}) });
@@ -517,7 +519,12 @@ export class TurnRunner {
               // (OpenCode) switches every other tool off for the turn.
               ...(t.onlyTools
                 ? { bare: true, hiddenTools: this.mcp.catalogExcept(t.onlyTools) }
-                : { hiddenTools: [...this.mcp.hiddenFor(t.chatId), ...(t.krewbotTools ? this.mcp.notIn(t.krewbotTools) : [])] }),
+                : {
+                    // A pass's own tools (passOnly) stay on for the pass that names them.
+                    hiddenTools: [...this.mcp.hiddenFor(t.chatId), ...(t.krewbotTools ? this.mcp.notIn(t.krewbotTools) : [])].filter(
+                      (n) => !t.krewbotTools?.has(n),
+                    ),
+                  }),
               ...(t.stateDir ? { stateDir: t.stateDir } : {}),
               ...(t.resume ? { sessionId: t.resume.sessionId } : {}),
               modelEndpoint: this.env.modelEndpoint(),

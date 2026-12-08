@@ -44,6 +44,10 @@ public enum ServerEvent: Sendable {
     case friendMessage(FriendMessage)
     /// A conversation with a friend's assistant started or moved on (a side chat: friends.md).
     case friendConversation(FriendConversation)
+    /// An idea was written, started, dismissed or retired (ideas.md, alpha).
+    case ideaUpserted(Idea)
+    /// An idea is gone from the list.
+    case ideaDeleted(String)
     /// Text streamed into a reply's part; `offset` is where it goes (the part's UTF-16 length before it).
     case partDelta(chatId: String, messageId: String, partIndex: Int, offset: Int?, text: String)
     case approvalReminder(Approval, ReminderReason)
@@ -83,7 +87,7 @@ public struct EventEnvelope: Decodable, Sendable {
         case type, seq, chat, chatId, message, approval, device, deviceId, info, messageId, partIndex, offset, text, reason
         case schedule, scheduleId, item, itemId, account, accountId, post, postId, lastSeenAt, connector, connectorId
         case browser, browserId, data, width, height, callId, tool, args, addresses, fingerprint, space, stateOnly, name
-        case connections, always, status, asks, worker, workerId, friend, conversation
+        case connections, always, status, asks, worker, workerId, friend, conversation, idea, ideaId
     }
 
     public init(from decoder: Decoder) throws {
@@ -129,6 +133,8 @@ public struct EventEnvelope: Decodable, Sendable {
         case "friend.upserted": event = .friendUpserted(try c.decode(Friend.self, forKey: .friend))
         case "friend.message": event = .friendMessage(try c.decode(FriendMessage.self, forKey: .message))
         case "friend.conversation": event = .friendConversation(try c.decode(FriendConversation.self, forKey: .conversation))
+        case "idea.upserted": event = .ideaUpserted(try c.decode(Idea.self, forKey: .idea))
+        case "idea.deleted": event = .ideaDeleted(try c.decode(String.self, forKey: .ideaId))
         case "library.changed": event = .libraryChanged
         case "server.moved": event = .serverMoved(addresses: try c.decode([String].self, forKey: .addresses), fingerprint: try c.decode(String.self, forKey: .fingerprint))
         case "server.deleted": event = .serverDeleted

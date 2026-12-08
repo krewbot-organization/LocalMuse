@@ -1,0 +1,100 @@
+[
+  {
+    "id": "idea_0mw7idea01abcdefghijkl",
+    "kind": "personal",
+    "emoji": "⚽",
+    "title": "I can add kickoff times to your Serie A Space",
+    "summary": "Each match day, with the channel it's on, so you never miss one.",
+    "howItWorks": "I update your Serie A Space every Monday with the week's kickoffs and remind you an hour before Inter plays.",
+    "parts": [
+      {
+        "kind": "space",
+        "title": "Serie A",
+        "detail": "Kickoff times and channels for the week"
+      },
+      {
+        "kind": "schedule",
+        "title": "Match reminders",
+        "detail": "An hour before each Inter match"
+      }
+    ],
+    "state": "new",
+    "expiresAt": 1794700000000,
+    "createdAt": 1794200000000,
+    "updatedAt": 1794200000000
+  },
+  {
+    "id": "catalog:inbox-plan",
+    "kind": "catalog",
+    "section": "Mail and calendar",
+    "emoji": "📬",
+    "title": "I can turn your inbox into a plan for the day",
+    "summary": "I read what came in, put what needs you in To-do and draft the replies for you to check.",
+    "howItWorks": "I go through your recent mail, add what needs an answer or an action to your To-do, and save draft replies in your mailbox. Nothing is sent without you.",
+    "parts": [
+      {
+        "kind": "todo",
+        "title": "What needs you",
+        "detail": "Replies, payments and deadlines from your mail"
+      },
+      {
+        "kind": "email",
+        "title": "Draft replies",
+        "detail": "Saved as drafts in your mailbox, never sent"
+      }
+    ],
+    "state": "new"
+  },
+  {
+    "id": "catalog:inbox-plan",
+    "kind": "catalog",
+    "section": "Mail and calendar",
+    "emoji": "📬",
+    "title": "I can turn your inbox into a plan for the day",
+    "summary": "I read what came in, put what needs you in To-do and draft the replies for you to check.",
+    "howItWorks": "I go through your recent mail, add what needs an answer or an action to your To-do, and save draft replies in your mailbox. Nothing is sent without you.",
+    "parts": [
+      {
+        "kind": "todo",
+        "title": "What needs you",
+        "detail": "Replies, payments and deadlines from your mail"
+      },
+      {
+        "kind": "email",
+        "title": "Draft replies",
+        "detail": "Saved as drafts in your mailbox, never sent"
+      }
+    ],
+    "state": "started",
+    "chatId": "0mh8x2k1a0abcdefghijkl",
+    "startedAt": 1794207200000,
+    "createdAt": 1794207200000,
+    "updatedAt": 1794207200000
+  },
+  {
+    "id": "idea_0mw7idea01abcdefghijkl",
+    "kind": "personal",
+    "emoji": "⚽",
+    "title": "I can add kickoff times to your Serie A Space",
+    "summary": "Each match day, with the channel it's on, so you never miss one.",
+    "howItWorks": "I update your Serie A Space every Monday with the week's kickoffs and remind you an hour before Inter plays.",
+    "parts": [
+      {
+        "kind": "space",
+        "title": "Serie A",
+        "detail": "Kickoff times and channels for the week"
+      },
+      {
+        "kind": "schedule",
+        "title": "Match reminders",
+        "detail": "An hour before each Inter match"
+      }
+    ],
+    "state": "dismissed",
+    "expiresAt": 1794700000000,
+    "createdAt": 1794200000000,
+    "updatedAt": 1794207200000,
+    "feedback": "too_specific",
+    "feedbackText": "I only follow Inter"
+  }
+]

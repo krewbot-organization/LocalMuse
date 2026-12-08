@@ -15,6 +15,7 @@ import {
   FriendConversation,
   FriendMessage,
   Id,
+  Idea,
   Message,
   MigrationStatus,
   Schedule,
@@ -51,6 +52,10 @@ export const DURABLE_EVENTS = [
   ev("connections.changed", { connections: Type.Array(Connection) }),
   ev("feed.upserted", { post: FeedPost }),
   ev("feed.deleted", { postId: Id }),
+  /** Any state: the apps list only new and started ones (ideas.md). */
+  ev("idea.upserted", { idea: Idea }),
+  /** It left the list (retired). */
+  ev("idea.deleted", { ideaId: Id }),
   /** The "New" divider moved (shared across devices). */
   ev("feed.seen", { lastSeenAt: Type.Integer() }),
   /** A Space was saved; `stateOnly` when only its saved state or pin changed (open pages keep running). */

@@ -1,6 +1,6 @@
 // Navigation shared by the Mac, iPad and iPhone (design §13, §16). The Mac and iPad have one flat sidebar that
-// shows only what the person has: Muse's chat; Approvals and live browsers while there are any; Feed, To-do,
-// Library; Spaces and Schedules once one exists; Friends (alpha); Chats; Devices and Settings at the bottom. The
+// shows only what the person has: Muse's chat; Approvals and live browsers while there are any; Feed, Ideas (alpha),
+// To-do, Library; Spaces and Schedules once one exists; Friends (alpha); Chats; Devices and Settings at the bottom. The
 // iPhone has tabs (Chat, Feed, To-do, Library); the Chat tab opens on Muse, with the list one step back and Settings
 // and Devices behind its gear. Workers sit with Devices and Settings (the Mac's footer, the iPhone's gear),
 // and a running one also shows in its chat.
@@ -10,6 +10,8 @@ import SwiftUI
 public enum Destination: Hashable {
     case chat(String)
     case feed
+    /// What the assistant offers to build or do (ideas.md, alpha).
+    case ideas
     case tracking
     case library
     /// The Library showing its Spaces.
@@ -676,6 +678,8 @@ public struct RootView: View {
                     }
                     RailIcon(title: "Search", symbol: "magnifyingglass", selected: selection == .search, shortcut: "⌘K") { selection = .search }
                     railIcon("Feed", "sparkles.rectangle.stack", .feed)
+                    // Ideas is alpha (ideas.md, 2026-12-06): after Feed, no icon at all while it's off.
+                    if session.ideasGate.showsIdeasRow { railIcon("Ideas", "lightbulb", .ideas) }
                     railIcon("To-do", "checklist", .tracking, badge: openTracking)
                     railIcon("Library", "books.vertical", .library)
                     // Friends is alpha (docs/localmuse/alpha-features.md): no icon at all while it's off.
@@ -918,6 +922,8 @@ public struct RootView: View {
             }
             if showsAll {
                 Label("Feed", systemImage: "sparkles.rectangle.stack").tag(Destination.feed)
+                // Ideas is alpha (ideas.md, 2026-12-06): no row at all while it's off.
+                if session.ideasGate.showsIdeasRow { Label("Ideas", systemImage: "lightbulb").tag(Destination.ideas) }
                 Label("To-do", systemImage: "checklist").badge(openTracking).tag(Destination.tracking)
                 Label("Library", systemImage: "books.vertical").tag(Destination.library)
             }
@@ -1042,6 +1048,18 @@ public struct RootView: View {
             }
         case .feed:
             FeedView(session: session, openChat: openChat)
+        case .ideas:
+            // Turned off while open (from another device): its page says so.
+            if session.ideasGate.showsIdeasPage {
+                IdeasView(session: session, openChat: { id in
+                    #if os(iOS)
+                    phoneSheet = nil // on the iPhone it's a page over the tabs: the chat opens on the Chat tab
+                    #endif
+                    openChat(id)
+                })
+            } else {
+                IdeasOffView(openSettings: openAlphaSettings)
+            }
         case .tracking:
             TrackingView(session: session, openChat: openChat)
         case .library:

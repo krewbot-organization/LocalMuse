@@ -552,6 +552,34 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE vault_entries ADD COLUMN saved_by TEXT;
   `,
+  // 2026-12-06 Ideas (docs/localmuse/ideas.md, alpha): one row per personal idea, and one per catalog idea the user
+  // acted on (id catalog:<slug>). Retired and dismissed rows stay: the daily pass reads them so it doesn't repeat
+  // itself. A user message sent by "Let's do it" names its idea.
+  `
+  CREATE TABLE ideas (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    section TEXT,
+    emoji TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    how_it_works TEXT NOT NULL,
+    parts TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    basis TEXT,
+    state TEXT NOT NULL DEFAULT 'new',
+    feedback TEXT,
+    feedback_text TEXT,
+    chat_id TEXT,
+    started_at INTEGER,
+    expires_at INTEGER,
+    pass_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX ideas_kind_state ON ideas(kind, state, created_at);
+  ALTER TABLE messages ADD COLUMN idea_id TEXT;
+  `,
 ];
 
 export type Db = Database;

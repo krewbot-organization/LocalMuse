@@ -26,7 +26,7 @@ import { checkKeyProof } from "../relay/gate.ts";
 import { GUEST_OWNER_ONLY, GUEST_REMOVE_DEVICE, MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
 import { keyId } from "../relay/signed.ts";
 import { sharingWidened } from "../security/critical.ts";
-import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF, VOICE_CALLS_OFF } from "../settings/features.ts";
+import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF, IDEAS_OFF, VOICE_CALLS_OFF } from "../settings/features.ts";
 import { checkGrant } from "../push/relay-push.ts";
 import { COMPACT_AT, modelName, type ModelUsage } from "../telemetry/usage.ts";
 
@@ -102,12 +102,8 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
 
-  r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
-  r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId, via }, { device }) => {
-    s.chats.get(chatId); // 404 before anything else
-    const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
-    if (sent) return { message: sent }; // a retry: its turn already ran or is queued
-    if (!text.trim() && !attachmentIds?.length) throw new RpcError(-32602, "Message is empty");
+  /** What a new user message in a chat does before its turn (messages.send, ideas.start). */
+  const movesOn = (chatId: string) => {
     // A new message moves on from an open "Use your Chrome" card; the agent asks again if it still needs a browser.
     s.chromeSetup.dismiss(chatId);
     // So do the other request cards. A browser waiting on a login card stops waiting: the message may be about
@@ -115,6 +111,14 @@ export function buildRouter(s: Services): RpcRouter {
     for (const f of skipOpenCards(s.chats, chatId)) if (f.card.login) s.browsers.release(f.card.login.browserId);
     // A message sent while the user has one of the chat's browsers hands it back (decisions of 2026-11-15, take-over).
     s.browsers.handBackForMessage(chatId);
+  };
+  r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
+  r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId, via }, { device }) => {
+    s.chats.get(chatId); // 404 before anything else
+    const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
+    if (sent) return { message: sent }; // a retry: its turn already ran or is queued
+    if (!text.trim() && !attachmentIds?.length) throw new RpcError(-32602, "Message is empty");
+    movesOn(chatId);
     // A call's message only while calls are on (off is dormant: no prompt text about them).
     const call = via === "call" && alphaOn(s.settings.file.value, "voiceCalls") ? ("call" as const) : undefined;
     // A long read on a Mac's model would be seconds of silence on a call.
@@ -204,6 +208,42 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("feed.hide", ({ id }) => ({ post: s.feed.hide(id) }));
   r.on("feed.lessLikeThis", ({ id }) => ({ post: s.feed.lessLikeThis(id) }));
   r.on("feed.track", ({ id }) => s.feed.track(id));
+
+  // Ideas (docs/localmuse/ideas.md), alpha: while it's off the list is empty and everything else is refused.
+  r.guard((method) => {
+    if (!method.startsWith("ideas.") || method === "ideas.list" || alphaOn(s.settings.file.value, "ideas")) return;
+    throw RpcError.forbidden(IDEAS_OFF);
+  });
+  r.on("ideas.list", () => ({ ideas: alphaOn(s.settings.file.value, "ideas") ? s.ideas.list(s.ideasSetUp()) : [] }));
+  r.on("ideas.start", ({ id, skipParts }, { device }) => {
+    const chatId = s.chats.mainChatId();
+    // Its instructions reach the turn as a note (agentNotes), never as the user's words; the brief checks skipParts.
+    const brief = s.ideas.brief(id, skipParts);
+    const idea = s.ideas.get(id);
+    movesOn(chatId);
+    // Queued first: the turn may start (and read its notes) as soon as the message is in.
+    s.ideas.queueBrief(chatId, brief);
+    let message;
+    try {
+      message = s.turns.send(
+        chatId,
+        `Let's do it: ${idea.title}`,
+        [],
+        undefined,
+        undefined,
+        device.platform,
+        undefined,
+        s.account.macAccount(device),
+        idea.id,
+      );
+    } catch (err) {
+      s.ideas.takeAgentNotes(chatId); // not sent (e.g. frozen for a move): nothing waits for a turn
+      throw err;
+    }
+    return { idea: s.ideas.markStarted(id, chatId), chatId, message };
+  });
+  r.on("ideas.feedback", ({ id }) => ({ idea: s.ideas.moreLikeThis(id) }));
+  r.on("ideas.dismiss", ({ id, reason, text }) => ({ idea: s.ideas.dismiss(id, reason, text) }));
 
   r.on("accounts.list", () => ({ accounts: s.accountsApi.all() }));
   r.on("accounts.connectMail", async (p) => ({ account: await s.mailAccounts.connect(p) }));

@@ -71,16 +71,22 @@ const PAGES: Record<string, { about: string; text: () => string }> = {
 
 export const MANUAL_NAMES = Object.keys(PAGES) as [string, ...string[]];
 
-/** One page of the manual, or undefined. */
-export function manualPage(name: string): string | undefined {
-  return PAGES[name]?.text();
+/** Text about an alpha feature sits between `<!-- alpha:<id> -->` and `<!-- /alpha:<id> -->`. */
+const ALPHA_BLOCK = /<!-- alpha:([a-zA-Z]+) -->\n?([\s\S]*?)<!-- \/alpha:\1 -->\n?/g;
+
+/**
+ * One page of the manual, or undefined. Text about an alpha feature is served only while it's on
+ * (docs/localmuse/alpha-features.md): `alphaOn` says which are (default: none).
+ */
+export function manualPage(name: string, alphaOn: (id: string) => boolean = () => false): string | undefined {
+  return PAGES[name]?.text().replace(ALPHA_BLOCK, (_all, id: string, body: string) => (alphaOn(id) ? body : ""));
 }
 
 /**
  * The manual (design §17, decisions of 2026-11-08): how KrewBot works, for the assistant. Served by a
  * tool rather than a folder, so it ships inside the compiled server and needs no sandbox opening.
  */
-export function manualTools() {
+export function manualTools(alphaOn: (id: string) => boolean = () => false) {
   return [
     defineTool({
       name: "manual_read",
@@ -92,7 +98,7 @@ export function manualTools() {
         .join("\n")}`,
       input: { page: z.enum(MANUAL_NAMES) },
       readOnly: true,
-      handler: (_ctx, { page }) => ({ text: manualPage(page) ?? "No such page." }),
+      handler: (_ctx, { page }) => ({ text: manualPage(page, alphaOn) ?? "No such page." }),
     }),
   ];
 }

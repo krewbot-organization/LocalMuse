@@ -10,6 +10,7 @@ import {
   Chat,
   Device,
   FeedPost,
+  Idea,
   LibraryItem,
   Message,
   Schedule,
@@ -53,6 +54,7 @@ describe("protocol fixtures", () => {
     ["library-items.json", Type.Array(LibraryItem, { minItems: 2 })],
     ["search-hits.json", Type.Array(SearchHit, { minItems: 4 })],
     ["feed-posts.json", Type.Array(FeedPost, { minItems: 2 })],
+    ["ideas.json", Type.Array(Idea, { minItems: 4 })],
     // migration.connectCredentials after a move to the cloud: no link, the Mac joins through its account (results.json
     // has the link form).
     ["connect-credentials-join.json", Methods["migration.connectCredentials"].result],

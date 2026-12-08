@@ -27,6 +27,7 @@ import {
   Device,
   MaxDevices,
   FeedPost,
+  Idea,
   Friend,
   FriendConversation,
   FriendMessage,
@@ -304,6 +305,45 @@ export const Methods = {
   "feed.hide": { params: Type.Object({ id: Id }), result: one("post", FeedPost) },
   "feed.lessLikeThis": { params: Type.Object({ id: Id }), result: one("post", FeedPost) },
   "feed.track": { params: Type.Object({ id: Id }), result: Type.Object({ post: FeedPost, item: TrackingItem }) },
+
+  /** Ideas (ideas.md, alpha `ideas`): while it's off the list is empty and the others are refused. */
+  "ideas.list": {
+    params: Empty,
+    result: Type.Object({
+      ideas: Type.Array(Idea, {
+        description:
+          "Live personal ideas (newest first), then the catalog in its order, without dismissed ones or ones that need what isn't set up",
+      }),
+    }),
+  },
+  /** Let's do it: "Let's do it: <title>" in the main chat (with ideaId); the turn gets the idea's instructions. */
+  "ideas.start": {
+    params: Type.Object({
+      id: Id,
+      skipParts: Type.Optional(
+        Type.Array(Type.Integer({ minimum: 0, maximum: 3 }), { maxItems: 4, description: "Parts the user unticked, by index" }),
+      ),
+    }),
+    result: Type.Object({ idea: Idea, chatId: Id, message: Message }),
+  },
+  "ideas.feedback": { params: Type.Object({ id: Id, feedback: Type.Literal("more") }), result: one("idea", Idea) },
+  /** Not interested; called again with a reason or a few words, it only records them. */
+  "ideas.dismiss": {
+    params: Type.Object({
+      id: Id,
+      reason: Type.Optional(
+        Type.Union([
+          Type.Literal("not_relevant"),
+          Type.Literal("repetitive"),
+          Type.Literal("too_specific"),
+          Type.Literal("dislike"),
+          Type.Literal("hide"),
+        ]),
+      ),
+      text: Type.Optional(Type.String({ maxLength: 500 })),
+    }),
+    result: one("idea", Idea),
+  },
 
   "accounts.list": { params: Empty, result: Type.Object({ accounts: Type.Array(Account) }) },
   "accounts.remove": { params: Type.Object({ id: Id, passcode: Pass }), result: Ok },

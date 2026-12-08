@@ -14,12 +14,14 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 test("an upgrade doesn't offer Try again on the page-closed cards from before it", () => {
   const path = join(dir, "upgrade.db");
   let db = openDatabase(path);
-  // The database as the version before Try again left it: no retried_at yet (nor the vault's saved_by, added after
-  // it), and cards expired with their page.
+  // The database as the version before Try again left it: no retried_at yet (nor the vault's saved_by or the ideas
+  // table, added after it), and cards expired with their page.
   const version = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
   db.run("ALTER TABLE approvals DROP COLUMN retried_at");
   db.run("ALTER TABLE vault_entries DROP COLUMN saved_by");
-  db.run(`PRAGMA user_version = ${version - 2}`);
+  db.run("DROP TABLE ideas");
+  db.run("ALTER TABLE messages DROP COLUMN idea_id");
+  db.run(`PRAGMA user_version = ${version - 3}`);
   const add = (reason: string | null, decidedAt: number | null) =>
     (
       db

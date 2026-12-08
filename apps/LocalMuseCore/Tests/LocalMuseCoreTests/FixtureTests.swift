@@ -213,6 +213,10 @@ final class FixtureTests: XCTestCase {
             ("connections.removeAccount", ConnectionAccountParams(id: "imap", accountId: "0mh8x2k1j0abcdefghijkl", passcode: "1234")),
             ("connections.disconnect", IdPass(id: "apple_reminders", passcode: nil)),
             ("accounts.connectMail", MailConnectParams(email: "me@icloud.com", password: "abcd-efgh-ijkl-mnop", preset: "icloud", servers: nil, username: nil)),
+            ("ideas.list", EmptyParams()),
+            ("ideas.start", IdeaStartParams(id: "catalog:inbox-plan", skipParts: [1])),
+            ("ideas.feedback", IdeaFeedbackParams(id: "idea_0mw7idea01abcdefghijkl", feedback: .more)),
+            ("ideas.dismiss", IdeaDismissParams(id: "idea_0mw7idea01abcdefghijkl", reason: .tooSpecific, text: "I only follow Inter")),
             ("spaces.saveState", SpaceStateParams(name: "reading-list", state: #"{"done":["b2"]}"#)),
             ("spaces.setPinned", SpacePinParams(name: "reading-list", pinned: true)),
             ("friends.useInvite", FriendInviteParams(link: "krewbot://friend?a=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&k=e30&t=x.y.z&s=secret&r=wss%3A%2F%2Frelay.example&n=Muse")),
@@ -318,6 +322,10 @@ final class FixtureTests: XCTestCase {
             "feed.hide": decode(FeedPostResult.self),
             "feed.lessLikeThis": decode(FeedPostResult.self),
             "feed.track": decode(FeedTrackResult.self),
+            "ideas.list": decode(IdeasResult.self),
+            "ideas.start": decode(IdeaStartResult.self),
+            "ideas.feedback": decode(IdeaResult.self),
+            "ideas.dismiss": decode(IdeaResult.self),
             "accounts.list": decode(AccountsResult.self),
             "accounts.remove": decode(OkResult.self),
             "accounts.connectMail": decode(AccountResult.self),
@@ -540,55 +548,55 @@ final class FixtureTests: XCTestCase {
     func testEvents() throws {
         struct Frame: Decodable { let params: EventEnvelope }
         let frames = try JSONDecoder().decode([Frame].self, from: load("events.json"))
-        XCTAssertEqual(frames.count, 42)
+        XCTAssertEqual(frames.count, 44)
         // A quiet live view paused: the apps offer to resume it.
-        guard case .browserPaused("b1") = frames[41].params.event else { return XCTFail() }
-        XCTAssertNil(frames[41].params.seq)
+        guard case .browserPaused("b1") = frames[43].params.event else { return XCTFail() }
+        XCTAssertNil(frames[43].params.seq)
         // A new friend's alert: the tap opens what to share with them (2026-11-27).
-        guard case .alert(let friendAlert) = frames[40].params.event else { return XCTFail() }
+        guard case .alert(let friendAlert) = frames[42].params.event else { return XCTFail() }
         XCTAssertEqual(friendAlert.friendId, "3f2a9c")
         // A move's progress, live only: the move screens follow it.
-        guard case .migrationUpdated(let move) = frames[36].params.event else { return XCTFail() }
-        XCTAssertNil(frames[36].params.seq)
+        guard case .migrationUpdated(let move) = frames[38].params.event else { return XCTFail() }
+        XCTAssertNil(frames[38].params.seq)
         // A scheduled run's row carries its result.
-        guard case .workerUpserted(let run) = frames[35].params.event else { return XCTFail() }
+        guard case .workerUpserted(let run) = frames[37].params.event else { return XCTFail() }
         XCTAssertEqual(run.scheduleId, "0mh8x2k1s0abcdefghijkl")
         XCTAssertEqual(run.result, "no change")
         XCTAssertEqual(move.phase, "moved")
         XCTAssertTrue(move.isCloud)
         XCTAssertEqual(move.localCopyUntil, Date(timeIntervalSince1970: 1_794_470_400 + 7 * 86_400))
-        guard case .workerUpserted(let worker) = frames[33].params.event else { return XCTFail() }
+        guard case .workerUpserted(let worker) = frames[35].params.event else { return XCTFail() }
         XCTAssertEqual(worker.state, .running)
         XCTAssertNil(worker.endedAt)
         XCTAssertEqual(worker.waitingFor, "browser")
-        guard case .workerDeleted("0mh8x2k1w0abcdefghijkl") = frames[34].params.event else { return XCTFail() }
-        guard case .connectionsChanged(let connections) = frames[31].params.event else { return XCTFail() }
+        guard case .workerDeleted("0mh8x2k1w0abcdefghijkl") = frames[36].params.event else { return XCTFail() }
+        guard case .connectionsChanged(let connections) = frames[33].params.event else { return XCTFail() }
         let always = frames.compactMap { f -> [AlwaysChoice]? in if case .alwaysChanged(let a) = f.params.event { a } else { nil } }
         XCTAssertEqual(always.first?.first?.label, "Delete folders in ~/Downloads")
         XCTAssertEqual(connections.first?.permissions.first?.value, .allow)
         for f in frames {
             if case .unknown(let type) = f.params.event { XCTFail("no Swift case for event \(type)") }
         }
-        guard case .serverMoved(let addresses, "") = frames[27].params.event else { return XCTFail() }
+        guard case .serverMoved(let addresses, "") = frames[29].params.event else { return XCTFail() }
         XCTAssertEqual(addresses, [])
-        XCTAssertNil(frames[27].params.seq)
+        XCTAssertNil(frames[29].params.seq)
         // The goodbye's event, live only.
-        guard case .serverDeleted = frames[28].params.event else { return XCTFail() }
-        XCTAssertNil(frames[28].params.seq)
-        guard case .spaceUpserted(let space, stateOnly: true) = frames[29].params.event else { return XCTFail() }
+        guard case .serverDeleted = frames[30].params.event else { return XCTFail() }
+        XCTAssertNil(frames[30].params.seq)
+        guard case .spaceUpserted(let space, stateOnly: true) = frames[31].params.event else { return XCTFail() }
         XCTAssertEqual(space.name, "reading-list")
         XCTAssertTrue(space.pinned)
-        guard case .spaceDeleted("old-page") = frames[30].params.event else { return XCTFail() }
-        guard case .friendUpserted(let friend) = frames[37].params.event else { return XCTFail() }
+        guard case .spaceDeleted("old-page") = frames[32].params.event else { return XCTFail() }
+        guard case .friendUpserted(let friend) = frames[39].params.event else { return XCTFail() }
         XCTAssertEqual(friend.status, .friends)
         XCTAssertEqual(friend.theirName, "Marco Rossi")
         XCTAssertEqual(friend.sharing, FriendSharing(mode: .onRequest, calendar: .freeBusy, spaces: ["trips"],
                                                      note: "Happy to share plans", label: "Marco"))
-        guard case .friendMessage(let fm) = frames[38].params.event else { return XCTFail() }
+        guard case .friendMessage(let fm) = frames[40].params.event else { return XCTFail() }
         XCTAssertEqual(fm.direction, .out)
         XCTAssertEqual(fm.kind, .ask)
         XCTAssertTrue(fm.delivered)
-        guard case .friendConversation(let conv) = frames[39].params.event else { return XCTFail() }
+        guard case .friendConversation(let conv) = frames[41].params.event else { return XCTFail() }
         XCTAssertEqual(conv.state, .done)
         XCTAssertEqual(conv.result, "Marco's free Thursday after 7.")
         guard case .chatUpserted(let chat) = frames[0].params.event else { return XCTFail() }
@@ -615,7 +623,11 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(alert.title, "Morning inbox summary")
         guard case .feedUpserted(let post) = frames[24].params.event else { return XCTFail() }
         XCTAssertEqual(post.sourceLabel, "Lee Dental")
-        guard case .feedSeen(let seenAt) = frames[26].params.event else { return XCTFail() }
+        // Ideas (alpha, 2026-12-06): a personal idea written, then gone.
+        guard case .ideaUpserted(let idea) = frames[26].params.event else { return XCTFail() }
+        XCTAssertEqual(idea.parts.map(\.kind), [.space, .schedule])
+        guard case .ideaDeleted(idea.id) = frames[27].params.event else { return XCTFail() }
+        guard case .feedSeen(let seenAt) = frames[28].params.event else { return XCTFail() }
         XCTAssertEqual(seenAt, 1794210000000)
     }
 
