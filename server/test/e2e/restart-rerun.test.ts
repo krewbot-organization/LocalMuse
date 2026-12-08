@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kvSet } from "../../src/db/database.ts";
 import { MOVED_KEY } from "../../src/migration/migration.ts";
-import { RESUME_WITHIN_MS } from "../../src/turns/turn-runner.ts";
+import { RESTARTED_NOTE, RESUME_WITHIN_MS } from "../../src/turns/turn-runner.ts";
 import { REAL_TOKEN, startTestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
@@ -84,24 +84,34 @@ test("what the chats' agents were still to answer runs after a restart, once; wh
   }
 }, 90_000);
 
-test("resuming: only what's recent, and with guests here a person's message runs on no one's Mac", async () => {
+test("resuming: a stale message of the person's, or any with guests here, is answered by asking to send it again", async () => {
   const t = await startTestServer({ onMac: false });
   try {
     await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
     const { chats, db, turns } = t.app.services;
+    const aged = (id: string) =>
+      db.query("UPDATE messages SET created_at = ? WHERE id = ?").run(Date.now() - RESUME_WITHIN_MS - 60_000, id);
+    // Old: the person's message gets a reply saying so; a hidden note as old just goes; a recent one still runs.
     const stale = (await t.host.call("chats.create", { title: "Stale" })).chat.id;
-    const old = chats.addHiddenMessage(stale, "system", [{ type: "text", text: "#3 approved weeks ago, do it now" }]);
-    db.query("UPDATE messages SET created_at = ? WHERE id = ?").run(Date.now() - RESUME_WITHIN_MS - 60_000, old.id);
-    chats.addMessage(stale, "system", [{ type: "text", text: "Used shop.example cookies from Chrome." }]); // recent, but no one's ask
+    aged(chats.addMessage(stale, "user", [{ type: "text", text: "an old question" }]).id);
+    aged(chats.addHiddenMessage(stale, "system", [{ type: "text", text: "#3 approved weeks ago, do it now" }]).id);
+    chats.addHiddenMessage(stale, "system", [{ type: "text", text: 'The worker "Prices" finished.' }]);
+    // Guests here: whose message it was isn't stored, so it doesn't run on anyone's Mac; KrewBot's own notes do.
     const recent = (await t.host.call("chats.create", { title: "Recent" })).chat.id;
-    chats.setAsker(recent, "");
     chats.addMessage(recent, "user", [{ type: "text", text: "a guest's follow-up" }]);
+    chats.addHiddenMessage(recent, "system", [{ type: "text", text: "#4 approved, do it now" }]);
     (turns as unknown as { env: { guestsHere: () => boolean } }).env.guestsHere = () => true;
     await turns.resumeQueued();
     const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)).join("\n");
-    expect(asked).toContain("a guest's follow-up");
-    expect(asked).not.toContain("weeks ago");
-    expect(chats.askerOf(recent)).not.toBe(""); // not the owner's Mac
+    expect(asked).toContain('The worker "Prices" finished.');
+    expect(asked).toContain("#4 approved, do it now");
+    for (const gone of ["an old question", "weeks ago", "a guest's follow-up"]) expect(asked).not.toContain(gone);
+    for (const chatId of [stale, recent]) {
+      const replies = (await t.host.call("messages.list", { chatId })).messages.filter((m) => m.author === "agent");
+      // The ask-again reply first: the note's reply doesn't silently stand for the person's message.
+      expect(replies.map((m) => m.error ?? "")).toEqual([RESTARTED_NOTE, ""]);
+      expect(chats.askerOf(chatId)).toBe("");
+    }
   } finally {
     await t.stop();
   }
@@ -142,21 +152,31 @@ test("a Mac whose assistant moved to the cloud resumes neither the copy's queue 
   }
 }, 60_000);
 
-test("resuming runs a few chats at a time", async () => {
+test("resuming runs a few chats at a time, the latest active first; the others show busy, and Stop drops theirs", async () => {
   const t = await startTestServer({ onMac: false });
   try {
     await t.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
     const { chats, turns } = t.app.services;
+    const ids: string[] = [];
     for (const n of [1, 2, 3, 4]) {
       const id = (await t.host.call("chats.create", { title: `Chat ${n}` })).chat.id;
       chats.addMessage(id, "user", [{ type: "text", text: `message ${n}` }]);
-      t.fake.enqueue({ text: "ok ".repeat(20), chunkDelayMs: 50 });
+      ids.push(id);
+      await Bun.sleep(5); // each later than the one before
     }
+    for (const _ of [1, 2, 3]) t.fake.enqueue({ text: "ok ".repeat(20), chunkDelayMs: 50 });
     let most = 0;
     const look = setInterval(() => (most = Math.max(most, turns.busyCount())), 10);
-    await turns.resumeQueued();
+    const done = turns.resumeQueued();
+    // Chat 1, the least recent, waits for a slot: busy to the apps, and Stop drops it.
+    expect(chats.get(ids[0]!).busy).toBe(true);
+    expect((await t.host.call("turn.cancel", { chatId: ids[0]! })).cancelled).toBe(true);
+    expect(chats.get(ids[0]!).busy).toBe(false);
+    await done;
     clearInterval(look);
-    expect(t.fake.mainRequests.length).toBeGreaterThanOrEqual(4);
+    const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
+    // The two latest start together (in either order), then the next.
+    expect([...asked.slice(0, 2).sort(), asked[2]]).toEqual(["message 3", "message 4", "message 2"]);
     expect(most).toBe(2);
   } finally {
     await t.stop();

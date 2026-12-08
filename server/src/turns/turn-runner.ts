@@ -222,8 +222,8 @@ const STARTING_MS = 60_000;
 export const RESUME_WITHIN_MS = 60 * 60_000;
 /** Chats resumed at once after a restart. */
 const RESUME_AT_ONCE = 2;
-/** A resumed message's asker when it may have been a guest's: no account's Mac. */
-const NO_MAC = "(resumed)";
+/** What a person's message left unanswered by a restart, and not run after it, gets as its reply. */
+export const RESTARTED_NOTE = "KrewBot restarted before answering this. Send it again.";
 /** Scheduled results landing this close together reach the chat's agent once, together. */
 const RESULT_WINDOW_MS = 60_000;
 /** How a scheduled run ends its report: its Schedules row's words, and whether it's worth telling. */
@@ -269,6 +269,8 @@ export class TurnRunner {
   private slept = new Set<string>();
   /** Chats whose last reply was stopped, and why: the next turn tells the agent. */
   private stoppedLast = new Map<string, string>();
+  /** Chats whose resumed messages wait for a turn (resumeQueued), shown busy. */
+  private resumeWaiting = new Set<string>();
 
   constructor(
     private readonly chats: ChatStore,
@@ -323,7 +325,13 @@ export class TurnRunner {
   /** Stop: the running turn ends; what's queued behind it (follow-ups, approvals' "do it now", worker reports) runs next. */
   cancel(chatId: string): boolean {
     const ctl = this.running.get(chatId);
-    if (!ctl) return false;
+    if (!ctl) {
+      // Waiting for its turn after a restart (resumeQueued): Stop drops what was resumed.
+      if (!this.resumeWaiting.delete(chatId)) return false;
+      this.queues.delete(chatId);
+      this.chats.setBusy(chatId, false);
+      return true;
+    }
     ctl.abort();
     return true;
   }
@@ -443,24 +451,36 @@ export class TurnRunner {
 
   /**
    * At start: what was queued and never answered before the last stop (the queue lives in memory) runs now, as if
-   * nothing happened: what was sent in the last RESUME_WITHIN_MS (older is stale: an approval Stopped weeks ago),
-   * RESUME_AT_ONCE chats at a time (a small machine). Queued at once, so a message sent meanwhile runs with them, after
-   * them. Again after another restart, until a reply answers it.
+   * nothing happened, the chat busy meanwhile: what was sent in the last RESUME_WITHIN_MS (older is stale: an approval
+   * Stopped weeks ago), RESUME_AT_ONCE chats at a time (a small machine), the latest active first. A person's message
+   * that doesn't run (stale; or, with guests here, whose Mac it was isn't stored) gets a reply saying to send it again.
+   * Queued at once, so a message sent meanwhile runs with them, after them. Again after another restart, until a reply
+   * answers it.
    */
   async resumeQueued(now = Date.now()): Promise<void> {
     const since = now - RESUME_WITHIN_MS;
-    // Whose message each was isn't stored: with guests here, none runs on anyone's Mac (security #15).
     const guests = !!this.env.guestsHere?.();
     const waiting: string[] = [];
-    for (const chatId of this.chats.chatsActiveSince(since)) {
-      const messages = this.chats.unansweredMessages(chatId, since);
-      if (!messages.length) continue;
-      log.info("resuming queued messages", { chatId, n: messages.length });
-      const asker = guests ? NO_MAC : this.chats.askerOf(chatId);
-      const items: QueueItem[] = messages.map((message) =>
-        message.author === "user" ? { kind: "user", message, asker } : { kind: "system", message },
-      );
+    for (const chatId of this.chats.chatsByActivity()) {
+      const left = this.chats.unansweredMessages(chatId);
+      if (!left.length) continue;
+      const unrun = left.filter((m) => m.author === "user" && (guests || m.createdAt < since));
+      if (unrun.length) {
+        const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
+        reply.status = "error";
+        reply.error = RESTARTED_NOTE;
+        this.chats.updateMessage(reply);
+      }
+      const items: QueueItem[] = left
+        .filter((m) => !unrun.includes(m) && m.createdAt >= since)
+        .map((message) =>
+          message.author === "user" ? { kind: "user", message, asker: this.chats.askerOf(chatId) } : { kind: "system", message },
+        );
+      if (!items.length) continue;
+      log.info("resuming queued messages", { chatId, n: items.length });
       this.queues.set(chatId, [...items, ...(this.queues.get(chatId) ?? [])]);
+      this.resumeWaiting.add(chatId);
+      this.chats.setBusy(chatId, true);
       waiting.push(chatId);
     }
     const next = async () => {
@@ -764,6 +784,7 @@ export class TurnRunner {
   }
 
   private async drain(chatId: string) {
+    this.resumeWaiting.delete(chatId);
     const release = this.env.hold?.(`turn in ${chatId}`) ?? (() => {});
     try {
       await this.drainHeld(chatId);
