@@ -243,8 +243,11 @@ public final class Session {
     /// How long this session's wake may take.
     var wakeGraceNow: TimeInterval { isHosted ? hostedWakeGrace : Self.wakeGrace }
     /// A hosted assistant is being woken or reached (not dozing quietly): a message waiting more than 3 s says
-    /// "Starting your assistant…".
-    public var isStartingAssistant: Bool { isHosted && state != .connected && (state != .dozing || wakingSince != nil) }
+    /// "Starting your assistant…". Not while the banner says it isn't starting, or is paused.
+    public var isStartingAssistant: Bool {
+        isHosted && state != .connected && (state != .dozing || wakingSince != nil)
+            && !(offlineShown.map { $0.isNotStarting || $0.isSubscriptionEnded } ?? false)
+    }
     /// How long Apple being unreachable (or the relay's identity pool being full) is retried quietly before
     /// "try again later" is shown (design §4).
     nonisolated static let attestGrace: TimeInterval = 180
@@ -901,6 +904,9 @@ public final class Session {
         // Now, not after the backoff, when it's an error the assistant waking fixes (asleep, unreachable, a
         // dropped connection); not while a no-TURN or rate-limit wait runs, which the assistant waking doesn't end.
         case .offline(let e) where e.assistantWakingFixes: retryNow(automatic: true)
+        // Not one of those for `conn()` (its wake doesn't wait for a machine that isn't starting), but the
+        // assistant being up ends it: the banner goes now, not after the backoff.
+        case .offline(let e) where e.isNotStarting: retryNow(automatic: true)
         case .offline, .connecting, .connected: break
         }
     }

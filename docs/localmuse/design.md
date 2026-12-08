@@ -264,7 +264,12 @@ This document records every decision from the two design interviews (2026-11-05 
   why (`reason: "monthly_limit"`, `resetsAt`: the gateway refused the wake because the month's hours are used
   up) shows "Monthly limit reached, resets on Dec 1" (the day in the person's time zone and locale) instead of
   "Your assistant is asleep and couldn't be woken", on the iPhone and the Mac alike (also as a message's "Not
-  sent" reason); any other reason, or none, keeps today's text. "Pair again" and "Unpair this
+  sent" reason). `reason: "subscription_ended"` says the assistant is paused because its owner's KrewBot Cloud
+  subscription ended (its data is kept); `reason: "not_starting"` (the hosted assistant keeps failing as it
+  starts) says "Your assistant isn't starting. We've been told and are looking into it.", offers no "Pair
+  again" (it can't help), and a Mac connects as soon as the relay says the assistant is up. Both are retried, and
+  while either is shown a message waiting to go doesn't say "Starting your assistant…". Any other reason, or
+  none, keeps today's text. "Pair again" and "Unpair this
   device…" always ask first, on the iPhone and the Mac: "Forget {name} on this iPhone/Mac? You'll need a new
   code or to sign in again to reconnect.", and forget the credentials only on Forget. The unpaired message names the
   way back for the route: relay only (hosted) "…Sign in with Apple again, or Add device on a paired Mac."; with a

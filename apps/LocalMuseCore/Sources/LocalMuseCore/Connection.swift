@@ -83,6 +83,12 @@ extension ConnectionError {
         return false
     }
 
+    /// The gateway refused the wake: the owner's subscription ended, so the assistant is paused. Retried.
+    public var isSubscriptionEnded: Bool {
+        if case .relayUnreachable(let why) = self { return why == RelayError.refused("subscription_ended").errorDescription }
+        return false
+    }
+
     /// The assistant coming up (the relay watch's `awake`) fixes it: it was asleep, unreachable, or the connection
     /// dropped. Not a no-TURN network, a rate limit, a busy assistant or a refusal.
     public var assistantWakingFixes: Bool {
