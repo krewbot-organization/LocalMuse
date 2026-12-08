@@ -694,6 +694,132 @@ extension AccountTests {
         XCTAssertGreaterThan(after, 6, "joined again while it showed")
     }
 
+    /// A second device, not approved: its Apple token for an assistant lasts 9 minutes. A row still not starting after
+    /// that can't be joined without asking: it says "Add your assistant" (one tap, one Face ID), and the loop ends.
+    @MainActor
+    func testAnUnapprovedDevicesStuckRowAsksForAppleOnceItsTokenIsOldAndTheLoopEnds() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        cloud.root = "rootDid"
+        cloud.approved = false
+        let sheets = Sheets()
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral(), sheets: sheets)
+        try await account.signIn()
+        XCTAssertFalse(account.approved)
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        let joins = Proofs()
+        join.join = { _, _, proof in joins.add(proof); throw RelayError.refused("not_starting") }
+        try await join.add("A") // a tap: a token, then not starting
+        XCTAssertEqual(join.rows.first?.state, AccountJoin.state(after: RelayError.refused("not_starting")))
+        XCTAssertTrue(join.stuck)
+        let shown = sheets.shown
+        if let t = account.freshJoinToken(aid: "A") { account.dropJoinToken(t) } // 9 minutes on
+        let loop = Task { await join.rejoinWhileStuck(every: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(join.rows.first?.state, .needsApple, "Add your assistant")
+        XCTAssertFalse(join.stuck)
+        loop.cancel()
+        await loop.value
+        XCTAssertEqual(sheets.shown, shown, "no sheet by itself")
+        XCTAssertEqual(joins.all.count, 1, "nothing sent without a token")
+    }
+
+    /// A row's tap while the loop is about to join (Apple's sheet up): the loop's join doesn't run meanwhile, so the
+    /// tap's own join, with its new token, does (it was dropped: the loop's join was under way).
+    @MainActor
+    func testATapWhileTheLoopJoinsIsntDropped() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var shut = false
+            private var n = 0
+            var closed: Bool {
+                get { lock.withLock { shut } }
+                set { lock.withLock { shut = newValue } }
+            }
+            var sheets: Int { lock.withLock { n } }
+            func next() -> Int { lock.withLock { n += 1; return n } }
+        }
+        let gate = Gate()
+        let account = KrewBotAccount(service: AccountService(base: URL(string: "http://127.0.0.1:1")!, post: { url, body in try cloud.post(url, body) }),
+                                     keychainAccount: "krewbot-account-test-\(UUID().uuidString)", allowsCloud: { _ in true },
+                                     apple: { nonce in
+                                         while gate.closed { try await Task.sleep(for: .milliseconds(10)) }
+                                         return AppleCredential(identityToken: "apple-\(nonce)-\(gate.next())", authorizationCode: "code", user: "001234.apple")
+                                     },
+                                     identity: { try DeviceIdentity.ephemeral() })
+        try await account.signIn() // the root: approved, joins on its key alone
+        let join = AccountJoin(account: account)
+        var here: [ServerCredentials] = []
+        join.have = { here }
+        join.onJoined = { here.append($0) }
+        // Not starting, but for a join with the tap's new token (the second sheet's).
+        join.join = { a, _, proof in
+            try await Task.sleep(for: .milliseconds(200))
+            guard proof.apple?.hasSuffix("-2") == true else { throw RelayError.refused("not_starting") }
+            return Self.creds(aid: a.aid)
+        }
+        if let t = account.freshJoinToken(aid: "A") { account.dropJoinToken(t) }
+        await join.joinAll()
+        XCTAssertTrue(join.stuck)
+        gate.closed = true
+        let tap = Task { try await join.add("A") } // its sheet is up
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(join.adding)
+        let loop = Task { await join.joinAll() } // the loop's join, meanwhile
+        try await Task.sleep(for: .milliseconds(50))
+        gate.closed = false // Face ID done
+        try await tap.value
+        await loop.value
+        XCTAssertEqual(here.compactMap(\.relay?.aid), ["A"], "the tap joined it")
+        XCTAssertEqual(gate.sheets, 2)
+    }
+
+    /// Only a row waiting on the assistant keeps the loop going: not starting, or asleep (being woken). One the relay
+    /// rate-limits, past the monthly limit, or the network: not joined again every 30 s for ever.
+    @MainActor
+    func testOnlyNotStartingOrAsleepRowsAreStuck() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn() // the root: approved
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        for (error, stuck) in [(RelayError.refused("rate_limited"), false), (.monthlyLimit(resetsAt: Date()), false), (.timedOut, false),
+                               (.refused("asleep"), true), (.refused("not_starting"), true)] as [(RelayError, Bool)] {
+            join.join = { _, _, _ in throw error }
+            await join.joinAll()
+            XCTAssertEqual(join.stuck, stuck, "\(error)")
+        }
+        // A rate-limited row: the loop ends at once.
+        join.join = { _, _, _ in throw RelayError.refused("rate_limited") }
+        await join.joinAll()
+        await join.rejoinWhileStuck(every: .milliseconds(20))
+        XCTAssertEqual(join.rows.first?.state, .waking)
+    }
+
+    /// The loop's joins knock once: no 90 s of knocks every 2 s while the relay says asleep (a first join's do).
+    @MainActor
+    func testTheLoopsJoinsKnockOnce() async throws {
+        let cloud = Cloud()
+        cloud.assistants = [("A", "Ada", 1)]
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        let join = AccountJoin(account: account)
+        join.have = { [] }
+        let once = Proofs()
+        join.join = { _, _, proof in
+            if AccountJoin.knockOnce.get() { once.add(proof) }
+            throw RelayError.refused(once.all.count < 2 ? "asleep" : "rate_limited")
+        }
+        await join.joinAll()
+        XCTAssertTrue(once.all.isEmpty, "a first join waits for the wake")
+        await join.rejoinWhileStuck(every: .milliseconds(20))
+        XCTAssertEqual(once.all.count, 2, "the loop's knock once")
+    }
+
     /// Added after the sign-in went stale: "Sign in again to add it", then one sheet joins it.
     @MainActor
     func testAStaleSignInLeavesAnAddRowThatOneSheetJoins() async throws {

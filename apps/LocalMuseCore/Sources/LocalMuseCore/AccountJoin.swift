@@ -59,7 +59,8 @@ public final class AccountJoin {
         join = { a, oh, proof in
             guard let url = URL(string: a.relayUrl) else { throw RelayError.badRelayURL }
             var creds = try await Self.relayJoin(relayURL: url, aid: a.aid, key: a.publicJwk, oh: oh, proof: proof, hello: await RelayHello.thisDevice,
-                                                 tok: await account.tokenId, voucher: { did in try await account.voucher(did: did) })
+                                                 tok: await account.tokenId, voucher: { did in try await account.voucher(did: did) },
+                                                 waking: Self.knockOnce.get() ? 0 : Pairing.wakingBudget)
             // Hosted: its gateway, asked for a voucher past the relay's monthly limit later, by the pass.
             creds.relay?.gatewayURL = a.gatewayUrl.flatMap(URL.init(string:)).flatMap(RelayPairingLink.gatewayURL)
             return creds
@@ -91,20 +92,30 @@ public final class AccountJoin {
         }
     }
 
-    /// A row waiting on the assistant rather than on the person: waking, or not starting.
+    /// A not starting row's state.
+    static let notStarting = State.refused(RelayError.refused("not_starting").errorDescription ?? "")
+    /// The assistants whose last join the relay answered with a plain asleep (waking, as opposed to a rate limit, a
+    /// monthly limit or the network, which also read "Waking your assistant…").
+    private var asleep: Set<String> = []
+
+    /// A row waiting on the assistant rather than on the person: not starting, or asleep (being woken).
     public var stuck: Bool {
-        rows.contains { $0.state == .waking || $0.state == .refused(RelayError.refused("not_starting").errorDescription ?? "") }
+        rows.contains { $0.state == Self.notStarting || ($0.state == .waking && asleep.contains($0.assistant.aid)) }
     }
+
+    /// The loop's joins knock once each: no 90 s of knocks while the relay says asleep (`Pairing.whileWaking`).
+    nonisolated static let knockOnce = TaskLocal(wrappedValue: false)
 
     /// While a row is stuck, the first run's rows are joined again every `every` (the app's retry backoff), so they
     /// change by themselves rather than on a relaunch or a tap (owner, 2026-12-07). Ends when none is stuck, or with the
-    /// screen (its task). `joinAll` never shows Apple's sheet: a fresh token, or an approved device's key alone. A join
-    /// begun runs to its end even when the screen goes meanwhile (its rows say "Connecting…", which ends the task).
+    /// screen (its task). `joinAll` never shows Apple's sheet: a fresh token, or an approved device's key alone; with
+    /// neither, the rows say "Add your assistant", which ends it. Each join knocks once. A join begun runs to its end
+    /// even when the screen goes meanwhile (its rows say "Connecting…", which ends the task).
     public func rejoinWhileStuck(every: Duration = .seconds(30)) async {
         while stuck {
             try? await Task.sleep(for: every)
             guard !Task.isCancelled else { return }
-            await Task { await joinAll() }.value
+            await Task { await Self.knockOnce.withValue(true) { await joinAll() } }.value
         }
     }
 
@@ -143,12 +154,17 @@ public final class AccountJoin {
         // Right after a sign-in the account's status may not be read yet: read it, rather than join nothing (seen
         // 2026-12-05: signed in on the Mac, Settings listed the hosted assistant, the switcher never showed it).
         if account.status == nil, account.signedIn { try? await account.refresh() }
-        guard let status = account.status, let oh = account.accountHash, !connecting else { return }
+        // Not while a row's tap is under way (Apple's sheet): its own join comes next, and this one would stop it.
+        guard let status = account.status, let oh = account.accountHash, !connecting, asking || !adding else { return }
         let todo = Self.missing(status.assistants, have: have()).filter { states[$0.aid] != .gone && $0.aid != ownAid }
         var tokens: [String: String] = [:]
         for a in todo { tokens[a.aid] = account.freshJoinToken(aid: a.aid) }
         let ready = todo.filter { tokens[$0.aid] != nil || account.approved }
-        for a in todo where tokens[a.aid] == nil && !account.approved && states[a.aid] == nil { states[a.aid] = .needsApple }
+        // Not joined without asking (no fresh token, not approved): "Add your assistant", a waiting row too (its token
+        // lasted 9 min), so it doesn't wait for a join that can't come.
+        for a in todo where tokens[a.aid] == nil && !account.approved && [nil, .waking, Self.notStarting].contains(states[a.aid]) {
+            states[a.aid] = .needsApple
+        }
         guard !ready.isEmpty else {
             if !todo.isEmpty { Self.log.info("no fresh Apple token and not approved: \(todo.count) wait for a sign-in") }
             return
@@ -201,7 +217,10 @@ public final class AccountJoin {
     }
 
     /// Signed out: nothing waits any more.
-    public func reset() { states = [:] }
+    public func reset() {
+        states = [:]
+        asleep = []
+    }
 
     private func run(_ todo: [AccountStatus.Assistant], oh: String, tokens: [String: String]) async {
         let chain = account.chain
@@ -219,11 +238,13 @@ public final class AccountJoin {
                 switch result {
                 case .success(let creds):
                     states[aid] = nil
+                    asleep.remove(aid)
                     onJoined?(creds)
                 case .failure(let error):
                     // Paused: the account says so even when the relay only says asleep.
                     let paused = todo.first { $0.aid == aid }?.subscription?.ended == true
                     states[aid] = paused && Self.state(after: error) == .waking ? .paused : Self.state(after: error)
+                    if case RelayError.refused("asleep") = error { asleep.insert(aid) } else { asleep.remove(aid) }
                     Self.log.error("join \(aid, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                     // Refused (2026-12-02: bad_token seven times in a row): a new token next, not this one again.
                     if let token = tokens[aid], error is RelayError, states[aid] == .needsApple { account.dropJoinToken(token) }
@@ -240,12 +261,13 @@ public final class AccountJoin {
     }
 
     /// Joins one assistant through the relay, then asks it who it is: the credentials to keep.
-    /// Past the relay's monthly limit, `voucher` (the account's) lets the device in.
+    /// Past the relay's monthly limit, `voucher` (the account's) lets the device in. `waking`: how long a plain asleep is knocked again.
     public nonisolated static func relayJoin(relayURL: URL, aid: String, key: PublicJWK, oh: String, proof: AccountProof,
                                              hello: RelayHello, tok: String? = nil, client: RelayClient? = nil,
-                                             voucher: (@Sendable (String) async throws -> String)? = nil) async throws -> ServerCredentials {
+                                             voucher: (@Sendable (String) async throws -> String)? = nil,
+                                             waking: TimeInterval = Pairing.wakingBudget) async throws -> ServerCredentials {
         let client = try client ?? RelayClient(identity: DeviceIdentity.load())
-        let (relay, conn) = try await Pairing.whileWaking {
+        let (relay, conn) = try await Pairing.whileWaking(budget: waking) {
             try await client.join(relayURL: relayURL, aid: aid, assistantKey: key, oh: oh, proof: proof, hello: hello, tok: tok, voucher: voucher)
         }
         defer { conn.close() }

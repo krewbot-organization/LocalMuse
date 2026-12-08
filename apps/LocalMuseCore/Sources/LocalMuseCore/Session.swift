@@ -320,6 +320,7 @@ public final class Session {
     public func stop() {
         stopped = true
         wakingSince = nil
+        notStarting = nil
         settleWakeWaiters(.failure(ConnectionError.closed))
         generation += 1
         runTask?.cancel()
@@ -440,6 +441,7 @@ public final class Session {
     private func doze() {
         connection = nil
         wakingSince = nil
+        notStarting = nil
         unreachableSince = nil
         state = .dozing
         if !wakeWaiters.isEmpty { wake() }
@@ -528,15 +530,25 @@ public final class Session {
 
     /// The gateway said this hosted assistant isn't starting: its wakes are refused only while the last failed boot is
     /// under an hour old, then a knock starts a retry boot and the relay says a plain asleep meanwhile. Until a connect
-    /// succeeds or another error comes, that asleep still says it isn't starting (owner, 2026-12-07), so the banner
-    /// and Pair again don't come and go with each knock. In memory only: gone with the session (unpaired).
+    /// succeeds or the relay or gateway refuses for another reason, that asleep is still shown as not starting (owner,
+    /// 2026-12-07), so the banner and Pair again don't come and go with each knock, nor with a network blip. Shown only:
+    /// `state` keeps the plain asleep, so a call still waits for the wake (`conn()`). In memory only, and gone when the
+    /// session stops, is paused or dozes (coming back hours later starts afresh).
     private var notStarting: ConnectionError?
 
-    /// The error a failed connect shows: a plain asleep after not_starting stays not starting.
-    private func remembering(_ e: ConnectionError) -> ConnectionError {
-        if e.isPlainAsleep, let notStarting { return notStarting }
-        notStarting = e.isNotStarting ? e : nil
-        return e
+    /// A failed connect: not_starting is remembered; another refusal forgets it; the network, a drop or a timeout
+    /// (and the plain asleep of the retry boot) leave it be.
+    private func remember(_ e: ConnectionError) {
+        if e.isNotStarting { notStarting = e } else if !e.isPlainAsleep, !e.isNetworkLevel { notStarting = nil }
+    }
+
+    /// An offline error as shown: a plain asleep after not_starting is shown as not starting.
+    private func shown(_ e: ConnectionError) -> ConnectionError { e.isPlainAsleep ? notStarting ?? e : e }
+
+    /// The offline error as the screens that show it at once say it (`offlineShown` waits): nil unless offline.
+    public var offlineError: ConnectionError? {
+        if case .offline(let e) = state { return shown(e) }
+        return nil
     }
 
     /// Watch while not connected (dozing, or offline after failures); stop once connected, or when the pairing
@@ -573,7 +585,7 @@ public final class Session {
         offlineShownTask?.cancel()
         offlineShownTask = nil
         guard case .offline(let e) = state else { offlineShown = nil; return }
-        if e.needsPairing || macAsleep || unreachableLong() { offlineShown = e; return }
+        if e.needsPairing || macAsleep || unreachableLong() { offlineShown = shown(e); return }
         offlineShown = nil
         guard let since = unreachableSince else { return } // paused: nothing is being tried; `start` counts again
         let wait = since.addingTimeInterval(quietGrace).timeIntervalSinceNow + 0.1
@@ -1065,9 +1077,9 @@ public final class Session {
                 guard current() else { return }
                 connection = nil
                 if wakingSince == nil { state = .connecting }
-            } catch let caught as ConnectionError {
+            } catch let e as ConnectionError {
                 guard current() else { conn?.close(); return }
-                let e = remembering(caught)
+                remember(e)
                 // A hosted machine: nothing retries, the person's next action wakes it. A Mac: retried until it wakes.
                 if e == .sleeping { if isHosted { return doze() } else { macAsleep = true } }
                 if !wakeIsQuiet(e) { state = .offline(e) }
@@ -1084,7 +1096,7 @@ public final class Session {
                 }
             } catch {
                 guard current() else { conn?.close(); return }
-                let e = remembering(.unreachable(error.localizedDescription))
+                let e = ConnectionError.unreachable(error.localizedDescription)
                 if !wakeIsQuiet(e) { state = .offline(e) }
             }
             guard current() else { conn?.close(); return }

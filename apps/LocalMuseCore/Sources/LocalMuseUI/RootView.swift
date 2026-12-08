@@ -1373,7 +1373,7 @@ public struct SessionLoadingView: View {
     public var body: some View {
         VStack(spacing: 14) {
             MuseAvatar(size: 64, lively: false)
-            if case .offline(let e) = session.state {
+            if let e = session.offlineError {
                 Text(session.describe(e)).multilineTextAlignment(.center).frame(maxWidth: 420)
                 // Never a dead end (2026-11-15): an assistant that can't be reached can always be forgotten here.
                 HStack(spacing: 10) {

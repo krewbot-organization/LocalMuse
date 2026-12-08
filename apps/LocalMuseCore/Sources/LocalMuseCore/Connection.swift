@@ -89,6 +89,12 @@ extension ConnectionError {
         return false
     }
 
+    /// The network, a drop or a timeout: no word from the relay or the gateway on the assistant itself.
+    var isNetworkLevel: Bool {
+        if self == .noTurn || self == .relayUnreachable(RelayError.refused("timeout").errorDescription ?? "") { return true }
+        return assistantWakingFixes && !isPlainAsleep
+    }
+
     /// The gateway refused the wake: the owner's subscription ended, so the assistant is paused. Retried.
     public var isSubscriptionEnded: Bool {
         if case .relayUnreachable(let why) = self { return why == RelayError.refused("subscription_ended").errorDescription }
