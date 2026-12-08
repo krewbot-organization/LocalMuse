@@ -35,12 +35,58 @@ public final class AppUpdate {
     /// prod what's on krewbot.com. Unset until the first check decides it (Updates.swift); Settings changes it.
     nonisolated public static let channelKey = "KrewBot.updateChannel"
     nonisolated public static let channels = ["dev", "beta", "prod"]
+    /// Set once the channel was decided by version: a Mac saved as "dev" before that is decided again, once.
+    nonisolated public static let decidedByVersionKey = "KrewBot.updateChannelDecidedByVersion"
 
-    /// The channel for a new install: the most stable feed that already lists this version (a release reaches
-    /// dev, then beta, then prod), so a copy from krewbot.com stays on prod and one from GitHub on dev.
-    nonisolated public static func firstChannel(version: String, prodFeed: String, betaFeed: String) -> String {
-        let item = "<sparkle:shortVersionString>\(version)</sparkle:shortVersionString>"
-        return prodFeed.contains(item) ? "prod" : betaFeed.contains(item) ? "beta" : "dev"
+    /// Whether the feeds must be read before this launch's update check: no channel saved yet, or "dev" saved
+    /// before the channel was decided by version (each feed listed only its current version, so a krewbot.com copy
+    /// first opened after prod moved on, or a first check that failed, ended up on dev).
+    nonisolated public static func needsDecision(saved: String?, decidedByVersion: Bool) -> Bool {
+        saved == nil || (saved == "dev" && !decidedByVersion)
+    }
+
+    /// The channel once both feeds answered. A new install: prod when its version is at most prod's current one,
+    /// else beta when at most beta's, else dev (a GitHub pre-release newer than prod). A Mac saved as "dev": prod
+    /// when its version is at most prod's current one, else it stays on dev.
+    nonisolated public static func decidedChannel(saved: String?, version: String, prodFeed: String, betaFeed: String) -> String {
+        let atMost = { (feed: String) in current(feed).map { !isNewer(version, than: $0) } ?? false }
+        if atMost(prodFeed) { return "prod" }
+        if saved == nil, atMost(betaFeed) { return "beta" }
+        return "dev"
+    }
+
+    /// The feed's current version: its first item's (make-appcast.py lists one, the newest first).
+    nonisolated static func current(_ feed: String) -> String? {
+        guard let start = feed.range(of: "<sparkle:shortVersionString>"),
+              let end = feed.range(of: "</sparkle:shortVersionString>", range: start.upperBound..<feed.endIndex) else { return nil }
+        let version = feed[start.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespaces)
+        return version.isEmpty ? nil : version
+    }
+
+    /// Release versions compared as semver: 1.10.0 is newer than 1.9.0, a pre-release (1.2.0-dev.3) older than its
+    /// release, and pre-releases by their dot-separated parts (numbers as numbers).
+    nonisolated static func isNewer(_ a: String, than b: String) -> Bool {
+        func split(_ v: String) -> (core: [Int], pre: [Substring]) {
+            let v = v.split(separator: "+", maxSplits: 1).first.map(String.init) ?? v
+            let parts = v.split(separator: "-", maxSplits: 1)
+            let core = (parts.first ?? "").split(separator: ".").map { Int($0) ?? 0 }
+            return (core, parts.count > 1 ? parts[1].split(separator: ".") : [])
+        }
+        let (x, y) = (split(a), split(b))
+        for i in 0..<max(x.core.count, y.core.count) {
+            let (p, q) = (i < x.core.count ? x.core[i] : 0, i < y.core.count ? y.core[i] : 0)
+            if p != q { return p > q }
+        }
+        if x.pre.isEmpty || y.pre.isEmpty { return x.pre.isEmpty && !y.pre.isEmpty }
+        for (p, q) in zip(x.pre, y.pre) where p != q {
+            switch (Int(p), Int(q)) {
+            case let (m?, n?): return m > n
+            case (nil, _?): return true
+            case (_?, nil): return false
+            default: return p > q
+            }
+        }
+        return x.pre.count > y.pre.count
     }
 }
 

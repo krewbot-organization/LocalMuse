@@ -159,7 +159,7 @@ import { RelayGate } from "./relay/gate.ts";
 import { Account } from "./account/account.ts";
 import { APPLE_AUDIENCES, APPLE_KEYS_URL, AppleTokens, TOKEN_MAX_AGE_SECONDS } from "./account/apple.ts";
 import { RelayLink } from "./relay/link.ts";
-import { DELETED_WITH_ACCOUNT, Gateway, readGeneration } from "./relay/gateway.ts";
+import { DELETED_WITH_ACCOUNT, Gateway, monthlyLimitText, readGeneration } from "./relay/gateway.ts";
 import { friendKeysFrom, GatewayMirror, spentFriendTicketsFrom } from "./relay/gateway-mirror.ts";
 import { repliesInMessage, ScriptedModel } from "./runtime/scripted-model.ts";
 import { RelayRegistration } from "./relay/registration.ts";
@@ -821,7 +821,29 @@ export async function startApp(opts: AppOptions): Promise<App> {
       events.publish({ type: "server.deleted" });
       await push.settled();
     },
+    // This month's hours are used up: the devices are told as a refused wake tells them, then the hand-over.
+    onHandOver: ({ resetsAt }) => {
+      outOfHours ??= (async () => {
+        const text = monthlyLimitText(resetsAt);
+        const period = resetsAt ?? new Date(opts.clock?.() ?? Date.now()).toISOString().slice(0, 7);
+        if (toldOutOfHours !== period) {
+          toldOutOfHours = period;
+          notify(text, "warning");
+          events.publish({ type: "alert", chatId: chats.mainChatId(), title: settings.assistantName, body: text });
+          await push.settled();
+        }
+        clock.handOverNow?.();
+      })().finally(() => (outOfHours = undefined));
+    },
+    // Support reset the passcode at the owner's request: as `krewbot passcode reset` on the machine does.
+    onPasscodeReset: () => {
+      passcode.reset();
+      notify("The passcode was reset by KrewBot support.", "warning");
+    },
   });
+  // The out-of-hours notice on its way, and the last one said (once per reset).
+  let outOfHours: Promise<void> | undefined;
+  let toldOutOfHours: string | number | undefined;
   // Parking: the last use goes with each idle hand-over; the answers bring the park date
   // and whether it's parked; the day before, the devices are told through the normal push path (an alert).
   // The browser machine (design §14): a hosted assistant's new browser sessions run there after its CPU was throttled.

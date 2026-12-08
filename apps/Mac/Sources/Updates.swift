@@ -7,8 +7,10 @@
 // Only an official DMG has the key (mac-dmg.yml): any other build doesn't look for updates.
 // Three channels, one feed each on the same server: /dev/appcast.xml (every release), /beta/ and /prod/ (what was
 // promoted there, publish-update.yml). SUFeedURL is prod's; this Mac reads its channel's (KrewBot.updateChannel,
-// Settings → Advanced → About). A new install's channel is decided once, before the first check: the most stable
-// feed that already lists its version (AppUpdate.firstChannel), dev when none does.
+// Settings → Advanced → About). A new install's channel is decided once, before the first check, by comparing its
+// version with each feed's current one (AppUpdate.decidedChannel); a Mac saved as "dev" before that is decided
+// again, once. Until it's decided, no check runs: a feed that doesn't answer (or answers 404) means the next launch
+// tries again, never a check of dev, which installs by itself.
 import AppKit
 import Combine
 import LocalMuseUI
@@ -23,6 +25,8 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     private(set) var installing = false
     /// Nil when this build has no update feed or key.
     private(set) var controller: SPUStandardUpdaterController?
+    /// Sparkle started: the channel is decided.
+    private var started = false
     /// What the window shows (nil when this build doesn't update). Made at once, so the first window has it.
     let state: AppUpdate? = configured ? AppUpdate(appVersion: appVersion) : nil
 
@@ -34,10 +38,19 @@ final class Updates: NSObject, SPUUpdaterDelegate {
         state.checkNow = { [weak self] in self?.checkNow() }
         controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
         // Sparkle starts once the channel is decided, so a new install's first check never reads the wrong feed.
-        Task {
-            if UserDefaults.standard.string(forKey: AppUpdate.channelKey) == nil { await Self.decideChannel() }
-            controller?.startUpdater()
+        Task { _ = await startOnceDecided() }
+    }
+
+    /// Starts Sparkle once the channel is decided (deciding it first when needed); false while the feeds don't answer.
+    private func startOnceDecided() async -> Bool {
+        guard let controller else { return false }
+        if started { return true }
+        if Self.undecided, !(await Self.decideChannel()) { return false } // no check this time: the next launch tries again
+        if !started {
+            started = true
+            controller.startUpdater()
         }
+        return true
     }
 
     static var configured: Bool {
@@ -52,7 +65,10 @@ final class Updates: NSObject, SPUUpdaterDelegate {
         return (info["CFBundleVersion"] as? String).map { "\(version) (\($0))" } ?? version
     }
 
-    func checkNow() { controller?.checkForUpdates(nil) }
+    /// Not started yet (the feeds didn't answer at launch): decided first, then checked; still no answer, nothing.
+    func checkNow() {
+        Task { if await startOnceDecided() { controller?.checkForUpdates(nil) } }
+    }
 
     /// The prod feed with another channel's folder: …/prod/appcast.xml → …/beta/appcast.xml.
     nonisolated static func feed(_ channel: String) -> URL? {
@@ -61,17 +77,26 @@ final class Updates: NSObject, SPUUpdaterDelegate {
             .appendingPathComponent(channel).appendingPathComponent("appcast.xml")
     }
 
-    /// Saved only when both feeds answered: offline, this check reads dev and the next launch tries again.
-    private static func decideChannel() async {
+    private static var undecided: Bool {
+        AppUpdate.needsDecision(saved: UserDefaults.standard.string(forKey: AppUpdate.channelKey),
+                                decidedByVersion: UserDefaults.standard.bool(forKey: AppUpdate.decidedByVersionKey))
+    }
+
+    /// Saved only when both feeds answered (200; a 404 is no answer): false otherwise, and nothing is saved.
+    private static func decideChannel() async -> Bool {
         func text(_ channel: String) async -> String? {
             guard let url = feed(channel), let (data, response) = try? await URLSession.shared.data(from: url),
-                  let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 404 else { return nil }
-            return status == 200 ? String(decoding: data, as: UTF8.self) : ""
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            return String(decoding: data, as: UTF8.self)
         }
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        guard let prod = await text("prod"), let beta = await text("beta") else { return }
-        let channel = AppUpdate.firstChannel(version: version, prodFeed: prod, betaFeed: beta)
-        if UserDefaults.standard.string(forKey: AppUpdate.channelKey) == nil { UserDefaults.standard.set(channel, forKey: AppUpdate.channelKey) }
+        guard let prod = await text("prod"), let beta = await text("beta") else { return false }
+        guard undecided else { return true } // decided meanwhile (a check started from the menu)
+        let defaults = UserDefaults.standard
+        let saved = defaults.string(forKey: AppUpdate.channelKey)
+        defaults.set(AppUpdate.decidedChannel(saved: saved, version: version, prodFeed: prod, betaFeed: beta), forKey: AppUpdate.channelKey)
+        defaults.set(true, forKey: AppUpdate.decidedByVersionKey)
+        return true
     }
 
     // MARK: - SPUUpdaterDelegate

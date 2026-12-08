@@ -14,11 +14,14 @@ import type { HiddenTurn, HiddenTurnResult } from "../turns/turn-runner.ts";
 const log = logger("check-in");
 const HOUR = 3600_000;
 const MAX_LISTED = 25;
-/** A hosted assistant's check-ins come up to this much after the slot (Cost 3, decided 2026-11-12). */
-export const HOSTED_CHECK_IN_SPREAD_MS = 10 * 60_000;
+/**
+ * A hosted assistant's check-ins come up to this much after the slot (Cost 3, decided 2026-11-12; widened from 10 to
+ * 60 minutes on 2026-12-08 so the morning slot's wakes don't all land in the same few minutes).
+ */
+export const HOSTED_CHECK_IN_SPREAD_MS = 60 * 60_000;
 
 /**
- * A hosted assistant's stable check-in offset, 0–10 min in whole seconds, from the hash of its id: assistants
+ * A hosted assistant's stable check-in offset, 0–60 min in whole seconds, from the hash of its id: assistants
  * on the default schedule don't all wake at the same minute. Nothing is stored; the same id always gets the
  * same offset.
  */

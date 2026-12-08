@@ -36,11 +36,14 @@ test("an ordinary evening: tomorrow's first slot", () => {
   expect(c.nextDueAt()).toBe(localToInstant("2027-06-02T07:00", NY));
 });
 
-test("a hosted assistant's offset is stable, within 0–10 min in whole seconds, and spread out", () => {
+test("a hosted assistant's offset is stable, within 0–60 min in whole seconds, and spread out", () => {
   const aids = Array.from({ length: 200 }, () => crypto.randomUUID());
   const offsets = aids.map(checkInOffsetMs);
   expect(offsets.every((o) => o >= 0 && o <= HOSTED_CHECK_IN_SPREAD_MS && o % 1000 === 0)).toBe(true);
   expect(new Set(offsets).size).toBeGreaterThan(150);
+  // Spread over the whole hour (wider than the 10 minutes before 2026-12-08), not bunched at the start.
+  expect(HOSTED_CHECK_IN_SPREAD_MS).toBe(60 * 60_000);
+  expect(offsets.filter((o) => o > 30 * 60_000).length).toBeGreaterThan(60);
   expect(checkInOffsetMs(aids[0]!)).toBe(offsets[0]!);
 });
 

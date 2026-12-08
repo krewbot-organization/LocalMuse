@@ -26,6 +26,16 @@ const PATHS: Record<GatewayKind, string> = {
 /** What every paired device is told before the assistant goes with its account. */
 export const DELETED_WITH_ACCOUNT = "This assistant was deleted with its account.";
 
+/**
+ * What the devices are told when this month's hours are used up: the apps' own words for a wake refused for the
+ * monthly limit ("Monthly limit reached. Resets on Dec 1.", the 1st in UTC), with the day when the gateway says it.
+ */
+export function monthlyLimitText(resetsAt?: number): string {
+  if (resetsAt === undefined) return "Monthly limit reached: this month's hours are used up.";
+  const day = new Date(resetsAt * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return `Monthly limit reached. Resets on ${day}.`;
+}
+
 /** The gateway's answer: its body, or its error code (`network`: no answer; `not_hosted`, `no_generation`: not sent). */
 export type GatewayAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; error: string; body?: Record<string, unknown> };
 
@@ -61,6 +71,16 @@ export interface GatewayOptions {
   onHours?: (hours: { used: number; budget: number }) => void;
   /** The browser machine's credit, when a heartbeat's answer carries it (`browser`). */
   onBrowserCredit?: (credit: BrowserCredit) => void;
+  /**
+   * A heartbeat's or up report's answer says `handOver: "hours"`: this month's hours are used up, so hand over at
+   * once (`resetsAt`: when they reset, seconds, should the answer's `hours` say). Older gateways never send it.
+   */
+  onHandOver?: (why: { reason: "hours"; resetsAt?: number }) => void;
+  /**
+   * A heartbeat's answer carries `passcodeReset: "<id>"`: the owner asked support to reset the passcode. Forget it, as
+   * `krewbot passcode reset` does; the next heartbeats say `passcodeReset: "<id>"` back until the answer stops asking.
+   */
+  onPasscodeReset?: () => void;
   /** Seconds. */
   now?: () => number;
   fetch?: typeof fetch;
@@ -75,6 +95,8 @@ export class Gateway {
   private saidGoodbye = false;
   /** OpenCode's free models refused a turn since the last heartbeat the gateway took. */
   private freeLimitSeen = false;
+  /** The passcode reset done, said back on each heartbeat until an answer no longer asks for it. */
+  private passcodeResetDone?: string;
   /**
    * Why it sends nothing any more: this machine isn't the assistant's current one (`stale_generation`: it's
    * being replaced) or the gateway hosts no such assistant (`unknown_assistant`).
@@ -111,7 +133,8 @@ export class Gateway {
       const envelope = { aid: this.o.identity.id, generation, iat, ...(kind === "lm-heartbeat" ? {} : { nonce: crypto.randomUUID() }) };
       const freeLimit = kind === "lm-heartbeat" && this.freeLimitSeen;
       if (freeLimit) this.freeLimitSeen = false;
-      const jws = await sign(kind, { ...claims, ...(freeLimit ? { freeLimit: true } : {}), ...envelope }, this.o.identity);
+      const reset = kind === "lm-heartbeat" && this.passcodeResetDone ? { passcodeReset: this.passcodeResetDone } : {};
+      const jws = await sign(kind, { ...claims, ...(freeLimit ? { freeLimit: true } : {}), ...reset, ...envelope }, this.o.identity);
       let status: number;
       let body: Record<string, unknown>;
       try {
@@ -135,6 +158,11 @@ export class Gateway {
         if (hours) this.o.onHours?.(hours);
         const credit = kind === "lm-heartbeat" && creditOf(body.browser);
         if (credit) this.o.onBrowserCredit?.(credit);
+        if (kind === "lm-heartbeat") this.passcodeReset(body.passcodeReset);
+        if ((kind === "lm-heartbeat" || kind === "lm-devices") && body.handOver === "hours") {
+          const at = (body.hours as Record<string, unknown> | undefined)?.resetsAt;
+          this.o.onHandOver?.({ reason: "hours", ...(typeof at === "number" && Number.isFinite(at) && at > 0 ? { resetsAt: at } : {}) });
+        }
         return { ok: true, body };
       }
       const error = typeof body.error === "string" ? body.error : `http_${status}`;
@@ -151,6 +179,23 @@ export class Gateway {
       // A browser-machine start's refusal carries the credit.
       return kind === "lm-browser-start" ? { ok: false, error, body } : { ok: false, error };
     }
+  }
+
+  /** A heartbeat's answer: a reset asked for (once per id), or none any more (stop saying it back). */
+  private passcodeReset(id: unknown): void {
+    if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id)) {
+      this.passcodeResetDone = undefined;
+      return;
+    }
+    if (id === this.passcodeResetDone) return;
+    log.info("the passcode reset asked for through the gateway: forgetting the passcode");
+    try {
+      this.o.onPasscodeReset?.();
+    } catch (err) {
+      log.error("couldn't reset the passcode: asked again on the next answer", { error: String(err) });
+      return;
+    }
+    this.passcodeResetDone = id;
   }
 
   /**
