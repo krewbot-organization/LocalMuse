@@ -166,6 +166,16 @@ app, as `FLY_BROWSERS_DEPLOY_TOKEN` (without it a release warns and builds no br
     fly tokens create deploy -a krewbot-browsers -n "GitHub: browser machine image" -x 8760h \
       | gh secret set FLY_BROWSERS_DEPLOY_TOKEN --env release -R krewbot-organization/localmuse
 
+A second pool in another Fly org gets the same images copied (not rebuilt) into its own apps, with one deploy token
+for each (without them, a release skips the copy):
+
+    fly tokens create deploy -a krewbot-assistants-p2 -n "GitHub: hosted assistant image" -x 8760h \
+      | gh secret set FLY_ASSISTANTS_P2_DEPLOY_TOKEN --env release -R krewbot-organization/localmuse
+    fly tokens create deploy -a krewbot-browsers-p2 -n "GitHub: browser machine image" -x 8760h \
+      | gh secret set FLY_BROWSERS_P2_DEPLOY_TOKEN --env release -R krewbot-organization/localmuse
+
+Roll out a release to each pool with its own registry's image.
+
 ## Updates in the app (Sparkle)
 
 The Mac app checks for a new version once a day, with [Sparkle](https://sparkle-project.org) 2, and downloads it
