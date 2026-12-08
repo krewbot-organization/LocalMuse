@@ -122,7 +122,8 @@ final class StripeCheckoutTests: XCTestCase {
         var sheet: StripeReturn = .paid(session: "cs_test_a1")
         var nudges: [Result<String?, AccountError>] = []
         var placedInStatus: String?
-        var sheets = 0, nudged = 0, statusReads = 0
+        var sheets = 0, nudged = 0, statusReads = 0, asks = 0
+        var approved = true
         /// The plan each checkout was asked for.
         var tiers: [CloudTier] = []
 
@@ -136,7 +137,10 @@ final class StripeCheckoutTests: XCTestCase {
             }, readStatus: {
                 self.statusReads += 1
                 return self.placedInStatus
-            }))
+            }, ask: {
+                self.asks += 1
+                self.approved = true
+            }, approved: { self.approved }))
             c.nudgeEvery = .milliseconds(5)
             c.nudgeFor = .milliseconds(60)
             c.statusEvery = .milliseconds(5)
@@ -205,6 +209,39 @@ final class StripeCheckoutTests: XCTestCase {
         st.sellable = .init(appstore: ["base", "plus", "pro"], stripe: ["base", "plus"])
         XCTAssertTrue(MacCheckout.sold(.plus, st))
         XCTAssertFalse(MacCheckout.sold(.pro, st))
+    }
+
+    // The sheet closed before Stripe came back, paid all the same (the webhook placed it): the account says so, and the
+    // page is the ready one, not Start trial again.
+    @MainActor
+    func testClosedAfterPayingIsReadyFromTheAccount() async {
+        let s = Stand()
+        s.sheet = .cancelled
+        s.placedInStatus = "A1"
+        let c = s.checkout()
+        await c.buy()
+        XCTAssertEqual(c.phase, .ready(aid: "A1"))
+        XCTAssertEqual(s.nudged, 0)
+    }
+
+    // A Mac without its approval chain asks first (nothing is paid), then Checkout opens; a refusal is said.
+    @MainActor
+    func testAnUnapprovedMacAsksBeforeCheckout() async {
+        let s = Stand()
+        s.approved = false
+        s.nudges = [.success("A1")]
+        let c = s.checkout()
+        await c.buy()
+        XCTAssertEqual(s.asks, 1)
+        XCTAssertEqual(s.sheets, 1)
+        XCTAssertEqual(c.phase, .ready(aid: "A1"))
+
+        let r = Stand()
+        r.link = .failure(.refused("not_approved")) // approved here, refused there: asked once, then said
+        let c2 = r.checkout()
+        await c2.buy()
+        XCTAssertEqual(r.asks, 1)
+        XCTAssertEqual(c2.phase, .failed(AccountError.refused("not_approved").localizedDescription))
     }
 
     // one_per_account (the account has its server: bought elsewhere meanwhile) is the "You have a private server" step,

@@ -249,6 +249,12 @@ public enum AccountError: Error, Equatable, LocalizedError {
             case "bad_token", "not_fresh": "Sign in with Apple didn't go through. Try again."
             case "retired": "KrewBot now uses Sign in with Apple. Sign in again to continue."
             case "not_approved": "This device isn't approved on your account yet."
+            // Asking for approval (this device), or answering one (an approved device's card).
+            case "denied": "Your other device didn't allow this one. You can ask again."
+            case "expired": "That approval request ran out after an hour. Ask again."
+            case "answered": "One of your devices already answered that request."
+            case "bad_approval": "That approval didn't go through. Try again."
+            case "approved": "This device lost its approval. On one of your other devices, remove it under Settings → Account → Devices, then sign in here again."
             case "not_on_account": "That isn't on your KrewBot account any more."
             // The accounts service's limit on every route.
             case "rate_limited": "Too many tries for now. Wait a few minutes and try again."
@@ -405,8 +411,13 @@ public final class KrewBotAccount {
     public private(set) var stoppedUsing = false
     /// Signed out by another device's Remove, or the token running out: the page says so.
     public private(set) var signedOutElsewhere = false
-    /// Waiting for an approved device to approve this one.
-    public private(set) var waitingForApproval = false
+    /// Waiting for an approved device to approve this one (an ask is under way).
+    public var waitingForApproval: Bool { asking > 0 }
+    private var asking = 0
+    /// Why the last ask didn't end in an approval (`denied`, `expired`, …); nil while none was refused. A deny holds for
+    /// this sign-in: nothing asks again by itself (the owner got a new card at each status read), only the person does.
+    public private(set) var askRefusal: AccountError?
+    public var denied: Bool { askRefusal == .refused("denied") }
     /// The ask automatic join makes by itself, while it runs.
     private var autoAsk: Task<Void, Never>?
     /// The last Apple identity token for this device's key made for each assistant (by aid), and when it was
@@ -591,8 +602,33 @@ public final class KrewBotAccount {
     public func askForApproval() async throws {
         guard let s = saved, s.chain == nil else { return }
         let me = try identity()
-        waitingForApproval = true
-        defer { waitingForApproval = false }
+        asking += 1
+        defer { asking -= 1 }
+        askRefusal = nil
+        do { try await ask(s, me) } catch let e as AccountError where e.code != nil && !Task.isCancelled {
+            askRefusal = e
+            throw e
+        }
+    }
+
+    /// Check again / Ask again (the waiting screen): the ask under way is dropped and made again, so an approval given
+    /// meanwhile comes back at once; after a refusal (a deny, an hour unanswered) it's the person asking again.
+    public func askAgain() async {
+        autoAsk?.cancel()
+        autoAsk = nil
+        askRefusal = nil
+        try? await refresh()
+        if autoAsk == nil { startAsk() }
+    }
+
+    private func startAsk() {
+        autoAsk = Task {
+            try? await askForApproval()
+            if !Task.isCancelled { autoAsk = nil }
+        }
+    }
+
+    private func ask(_ s: Saved, _ me: DeviceIdentity) async throws {
         let asked = try await service.call("v1/account/approvals/ask", [
             "token": .string(s.token),
             "device": .object(["did": .string(me.did), "name": .string(String(deviceName().prefix(64))), "platform": .string(platform)]),
@@ -622,7 +658,11 @@ public final class KrewBotAccount {
         } else {
             body["deny"] = .bool(true)
         }
-        _ = try await service.call("v1/account/approvals/answer", body)
+        do { _ = try await service.call("v1/account/approvals/answer", body) } catch let e as AccountError where ["answered", "expired"].contains(e.code) {
+            // Answered on another device, or its hour is over: the card goes, and says why.
+            status?.approvals.removeAll { $0.id == a.id }
+            throw e
+        }
         status?.approvals.removeAll { $0.id == a.id }
     }
 
@@ -759,9 +799,7 @@ public final class KrewBotAccount {
             if updated != saved { try? save(updated) }
             // With automatic join on, a device not approved yet asks for itself, and the cloud approves it at once
             // (one the account removed before waits for an Allow).
-            if updated.chain == nil, st.autoJoin, autoAsk == nil {
-                autoAsk = Task { try? await askForApproval(); autoAsk = nil }
-            }
+            if updated.chain == nil, st.autoJoin, autoAsk == nil, !denied { startAsk() }
         } catch let e as AccountError where ["signed_out", "deleted", "retired"].contains(e.code ?? "") {
             if e.code == "deleted" { forget(deleted: true) } else { leave(stoppedUsing: false, elsewhere: true) }
         }
@@ -930,6 +968,9 @@ public final class KrewBotAccount {
         status = nil
         joinTokens = [:]
         lastRead = nil
+        autoAsk?.cancel()
+        autoAsk = nil
+        askRefusal = nil
         self.deleted = deleted
         signedOutElsewhere = false
     }

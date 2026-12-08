@@ -132,16 +132,36 @@ public struct AccountWelcome: View {
                 #else
                 macSignIn
                 #endif
-            } else if account.waitingForApproval {
-                ProgressView()
-                Text("Waiting for approval on your other devices").font(MuseTheme.headline).multilineTextAlignment(.center)
-                if let names = otherDevices { Text(names).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+            } else if account.waitingForApproval || (!account.approved && account.askRefusal != nil) {
+                if account.waitingForApproval {
+                    ProgressView()
+                    Text("Waiting for approval on your other devices").font(MuseTheme.headline).multilineTextAlignment(.center)
+                    if let names = otherDevices { Text(names).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                } else if let refusal = account.askRefusal {
+                    // Denied, or an hour unanswered: why, and the ways on.
+                    Text(refusal.localizedDescription).font(MuseTheme.headline).multilineTextAlignment(.center)
+                        .accessibilityIdentifier("account.askRefused")
+                }
+                Button(account.waitingForApproval ? "Check again" : "Ask again") { Task { await account.askAgain() } }
+                    .buttonStyle(MuseSecondaryButtonStyle())
+                    .accessibilityIdentifier("account.askAgain")
+                pairButton("Pair with a code")
+                AccountSignOutButton(account: account)
             } else if join.connecting {
                 ProgressView()
                 Text("Connecting your assistants…").font(MuseTheme.headline)
                 AccountJoinRows(join: join)
             } else if !join.rows.isEmpty {
                 AccountJoinRows(join: join)
+                #if os(iOS)
+                if join.rows.contains(where: { $0.state == .paused }) {
+                    // Paused (its subscription ended): the paused banner's Resubscribe, and Restore purchases.
+                    Button("Resubscribe") { CloudSetupFlow.shared.choose() }
+                        .buttonStyle(MusePrimaryButtonStyle())
+                        .accessibilityIdentifier("paused.resubscribe")
+                    PrivateServerTerms()
+                }
+                #endif
                 pairButton("Pair with a code")
             } else {
                 NoAssistantYet(onPair: onPair)
@@ -195,13 +215,14 @@ struct NoAssistantYet: View {
             PrivateServerCard()
             PrivateServerTerms()
             #else
-            // The Mac can't buy it (a Developer ID app has no in-app purchase): it's bought on the iPhone.
-            Text("No Mac to run it on? Get a private server from KrewBot on your iPhone.")
+            // The Mac sells it with Stripe from Add an assistant (the rail's +), which needs KrewBot running on a Mac.
+            Text("No private server yet? Get one in KrewBot on your iPhone, or with Add an assistant on a Mac that runs KrewBot.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             #endif
             Button(action: onPair) { Text("Pair with a code").frame(maxWidth: .infinity) }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .accessibilityIdentifier("account.pairInstead")
+            AccountSignOutButton(account: account)
             // No Settings here: a tester whose only approved device is gone can still start over (2026-12-01).
             ResetThisDeviceButton()
         }
@@ -212,6 +233,26 @@ struct NoAssistantYet: View {
                 await join.joinAll()
             }
         }
+    }
+}
+
+/// Sign out, asked first (as in Settings → Account): the way off a first-run screen, which has no Settings.
+struct AccountSignOutButton: View {
+    var account: KrewBotAccount = .shared
+    @State private var confirm = false
+    @State private var error: String?
+
+    var body: some View {
+        Button("Sign out") { confirm = true }
+            .buttonStyle(.plain).foregroundStyle(.secondary).frame(minHeight: 44)
+            .accessibilityIdentifier("account.signOut")
+            .confirmationDialog("Sign out of KrewBot?", isPresented: $confirm, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) {
+                    error = nil
+                    Task { do { try await account.signOut() } catch { self.error = error.localizedDescription } }
+                }
+            }
+        if let error { ErrorLine(error) }
     }
 }
 
@@ -293,6 +334,7 @@ struct ResetThisDeviceButton: View {
 public struct AccountJoinRows: View {
     var join: AccountJoin = .shared
     @State private var error: String?
+    @Environment(\.museNavigate) private var navigate
 
     public init(join: AccountJoin? = nil) { self.join = join ?? .shared }
 
@@ -301,6 +343,7 @@ public struct AccountJoinRows: View {
             let text = AccountJoin.text(row.state, name: row.assistant.displayName) ?? ""
             Button {
                 error = nil
+                if row.state == .paused { return resubscribe() }
                 Task {
                     do { try await join.add(row.assistant.aid) } catch let e as AccountError where e == .cancelled {} catch {
                         self.error = error.localizedDescription
@@ -308,7 +351,7 @@ public struct AccountJoinRows: View {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: row.state == .needsApple ? "plus.circle.fill" : "clock")
+                    Image(systemName: row.state == .needsApple ? "plus.circle.fill" : row.state == .paused ? "pause.circle" : "clock")
                         .foregroundStyle(MuseTheme.accent)
                     VStack(alignment: .leading, spacing: 2) {
                         if row.state != .needsApple { Text(row.assistant.displayName).font(MuseTheme.headline) }
@@ -321,10 +364,30 @@ public struct AccountJoinRows: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(join.busy || row.state == .approval || { if case .full = row.state { true } else { false } }())
+            .disabled(join.busy || row.state == .approval || { if case .full = row.state { true } else { false } }()
+                      || (row.state == .paused && !Self.canResubscribe(navigate)))
             .accessibilityIdentifier("account.join.\(row.assistant.aid)")
         }
+        // A refused ask for approval (denied, unanswered for an hour): why; the row's tap asks again.
+        if let refusal = join.account.askRefusal, join.rows.contains(where: { $0.state == .needsApple }) { ErrorLine(refusal.localizedDescription) }
         if let error { ErrorLine(error) }
+    }
+
+    /// As the paused banner's Resubscribe: the iPhone's plan screen; the Mac's private server page, where there is one.
+    private func resubscribe() {
+        #if os(iOS)
+        CloudSetupFlow.shared.choose()
+        #else
+        navigate?(.privateServer)
+        #endif
+    }
+
+    static func canResubscribe(_ navigate: ((Destination) -> Void)?) -> Bool {
+        #if os(iOS)
+        true
+        #else
+        navigate != nil
+        #endif
     }
 }
 

@@ -25,6 +25,11 @@ public final class AccountJoin {
         case needsApple
         /// It isn't on the account any more (forgotten, the owner removed it).
         case gone
+        /// Its KrewBot Cloud subscription ended: paused, its data kept, until a resubscription.
+        case paused
+        /// The relay or the assistant refused this device for a reason of its own (an old app, a banned device, a clock
+        /// that's off): its words; a tap tries again.
+        case refused(String)
     }
 
     /// The account's assistants that aren't on this device, by aid.
@@ -79,6 +84,9 @@ public final class AccountJoin {
         case RelayError.refused(let c) where ["account_off", "wrong_account", "unknown_assistant", "bad_pass", "unknown_device"].contains(c):
             return .gone
         case let e as AccountError where e == .cancelled: return .needsApple
+        case RelayError.refused("subscription_ended"): return .paused
+        case RelayError.refused(let c) where ["unsupported_version", "bad_proof"].contains(c) || AttestError.homeOnlyCodes.contains(c):
+            return .refused(error.localizedDescription)
         default: return .waking // asleep, offline, the relay or the network: it joins when it's next up
         }
     }
@@ -101,6 +109,8 @@ public final class AccountJoin {
         case .full(let words): words
         case .needsApple: "Add your assistant \(name)"
         case .gone: nil
+        case .paused: "Your subscription ended, so \(name) is paused. Its data is kept: resubscribe to bring it back."
+        case .refused(let words): words
         }
     }
 
@@ -109,7 +119,10 @@ public final class AccountJoin {
     /// after the sign-in joins with no sheet), and any other's wait as "Add your assistant" rows. Asks for approval
     /// when one says it's needed, then tries those again with the same tokens (the assistant keeps them an hour).
     /// Then the most recently used comes to the front.
-    public func joinAll() async {
+    public func joinAll() async { await joinAll(asking: false) }
+
+    /// `asking`: a row's tap, which may ask for approval again after a refusal (nothing asks again by itself after a deny).
+    private func joinAll(asking: Bool) async {
         // Right after a sign-in the account's status may not be read yet: read it, rather than join nothing (seen
         // 2026-12-05: signed in on the Mac, Settings listed the hosted assistant, the switcher never showed it).
         if account.status == nil, account.signedIn { try? await account.refresh() }
@@ -127,11 +140,16 @@ public final class AccountJoin {
         defer { connecting = false }
         await run(ready, oh: oh, tokens: tokens)
         let waiting = ready.filter { states[$0.aid] == .approval }
-        if !waiting.isEmpty, !account.approved {
+        if !waiting.isEmpty, !account.approved, asking || !account.denied {
             do {
                 try await account.askForApproval()
                 await run(waiting, oh: oh, tokens: tokens)
-            } catch {}
+            } catch {
+                // Denied, an hour unanswered, …: said under the rows (askRefusal), and a tap asks again.
+                for a in waiting where states[a.aid] == .approval { states[a.aid] = .needsApple }
+            }
+        } else if !waiting.isEmpty, !account.approved {
+            for a in waiting { states[a.aid] = .needsApple }
         }
         openMostRecent(status.assistants)
     }
@@ -147,7 +165,7 @@ public final class AccountJoin {
             throw error
         }
         if states[aid] == .gone || states[aid] == .needsApple { states[aid] = nil }
-        await joinAll()
+        await joinAll(asking: true)
     }
 
     /// Signed out: nothing waits any more.
@@ -171,7 +189,9 @@ public final class AccountJoin {
                     states[aid] = nil
                     onJoined?(creds)
                 case .failure(let error):
-                    states[aid] = Self.state(after: error)
+                    // Paused: the account says so even when the relay only says asleep.
+                    let paused = todo.first { $0.aid == aid }?.subscription?.ended == true
+                    states[aid] = paused && Self.state(after: error) == .waking ? .paused : Self.state(after: error)
                     Self.log.error("join \(aid, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                     // Refused (2026-12-02: bad_token seven times in a row): a new token next, not this one again.
                     if let token = tokens[aid], error is RelayError, states[aid] == .needsApple { account.dropJoinToken(token) }

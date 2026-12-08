@@ -17,7 +17,7 @@ final class MacCheckout {
     /// Base's price, from which the plans start (no tax collected for now; the free week is on the button).
     static let price = "From \(CloudTier.base.price)/month"
 
-    enum Phase: Equatable { case idle, opening, creating, ready(aid: String), failed(String), alreadyHave }
+    enum Phase: Equatable { case idle, opening, approving, creating, ready(aid: String), failed(String), alreadyHave }
 
     /// What it runs on: the account and Stripe's sheet (a stand-in in UI tests).
     struct Backend {
@@ -27,6 +27,10 @@ final class MacCheckout {
         var done: @MainActor (_ session: String) async throws -> String?
         /// The status read again: the hosted assistant a live subscription pays for, once there is one.
         var readStatus: @MainActor () async -> String?
+        /// Asks the account's approved devices to approve this Mac, and waits for the answer.
+        var ask: @MainActor () async throws -> Void = {}
+        /// This Mac holds its approval chain (Checkout is refused `not_approved` without it).
+        var approved: @MainActor () -> Bool = { true }
 
         static func account(_ account: KrewBotAccount) -> Backend {
             Backend(link: { try await account.checkoutURL(tier: $0) }, sheet: { await StripeSheet.open($0) }, done: { session in
@@ -36,7 +40,7 @@ final class MacCheckout {
             }, readStatus: {
                 try? await account.refresh()
                 return account.status?.hostedAssistants.first { $0.subscription.map { !$0.ended } ?? false }?.aid
-            })
+            }, ask: { try await account.askForApproval() }, approved: { account.approved })
         }
     }
 
@@ -62,15 +66,32 @@ final class MacCheckout {
 
     /// Checkout in its sheet; paid, the server. Closed without paying: back where it was. Paid already (Try again): the
     /// server only.
-    func buy(_ tier: CloudTier = .base) async {
-        guard phase != .opening, phase != .creating else { return }
+    func buy(_ tier: CloudTier = .base, asked: Bool = false) async {
+        guard phase != .opening, phase != .approving, phase != .creating else { return }
         if let session { return await create(session) }
         phase = .opening
         do {
+            // Not approved here: asked first (below), as when the cloud refuses it.
+            if !asked, !backend.approved() { throw AccountError.refused("not_approved") }
             let url = try await backend.link(tier)
-            guard case .paid(let paid) = await backend.sheet(url) else { phase = .idle; return }
+            guard case .paid(let paid) = await backend.sheet(url) else {
+                // Closed before Stripe came back (it may have been paid all the same): the account says.
+                if let aid = await backend.readStatus() { phase = .ready(aid: aid) } else { phase = .idle }
+                return
+            }
             session = paid
             await create(paid)
+        } catch let e as AccountError where e.code == "not_approved" && !asked {
+            // This Mac isn't approved on the account (nothing was paid): it asks, then Checkout opens once it's allowed,
+            // unless Not now left the page meanwhile.
+            phase = .approving
+            do { try await backend.ask() } catch {
+                if phase == .approving { phase = .failed(error.localizedDescription) }
+                return
+            }
+            guard phase == .approving else { return }
+            phase = .idle
+            await buy(tier, asked: true)
         } catch let e as AccountError where e.code == "one_per_account" {
             // It has its server already (bought on another device meanwhile): the page says so.
             _ = await backend.readStatus()
@@ -82,6 +103,7 @@ final class MacCheckout {
 
     /// Done with it (Set it up, Not now): the next visit starts afresh.
     func reset() {
+        // Not now while this Mac waits for approval: the ask carries on, and nothing opens after it.
         guard phase != .opening, phase != .creating else { return }
         phase = .idle
         session = nil
@@ -193,6 +215,7 @@ struct PrivateServerPage: View {
             Group {
                 switch checkout.phase {
                 case .creating: creating
+                case .approving: approving
                 case .ready(let aid): ready(aid)
                 case .failed(let error): failed(error)
                 case .alreadyHave: alreadyHave
@@ -344,6 +367,18 @@ struct PrivateServerPage: View {
         }
     }
 
+    private var approving: some View {
+        VStack(spacing: 16) {
+            MuseAvatar(size: 96, mood: .thinking)
+            Text("Waiting for approval on your other devices").font(MuseTheme.display).multilineTextAlignment(.center)
+                .accessibilityIdentifier("privateServer.approving")
+            Text("Allow this Mac on your iPhone or another device signed in to KrewBot. Checkout opens once it's allowed.")
+                .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            ProgressView().padding(.top, 4)
+            Button("Not now", action: leave).buttonStyle(.plain).foregroundStyle(.secondary)
+        }
+    }
+
     private func ready(_ aid: String) -> some View {
         // Resubscribed: the paused assistant already on this Mac is back as it was.
         let back = assistants?.session(for: aid) != nil
@@ -386,7 +421,21 @@ struct PrivateServerPage: View {
             // The words for "Get another private server" when there's already one.
             Text("At the moment you can only have one hosted server.")
                 .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button("OK", action: leave).buttonStyle(MusePrimaryButtonStyle())
+            // The one it has: open it, or set it up on this Mac (joined from the account).
+            if let aid = account.status?.hostedAssistants.first(where: { $0.subscription?.ended != true })?.aid {
+                Button(assistants?.session(for: aid) != nil ? "Open it" : notAdded(aid) == nil ? "Set it up" : "Try again") { setUp(aid) }
+                    .buttonStyle(MusePrimaryButtonStyle()).controlSize(.large)
+                    .disabled(adding)
+                    .accessibilityIdentifier("privateServer.setUp")
+                if adding {
+                    ProgressView().controlSize(.small)
+                } else if let why = notAdded(aid) {
+                    Text(why).font(.callout).foregroundStyle(MuseTheme.danger).multilineTextAlignment(.center)
+                }
+                Button("Not now", action: leave).buttonStyle(.plain).foregroundStyle(.secondary)
+            } else {
+                Button("OK", action: leave).buttonStyle(MusePrimaryButtonStyle())
+            }
         }
     }
 }

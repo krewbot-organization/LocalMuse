@@ -21,6 +21,15 @@ final class CloudSetupFlowTests: XCTestCase {
         /// The account has a hosted assistant (its status, read when asked); the times it was opened.
         var hosted = false
         var opened = 0
+        /// This device holds its approval chain; the asks it made, and what an ask is refused with.
+        var approved = true
+        var asks = 0
+        var askRefusal: Error?
+        func askForApproval() async throws {
+            asks += 1
+            if let askRefusal { throw askRefusal }
+            approved = true
+        }
 
         func hasHostedAssistant() async throws -> Bool { hosted }
         func openHosted() async { opened += 1 }
@@ -160,19 +169,128 @@ final class CloudSetupFlowTests: XCTestCase {
         XCTAssertEqual(flow.phase, .idle)
     }
 
-    func testAnotherAccountsSubscriptionIsExplainedBeforeAnythingIsSent() async {
+    // Another account's subscription on this Apple ID goes to the cloud, which hands it over when this device was
+    // given it (its device verification) or refuses `other_account`; nothing is bought.
+    func testAnotherAccountsSubscriptionGoesToTheCloudWhichDecides() async {
         let backend = Backend(), store = Store()
         store.signedEntitlement = "theirs"
         store.entitlementAccount = KrewBotAccount.purchaseToken(accountHash: "them")
+        backend.fail = AccountError.refused("other_account")
         let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
         flow.open()
-        flow.subscribe()
         await settle(flow)
-        XCTAssertEqual(backend.creates, [])
+        XCTAssertEqual(backend.creates, ["theirs"])
+        XCTAssertEqual(store.purchases, [])
         XCTAssertEqual(flow.phase, .failed(AccountError.refused("other_account").localizedDescription))
+        backend.fail = nil
         flow.restore()
         await settle(flow)
-        XCTAssertEqual(backend.creates, [])
+        XCTAssertEqual(backend.creates, ["theirs", "theirs"])
+        XCTAssertEqual(flow.phase, .idle, "handed over")
+    }
+
+    // A device without its approval chain asks, and waits, before Apple's sheet: nothing is charged that cloud/create
+    // would refuse (a device another one removed sees automatic join on, yet waits for an Allow). Denied: said instead.
+    func testAnUnapprovedDeviceIsApprovedBeforeTheAppStoreOpens() async {
+        let backend = Backend(), store = Store()
+        store.backend = backend
+        backend.approved = false
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(backend.asks, 1)
+        XCTAssertEqual(store.purchases, [true])
+        XCTAssertEqual(backend.creates, ["bought"])
+
+        let denied = Backend(), other = Store()
+        denied.approved = false
+        denied.askRefusal = AccountError.refused("denied")
+        let flow2 = CloudSetupFlow(backend: denied, store: other, defaults: defaults)
+        flow2.open()
+        await settle(flow2)
+        XCTAssertEqual(other.purchases, [], "no sheet")
+        XCTAssertEqual(flow2.phase, .failed(AccountError.refused("denied").localizedDescription))
+    }
+
+    // Refused not_approved after buying (approval lost): kept for the next launch, and the screen asks for approval,
+    // then makes the server with the subscription bought.
+    func testNotApprovedIsKeptAndAskingForApprovalFinishesIt() async {
+        let backend = Backend(), store = Store()
+        backend.fail = AccountError.refused("not_approved")
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        XCTAssertTrue(flow.needsDeviceApproval)
+        let relaunched = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        relaunched.resume()
+        await settle(relaunched)
+        XCTAssertEqual(backend.creates, ["bought", "bought"], "not final")
+        backend.fail = nil
+        backend.approved = false
+        flow.askForApproval()
+        await settle(flow)
+        XCTAssertEqual(backend.asks, 1)
+        XCTAssertEqual(backend.creates.count, 3)
+        XCTAssertEqual(store.purchases.count, 1, "bought once")
+        XCTAssertEqual(flow.phase, .idle)
+    }
+
+    // The cloud's 5xx, an answer that never came (202 past the wait) or a code this app doesn't know: the purchase is
+    // made at the next launch, as for try_later.
+    func testAServerErrorOrAnUnansweredCreateIsMadeAtTheNextLaunch() async {
+        for code in ["http_502", "internal", "http_202", "something_new"] {
+            let backend = Backend(), store = Store()
+            let d = UserDefaults(suiteName: "cloud-flow-\(UUID().uuidString)")
+            backend.fail = AccountError.refused(code)
+            let flow = CloudSetupFlow(backend: backend, store: store, defaults: d)
+            flow.open()
+            await settle(flow)
+            backend.fail = nil
+            let relaunched = CloudSetupFlow(backend: backend, store: store, defaults: d)
+            relaunched.resume()
+            await settle(relaunched)
+            XCTAssertEqual(backend.creates.count, 2, code)
+        }
+    }
+
+    // Check again, waiting for Ask to Buy: the App Store read again, never its purchase sheet again; approved, the server.
+    func testCheckAgainNeverReopensThePurchaseSheet() async {
+        let backend = Backend(), store = Store()
+        store.outcome = .pending
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(flow.phase, .waitingForApproval)
+        flow.checkAgain()
+        await settle(flow)
+        XCTAssertEqual(store.purchases.count, 1)
+        XCTAssertEqual(flow.phase, .waitingForApproval)
+        store.signedEntitlement = "approved"
+        store.entitlementAccount = backend.purchaseToken
+        flow.checkAgain()
+        for _ in 0..<200 where backend.creates.isEmpty || flow.busy { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(backend.creates, ["approved"])
+        XCTAssertEqual(store.purchases.count, 1)
+    }
+
+    // Subscribed with no server (Ask to Buy approved after Stop waiting): the card offers to set it up, and that uses
+    // the subscription, no second purchase. Another account's, or signed out: not offered.
+    func testASubscriptionWithNoServerIsOfferedToSetUp() async {
+        let backend = Backend(), store = Store()
+        let flow = CloudSetupFlow(backend: backend, store: store, defaults: defaults)
+        XCTAssertFalse(flow.subscribedNoServer)
+        store.signedEntitlement = "approved"
+        store.entitlementAccount = KrewBotAccount.purchaseToken(accountHash: "them")
+        XCTAssertFalse(flow.subscribedNoServer)
+        store.entitlementAccount = backend.purchaseToken
+        XCTAssertTrue(flow.subscribedNoServer)
+        backend.signedIn = false
+        XCTAssertFalse(flow.subscribedNoServer)
+        backend.signedIn = true
+        flow.open()
+        await settle(flow)
+        XCTAssertEqual(backend.creates, ["approved"])
+        XCTAssertEqual(store.purchases, [])
     }
 
     func testAPendingPurchaseGetsItsServerWhenApprovedAndOnlyThen() async {

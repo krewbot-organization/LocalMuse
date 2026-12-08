@@ -37,6 +37,16 @@ public protocol CloudSetupBackend: AnyObject {
     func openHosted() async
     /// Reports the Apple ID's subscription for the account: the cloud records it and places nothing.
     func record(signedTransaction: String) async
+    /// This device holds its approval chain: the cloud places a server for it. (Automatic join isn't enough: a device
+    /// another one removed still waits for an Allow, and would be charged, then refused.)
+    var approved: Bool { get }
+    /// Asks the account's approved devices to approve this one and waits for the answer (KrewBotAccount's).
+    func askForApproval() async throws
+}
+
+public extension CloudSetupBackend {
+    var approved: Bool { true }
+    func askForApproval() async throws {}
 }
 
 extension KrewBotAccount: CloudSetupBackend {
@@ -72,6 +82,8 @@ extension KrewBotAccount: CloudSetupBackend {
 public final class CloudSetupFlow {
     public enum Phase: Equatable {
         case idle, signingIn, buying, creating, waitingForApproval
+        /// This device waits for an approved one to allow it, before anything is bought.
+        case approvingDevice
         case failed(String)
     }
 
@@ -149,9 +161,32 @@ public final class CloudSetupFlow {
         if !busy, isFailed { phase = .idle }
     }
 
-    /// The offer's button (and Try again, Check again): signed in, then this Apple Account's subscription if it has
+    /// The offer's button (and Try again): signed in, then this Apple Account's subscription if it has
     /// one, otherwise Apple's purchase sheet.
     public func subscribe() { run { await self.begin() } }
+
+    /// Check again, waiting for a purchase's approval (Ask to Buy): the App Store's subscription read again, and an
+    /// approved one gets its server; never the purchase sheet again.
+    public func checkAgain() { run { await self.store.start() } then: { self.resume() } }
+
+    /// The cloud refused this device (`not_approved`): it asks for approval, then carries on.
+    public var needsDeviceApproval: Bool { phase == .failed(AccountError.refused("not_approved").localizedDescription) }
+
+    /// "Ask for approval" after `not_approved`: the ask, then the setup again (the subscription bought is used).
+    public func askForApproval() {
+        run {
+            self.phase = .approvingDevice
+            do { try await self.backend.askForApproval() } catch {
+                self.phase = .failed(error.localizedDescription)
+                return
+            }
+            await self.begin()
+        }
+    }
+
+    /// Subscribed on this Apple Account for this account (or none), with no server running for it (Ask to Buy approved
+    /// after Stop waiting, a purchase whose server wasn't made): the card offers to set it up, not the price.
+    public var subscribedNoServer: Bool { backend.signedIn && store.signedEntitlement != nil && mine(store.entitlementAccount) }
 
     /// Restore purchases (the card's link, or after an error): the setup over the screen, with this Apple Account's
     /// subscription.
@@ -282,12 +317,11 @@ public final class CloudSetupFlow {
     private func begin(checked: Bool = false) async {
         guard await signedIn() else { return }
         if !checked { guard await noServerYet() else { return } }
+        guard await deviceApproved() else { return }
         phase = .buying
         await store.start()
-        if let signed = store.signedEntitlement {
-            guard owned() else { return }
-            return await create(signed)
-        }
+        // Another account's too: the cloud hands it over when this device was given it, else refuses `other_account`.
+        if let signed = store.signedEntitlement { return await create(signed) }
         sheetOpened = true
         do {
             switch try await store.purchase(tier, account: backend.purchaseToken) {
@@ -320,7 +354,6 @@ public final class CloudSetupFlow {
                 phase = .failed("No KrewBot Cloud subscription was found for this Apple Account.")
                 return
             }
-            guard owned() else { return }
             await create(signed)
         } catch {
             phase = .failed(error.localizedDescription)
@@ -346,13 +379,26 @@ public final class CloudSetupFlow {
         return false
     }
 
-    /// Apple allows one subscription per group on an Apple Account: one bought for another KrewBot account can't be
-    /// used here, and a second can't be bought.
-    private func owned() -> Bool {
-        if mine(store.entitlementAccount) { return true }
-        phase = .failed(AccountError.refused("other_account").localizedDescription)
-        return false
+    /// The cloud places a server only for an approved device: without its chain, this one asks and waits first (with
+    /// automatic join on, the cloud approves at once), so nothing is bought that the cloud would refuse. Denied: said
+    /// instead of the sheet. Approved after the screen was closed: nothing opens.
+    private func deviceApproved() async -> Bool {
+        if backend.approved { return true }
+        phase = .approvingDevice
+        do { try await backend.askForApproval() } catch {
+            phase = .failed(error.localizedDescription)
+            return false
+        }
+        guard presented else {
+            phase = .idle
+            return false
+        }
+        return true
     }
+
+    /// cloud/create's refusals that sending it again won't change: the purchase isn't made again at each launch. Any
+    /// other (not reached, the cloud's 5xx or "try later", unanswered in time, this device not approved yet) is.
+    static let finalRefusals: Set<String> = ["not_subscribed", "subscription_expired", "other_account", "one_per_account"]
 
     /// `checked`: the account was just found to have no hosted assistant (else it's looked at first: an approval
     /// that came later, a relaunch).
@@ -368,9 +414,9 @@ public final class CloudSetupFlow {
             presented = false
             if case .paired(let creds) = ready { onPaired(creds) }
         } catch {
-            // Refused for good (another account's, ended, one per account): not tried again at each launch. Offline,
-            // or the cloud's "try later": made at the next launch (or Try again).
-            if let e = error as? AccountError, case .refused(let code) = e, !["try_later", "rate_limited"].contains(code) {
+            // Refused for good (another account's, ended, one per account): not tried again at each launch. Anything
+            // else: made at the next launch (or Try again).
+            if let e = error as? AccountError, case .refused(let code) = e, Self.finalRefusals.contains(code) {
                 boughtNoServer = false
             }
             phase = .failed(error.localizedDescription)
@@ -417,6 +463,10 @@ public struct CloudSetupView: View {
                     Text("This takes about a minute.")
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
+                if flow.phase == .approvingDevice {
+                    Text("Allow this device on one of your devices signed in to KrewBot. The App Store opens once it's allowed.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
                 if !stopped { ProgressView() }
             }
             .frame(maxWidth: .infinity)
@@ -427,16 +477,22 @@ public struct CloudSetupView: View {
             Section {
                 Text("Your purchase is waiting for approval. Your server is created as soon as it's approved.")
                     .foregroundStyle(.secondary)
-                Button("Check again") { flow.subscribe() }.accessibilityIdentifier("cloud.checkAgain")
+                Button("Check again") { flow.checkAgain() }.accessibilityIdentifier("cloud.checkAgain")
                 Button("Stop waiting", role: .destructive) { flow.stopWaiting() }.accessibilityIdentifier("cloud.stopWaiting")
             }
         }
         if case .failed(let error) = flow.phase {
             Section { Text(error).foregroundStyle(MuseTheme.danger).accessibilityIdentifier("cloud.error") }
             Section {
-                Button("Try again") { flow.subscribe() }
-                    .buttonStyle(MusePrimaryButtonStyle())
-                    .accessibilityIdentifier("cloud.retry")
+                if flow.needsDeviceApproval {
+                    Button("Ask for approval") { flow.askForApproval() }
+                        .buttonStyle(MusePrimaryButtonStyle())
+                        .accessibilityIdentifier("cloud.askApproval")
+                } else {
+                    Button("Try again") { flow.subscribe() }
+                        .buttonStyle(MusePrimaryButtonStyle())
+                        .accessibilityIdentifier("cloud.retry")
+                }
                 Button("Restore purchases") { flow.restore() }
                 // The errors that say to cancel it (other_account) need Apple's sheet here: Settings is out of
                 // reach without a server.
@@ -464,6 +520,7 @@ public struct CloudSetupView: View {
         case .buying: "Opening the App Store…"
         case .creating: "Creating your private server…"
         case .waitingForApproval: "Waiting for approval"
+        case .approvingDevice: "Waiting for approval on your other devices"
         case .idle, .failed: "Your private server"
         }
     }
@@ -480,12 +537,16 @@ public struct PrivateServerCard: View {
     public init() {}
 
     public var body: some View {
-        // One per account for now: once the account has one, there's nothing to get.
-        if !(toBuy && KrewBotAccount.shared.status?.hasHostedAssistant == true) {
-            WelcomeChoice(symbol: "lock.shield", title: "Get a private, secure server", detail: detail, id: "welcome.cloud",
-                          note: toBuy ? flow.store.priceText : nil) {
-                // The plan screen first (Base preselected); under way, what it's doing.
-                flow.choose()
+        // One per account for now: once the account has one running, there's nothing to get (a paused one is
+        // resubscribed here).
+        if !(toBuy && KrewBotAccount.shared.status?.hasRunningHostedAssistant == true) {
+            let subscribed = toBuy && flow.subscribedNoServer
+            WelcomeChoice(symbol: "lock.shield", title: subscribed ? "You're subscribed" : "Get a private, secure server",
+                          detail: subscribed ? "Set up your private server." : detail, id: "welcome.cloud",
+                          note: toBuy && !subscribed ? flow.store.priceText : nil) {
+                // Subscribed: the setup with that subscription. Otherwise the plan screen first (Base preselected);
+                // under way, what it's doing.
+                if subscribed { flow.open() } else { flow.choose() }
             }
             .task { await flow.store.start() }
         }
@@ -503,6 +564,7 @@ public struct PrivateServerCard: View {
         switch flow.phase {
         case .signingIn, .buying, .creating: "Creating your private server…"
         case .waitingForApproval: "Waiting for your purchase to be approved."
+        case .approvingDevice: "Waiting for approval on your other devices."
         case .failed: "Setting it up didn't finish. Tap to see why."
         case .idle: "No Mac needed. We run your assistant for you, 24/7."
         }
