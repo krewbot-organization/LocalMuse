@@ -1021,16 +1021,26 @@ export class Browsers {
 async function defaultLaunch(profileDir: string, engine: "chrome" | "chromium", sandbox: boolean, port?: number): Promise<Engine> {
   if (engine === "chromium") return launchChrome(profileDir, { exe: await downloadedChromium(), viewport: VIEWPORT, sandbox, port });
   const exe = findChrome();
-  // No silent fallback: nobody is switched to another browser unasked.
-  if (!exe)
-    throw new Error(
-      "Chrome isn't installed here. Install Google Chrome, set KREWBOT_CHROME to its path, or choose Chromium (settings.json: browser.engine = chromium).",
-    );
+  // No silent fallback: nobody is switched to another browser unasked. On a Mac the answer is Chrome (install.md).
+  if (!exe) throw new Error(process.platform === "darwin" ? NO_CHROME_MAC : NO_CHROME);
   return launchChrome(profileDir, { exe, viewport: VIEWPORT, sandbox, port });
 }
 
-/** Chromium, downloaded through Playwright's installer (the container has no Chrome), fetched once on first use. Only the download is Playwright's: it's driven over CDP like Chrome. */
-async function downloadedChromium(): Promise<string> {
+/** The compiled server: the Mac app's (containers and VPS installs run from source). */
+export const COMPILED = Bun.main.includes("$bunfs") || Bun.main.includes("~BUN");
+export const NO_CHROME =
+  "Chrome isn't installed here. Install Google Chrome, set KREWBOT_CHROME to its path, or choose Chromium (settings.json: browser.engine = chromium).";
+export const NO_CHROME_MAC =
+  "Chrome isn't installed on this Mac. Install Google Chrome (https://www.google.com/chrome/), then try again; or set KREWBOT_CHROME to its path.";
+export const NO_CHROMIUM_MAC =
+  "Chromium isn't available in the Mac app. Install Google Chrome (https://www.google.com/chrome/), then set browser.engine back to chrome.";
+
+/**
+ * Chromium, downloaded through Playwright's installer (the container has no Chrome), fetched once on first use. Only the download is Playwright's: it's driven over CDP like Chrome.
+ * The compiled server has no Playwright on disk to download with: its package path is the build machine's.
+ */
+export async function downloadedChromium(): Promise<string> {
+  if (COMPILED) throw new Error(NO_CHROMIUM_MAC);
   const { chromium } = await import("playwright-core");
   const exe = chromium.executablePath();
   if (existsSync(exe)) return exe;

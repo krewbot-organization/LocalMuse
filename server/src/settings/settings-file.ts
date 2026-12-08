@@ -282,7 +282,7 @@ export const SettingsSchema = Type.Object(
           engine: Type.Optional(
             Type.Union([Type.Literal("your-chrome"), Type.Literal("chrome"), Type.Literal("chromium")], {
               description:
-                "your-chrome (only when set): the user's own Chrome, in windows of the assistant's own (manual: features); chrome (the default on a Mac): a real Chrome on KrewBot's own profile, with a debugging port on this machine only, kept hidden until the user is needed, never touching the user's Chrome; chromium: a downloaded Chromium with a real window, never headless (the default without a Mac, e.g. a container). A change applies at once (open browsers close). No automatic fallback: with chrome and no Chrome installed, install it, set KREWBOT_CHROME to its path, or switch to chromium",
+                "your-chrome (only when set): the user's own Chrome, in windows of the assistant's own (manual: features); chrome (the default on a Mac): a real Chrome on KrewBot's own profile, with a debugging port on this machine only, kept hidden until the user is needed, never touching the user's Chrome; chromium: a downloaded Chromium with a real window, never headless (the default without a Mac, e.g. a container). A change applies at once (open browsers close). No automatic fallback: with chrome and no Chrome installed, install it or set KREWBOT_CHROME to its path; without a Mac you can also switch to chromium (the Mac app can't download it)",
             }),
           ),
           profile: Type.Optional(
