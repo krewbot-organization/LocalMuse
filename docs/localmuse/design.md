@@ -2477,6 +2477,13 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
   - **Approvals by voice, except Ask-only.** The assistant reads a card aloud and you say yes or no; the
     card also shows on screen and a tap works too. Ask-only cards (`looseningChanges`, alpha features) can't be
     approved by voice: they wait on screen and the call says so.
+  - **A late answer never counts (owner, 2026-12-08).** An answer on a call (spoken or tapped) may take 15 s
+    once connected, and the wait for the connection (a dozing assistant woken) 15 s too; past the wait nothing
+    is sent. Past the answer's 15 s the app withdraws it (`approvals.decide` carries an `answerId`;
+    `approvals.withdraw` refuses that decide from then on) and the call says it couldn't only once the assistant
+    confirms the card is still waiting; if the answer got there first, it says "Okay." With no reply to the
+    withdrawal either, the call says it can't tell yet (never "couldn't"); answering again is safe. A server
+    without `approvals.withdraw` (older) gets today's behaviour: "couldn't" at 15 s.
   - **Details (decided by precedent, 2026-12-01):** a call joins the chat it's started from; from Siri or
     CarPlay it goes to the main chat (like Quick Ask). Settings → Voice picks the Kokoro voice (one default).
     FluidAudio's streaming recognition is English only, so other languages use Apple's speech recognition.

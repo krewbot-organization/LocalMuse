@@ -1695,11 +1695,14 @@ public final class Session {
     /// the relay answered `asleep`), the call waits for the connection too, up to the wake's grace, as a sent
     /// message does (production 2026-11-23: a model picked as the iPhone came back failed with "Not connected").
     /// Nothing waits when nothing will connect: pairing needed, or a refusal that stops retrying.
-    private func conn() async throws -> Connection {
+    /// `waiting`: waits at most that long (a voice call's answer), dozing too; past it, the call gives up and isn't made.
+    private func conn(waiting: TimeInterval? = nil) async throws -> Connection {
         if let connection, state == .connected { return connection }
         guard !stopped else { throw ConnectionError.unreachable("Not connected") }
+        let timedOut = ConnectionError.unreachable(isHosted ? Self.couldntStartText : "Not connected")
         switch state {
         case .dozing:
+            if let waiting { return try await connectedNow(within: waiting, timedOut: timedOut) }
             wake()
             return try await withCheckedThrowingContinuation { wakeWaiters[UUID()] = $0 }
         case .connecting:
@@ -1709,8 +1712,7 @@ public final class Session {
         case .offline, .connected:
             throw ConnectionError.unreachable("Not connected")
         }
-        let timedOut = ConnectionError.unreachable(isHosted ? Self.couldntStartText : "Not connected")
-        return try await connectedNow(within: wakeGraceNow, timedOut: timedOut)
+        return try await connectedNow(within: min(wakeGraceNow, waiting ?? wakeGraceNow), timedOut: timedOut)
     }
 
     /// The connection, waiting for it whatever the state (connecting, offline, dozing: woken), until it's
@@ -1819,26 +1821,65 @@ public final class Session {
     /// `always`: Always allow, so this kind and scope stop asking (only for an approval that offersAlways).
     /// `text`: an editable card's text as the user left it (a drafted answer to a friend).
     /// `details`: approve and let the form's details go in forms on any site (only for an approval that offersDetails).
-    /// `within`: seconds the call may take once connected (not the wait for the connection), then
-    /// RelayError.refused("timeout"); the call itself goes on.
+    /// `within` (a voice call's answer): the wait for the connection (a dozing assistant woken) and then the call
+    /// once connected may each take that long. Past the first, the connection's error and nothing is sent; past the
+    /// second, the answer is withdrawn (`withdrawLate`) so it never takes effect, and RelayError.refused("timeout")
+    /// only once the server said so (a server without approvals.withdraw: at once, as before).
     public func decide(_ approvalId: Int, approve: Bool, fullAccess: Bool = false, always: Bool = false, text: String? = nil,
                        details: Bool = false, within: TimeInterval? = nil) async throws {
-        let c = try await conn()
+        let c = try await conn(waiting: within)
+        let answerId = within != nil ? UUID().uuidString : nil
+        let late = decideLatency
         let call = {
+            if late > 0 { try await Task.sleep(nanoseconds: UInt64(late * 1_000_000_000)) }
             _ = try await c.decide(approvalId, approve: approve, fullAccess: fullAccess ? true : nil, always: always ? true : nil, text: text,
-                                   details: details ? true : nil)
+                                   details: details ? true : nil, answerId: answerId)
         }
-        if let within { try await Self.within(within, call) } else { try await call() }
+        guard let within, let answerId else { return try await call() }
+        do {
+            try await Self.within(within, call)
+        } catch RelayError.refused(let code) where code == "timeout" {
+            let now = try await Self.withdrawLate(within, retry: { [weak self] in self?.reconnect() }) { [weak self] in
+                guard let self else { throw ConnectionError.closed }
+                return try await self.conn(waiting: within).withdraw(approvalId, answerId: answerId)
+            }
+            // Decided after all (this answer, or another): the call says so from the approval's status.
+            if let now, let i = allApprovals.firstIndex(where: { $0.id == now.id }) { allApprovals[i] = now }
+            throw RelayError.refused("timeout")
+        }
+    }
+
+    /// Tests: a slow link, the decide reaches the server this many seconds late.
+    var decideLatency: TimeInterval = 0
+
+    /// A decide that didn't answer in time, withdrawn so it never takes effect if it still gets there: `withdraw`,
+    /// up to `tries` times, `seconds` each, `retry` before each (a connection that stopped answering is checked and
+    /// replaced). The approval as the server has it once it answers (pending: withdrawn; decided: it got there, or
+    /// another answer did); nil from a server without approvals.withdraw (can't be withdrawn: as before). No answer:
+    /// AnswerUnconfirmed (whether it got there isn't known).
+    static func withdrawLate(_ seconds: TimeInterval, tries: Int = 3, retry: () -> Void,
+                             _ withdraw: @escaping () async throws -> Approval) async throws -> Approval? {
+        for _ in 0..<tries {
+            retry()
+            do {
+                return try await within(seconds, withdraw)
+            } catch ConnectionError.rpc(let code, let message) {
+                if code == -32601 { return nil } // MethodNotFound: an older server
+                throw ConnectionError.rpc(code: code, message: message) // the approval is gone: neither counts
+            } catch {
+                continue // no answer, or no connection: try again
+            }
+        }
+        throw AnswerUnconfirmed()
     }
 
     /// `work`, or RelayError.refused("timeout") after `seconds` (`work` can't be cancelled: it's left to end).
-    static func within(_ seconds: TimeInterval, _ work: @escaping () async throws -> Void) async throws {
-        final class Once { var done = false }
-        let once = Once()
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            func end(_ r: Result<Void, Error>) { if !once.done { once.done = true; c.resume(with: r) } }
+    static func within<T>(_ seconds: TimeInterval, _ work: @escaping () async throws -> T) async throws -> T {
+        let once = WithinDone()
+        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
+            func end(_ r: Result<T, Error>) { if !once.done { once.done = true; c.resume(with: r) } }
             Task { @MainActor in
-                do { try await work(); end(.success(())) } catch { end(.failure(error)) }
+                do { end(.success(try await work())) } catch { end(.failure(error)) }
             }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
@@ -2749,6 +2790,15 @@ public struct PasscodeRequest: Identifiable {
     public let problem: String?
     let done: (String?) -> Void
     public func finish(_ code: String?) { done(code) }
+}
+
+/// Session.within's: the first of the work and the timer ends it.
+private final class WithinDone { var done = false }
+
+/// A voice answer that didn't answer in time and couldn't be withdrawn either (the assistant isn't answering): it may
+/// or may not have gone through.
+public struct AnswerUnconfirmed: Error, LocalizedError {
+    public var errorDescription: String? { "Your assistant isn't answering, so I can't tell yet if that went through." }
 }
 
 /// The user closed the passcode keypad.

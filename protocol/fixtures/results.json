@@ -407,6 +407,17 @@
       "offersAlways": true
     }
   },
+  "approvals.withdraw": {
+    "approval": {
+      "id": 4,
+      "chatId": "0mh8x2k1a0abcdefghijkl",
+      "tool": "Bash",
+      "action": "git push origin main",
+      "status": "pending",
+      "createdAt": 1762534800000,
+      "expiresAt": 1762794000000
+    }
+  },
   "approvals.retry": {
     "approval": {
       "id": 4,

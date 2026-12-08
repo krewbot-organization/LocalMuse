@@ -146,7 +146,9 @@ export function buildRouter(s: Services): RpcRouter {
   }));
 
   r.on("approvals.list", ({ status }) => ({ approvals: s.approvals.list(status === "pending") }));
-  r.on("approvals.decide", async ({ id, decision, fullAccess, always, text, details }, { device }) => {
+  r.on("approvals.decide", async ({ id, decision, fullAccess, always, text, details, answerId }, { device }) => {
+    // An answer the device withdrew (it gave up waiting) never takes effect, however late it arrives.
+    s.approvals.refuseWithdrawn(answerId);
     const a = s.approvals.get(id);
     // On a hosted assistant a guest decides no owner-only card: removing a device (but its own).
     if (s.account.roleOf(device) === "guest" && a.kind === "devices" && s.approvals.argsOf(id)?.id !== device.id)
@@ -162,6 +164,7 @@ export function buildRouter(s: Services): RpcRouter {
     if (fullAccess && !s.settings.fullAccess) applyChange(s, a.chatId, { fullAccess: true }, false);
     return { approval };
   });
+  r.on("approvals.withdraw", ({ id, answerId }) => ({ approval: s.approvals.withdraw(id, answerId) }));
   r.on("approvals.retry", ({ id }) => {
     // The turn starts first, then the card is marked: one whose chat is gone stays as it was, and says why.
     const approval = s.approvals.retry(id, (a) => {

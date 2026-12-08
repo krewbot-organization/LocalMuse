@@ -180,6 +180,24 @@ export class Approvals {
     return approval;
   }
 
+  /**
+   * Answers withdrawn by the device that sent them (approvals.withdraw), by answerId: a decide carrying one is refused.
+   * In memory: a restart drops what was on its way to the old process anyway. Only the latest few are kept.
+   */
+  private withdrawn = new Set<string>();
+
+  /** Withdraw a slow answer: from now on a decide carrying `answerId` is refused. The approval as it stands. */
+  withdraw(id: number, answerId: string): Approval {
+    this.withdrawn.add(answerId);
+    if (this.withdrawn.size > 1000) this.withdrawn.delete(this.withdrawn.values().next().value!);
+    return this.get(id);
+  }
+
+  /** Throws if `answerId` was withdrawn (approvals.withdraw). */
+  refuseWithdrawn(answerId: string | undefined): void {
+    if (answerId !== undefined && this.withdrawn.has(answerId)) throw RpcError.conflict("That answer was withdrawn");
+  }
+
   /** Kinds whose Always is set elsewhere (connections.ts: the connection's level), by kind: given the scope. */
   readonly levels = new Map<string, (scope: string) => void>();
   /**

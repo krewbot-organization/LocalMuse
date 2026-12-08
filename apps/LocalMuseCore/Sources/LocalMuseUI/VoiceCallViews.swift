@@ -188,7 +188,8 @@ public final class VoiceCallController {
     }
 
     /// How long an approval's answer may take once connected: a half-open connection never answers; past it, the
-    /// call says it couldn't and the card can be answered again. The wait for the connection itself isn't counted.
+    /// answer is withdrawn, the call says it couldn't once the assistant confirms, and the card can be answered again.
+    /// The wait for the connection (a dozing assistant woken) is bounded the same, separately: past it nothing is sent.
     static let answerTimeout: TimeInterval = 15
 
     /// A short yes or no heard while an approval's answer is on its way: it waits ("One moment.").
@@ -212,6 +213,8 @@ public final class VoiceCallController {
             case .approved?, .used?: return approve ? (okay, true, true) : ("That one was already approved.", true, false)
             case .rejected?: return approve ? ("That one was already declined.", true, false) : (okay, true, true)
             case .expired?: return ("That one had expired.", true, false)
+            // Neither answered nor withdrawn: never "couldn't" (it may yet count). Answering again is safe.
+            case _ where error is AnswerUnconfirmed: return (error.localizedDescription, false, false)
             default: return ("I couldn't answer that. \(error.localizedDescription)", false, false)
             }
         }
