@@ -63,7 +63,7 @@ describe("what a reply made (the made card)", () => {
   });
 
   test("what counts as made", () => {
-    for (const n of ["a.pdf", "b.PPTX", "c.docx", "d.xlsx", "e.png", "f.md", "g.html"]) expect(shownFile(n)).toBe(true);
-    for (const n of ["a.py", "b.json", "c.sh", "Makefile", ".hidden"]) expect(shownFile(n)).toBe(false);
+    for (const n of ["a.pdf", "b.PPTX", "c.docx", "d.xlsx", "e.png", "f.md"]) expect(shownFile(n)).toBe(true);
+    for (const n of ["a.py", "b.json", "c.sh", "Makefile", ".hidden", "page.html"]) expect(shownFile(n)).toBe(false);
   });
 });

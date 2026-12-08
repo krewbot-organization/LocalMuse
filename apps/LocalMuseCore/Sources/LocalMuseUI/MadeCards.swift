@@ -129,8 +129,9 @@ final class SpaceSnapshots {
         return image
     }
 
-    /// The page at a laptop's width, its top as tall as the card's preview shows.
-    static let pageSize = CGSize(width: 1000, height: 1000 * MadeCardStyle.previewHeight / (MadeCardStyle.width - 8))
+    /// The page at a small window's width (a page that keeps to a narrow column still reads), its top as tall as
+    /// the card's preview shows.
+    static let pageSize = CGSize(width: 600, height: 600 * MadeCardStyle.previewHeight / (MadeCardStyle.width - 8))
 
     private static func snapshot(html: String, state: String?) async -> PlatformImage? {
         let controller = SpaceWebController()

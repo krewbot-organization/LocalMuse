@@ -9,7 +9,10 @@ export type MadeItem = NonNullable<CardPart["made"]>[number];
 /** At most this many cards after one reply: Spaces first, then the newest files. */
 export const MAX_MADE = 8;
 
-/** What reads as something made: documents, slides, sheets, pages and pictures, not scripts or data. */
+/**
+ * What reads as something made: documents, slides, sheets and pictures, not scripts or data. Not loose HTML either: a
+ * page the user keeps is a Space, and an .html file is mostly a step on the way to a PDF.
+ */
 const SHOWN = new Set([
   "pdf",
   "doc",
@@ -28,8 +31,6 @@ const SHOWN = new Set([
   "csv",
   "numbers",
   "ods",
-  "html",
-  "htm",
   "png",
   "jpg",
   "jpeg",
