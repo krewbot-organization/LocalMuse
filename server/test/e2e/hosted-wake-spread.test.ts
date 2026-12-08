@@ -1,4 +1,4 @@
-// Timer wakes on a hosted assistant (Cost 3, decided 2026-11-12): its own check-ins come a stable 0–10 min
+// Timer wakes on a hosted assistant (Cost 3, decided 2026-11-12): its own check-ins come a stable 0–60 min
 // after each slot (user schedules stay on time), and every scheduled run tells the wake clock it finished,
 // so a machine nobody has used lately sleeps a minute later. Only a person's actions count, not an app
 // reconnecting and syncing. Real servers: one hosted (gateway.url set by
@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkInOffsetMs } from "../../src/checkin/check-in.ts";
+import { checkInOffsetMs, HOSTED_CHECK_IN_SPREAD_MS } from "../../src/checkin/check-in.ts";
 import { InProcessClock } from "../../src/core/wake-clock.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
 import { cli } from "../support/cli.ts";
@@ -91,7 +91,7 @@ test("a scheduled task's run and a check-in each tell the clock they finished", 
   await hosted.app.services.schedules.tick();
   expect(c.runsDone).toBe(before + 1);
 
-  now = at("2026-11-12T08:00") + 10 * 60_000; // past any offset
+  now = at("2026-11-12T08:00") + HOSTED_CHECK_IN_SPREAD_MS; // past any offset
   hosted.fake.enqueue(() => ({ text: "Nothing urgent." }));
   before = c.runsDone;
   const outcome = await hosted.app.services.checkIn.tick();
