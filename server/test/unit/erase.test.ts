@@ -74,7 +74,11 @@ test("the assistant's relay key survives an erase (a Mac's one new relay identit
   const root = tmp();
   const paths = folders(join(root, "data"), join(root, "KrewBot"));
   // As the Keychain: kept outside the data folder.
-  const kept = new Map([[IDENTITY_SECRET, "key"], ["model-api-key", "sk"], ["relay-attest", "jws"]]);
+  const kept = new Map([
+    [IDENTITY_SECRET, "key"],
+    ["model-api-key", "sk"],
+    ["relay-attest", "jws"],
+  ]);
   const keychain = { list: async () => [...kept.keys()], delete: async (n: string) => void kept.delete(n) } as unknown as SecretStore;
   await eraseData(paths, keychain, join(root, "home"));
   expect([...kept.keys()]).toEqual([IDENTITY_SECRET]);
@@ -87,7 +91,11 @@ test("the assistant's relay key survives an erase (a Mac's one new relay identit
 test("the Mac app's own items in the same Keychain service (its other assistants' credentials) survive an erase", async () => {
   const root = tmp();
   const paths = folders(join(root, "data"), join(root, "KrewBot"));
-  const kept = new Map([["assistant:other", "creds"], ["server", "old creds"], ["model-api-key", "sk"]]);
+  const kept = new Map([
+    ["assistant:other", "creds"],
+    ["server", "old creds"],
+    ["model-api-key", "sk"],
+  ]);
   const keychain = { list: async () => [...kept.keys()], delete: async (n: string) => void kept.delete(n) } as unknown as SecretStore;
   await eraseData(paths, keychain, join(root, "home"), false);
   expect([...kept.keys()]).toEqual(["assistant:other", "server"]);
