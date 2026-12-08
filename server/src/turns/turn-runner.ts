@@ -310,12 +310,18 @@ export class TurnRunner {
     return message;
   }
 
+  /** Stop: the running turn ends; what's queued behind it (follow-ups, approvals' "do it now", worker reports) runs next. */
   cancel(chatId: string): boolean {
     const ctl = this.running.get(chatId);
-    this.queues.delete(chatId);
     if (!ctl) return false;
     ctl.abort();
     return true;
+  }
+
+  /** Nothing of the chat runs any more (deleted, started fresh, a worker stopped): its queue goes too. */
+  private drop(chatId: string): boolean {
+    this.queues.delete(chatId);
+    return this.cancel(chatId);
   }
 
   /**
@@ -891,7 +897,7 @@ export class TurnRunner {
   async startFresh(chatId: string): Promise<Message> {
     if (this.chats.unendedWorkers().some((w) => w.chatId === chatId && this.chats.taskOf(w.id)))
       throw RpcError.conflict("Workers are still running in this chat. Start fresh once they're done, or stop them first.");
-    this.cancel(chatId);
+    this.drop(chatId);
     await this.idle(chatId);
     this.stoppedLast.delete(chatId);
     this.env.runtime()?.closeChat?.(chatId);
@@ -900,7 +906,7 @@ export class TurnRunner {
 
   /** The chat is being deleted: nothing of it keeps running (its workers stop with its process). */
   forget(chatId: string): void {
-    this.cancel(chatId);
+    this.drop(chatId);
     this.env.runtime()?.closeChat?.(chatId);
   }
 
@@ -969,7 +975,7 @@ export class TurnRunner {
     // Its own session (a scheduled run; one that waited for its slot): its turn is cancelled, and
     // what ran it ends it.
     if (w.scheduleId || !taskId) {
-      if (!this.cancel(workerId)) this.endStopped(workerId);
+      if (!this.drop(workerId)) this.endStopped(workerId);
       return;
     }
     // One its engine no longer runs (cut off meanwhile) just ends here.

@@ -186,6 +186,19 @@ describe("chatting", () => {
     expect(said[1]).not.toContain("previous reply was stopped");
   }, 60_000);
 
+  test("Stop ends only the running reply: a message sent while it ran still gets its answer", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Stop keeps the queue" });
+    t.fake.enqueue({ text: "x".repeat(400), chunkDelayMs: 100 }, { text: "Answering the follow-up." });
+    await t.host.call("messages.send", { chatId: chat.id, text: "go" });
+    await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chat.id);
+    await t.host.call("messages.send", { chatId: chat.id, text: "and also this" });
+    expect((await t.host.call("turn.cancel", { chatId: chat.id })).cancelled).toBe(true);
+    await t.app.services.turns.idle(chat.id);
+    const replies = (await t.host.call("messages.list", { chatId: chat.id })).messages.filter((m) => m.author === "agent");
+    expect(replies.map((m) => m.error ?? textOf(m))).toEqual(["Stopped", "Answering the follow-up."]);
+    expect(t.fake.mainRequests.at(-1)!.lastUser).toContain("and also this");
+  }, 60_000);
+
   test("turning full access off stops running turns and what the engine started (decisions of 2026-11-15)", async () => {
     await t.host.call("settings.setFullAccess", { enabled: true });
     const { chat } = await t.host.call("chats.create", { title: "Full access" });
