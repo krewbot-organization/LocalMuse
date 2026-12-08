@@ -454,7 +454,9 @@ final class MacUITests: XCTestCase {
         // The plans side by side; with no Stripe price for Plus and Pro (the stand-in's account says none),
         // they're "Not yet available on the Mac".
         XCTAssertTrue(app.descendants(matching: .any)["plan.row.base"].firstMatch.exists, "no plans")
-        XCTAssertTrue(app.descendants(matching: .any)["plan.row.pro"].firstMatch.label.contains("Not yet available on the Mac"))
+        let pro = app.descendants(matching: .any)["plan.row.pro"].firstMatch
+        // The row's words are combined into its value on the Mac (its label is empty).
+        XCTAssertTrue("\(pro.label) \(pro.value as? String ?? "")".contains("Not yet available on the Mac"), "pro: \(pro.debugDescription)")
         attachSettled(app.windows.firstMatch, "private-server-explain")
         buy.click()
         app.waitFor("Creating your private server…", timeout: 15)

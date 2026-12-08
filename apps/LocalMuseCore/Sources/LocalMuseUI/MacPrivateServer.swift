@@ -220,6 +220,7 @@ struct PrivateServerPage: View {
     @State private var notJoined = false
 
     var body: some View {
+        VStack(spacing: 0) {
         ScrollView {
             Group {
                 switch checkout.phase {
@@ -245,13 +246,10 @@ struct PrivateServerPage: View {
         .accessibilityIdentifier("privateServer.page")
         .scrollIndicators(.visible)
         // Checkout stays in view on a short window (or the first run's sheet): the plans scroll above it.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if buying {
-                buyControls
-                    .padding(.vertical, 14).frame(maxWidth: .infinity)
-                    .background(MuseTheme.canvas)
-                    .overlay(alignment: .top) { Divider() }
-            }
+        if buying {
+            Divider()
+            buyControls.padding(.vertical, 14).frame(maxWidth: .infinity)
+        }
         }
         .background(MuseTheme.canvas)
         .navigationTitle("Private server")

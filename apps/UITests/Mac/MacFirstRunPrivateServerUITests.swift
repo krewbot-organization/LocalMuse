@@ -68,11 +68,11 @@ final class MacFirstRunPrivateServerUITests: XCTestCase {
         XCTAssertFalse(app.buttons["firstrun.privateServer"].exists, "still this Mac's own first run")
     }
 
-    /// Closed with ✕: back to the first page as it was.
+    /// Closed with its close button: back to the first page as it was.
     func testClosingTheSheetLeavesTheFirstPageAsItWas() {
         app.buttons["firstrun.privateServer"].firstMatch.click()
         XCTAssertTrue(app.buttons["privateServer.checkout"].firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(.escape, modifierFlags: [])
+        app.buttons["Close"].firstMatch.click()
         app.waitUntilGone("Your private server", timeout: 10)
         XCTAssertTrue(app.buttons["firstrun.privateServer"].exists)
     }
