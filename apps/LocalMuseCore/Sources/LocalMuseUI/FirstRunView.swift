@@ -21,6 +21,10 @@ public struct FirstRunView: View {
     /// A server from before generated names has no suggestions: Another name isn't offered.
     @State private var canDraw = true
     @Environment(\.museAssistants) private var assistants
+    /// This Mac's own first run: a private server can be bought instead (the Mac app sets it; nil elsewhere).
+    @Environment(\.museUseHosted) private var useHosted
+    /// The private server page is open over it.
+    @State private var buying = false
     @State private var choice = ModelChoice()
     @State private var pointer = MusePointer()
     @State private var busy = false
@@ -147,6 +151,24 @@ public struct FirstRunView: View {
                         .accessibilityIdentifier("firstrun.keepName")
                 }
                 .frame(maxWidth: 520)
+                #if os(macOS)
+                if useHosted != nil {
+                    // Or a server KrewBot runs (Stripe's Checkout, the rail's page): no setup on this Mac.
+                    VStack(spacing: 4) {
+                        Button("Get a private server instead") { buying = true }
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("firstrun.privateServer")
+                        Text("We run your assistant for you, 24/7, even when this Mac is off. \(MacCheckout.price).")
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                    .padding(.top, 4)
+                    .sheet(isPresented: $buying) {
+                        PrivateServerSheet { buying = false }
+                            .environment(\.museUseHosted, useHosted)
+                            .environment(\.museAssistants, assistants)
+                    }
+                }
+                #endif
             } else {
                 HStack(spacing: 12) {
                     Button("Back") { withAnimation { step = back } }

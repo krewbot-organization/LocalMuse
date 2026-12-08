@@ -262,6 +262,9 @@ struct AccountSignOutButton: View {
 }
 
 extension EnvironmentValues {
+    /// The Mac's own first run (set by the Mac app): use the hosted assistant with this aid, bought on the private
+    /// server page, instead of this Mac's unfinished one (false: it couldn't be joined). Nil elsewhere.
+    @Entry public var museUseHosted: ((String) async -> Bool)?
     /// Wipes this iPhone back to a fresh install: set by the iPhone app in a TestFlight build only (nil on the Mac,
     /// whose reset would cost its monthly relay identity, and in the App Store's build).
     @Entry public var museResetThisDevice: (() async -> Void)?

@@ -207,6 +207,8 @@ struct PrivateServerPage: View {
     var checkout: MacCheckout = .shared
     @Environment(\.museAssistants) private var assistants
     @Environment(\.museNavigate) private var navigate
+    /// Opened from this Mac's own first run: Set it up uses the hosted assistant instead (Connect mode).
+    @Environment(\.museUseHosted) private var useHosted
 
     enum Step: Equatable { case signIn, explain, alreadyHave }
     @State private var step: Step = .signIn
@@ -272,6 +274,18 @@ struct PrivateServerPage: View {
     /// The ready page stays until it's here: a join that fails says why (its switcher row's words) and offers it again,
     /// instead of falling back to the buy page.
     private func setUp(_ aid: String) {
+        if let useHosted {
+            adding = true
+            Task {
+                let done = await useHosted(aid)
+                adding = false
+                if done {
+                    checkout.reset()
+                    close?()
+                }
+            }
+            return
+        }
         if let s = assistants?.session(for: aid) {
             checkout.reset()
             assistants?.activate(s.credentials.serverId)
