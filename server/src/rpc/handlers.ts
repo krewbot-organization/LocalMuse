@@ -82,7 +82,8 @@ export function buildRouter(s: Services): RpcRouter {
     const session = s.chats.engineSession(chatId, "opencode");
     if (session) s.localModel.gate.drop(session);
     s.turns.forget(chatId);
-    s.chats.delete(chatId);
+    // Its cards and its workers' go too, as a stopped worker's do: no reminders, nothing left to approve.
+    for (const id of s.chats.delete(chatId)) s.approvals.expire("its chat was deleted", () => true, id);
     return { ok: true as const };
   });
   r.on("chats.startFresh", async () => {

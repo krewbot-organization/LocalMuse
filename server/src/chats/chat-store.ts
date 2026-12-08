@@ -221,7 +221,8 @@ export class ChatStore {
     return this.publishChat(chatId);
   }
 
-  delete(chatId: string): void {
+  /** Deletes the chat with its workers' chats; the ids of all of them. */
+  delete(chatId: string): string[] {
     const row = this.row(chatId);
     if (row.kind === "main") throw RpcError.forbidden("The main chat can't be deleted");
     // Its workers' chats go with it (the rows by ON DELETE CASCADE).
@@ -233,6 +234,7 @@ export class ChatStore {
     for (const workerId of workers) this.events.publish({ type: "worker.deleted", workerId });
     if (row.parent_chat_id) this.events.publish({ type: "worker.deleted", workerId: chatId });
     else this.events.publish({ type: "chat.deleted", chatId });
+    return [chatId, ...workers];
   }
 
   markRead(chatId: string): Chat {

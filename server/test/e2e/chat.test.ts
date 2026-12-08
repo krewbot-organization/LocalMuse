@@ -198,6 +198,21 @@ describe("chatting", () => {
     expect(reply.error).toContain("an attachment couldn't be read");
   }, 60_000);
 
+  test("deleting a chat withdraws its cards and its workers' cards: no reminders, nothing left to approve", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Delete with cards" });
+    const worker = t.app.services.chats.createWorker(chat.id, "Push");
+    const approvals = t.app.services.approvals;
+    const own = approvals.queue(chat.id, "Bash", JSON.stringify({ command: "rm -rf build" }), "Delete the build folder");
+    const workers = approvals.queue(worker.id, "Bash", JSON.stringify({ command: "git push" }), "Push the code");
+    await t.host.call("chats.delete", { chatId: chat.id });
+    const cards = (await t.host.call("approvals.list", {})).approvals.filter((a) => a.id === own.id || a.id === workers.id);
+    expect(cards.map((a) => [a.status, a.expiredReason])).toEqual([
+      ["expired", "its chat was deleted"],
+      ["expired", "its chat was deleted"],
+    ]);
+    await expect(t.host.call("approvals.decide", { id: own.id, decision: "approve" })).rejects.toThrow("already expired");
+  }, 60_000);
+
   test("Stop ends only the running reply: a message sent while it ran still gets its answer", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Stop keeps the queue" });
     t.fake.enqueue({ text: "x".repeat(400), chunkDelayMs: 100 }, { text: "Answering the follow-up." });
