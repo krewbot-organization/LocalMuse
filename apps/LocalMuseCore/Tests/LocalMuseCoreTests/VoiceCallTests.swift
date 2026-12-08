@@ -179,9 +179,26 @@ final class VoiceCallTests: XCTestCase {
     /// A half-open connection never answers the decide call: the call says it couldn't, and the card answers again.
     @MainActor
     func testAnApprovalAnswerThatNeverComesBackGivesUp() async {
-        let hung = await VoiceCallController.answered(approve: true, within: 0.2) { try await Task.sleep(nanoseconds: 30_000_000_000) }
+        let hung = await VoiceCallController.answered(approve: true) {
+            try await Session.within(0.2) { try await Task.sleep(nanoseconds: 30_000_000_000) }
+        }
         XCTAssertEqual(hung.line, "I couldn't answer that. Your assistant didn't answer in time. Try again in a moment.")
         XCTAssertFalse(hung.decided)
+        // An answer in time is the answer.
+        let quick = await VoiceCallController.answered(approve: true) { try await Session.within(5) {} }
+        XCTAssertEqual(quick.line, "Okay.")
+    }
+
+    /// The answer's time starts once connected: a slow reconnect isn't "didn't answer in time" (the answer would
+    /// still go once connected, after the call said it couldn't).
+    @MainActor
+    func testAnApprovalAnswersTimeDoesntCountTheWaitForTheConnection() async {
+        let s = Session(credentials: ServerCredentials(serverId: "s", name: "Muse", token: "t", addresses: ["ws://127.0.0.1:1"], fingerprint: "f"))
+        s.hostedForTests = true
+        s.hostedWakeGrace = 1 // still connecting: the connection gives up after this
+        let r = await VoiceCallController.answered(approve: true) { try await s.decide(7, approve: true, within: 0.2) }
+        XCTAssertEqual(r.line, "I couldn't answer that. \(ConnectionError.unreachable("").localizedDescription)", "not \"didn't answer in time\"")
+        XCTAssertFalse(r.decided)
     }
 
     /// A spoken yes while a tapped answer is on its way waits ("One moment."), never sent as a message; anything

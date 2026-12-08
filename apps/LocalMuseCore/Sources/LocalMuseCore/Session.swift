@@ -1819,10 +1819,32 @@ public final class Session {
     /// `always`: Always allow, so this kind and scope stop asking (only for an approval that offersAlways).
     /// `text`: an editable card's text as the user left it (a drafted answer to a friend).
     /// `details`: approve and let the form's details go in forms on any site (only for an approval that offersDetails).
+    /// `within`: seconds the call may take once connected (not the wait for the connection), then
+    /// RelayError.refused("timeout"); the call itself goes on.
     public func decide(_ approvalId: Int, approve: Bool, fullAccess: Bool = false, always: Bool = false, text: String? = nil,
-                       details: Bool = false) async throws {
-        _ = try await conn().decide(approvalId, approve: approve, fullAccess: fullAccess ? true : nil, always: always ? true : nil, text: text,
-                                    details: details ? true : nil)
+                       details: Bool = false, within: TimeInterval? = nil) async throws {
+        let c = try await conn()
+        let call = {
+            _ = try await c.decide(approvalId, approve: approve, fullAccess: fullAccess ? true : nil, always: always ? true : nil, text: text,
+                                   details: details ? true : nil)
+        }
+        if let within { try await Self.within(within, call) } else { try await call() }
+    }
+
+    /// `work`, or RelayError.refused("timeout") after `seconds` (`work` can't be cancelled: it's left to end).
+    static func within(_ seconds: TimeInterval, _ work: @escaping () async throws -> Void) async throws {
+        final class Once { var done = false }
+        let once = Once()
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            func end(_ r: Result<Void, Error>) { if !once.done { once.done = true; c.resume(with: r) } }
+            Task { @MainActor in
+                do { try await work(); end(.success(())) } catch { end(.failure(error)) }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                end(.failure(RelayError.refused("timeout")))
+            }
+        }
     }
     /// Try again on a card that expired because its page closed: the agent opens the page again and asks anew.
     public func retryApproval(_ approvalId: Int) async throws {

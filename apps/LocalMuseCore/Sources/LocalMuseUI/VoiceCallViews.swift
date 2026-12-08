@@ -172,7 +172,7 @@ public final class VoiceCallController {
         Task {
             let (line, decided, asAsked) = await Self.answered(approve: approve, stored: {
                 session.approvals.first(where: { $0.id == id })?.status
-            }) { try await session.decide(id, approve: approve) }
+            }) { try await session.decide(id, approve: approve, within: Self.answerTimeout) }
             answering = nil
             guard audio === call else { return } // the call ended meanwhile
             if decided {
@@ -187,17 +187,20 @@ public final class VoiceCallController {
         }
     }
 
+    /// How long an approval's answer may take once connected: a half-open connection never answers; past it, the
+    /// call says it couldn't and the card can be answered again. The wait for the connection itself isn't counted.
+    static let answerTimeout: TimeInterval = 15
+
     /// A short yes or no heard while an approval's answer is on its way: it waits ("One moment.").
     static func waitsForAnswer(answering: Int?, _ text: String) -> Bool { answering != nil && VoiceAnswer.parse(text) != nil }
 
     /// What the call says once it answered an approval: "Okay." only once it's decided as asked (or already was,
     /// elsewhere); already decided otherwise or expired, that; else that it couldn't. `decided`: it's no longer
     /// waiting; `asAsked`: it ended as the answer said.
-    /// `within`: a half-open connection never answers; past it, it couldn't, and the card can be answered again.
-    static func answered(approve: Bool, stored: () -> Approval.Status? = { nil }, within: TimeInterval = 15,
-                         _ decide: @escaping () async throws -> Void) async -> (line: String, decided: Bool, asAsked: Bool) {
+    static func answered(approve: Bool, stored: () -> Approval.Status? = { nil },
+                         _ decide: () async throws -> Void) async -> (line: String, decided: Bool, asAsked: Bool) {
         let okay = approve ? "Okay." : "Okay, I won't."
-        do { try await Self.decided(within: within, decide) } catch {
+        do { try await decide() } catch {
             // Decided before: as the session has it, else the server's "Approval #7 is already approved" (never
             // read out, number and all).
             var status = stored().flatMap { $0 == .pending || $0 == .unknown ? nil : $0 }
@@ -213,22 +216,6 @@ public final class VoiceCallController {
             }
         }
         return (okay, true, true)
-    }
-
-    /// `decide`, or RelayError.refused("timeout") after `within` seconds (the call can't be cancelled: it's left to end).
-    private static func decided(within: TimeInterval, _ decide: @escaping () async throws -> Void) async throws {
-        final class Once { var done = false }
-        let once = Once()
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            func end(_ r: Result<Void, Error>) { if !once.done { once.done = true; c.resume(with: r) } }
-            Task { @MainActor in
-                do { try await decide(); end(.success(())) } catch { end(.failure(error)) }
-            }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(within * 1_000_000_000))
-                end(.failure(RelayError.refused("timeout")))
-            }
-        }
     }
 
     private func finish(_ message: String?) {

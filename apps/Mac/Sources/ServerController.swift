@@ -18,6 +18,11 @@ final class ServerController {
     private var process: Process?
     private var stopping = false
     private var restarts = 0
+    /// Its own process stopped for hanging, since the last start or Retry (not reset by answering again): past
+    /// `restartLimit`, it says it didn't start, with Retry.
+    private var hangKills = 0
+    /// The process listening when this app connected to a server it didn't start: an Erase waits for it to exit.
+    private var adoptedPid: pid_t?
     /// Each launch's number: a launch overtaken by a newer one (a restart, Retry) leaves the status alone.
     private var generation = 0
     /// Exits in a row without ever answering (a Keychain prompt said no each time): then it says it stopped, with
@@ -35,6 +40,7 @@ final class ServerController {
     func start() {
         stopping = false
         restarts = 0
+        hangKills = 0
         waitingLong = false
         Task { await launch() }
     }
@@ -135,6 +141,7 @@ final class ServerController {
         }
         restarts = 0
         waitingLong = false
+        adoptedPid = process?.isRunning == true ? nil : Self.listeningPid(port: Self.port)
         credentials = ServerCredentials(serverId: serverId, name: "This Mac", token: token,
                                         addresses: ["ws://127.0.0.1:\(Self.port)"], fingerprint: "")
         status = .running
@@ -171,8 +178,9 @@ final class ServerController {
 
     /// This Mac's own assistant's connection dropped. A server this app started tells it by exiting, unless it hung;
     /// one it found running (another copy's, left when that copy quit) just goes. So when nothing answers on the
-    /// port, it starts again: its own hung process is stopped and exited() starts it again; otherwise as after an
-    /// exit, never stopping another copy's server (HostProof.restartsAfterDrop).
+    /// port, it starts again (HostProof.restartsAfterDrop), never stopping another copy's server. Its own process is
+    /// stopped only when it hangs: it holds the port and every check times out. Refused means it's exiting (an Erase
+    /// from the iPhone, a crash): exited() takes it from there.
     func connectionDropped(hostMode: Bool) {
         func restarts(answering: Bool) -> Bool {
             HostProof.restartsAfterDrop(hostMode: hostMode, running: status == .running, stopping: stopping, answering: answering)
@@ -180,39 +188,64 @@ final class ServerController {
         guard restarts(answering: false) else { return }
         let gen = generation
         Task {
-            // A busy or briefly blocked server may miss a check: three, 5 s each, a second apart.
-            for _ in 0..<3 {
-                if await health(timeout: 5) != nil { return }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-            }
+            guard let hangs = await hangsThrice() else { return }
             guard gen == generation, restarts(answering: false) else { return }
             if let p = process, p.isRunning {
-                NSLog("KrewBot: this Mac's server is running but doesn't answer; stopping it to start again")
+                guard hangs, Self.listeningPid(port: Self.port) == p.processIdentifier else { return }
+                guard hangKills < Self.restartLimit else {
+                    NSLog("KrewBot: this Mac's server keeps hanging; not stopping it again until Retry")
+                    status = .stopped(Self.didntStartText)
+                    return
+                }
+                hangKills += 1
+                NSLog("KrewBot: this Mac's server holds its port but doesn't answer; stopping it to start again")
                 p.terminate()
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 if p.isRunning { kill(p.processIdentifier, SIGKILL) } // exited() starts it again
                 return
             }
+            // One it found running, refusing: it may be exiting (an Erase from the iPhone wipes after closing its
+            // listeners), so a new one waits for it rather than start on a half-erased folder.
+            if !hangs { await waitForAdoptedExit() }
+            guard gen == generation, !stopping else { return }
             NSLog("KrewBot: this Mac's server stopped answering; starting it again")
             await launch(auto: true)
         }
     }
 
-    /// After Erase everything on a server this app didn't start: it restarts empty with no exit this app sees. It
-    /// erases a moment after answering and then exits: once it no longer answers as itself (up to 30 s), this app
-    /// starts as after an exit (or connects to the empty one, if something else started it again).
+    /// Three health checks, 5 s each, a second apart (a busy or briefly blocked server may miss one): nil if one
+    /// answered, else whether every one timed out (something holds the port and hangs) rather than being refused.
+    private func hangsThrice() async -> Bool? {
+        var hangs = true
+        for i in 0..<3 {
+            switch await probe(timeout: 5) {
+            case .answers: return nil
+            case .refused: hangs = false
+            case .hangs: break
+            }
+            if i < 2 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+        }
+        return hangs
+    }
+
+    /// After Erase everything on a server this app didn't start: it erases a moment after answering, closing its
+    /// listeners before it wipes the data folder, and then exits, with no exit this app sees. Once that process has
+    /// exited (up to 2 minutes), this app starts as after an exit, never on a half-erased folder.
     func erasedWithoutOwnProcess() {
-        guard process == nil, status == .running, !stopping, let old = credentials?.serverId else { return }
+        guard process == nil, status == .running, !stopping else { return }
         let gen = generation
         Task {
-            var waited = 0
-            while waited < 30, await health() == old {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                waited += 1
-            }
+            await waitForAdoptedExit()
             guard gen == generation, !stopping else { return }
             await launch(auto: true)
         }
+    }
+
+    /// Until the server this app found running has exited (up to 2 minutes).
+    private func waitForAdoptedExit() async {
+        guard let pid = adoptedPid else { return }
+        for _ in 0..<120 where kill(pid, 0) == 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+        adoptedPid = nil
     }
 
     /// Stop the server and wait for it (used when quitting).
@@ -241,11 +274,11 @@ final class ServerController {
     }
 
     /// A fresh launch or Retry: a `krewbot-server` of this macOS user holding the port without answering (hung,
-    /// whichever app or folder it came from) stops, so this app's own can start.
+    /// whichever app or folder it came from: every check times out, none refused) stops, so this app's own can start.
     private func stopHungServer() async {
-        guard await health() == nil, let pid = Self.listeningPid(port: Self.port),
+        guard let pid = Self.listeningPid(port: Self.port),
               Self.executablePath(pid).map({ URL(fileURLWithPath: $0).lastPathComponent }) == "krewbot-server",
-              Self.ownerUid(pid) == getuid() else { return }
+              Self.ownerUid(pid) == getuid(), await hangsThrice() == true, Self.listeningPid(port: Self.port) == pid else { return }
         NSLog("KrewBot: stopping a server that holds the port but doesn't answer (%d)", pid)
         kill(pid, SIGTERM)
         for _ in 0..<40 where kill(pid, 0) == 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
@@ -309,6 +342,22 @@ final class ServerController {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
         return String(cString: buffer)
+    }
+
+    private enum Probe { case answers, refused, hangs }
+
+    /// Whether anything answers on the port at all (any HTTP answer), refuses the connection, or holds it silent.
+    private func probe(timeout: TimeInterval) async -> Probe {
+        var r = URLRequest(url: baseURL.appendingPathComponent("health"))
+        r.timeoutInterval = timeout
+        do {
+            _ = try await URLSession.shared.data(for: r)
+            return .answers
+        } catch let e as URLError where e.code == .timedOut {
+            return .hangs
+        } catch {
+            return .refused
+        }
     }
 
     private func health(timeout: TimeInterval = 1) async -> String? {
