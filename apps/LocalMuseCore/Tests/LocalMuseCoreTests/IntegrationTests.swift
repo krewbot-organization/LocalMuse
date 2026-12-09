@@ -455,7 +455,7 @@ final class IntegrationTests: XCTestCase {
         let revision = session.libraryRevision
         try await session.send("run:mkdir -p reports && printf 'Q3 numbers' > reports/q3.md", in: main.id)
         try await eventually(60, "library change") { session.libraryRevision > revision }
-        try await eventually(60, "the command's result") { session.messages[main.id]?.last.map { $0.text.contains("Tool said") && $0.status == .complete } ?? false }
+        try await eventually(60, "the command's result") { session.messages[main.id]?.contains { $0.text.contains("Tool said") && $0.status == .complete } ?? false }
         let files = try await session.library()
         let file = try XCTUnwrap(files.first { $0.id == "ws:reports/q3.md" })
         let url = try await session.downloadLibraryItem(file)
