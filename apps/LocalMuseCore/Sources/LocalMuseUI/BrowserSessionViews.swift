@@ -14,7 +14,8 @@ struct BrowserThumbnail: View {
         Color.clear
             .aspectRatio(16 / 10, contentMode: .fit)
             .overlay(alignment: .top) {
-                if let frame = session.browserFrames[browserId], let image = platformImage(frame) {
+                // The preview: decoded off the main thread, at most four times a second (BrowserFrameSlot).
+                if let frame = session.frameSlot(browserId).preview, let image = platformImage(frame) {
                     image.resizable().scaledToFill().opacity(frame.live ? 1 : 0.5)
                 } else if !session.pausedBrowsers.contains(browserId) {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

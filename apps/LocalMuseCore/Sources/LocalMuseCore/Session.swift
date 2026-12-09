@@ -5,6 +5,7 @@
 import Foundation
 import Network
 import CoreGraphics
+import ImageIO
 import Observation
 import os
 #if os(macOS)
@@ -80,7 +81,41 @@ public final class Session {
     public private(set) var openFriendInvites: [FriendOpenInvite] = []
     /// The latest picture of each browser being watched (a JPEG frame, or a video frame from a hosted assistant); a
     /// browser watched before keeps its last one, not live, so a live view opens on it at once (design §14).
-    public private(set) var browserFrames: [String: BrowserFrame] = [:]
+    /// Each watched browser's pictures, one observable slot apiece: a new frame redraws only that browser's views,
+    /// not every live view and card (they froze the Mac with three browsers open, 2026-12-08). Kept once made (a
+    /// closed browser's is cleared), so a view holds the same slot for an id.
+    @ObservationIgnored private var frameSlots: [String: BrowserFrameSlot] = [:]
+    /// The browsers whose JPEG is being decoded now (off the main thread; the newest frame wins).
+    @ObservationIgnored private var decodingFrames: Set<String> = []
+
+    /// The newest frame of each browser, as received (tests; views draw a slot's `picture` or `preview`).
+    public var browserFrames: [String: BrowserFrame] { frameSlots.compactMapValues(\.frame) }
+
+    /// The pictures of `id`, for a view to draw.
+    public func frameSlot(_ id: String) -> BrowserFrameSlot {
+        if let slot = frameSlots[id] { return slot }
+        let slot = BrowserFrameSlot()
+        frameSlots[id] = slot
+        return slot
+    }
+
+    /// A frame came: kept at once, its picture decoded off the main thread (a video frame is decoded already). A
+    /// decode running for the browser picks the newest up when it's done; frames between are skipped.
+    private func receiveFrame(_ id: String, _ frame: BrowserFrame) {
+        let slot = frameSlot(id)
+        slot.receive(frame)
+        if frame.image != nil { slot.show(frame); return }
+        guard !decodingFrames.contains(id) else { return }
+        decodingFrames.insert(id)
+        Task { [weak self] in
+            defer { self?.decodingFrames.remove(id) }
+            while let next = slot.nextToDecode() {
+                let jpeg = next.frame.jpeg
+                let image = await Task.detached(priority: .userInitiated) { BrowserFrame.decode(jpeg) }.value
+                slot.decoded(next, image: image)
+            }
+        }
+    }
     /// Browsers whose live view paused (nobody used it on a still page for 10 minutes): the views say "Paused, tap
     /// to resume" until resumeBrowser. A paused view stays paused when it's opened again or the connection comes back.
     /// The server's browser list says which are paused: it's read again on every connect (adoptBrowsers).
@@ -1586,12 +1621,12 @@ public final class Session {
             upsertBrowser(b)
         case .browserClosed(let id):
             browsers.removeAll { $0.id == id }
-            browserFrames[id] = nil
+            frameSlots[id]?.clear()
             pausedBrowsers.remove(id)
         case .browserPaused(let id):
             markPaused(id)
         case .browserFrame(let id, let data, let width, let height):
-            if let jpeg = Data(base64Encoded: data) { browserFrames[id] = BrowserFrame(jpeg: jpeg, width: width, height: height) }
+            if let jpeg = Data(base64Encoded: data) { receiveFrame(id, BrowserFrame(jpeg: jpeg, width: width, height: height)) }
         case .macCall(let callId, let tool, let args):
             guard let macHost, let conn = connection else { return }
             // Only what this assistant may use here (security #27), whatever the server asks.
@@ -2626,7 +2661,7 @@ public final class Session {
             if let c = connection, state == .connected { try? await c.unwatchBrowser(id) }
             if browserWatches[id] == nil {
                 // Its last picture stays, dimmed, for the next time it opens.
-                browserFrames[id]?.live = false
+                frameSlots[id]?.dim()
                 if videoBrowser == id { videoBrowser = nil }
             }
         }
@@ -2668,7 +2703,7 @@ public final class Session {
     /// The stream stopped: its last picture stays, dimmed, under "Paused".
     private func markPaused(_ id: String) {
         pausedBrowsers.insert(id)
-        browserFrames[id]?.live = false
+        frameSlots[id]?.dim()
         if videoBrowser == id { videoBrowser = nil }
     }
 
@@ -2680,7 +2715,7 @@ public final class Session {
         for b in open where b.paused == true { markPaused(b.id) }
     }
 
-    /// The browser the connection's video track shows now (its pictures go to browserFrames[id]).
+    /// The browser the connection's video track shows now (its pictures go to its frame slot).
     @ObservationIgnored private var videoBrowser: String?
 
     /// Watches a browser on a connection: as video when the connection has the cloud browser's track (the server
@@ -2693,7 +2728,7 @@ public final class Session {
         video.onFrame = { [weak self] image in
             Task { @MainActor in
                 guard let self, self.videoBrowser == id, self.connection === c else { return }
-                self.browserFrames[id] = BrowserFrame(image: image, width: page.width, height: page.height)
+                self.receiveFrame(id, BrowserFrame(image: image, width: page.width, height: page.height))
             }
         }
     }
@@ -2950,6 +2985,94 @@ public struct BrowserFrame: @unchecked Sendable, Equatable {
         self.image = image
         self.width = width
         self.height = height
+    }
+
+    /// The JPEG as a bitmap, decoded now (not when it's first drawn, on the main thread).
+    static func decode(_ jpeg: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    }
+}
+
+/// One browser's pictures. `picture`: the newest decoded one, for the live view; `preview`: the same at most four
+/// times a second, for the chat's cards and the panel's list (a page with an animation sends many a second).
+@MainActor
+@Observable
+public final class BrowserFrameSlot {
+    /// The newest frame as received; not drawn (only `browserFrames` reads it), so it redraws nothing.
+    @ObservationIgnored public private(set) var frame: BrowserFrame?
+    public private(set) var picture: BrowserFrame?
+    public private(set) var preview: BrowserFrame?
+
+    static let previewEvery: Duration = .milliseconds(250)
+    @ObservationIgnored private var received = 0
+    @ObservationIgnored private var decodedUpTo = 0
+    /// Bumped when the browser closes: a decode from before is dropped.
+    @ObservationIgnored private var epoch = 0
+    @ObservationIgnored private var previewAt: ContinuousClock.Instant?
+    @ObservationIgnored private var previewQueued = false
+
+    struct Pending { let frame: BrowserFrame; let serial: Int; let epoch: Int }
+
+    func receive(_ frame: BrowserFrame) {
+        self.frame = frame
+        received += 1
+        if frame.image != nil { decodedUpTo = received }
+    }
+
+    /// The newest frame not decoded yet, if any.
+    func nextToDecode() -> Pending? {
+        guard decodedUpTo < received, let frame, frame.image == nil else { return nil }
+        return Pending(frame: frame, serial: received, epoch: epoch)
+    }
+
+    func decoded(_ p: Pending, image: CGImage?) {
+        guard p.epoch == epoch else { return }
+        decodedUpTo = max(decodedUpTo, p.serial)
+        guard let image else { return }
+        var shown = BrowserFrame(image: image, width: p.frame.width, height: p.frame.height)
+        shown.live = frame?.live ?? true
+        show(shown)
+    }
+
+    func show(_ f: BrowserFrame) {
+        picture = f
+        let now = ContinuousClock.now
+        if let at = previewAt, now - at < Self.previewEvery {
+            // Too soon: the newest picture becomes the preview when the time's up.
+            guard !previewQueued else { return }
+            previewQueued = true
+            let wait = Self.previewEvery - (now - at)
+            let epoch = self.epoch
+            Task { [weak self] in
+                try? await Task.sleep(for: wait)
+                guard let self, self.epoch == epoch else { return }
+                self.previewQueued = false
+                self.preview = self.picture
+                self.previewAt = .now
+            }
+            return
+        }
+        preview = f
+        previewAt = now
+    }
+
+    /// The stream stopped: the last picture stays, dimmed.
+    func dim() {
+        frame?.live = false
+        if picture?.live == true { picture?.live = false }
+        if preview?.live == true { preview?.live = false }
+    }
+
+    /// The browser closed: nothing to show, and a decode from before is dropped.
+    func clear() {
+        epoch += 1
+        frame = nil
+        picture = nil
+        preview = nil
+        decodedUpTo = received
+        previewQueued = false
+        previewAt = nil
     }
 }
 

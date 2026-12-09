@@ -185,7 +185,7 @@ struct BrowserView: View {
             // Nobody used it on a still page for 10 minutes: the stream stopped until a tap (design §14).
             Button { act { try await session.resumeBrowser(browserId) } } label: {
                 ZStack {
-                    if let frame = session.browserFrames[browserId], let image = platformImage(frame) {
+                    if let frame = session.frameSlot(browserId).picture, let image = platformImage(frame) {
                         image.resizable()
                             .aspectRatio(CGFloat(frame.width) / CGFloat(max(frame.height, 1)), contentMode: .fit)
                             .opacity(0.5)
@@ -197,7 +197,7 @@ struct BrowserView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("browser.resume")
-        } else if let frame = session.browserFrames[browserId], let image = platformImage(frame) {
+        } else if let frame = session.frameSlot(browserId).picture, let image = platformImage(frame) {
             image
                 .resizable()
                 .aspectRatio(CGFloat(frame.width) / CGFloat(max(frame.height, 1)), contentMode: .fit)
