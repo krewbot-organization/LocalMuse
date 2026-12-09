@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.6](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.5...v1.2.6) (2026-12-09)
+
+
+### Features
+
+* **mac:** open a browser beside the chat, its chat's browsers as tabs ([#90](https://github.com/krewbot-organization/LocalMuse/issues/90)) ([e4e490c](https://github.com/krewbot-organization/LocalMuse/commit/e4e490cdffac09d617bc614b146b70c0ad0152a1))
+
+
+### Bug Fixes
+
+* **apps:** decode browser frames off the main thread, one browser at a time ([#91](https://github.com/krewbot-organization/LocalMuse/issues/91)) ([9f3c8b5](https://github.com/krewbot-organization/LocalMuse/commit/9f3c8b54e6224c92d70aec1302254c18b2a3116d))
+* **chat:** show a browser's card under the reply that opened it ([#89](https://github.com/krewbot-organization/LocalMuse/issues/89)) ([0476d78](https://github.com/krewbot-organization/LocalMuse/commit/0476d78dcf94f4f2c726064e881bba1c07b6ba5e))
+
 ## [1.2.5](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.4...v1.2.5) (2026-12-08)
 
 
