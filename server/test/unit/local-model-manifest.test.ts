@@ -294,7 +294,8 @@ describe("the list on a Mac", () => {
     await lm.refreshList();
     // First run: no model named, so Recommended, KrewBot's pick.
     settings.model = lm.choose(undefined);
-    lm.chosen();
+    lm.choosing();
+    lm.prepare();
     download(dataDir, "old");
     expect([settings.model, lm.current()?.id]).toEqual(["", "old"]);
 
@@ -317,7 +318,8 @@ describe("the list on a Mac", () => {
     const lm = mac(dataDir, settings);
     await lm.refreshList();
     settings.model = lm.choose("old");
-    lm.chosen();
+    lm.choosing();
+    lm.prepare();
     download(dataDir, "old");
     publish(v2);
     await lm.refreshList();
@@ -459,7 +461,8 @@ describe("a published list can't be replayed, swapped or used to download unaske
     writeFileSync(join(dataDir, "models", "a.gguf"), "w");
     settings.active = true;
     settings.model = lm.choose(undefined);
-    lm.chosen();
+    lm.choosing();
+    lm.prepare();
     publish(list("a", model("a", { sha256: "c".repeat(64) })), { channel: "dev", serial: 2 });
     await lm.refreshList();
     expect([lm.current()?.sha256, lm.info().upgrade]).toEqual(["a".repeat(64), undefined]);
@@ -554,7 +557,8 @@ describe("a published list can't be replayed, swapped or used to download unaske
     expect(await error(lm.ready())).toBe(withdrawn("A"));
     expect(() => lm.choose("a")).toThrow(withdrawn("A"));
     settings.model = lm.choose("b");
-    lm.chosen();
+    lm.choosing();
+    lm.prepare();
     await lm.delete("a");
     expect([ids(lm), existsSync(join(dataDir, "models", "a.gguf"))]).toEqual([["b"], false]);
     lm.stop();

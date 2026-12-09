@@ -511,7 +511,10 @@ export function buildRouter(s: Services): RpcRouter {
     const local = PROVIDERS[provider].local;
     // Run on this Mac: one model does everything; none named is Recommended (KrewBot's pick, kept up to date), one
     // named is Advanced. Its download starts on its own.
-    if (local === "mac") model = fastModel = s.localModel.choose(model);
+    if (local === "mac") {
+      model = fastModel = s.localModel.choose(model);
+      s.localModel.choosing();
+    }
     if (local === "server") {
       if (s.settings.file.value.gateway?.url) throw RpcError.forbidden("A hosted assistant can't use a model server of its own.");
       if (!s.settings.file.value.localModel?.url) throw RpcError.conflict("Add your model server's address first.");
@@ -527,10 +530,7 @@ export function buildRouter(s: Services): RpcRouter {
     if (provider === "openai") s.forgetChatGPTSignIn();
     // A local provider takes no token: the cloud one saved stays for switching back.
     await s.settings.setModel(provider, local ? undefined : token, { model, fastModel, ...(local === "mac" ? {} : { voiceModel }) });
-    if (local === "mac") {
-      s.localModel.chosen();
-      s.localModel.prepare();
-    }
+    if (local === "mac") s.localModel.prepare();
     if (local === "server" && before !== provider) modelServerNotice();
     return { info: s.info() };
   });
@@ -585,8 +585,8 @@ export function buildRouter(s: Services): RpcRouter {
     // Recommended sets the context itself: an app from before it changing it chooses Advanced, from the model in use.
     const id = model?.provider === "mac-local" && !model.model ? s.localModel.current()?.id : undefined;
     if (id) {
+      s.localModel.choosing();
       s.settings.file.update((d) => void (d.model = { ...d.model!, model: id, fastModel: id }));
-      s.localModel.chosen();
     }
     changeLocalContext(s, tokens);
     return { info: s.info() };

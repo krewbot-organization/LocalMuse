@@ -155,7 +155,8 @@ async function call(lm: LocalModel) {
 function chooseRecommended(lm: LocalModel, s: Mac) {
   s.active = true;
   s.model = lm.choose(undefined);
-  lm.chosen();
+  lm.choosing();
+  lm.prepare();
 }
 
 describe("Recommended", () => {

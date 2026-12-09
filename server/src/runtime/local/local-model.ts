@@ -482,10 +482,12 @@ export class LocalModel {
     return this.catalog.refresh();
   }
 
-  /** settings.setModel saved Run on this Mac: Recommended (no model named), applied now, or the model named (Advanced). */
-  chosen() {
+  /**
+   * Settings → Model is about to save Run on this Mac: what settings.json then says is taken as the person's choice
+   * (prepare), even unchanged: Recommended (no model named) applied now, or the model named (Advanced).
+   */
+  choosing() {
     this.catalog.settingsSeen = undefined;
-    this.noteSettings();
   }
 
   private file(m: LocalModelSpec) {
