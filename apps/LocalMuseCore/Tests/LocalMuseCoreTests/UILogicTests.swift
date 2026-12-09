@@ -386,6 +386,10 @@ final class UILogicTests: XCTestCase {
         XCTAssertNil(placed.after["a1"])
         XCTAssertEqual(placed.atEnd.map(\.id), ["b3"])
         XCTAssertTrue(ChatView.placeBrowsers([], in: list).after.isEmpty)
+        // In the reply, each card follows the call that opened it (its findings, written after, come after it).
+        guard case .tool(let opening) = list[2].parts[1], case .tool(let failed) = list[2].parts[2] else { return XCTFail() }
+        XCTAssertEqual(ChatView.openedBrowser(opening), "b2")
+        XCTAssertNil(ChatView.openedBrowser(failed))
     }
 
     /// Seen 2026-11-23 on the iPhone: two sets of typing dots during one reply, one after the reply's tool group
