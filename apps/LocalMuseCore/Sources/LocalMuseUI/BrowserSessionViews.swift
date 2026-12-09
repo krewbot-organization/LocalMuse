@@ -52,10 +52,7 @@ struct BrowserSessionCard: View {
     @State private var open = false
 
     /// The site, without "www." ("" for a page with no host, a data: or about: one).
-    private var domain: String {
-        guard let host = URL(string: browser.url)?.host(), !host.isEmpty else { return "" }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    }
+    private var domain: String { BrowserOpenings.domain(browser.url) }
 
     /// Whose it is, the page's title and the site, those there are: "Yours now · Wikipedia · wikipedia.org".
     private var status: String {
@@ -122,7 +119,12 @@ struct BrowserSessionCard: View {
     private func openIt() {
         // "Paused, tap to resume": the tap that opens it resumes it too.
         if session.pausedBrowsers.contains(browser.id) { Task { try? await session.resumeBrowser(browser.id) } }
+        #if os(macOS)
+        // Beside the chat, with the chat's other browsers as tabs (Muse's, owner 2026-12-08).
+        ItemPanelState.shared.show(.browser(chatId: browser.chatId, id: browser.id))
+        #else
         if let navigate { navigate(.browser(browser.id)) } else { open = true }
+        #endif
     }
 }
 
@@ -146,5 +148,42 @@ struct PanelBrowsers: View {
                 .padding(.horizontal, 16).padding(.bottom, 16)
             }
         }
+    }
+}
+
+/// What the chat says about its browsers: which reply opened each one (its `browser_open` said "Opened browser
+/// <id>", server/src/mcp/tools/browser.ts), the user's words that led to it, and a page's site.
+enum BrowserOpenings {
+    /// The browsers a reply opened, in order.
+    static func ids(in message: Message) -> [String] {
+        guard message.author == .agent else { return [] }
+        return message.parts.compactMap { if case .tool(let t) = $0 { ChatView.openedBrowser(t) } else { nil } }
+    }
+
+    /// For each of `ids`, the latest reply among `messages` that opened it (ids are reused once a page closes).
+    static func openers(_ ids: Set<String>, in messages: [Message]) -> [String: String] {
+        var opener: [String: String] = [:]
+        for message in messages.reversed() where message.author == .agent {
+            for id in Self.ids(in: message) where ids.contains(id) && opener[id] == nil { opener[id] = message.id }
+            if opener.count == ids.count { break }
+        }
+        return opener
+    }
+
+    /// What the user asked that led to `browserId`: their last message before the reply that opened it, on one
+    /// line (nil when that reply isn't among `messages`).
+    static func request(for browserId: String, in messages: [Message]) -> String? {
+        guard let opener = openers([browserId], in: messages)[browserId],
+              let at = messages.firstIndex(where: { $0.id == opener }) else { return nil }
+        guard let ask = messages[..<at].last(where: { $0.author == .user }) else { return nil }
+        let text = ask.parts.compactMap { if case .text(let t) = $0 { t.text } else { nil } }.joined(separator: " ")
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return line.isEmpty ? nil : line
+    }
+
+    /// The site, without "www." ("" for a page with no host, a data: or about: one).
+    static func domain(_ url: String) -> String {
+        guard let host = URL(string: url)?.host(), !host.isEmpty else { return "" }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 }

@@ -392,6 +392,28 @@ final class UILogicTests: XCTestCase {
         XCTAssertNil(ChatView.openedBrowser(failed))
     }
 
+    /// The Mac's browser panel is named for what the user asked (Muse names it for its task), and shows each site.
+    func testBrowserPanelNamesTheRequestThatOpenedIt() {
+        func open(_ output: String) -> Part {
+            .tool(ToolPart(toolCallId: output, name: "Open a browser", rawName: "krewbot_browser_open", status: .done,
+                           summary: "", input: nil, output: output))
+        }
+        func m(_ id: String, _ author: Author, _ parts: [Part]) -> Message {
+            Message(id: id, chatId: "c1", author: author, createdAt: 0, status: .complete, parts: parts, error: nil)
+        }
+        let list = [
+            m("u1", .user, [.text(TextPart(text: "Check the weather\nin Lisbon"))]),
+            m("a1", .agent, [open("Opened browser b1. Browser page: x")]),
+            m("u2", .user, [.text(TextPart(text: "hi"))]),
+            m("a2", .agent, [.text(TextPart(text: "Hello"))]),
+        ]
+        XCTAssertEqual(BrowserOpenings.request(for: "b1", in: list), "Check the weather in Lisbon")
+        XCTAssertNil(BrowserOpenings.request(for: "b2", in: list))
+        XCTAssertEqual(BrowserOpenings.ids(in: list[1]), ["b1"])
+        XCTAssertEqual(BrowserOpenings.domain("https://www.weather.com/pt/lisbon"), "weather.com")
+        XCTAssertEqual(BrowserOpenings.domain("about:blank"), "")
+    }
+
     /// Seen 2026-11-23 on the iPhone: two sets of typing dots during one reply, one after the reply's tool group
     /// ("Used 8 tools") and one after the "Approved #1" notice the server posted mid-reply. One set, at the bottom.
     func testOneTypingIndicatorPerReplyAtTheBottom() {
