@@ -361,6 +361,37 @@ final class UILogicTests: XCTestCase {
         }
     }
 
+    /// Seen 2026-12-08: an open browser's card stayed at the chat's end, so the next messages went above it. Each card
+    /// goes under the reply that opened it (the latest, as ids are reused); one with no such reply, at the end.
+    func testBrowserCardsGoUnderTheReplyThatOpenedThem() {
+        func open(_ id: String, _ output: String?) -> Part {
+            .tool(ToolPart(toolCallId: "t-\(id)", name: "Open a browser", rawName: "krewbot_browser_open", status: .done,
+                           summary: "", input: nil, output: output))
+        }
+        func m(_ id: String, _ author: Author, _ parts: [Part]) -> Message {
+            Message(id: id, chatId: "c1", author: author, createdAt: 0, status: .complete, parts: parts, error: nil)
+        }
+        func browser(_ id: String) -> BrowserInfo {
+            BrowserInfo(id: id, chatId: "c1", url: "https://example.com", title: "", takenOver: false, lastUsedAt: 0, paused: nil)
+        }
+        let list = [
+            m("a1", .agent, [open("1", "Opened browser b1. Browser page: https://old.example")]),
+            m("u1", .user, [.text(TextPart(text: "three at once"))]),
+            m("a2", .agent, [open("2", "Opened browser b1.\n\nBrowser page: x"), open("3", "Opened browser b2."),
+                             open("4", "Couldn't open it")]),
+            m("u2", .user, [.text(TextPart(text: "hi"))]),
+        ]
+        let placed = ChatView.placeBrowsers([browser("b1"), browser("b2"), browser("b3")], in: list)
+        XCTAssertEqual(placed.after["a2"]?.map(\.id), ["b1", "b2"])
+        XCTAssertNil(placed.after["a1"])
+        XCTAssertEqual(placed.atEnd.map(\.id), ["b3"])
+        XCTAssertTrue(ChatView.placeBrowsers([], in: list).after.isEmpty)
+        // In the reply, each card follows the call that opened it (its findings, written after, come after it).
+        guard case .tool(let opening) = list[2].parts[1], case .tool(let failed) = list[2].parts[2] else { return XCTFail() }
+        XCTAssertEqual(ChatView.openedBrowser(opening), "b2")
+        XCTAssertNil(ChatView.openedBrowser(failed))
+    }
+
     /// Seen 2026-11-23 on the iPhone: two sets of typing dots during one reply, one after the reply's tool group
     /// ("Used 8 tools") and one after the "Approved #1" notice the server posted mid-reply. One set, at the bottom.
     func testOneTypingIndicatorPerReplyAtTheBottom() {

@@ -174,6 +174,44 @@ struct ChatView: View {
         }
     }
 
+    /// One of the chat's open browsers, live, as Muse's card (owner, 2026-12-03); every one is in the panel's Browser
+    /// tab too.
+    private func browserCard(_ browser: BrowserInfo) -> some View {
+        BrowserSessionCard(session: session, browser: browser)
+            .frame(maxWidth: 420, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 10)
+            .id("browser-\(browser.id)")
+            .transition(.opacity)
+    }
+
+    /// Which reply each open browser's card goes in: the one that opened it, as Muse places it, so later messages
+    /// come after it (they went above it: the cards stayed at the chat's end while open, owner 2026-12-08). The
+    /// reply is the latest one whose `browser_open` said "Opened browser <id>" (ids are reused once a page closes);
+    /// one not found among `messages` goes at the end. In the reply, the card follows that call (MessageView).
+    static func placeBrowsers(_ browsers: [BrowserInfo], in messages: [Message]) -> (after: [String: [BrowserInfo]], atEnd: [BrowserInfo]) {
+        guard !browsers.isEmpty else { return ([:], []) }
+        var opener: [String: String] = [:] // browser id → message id
+        for message in messages.reversed() where message.author == .agent {
+            for case .tool(let tool) in message.parts {
+                if let id = openedBrowser(tool), opener[id] == nil { opener[id] = message.id }
+            }
+            if opener.count >= browsers.count, browsers.allSatisfy({ opener[$0.id] != nil }) { break }
+        }
+        var after: [String: [BrowserInfo]] = [:], atEnd: [BrowserInfo] = []
+        for browser in browsers {
+            if let m = opener[browser.id] { after[m, default: []].append(browser) } else { atEnd.append(browser) }
+        }
+        return (after, atEnd)
+    }
+
+    /// The browser a `browser_open` call opened ("Opened browser <id>." starts its result), if it's one.
+    static func openedBrowser(_ tool: ToolPart) -> String? {
+        guard tool.rawName.hasSuffix("browser_open"), let output = tool.output, output.hasPrefix("Opened browser ") else { return nil }
+        let id = String(output.dropFirst("Opened browser ".count).prefix { $0 != "." && !$0.isWhitespace })
+        return id.isEmpty ? nil : id
+    }
+
     #if DEBUG
     /// How many times a chat's body has run: the layout loop's test (it ran without end, the iPhone froze).
     nonisolated(unsafe) static var bodyRuns = 0
@@ -194,6 +232,7 @@ struct ChatView: View {
                         }
                         // Once per pass, not per row: each row re-checking the whole chat made a pass O(n²).
                         let list = shown, typing = self.typing, lastAgentId = self.lastAgentId, needsYou = !needs.isEmpty
+                        let placed = Self.placeBrowsers(session.browsers.filter { $0.chatId == chat.id }, in: list)
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, message in
                             if let label = Self.timeLabel(list, i) {
                                 Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -203,7 +242,8 @@ struct ChatView: View {
                                         showsAvatar: Self.endsGroup(list, i),
                                         lively: message.id == lastAgentId,
                                         mood: mood(for: message, lastAgentId: lastAgentId, needsYou: needsYou),
-                                        showsTyping: typing == .inMessage(message.id))
+                                        showsTyping: typing == .inMessage(message.id),
+                                        browsers: placed.after[message.id] ?? [])
                                 .id(message.id)
                                 .padding(.top, Self.startsGroup(list, i) ? 10 : 0)
                                 .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
@@ -222,16 +262,9 @@ struct ChatView: View {
                                 .id("local-model")
                                 .transition(.opacity)
                         }
-                        // The browsers this chat has open, live, as Muse's card (owner, 2026-12-03): at the end while
-                        // they're open; every one is in the panel's Browser tab too.
-                        ForEach(session.browsers.filter { $0.chatId == chat.id }) { browser in
-                            BrowserSessionCard(session: session, browser: browser)
-                                .frame(maxWidth: 420, alignment: .leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.top, 10)
-                                .id("browser-\(browser.id)")
-                                .transition(.opacity)
-                        }
+                        // A browser whose opening isn't among the messages shown (an older page, another engine's
+                        // words): at the end, as before.
+                        ForEach(placed.atEnd) { browser in browserCard(browser) }
                         ForEach(workerApprovals, id: \.0.id) { a, title in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(fromWorker(title)).font(.caption).foregroundStyle(.secondary)
@@ -841,6 +874,21 @@ struct MessageView: View {
     /// The typing dots after the message: in a chat, only on its last message (ChatView.typing); elsewhere
     /// (nil), while it streams with no text yet.
     var showsTyping: Bool? = nil
+    /// The open browsers this reply opened: each card right after the call that opened it, so what the reply says
+    /// after (its findings) comes after the browsers, as Muse's results come after its browsers (owner 2026-12-09).
+    var browsers: [BrowserInfo] = []
+
+    /// The browsers opened in `block`, in the order it opened them.
+    private func opened(in block: AgentBlock) -> [BrowserInfo] {
+        guard !browsers.isEmpty else { return [] }
+        let tools: [ToolPart]
+        switch block.kind {
+        case .part(.tool(let t)): tools = [t]
+        case .tools(let ts): tools = ts
+        default: return []
+        }
+        return tools.compactMap { t in ChatView.openedBrowser(t).flatMap { id in browsers.first { $0.id == id } } }
+    }
 
     var body: some View {
         switch message.author {
@@ -869,6 +917,13 @@ struct MessageView: View {
                                      live: block.id == blocks.last?.id)
                         case .tools(let tools):
                             ToolGroup(session: session, tools: tools)
+                        }
+                        ForEach(opened(in: block)) { browser in
+                            BrowserSessionCard(session: session, browser: browser)
+                                .frame(maxWidth: 420, alignment: .leading)
+                                .padding(.vertical, 4)
+                                .id("browser-\(browser.id)")
+                                .transition(.opacity)
                         }
                     }
                     if showsTyping ?? (message.status == .streaming && message.text.isEmpty) {
