@@ -6,6 +6,8 @@ import CoreVideo
 @testable import LocalMuseCore
 import VideoToolbox
 import XCTest
+import ImageIO
+import CoreGraphics
 
 final class BrowserVideoTests: XCTestCase {
     /// Frames as the server sends them: H.264 (baseline, no B-frames) in NAL units, SPS and PPS before a key frame.
@@ -186,6 +188,54 @@ final class BrowserVideoTests: XCTestCase {
             {"type": "browser.frame", "browserId": "b1", "data": "AAAA", "width": 1280, "height": 832}
             """.utf8)))
         XCTAssertEqual(s.browserFrames["b1"]?.live, true)
+    }
+
+    /// Seen 2026-12-08: three live browsers froze the Mac app, every view decoding every frame on the main thread.
+    /// A frame is kept at once; its picture is decoded off the main thread, for that browser's views only, and a
+    /// closed browser's late picture is dropped.
+    @MainActor
+    func testFramesAreDecodedOffTheMainThreadPerBrowser() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = Session(credentials: ServerCredentials(serverId: "s1", name: "Muse", token: "t", addresses: [], fingerprint: "f", deviceId: "d1"),
+                        cacheDirectory: dir)
+        s.stop()
+        let jpeg = try Self.jpeg(width: 64, height: 40).base64EncodedString()
+        func frame(_ id: String) throws {
+            s.apply(try JSONDecoder().decode(EventEnvelope.self, from: Data("""
+                {"type": "browser.frame", "browserId": "\(id)", "data": "\(jpeg)", "width": 1280, "height": 800}
+                """.utf8)))
+        }
+        try frame("b1"); try frame("b1"); try frame("b1")
+        XCTAssertNotNil(s.browserFrames["b1"], "kept at once")
+        let slot = s.frameSlot("b1")
+        for _ in 0..<200 where slot.picture == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let picture = try XCTUnwrap(slot.picture)
+        XCTAssertEqual(picture.image?.width, 64, "decoded")
+        XCTAssertEqual(picture.width, 1280)
+        XCTAssertNotNil(slot.preview)
+        XCTAssertNil(s.frameSlot("b2").picture, "another browser's slot is its own")
+        XCTAssertTrue(s.frameSlot("b1") === slot, "the same slot for an id")
+
+        // Closed while its frame decodes: the late picture isn't shown.
+        try frame("b2")
+        s.apply(try JSONDecoder().decode(EventEnvelope.self, from: Data(#"{"type": "browser.closed", "browserId": "b2"}"#.utf8)))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(s.frameSlot("b2").picture)
+        XCTAssertNil(s.browserFrames["b2"])
+    }
+
+    private static func jpeg(width: Int, height: Int) throws -> Data {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        ctx.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let image = try XCTUnwrap(ctx.makeImage())
+        let out = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return out as Data
     }
 
     /// A quiet live view paused on the server (owner, 2026-12-05): its picture dims under "Paused, tap to resume", and
