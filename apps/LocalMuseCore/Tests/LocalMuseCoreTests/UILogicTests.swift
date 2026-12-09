@@ -127,7 +127,8 @@ final class UILogicTests: XCTestCase {
         quiet.download = nil
         XCTAssertNotNil(quiet.upgrade)
         XCTAssertFalse(quiet.isPreparing)
-        local.upgrade?.received = local.upgrade!.total
+        let total = try XCTUnwrap(local.upgrade?.total)
+        local.upgrade?.received = total
         XCTAssertEqual(local.upgradeLine, "Muse Glimmer 30B is ready. KrewBot switches to it when it isn't busy.")
         local.upgrade?.problem = "Not enough free disk space for the newer model. KrewBot tries again later."
         XCTAssertEqual(local.upgradeLine, "Not enough free disk space for the newer model. KrewBot tries again later.")
