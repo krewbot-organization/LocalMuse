@@ -357,6 +357,7 @@ export function browserTools(
           if (typeof opened === "string") return { text: opened };
           const { id, page: p } = opened;
           const where = picker?.describe(url);
+          // The apps place the browser's card under the reply whose result starts "Opened browser <id>" (ChatView.placeBrowsers).
           return after(ctx, id, p, where ? `Opened browser ${id}. ${where}` : `Opened browser ${id}.`);
         }),
     }),
