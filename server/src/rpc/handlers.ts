@@ -16,7 +16,7 @@ import { ErrorCodes } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
 import { modelServerUrlProblem, serverModels } from "../runtime/local/local-model.ts";
-import { DEFAULT_CONTEXT, localModelLimits } from "../runtime/local/models.ts";
+import { CONTEXT_CHOICES, DEFAULT_CONTEXT, localModelLimits } from "../runtime/local/models.ts";
 import { opencodeCompactPoint } from "../runtime/opencode/opencode-engine.ts";
 import { finishSetup } from "../settings/first-run.ts";
 import { drawAssistantName } from "../settings/assistant-names.ts";
@@ -35,6 +35,36 @@ import { COMPACT_AT, modelName, type ModelUsage } from "../telemetry/usage.ts";
 const log = logger("rpc");
 
 import type { VaultEntry } from "../protocol/models.ts";
+
+/**
+ * Sets the context length of the model the person runs (settings.json localModel.context), then runs `then` and gets
+ * this Mac's model ready with it. Chats already past a shorter one's summary point are summarized first, on the model
+ * as it is now, so they fit (archived ones too); the change waits for them, shown in Settings.
+ */
+export function changeLocalContext(s: Services, tokens: number, then: () => void = () => {}) {
+  const before = s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT;
+  const apply = () => {
+    if (tokens !== before)
+      s.settings.file.update((d) => void (d.localModel = { ...d.localModel, context: tokens as (typeof CONTEXT_CHOICES)[number] }));
+    then();
+    // This Mac's llama-server starts again with it (about 30 s); OpenCode is told it on its next turn.
+    s.localModel.prepare();
+  };
+  s.localModel.setContextChange({});
+  const long = s.usage.longerThan("opencode", opencodeCompactPoint(localModelLimits(tokens)) ?? tokens);
+  if (!long.length) return apply();
+  s.localModel.setContextChange({ summarizing: true });
+  void (async () => {
+    try {
+      for (const chatId of long) await s.turns.compact(chatId);
+      s.localModel.setContextChange({});
+      apply();
+    } catch (err) {
+      log.warn("couldn't summarize a long chat; the context length stays", { error: String(err) });
+      s.localModel.setContextChange({ error: `Couldn't summarize a long chat, so the context length stays at ${before / 1024}K.` });
+    }
+  })();
+}
 
 export function buildRouter(s: Services): RpcRouter {
   const r = new RpcRouter();
@@ -479,8 +509,8 @@ export function buildRouter(s: Services): RpcRouter {
     s.critical.announce(device, "Changing the model");
     const before = s.settings.file.value.model?.provider;
     const local = PROVIDERS[provider].local;
-    const byHand = !!model;
-    // Run on this Mac: one model does everything; none named is this Mac's pick. Its download starts on its own.
+    // Run on this Mac: one model does everything; none named is Recommended (KrewBot's pick, kept up to date), one
+    // named is Advanced. Its download starts on its own.
     if (local === "mac") model = fastModel = s.localModel.choose(model);
     if (local === "server") {
       if (s.settings.file.value.gateway?.url) throw RpcError.forbidden("A hosted assistant can't use a model server of its own.");
@@ -498,7 +528,7 @@ export function buildRouter(s: Services): RpcRouter {
     // A local provider takes no token: the cloud one saved stays for switching back.
     await s.settings.setModel(provider, local ? undefined : token, { model, fastModel, ...(local === "mac" ? {} : { voiceModel }) });
     if (local === "mac") {
-      s.localModel.chosen(model!, byHand);
+      s.localModel.chosen();
       s.localModel.prepare();
     }
     if (local === "server" && before !== provider) modelServerNotice();
@@ -547,35 +577,18 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("localModel.setContext", ({ tokens }, { device }) => {
     ownerOnly(device);
-    if (s.settings.file.value.model?.provider === "mac-local") s.localModel.checkContext(tokens);
+    const model = s.settings.file.value.model;
+    if (model?.provider === "mac-local") s.localModel.checkContext(tokens);
     if (s.localModel.contextChange.summarizing) throw RpcError.conflict("Still summarizing long chats for the last change.");
-    const before = s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT;
-    if (tokens === before) return { info: s.info() };
+    if (tokens === (s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT)) return { info: s.info() };
     s.critical.announce(device, "Changing the context length");
-    const apply = () => {
-      s.settings.file.update((d) => void (d.localModel = { ...d.localModel, context: tokens }));
-      // This Mac's llama-server starts again with it (about 30 s); OpenCode is told it on its next turn.
-      s.localModel.prepare();
-    };
-    s.localModel.setContextChange({});
-    // Chats already past the shorter one's summary point are summarized first, on the model as it is now, so they
-    // fit (archived ones too); the change waits for them, shown in Settings.
-    const long = s.usage.longerThan("opencode", opencodeCompactPoint(localModelLimits(tokens)) ?? tokens);
-    if (!long.length) {
-      apply();
-      return { info: s.info() };
+    // Recommended sets the context itself: an app from before it changing it chooses Advanced, from the model in use.
+    const id = model?.provider === "mac-local" && !model.model ? s.localModel.current()?.id : undefined;
+    if (id) {
+      s.settings.file.update((d) => void (d.model = { ...d.model!, model: id, fastModel: id }));
+      s.localModel.chosen();
     }
-    s.localModel.setContextChange({ summarizing: true });
-    void (async () => {
-      try {
-        for (const chatId of long) await s.turns.compact(chatId);
-        s.localModel.setContextChange({});
-        apply();
-      } catch (err) {
-        log.warn("couldn't summarize a long chat; the context length stays", { error: String(err) });
-        s.localModel.setContextChange({ error: `Couldn't summarize a long chat, so the context length stays at ${before / 1024}K.` });
-      }
-    })();
+    changeLocalContext(s, tokens);
     return { info: s.info() };
   });
   r.on("localModel.setServer", async ({ url, key }, { device }) => {

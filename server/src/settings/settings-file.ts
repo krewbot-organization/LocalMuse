@@ -80,7 +80,12 @@ export const SettingsSchema = Type.Object(
               },
             ),
           ),
-          model: Type.Optional(Type.String({ description: "The main model; empty = the provider's default" })),
+          model: Type.Optional(
+            Type.String({
+              description:
+                "The main model; empty = the provider's default. Run on this Mac (mac-local): empty is Recommended (KrewBot picks the model, context and thinking for this Mac from its signed list, and keeps them up to date: it may download a newer model and delete the one it replaced); a model id is Advanced (that model, nothing changed or downloaded on its own)",
+            }),
+          ),
           fastModel: Type.Optional(
             Type.String({
               description: "The quick model for small jobs (check-ins, titles, the news pass); empty = the provider's default",
@@ -117,7 +122,7 @@ export const SettingsSchema = Type.Object(
           context: Type.Optional(
             Type.Union([Type.Literal(65_536), Type.Literal(131_072)], {
               description:
-                "Run on this Mac or your model server: tokens of a chat the model keeps before summarizing it (default 65536). Longer uses more memory on this Mac and slows each reply",
+                "Run on this Mac or your model server: tokens of a chat the model keeps before summarizing it (default 65536). Longer uses more memory on this Mac and slows each reply. Run on this Mac in Recommended (model.model empty) sets it itself: name a model to choose it",
             }),
           ),
           keepLoaded: Type.Optional(

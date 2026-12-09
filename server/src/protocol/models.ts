@@ -1338,12 +1338,37 @@ export const LocalModelInfo = Type.Object({
     Type.String({ description: "Why this Mac can't, in words for the person (the apps grey the option); none: not shown (no runtime)" }),
   ),
   memoryGB: Type.Integer(),
-  recommended: Type.Optional(Type.String({ description: "The model id picked for this Mac" })),
+  recommended: Type.Optional(Type.String({ description: "The model id picked for this Mac; in Recommended, the one it runs" })),
   newRecommended: Type.Optional(
     Type.String({
       description:
-        "This Mac's pick changed and the model in use is its earlier pick (never picked by hand): the new one, offered with Switch, never switched to unasked",
+        "Servers before Recommended: this Mac's pick changed while it ran its earlier pick, offered with Switch (setModel with no model). Not sent any more: Recommended takes a newer pick itself (`upgrade`)",
     }),
+  ),
+  mode: Type.Optional(
+    Type.Union([Type.Literal("recommended"), Type.Literal("advanced")], {
+      description:
+        "With Run on this Mac in use: recommended (settings.json model.model empty: KrewBot picks the model, context and thinking from the signed list and keeps them up to date; `recommended` is the model it runs) or advanced (a model named: the person sets each). setModel with no model chooses Recommended, with one Advanced. Absent from older servers",
+    }),
+  ),
+  upgrade: Type.Optional(
+    Type.Object(
+      {
+        modelId: Type.String(),
+        received: Type.Integer(),
+        total: Type.Integer(),
+        downloading: Type.Optional(
+          Type.Boolean({ description: "Downloading now (else waiting: received < total, or switched to once the Mac is quiet)" }),
+        ),
+        problem: Type.Optional(
+          Type.String({ description: "Why it waits (no disk room, a damaged download): one status line, never an error card" }),
+        ),
+      },
+      {
+        description:
+          "Recommended's newer pick, downloaded in the background and switched to once nothing has run for 10 minutes. Never `state` or `download` (the chat's card)",
+      },
+    ),
   ),
   models: Type.Array(LocalModelEntry),
   state: Type.Union([

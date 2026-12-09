@@ -1,5 +1,6 @@
 // For the local-models-manifest and upload-local-models workflows (docs/releasing.md, "Local models"):
-//   bun scripts/local-models-manifest.ts check <local-models.json>    every entry and tier read, none left out, no
+//   bun scripts/local-models-manifest.ts check <local-models.json>    every entry, tier and recommended pick read (each
+//                                                                     naming a listed model), none left out, no
 //                                                                     channel or serial (CI stamps those); prints
 //                                                                     "file sha256 sizeBytes" per model
 //   bun scripts/local-models-manifest.ts verify <manifest.json> <sig> signed by a key the app trusts
@@ -14,7 +15,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { CHANNELS, parseManifest, verifyManifest } from "../src/runtime/local/manifest.ts";
 
-type Raw = { models?: Array<Record<string, unknown>>; tiers?: unknown[]; channel?: unknown; serial?: unknown };
+type Raw = { models?: Array<Record<string, unknown>>; tiers?: unknown[]; recommended?: unknown[]; channel?: unknown; serial?: unknown };
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Raw;
 const fail = (why: string): never => {
   console.error(why);
@@ -29,6 +30,9 @@ if (command === "check" && args[0]) {
   const { list, problems, skipped } = parseManifest(raw, "dev");
   if (list && list.models.length !== raw.models?.length) problems.push(`only ${list.models.length} of ${raw.models?.length} models read`);
   if (list && list.tiers.length !== raw.tiers?.length) problems.push(`only ${list.tiers.length} of ${raw.tiers?.length} tiers read`);
+  // Recommended's picks name only listed models (each a model this list has, for every app that reads the section).
+  if (list && (list.recommended?.length ?? 0) !== (raw.recommended?.length ?? 0))
+    problems.push(`only ${list.recommended?.length ?? 0} of ${raw.recommended?.length} recommended picks read`);
   if (raw.channel !== undefined || raw.serial !== undefined) problems.push("channel and serial are stamped by CI: not in the repo's file");
   if (!list || problems.length || skipped.length)
     fail(`${file} isn't a manifest every app can read:\n${[...problems, ...skipped.map((id) => `${id}: skipped`)].join("\n")}`);

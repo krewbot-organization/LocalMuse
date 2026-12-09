@@ -8,7 +8,7 @@ import { createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../../core/log.ts";
-import type { LocalModelSpec } from "./models.ts";
+import type { Chip, LocalModelSpec } from "./models.ts";
 
 const log = logger("local-models");
 
@@ -34,9 +34,20 @@ export interface Tier {
   minMemoryGB: number;
   model: string;
 }
+/**
+ * Recommended's pick (the `recommended` section, beside `tiers`, which older apps read instead): Macs with at least
+ * this much memory, and of this chip class when one is named, run this model with this context length.
+ */
+export interface RecommendedEntry {
+  minMemoryGB: number;
+  chip?: Chip;
+  model: string;
+  context: number;
+}
 export interface ModelList {
   models: LocalModelSpec[];
   tiers: Tier[];
+  recommended?: RecommendedEntry[];
   /** SHA-256s of model files that must never run again (a bad file published): refused to load, even when kept. */
   revoked?: string[];
 }
@@ -52,6 +63,9 @@ const SHA256 = /^[0-9a-f]{64}$/;
 /** A release (1.2.0) or a pre-release (1.2.0-dev.3). */
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
 const MIN_APP = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+const CHIPS: readonly string[] = ["base", "pro", "max", "ultra"];
+/** The context lengths a pick may give (models.ts CONTEXT_CHOICES). */
+const CONTEXTS: readonly unknown[] = [65_536, 131_072];
 
 /**
  * -1, 0 or 1, like semver: a pre-release comes before its release (1.2.0-dev.3 < 1.2.0, so it doesn't get what needs
@@ -167,6 +181,24 @@ export function parseManifest(raw: unknown, appVersion: string): { list?: Manife
       problems.push(`tiers[${i}]: ${t.model} isn't a listed model`);
     else tiers.push({ minMemoryGB: t.minMemoryGB as number, model: t.model });
   }
+  const recommended: RecommendedEntry[] = [];
+  if (o.recommended !== undefined && !Array.isArray(o.recommended)) problems.push("recommended: a list of picks");
+  for (const [i, e] of (Array.isArray(o.recommended) ? (o.recommended as Array<Record<string, unknown>>) : []).entries()) {
+    if (!e || !int(e.minMemoryGB, 8, 4096) || typeof e.model !== "string") problems.push(`recommended[${i}]: minMemoryGB and model`);
+    else if (e.chip !== undefined && !CHIPS.includes(e.chip as string)) problems.push(`recommended[${i}]: chip is base, pro, max or ultra`);
+    else if (!CONTEXTS.includes(e.context)) problems.push(`recommended[${i}]: context is 65536 or 131072`);
+    else if (recommended.some((x) => x.minMemoryGB === e.minMemoryGB && x.chip === e.chip))
+      problems.push(`recommended[${i}]: ${String(e.minMemoryGB)} GB${e.chip ? ` ${String(e.chip)}` : ""} listed twice`);
+    else if (!models.some((m) => m.id === e.model) && !skipped.includes(e.model))
+      problems.push(`recommended[${i}]: ${e.model} isn't a listed model`);
+    else
+      recommended.push({
+        minMemoryGB: e.minMemoryGB as number,
+        ...(e.chip ? { chip: e.chip as Chip } : {}),
+        model: e.model,
+        context: e.context as number,
+      });
+  }
   let channel: Manifest["channel"];
   if (o.channel !== undefined) {
     if ((CHANNELS as readonly unknown[]).includes(o.channel)) channel = o.channel as Manifest["channel"];
@@ -181,6 +213,7 @@ export function parseManifest(raw: unknown, appVersion: string): { list?: Manife
     list: {
       models,
       tiers: tiers.sort((a, b) => a.minMemoryGB - b.minMemoryGB),
+      ...(recommended.length ? { recommended } : {}),
       ...(revoked.length ? { revoked } : {}),
       ...(channel ? { channel } : {}),
       ...(serial !== undefined ? { serial } : {}),
@@ -244,7 +277,7 @@ interface Saved {
   /** The channel and serial of the last manifest taken: an older one (lower serial) or another channel's is refused. */
   channel?: string;
   serial?: number;
-  /** The model this Mac was given as its pick, never picked by hand: a newer pick is offered, not switched to. */
+  /** The id of the pick Recommended runs (`following`'s); older servers run it with model.model empty. None in Advanced. */
   default?: string;
   /** Models a newer manifest dropped (or changed the file of) that this Mac has: they keep working until deleted. */
   kept?: LocalModelSpec[];
@@ -255,9 +288,43 @@ interface Saved {
    * (set up by editing settings.json, or edited by hand) is a choice too.
    */
   settings?: string;
+  /**
+   * Recommended (model.model empty) or Advanced (a model named), as last taken; none yet: the Mac hasn't been
+   * sorted into one (a Mac from before the modes is, once, at its first launch with them).
+   */
+  mode?: "recommended" | "advanced";
+  /** When Recommended was chosen: the consent to download and delete its models on their own. Only while Recommended. */
+  consentAt?: number;
+  /** Each model file's origin by SHA-256: downloaded by Recommended ("auto") or chosen by hand ("chosen", for good). */
+  origins?: Record<string, "auto" | "chosen">;
+  /** The pick Recommended runs (`default` is its id, for older apps' servers). */
+  following?: Followed;
+  /** A newer pick being downloaded in the background, then switched to when the Mac is quiet. */
+  next?: Followed & { failures?: number };
+  /** Picks Recommended ran before: deleted once the next one served a call (`until` unset) and 7 days passed. */
+  retired?: Array<{ file: string; sha256: string; until?: number }>;
+  /** When Recommended last tried switching to a newer pick: at most once a day. */
+  switchedAt?: number;
 }
 
-const sameFile = (a: LocalModelSpec, b: LocalModelSpec) => a.file === b.file && a.sha256 === b.sha256;
+/** A pick, as catalog.json keeps it: matched to the list by its file and SHA-256, never by id alone. */
+export interface Followed {
+  id: string;
+  file: string;
+  sha256: string;
+  context: number;
+}
+
+export const sameFile = (a: { file: string; sha256: string }, b: { file: string; sha256: string }) =>
+  a.file === b.file && a.sha256 === b.sha256;
+/** A pick from catalog.json, its known fields only, or undefined. */
+const readFollowed = (v: unknown): Followed | undefined => {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o.id !== "string" || typeof o.file !== "string" || !FILE.test(o.file)) return undefined;
+  if (typeof o.sha256 !== "string" || !SHA256.test(o.sha256) || !CONTEXTS.includes(o.context)) return undefined;
+  return { id: o.id, file: o.file, sha256: o.sha256, context: o.context as number };
+};
+const time = (v: unknown) => int(v, 0, Number.MAX_SAFE_INTEGER);
 
 /** catalog.json's contents, held to the manifest's rules: anything that doesn't pass is dropped. */
 function readSaved(raw: unknown): { saved: Saved; problems: string[] } {
@@ -282,6 +349,34 @@ function readSaved(raw: unknown): { saved: Saved; problems: string[] } {
     ...(kept.length ? { kept } : {}),
     ...(approved.length ? { approved } : {}),
     ...(typeof o.settings === "string" ? { settings: o.settings } : {}),
+    ...(o.mode === "recommended" || o.mode === "advanced" ? { mode: o.mode } : {}),
+    ...(time(o.consentAt) ? { consentAt: o.consentAt as number } : {}),
+    ...(o.origins && typeof o.origins === "object" && !Array.isArray(o.origins)
+      ? {
+          origins: Object.fromEntries(
+            Object.entries(o.origins).filter(([sha, v]) => SHA256.test(sha) && (v === "auto" || v === "chosen")),
+          ) as Saved["origins"],
+        }
+      : {}),
+    ...(readFollowed(o.following) ? { following: readFollowed(o.following) } : {}),
+    ...(readFollowed(o.next)
+      ? {
+          next: {
+            ...readFollowed(o.next)!,
+            ...(int((o.next as { failures?: unknown }).failures, 1, 1000) ? { failures: (o.next as { failures: number }).failures } : {}),
+          },
+        }
+      : {}),
+    ...(Array.isArray(o.retired)
+      ? {
+          retired: (o.retired as Array<Record<string, unknown>>).flatMap((r) =>
+            r && typeof r.file === "string" && FILE.test(r.file) && typeof r.sha256 === "string" && SHA256.test(r.sha256)
+              ? [{ file: r.file, sha256: r.sha256, ...(time(r.until) ? { until: r.until as number } : {}) }]
+              : [],
+          ),
+        }
+      : {}),
+    ...(time(o.switchedAt) ? { switchedAt: o.switchedAt as number } : {}),
   };
   return { saved, problems };
 }
@@ -294,6 +389,8 @@ export class LocalModelCatalog {
   private failures = 0;
   /** catalog.json existed at launch (false: the first launch since it came). */
   readonly existed: boolean;
+  /** catalog.json existed but couldn't be read: what this Mac ran isn't known. */
+  readonly lost: boolean = false;
 
   constructor(private readonly d: CatalogDeps) {
     this.existed = existsSync(this.path);
@@ -303,12 +400,17 @@ export class LocalModelCatalog {
       this.saved = saved;
       if (problems.length) log.warn("catalog.json: entries left out", { problems });
     } catch (err) {
+      this.lost = true;
       log.warn("catalog.json unreadable: using the built-in list", { error: String(err) });
     }
-    // Another channel's list (the Mac moved channel): not this one's, nor is its serial.
+    // Another channel's list (the Mac moved channel): not this one's, nor is its serial. Its models on this Mac (or
+    // the pick it runs) stay, as a dropped model does: moving channel never changes or downloads the model.
     if (this.saved.channel !== undefined && this.saved.channel !== d.channel) {
-      const { manifest: _m, signature: _s, channel: _c, serial: _n, ...rest } = this.saved;
-      this.saved = rest;
+      const { manifest, signature, channel: _c, serial: _n, ...rest } = this.saved;
+      const old = manifest && signature ? this.read(manifest, signature) : undefined;
+      const kept = [...(rest.kept ?? [])];
+      for (const m of old?.models ?? []) if ((d.downloaded(m) || m.id === rest.default) && !kept.some((k) => k.id === m.id)) kept.push(m);
+      this.saved = { ...rest, ...(kept.length ? { kept } : {}) };
     }
     if (this.saved.manifest && this.saved.signature) {
       const list = this.read(this.saved.manifest, this.saved.signature);
@@ -329,7 +431,7 @@ export class LocalModelCatalog {
     const here = [...(this.saved.kept ?? []), ...this.d.builtIn.models];
     const models = base.models.map((m) => here.find((x) => x.id === m.id && !sameFile(x, m) && this.keeps(x)) ?? m);
     for (const m of here) if (!models.some((x) => x.id === m.id) && this.keeps(m)) models.push(m);
-    return { models, tiers: base.tiers, revoked: base.revoked ?? [] };
+    return { models, tiers: base.tiers, ...(base.recommended ? { recommended: base.recommended } : {}), revoked: base.revoked ?? [] };
   }
 
   get default(): string | undefined {
@@ -368,8 +470,32 @@ export class LocalModelCatalog {
     this.save();
   }
 
+  /** The SHA-256s chosen to download. */
+  get approvedFiles(): readonly string[] {
+    return this.saved.approved ?? [];
+  }
+
   approved(sha256: string): boolean {
     return this.saved.approved?.includes(sha256) ?? false;
+  }
+
+  /** Recommended's record: its mode, consent, the picks it follows and the files it may delete. */
+  get auto(): Readonly<Pick<Saved, "mode" | "consentAt" | "origins" | "following" | "next" | "retired" | "switchedAt">> {
+    return this.saved;
+  }
+
+  /** Changes Recommended's record (a key set to undefined is removed). */
+  setAuto(patch: Partial<Pick<Saved, "mode" | "consentAt" | "origins" | "following" | "next" | "retired" | "switchedAt">>) {
+    this.saved = { ...this.saved, ...patch };
+    for (const k of Object.keys(patch) as Array<keyof Saved>) if (this.saved[k] === undefined) delete this.saved[k];
+    this.save();
+  }
+
+  /** Where a file came from; "chosen" (by hand) stays, whatever comes later. */
+  setOrigin(sha256: string, origin: "auto" | "chosen") {
+    const origins = this.saved.origins ?? {};
+    if (origins[sha256] === origin || origins[sha256] === "chosen") return;
+    this.setAuto({ origins: { ...origins, [sha256]: origin } });
   }
 
   /** Reads the manifest now, then once a day; a read that fails is tried again in a few minutes. */

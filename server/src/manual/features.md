@@ -166,6 +166,9 @@ save or delete them. Files in the workspace you remove yourself.
 - **Quick Ask:** ⌥Space opens a floating panel on the Mac.
 - **Run on this Mac** needs Apple Silicon with 32 GB of memory; with the alpha `alpha.smallMacLocalModels` on
   (Settings → Alpha features), 16 and 24 GB Macs can pick it too. Their models are lighter and leave less room.
+  Settings → Model has two modes: **Recommended** (`model.model` empty: KrewBot picks the model, context and
+  thinking for this Mac and keeps them up to date, downloading a newer pick in the background and switching once
+  nothing has run for 10 minutes) and **Advanced** (a model named: the user picks each; nothing changes on its own).
 - **The Mac going to sleep** (`power.keepAwake` off): if it slept while you were replying, your reply ended
   "Paused: your Mac went to sleep" and you're told to carry on once it wakes; the user's other devices said
   the Mac was asleep meanwhile. While keepAwake is off, the Mac app offers it in that chat each time (Keep it

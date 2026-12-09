@@ -34,7 +34,8 @@ import { seedShowcase } from "./seed-showcase.ts";
 process.env.KREWBOT_SECRETS ??= "file";
 
 let goodnight: (() => Promise<void>) | undefined;
-// --new-pick: the update server's model manifest (signed with a key made here) and its tiny weights.
+// --new-pick: the update server's model manifest (signed with a key made here) and its tiny weights; the new pick's
+// download starts and then waits, so Settings shows Recommended's background download.
 const newPick = process.argv.includes("--new-pick");
 const manifestKey = generateKeyPairSync("ed25519");
 const weights = Buffer.from("tiny weights for the UI tests");
@@ -59,16 +60,25 @@ const pickIs = (pick: string, name: string) => {
     serial: ++serial,
     models: [m("old-pick", "Gemma 4 26B", weights.length), ...(pick === "old-pick" ? [] : [m(pick, name, 15_878_222_368)])],
     tiers: [{ minMemoryGB: 32, model: pick }],
+    recommended: [{ minMemoryGB: 32, model: pick, context: 65_536 }],
   });
 };
 if (newPick) {
   const updates = Bun.serve({
     port: 0,
+    idleTimeout: 0,
     fetch(req) {
       const path = new URL(req.url).pathname;
       if (path.endsWith("/manifest.json")) return new Response(manifest);
       if (path.endsWith("/manifest.json.sig"))
         return new Response(sign(null, Buffer.from(manifest), manifestKey.privateKey).toString("base64"));
+      // The new pick: a first chunk, then nothing more while the tests look.
+      if (path.endsWith("/new-pick.gguf"))
+        return new Response(
+          new ReadableStream({
+            start: (c) => c.enqueue(weights.subarray(0, 8)),
+          }),
+        );
       return new Response(weights);
     },
   });
@@ -112,9 +122,11 @@ if (!process.argv.includes("--first-run")) t.app.services.settings.finishSetup()
 const showcase = process.argv.includes("--showcase");
 if (process.argv.includes("--seed") || showcase) await seedForUi(t, { browser: seedBrowser });
 if (newPick) {
-  // Run on this Mac on its pick, then a manifest with a new pick.
+  // Run on this Mac, Recommended, on its pick (downloaded and loaded), then a manifest with a new pick: it downloads
+  // in the background.
   await t.app.services.localModel.refreshList();
   await t.host.call("settings.setModel", { provider: "mac-local" });
+  await t.app.services.localModel.ready();
   pickIs("new-pick", "Muse Glimmer 30B");
   await t.app.services.localModel.refreshList();
 }

@@ -121,6 +121,17 @@ final class UILogicTests: XCTestCase {
         XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: small), "a build without the runtime: not shown")
         XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: small))
         XCTAssertEqual(local.downloadLine, "Downloading Gemma 4 26B · 6.2 of 14.4 GB · about 12 min", "on any network: no pause")
+        // Recommended's background download: one status line, never the chat's card.
+        var quiet = local
+        quiet.state = "ready"
+        quiet.download = nil
+        XCTAssertNotNil(quiet.upgrade)
+        XCTAssertFalse(quiet.isPreparing)
+        local.upgrade?.received = local.upgrade!.total
+        XCTAssertEqual(local.upgradeLine, "Muse Glimmer 30B is ready. KrewBot switches to it when it isn't busy.")
+        local.upgrade?.problem = "Not enough free disk space for the newer model. KrewBot tries again later."
+        XCTAssertEqual(local.upgradeLine, "Not enough free disk space for the newer model. KrewBot tries again later.")
+        XCTAssertEqual(LocalModelInfo.recommendedNote, "KrewBot keeps the model up to date; it may download a new one.")
         XCTAssertEqual(LocalModelInfo.about(30), "less than a minute")
         XCTAssertEqual(LocalModelInfo.about(3900), "about 1 h 5 min")
         XCTAssertEqual(ProviderSheet.heading(info), "Your Claude or ChatGPT plan, an API key, the free models, or a model on your Mac or your own server.")

@@ -844,6 +844,21 @@ struct SettingsPageView: View {
         if let local = session.info?.localModel {
             let mac = session.thisDeviceIsHost ? "this Mac" : "your Mac"
             Section {
+                if let mode = local.currentMode, local.available {
+                    // Recommended: KrewBot picks the model, context and thinking and keeps them up to date; Advanced:
+                    // the person sets each. Switching to Advanced starts from what Recommended runs.
+                    Picker("Model", selection: Binding(get: { mode }, set: { new in
+                        guard new != mode else { return }
+                        let id = new == .advanced ? local.recommended : nil
+                        runLocal { try await session.setModel(.macLocal, token: nil, model: id) }
+                    })) {
+                        Text("Recommended").tag(LocalModelInfo.Mode.recommended)
+                        Text("Advanced").tag(LocalModelInfo.Mode.advanced)
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!session.isConnected)
+                    .accessibilityIdentifier("localModel.mode")
+                }
                 if !local.available {
                     Label(local.reason ?? "This Mac can't run a model.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.secondary)
                 }
@@ -851,7 +866,19 @@ struct SettingsPageView: View {
                 if local.state == "error", let e = local.error {
                     Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
                 }
-                if let new = local.offeredPick, local.available {
+                if local.currentMode == .recommended, local.available {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(local.runningLine ?? "Picking the model for \(mac)…").font(.body.weight(.medium))
+                            .accessibilityIdentifier("localModel.running")
+                        Text(LocalModelInfo.recommendedNote).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let line = local.upgradeLine {
+                            Text(line).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("localModel.upgrade")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                } else if let new = local.offeredPick, local.available {
                     // KrewBot's pick for this Mac changed: offered, never switched to (it may be a big download).
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
@@ -867,17 +894,19 @@ struct SettingsPageView: View {
                     }
                     .accessibilityElement(children: .contain)
                 }
-                LocalModelList(info: local, selected: session.info?.model.model, pick: { id in
-                    runLocal { try await session.setModel(.macLocal, token: nil, model: id) }
-                }, delete: { deletingLocalModel = $0 })
-                .confirmationDialog("Delete \(deletingLocalModel?.name ?? "the model")?",
-                                    isPresented: Binding(get: { deletingLocalModel != nil }, set: { if !$0 { deletingLocalModel = nil } }),
-                                    titleVisibility: .visible) {
-                    Button("Delete", role: .destructive) {
-                        if let m = deletingLocalModel { runLocal { try await session.deleteLocalModel(m.id) } }
+                if local.currentMode != .recommended || !local.available {
+                    LocalModelList(info: local, selected: session.info?.model.model, pick: { id in
+                        runLocal { try await session.setModel(.macLocal, token: nil, model: id) }
+                    }, delete: { deletingLocalModel = $0 })
+                    .confirmationDialog("Delete \(deletingLocalModel?.name ?? "the model")?",
+                                        isPresented: Binding(get: { deletingLocalModel != nil }, set: { if !$0 { deletingLocalModel = nil } }),
+                                        titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) {
+                            if let m = deletingLocalModel { runLocal { try await session.deleteLocalModel(m.id) } }
+                        }
+                    } message: {
+                        Text("It frees \(deletingLocalModel.map { LocalModelInfo.size($0.sizeBytes) } ?? "its space") on \(mac). You can download it again here.")
                     }
-                } message: {
-                    Text("It frees \(deletingLocalModel.map { LocalModelInfo.size($0.sizeBytes) } ?? "its space") on \(mac). You can download it again here.")
                 }
                 if let localModelError { Text(localModelError).foregroundStyle(MuseTheme.danger) }
             } header: {
@@ -895,7 +924,8 @@ struct SettingsPageView: View {
                 Text("Replies start at once. Off: the model leaves memory after 10 minutes without use, and the next reply waits while it loads again.")
                     .leadingFooter()
             }
-            contextSection(onThisMac: true)
+            // Recommended sets the context length itself.
+            if local.currentMode != .recommended { contextSection(onThisMac: true) }
         }
     }
 

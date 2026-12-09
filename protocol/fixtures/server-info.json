@@ -64,7 +64,7 @@
   "available": true,
   "memoryGB": 32,
   "recommended": "gemma-4-26b-a4b",
-  "newRecommended": "gemma-4-26b-a4b",
+  "mode": "recommended",
   "models": [
    {
     "id": "qwen-3.5-9b",
@@ -110,6 +110,12 @@
    "received": 6200000000,
    "total": 14400000000,
    "etaSeconds": 720
+  },
+  "upgrade": {
+   "modelId": "muse-glimmer-30b",
+   "received": 3000000000,
+   "total": 17600000000,
+   "downloading": true
   },
   "keepLoaded": true,
   "context": 65536,
