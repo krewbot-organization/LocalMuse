@@ -191,13 +191,7 @@ struct ChatView: View {
     /// one not found among `messages` goes at the end. In the reply, the card follows that call (MessageView).
     static func placeBrowsers(_ browsers: [BrowserInfo], in messages: [Message]) -> (after: [String: [BrowserInfo]], atEnd: [BrowserInfo]) {
         guard !browsers.isEmpty else { return ([:], []) }
-        var opener: [String: String] = [:] // browser id → message id
-        for message in messages.reversed() where message.author == .agent {
-            for case .tool(let tool) in message.parts {
-                if let id = openedBrowser(tool), opener[id] == nil { opener[id] = message.id }
-            }
-            if opener.count >= browsers.count, browsers.allSatisfy({ opener[$0.id] != nil }) { break }
-        }
+        let opener = BrowserOpenings.openers(Set(browsers.map(\.id)), in: messages) // browser id → message id
         var after: [String: [BrowserInfo]] = [:], atEnd: [BrowserInfo] = []
         for browser in browsers {
             if let m = opener[browser.id] { after[m, default: []].append(browser) } else { atEnd.append(browser) }
