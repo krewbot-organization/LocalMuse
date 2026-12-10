@@ -47,21 +47,21 @@ describe("tiers", () => {
   test("each Mac gets the biggest pick of its tier that fits; bigger ones fit or not, never advised", () => {
     // No chip known (and older apps, which read the tiers): by memory alone; 16 GB gets none.
     const picks = [16, 18, 24, 32, 36, 48, 64, 128].map((gb) => recommended(BUILT_IN, mac(gb))?.model.id);
-    // Qwen4 35B counted whole (both its files) fits from 64 GB.
+    // Qwen4 35B (its n-gram table off the GPU) fits from 48 GB.
     expect(picks).toEqual([
       undefined,
       "qwen3.5-9b",
       "qwen3.5-9b",
       "gpt-oss-20b",
       "gpt-oss-20b",
-      "gpt-oss-20b",
+      "qwen4-35b-a3b",
       "qwen4-35b-a3b",
       "qwen4-35b-a3b",
     ]);
     const tiersOnly = { ...BUILT_IN, recommended: undefined };
     expect([16, 18, 24, 32, 36, 48, 64, 128].map((gb) => recommended(tiersOnly, mac(gb))?.model.id)).toEqual(picks);
-    // Advised from 64 GB: Muse Glimmer 30B (Qwen 3.8 27B was dropped) and Qwen4 35B (both its files counted).
-    expect(LOCAL_MODELS.filter((m) => m.minMemoryGB === 64).map((m) => m.id)).toEqual(["muse-glimmer-30b", "qwen4-35b-a3b"]);
+    // Advised from 64 GB: Muse Glimmer 30B (Qwen 3.8 27B was dropped); Qwen4 35B from 48.
+    expect(LOCAL_MODELS.filter((m) => m.minMemoryGB === 64).map((m) => m.id)).toEqual(["muse-glimmer-30b"]);
     expect(recommended(BUILT_IN, mac(8))).toBeUndefined();
     expect(recommended(BUILT_IN, mac(24))?.model.sizeBytes).toBe(5_680_522_464);
     const gemma = LOCAL_MODELS.find((m) => m.minMemoryGB === 32)!;
@@ -84,13 +84,13 @@ describe("tiers", () => {
       "gpt-oss-20b 64K",
       "gpt-oss-20b 64K",
     ]);
-    // Pro from 48 GB is Qwen4 35B at 128K; on 48 GB its two files (36.2 GB) and context don't fit the GPU's 36 GiB.
+    // Pro from 48 GB is Qwen4 35B at 128K.
     expect([18, 24, 32, 36, 48, 64].map((gb) => pick(gb, "pro"))).toEqual([
       "qwen3.5-9b 64K",
       "qwen3.5-9b 64K",
       "gpt-oss-20b 64K",
       "gpt-oss-20b 64K",
-      "gpt-oss-20b 64K",
+      "qwen4-35b-a3b 128K",
       "qwen4-35b-a3b 128K",
     ]);
     expect([32, 36, 48, 64, 96, 128].map((gb) => pick(gb, "max"))).toEqual([
@@ -115,6 +115,16 @@ describe("tiers", () => {
     expect([fits(q4, mac(32), 65_536), fits(q4, mac(36), 65_536), fits(q3, mac(32), 65_536)]).toEqual([false, true, true]);
     // 128K: neither on 36 GB, both from 48 GB.
     expect([fits(q4, mac(36), 131_072), fits(q3, mac(36), 131_072), fits(q4, mac(48), 131_072)]).toEqual([false, false, true]);
+  });
+
+  test("Qwen4 35B's measured memory: its n-gram table (part 2) stays off the GPU, so 128K fits 48 GB; counted whole it doesn't", () => {
+    const q = LOCAL_MODELS.find((m) => m.id === "qwen4-35b-a3b")!;
+    // 26.8 GiB measured with both 64K slots filled; the 128K figure about 30.6 GiB, under a 48 GB Mac's 36 GiB.
+    expect((q.sizeBytes + 2 * 65_536 * q.bytesPerToken!) / GB).toBeCloseTo(26.8, 1);
+    expect([q.parts!.map((p) => p.gpu), fits(q, mac(48), 131_072), fits(q, mac(36), 65_536)]).toEqual([[false], true, false]);
+    // Older apps count every part: there it fits from 64 GB only.
+    const whole = { ...q, parts: q.parts!.map(({ gpu: _, ...p }) => p) };
+    expect([fits(whole, mac(48), 131_072), fits(whole, mac(48), 65_536), fits(whole, mac(64), 131_072)]).toEqual([false, false, true]);
   });
 
   test("the chip class from machdep.cpu.brand_string; another chip or a virtual Mac has none", () => {

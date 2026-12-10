@@ -142,7 +142,8 @@ function parseParts(v: unknown, file: string): { parts: ModelPart[] } | { proble
     if (!p || typeof p !== "object" || p.file !== name) return { problem: `parts[${i}].file: ${name}` };
     if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: `parts[${i}].sha256: 64 lowercase hex digits` };
     if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: `parts[${i}].sizeBytes: a whole number of bytes` };
-    parts.push({ file: name, sha256: p.sha256, sizeBytes: p.sizeBytes as number });
+    if (p.gpu !== undefined && typeof p.gpu !== "boolean") return { problem: `parts[${i}].gpu: true or false` };
+    parts.push({ file: name, sha256: p.sha256, sizeBytes: p.sizeBytes as number, ...(p.gpu === false ? { gpu: false as const } : {}) });
   }
   return { parts };
 }
