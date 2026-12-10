@@ -9,7 +9,7 @@ import { VERSION } from "../../core/version.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
 import { downloadModel, LowDiskError, sha256File, WordsError } from "./download.ts";
 import { LocalGate, type GateTarget } from "./gate.ts";
-import { startLlama, stopLeftover, type Loaded } from "./llama-server.ts";
+import { lamqFolder, startLlama, stopLeftover, unpackLamq, type Loaded } from "./llama-server.ts";
 import { LocalModelCatalog, manifestUrl, RETRY_MAX_MS, RETRY_MS, sameFile, type Followed } from "./manifest.ts";
 import {
   advised,
@@ -48,6 +48,8 @@ export const NO_LIST = "KrewBot hasn't got its list of models yet. Check this Ma
 /** The model or its context length doesn't fit this Mac's memory (settings.json changed by hand, or a new list). */
 export const tooBig = (name: string) =>
   `${name} needs more memory than this Mac has for it. Choose a smaller model or context length in Settings → Model.`;
+/** This build has no runtime for the model's engine. */
+export const noRuntime = (name: string) => `This version of KrewBot can't run ${name}. Choose another model in Settings → Model.`;
 /** Its file's SHA-256 was revoked by the model list: it never runs again. */
 export const withdrawn = (name: string) => `${name} was withdrawn and can't run. Choose another model in Settings → Model, then delete it.`;
 /** Only a model chosen (in Settings → Model or settings.json) is downloaded: one a list changed under it isn't. */
@@ -91,6 +93,8 @@ export interface LocalModelDeps {
   changed(): void;
   /** The bundled llama-server, if this build has one. */
   binary?: string;
+  /** lamq, for models whose engine is lamq, if this build has it. */
+  lamqBinary?: string;
   hardware?: Hardware;
   first(session: string | undefined): boolean;
   activity(session: string | undefined, waiting: boolean): void;
@@ -209,8 +213,10 @@ export class LocalModel {
     return this.models().length ? NO_PICK : NO_LIST;
   }
 
+  /** The list in use; a model whose engine this build doesn't have (lamq) is left out, as an older app leaves it out. */
   private list(): ModelList {
-    return localModels(this.catalog.list());
+    const list = localModels(this.catalog.list());
+    return this.d.lamqBinary ? list : { ...list, models: list.models.filter((m) => m.engine !== "lamq") };
   }
 
   private models() {
@@ -470,10 +476,7 @@ export class LocalModel {
     if (origins?.[r.sha256] !== "auto") return;
     if ([following, next, this.loaded?.spec].some((x) => x && sameFile(x, r))) return;
     const m = this.models().find((x) => sameFile(x, r));
-    for (const file of m ? modelFiles(m).map((x) => x.file) : [r.file]) {
-      rmSync(join(this.dir, file), { force: true });
-      rmSync(join(this.dir, `${file}.part`), { force: true });
-    }
+    this.deleteFiles(m ? modelFiles(m).map((x) => x.file) : [r.file]);
     this.catalog.unapprove(r.sha256);
     log.info("Recommended: deleted a model it no longer runs", { file: r.file });
     this.notify();
@@ -663,8 +666,15 @@ export class LocalModel {
     const context = this.d.context();
     this.noteSettings();
     // Before anything is downloaded or stopped: what can't run here never starts.
-    if (this.revoked(m) || !fits(m, this.hw, context) || (!existsSync(this.file(m)) && !this.mayDownload(m))) {
-      this.error = this.revoked(m) ? withdrawn(m.name) : !fits(m, this.hw, context) ? tooBig(m.name) : notDownloaded(m.name);
+    const binary = m.engine === "lamq" ? this.d.lamqBinary : this.d.binary;
+    if (!binary || this.revoked(m) || !fits(m, this.hw, context) || (!existsSync(this.file(m)) && !this.mayDownload(m))) {
+      this.error = !binary
+        ? noRuntime(m.name)
+        : this.revoked(m)
+          ? withdrawn(m.name)
+          : !fits(m, this.hw, context)
+            ? tooBig(m.name)
+            : notDownloaded(m.name);
       log.warn("the model can't get ready", { model: m.id, error: this.error });
       this.set("error");
       throw new Error(this.error);
@@ -706,11 +716,16 @@ export class LocalModel {
           throw new WordsError("The model file was damaged, so it was deleted. Choose the model again to download it.");
         }
       }
+      const file =
+        m.engine === "lamq"
+          ? await unpackLamq(modelFiles(m).map((f) => ({ path: join(this.dir, f.file), sha256: f.sha256 })))
+          : this.file(m);
+      signal.throwIfAborted();
       const llama = await startLlama({
-        binary: this.d.binary!,
+        binary,
         model: m,
         context,
-        file: this.file(m),
+        file,
         slotsDir: join(this.dir, "slots"),
         runDir: this.d.runDir,
         pidFile: join(this.dir, "llama-server.pid"),
@@ -719,7 +734,7 @@ export class LocalModel {
         llama.stop();
         signal.throwIfAborted();
       }
-      const target = { url: llama.url, key: llama.key, slots: m.slots };
+      const target: GateTarget = { url: llama.url, key: llama.key, slots: m.slots, ...(m.engine === "lamq" ? { slotFiles: false as const } : {}) };
       this.loaded = { spec: m, context, llama, target };
       this.lastUsed = this.now();
       void llama.exited.then(() => {
@@ -819,12 +834,19 @@ export class LocalModel {
       p.abort.abort();
       await p.promise.catch(() => {});
     }
-    for (const f of modelFiles(m)) {
-      rmSync(join(this.dir, f.file), { force: true });
-      rmSync(join(this.dir, `${f.file}.part`), { force: true });
-    }
+    this.deleteFiles(modelFiles(m).map((x) => x.file));
     this.catalog.unapprove(m.sha256);
     this.d.changed();
+  }
+
+  /** A model's files and their part files; for lamq (its first file a tar) also its unpacked folder, and one cut short. */
+  private deleteFiles(files: string[]) {
+    for (const file of files) {
+      rmSync(join(this.dir, file), { force: true });
+      rmSync(join(this.dir, `${file}.part`), { force: true });
+    }
+    if (files[0]?.endsWith(".tar"))
+      for (const d of [lamqFolder(join(this.dir, files[0])), `${lamqFolder(join(this.dir, files[0]))}.part`]) rmSync(d, { recursive: true, force: true });
   }
 
   private idleCheck() {

@@ -10,8 +10,13 @@ export type { ModelList } from "./manifest.ts";
 export interface LocalModelSpec {
   id: string;
   name: string;
-  /** The GGUF file, under MODEL_BASE_URL and in the models folder. */
+  /** The GGUF file (a tar for lamq), under MODEL_BASE_URL and in the models folder. */
   file: string;
+  /**
+   * What runs it: llama.cpp's llama-server when absent; "lamq" is LookAtMyQuant's MLX runtime, whose model is a folder
+   * shipped as tar files (`file` and its parts), unpacked into one folder before it loads. Older apps skip it by minApp.
+   */
+  engine?: "lamq";
   /** Hex; checked when the download ends and before every load. */
   sha256: string;
   sizeBytes: number;
@@ -40,7 +45,7 @@ export interface ModelPart {
   file: string;
   sha256: string;
   sizeBytes: number;
-  /** false: llama-server keeps it in CPU memory (e.g. an n-gram table), so the fit check leaves it out. */
+  /** false: the engine keeps it off the GPU (e.g. an n-gram table in CPU memory or on the SSD), so the fit check leaves it out. */
   gpu?: false;
 }
 
@@ -67,10 +72,17 @@ export const totalBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => 
 /** The bytes of its files that go on the GPU: what the fit check counts. */
 const gpuBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => n + (f.gpu === false ? 0 : f.sizeBytes), 0);
 
-/** llama-server's flags for a model's settings (and the older `reasoning`). */
+/** llama-server's flags for a model's settings (and the older `reasoning`); lamq's own, for its engine. */
 export function settingsArgs(m: LocalModelSpec): string[] {
   const s = m.settings ?? {};
   const reasoning = s.reasoning ?? m.reasoning;
+  // lamq takes temperature, top-p and a reasoning effort (none for off); the rest are llama.cpp's samplers.
+  if (m.engine === "lamq")
+    return [
+      ...(reasoning === "off" ? ["--reasoning-effort", "none"] : s.reasoningEffort ? ["--reasoning-effort", s.reasoningEffort] : []),
+      ...(s.temperature !== undefined ? ["--temp", String(s.temperature)] : []),
+      ...(s.topP !== undefined ? ["--top-p", String(s.topP)] : []),
+    ];
   return [
     ...(reasoning ? ["--reasoning", reasoning] : []),
     ...(s.reasoningEffort ? ["--reasoning-effort", s.reasoningEffort] : []),

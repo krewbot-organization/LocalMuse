@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails unless every Mach-O file in the app (its executable, frameworks, the bundled server and helpers) has both an
-# arm64 and an x86_64 slice: one KrewBot.app for every Mac (llama-server and its dylibs: arm64 only). Usage: check-universal.sh KrewBot.app
+# arm64 and an x86_64 slice: one KrewBot.app for every Mac (llama-server, lamq and their libraries: arm64 only). Usage: check-universal.sh KrewBot.app
 set -euo pipefail
 app=${1:?usage: check-universal.sh KrewBot.app}
 bad=0 n=0
@@ -9,7 +9,7 @@ while IFS= read -r -d '' f; do
   n=$((n + 1))
   wants=(arm64 x86_64)
   # llama-server and its dylibs ("Run on this Mac") are Apple Silicon only: an Intel Mac reports the feature unavailable.
-  [[ "$f" == */Contents/Resources/server/llama/* ]] && wants=(arm64)
+  [[ "$f" == */Contents/Resources/server/llama/* || "$f" == */Contents/Resources/server/lamq/* ]] && wants=(arm64)
   for want in "${wants[@]}"; do
     [[ " $archs " == *" $want "* ]] || { echo "${f#"$app"/}: $archs (no $want)" >&2; bad=1; }
   done

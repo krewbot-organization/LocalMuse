@@ -118,7 +118,7 @@ app release. The app has no list built in: this repository holds only its format
   `recommended`, what Recommended runs: per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
   `ultra`, from the Mac's `machdep.cpu.brand_string`; an entry with one comes before one without), a `model` and its
   `context` (`65536` or `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for
-  `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context); and `revoked`, SHA-256s of files that must never run again. Never llama-server flags or the engine. Fields the app doesn't know (like `comment`) are ignored; an
+  `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context); and `revoked`, SHA-256s of files that must never run again. Never an engine's flags. An optional `engine`, `"lamq"`, runs the model on lamq instead of llama-server ("lamq", below): its `file` and `parts` are plain `.tar` files with free names, unpacked into one folder (a part marked `"gpu": false` is one lamq streams from the SSD); its `settings` use `temperature`, `topP` and `reasoning`/`reasoningEffort` only. Any other engine leaves the entry out, and apps before it skip it (their parser wants a `.gguf`; give it a `minApp` of the first app with lamq too). Fields the app doesn't know (like `comment`) are ignored; an
   entry with a bad field, or for a newer app than the one reading it, is left out. A model's `file` and `sha256`
   never change once published: new weights get a new `id`.
 - **Reading it:** each Mac that can run a model (Apple Silicon with the memory for it), or has chosen one, reads its
@@ -166,6 +166,17 @@ only system libraries), checks it, and uploads it once to `/llama/b13132-inkling
 (never replaced). **Rebuilding:** `gh workflow run llama-build.yml --ref <branch>`, then pin the `llama_url` and
 `llama_sha256` it prints (the run's summary) in `bundle-server.sh`. **Once a llama.cpp release includes PR #32808:**
 drop the patch and the workflow, and point `bundle-server.sh` at that official release again.
+
+### lamq
+
+A model whose `engine` is `"lamq"` runs on LookAtMyQuant's MLX runtime (`lamq serve`), pinned at a commit with our
+patches (`apps/scripts/patches/lamq-*.patch`; `LAMQ_SINGLE_CLIENT` keeps its prompt cache on with KrewBot's key).
+`apps/scripts/build-lamq-env.sh OUT` builds it as one self-contained folder (a standalone CPython with lamq and MLX,
+~470 MB), and `apps/scripts/pack-lamq-model.sh MODEL_DIR OUT ID` packs a model folder into its reproducible tars and
+prints their list fields. **For now local builds only:** `KREWBOT_LAMQ_ENV=<that folder>` makes `bundle-server.sh`
+put it in `lamq/` beside the server, unsigned (or `KREWBOT_LAMQ_BIN` points the server at its `bin/lamq`). A release
+needs it signed, notarized and hosted, and downloaded when a lamq model is chosen; until then, a
+lamq model says "This version of KrewBot can't run …".
 
 ## Hosted assistants (decided 2026-11-29)
 

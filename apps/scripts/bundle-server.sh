@@ -108,6 +108,14 @@ if [[ " ${archs[*]} " == *" arm64 "* ]]; then
   chmod +x "$out/llama/llama-server"
 fi
 
+# lamq (LookAtMyQuant's MLX runtime, for models whose engine is lamq), only when KREWBOT_LAMQ_ENV names a folder made
+# by build-lamq-env.sh. shortcut: unsigned, so such a build is for this Mac's own tests (a release will download it when a lamq model is chosen).
+if [ -n "${KREWBOT_LAMQ_ENV:-}" ] && [[ " ${archs[*]} " == *" arm64 "* ]]; then
+  [ -f "$KREWBOT_LAMQ_ENV/bin/lamq" ] && [ ! -e "$KREWBOT_LAMQ_ENV/pyvenv.cfg" ] || { echo "$KREWBOT_LAMQ_ENV: not a build-lamq-env.sh folder" >&2; exit 1; }
+  rm -rf "$out/lamq"
+  cp -R "$KREWBOT_LAMQ_ENV" "$out/lamq"
+fi
+
 # Only what this build used stays cached: an older version left behind by a lockfile change goes.
 for f in "$cache"/*.tgz; do grep -qxF "$f" "$work/used" || rm -f "$f"; done
 

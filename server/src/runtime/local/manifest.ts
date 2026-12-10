@@ -3,7 +3,8 @@
 // once per update channel; the app has none built in. The server reads its Mac's channel's copy at
 // launch and once a day, keeps the last good one, and ignores one whose signature fails, that was signed for another
 // channel, or that is older (a lower serial) than the one it has. A manifest can change the list, each memory tier's
-// pick and the fields below; never llama-server's flags nor the engine.
+// pick and the fields below; never an engine's flags. A model may name its engine (lamq); that's its own field, and an
+// app older than the entry's minApp skips it.
 import { createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -59,6 +60,8 @@ export interface Manifest extends ModelList {
 
 /** A GGUF file name: one plain name, never a path. */
 const FILE = /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.gguf$/;
+/** lamq's model is a folder, shipped as one or more tar files unpacked into it. */
+const TAR = /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.tar$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A release (1.2.0) or a pre-release (1.2.0-dev.3). */
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
@@ -129,14 +132,19 @@ function parseSettings(v: unknown): { settings: ModelSettings } | { problem: str
 }
 
 /** A split model's files after its first, in order, named as llama-server looks for them; or why not. */
-function parseParts(v: unknown, file: string): { parts: ModelPart[] } | { problem: string } {
+function parseParts(v: unknown, file: string, lamq: boolean): { parts: ModelPart[] } | { problem: string } {
   if (!Array.isArray(v) || v.length < 1 || v.length > 63) return { problem: "parts: a list of 1 to 63 files" };
   const split = file.match(SPLIT);
-  if (!split || Number(split[2]) !== v.length + 1)
+  if (!lamq && (!split || Number(split[2]) !== v.length + 1))
     return { problem: `file: a split model's first file, ...-00001-of-${String(v.length + 1).padStart(5, "0")}.gguf` };
   const parts: ModelPart[] = [];
   for (const [i, p] of (v as Array<Record<string, unknown> | null>).entries()) {
-    const name = `${split[1]}-${String(i + 2).padStart(5, "0")}-of-${split[2]}.gguf`;
+    // lamq's tars are named freely (each unpacks into the model's folder); a split GGUF's by llama-server's rule.
+    if (lamq) {
+      if (!p || typeof p !== "object" || typeof p.file !== "string" || !TAR.test(p.file) || p.file === file)
+        return { problem: `parts[${i}].file: another plain .tar file name` };
+    }
+    const name = lamq ? (p!.file as string) : `${split![1]}-${String(i + 2).padStart(5, "0")}-of-${split![2]}.gguf`;
     if (!p || typeof p !== "object" || p.file !== name) return { problem: `parts[${i}].file: ${name}` };
     if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: `parts[${i}].sha256: 64 lowercase hex digits` };
     if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: `parts[${i}].sizeBytes: a whole number of bytes` };
@@ -155,7 +163,10 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (!o || typeof o !== "object" || Array.isArray(o)) return { problem: "not an object" };
   if (typeof o.id !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(o.id)) return { problem: "id: lowercase letters, digits, . _ -" };
   if (typeof o.name !== "string" || !o.name.trim()) return { problem: "name: missing" };
-  if (typeof o.file !== "string" || !FILE.test(o.file)) return { problem: "file: one plain .gguf file name" };
+  if (o.engine !== undefined && o.engine !== "lamq") return { problem: 'engine: "lamq" or left out' };
+  const lamq = o.engine === "lamq";
+  if (typeof o.file !== "string" || !(lamq ? TAR : FILE).test(o.file))
+    return { problem: lamq ? "file: one plain .tar file name" : "file: one plain .gguf file name" };
   if (typeof o.sha256 !== "string" || !SHA256.test(o.sha256)) return { problem: "sha256: 64 lowercase hex digits" };
   if (!int(o.sizeBytes, 1, 2 ** 45)) return { problem: "sizeBytes: a whole number of bytes" };
   if (!int(o.minMemoryGB, 8, 4096)) return { problem: "minMemoryGB: a whole number of GB" };
@@ -165,7 +176,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (o.note !== undefined && typeof o.note !== "string") return { problem: "note: text" };
   if (o.reasoning !== undefined && o.reasoning !== "off") return { problem: 'reasoning: "off" or left out' };
   if (typeof o.minApp !== "string" || !MIN_APP.test(o.minApp)) return { problem: "minApp: a version like 1.2.0" };
-  const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file);
+  const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file, lamq);
   if (parts && "problem" in parts) return parts;
   const settings = o.settings === undefined ? undefined : parseSettings(o.settings);
   if (settings && "problem" in settings) return settings;
@@ -174,6 +185,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       id: o.id,
       name: o.name,
       file: o.file,
+      ...(lamq ? { engine: "lamq" as const } : {}),
       sha256: o.sha256,
       sizeBytes: o.sizeBytes as number,
       minMemoryGB: o.minMemoryGB as number,
