@@ -1,6 +1,7 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, normalize } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, normalize } from "node:path";
 import { RpcError } from "../core/errors.ts";
+import { readInside, resolveWithin } from "../core/no-links.ts";
 import type { SettingsFile } from "../settings/settings-file.ts";
 import type { ChatStore } from "../chats/chat-store.ts";
 import type { Message, Skill } from "../protocol/models.ts";
@@ -39,6 +40,8 @@ export class Skills {
     readonly dir: string,
     /** The generated plugin folder the engines load. */
     readonly exposedDir: string,
+    /** Where a link in the skills folder may lead (real paths), besides the skills folder itself. */
+    private readonly linksTo: string[] = [],
   ) {
     mkdirSync(dir, { recursive: true });
     // Turned on or off in settings.json: the engines see the change.
@@ -57,12 +60,33 @@ export class Skills {
     const out: Skill[] = [];
     for (const name of readdirSync(this.dir).sort()) {
       if (!NAME.test(name)) continue;
-      const file = join(this.dir, name, "SKILL.md");
-      if (!existsSync(file)) continue;
-      const meta = frontmatter(readFileSync(file, "utf8"));
+      const text = this.userText(name);
+      if (text === undefined) continue;
+      const meta = frontmatter(text);
       out.push({ name, description: meta.description ?? "", enabled: !off.has(name) });
     }
     return out;
+  }
+
+  /** A skill's SKILL.md as the engines get it: a built-in's, or the user's own copy. */
+  text(name: string): string | undefined {
+    const alpha = ALPHA_BUILTIN_SKILLS[name];
+    return BUILTIN_SKILLS[name] ?? (alpha && alphaOn(this.settings.value, alpha.alpha) ? alpha.text : this.userText(name));
+  }
+
+  /**
+   * The user's SKILL.md: a regular file (never a FIFO, socket or device), reached
+   * through links only inside the skills folder or the folders in `linksTo`. Anything else reads as none (logged).
+   */
+  private userText(name: string): string | undefined {
+    let root: string;
+    try {
+      root = join(realpathSync(dirname(this.dir)), basename(this.dir));
+    } catch {
+      return undefined;
+    }
+    const file = resolveWithin(join(root, name, "SKILL.md"), [root, ...this.linksTo]);
+    return file === undefined ? undefined : readInside(dirname(file), basename(file));
   }
 
   setEnabled(name: string, enabled: boolean): Skill[] {
@@ -99,7 +123,8 @@ export class Skills {
   install(skill: FetchedSkill): string {
     const name = this.nameFor(skill);
     const root = join(this.dir, name);
-    if (existsSync(root)) throw new Error(`A skill called ${name} already exists; remove it first.`);
+    // Taken by anything, a link that leads nowhere too: never written through.
+    if (lstatSync(root, { throwIfNoEntry: false })) throw new Error(`A skill called ${name} already exists; remove it first.`);
     for (const f of skill.files) {
       const rel = normalize(f.path);
       if (rel.startsWith("..") || rel.startsWith("/")) throw new Error(`Bad path in that skill: ${f.path}`);
@@ -150,7 +175,7 @@ export class Skills {
   }
 
   private find(name: string): void {
-    const ok = NAME.test(name) && existsSync(join(this.dir, name)) && lstatSync(join(this.dir, name)).isDirectory();
+    const ok = NAME.test(name) && lstatSync(join(this.dir, name), { throwIfNoEntry: false })?.isDirectory();
     if (!ok) throw RpcError.notFound("Skill");
   }
 

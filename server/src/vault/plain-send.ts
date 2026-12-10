@@ -1,13 +1,18 @@
 // A plain curl (security review 2026-11-25, three adversarial passes): the only command a vault secret goes out in
 // without a card. The command is read the way the shell reads it (quotes, escapes, line continuations), its
-// flags are checked letter by letter, and what runs is rebuilt from those same words, each one quoted, with
-// the system's own program: nothing the shell would expand, and nothing on PATH the agent could have put there.
+// flags are checked letter by letter, and what runs is rebuilt from those same words with the system's own
+// program: nothing the shell would expand, and nothing on PATH the agent could have put there. The server runs it
+// itself (plain-run.ts), every word in curl's config on its stdin, so no value is ever in a process's arguments or
+// environment.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { PLACEHOLDER } from "./vault.ts";
 
-/** The command's words as the shell passes them, or undefined when it has more than quoting in it. */
-export function shellWords(command: string): string[] | undefined {
+/**
+ * The command's words as the shell passes them, or undefined when it has more than quoting in it. `home`: what a
+ * leading ~/ is (the agent's home, which on a hosted machine isn't the server's).
+ */
+export function shellWords(command: string, home = homedir()): string[] | undefined {
   const words: string[] = [];
   let cur = "";
   let inWord = false;
@@ -72,7 +77,7 @@ export function shellWords(command: string): string[] | undefined {
     if (c === "~" && !inWord) {
       const n = command[i + 1];
       if (n !== undefined && n !== "/" && n !== " " && n !== "\t") return undefined;
-      cur += homedir();
+      cur += home;
       inWord = true;
       continue;
     }
@@ -102,7 +107,20 @@ const VALUES = new Set(
 // -v writes the request's headers (a Basic header is the secret in base64): with a secret in it, a send isn't
 // plain and asks (security audit 2026-12-03, #12). --trace and --trace-ascii aren't listed at all.
 const FILE_VALUES = new Set(["output", "upload-file", "dump-header"]);
-const SHORT = new Set("sSfLiIkG46v");
+/** The short flags, by their long names (what goes into curl's config). */
+const SHORT_FLAG: Record<string, string> = {
+  s: "silent",
+  S: "show-error",
+  f: "fail",
+  L: "location",
+  i: "include",
+  I: "head",
+  k: "insecure",
+  G: "get",
+  "4": "ipv4",
+  "6": "ipv6",
+  v: "verbose",
+};
 const SHORT_VALUE = new Set("HdXuoAemwFTD");
 const LONG_OF: Record<string, string> = {
   H: "header",
@@ -140,13 +158,44 @@ export interface PlainSend {
   targets: string[];
   /** -k / --insecure: TLS without checking the certificate. */
   insecure: boolean;
+  /** Every word, in order (data last), as curl's config has it: an option's long name and its value, or a URL. */
+  config: { name: string; value?: string }[];
 }
 
 const HAS_PLACEHOLDER = () => new RegExp(PLACEHOLDER.source, "i");
 
+/**
+ * A value that has curl read its stdin, where the server writes the config (secrets included): `@-`, the stdin
+ * file, `name@-` (--data-urlencode, --url-query), `name=<-` / `name=@-` (-F), `-T -`.
+ */
+const STDIN = String.raw`(-|/dev/stdin|/dev/fd/0|/proc/self/fd/0)`;
+const READS_STDIN: Record<string, RegExp> = {
+  data: new RegExp(`^@${STDIN}$`),
+  "data-binary": new RegExp(`^@${STDIN}$`),
+  json: new RegExp(`^@${STDIN}$`),
+  "data-urlencode": new RegExp(`^[^=]*@${STDIN}$`),
+  "url-query": new RegExp(`^[^=]*@${STDIN}$`),
+  form: new RegExp(`^[^=]*=[@<]${STDIN}(;|$)`),
+  "upload-file": new RegExp(`^${STDIN}$`),
+};
+
+/**
+ * The options whose value curl may read from a file while it's still reading its config (stdin), and when it does.
+ * These lines go last, in their order, and none with a value comes after one read from a file (a link to stdin can
+ * have any name).
+ */
+const DATA_FILE: Record<string, RegExp | undefined> = {
+  data: /^@/,
+  "data-raw": undefined,
+  "data-binary": /^@/,
+  json: /^@/,
+  "data-urlencode": /^[^=]*@/,
+  "url-query": /^[^=]*@/,
+};
+
 /** The command as a plain curl, or undefined when it isn't one (then a secret in it asks first). */
-export function readPlainSend(command: string, binExists: (path: string) => boolean = existsSync): PlainSend | undefined {
-  const words = shellWords(command);
+export function readPlainSend(command: string, binExists: (path: string) => boolean = existsSync, home = homedir()): PlainSend | undefined {
+  const words = shellWords(command, home);
   if (!words?.length) return undefined;
   const first = words[0]!;
   if ((first !== "curl" && first !== `${SYSTEM_BIN}/curl`) || !binExists(`${SYSTEM_BIN}/curl`)) return undefined;
@@ -154,6 +203,7 @@ export function readPlainSend(command: string, binExists: (path: string) => bool
   // A new line inside a quoted word goes out as is: another header line (a second Host), another request line.
   if (args.some((w) => /[\r\n]/.test(w))) return undefined;
   const targets: string[] = [];
+  const config: PlainSend["config"] = [];
   // A secret curl keeps on a redirect to another host: anywhere but -u and an Authorization or Cookie header,
   // which curl drops there (since 7.83).
   let carried = false;
@@ -170,6 +220,9 @@ export function readPlainSend(command: string, binExists: (path: string) => bool
     if (option === "header" && (/^\s*host\s*:/i.test(v) || v.startsWith("@"))) return false;
     if (option === "request" && !/^[A-Z]+$/.test(v)) return false;
     if (option === "write-out" && !writeOutOk(v)) return false;
+    // stdin holds curl's config, secrets included: never read as data (today's empty stdin asks instead).
+    if (READS_STDIN[option]?.test(v)) return false;
+    config.push({ name: option, value: v });
     const auth = option === "user" || option === "oauth2-bearer" || (option === "header" && /^\s*(authorization|cookie)\s*:/i.test(v));
     if (!auth && secret) carried = true;
     return true;
@@ -180,6 +233,7 @@ export function readPlainSend(command: string, binExists: (path: string) => bool
       // --url's value is where the request goes (the shape API docs generate: --request GET --url …).
       if (pending === "url") {
         targets.push(w);
+        config.push({ name: "url", value: w });
         if (HAS_PLACEHOLDER().test(w)) carried = true;
       } else if (!valueOf(pending, w)) return undefined;
       pending = undefined;
@@ -187,6 +241,7 @@ export function readPlainSend(command: string, binExists: (path: string) => bool
     }
     if (ended || !w.startsWith("-") || w === "-") {
       targets.push(w);
+      config.push({ name: "url", value: w });
       if (HAS_PLACEHOLDER().test(w)) carried = true;
       continue;
     }
@@ -198,6 +253,7 @@ export function readPlainSend(command: string, binExists: (path: string) => bool
       // curl has no --name=value.
       const name = w.slice(2);
       if (FLAGS.has(name)) {
+        config.push({ name });
         if (name === "location") redirects = true;
         if (name === "verbose") verbose = true;
         if (name === "insecure") insecure = true;
@@ -215,7 +271,8 @@ export function readPlainSend(command: string, binExists: (path: string) => bool
         else if (!valueOf(letter, w.slice(i + 1))) return undefined;
         break;
       }
-      if (!SHORT.has(letter)) return undefined;
+      if (!SHORT_FLAG[letter]) return undefined;
+      config.push({ name: SHORT_FLAG[letter]! });
       if (letter === "L") redirects = true;
       if (letter === "v") verbose = true;
       if (letter === "k") insecure = true;
@@ -224,7 +281,10 @@ export function readPlainSend(command: string, binExists: (path: string) => bool
   if (pending !== undefined) return undefined;
   if (redirects && carried) return undefined;
   if (verbose && args.some((w) => HAS_PLACEHOLDER().test(w))) return undefined;
-  return { program: "curl", args, targets, insecure };
+  const data = config.filter(({ name }) => name in DATA_FILE);
+  const fromFile = data.findIndex(({ name, value }) => DATA_FILE[name]?.test(value!));
+  if (fromFile !== -1 && data.slice(fromFile + 1).some(({ value }) => HAS_PLACEHOLDER().test(value!))) return undefined;
+  return { program: "curl", args, targets, insecure, config: [...config.filter(({ name }) => !(name in DATA_FILE)), ...data] };
 }
 
 /** A -w format with only the reply's own numbers: no %{url}, %{json}, %output{file}, @file or %header{…}. */
@@ -276,23 +336,24 @@ export function unencryptedSites(send: PlainSend): string[] {
   return [...new Set(sites)];
 }
 
+/** How the server starts the system's curl for a plain send: no config file (-q has to come first), no URL globbing, and
+ * every word of the command in the config it reads on stdin. */
+export const CURL_ARGS = ["-q", "--globoff", "-K", "-"];
+
 /**
- * The command to run for a plain send: the system's program, and every word single-quoted, with `fill` giving each placeholder's
- * replacement as shell text.
+ * A plain send's config for curl's stdin: every word in order, data last (curl reads options and URLs from it as from
+ * its arguments), each value quoted, with `fill` giving each placeholder's value.
  */
-export function plainCommand(send: PlainSend, fill: (name: string, field: string | undefined) => string): string {
-  const quote = (s: string) => (s ? `'${s.replace(/'/g, `'\\''`)}'` : "");
-  const word = (w: string) => {
-    let out = "";
-    let last = 0;
-    for (const m of w.matchAll(new RegExp(PLACEHOLDER.source, "gi"))) {
-      out += quote(w.slice(last, m.index)) + fill(m[1]!, m[2]);
-      last = m.index! + m[0].length;
-    }
-    out += quote(w.slice(last));
-    return out || "''";
-  };
-  // No config file (-q has to come first), no URL globbing.
-  const head = [`${SYSTEM_BIN}/curl`, "-q", "--globoff"];
-  return [...head, ...send.args.map(word)].join(" ");
+export function plainConfig(send: PlainSend, fill: (name: string, field: string | undefined) => string): string {
+  // A quoted config value turns \t, \n, \r and \v into those characters and drops a backslash before any other.
+  const quote = (s: string) =>
+    `"${s.replace(/[\\"]/g, (c) => `\\${c}`).replace(/[\n\r\t\v]/g, (c) => ({ "\n": "\\n", "\r": "\\r", "\t": "\\t", "\v": "\\v" })[c]!)}"`;
+  return send.config
+    .map(({ name, value }) =>
+      value === undefined
+        ? name
+        : `${name} = ${quote(value.replace(new RegExp(PLACEHOLDER.source, "gi"), (_m, n: string, f?: string) => fill(n, f)))}`,
+    )
+    .map((line) => `${line}\n`)
+    .join("");
 }

@@ -5,6 +5,8 @@ import type { Services } from "../app.ts";
 import { actOnCard, completeCard, findCard } from "../chats/cards.ts";
 import { RpcError } from "../core/errors.ts";
 import { sameServers } from "../mail/presets.ts";
+import { GUEST_OWNER_ONLY } from "../devices/device-registry.ts";
+import { criticalChanges, ownerOnlyChanges } from "../security/critical.ts";
 import type { Device, Message } from "../protocol/models.ts";
 import { checkSettings, CHECK_IN_DEFAULTS, DEFAULT_TELEMETRY_URL, type SettingsData } from "./settings-file.ts";
 
@@ -107,22 +109,91 @@ export function applyChange(s: Services, chatId: string, change: SettingsChange,
   return s.chats.addMessage(chatId, "system", [{ type: "card", card: "settings_changed", settings: { changes, previous, undoable } }]);
 }
 
-/** Undo on a settings_changed card: puts those sections back as they were. */
-export function undoChange(s: Services, messageId: string): void {
+/**
+ * Undo on a settings_changed card: puts back only the keys the change touched, from
+ * the card's `changes`, all or none: a key changed since (a list's item it added gone, or one it removed back)
+ * refuses the whole undo. Checked like the same change in Settings: a hosted assistant's guest can't undo what
+ * only the owner changes, and what it turns back on is announced.
+ */
+export function undoChange(s: Services, messageId: string, device: Pick<Device, "isHost" | "name" | "account">): void {
   const found = findCard(s.chats, messageId, "settings_changed");
   const card = found.card;
   if (!card.settings?.undoable) throw RpcError.conflict("That change can't be undone here; change it in Settings");
   if (card.undone) throw RpcError.conflict("That's already undone");
-  const previous = card.settings.previous as Record<string, unknown>;
+  const now = s.settings.file.value;
+  const next = structuredClone(now) as Record<string, unknown>;
+  const previous = (card.settings.previous ?? {}) as Record<string, unknown>;
+  const changedSince: string[] = [];
+  for (const c of card.settings.changes) {
+    const path = pathOf(c.key, [next, previous]);
+    const current = get(next, path) ?? null;
+    const from = c.from ?? null;
+    const to = c.to ?? null;
+    if ((Array.isArray(from) || Array.isArray(to)) && (Array.isArray(from) || from === null) && (Array.isArray(to) || to === null)) {
+      // A list: its items, so a later change to other items doesn't block this one.
+      const was = (from ?? []) as unknown[];
+      const became = (to ?? []) as unknown[];
+      const has = (list: unknown[], x: unknown) => list.some((y) => same(x, y));
+      const added = became.filter((x) => !has(was, x));
+      const removed = was.filter((x) => !has(became, x));
+      const items = Array.isArray(current) ? current : [];
+      if ((current !== null && !Array.isArray(current)) || added.some((x) => !has(items, x)) || removed.some((x) => has(items, x))) {
+        changedSince.push(c.key);
+        continue;
+      }
+      const back = [...items.filter((x) => !has(added, x)), ...removed];
+      set(next, path, back.length || from !== null ? back : null);
+    } else if (!same(current, to)) changedSince.push(c.key);
+    else set(next, path, from);
+  }
+  if (changedSince.length) throw RpcError.conflict(`Changed since: ${changedSince.join(", ")}. Change it in Settings.`);
+  const after = next as SettingsData;
+  if (s.account.roleOf(device) === "guest" && ownerOnlyChanges(now, after).length) throw RpcError.forbidden(GUEST_OWNER_ONLY);
+  const turnedOn = criticalChanges(now, after);
+  if (turnedOn.length) s.critical.announce(device, `Undoing a settings change: ${turnedOn.join("; ")}`);
   s.settings.file.update((d) => {
-    for (const [k, v] of Object.entries(previous)) {
-      if (v === null) delete (d as Record<string, unknown>)[k];
-      else (d as Record<string, unknown>)[k] = v;
-    }
+    for (const k of Object.keys(d)) delete (d as Record<string, unknown>)[k];
+    Object.assign(d, after);
   });
   card.undone = true;
   s.chats.updateMessage(found.message);
 }
+
+/** A dotted key's path, record keys with dots in them included: the longest key that's there, at each level. */
+function pathOf(key: string, roots: unknown[]): string[] {
+  const parts = key.split(".");
+  const path: string[] = [];
+  let nodes = roots;
+  for (let i = 0; i < parts.length;) {
+    let n = parts.length;
+    while (n > i + 1 && !nodes.some((o) => isObject(o) && parts.slice(i, n).join(".") in o)) n--;
+    const k = parts.slice(i, n).join(".");
+    path.push(k);
+    nodes = nodes.map((o) => (isObject(o) ? o[k] : undefined));
+    i = n;
+  }
+  return path;
+}
+
+function get(root: Record<string, unknown>, path: string[]): unknown {
+  let o: unknown = root;
+  for (const k of path) o = isObject(o) ? o[k] : undefined;
+  return o;
+}
+
+/** Sets a key (null removes it), making the objects on its way. */
+function set(root: Record<string, unknown>, path: string[], value: unknown): void {
+  let o = root;
+  for (const k of path.slice(0, -1)) {
+    if (!isObject(o[k])) o[k] = {};
+    o = o[k] as Record<string, unknown>;
+  }
+  const last = path.at(-1)!;
+  if (value === null) delete o[last];
+  else o[last] = value;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** What the user typed into a secret_request card, taken to where it belongs. */
 export async function submitSecret(

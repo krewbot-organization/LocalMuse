@@ -269,6 +269,8 @@ Offer these, one at a time. Skip any the person doesn't want.
 - **Gmail, Google Calendar, Google Drive, Outlook and other apps** come through Composio. In the Mac or
   iPhone app: Settings → Connections → See all → More apps. The first time, the person signs in to their
   own Composio account (connect.composio.dev); then to each app on Composio's page. No key is needed.
+  On a hosted assistant only its owner signs in to Composio (or sets its key, below); guests then connect
+  their own apps through it, and a guest who asks before then is told to ask the owner.
   What the assistant may do in each app (Allow / Ask / Deny) is on its page, or in
   `"connectors.permissions"` in `settings.json`.
 - **Web search fallback (Tavily).** Not needed with a Claude subscription (it searches with Claude Code's
@@ -428,7 +430,7 @@ full JSON Schema with each key's description.
 | `voice.voice` / `voice.cellularDownload` | `michael` / `false` | Voice calls (alpha `voiceCalls`): the voice (`michael`, `alba`, `george`, `mary`, `vera`), and whether the speech models (about 620 MB) may download over mobile data |
 | `friends.sharing` | nothing shared | Per friend (the id in `krewbot friends list`): what their assistant may learn |
 | `friends.maxTurns` / `maxInboundPerHour` / `maxConcurrentAnswers` / `maxAnswersPerHour` / `maxOutboundPerHour` | `20` / `30` / `2` / `60` / `20` | Friends' limits: exchanges per request, questions one friend may ask per hour, answered at once, answered per hour, conversations started per hour |
-| `cloud.moveKeyIds` | KrewBot's | The key IDs a move to the cloud must be signed by |
+| `cloud.moveKeyIds` | none (moves to the cloud off) | The key IDs a move to the cloud must be signed by |
 | `gateway.url` | none | Hosted only: the gateway's private address, set by its policy file (`/run/krewbot/policy.json`); enforced settings can't be changed here |
 | `gateway.keyId` / `gateway.publicUrl` | none | Hosted only: the gateway's key ID and public address, set by its policy file |
 | `gateway.idleMinutes` | 15 | Hosted only: minutes with nothing running before the machine asks the gateway to suspend it; 1 minute after a scheduled run (task, check-in, news pass) when nobody used a device within the window (an app reconnecting by itself doesn't count) |

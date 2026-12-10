@@ -2,7 +2,14 @@ import { z } from "zod";
 import type { Services } from "../../app.ts";
 import { recentProblems } from "../../core/log.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { ASK_FIRST_SETTINGS, criticalChanges, forbiddenChanges, REFUSED_SETTINGS } from "../../security/critical.ts";
+import {
+  ASK_FIRST_SETTINGS,
+  criticalChanges,
+  forbiddenChanges,
+  OWNER_ONLY_SETTINGS,
+  ownerOnlyChanges,
+  REFUSED_SETTINGS,
+} from "../../security/critical.ts";
 import { applyChange, checkChange, differences, merge, withDefaults, type SettingsChange } from "../../settings/agent-settings.ts";
 import { checkSettings, SettingsSchema } from "../../settings/settings-file.ts";
 import { withApproval } from "../approval.ts";
@@ -91,7 +98,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
     defineTool({
       name: "settings_update",
       title: "Change KrewBot's settings",
-      description: `Change settings.json. \`change\` holds only the sections to change, e.g. {"checkIn": {"startHour": 8}} or {"skills": {"disabled": ["notes"]}}; objects merge one level deep (friends.sharing per friend: {"friends": {"sharing": {"<id>": {"calendar": "free-busy"}}}} changes only that friend), arrays replace, null removes a key (back to its default). Refused (only the user changes these, in Settings or settings.json): ${REFUSED_SETTINGS.join("; ")}. Asks the user first, with a one-tap card that never offers Always: ${ASK_FIRST_SETTINGS.join("; ")}. Everything else applies right away with an Undo card. Model tokens and other secrets aren't settings: use request_secret.`,
+      description: `Change settings.json. \`change\` holds only the sections to change, e.g. {"checkIn": {"startHour": 8}} or {"skills": {"disabled": ["notes"]}}; objects merge one level deep (friends.sharing per friend: {"friends": {"sharing": {"<id>": {"calendar": "free-busy"}}}} changes only that friend), arrays replace, null removes a key (back to its default). Refused (only the user changes these, in Settings or settings.json): ${REFUSED_SETTINGS.join("; ")}. Asks the user first, with a one-tap card that never offers Always: ${ASK_FIRST_SETTINGS.join("; ")}. Everything else applies right away with an Undo card. On a hosted assistant only its owner changes these: ${OWNER_ONLY_SETTINGS.join("; ")}. Model tokens and other secrets aren't settings: use request_secret.`,
       input: {
         change: z.record(z.string(), z.unknown()).describe("The sections to change"),
       },
@@ -111,6 +118,13 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
             text: `Refused: only the user changes this (${forbidden.join("; ")}). Tell them where: Settings in the app, or settings.json.`,
             isError: true,
           };
+        // A guest's chat: what only the owner changes in Settings, the owner alone changes.
+        const ownerOnly = ownerOnlyChanges(prev, next);
+        if (ownerOnly.length && s.chats.askerOf(ctx.chatId) !== "")
+          return {
+            text: `Refused: only the assistant's owner can change this (${ownerOnly.join("; ")}). Tell the user to ask the owner.`,
+            isError: true,
+          };
         const critical = criticalChanges(prev, next);
         const summary = diff.map((d) => `${d.key}: ${JSON.stringify(d.from)} → ${JSON.stringify(d.to)}`).join("; ");
         const apply = async () => {
@@ -119,7 +133,8 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
           return { text: `Changed: ${summary}.${restartNeeded ? " Port changes apply after a restart (restart_server)." : ""}` };
         };
         if (!critical.length) return apply();
-        return withApproval(s.approvals, ctx, "settings_update", c, `Change settings: ${summary}`, apply, {
+        const owner = ownerOnly.length && s.account.hosted ? " (only the owner can allow this)" : "";
+        return withApproval(s.approvals, ctx, "settings_update", c, `Change settings${owner}: ${summary}`, apply, {
           kind: next.fullAccess && !prev.fullAccess ? "full-access" : "security-settings",
           askOnly: true,
         });

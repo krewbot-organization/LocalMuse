@@ -2,7 +2,7 @@
 // allows the command once or turns full access on; the server then runs it. The real server, the real engine,
 // the real protocol client; a scripted model.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -63,10 +63,16 @@ describe("run_outside_sandbox", () => {
     mkdirSync(ws, { recursive: true });
     writeFileSync(join(ws, "Makefile"), "all:\n\techo made\n");
     try {
-      expect(await agentCalls({ command: "make all", reason: "build it" })).toContain("queued as #");
+      const command = `cd ${ws} && make all`;
+      expect(await agentCalls({ command, reason: "build it" })).toContain("queued as #");
       const card = await pendingFor("make all");
-      expect(card.action).toBe("Run outside the sandbox: make all (build it)\nRuns scripts from your assistant's workspace");
+      expect(card.action).toBe(`Run outside the sandbox: ${command} (build it)\nRuns scripts from your assistant's workspace`);
       await t.host.call("approvals.decide", { id: card.id, decision: "reject" });
+      // Crossings don't run in the workspace: `make` alone doesn't reach its Makefile.
+      expect(await agentCalls({ command: "make all", reason: "build it" })).toContain("queued as #");
+      const plain = await pendingFor("make all (");
+      expect(plain.action).toBe("Run outside the sandbox: make all (build it)");
+      await t.host.call("approvals.decide", { id: plain.id, decision: "reject" });
     } finally {
       rmSync(join(ws, "Makefile"), { force: true });
     }
@@ -88,6 +94,47 @@ describe("run_outside_sandbox", () => {
     expect(await agentCalls(input)).toContain("queued as #");
     const again = await pendingFor("outside-");
     await t.host.call("approvals.decide", { id: again.id, decision: "reject" });
+  }, 120_000);
+
+  // A crossing runs in an empty folder of its own, which the agent can't write, with its own temp folder: the
+  // workspace's files (its Python modules, a repo's git config) aren't in its way, and the PATH keeps only absolute
+  // entries.
+  test("an approved command runs in its own empty folder, not the workspace", async () => {
+    const ws = join(t.dirs.userDir, "workspace");
+    writeFileSync(join(ws, "planted.py"), "print('planted ran')\n");
+    const path = process.env.PATH;
+    process.env.PATH = `.:node_modules/.bin::${path}:~/tools/bin:`;
+    try {
+      const input = { command: 'pwd; ls -A; echo "T=$TMPDIR B=$HOMEBREW_TEMP G=$GIT_CEILING_DIRECTORIES P=$PATH"', reason: "a test" };
+      expect(await agentCalls(input)).toContain("queued as #");
+      const reply = await approveAndRun((await pendingFor("pwd; ls")).id, input, "T=");
+      const lines = reply.split("\n");
+      const dir = lines[1]!;
+      expect(dir.startsWith(ws)).toBe(false);
+      expect(dir).not.toContain(" ");
+      expect(lines[2]).toMatch(/^T=/); // nothing listed: the folder is empty
+      const vars = Object.fromEntries(lines[2]!.split(" ").map((w) => [w.split("=")[0], w.slice(2)]));
+      expect(vars.T!.startsWith(join(dir, ".."))).toBe(true);
+      expect(vars.B).toBe(vars.T);
+      expect(vars.G!.split(":")).toContain(ws);
+      expect(vars.P).toContain("/usr/bin");
+      expect(vars.P!.split(":")).toContain(`${process.env.HOME}/tools/bin`);
+      expect(vars.P!.split(":").every((e: string) => e.startsWith("/"))).toBe(true);
+      // Gone once the command finished.
+      expect(existsSync(dir)).toBe(false);
+      // The same command again: a folder of its own (a run still going keeps its folder).
+      expect(await agentCalls(input)).toContain("queued as #");
+      let again = "";
+      t.fake.enqueue({ tools: [tool("run_outside_sandbox", input)] }, (req) => ((again = lastResult(req)), { text: "ok" }));
+      await t.host.call("approvals.decide", { id: (await pendingFor("pwd; ls")).id, decision: "approve" });
+      for (let i = 0; i < 300 && !again; i++) await Bun.sleep(100);
+      await t.app.services.turns.idle(t.mainChatId);
+      expect(again).toStartWith("Ran outside the sandbox");
+      expect(again.split("\n")[1]).not.toBe(dir);
+    } finally {
+      process.env.PATH = path;
+      rmSync(join(ws, "planted.py"), { force: true });
+    }
   }, 120_000);
 
   test("full access from the card: turned on, then the command runs", async () => {

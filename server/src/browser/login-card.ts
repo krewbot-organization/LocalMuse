@@ -70,6 +70,11 @@ function setNewPassword(
     const saved = login.saved ? await d.vault.login(login.saved) : undefined;
     const current = login.current ? (p.useSaved ? saved?.password : p.password) : undefined;
     if (login.current && !current) throw RpcError.conflict("Type your current password, or pick it with AutoFill.");
+    // Checked before the site's password changes: a new password the vault then
+    // refuses would be known to no one.
+    const name = login.saved ?? vaultName(login.site);
+    if (!d.vault.canChange(name, d.chats.personOf(found.message.id), "login"))
+      throw RpcError.forbidden(`“${name}” in the vault isn't a login of yours, so nothing was changed on ${login.site}.`);
     const page = d.browsers.forUser(login.browserId);
     if (hostOf(page.url()) !== login.site) {
       throw RpcError.conflict(
@@ -86,7 +91,6 @@ function setNewPassword(
         result.message ? `${login.site} said: ${result.message}` : "That didn't work. Check what the page asks for and try again.",
       );
     }
-    const name = login.saved ?? vaultName(login.site);
     await d.vault.set(
       { name, kind: "login", site: login.site, username: saved?.username ?? "", password: p.newPassword },
       d.chats.personOf(found.message.id),

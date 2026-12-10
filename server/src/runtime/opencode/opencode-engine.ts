@@ -1,4 +1,4 @@
-import { readdirSync, mkdirSync, writeFileSync } from "node:fs";
+import { readdirSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { epochMs, LIMIT_WAIT_MS, limitFromOpenCode, limitMessage, type OpenCodeError } from "../model-limit.ts";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -14,7 +14,8 @@ import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
 import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, TurnOutcome, TurnRequest, TurnSink } from "../types.ts";
 import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
-import { correctionText } from "../claude/claude-engine.ts";
+import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
+import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
 import { WORKER_NOTE } from "../../memory/instructions.ts";
 import { disclaimed } from "../disclaim.ts";
 
@@ -76,6 +77,11 @@ export interface OpenCodeEngineOptions {
   runDir: string;
   /** The guard plugin's folder: the server's, which the agent can read but never write (security audit #8). */
   pluginDir: string;
+  /**
+   * OpenCode's global config folder (in place of `$XDG_CONFIG_HOME/opencode`, where it loads plugins and an
+   * opencode.json from): the server's, empty, read-only to the agent like pluginDir. Every OpenCode gets it.
+   */
+  configDir: string;
   /** The opencode binary; found next to the npm package when omitted. */
   executable?: string;
   /** The provider in Settings → Model (an API-key provider). */
@@ -96,6 +102,8 @@ export interface OpenCodeEngineOptions {
    * plan's sign-in in its own data folder, which this process doesn't share).
    */
   signInFrom?: () => Promise<OwnerSignIn[]>;
+  /** Where plain vault sends run (plain-run.ts): without it, a plain send is refused. */
+  plainRuns?: PlainRuns;
 }
 
 type Credential = Awaited<ReturnType<OpenCodeClient["credential"]["list"]>>[number];
@@ -207,6 +215,8 @@ interface OpenWorker {
   stopping?: boolean;
 }
 
+type OpenCodePlugin = Awaited<ReturnType<OpenCodeClient["plugin"]["list"]>>["data"][number];
+
 interface Running {
   key: string;
   proc: ReturnType<typeof Bun.spawn>;
@@ -215,6 +225,10 @@ interface Running {
   /** Settled when this process's guard plugin has loaded and checked in (design §9: no turn runs without it). */
   guardReady: Promise<boolean>;
   guardToken: string;
+  /** The workspace it started in. */
+  cwd: string;
+  /** Only the guard and OpenCode's built-ins loaded (checked once, after the guard checked in). */
+  onlyGuard?: Promise<boolean>;
 }
 
 /** How long a started OpenCode has for its guard plugin to check in before KrewBot gives up on it. */
@@ -270,6 +284,8 @@ export class OpenCodeEngine implements ModelRuntime {
   readonly live = true;
   private chats = new Map<string, OpenChat>(); // by main session id
   private workers = new Map<string, OpenWorker>(); // by child session id
+  /** Plain vault sends the server runs for shell calls (plain-run.ts), by call id. */
+  private runs = new Map<string, { run: PlainRun; sessionId: string }>();
   /** Turns waiting to restart the process with new settings once no other turn runs (decisions of 2026-11-15). */
   private idleWaiters: Array<() => void> = [];
   /** Summaries asked for with compact(), by session: told when OpenCode ends one. */
@@ -289,6 +305,7 @@ export class OpenCodeEngine implements ModelRuntime {
     mkdirSync(opts.stateDir, { recursive: true, mode: 0o700 });
     if (opts.extraEnv?.TMPDIR) mkdirSync(opts.extraEnv.TMPDIR, { recursive: true, mode: 0o700 });
     mkdirSync(opts.runDir, { recursive: true, mode: 0o700 });
+    mkdirSync(opts.configDir, { recursive: true, mode: 0o750 });
     this.executable = opts.executable ?? findOpenCodeBinary();
     // Made up front, so a container's engine user can read it once the server shares it (read-only).
     this.writePlugin();
@@ -678,14 +695,37 @@ export class OpenCodeEngine implements ModelRuntime {
     }
   }
 
-  /** This process's guard plugin has checked in, waiting up to GUARD_READY_MS from now for it. */
+  /**
+   * This process's guard plugin has checked in, waiting up to GUARD_READY_MS from now for it, and no plugin but the
+   * guard and OpenCode's own built-ins loaded with the workspace (one could change what the guard approved).
+   */
   private async guardOn(oc: Running): Promise<boolean> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), this.opts.guardReadyMs ?? GUARD_READY_MS)));
     try {
-      return await Promise.race([oc.guardReady, late, oc.proc.exited.then(() => false)]);
+      if (!(await Promise.race([oc.guardReady, late, oc.proc.exited.then(() => false)]))) return false;
     } finally {
       clearTimeout(timer);
+    }
+    oc.onlyGuard ??= this.onlyGuard(oc);
+    return oc.onlyGuard;
+  }
+
+  private async onlyGuard(oc: Running): Promise<boolean> {
+    // As given in its config, or with links resolved (a Mac's /var is /private/var).
+    const guard = [resolve(this.opts.pluginDir), realpathSync(this.opts.pluginDir)];
+    const isGuard = (p: OpenCodePlugin) => p.id === "krewbot.guard" && p.source.type === "local" && guard.includes(resolve(p.source.path));
+    try {
+      // The list fills in as the workspace's plugins load: until the guard (which has checked in) is on it.
+      let plugins: OpenCodePlugin[] = [];
+      for (const deadline = Date.now() + 5000; !plugins.some(isGuard) && Date.now() < deadline; await Bun.sleep(100))
+        plugins = (await oc.client.plugin.list({ location: { directory: oc.cwd } })).data;
+      const others = plugins.filter((p) => p.source.type !== "builtin" && !isGuard(p));
+      if (others.length) log.error("OpenCode loaded a plugin that isn't KrewBot's", { plugins: others.map((p) => p.id ?? p.source.type) });
+      return plugins.some(isGuard) && others.length === 0;
+    } catch (err) {
+      log.warn("couldn't list OpenCode's plugins", { error: String(err) });
+      return false;
     }
   }
 
@@ -787,6 +827,7 @@ export class OpenCodeEngine implements ModelRuntime {
     return {
       ...pick("PATH", "HOME", "LANG", "TMPDIR", "USER", "SHELL"),
       XDG_CONFIG_HOME: join(s, "config"),
+      OPENCODE_CONFIG_DIR: this.opts.configDir,
       XDG_DATA_HOME: join(s, "data"),
       XDG_CACHE_HOME: join(s, "cache"),
       XDG_STATE_HOME: join(s, "state"),
@@ -871,7 +912,7 @@ export class OpenCodeEngine implements ModelRuntime {
     const events = new AbortController();
     void this.listen(client, events.signal);
     log.info("OpenCode started", { port });
-    return { key, proc, client, events, guardReady, guardToken };
+    return { key, proc, client, events, guardReady, guardToken, cwd };
   }
 
   // ---- sign-ins (ChatGPT plans) ----
@@ -1011,7 +1052,13 @@ export class OpenCodeEngine implements ModelRuntime {
     if (this.turns.size === 0) await this.stopProcess();
   }
 
+  private endRun(callId: string) {
+    this.runs.get(callId)?.run.stop();
+    this.runs.delete(callId);
+  }
+
   private async stopProcess() {
+    for (const id of [...this.runs.keys()]) this.endRun(id);
     const r = this.running;
     this.running = undefined;
     if (!r) return;
@@ -1115,6 +1162,9 @@ export class OpenCodeEngine implements ModelRuntime {
         break;
       case "session.tool.success":
       case "session.tool.failed": {
+        // A send still running when its call failed (stopped) stops too; one that went on in the background doesn't.
+        if (e.type === "session.tool.failed") this.endRun(e.data.id);
+        else this.runs.delete(e.data.id);
         if (turn.tools.get(e.data.id) !== "started") break;
         turn.tools.set(e.data.id, "finished");
         const text = (e.data.content ?? []).map((c) => (c.type === "text" ? c.text : "")).join("");
@@ -1172,6 +1222,7 @@ export class OpenCodeEngine implements ModelRuntime {
   }
 
   private ended(sessionId: string, turn: ActiveTurn, outcome: Ended) {
+    if (!outcome.ok && outcome.cancelled) for (const [id, r] of this.runs) if (r.sessionId === sessionId) this.endRun(id);
     // A turn ended for a limit then sees OpenCode's own end of the interrupted run: once only.
     if (turn.over) return;
     turn.over = true;
@@ -1301,7 +1352,7 @@ export class OpenCodeEngine implements ModelRuntime {
 
   private async guard(
     c: GuardCall,
-  ): Promise<{ allow: boolean; reason?: string; command?: string; env?: Record<string, string>; mask?: string[] }> {
+  ): Promise<{ allow: boolean; reason?: string; command?: string; env?: Record<string, string>; run?: string; mask?: string[] }> {
     const turn = this.turns.get(c.sessionID);
     if (!turn) return { allow: false, reason: "No KrewBot turn is running for this session" };
     await turn.envReady;
@@ -1323,6 +1374,25 @@ export class OpenCodeEngine implements ModelRuntime {
       // Its child session shows up next: the brief goes with it (OpenCode adds its own first line to the prompt).
       const a = (c.args ?? {}) as Record<string, unknown>;
       this.chats.get(c.sessionID)?.briefs.push({ title: String(a.description ?? ""), brief: String(a.prompt ?? "") });
+    }
+    // A plain send runs on the server's side (plain-run.ts): the plugin gets only the command that prints its masked
+    // result, never a value. In the call's folder (its workdir, as OpenCode's shell resolves it).
+    if (d.vault && "config" in d.vault) {
+      const a = (c.args ?? {}) as Record<string, unknown>;
+      const cwd = resolve(turn.req.cwd, typeof a.workdir === "string" ? a.workdir : "");
+      const run = this.opts.plainRuns?.start({
+        config: d.vault.config,
+        mask: d.vault.mask,
+        cwd,
+        env: curlEnv(this.opts.extraEnv?.TMPDIR),
+        sandboxProfile: turn.req.sandboxProfile,
+      });
+      if (!run) return { allow: false, reason: NO_PLAIN_RUNS };
+      this.runs.set(c.callID, { run, sessionId: c.sessionID });
+      // Gone once curl ends, whether or not a result for the call ever comes.
+      void run.done.then(() => this.runs.get(c.callID)?.run === run && this.runs.delete(c.callID));
+      // No mask either (its entries are the values): what it prints is masked already.
+      return { allow: true, run: run.command };
     }
     // OpenCode keeps a call's arguments in its history, so vault values go in as environment variables.
     if (d.vault) return { allow: true, command: d.vault.envCommand, env: d.vault.env, mask: d.vault.mask };

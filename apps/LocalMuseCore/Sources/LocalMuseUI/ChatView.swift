@@ -1406,8 +1406,7 @@ struct AttachmentChip: View {
                 let data = try await session.fetchAttachment(attachment.attachmentId)
                 let dir = FileManager.default.temporaryDirectory.appendingPathComponent("KrewBot-attachments/\(UUID().uuidString)")
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                let name = (attachment.name as NSString).lastPathComponent
-                let url = dir.appendingPathComponent(name.isEmpty ? "file" : name)
+                let url = try ServerFileName.url(attachment.name, in: dir)
                 try data.write(to: url)
                 opened = url
             } catch is CancellationError {

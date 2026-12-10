@@ -19,6 +19,8 @@ test("on a fresh data folder the engines' own folders and the guard plugin are s
     expect(statSync(plugin).mode & 0o7777).toBe(0o2750);
     expect(statSync(join(plugin, "index.js")).mode & 0o777).toBe(0o640);
     expect(statSync(join(plugin, "index.js")).gid).toBe(process.getgid!());
+    // OpenCode's config folder the same way: the server's, read-only for the engine user.
+    expect(statSync(join(t.dirs.dataDir, "opencode-config")).mode & 0o7777).toBe(0o2750);
     // A friend session's own engine folders too (found live on a hosted machine: OpenCode, as the engine
     // user, couldn't start in its owner-only folders, so every friend conversation failed at once).
     const friend = join(state, "friends", "state");

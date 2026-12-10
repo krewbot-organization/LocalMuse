@@ -53,7 +53,8 @@ export type Room = true | "evict" | "busy" | "too_many";
 
 /** Decides whether a device may connect (implemented by the device registry: tickets, passes, removals). */
 export interface Gate {
-  admit(did: string, credential: Credential, nowSeconds: number): Promise<Admission>;
+  /** `peer`: the relay says a friend's assistant dials (`peer: "assistant"`): let in only as a friend. */
+  admit(did: string, credential: Credential, nowSeconds: number, peer?: "assistant"): Promise<Admission>;
 }
 
 export interface LinkState {
@@ -470,7 +471,7 @@ export class RelayLink {
               : undefined;
     if (!credential) return no("bad_pass");
     try {
-      return { admission: await this.d.gate.admit(did, credential, nowSeconds), key };
+      return { admission: await this.d.gate.admit(did, credential, nowSeconds, m.peer === "assistant" ? "assistant" : undefined), key };
     } catch (e) {
       // A pass that doesn't verify (expired past its grace, not ours, malformed) can't be renewed: the device
       // pairs again.

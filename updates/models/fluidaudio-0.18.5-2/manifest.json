@@ -1,0 +1,230 @@
+{
+  "files" : [
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/decoder.mlmodelc/analytics/coremldata.bin",
+      "sha256" : "3996975a8cbc1949159c55605b3132b39b2484f51acbd55d796d93c70de02b49",
+      "size" : 243
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/decoder.mlmodelc/coremldata.bin",
+      "sha256" : "c3ccbff963d8cf07e2be2bd56ea3384a89ea49628922c6bd95ff62e2ae57dc34",
+      "size" : 497
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/decoder.mlmodelc/metadata.json",
+      "sha256" : "0977480649f2756894b0acfe2fdf4231a991f25e3fe02562bfb71b65ca944575",
+      "size" : 3283
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/decoder.mlmodelc/model.mil",
+      "sha256" : "b7c084a35bdbc887d69d6226cd533e2c11b2792c37d7352cf878f9f6f3c13555",
+      "size" : 7409
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/decoder.mlmodelc/weights/weight.bin",
+      "sha256" : "0b4cacecdcd9df79ab1e56de67230baf5a8664d2afe0bb8f3408eefa972cb2f4",
+      "size" : 7873600
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/joint_decision.mlmodelc/analytics/coremldata.bin",
+      "sha256" : "5bca32ad130dcad6605cc00044c752aa5b45ef57d14c17f2d1a2fa49d6cf55b5",
+      "size" : 243
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/joint_decision.mlmodelc/coremldata.bin",
+      "sha256" : "22d4abc4625b935ee035b5f8ce7cb28d1041b9b01c12173e287bf4b5f5d99625",
+      "size" : 493
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/joint_decision.mlmodelc/metadata.json",
+      "sha256" : "e970ae87137730020690d24d971813db3633bbdfed602d43b6a9c84deced6dc8",
+      "size" : 3181
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/joint_decision.mlmodelc/model.mil",
+      "sha256" : "45e8590bc87e34c162b547e43a4f60e64db15b017f48395d7835a6867884804f",
+      "size" : 9608
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/joint_decision.mlmodelc/weights/weight.bin",
+      "sha256" : "7039b2010a269153f5a96edf28637f921a86ef8822f248f2d6712f7a6bce84b4",
+      "size" : 2794182
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/streaming_encoder.mlmodelc/analytics/coremldata.bin",
+      "sha256" : "ae0a559f8d53c43fe13c5c142b15ca237b97812febde71a36475b7b9612baec5",
+      "size" : 243
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/streaming_encoder.mlmodelc/coremldata.bin",
+      "sha256" : "b57dfe32ed2acb0081f97d7a9e410117005823e3d2d995e21feb9e60775443c3",
+      "size" : 670
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/streaming_encoder.mlmodelc/metadata.json",
+      "sha256" : "3adc7839db0f5d20b19e2dcd1c009bcf935a7edc61d7473c8150be444bd80488",
+      "size" : 5327
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/streaming_encoder.mlmodelc/model.mil",
+      "sha256" : "eb9d56d7467ad3a8796ec9098b27fb89197638b31e24ede6dd924807d25086e6",
+      "size" : 655998
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/streaming_encoder.mlmodelc/weights/weight.bin",
+      "sha256" : "ff553fcb4f4560cfce1e558e16bb9d856e4b4f6a4c08f800d5c126fce4196822",
+      "size" : 212865856
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/streaming_encoder_metadata.json",
+      "sha256" : "5bc435ecf1febff85d409f1b10f3e7be580f6765ca1f3d5b22049fbbcdcf96ca",
+      "size" : 263
+    },
+    {
+      "path" : "asr/parakeet-eou-streaming/320ms/vocab.json",
+      "sha256" : "83fd42ad33dae1bd3ceee6c0bb6c625f314cf0b2dc8430be441ac1e2643d5c36",
+      "size" : 17437
+    },
+    {
+      "path" : "tts/Models/pocket-tts/encoder_recover_pinv.bin",
+      "sha256" : "45f5dd6690b45600d780cde86878a935502c3fa101bbff5d06ac4499ec9e3b8d",
+      "size" : 131072
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/cond_prefill.mlmodelc/analytics/coremldata.bin",
+      "sha256" : "64b461c467d7cc2cdcaff43010c99c69bc6b0e21efd30dea0952f7cf98552390",
+      "size" : 243
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/cond_prefill.mlmodelc/coremldata.bin",
+      "sha256" : "42738cb5fdece5760005c15ac5159bf899b83a74cd73c105c1e33b44f070f2eb",
+      "size" : 1151
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/cond_prefill.mlmodelc/model.mil",
+      "sha256" : "a08be7d1c116b538f6a69a7fc34d515452679c333e226dd4a3204002e537996b",
+      "size" : 228664
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/cond_prefill.mlmodelc/weights/weight.bin",
+      "sha256" : "a11f13c7d54191524ddc7042c557419c3e45996be65cad0b05ab5b8fe2fd757e",
+      "size" : 133237248
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/constants_bin/alba.safetensors",
+      "sha256" : "5850f417028fb2bf6de31e5e395e56ee7a21ac0e52ef31aebd4a6a2847d72e9c",
+      "size" : 6244152
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/constants_bin/bos_before_voice.bin",
+      "sha256" : "2d05b90a2dd5dfb42f0bbb9a9b2b591f0b5a8b64d7458b93811b3c464d7c266f",
+      "size" : 4096
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/constants_bin/bos_emb.bin",
+      "sha256" : "993398e25df91902674eff02af42bf0a99eddfe5d6bc064d083484360974ce19",
+      "size" : 128
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/constants_bin/george.safetensors",
+      "sha256" : "566330f66e20f95efd4fbea1e399e26dd84cf8e3ab1606e0114604e473dbc9fd",
+      "size" : 5900088
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/constants_bin/mary.safetensors",
+      "sha256" : "fc75f7c7cefa8c0b1957ac564037dfaac053dd067ceeffff27982f87314b5a35",
+      "size" : 5949240
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/constants_bin/michael.safetensors",
+      "sha256" : "9f6538650ed3b664ab847d05244f51f04db22ce7ea00e2b285f51d91d6308ce0",
+      "size" : 7128888
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/constants_bin/speaker_proj_weight.bin",
+      "sha256" : "1c19babcf1e659cce6aa8d850a83c56b53f5472ada32addf9d3b3cb678be49ad",
+      "size" : 131072
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/constants_bin/text_embed_table.bin",
+      "sha256" : "337f52cc1fe1ce97a2dd17c33b1f5bbb11f0950625cceb6642a45f3e3d2574e5",
+      "size" : 16388096
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/constants_bin/tokenizer.model",
+      "sha256" : "d461765ae179566678c93091c5fa6f2984c31bbe990bf1aa62d92c64d91bc3f6",
+      "size" : 59339
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/constants_bin/vera.safetensors",
+      "sha256" : "fe136ebb9c88b65803e73ab8fc04fcc7faaa5aa790559bdab3d2382826eea44a",
+      "size" : 6686520
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/flow_decoder_fused.mlmodelc/analytics/coremldata.bin",
+      "sha256" : "74331c93e5c59f82454b71e8d9e9bbb391da72e2675008062fff066eb2044013",
+      "size" : 243
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/flow_decoder_fused.mlmodelc/coremldata.bin",
+      "sha256" : "9000e3b727ea6f9b16d969af050ddfd0153768f2500df4b14439f388f7b37a0f",
+      "size" : 413
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/flow_decoder_fused.mlmodelc/model.mil",
+      "sha256" : "53bd03fc6359d4ceba7908faf2b3eeb6b702ca013b6999ea6e005df10c0ed267",
+      "size" : 332925
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/flow_decoder_fused.mlmodelc/weights/weight.bin",
+      "sha256" : "0f30fe50f3c4f6f4c9aed7c323621b65a04224efb50068f9252827e80e8ee430",
+      "size" : 19012608
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/flowlm_step.mlmodelc/analytics/coremldata.bin",
+      "sha256" : "e463134d2a8609ec30abe3d0ce24b11a9e70915f01c00ccf906df5cb43acb989",
+      "size" : 243
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/flowlm_step.mlmodelc/coremldata.bin",
+      "sha256" : "8fafa8eff99d080327e3a9eb38ae561e03c0907338a7e8accf99db1d912ad193",
+      "size" : 1191
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/flowlm_step.mlmodelc/model.mil",
+      "sha256" : "cdd4c089701ed8291775643f6ed398ba9ba46771557a5f0ea56c7dff76ee4b2e",
+      "size" : 236886
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/flowlm_step.mlmodelc/weights/weight.bin",
+      "sha256" : "11d36b2cdf2f20f6b430ddc1d8ddb9d1e5d60aa4896e9114a28f9dc4d8a43343",
+      "size" : 152186240
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/mimi_decoder.mlmodelc/analytics/coremldata.bin",
+      "sha256" : "be4199b44838e2fb199bb44b7649531d28fe847a1a6633fd9f8ca89576c5a7f8",
+      "size" : 243
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/mimi_decoder.mlmodelc/coremldata.bin",
+      "sha256" : "9d8644e2caad1513153ac28f1ba8090fcd2facdbd5d2621bf8016186fa932bf8",
+      "size" : 1777
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/mimi_decoder.mlmodelc/metadata.json",
+      "sha256" : "aaca1b55b078095e72ee4826a94297fc070526d9f4cd3507464e7f2afaa73376",
+      "size" : 16844
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/mimi_decoder.mlmodelc/model.mil",
+      "sha256" : "f7176b3b3d800de308ac01cb83d1f3e9b555e70b44d299efd4a21c9c27eecc16",
+      "size" : 107403
+    },
+    {
+      "path" : "tts/Models/pocket-tts/v2.1/english_2026-10/mimi_decoder.mlmodelc/weights/weight.bin",
+      "sha256" : "c93d182f9ad8c1042ec8302093aabb4e310d76616932dd12720e03b5d07f7c64",
+      "size" : 41768256
+    }
+  ],
+  "version" : "fluidaudio-0.18.5-2"
+}

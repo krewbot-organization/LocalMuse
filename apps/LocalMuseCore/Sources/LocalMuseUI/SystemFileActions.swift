@@ -21,8 +21,9 @@ struct SystemFileCopies: Sendable {
     /// Where a new copy of `name` goes; its folder is made.
     func place(_ name: String) throws -> URL {
         let dir = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let url = try ServerFileName.url(name, in: dir)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent(name.isEmpty ? "file" : name)
+        return url
     }
 
     /// Removes a copy with its folder; anything not a copy under `root` is left alone.

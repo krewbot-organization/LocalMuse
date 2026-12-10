@@ -86,7 +86,7 @@ public actor VoiceModelDownloader {
 
         let (data, response) = try await session.data(from: manifestURL)
         try Self.check(response)
-        let manifest = try JSONDecoder().decode(VoiceModelManifest.self, from: data)
+        let manifest = try Self.pinned(data)
         let root = folder.appendingPathComponent(manifest.version, isDirectory: true)
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -123,6 +123,21 @@ public actor VoiceModelDownloader {
         return root
     }
 
+    /// The served manifest, used only as this app pins it: something that isn't a manifest (a Wi-Fi sign-in page) is a
+    /// network error; another manifest, or another set's, needs a newer app.
+    static func pinned(_ data: Data, sha256 pin: String = VoiceModelSet.manifestSHA256, version: String = VoiceModelSet.version) throws -> VoiceModelManifest {
+        guard let manifest = try? JSONDecoder().decode(VoiceModelManifest.self, from: data) else { throw DownloadError.notManifest }
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard hash == pin, manifest.version == version, plainVersion(manifest.version) else { throw DownloadError.needsUpdate }
+        return manifest
+    }
+
+    /// A set's version as a folder name: letters, digits, `.`, `_` and `-`, no `..`, not starting with a dot.
+    static func plainVersion(_ v: String) -> Bool {
+        !v.isEmpty && !v.hasPrefix(".") && !v.contains("..")
+            && v.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
+    }
+
     /// A manifest path stays inside the set's folder ("../" or an absolute path is refused).
     static func safePath(_ path: String, in root: URL) -> URL? {
         guard !path.isEmpty, !path.hasPrefix("/"), !path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) else { return nil }
@@ -149,12 +164,14 @@ public actor VoiceModelDownloader {
     }
 
     enum DownloadError: Error {
-        case http(Int), corrupt(String), badManifest(String)
+        case http(Int), corrupt(String), badManifest(String), notManifest, needsUpdate
     }
 
     static func describe(_ error: Error) -> String {
         switch error {
         case DownloadError.http(let code): "The voice download failed (\(code)). It'll try again."
+        case DownloadError.notManifest: "The voice download couldn't reach KrewBot. It'll try again."
+        case DownloadError.needsUpdate: "Voice calls need a newer KrewBot. Update the app."
         case DownloadError.corrupt, DownloadError.badManifest: "The voice download was damaged. It'll start that file again."
         default: "The voice download stopped: \(error.localizedDescription)"
         }

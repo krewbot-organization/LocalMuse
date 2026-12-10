@@ -73,6 +73,7 @@ final class PhoneModel {
             assistants.add(test)
             // Screenshots with several assistants (KREWBOT_UI_TEST_EXTRA_SERVERS), as on the Mac.
             for extra in UITestServer.extraCredentials() { assistants.add(extra, activate: false) }
+            if let ask = UITestServer.ask { AppActions.shared.pending = .ask(ask) }
             return
         }
         if UITestServer.isOnboarding { return }

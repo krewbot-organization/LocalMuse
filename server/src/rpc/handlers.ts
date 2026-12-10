@@ -20,13 +20,13 @@ import { CONTEXT_CHOICES, DEFAULT_CONTEXT, localModelLimits } from "../runtime/l
 import { opencodeCompactPoint } from "../runtime/opencode/opencode-engine.ts";
 import { finishSetup } from "../settings/first-run.ts";
 import { drawAssistantName } from "../settings/assistant-names.ts";
-import { applyChange, submitSecret, undoChange } from "../settings/agent-settings.ts";
+import { applyChange, merge, submitSecret, undoChange, type SettingsChange } from "../settings/agent-settings.ts";
 import { removeAccount } from "../mcp/tools/configure.ts";
 import { RpcRouter } from "./router.ts";
 import { checkKeyProof } from "../relay/gate.ts";
 import { GUEST_OWNER_ONLY, GUEST_REMOVE_DEVICE, MAX_PAIRING_VALID_MS, SHARED_ADD_DEVICE } from "../devices/device-registry.ts";
 import { keyId } from "../relay/signed.ts";
-import { sharingWidened } from "../security/critical.ts";
+import { ownerOnlyChanges, sharingWidened } from "../security/critical.ts";
 import { ALPHA_FEATURES, alphaOn, FRIENDS_OFF, IDEAS_OFF, VOICE_CALLS_OFF } from "../settings/features.ts";
 import { checkGrant } from "../push/relay-push.ts";
 import { COMPACT_AT, modelName, type ModelUsage } from "../telemetry/usage.ts";
@@ -189,6 +189,13 @@ export function buildRouter(s: Services): RpcRouter {
     // On a hosted assistant a guest decides no owner-only card: removing a device (but its own).
     if (s.account.roleOf(device) === "guest" && a.kind === "devices" && s.approvals.argsOf(id)?.id !== device.id)
       throw RpcError.forbidden(GUEST_REMOVE_DEVICE);
+    // Nor a settings card that changes what only the owner changes, whoever's chat it's
+    // in: checked against the settings as they are now.
+    if (decision === "approve" && a.tool === "settings_update" && s.account.roleOf(device) === "guest") {
+      const change = s.approvals.argsOf(id) as SettingsChange | undefined;
+      const now = s.settings.file.value;
+      if (!change || ownerOnlyChanges(now, merge(now, change)).length) throw RpcError.forbidden(GUEST_OWNER_ONLY);
+    }
     if (fullAccess) ownerOnly(device);
     if (fullAccess && (decision !== "approve" || !a.offersFullAccess))
       throw RpcError.invalidParams("Only an approval that offers it can turn full access on");
@@ -389,7 +396,10 @@ export function buildRouter(s: Services): RpcRouter {
     s.devices.setPushAddress(device.id, { token, environment, topic, ...(relay ? { relay } : {}) });
     return { ok: true as const };
   });
-  r.on("push.setKey", async ({ keyId, teamId, key }) => {
+  // The push key, and Composio's key and sign-in below, are the assistant's own setup: its owner's. A guest still
+  // connects its own apps through the assistant's Composio.
+  r.on("push.setKey", async ({ keyId, teamId, key }, { device }) => {
+    ownerOnly(device);
     try {
       await s.settings.setApnsKey(key ? { keyId, teamId, pem: key } : undefined);
     } catch (err) {
@@ -710,8 +720,8 @@ export function buildRouter(s: Services): RpcRouter {
     s.notify("The passcode was reset on the server's machine.", "warning");
     return { info: s.info() };
   });
-  r.on("settings.undo", ({ messageId }) => {
-    undoChange(s, messageId);
+  r.on("settings.undo", ({ messageId }, { device }) => {
+    undoChange(s, messageId, device);
     return { info: s.info() };
   });
   // Request cards tell the agent when the user finishes them, so it can carry on (never with the values).
@@ -841,7 +851,10 @@ export function buildRouter(s: Services): RpcRouter {
     if (card) cardAdded(card, out.connector);
     return out;
   });
-  r.on("apps.setUpComposio", async () => s.connectors.setUpComposio());
+  r.on("apps.setUpComposio", async (_, { device }) => {
+    ownerOnly(device);
+    return s.connectors.setUpComposio();
+  });
   // Cards waiting for the Composio sign-in: once it works, each looks its app up; Composio may not have it.
   s.connectors.onComposioSignIn(() => {
     if (!s.connectors.composioSignedIn()) return;
@@ -874,11 +887,13 @@ export function buildRouter(s: Services): RpcRouter {
         .catch(() => undefined); // Still waiting; the card's button looks it up again when tapped.
     }
   });
-  r.on("apps.signOutComposio", async () => {
+  r.on("apps.signOutComposio", async (_, { device }) => {
+    ownerOnly(device);
     await s.connectors.signOutComposio();
     return { info: s.info() };
   });
-  r.on("apps.setComposioKey", async ({ key }) => {
+  r.on("apps.setComposioKey", async ({ key }, { device }) => {
+    ownerOnly(device);
     // A key is checked with Composio before it's kept (a wrong one used to leave More apps loading for ever).
     if (key) await s.connectors.checkComposioKey(key.trim());
     await s.settings.setComposioKey(key);

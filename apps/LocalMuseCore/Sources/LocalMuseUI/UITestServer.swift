@@ -43,6 +43,15 @@ public enum UITestServer {
         #endif
     }
 
+    /// A question handed over at launch as the "Ask KrewBot" intent hands it (KREWBOT_UI_TEST_ASK); nil otherwise.
+    public static var ask: String? {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_ASK"]
+        #else
+        nil
+        #endif
+    }
+
     /// Launched by a UI test of Settings → Plan (KREWBOT_UI_TEST_PLAN): the test server's assistant counts as hosted,
     /// and the account and the App Store are stand-ins (planAccount, planStore).
     public static var isPlan: Bool {

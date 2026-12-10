@@ -1,4 +1,17 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import type { Stats } from "node:fs";
 import { basename, extname, isAbsolute, join, normalize, resolve } from "node:path";
 import { z } from "zod";
@@ -28,8 +41,13 @@ export interface OutsideSandboxDeps {
   sandboxed: () => boolean;
   /** The same rules the guard applies to the agent's own commands: what's refused stays refused. */
   guard: () => GuardContext;
-  /** Where the command runs, and where "Use this file" copies a file to (under files/). */
+  /** The assistant's workspace: where "Use this file" copies a file to (under files/). */
   cwd: string;
+  /**
+   * Where approved commands run: each in an empty folder of its own in here, with its own temp folder. The agent
+   * can't write here (so it can't plant anything a command would pick up); no spaces in the path.
+   */
+  runDir: string;
   /**
    * Tells the agent in its chat (a hidden system message, so it carries on): the output of a long command, as the
    * person whose turn started it (`asker`, security #15), in a turn of theirs.
@@ -42,8 +60,13 @@ export interface OutsideSandboxDeps {
    * credential stores and persistence points. Undefined: none (tests, or the sandbox turned off).
    */
   profile?: () => string | undefined;
-  /** Runs a command in a login shell, outside the sandbox. Swappable in tests. */
-  run?: (command: string, cwd: string, profile?: string) => Promise<{ code: number; output: string; timedOut: boolean }>;
+  /** Runs a command in a login shell, outside the sandbox, with `env` added. Swappable in tests. */
+  run?: (
+    command: string,
+    cwd: string,
+    profile?: string,
+    env?: Record<string, string>,
+  ) => Promise<{ code: number; output: string; timedOut: boolean }>;
   /** How long the tool call waits before the output goes to a message instead (tests). */
   waitMs?: number;
 }
@@ -70,14 +93,21 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
     defineTool({
       name: OUTSIDE_SANDBOX_TOOL,
       title: "Run a command outside the sandbox",
-      description:
-        "Ask the user to run one shell command outside your sandbox: for anything the sandbox blocked (\"outside your sandbox\", or \"Operation not permitted\" on a path in the home folder), such as installing a tool (brew install …, npm install -g …, an app into /Applications), writing a file in ~/Documents or deleting a folder there, and for driving an app (osascript, which runs on KrewBot's side: an app set to Always runs with no card). With full access, only for what it still blocks: a startup file or git's global config (git config --global), deleting the user's files, or driving an app. The card lets the user allow this command once or turn full access on, with one tap on the Mac or the iPhone. To read a single file, use use_file instead. The forbidden list still applies. When it's approved, call this again with exactly the same arguments: it runs the command and returns its output.",
+      description: `Ask the user to run one shell command outside your sandbox: for anything the sandbox blocked ("outside your sandbox", or "Operation not permitted" on a path in the home folder), such as installing a tool (brew install …, npm install -g …, an app into /Applications), writing a file in ~/Documents or deleting a folder there, and for driving an app (osascript, which runs on KrewBot's side: an app set to Always runs with no card). With full access, only for what it still blocks: a startup file or git's global config (git config --global), deleting the user's files, or driving an app. It runs in an empty folder of its own, not your workspace: relative paths don't reach your workspace's files, so give full paths (${d.cwd}/…) or start with cd ${d.cwd} && …. The card lets the user allow this command once or turn full access on, with one tap on the Mac or the iPhone. To read a single file, use use_file instead. The forbidden list still applies. When it's approved, call this again with exactly the same arguments: it runs the command and returns its output.`,
       input: {
         command: z.string().min(1).max(2000).describe("The exact command, e.g. brew install whisper-cpp"),
         reason: z.string().min(1).max(300).describe("One line for the card: what it does and why"),
       },
       handler: async (ctx, { command, reason }): Promise<ToolResult> => {
-        const verdict = evaluate({ kind: "bash", command }, { ...d.guard(), sandboxRoots: undefined });
+        // Its own folder, one for each call (a run of the same command never empties another's still running): the
+        // same for this call's card, forbidden-list check and run (relative paths resolve alike).
+        const own = join(
+          d.runDir,
+          `${createHash("sha256").update(`${ctx.chatId}\n${command}`).digest("hex").slice(0, 16)}-${randomUUID().slice(0, 8)}`,
+        );
+        const dir = join(own, "work");
+        const guard = d.guard();
+        const verdict = evaluate({ kind: "bash", command }, { ...guard, cwd: dir, sandboxRoots: undefined });
         if (verdict.tier === "deny")
           return { text: `Refused: ${verdict.reason}. It's on the forbidden list, so no card can allow it.`, isError: true };
         const act = async (): Promise<ToolResult> => {
@@ -86,7 +116,14 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
             return { text: `Ran outside the sandbox: ${command} (${how}):\n${clip(r.output)}`, isError: r.code !== 0 || r.timedOut };
           };
           const asker = d.askerOf(ctx.chatId);
-          const running = run(command, d.cwd, d.profile?.());
+          const tmp = join(own, "tmp");
+          for (const f of [dir, tmp]) mkdirSync(f, { recursive: true, mode: 0o700 });
+          const running = run(command, dir, d.profile?.(), {
+            TMPDIR: tmp,
+            HOMEBREW_TEMP: tmp,
+            // git finds no repo above its folder, nor the workspace's own above a folder in it.
+            GIT_CEILING_DIRECTORIES: `${own}:${d.cwd}`,
+          }).finally(() => rmSync(own, { recursive: true, force: true }));
           const early = await Promise.race([running, Bun.sleep(d.waitMs ?? WAIT_MS).then(() => undefined)]);
           if (early) return report(early);
           void running.then((r) => d.tell(ctx.chatId, `[system] ${report(r).text}`, asker));
@@ -102,9 +139,9 @@ export function outsideSandboxTools(d: OutsideSandboxDeps) {
           ctx,
           OUTSIDE_SANDBOX_TOOL,
           { command, reason },
-          `Run outside the sandbox: ${command} (${reason})${runsWorkspaceScripts(command, d.cwd) ? `\n${WORKSPACE_SCRIPTS}` : ""}`,
+          `Run outside the sandbox: ${command} (${reason})${runsWorkspaceScripts(command, d.cwd, guard.policy.home, dir) ? `\n${WORKSPACE_SCRIPTS}` : ""}`,
           act,
-          outsideAsk(command, d.cwd) ?? { kind: "run-outside" },
+          outsideAsk(command, dir) ?? { kind: "run-outside" },
         );
       },
     }),
@@ -220,25 +257,41 @@ const PROJECT_FILES: Array<[RegExp, string[]]> = [
 
 /**
  * Whether a command run outside the sandbox would run scripts from the assistant's workspace: a project tool there
- * (npm install runs package.json's scripts, make the Makefile…) or a script file in it (./build.sh, sh x.sh).
- * A command that `cd`s somewhere first is checked in that folder.
+ * (npm install runs package.json's scripts, make the Makefile…), git in it (a repo's config runs hooks and
+ * fsmonitor), or a script file in it (./build.sh, sh x.sh). It starts in `from`; a command that `cd`s (or
+ * `pushd`es) somewhere is checked in that folder, and one given a folder (`-C`, `--prefix`) in that one. Judged by
+ * path, `~` and $HOME expanded.
  */
-export function runsWorkspaceScripts(command: string, workspace: string): boolean {
+export function runsWorkspaceScripts(command: string, workspace: string, home = "", from = workspace): boolean {
   const inside = (p: string) => p === workspace || p.startsWith(workspace + "/");
-  let dir = workspace;
+  const at = (base: string, p: string) => resolve(base, home ? expandHome(p, home) : p);
+  let dir = from;
   for (const c of parseShell(command).commands) {
     const words = c.split(" ");
-    if (words[0] === "cd") {
-      dir = resolve(dir, words.slice(1).join(" ") || "~");
+    if (words[0] === "cd" || words[0] === "pushd") {
+      dir = at(dir, words.slice(1).join(" ") || "~");
       continue;
     }
-    if (!inside(dir)) continue;
-    for (const [tool, files] of PROJECT_FILES) if (tool.test(c) && files.some((f) => existsSync(join(dir, f)))) return true;
+    let here = dir;
+    for (let i = 1; i < words.length; i++) {
+      const given = words[i] === "-C" || words[i] === "--prefix" ? words[i + 1] : /^--prefix=(.+)$/.exec(words[i]!)?.[1];
+      if (given) here = at(dir, given);
+    }
+    if (!inside(here)) {
+      // A script named by its path into the workspace, from anywhere.
+      const script = words
+        .slice(/^((ba|z|da)?sh|python3?|node|ruby|perl|bun|deno)$/.test(words[0]!) ? 1 : 0)
+        .find((w) => !w.startsWith("-"));
+      if (script?.includes("/") && inside(at(here, script)) && existsSync(at(here, script))) return true;
+      continue;
+    }
+    if (words[0] === "git") return true;
+    for (const [tool, files] of PROJECT_FILES) if (tool.test(c) && files.some((f) => existsSync(join(here, f)))) return true;
     // A script file: ./build.sh, sh build.sh, python setup.py, node x.js, or a path into the workspace.
     const runner = /^((ba|z|da)?sh|python3?|node|ruby|perl|bun|deno)$/.test(words[0]!);
     const script = runner ? words.slice(1).find((w) => !w.startsWith("-")) : words[0];
     if (!script) continue;
-    const path = resolve(dir, script);
+    const path = at(here, script);
     if ((runner || script.includes("/")) && inside(path) && existsSync(path)) return true;
   }
   return false;
@@ -271,12 +324,19 @@ function clip(s: string): string {
   return `${s.slice(0, half)}\n… (${s.length - MAX_OUTPUT} characters cut) …\n${s.slice(-half)}`;
 }
 
-async function runInLoginShell(command: string, cwd: string, profile?: string) {
+/**
+ * Run after the login profile (which sets the PATH: path_helper, the user's own files): only absolute PATH entries,
+ * `~/…` expanded. An empty or relative one (`.`, `node_modules/.bin`) would find programs in the folder it runs in.
+ */
+const ABSOLUTE_PATH = `p="$(printf '%s' "$PATH" | /usr/bin/awk -v h="$HOME" 'BEGIN { RS = ":" } { if (substr($0, 1, 2) == "~/") $0 = h substr($0, 2) } substr($0, 1, 1) == "/" { printf "%s%s", s, $0; s = ":" }')"; [ -n "$p" ] && PATH="$p"; unset p; export PATH`;
+
+async function runInLoginShell(command: string, cwd: string, profile?: string, env: Record<string, string> = {}) {
   // A login shell, so Homebrew and the user's PATH are there, as in their own Terminal (zsh on a Mac).
   const shell = existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh";
+  const script = `${ABSOLUTE_PATH}\n${command}`;
   // Outside the sandbox, but not with KrewBot.app's macOS permissions: those are for KrewBot's own Mac tools.
-  const argv = disclaimed(profile ? ["/usr/bin/sandbox-exec", "-p", profile, shell, "-lc", command] : [shell, "-lc", command]);
-  const p = Bun.spawn(lowPriority(argv), { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const argv = disclaimed(profile ? ["/usr/bin/sandbox-exec", "-p", profile, shell, "-lc", script] : [shell, "-lc", script]);
+  const p = Bun.spawn(lowPriority(argv), { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;

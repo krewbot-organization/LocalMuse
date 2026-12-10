@@ -2,7 +2,7 @@
 // the way the shell reads it, and what runs is rebuilt from the same words with the system's program.
 import { describe, expect, test } from "bun:test";
 import { homedir } from "node:os";
-import { plainCommand, plainSendHosts, readPlainSend, shellWords, unencryptedSites } from "../../src/vault/plain-send.ts";
+import { CURL_ARGS, plainConfig, plainSendHosts, readPlainSend, shellWords, unencryptedSites } from "../../src/vault/plain-send.ts";
 import { commandHosts, encodings } from "../../src/vault/vault.ts";
 
 const both = () => true;
@@ -69,11 +69,77 @@ describe("these aren't plain: a secret in them asks", () => {
   });
 });
 
-test("what runs is the checked words, each quoted, with the system program and no config file", () => {
-  const send = readPlainSend(`curl -s 'https://x.example/?a=1&b=*' -H "X-Token: {{vault:t}}" ~/f`, both)!;
-  expect(plainCommand(send, () => `'SECRET'`)).toBe(
-    `/usr/bin/curl -q --globoff '-s' 'https://x.example/?a=1&b=*' '-H' 'X-Token: ''SECRET' '${homedir()}/f'`,
+test("what runs is the checked words, in order (data last), in curl's config on stdin; no config file, no globbing", () => {
+  expect(CURL_ARGS).toEqual(["-q", "--globoff", "-K", "-"]); // -q first, or a .curlrc is read before it
+  const send = readPlainSend(
+    `curl -sS 'https://x.example/?a=1&b=*' -H "X-Token: {{vault:t}}" -o ~/f -d a=1 -d 'b="2"\\' -- x.example`,
+    both,
+  )!;
+  expect(plainConfig(send, () => 'SE"CR\nET')).toBe(
+    [
+      "silent",
+      "show-error",
+      `url = "https://x.example/?a=1&b=*"`,
+      `header = "X-Token: SE\\"CR\\nET"`,
+      `output = "${homedir()}/f"`,
+      `url = "x.example"`,
+      `data = "a=1"`,
+      `data = "b=\\"2\\"\\\\"`,
+      "",
+    ].join("\n"),
   );
+});
+
+test("a leading ~/ is the agent's home, which a hosted machine's server doesn't share", () => {
+  const send = readPlainSend(`curl -s -o ~/out.json https://x.example/`, both, "/data/home")!;
+  expect(plainConfig(send, () => "")).toContain(`output = "/data/home/out.json"`);
+});
+
+// curl's config comes on stdin: an option that reads stdin isn't plain.
+test("options that read stdin aren't plain", () => {
+  for (const c of [
+    `curl -d @- -H 'X: {{vault:k}}' https://site.com/`,
+    `curl --data-binary @/dev/stdin -H 'X: {{vault:k}}' https://site.com/`,
+    `curl --json @- -H 'X: {{vault:k}}' https://site.com/`,
+    `curl --data-urlencode name@- -H 'X: {{vault:k}}' https://site.com/`,
+    `curl -G --url-query @/dev/fd/0 -H 'X: {{vault:k}}' https://site.com/`,
+    `curl -F 'x=<-' -H 'X: {{vault:k}}' https://site.com/`,
+    `curl -F 'x=@-;type=text/plain' -H 'X: {{vault:k}}' https://site.com/`,
+    `curl -T - -H 'X: {{vault:k}}' https://site.com/`,
+    `curl -sT /proc/self/fd/0 -H 'X: {{vault:k}}' https://site.com/`,
+  ])
+    expect(hosts(c)).toBeUndefined();
+  // A file named like it, or the text itself, still is.
+  expect(hosts(`curl -d @-file -d 'x=@-' --data-urlencode 'n=@-' -H 'X: {{vault:k}}' https://site.com/`)).toEqual(["site.com"]);
+});
+
+// curl reads a data file while it reads its config: every other line goes first, and a data line with a value never
+// comes after one read from a file.
+test("data lines go last, and none with a value after one read from a file", () => {
+  const config = (c: string) => plainConfig(readPlainSend(c, both)!, () => "SECRET");
+  expect(config(`curl -d @x --data-binary @/proc/thread-self/fd/0 -H 'X: {{vault:k}}' https://site.com/ -G --url-query q=1`)).toBe(
+    [
+      `header = "X: SECRET"`,
+      `url = "https://site.com/"`,
+      "get",
+      `data = "@x"`,
+      `data-binary = "@/proc/thread-self/fd/0"`,
+      `url-query = "q=1"`,
+      "",
+    ].join("\n"),
+  );
+  for (const c of [
+    `curl -d @x -d 'k={{vault:k}}' https://site.com/`,
+    `curl -d @/dev//stdin -H 'X: 1' --data-raw '{{vault:k}}' https://site.com/`,
+    `curl --data-binary @/proc/thread-self/fd/0 --json '{"k":"{{vault:k}}"}' https://site.com/`,
+    `curl --json @x --data-urlencode 'k={{vault:k}}' https://site.com/`,
+    `curl --data-urlencode k@x -d 'k={{vault:k}}' https://site.com/`,
+    `curl -G --url-query +k@x --url-query 'k={{vault:k}}' https://site.com/`,
+  ])
+    expect(hosts(c)).toBeUndefined();
+  // Before the file, or a file's contents with no value after: plain.
+  expect(hosts(`curl -d 'k={{vault:k}}' -d @x https://site.com/`)).toEqual(["site.com"]);
+  expect(hosts(`curl --data-urlencode 'k=a@b' -d 'k={{vault:k}}' https://site.com/`)).toEqual(["site.com"]);
 });
 
 test("the shell's reading: quotes, escapes, continuations, an empty word", () => {
@@ -125,10 +191,6 @@ describe("second pass: still not plain, or not where it looks", () => {
     expect(hosts(`curl -L -u {{vault:l.username}}:{{vault:l.password}} https://bank.example.com/`)).toEqual(["bank.example.com"]);
     expect(hosts(`curl -s 'https://{{vault:t}}@api.github.com/x'`)).toEqual(["api.github.com"]);
     expect(hosts(`curl -s -w '%{http_code}' -o out https://site.com/`)).toEqual(["site.com"]);
-  });
-
-  test("curl runs without globbing", () => {
-    expect(plainCommand(readPlainSend(`curl https://x.example/`, both)!, () => "")).toBe(`/usr/bin/curl -q --globoff 'https://x.example/'`);
   });
 });
 

@@ -24,6 +24,22 @@ export function guardPluginDir(paths: Paths): string {
   return join(paths.dataDir, "opencode-guard");
 }
 
+/**
+ * The results of plain vault sends (vault/plain-run.ts), masked: the server's, which the engine user reads (the
+ * command in place of the agent's prints one) but never writes, like the guard plugin's folder.
+ */
+export function plainRunDir(paths: Paths): string {
+  return join(paths.dataDir, "vault-runs");
+}
+
+/**
+ * OpenCode's global config folder (its OPENCODE_CONFIG_DIR, where it loads plugins and an opencode.json from): the
+ * server's and empty, locked like the guard plugin's, so nothing the agent writes loads in a later OpenCode.
+ */
+export function opencodeConfigDir(paths: Paths): string {
+  return join(paths.dataDir, "opencode-config");
+}
+
 /** A script that runs `binary` as `user`, keeping the environment the server gives it. */
 export function engineWrapper(paths: Paths, binary: string, user: string): string {
   const name = binary.split("/").pop()!;
@@ -60,15 +76,15 @@ export function shareWithEngine(paths: Paths, gid: number): void {
   }
   mkdirSync(engineHome(paths), { recursive: true });
   for (const dir of [paths.userDir, paths.engineState, paths.run, engineHome(paths)]) shareTree(dir, gid);
-  // Read-only for the engine user; setgid, so the plugin rewritten before each start stays readable to it.
-  const plugin = guardPluginDir(paths);
-  if (existsSync(plugin)) {
-    chownSync(plugin, process.getuid!(), gid);
-    if (Bun.spawnSync([systemBin("chmod"), "2750", plugin]).exitCode !== 0)
-      throw new Error(`Couldn't share ${plugin} with the engine user`);
-    for (const f of readdirSync(plugin)) {
-      chownSync(join(plugin, f), process.getuid!(), gid);
-      chmodSync(join(plugin, f), 0o640);
+  // Read-only for the engine user; setgid, so the plugin rewritten before each start (and each send's result) stays
+  // readable to it.
+  for (const dir of [guardPluginDir(paths), plainRunDir(paths), opencodeConfigDir(paths)]) {
+    if (!existsSync(dir)) continue;
+    chownSync(dir, process.getuid!(), gid);
+    if (Bun.spawnSync([systemBin("chmod"), "2750", dir]).exitCode !== 0) throw new Error(`Couldn't share ${dir} with the engine user`);
+    for (const f of readdirSync(dir)) {
+      chownSync(join(dir, f), process.getuid!(), gid);
+      chmodSync(join(dir, f), 0o640);
     }
   }
 }

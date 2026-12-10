@@ -17,6 +17,7 @@
 // "banned" the relay banned this Mac, "moved" moved off the Mac that joined (a route: codes are made), "real" the
 // real status (no relay, so pairing.localOnly makes the code). ":<seconds>" goes back to the real status after
 // that long (a later state cancels it).
+// "passcodeset:<4 digits>" sets the passcode (the app locking every time it opens); "passcodereset" forgets it.
 // "sleepmac:<text>" streams <text> slowly while the Mac running it goes to sleep and, 45 s later, wakes
 // (system.willSleep / system.didWake). --phone pairs an iPhone too (`phoneToken`), for tests that run as one.
 // --first-run leaves setup undone (the apps show the first run); --container runs it as a server with no Mac
@@ -213,6 +214,19 @@ t.fake.fallback = (req) => {
     clearTimeout(relayTimer);
     if (seconds) relayTimer = setTimeout(() => (relayOverride = undefined), Number(seconds) * 1000);
     return { text: `Relay state: ${state}.` };
+  }
+  // "passcodeset:<4 digits>" sets the passcode, the app locking every time it opens; "passcodereset" forgets it, as
+  // `krewbot passcode reset` on the host does (the app lock UI test's setup and cleanup).
+  const passcode = lastText.match(/passcodeset:(\d{4})/);
+  if (passcode) {
+    t.app.services.settings.file.update((d) => void (d.appLock = { afterMinutes: 0 }));
+    void t.host.call("passcode.set", { code: passcode[1]! });
+    return { text: "The passcode is set." };
+  }
+  if (lastText.includes("passcodereset")) {
+    t.app.services.settings.file.update((d) => void delete d.appLock);
+    void t.host.call("passcode.reset", {});
+    return { text: "The passcode is forgotten." };
   }
   // A worker: the chat's agent starts one; its brief streams back slowly, so it runs a while.
   // "workerpush:" too, whose worker runs `git push`, which asks first (its card shows in this chat).

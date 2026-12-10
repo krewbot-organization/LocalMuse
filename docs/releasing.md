@@ -81,7 +81,7 @@ The update server (`updates/`, the `krewbot-updates` Worker and R2 bucket) serve
 | `/beta/KrewBot.dmg`, `/prod/KrewBot.dmg` | the channel's download link (dev's is the GitHub pre-release) |
 | `/dmg/KrewBot-vX.Y.Z.dmg` | each released version, uploaded once, never changed |
 | `/models/llm/dev/`, `/models/llm/beta/`, `/models/llm/prod/` | each channel's list of models to run on a Mac: `manifest.json` and its signature `manifest.json.sig` (below) |
-| `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent) |
+| `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent); the apps use only the manifest whose SHA-256 they pin (`VoiceModelSet.manifestSHA256`, its copy in `updates/models/<set>/`), so a new set ships with the app release that pins it |
 | `/models/llm/<file>.gguf` | "Run on this Mac"'s model weights, uploaded once and never changed (published separately with the list, below) |
 | `/llama/<build>/llama-server-macos-arm64.tar.gz` | the llama-server the Mac app bundles, built once by the `llama-build` workflow and never changed ("llama-server", below) |
 
