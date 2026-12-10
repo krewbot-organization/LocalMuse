@@ -174,19 +174,29 @@ describe("reading a manifest", () => {
           model("d", { file: "d-00001-of-00002.gguf", parts: [part("d-00002-of-00002.gguf", { sha256: "nope" })] }),
           model("e", { file: "e-00001-of-00002.gguf", parts: [] }),
           model("f", { file: "a-00002-of-00002.gguf" }),
+          model("g", { file: "g-00001-of-00002.gguf", parts: [part("g-00002-of-00002.gguf", { gpu: false })] }),
+          model("h", { file: "h-00001-of-00002.gguf", parts: [part("h-00002-of-00002.gguf", { gpu: "no" })] }),
         ],
         tiers: [],
       },
       "1.2.0",
     );
-    expect(list!.models.map((m) => [m.id, m.parts?.map((p) => p.file)])).toEqual([["a", ["a-00002-of-00002.gguf"]]]);
+    expect(list!.models.map((m) => [m.id, m.parts?.map((p) => p.file)])).toEqual([
+      ["a", ["a-00002-of-00002.gguf"]],
+      ["g", ["g-00002-of-00002.gguf"]],
+    ]);
     expect(totalBytes(list!.models[0]!)).toBe(1500);
+    // A part kept off the GPU still downloads (disk) but isn't in the fit: 1000 bytes of weights and 2 x 1 token.
+    const [a, g] = list!.models;
+    const hw = { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 1000 + 2 * (a!.bytesPerToken ?? BYTES_PER_TOKEN) };
+    expect([g!.parts![0]!.gpu, totalBytes(g!), fits(a!, hw, 1), fits(g!, hw, 1)]).toEqual([false, 1500, false, true]);
     expect(problems).toEqual([
       "models[1] (b): file: a split model's first file, ...-00001-of-00002.gguf",
       "models[2] (c): parts[0].file: c-00002-of-00003.gguf",
       "models[3] (d): parts[0].sha256: 64 lowercase hex digits",
       "models[4] (e): parts: a list of 1 to 63 files",
       "models[5] (f): file: another entry has it",
+      "models[7] (h): parts[0].gpu: true or false",
     ]);
     // An app from before parts reads only the first file: the split models in the built-in list are for newer apps.
     for (const m of BUILT_IN.models.filter((x) => x.parts)) expect(compareVersions(m.minApp!, "1.2.6")).toBe(1);
@@ -247,8 +257,7 @@ describe("reading a manifest", () => {
       // Measured: peak GPU memory with both 64K slots filled, less the file, over 2 x 64K tokens.
       ["inkling-2-mini-q3", 62_430],
       ["inkling-2-mini", 61_088],
-      // From its GGUF (10 full-attention layers x 2 KV heads x 256 x 2 x 2 bytes + 7520): no fit measured.
-      ["qwen4-35b-a3b", 28_000],
+      ["qwen4-35b-a3b", 30_954],
     ]);
   });
 

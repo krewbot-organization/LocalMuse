@@ -42,6 +42,8 @@ export interface ModelPart {
   file: string;
   sha256: string;
   sizeBytes: number;
+  /** false: llama-server keeps it in CPU memory (e.g. an n-gram table), so the fit check leaves it out. */
+  gpu?: false;
 }
 
 /** Sampling and reasoning for llama-server: known keys only, each range-checked (manifest.ts), never raw flags. */
@@ -62,8 +64,10 @@ export const modelFiles = (m: LocalModelSpec): ModelPart[] => [
   { file: m.file, sha256: m.sha256, sizeBytes: m.sizeBytes },
   ...(m.parts ?? []),
 ];
-/** All its files' bytes: what a download takes on disk and what the fit check counts. */
+/** All its files' bytes: what a download takes on disk. */
 export const totalBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => n + f.sizeBytes, 0);
+/** The bytes of its files that go on the GPU: what the fit check counts. */
+const gpuBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => n + (f.gpu === false ? 0 : f.sizeBytes), 0);
 
 /** llama-server's flags for a model's settings (and the older `reasoning`). */
 export function settingsArgs(m: LocalModelSpec): string[] {
@@ -219,6 +223,6 @@ export function recommended(list: ModelList, hw: Hardware): Recommendation | und
  * bigger one swaps and freezes the Mac.
  */
 export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
-  totalBytes(m) + context * m.slots * (m.bytesPerToken ?? BYTES_PER_TOKEN) <= hw.gpuLimitBytes;
+  gpuBytes(m) + context * m.slots * (m.bytesPerToken ?? BYTES_PER_TOKEN) <= hw.gpuLimitBytes;
 /** The tier's pick or a smaller one; a bigger one that fits gets a warning. */
 export const advised = (m: LocalModelSpec, hw: Hardware) => m.minMemoryGB <= hw.memoryGB;
