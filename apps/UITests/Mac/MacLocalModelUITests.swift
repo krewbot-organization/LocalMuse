@@ -44,6 +44,8 @@ final class MacLocalModelUITests: XCTestCase {
         let row = app.descendants(matching: .any)["settings.model"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.click()
+        // With --new-pick this Mac's model is already in use, so Recommended / Advanced shows before and after.
+        let onThisMac = app.descendants(matching: .any)["localModel.mode"].waitForExistence(timeout: 3)
         app.buttons["model.change"].click()
         app.waitFor("How KrewBot reaches a model")
         let tile = app.buttons["Run on this Mac"].firstMatch
@@ -51,8 +53,8 @@ final class MacLocalModelUITests: XCTestCase {
         tile.click()
         app.waitFor("Private and free: the model runs on this Mac.")
         app.buttons["Cancel"].click()
-        // Another provider in use: no Recommended / Advanced.
-        XCTAssertFalse(app.descendants(matching: .any)["localModel.mode"].exists)
+        // Cancelled: the provider in use is unchanged, so Recommended / Advanced shows only if it already did.
+        XCTAssertEqual(app.descendants(matching: .any)["localModel.mode"].exists, onThisMac)
     }
 
     /// Run on this Mac, Recommended: what it runs, its one line and the newer pick downloading in the background;

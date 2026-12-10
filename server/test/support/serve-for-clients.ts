@@ -90,6 +90,8 @@ if (newPick) {
 }
 const seedBrowser = process.env.KREWBOT_SEED_BROWSER === "1";
 const t = await startTestServer({
+  // The stand-in llama-server is a bun script, which macOS's sandbox for llama-server won't start.
+  ...(process.argv.includes("--mac-model") ? { sandbox: false } : {}),
   onMac: !process.argv.includes("--container"),
   // A tailnet listener, reached by TailnetRouteTests' stand-in for the Tailscale helper.
   tailnet: process.argv.includes("--tailnet"),
