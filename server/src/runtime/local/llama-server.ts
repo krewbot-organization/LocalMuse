@@ -7,7 +7,7 @@ import { logger } from "../../core/log.ts";
 import { lowPriority } from "../../core/low-priority.ts";
 import { systemBin } from "../../core/system-bin.ts";
 import { modelServerProfile } from "../../permissions/sandbox.ts";
-import type { LocalModelSpec } from "./models.ts";
+import { settingsArgs, type LocalModelSpec } from "./models.ts";
 
 const log = logger("llama-server");
 /** A big model takes a while to map and warm up. */
@@ -36,6 +36,7 @@ export async function startLlama(o: {
   model: LocalModelSpec;
   /** Tokens per conversation. */
   context: number;
+  /** The model's (first) file: llama-server finds a split model's other parts beside it. */
   file: string;
   slotsDir: string;
   /** Where its sandbox profile is written; undefined: no sandbox (not macOS, or tests). */
@@ -52,7 +53,8 @@ export async function startLlama(o: {
     "--port",
     String(port),
     "--jinja",
-    ...(o.model.reasoning ? ["--reasoning", o.model.reasoning] : []),
+    // The model's tested sampling and reasoning (the list's settings): llama-server's defaults when it has none.
+    ...settingsArgs(o.model),
     // llama-server splits the context across its slots: each conversation gets `context`.
     "-c",
     String(o.context * o.model.slots),

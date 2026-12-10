@@ -7,7 +7,7 @@ import { logger } from "../../core/log.ts";
 import { RpcError } from "../../core/errors.ts";
 import { VERSION } from "../../core/version.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
-import { download, LowDiskError, sha256File, WordsError } from "./download.ts";
+import { downloadModel, LowDiskError, sha256File, WordsError } from "./download.ts";
 import { LocalGate, type GateTarget } from "./gate.ts";
 import { startLlama, stopLeftover, type Loaded } from "./llama-server.ts";
 import { LocalModelCatalog, manifestUrl, RETRY_MAX_MS, RETRY_MS, sameFile, type Followed } from "./manifest.ts";
@@ -20,10 +20,12 @@ import {
   hardware,
   localModels,
   MIN_MEMORY_GB,
+  modelFiles,
   modelUrl,
   recommended,
   SMALL_MAC_MIN_MEMORY_GB,
   SMALL_MAC_UNAVAILABLE,
+  totalBytes,
   UNAVAILABLE,
   type Hardware,
   type LocalModelSpec,
@@ -146,7 +148,7 @@ export class LocalModel {
       // is to show.
       url: () => (d.active() || this.canRun() ? manifestUrl(d.channel) : undefined),
       ...(d.manifestKey ? { publicKeys: [d.manifestKey] } : {}),
-      downloaded: (m) => existsSync(this.file(m)) || existsSync(`${this.file(m)}.part`),
+      downloaded: (m) => this.anyHere(m),
       inUse: () => (d.active() ? this.chosenId() : undefined),
       changed: () => {
         // A newer list revoked the loaded model's file: it stops now.
@@ -298,7 +300,7 @@ export class LocalModel {
       ? undefined
       : this.models()
           .filter((m) => existsSync(this.file(m)) && !this.revoked(m) && fits(m, this.hw, this.d.context()))
-          .sort((a, b) => a.sizeBytes - b.sizeBytes)
+          .sort((a, b) => totalBytes(a) - totalBytes(b))
           .at(-1);
     this.follow(here ? { model: here, context: this.d.context() } : p);
   }
@@ -362,7 +364,10 @@ export class LocalModel {
     this.upgradeProblem = undefined;
     if (!next) return;
     const f = this.catalog.auto.following;
-    if (!keepPart && (!f || !sameFile(f, next))) rmSync(join(this.dir, `${next.file}.part`), { force: true });
+    if (!keepPart && (!f || !sameFile(f, next))) {
+      const m = this.models().find((x) => sameFile(x, next));
+      for (const file of m ? modelFiles(m).map((x) => x.file) : [next.file]) rmSync(join(this.dir, `${file}.part`), { force: true });
+    }
     this.catalog.setAuto({ next: undefined });
     this.notify();
   }
@@ -407,9 +412,8 @@ export class LocalModel {
     this.notify();
     try {
       mkdirSync(this.dir, { recursive: true });
-      await download(modelUrl(m), this.file(m), {
-        sha256: m.sha256,
-        size: m.sizeBytes,
+      await downloadModel(modelFiles(m), this.dir, {
+        url: (file) => modelUrl(m, process.env, file),
         signal: abort.signal,
         onProgress: (received) => {
           bg.received = received;
@@ -459,8 +463,11 @@ export class LocalModel {
     const { origins, following, next } = this.catalog.auto;
     if (origins?.[r.sha256] !== "auto") return;
     if ([following, next, this.loaded?.spec].some((x) => x && sameFile(x, r))) return;
-    rmSync(join(this.dir, r.file), { force: true });
-    rmSync(join(this.dir, `${r.file}.part`), { force: true });
+    const m = this.models().find((x) => sameFile(x, r));
+    for (const file of m ? modelFiles(m).map((x) => x.file) : [r.file]) {
+      rmSync(join(this.dir, file), { force: true });
+      rmSync(join(this.dir, `${file}.part`), { force: true });
+    }
     this.catalog.unapprove(r.sha256);
     log.info("Recommended: deleted a model it no longer runs", { file: r.file });
     this.notify();
@@ -490,8 +497,24 @@ export class LocalModel {
     this.catalog.settingsSeen = undefined;
   }
 
+  /** The model's file (a split model's first): there only once the whole model is (downloadModel writes it last). */
   private file(m: LocalModelSpec) {
     return join(this.dir, m.file);
+  }
+
+  /** Any of the model's files, or a download of one, is on this Mac. */
+  private anyHere(m: LocalModelSpec) {
+    return modelFiles(m).some((f) => existsSync(join(this.dir, f.file)) || existsSync(join(this.dir, `${f.file}.part`)));
+  }
+
+  /** The bytes of the model on this Mac, whole files and part files. */
+  private bytesHere(m: LocalModelSpec) {
+    let n = 0;
+    for (const f of modelFiles(m)) {
+      const path = join(this.dir, f.file);
+      n += existsSync(path) ? f.sizeBytes : existsSync(`${path}.part`) ? statSync(`${path}.part`).size : 0;
+    }
+    return n;
   }
 
   info(): LocalModelInfo {
@@ -511,7 +534,7 @@ export class LocalModel {
       models: this.models().map((m) => ({
         id: m.id,
         name: m.name,
-        sizeBytes: m.sizeBytes,
+        sizeBytes: totalBytes(m),
         minMemoryGB: m.minMemoryGB,
         downloaded: existsSync(this.file(m)),
         fits: fits(m, this.hw, this.d.context()),
@@ -553,13 +576,12 @@ export class LocalModel {
     const next = this.catalog.auto.next;
     const m = next && this.models().find((x) => sameFile(x, next));
     if (!m) return {};
-    const part = `${this.file(m)}.part`;
-    const received = existsSync(this.file(m)) ? m.sizeBytes : (this.bg?.received ?? (existsSync(part) ? statSync(part).size : 0));
+    const received = existsSync(this.file(m)) ? totalBytes(m) : (this.bg?.received ?? this.bytesHere(m));
     return {
       upgrade: {
         modelId: m.id,
         received,
-        total: m.sizeBytes,
+        total: totalBytes(m),
         ...(this.bg ? { downloading: true } : {}),
         ...(this.upgradeProblem ? { problem: this.upgradeProblem } : {}),
       },
@@ -680,13 +702,17 @@ export class LocalModel {
       if (downloading) await this.download(m, signal);
       downloading = false;
       this.set("loading");
-      // Checked before every load: a changed file never runs.
-      const sum = await sha256File(this.file(m));
-      signal.throwIfAborted();
-      if (sum !== m.sha256) {
-        rmSync(this.file(m), { force: true });
-        this.catalog.unapprove(m.sha256);
-        throw new WordsError("The model file was damaged, so it was deleted. Choose the model again to download it.");
+      // Checked before every load (each part of a split model): a changed file never runs.
+      for (const f of modelFiles(m)) {
+        const sum = await sha256File(join(this.dir, f.file));
+        signal.throwIfAborted();
+        if (sum !== f.sha256) {
+          rmSync(join(this.dir, f.file), { force: true });
+          // Without its first file the model counts as not downloaded: the next try fetches what's missing.
+          rmSync(this.file(m), { force: true });
+          this.catalog.unapprove(m.sha256);
+          throw new WordsError("The model file was damaged, so it was deleted. Choose the model again to download it.");
+        }
       }
       const llama = await startLlama({
         binary: this.d.binary!,
@@ -743,19 +769,18 @@ export class LocalModel {
 
   /** Chosen by the person in Settings → Model, or its download already under way (a part file). */
   private mayDownload(m: LocalModelSpec) {
-    return this.catalog.approved(m.sha256) || existsSync(`${this.file(m)}.part`);
+    return this.catalog.approved(m.sha256) || modelFiles(m).some((f) => existsSync(join(this.dir, `${f.file}.part`)));
   }
 
   private async download(m: LocalModelSpec, signal: AbortSignal) {
     const startedAt = this.now();
-    this.progress = { modelId: m.id, received: 0, total: m.sizeBytes, startedAt, startedFrom: 0 };
+    this.progress = { modelId: m.id, received: 0, total: totalBytes(m), startedAt, startedFrom: 0 };
     this.set("downloading");
     // On any network: the card's size and time say what it takes. Without room it ends in NO_ROOM, tried again
     // with the next message.
     try {
-      await download(modelUrl(m), this.file(m), {
-        sha256: m.sha256,
-        size: m.sizeBytes,
+      await downloadModel(modelFiles(m), this.dir, {
+        url: (file) => modelUrl(m, process.env, file),
         signal,
         onProgress: (received, total) => {
           const p = this.progress!;
@@ -802,8 +827,10 @@ export class LocalModel {
       p.abort.abort();
       await p.promise.catch(() => {});
     }
-    rmSync(this.file(m), { force: true });
-    rmSync(`${this.file(m)}.part`, { force: true });
+    for (const f of modelFiles(m)) {
+      rmSync(join(this.dir, f.file), { force: true });
+      rmSync(join(this.dir, `${f.file}.part`), { force: true });
+    }
     this.catalog.unapprove(m.sha256);
     this.d.changed();
   }

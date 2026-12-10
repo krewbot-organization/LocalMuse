@@ -21,11 +21,16 @@ function run(...args: string[]) {
 
 test("the repo's list: every entry read, no channel or serial, a source for each file", () => {
   const ok = run("check", write("repo.json", builtIn));
-  expect([ok.code, ok.out.trim().split("\n").length]).toEqual([0, builtIn.models.length]);
+  // One line per file: a split model's parts each have theirs (the R2 checks read every one).
+  const files = builtIn.models.reduce((n, m) => n + 1 + ((m as { parts?: unknown[] }).parts?.length ?? 0), 0);
+  expect([ok.code, ok.out.trim().split("\n").length]).toEqual([0, files]);
   const stamped = run("check", write("stamped.json", { ...builtIn, channel: "dev", serial: 1 }));
   expect([stamped.code, stamped.err]).toEqual([1, expect.stringContaining("stamped by CI")]);
   const sources = JSON.parse(run("sources", write("repo.json", builtIn)).out) as Array<{ file: string; url: string }>;
-  expect(sources.map((s) => s.file)).toEqual(builtIn.models.map((m) => m.file));
+  // Every file, a split model's parts too, each from its own source.
+  expect(sources.map((s) => s.file)).toEqual(
+    builtIn.models.flatMap((m) => [m.file, ...((m as { parts?: Array<{ file: string }> }).parts ?? []).map((p) => p.file)]),
+  );
   expect(sources.every((s) => s.url.startsWith("https://huggingface.co/"))).toBe(true);
 });
 

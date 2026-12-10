@@ -3,7 +3,7 @@
 import { createReadStream, existsSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 /** Free space kept on top of the model. */
 export const DISK_HEADROOM = 2 * 2 ** 30;
@@ -92,4 +92,46 @@ export async function download(
     throw new WordsError("The downloaded model didn't match its checksum; it was deleted. Try again.");
   }
   renameSync(part, dest);
+}
+
+/** A model's file, or one part of a split model. */
+export interface ModelFile {
+  file: string;
+  sha256: string;
+  sizeBytes: number;
+}
+
+/**
+ * Every file of a model into `dir`, each resumed and checked as download() does, with progress over all of them. The
+ * parts after the first come first and the first file last, so once it's there the whole model is. Room on the disk
+ * is checked for all that's left before anything starts.
+ */
+export async function downloadModel(
+  files: ModelFile[],
+  dir: string,
+  o: {
+    url(file: string): string;
+    signal: AbortSignal;
+    onProgress(received: number, total: number): void;
+    free?: (dir: string) => number;
+  },
+): Promise<void> {
+  const [first, ...rest] = files;
+  if (!first) return;
+  const opts = (f: ModelFile) => ({ sha256: f.sha256, size: f.sizeBytes, signal: o.signal, ...(o.free ? { free: o.free } : {}) });
+  if (!rest.length) return download(o.url(first.file), join(dir, first.file), { ...opts(first), onProgress: o.onProgress });
+  const total = files.reduce((n, f) => n + f.sizeBytes, 0);
+  const here = (f: ModelFile) => existsSync(join(dir, f.file));
+  const partial = (f: ModelFile) => (existsSync(join(dir, `${f.file}.part`)) ? statSync(join(dir, `${f.file}.part`)).size : 0);
+  const left = files.reduce((n, f) => n + (here(f) ? 0 : f.sizeBytes - partial(f)), 0);
+  if ((o.free ?? freeBytes)(dir) < left + DISK_HEADROOM) throw new LowDiskError(left + DISK_HEADROOM);
+  let done = 0;
+  for (const f of [...rest, first]) {
+    if (f !== first && here(f)) {
+      done += f.sizeBytes;
+      continue;
+    }
+    await download(o.url(f.file), join(dir, f.file), { ...opts(f), onProgress: (received) => o.onProgress(done + received, total) });
+    done += f.sizeBytes;
+  }
 }

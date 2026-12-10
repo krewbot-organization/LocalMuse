@@ -14,6 +14,7 @@ import {
   LOCAL_MODELS,
   chipClass,
   type Chip,
+  settingsArgs,
   recommended,
   SMALL_MAC_UNAVAILABLE,
   UNAVAILABLE,
@@ -27,7 +28,7 @@ import {
   UNREACHABLE,
 } from "../../src/runtime/local/local-model.ts";
 import { startLlama } from "../../src/runtime/local/llama-server.ts";
-import { download, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
+import { download, downloadModel, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
 import { LocalGate } from "../../src/runtime/local/gate.ts";
 import { lineDiff } from "../../src/memory/snapshot.ts";
 import { opencodeProviderConfig } from "../../src/runtime/opencode/opencode-engine.ts";
@@ -46,6 +47,7 @@ describe("tiers", () => {
   test("each Mac gets the biggest pick of its tier that fits; bigger ones fit or not, never advised", () => {
     // No chip known (and older apps, which read the tiers): by memory alone; 16 GB gets none.
     const picks = [16, 18, 24, 32, 36, 48, 64, 128].map((gb) => recommended(BUILT_IN, mac(gb))?.model.id);
+    // Qwen4 35B counted whole (both its files) fits from 64 GB.
     expect(picks).toEqual([
       undefined,
       "qwen3.5-9b",
@@ -53,13 +55,13 @@ describe("tiers", () => {
       "gpt-oss-20b",
       "gpt-oss-20b",
       "gpt-oss-20b",
-      "gpt-oss-20b",
-      "gpt-oss-20b",
+      "qwen4-35b-a3b",
+      "qwen4-35b-a3b",
     ]);
     const tiersOnly = { ...BUILT_IN, recommended: undefined };
     expect([16, 18, 24, 32, 36, 48, 64, 128].map((gb) => recommended(tiersOnly, mac(gb))?.model.id)).toEqual(picks);
-    // 64 GB and up: Muse Glimmer 30B only (Qwen 3.8 27B was dropped).
-    expect(LOCAL_MODELS.filter((m) => m.minMemoryGB === 64).map((m) => m.id)).toEqual(["muse-glimmer-30b"]);
+    // Advised from 64 GB: Muse Glimmer 30B (Qwen 3.8 27B was dropped) and Qwen4 35B (both its files counted).
+    expect(LOCAL_MODELS.filter((m) => m.minMemoryGB === 64).map((m) => m.id)).toEqual(["muse-glimmer-30b", "qwen4-35b-a3b"]);
     expect(recommended(BUILT_IN, mac(8))).toBeUndefined();
     expect(recommended(BUILT_IN, mac(24))?.model.sizeBytes).toBe(5_680_522_464);
     const gemma = LOCAL_MODELS.find((m) => m.minMemoryGB === 32)!;
@@ -71,7 +73,7 @@ describe("tiers", () => {
     for (const m of LOCAL_MODELS) expect([m.id, m.sha256, m.slots]).toEqual([m.id, expect.stringMatching(/^[0-9a-f]{64}$/), 2]);
   });
 
-  test("by chip class: Max gets Inkling 2 Mini (Q3 at 32 GB, Q4 at 36, 128K from 48), Ultra Q4 128K, base and Pro by memory", () => {
+  test("by chip class: Max gets Inkling 2 Mini (Q3 at 32 GB, Q4 at 36, 128K from 48), Ultra Q4 128K, Pro Qwen4 35B 128K where it fits", () => {
     const pick = (gb: number, chip: Chip) => {
       const r = recommended(BUILT_IN, { ...mac(gb), chip });
       return r && `${r.model.id} ${r.context / 1024}K`;
@@ -82,13 +84,14 @@ describe("tiers", () => {
       "gpt-oss-20b 64K",
       "gpt-oss-20b 64K",
     ]);
+    // Pro from 48 GB is Qwen4 35B at 128K; on 48 GB its two files (36.2 GB) and context don't fit the GPU's 36 GiB.
     expect([18, 24, 32, 36, 48, 64].map((gb) => pick(gb, "pro"))).toEqual([
       "qwen3.5-9b 64K",
       "qwen3.5-9b 64K",
       "gpt-oss-20b 64K",
       "gpt-oss-20b 64K",
       "gpt-oss-20b 64K",
-      "gpt-oss-20b 64K",
+      "qwen4-35b-a3b 128K",
     ]);
     expect([32, 36, 48, 64, 96, 128].map((gb) => pick(gb, "max"))).toEqual([
       "inkling-2-mini-q3 64K",
@@ -217,6 +220,32 @@ describe("download", () => {
     const err = await download(url(), dest, { ...opts(), size: data.length - 100 }).catch((e: Error) => e.message);
     expect(err).toContain("bigger than expected");
     expect(existsSync(dest) || existsSync(`${dest}.part`)).toBe(false);
+  });
+
+  test("a split model: the parts after the first come first, the first last; progress over them all; room for all that's left", async () => {
+    const split = mkdtempSync(join(tmpdir(), "lm-download-split-"));
+    const files = ["s-00001-of-00002.gguf", "s-00002-of-00002.gguf"].map((file) => ({ file, sha256: sha, sizeBytes: data.length }));
+    const urls: string[] = [];
+    const progress: Array<[number, number]> = [];
+    // The second part half here already: resumed, and only what's left needs room.
+    writeFileSync(join(split, `${files[1]!.file}.part`), data.subarray(0, 1000));
+    const o = (free: number) => ({
+      url: (file: string) => (urls.push(file), url()),
+      signal: new AbortController().signal,
+      onProgress: (received: number, total: number) => void progress.push([received, total]),
+      free: () => free,
+    });
+    const err = await downloadModel(files, split, o(2 * data.length - 1000 + DISK_HEADROOM - 1)).catch((e) => e);
+    expect(err).toBeInstanceOf(LowDiskError);
+    await downloadModel(files, split, o(2 * data.length - 1000 + DISK_HEADROOM));
+    expect(urls).toEqual(["s-00002-of-00002.gguf", "s-00001-of-00002.gguf"]);
+    expect(progress.at(-1)).toEqual([2 * data.length, 2 * data.length]);
+    expect(progress.every(([, total]) => total === 2 * data.length)).toBe(true);
+    // Again: the parts already here aren't fetched; the first file is (it's what says the model is whole).
+    rmSync(join(split, files[0]!.file));
+    urls.length = 0;
+    await downloadModel(files, split, o(100 * GB));
+    expect(urls).toEqual(["s-00001-of-00002.gguf"]);
   });
 
   test("not started without room for the model and 2 GB", async () => {
@@ -817,7 +846,7 @@ test("a llama-server a killed run left behind is stopped at the next start; anot
 }, 30_000);
 
 // Seen with Qwen 3.5 9B on a test Mac: thinking on, a reply ended with a stray "</think>" and a broken tool call.
-test("Qwen 3.5 9B starts with thinking off; the others keep their template's default", async () => {
+test("each model starts with its settings: Qwen 3.5 9B thinking off, the others their tested sampling and effort", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lm-args-"));
   writeFileSync(join(dir, "m.gguf"), "x");
   const started = async (id: string) => {
@@ -833,10 +862,18 @@ test("Qwen 3.5 9B starts with thinking off; the others keep their template's def
     const log = readFileSync(join(dir, "fake-llama.jsonl"), "utf8").trim().split("\n");
     return (JSON.parse(log.at(-1)!) as { started: string[] }).started.join(" ");
   };
-  expect(await started("qwen3.5-9b")).toContain("--reasoning off");
+  expect(await started("qwen3.5-9b")).toContain("--reasoning off --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5 -c");
   // The context setting (64k here), for each of its two slots.
   expect(await started("qwen3.5-9b")).toContain("-c 131072 -np 2");
-  for (const id of ["gpt-oss-20b", "gemma-4-26b-a4b", "muse-glimmer-30b"]) expect(await started(id)).not.toContain("--reasoning");
+  // Each model's settings from the list; one without any keeps llama-server's defaults.
+  expect(await started("gpt-oss-20b")).toContain("--jinja --reasoning-effort medium --temp 1 --top-p 1 --top-k 0 --min-p 0 -c");
+  expect(await started("inkling-2-mini")).toContain("--jinja --reasoning-effort medium --temp 1 --min-p 0 -c");
+  expect(await started("qwen4-35b-a3b")).toContain(
+    "--jinja --reasoning on --reasoning-effort high --temp 1 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0 -c",
+  );
+  const bare = { ...LOCAL_MODELS.find((m) => m.id === "gpt-oss-20b")!, settings: undefined };
+  expect(settingsArgs(bare)).toEqual([]);
+  expect(settingsArgs({ ...bare, reasoning: "off", settings: { reasoning: "on" } })).toEqual(["--reasoning", "on"]);
 }, 30_000);
 
 test("the context setting: offered where the model in use fits it, refused where it doesn't", () => {

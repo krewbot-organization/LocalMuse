@@ -24,10 +24,60 @@ export interface LocalModelSpec {
   /** Memory per token of context (KV cache and compute buffers); BYTES_PER_TOKEN when not given. */
   bytesPerToken?: number;
   note?: string;
-  /** llama-server's --reasoning: "off" answers without thinking first. */
+  /** llama-server's --reasoning: "off" answers without thinking first (older apps; `settings.reasoning` comes first). */
   reasoning?: "off";
   /** The oldest app version it runs on; an older app leaves it out. */
   minApp?: string;
+  /**
+   * A model split in several GGUF files: the files after `file`, in order (`file` is the first part, the one
+   * llama-server is given; it finds the others beside it by their names).
+   */
+  parts?: ModelPart[];
+  /** Its tested sampling and reasoning, given to llama-server when it starts; llama-server's defaults when absent. */
+  settings?: ModelSettings;
+}
+
+/** One more file of a model split in parts. */
+export interface ModelPart {
+  file: string;
+  sha256: string;
+  sizeBytes: number;
+}
+
+/** Sampling and reasoning for llama-server: known keys only, each range-checked (manifest.ts), never raw flags. */
+export interface ModelSettings {
+  temperature?: number;
+  topP?: number;
+  topK?: number;
+  minP?: number;
+  presencePenalty?: number;
+  /** Thinking before answering, on or off; llama-server's own choice (from the template) when absent. */
+  reasoning?: "on" | "off";
+  /** How hard it thinks, for templates that take a level. */
+  reasoningEffort?: "low" | "medium" | "high";
+}
+
+/** Every file of a model, in order: `file`, then its parts. */
+export const modelFiles = (m: LocalModelSpec): ModelPart[] => [
+  { file: m.file, sha256: m.sha256, sizeBytes: m.sizeBytes },
+  ...(m.parts ?? []),
+];
+/** All its files' bytes: what a download takes on disk and what the fit check counts. */
+export const totalBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => n + f.sizeBytes, 0);
+
+/** llama-server's flags for a model's settings (and the older `reasoning`). */
+export function settingsArgs(m: LocalModelSpec): string[] {
+  const s = m.settings ?? {};
+  const reasoning = s.reasoning ?? m.reasoning;
+  return [
+    ...(reasoning ? ["--reasoning", reasoning] : []),
+    ...(s.reasoningEffort ? ["--reasoning-effort", s.reasoningEffort] : []),
+    ...(s.temperature !== undefined ? ["--temp", String(s.temperature)] : []),
+    ...(s.topP !== undefined ? ["--top-p", String(s.topP)] : []),
+    ...(s.topK !== undefined ? ["--top-k", String(s.topK)] : []),
+    ...(s.minP !== undefined ? ["--min-p", String(s.minP)] : []),
+    ...(s.presencePenalty !== undefined ? ["--presence-penalty", String(s.presencePenalty)] : []),
+  ];
 }
 
 /** Where the weights are downloaded from; KREWBOT_LOCAL_MODEL_BASE_URL overrides it (testing, e.g. a Hugging Face resolve URL). */
@@ -88,11 +138,11 @@ export function localModelLimits(context: number): { context: number; output: nu
   return { context, output: OUTPUT_TOKENS };
 }
 
-/** Where a model's file is downloaded from. */
-export function modelUrl(m: LocalModelSpec, env = process.env): string {
+/** Where a model's file (or one of its parts, `file`) is downloaded from. */
+export function modelUrl(m: LocalModelSpec, env = process.env, file = m.file): string {
   if (env.KREWBOT_LOCAL_MODEL_URL && m.id === "test") return env.KREWBOT_LOCAL_MODEL_URL;
   const base = env.KREWBOT_LOCAL_MODEL_BASE_URL ?? MODEL_BASE_URL;
-  return `${base}${base.endsWith("/") ? "" : "/"}${m.file}`;
+  return `${base}${base.endsWith("/") ? "" : "/"}${file}`;
 }
 
 /** An Apple chip's class: the recommended picks can differ by it (a Max reads a prompt faster than a base chip). */
@@ -165,10 +215,10 @@ export function recommended(list: ModelList, hw: Hardware): Recommendation | und
 }
 
 /**
- * A model can be picked only when its weights and its context (each slot's) fit the GPU's limit: a bigger one
- * swaps and freezes the Mac.
+ * A model can be picked only when its weights (every part) and its context (each slot's) fit the GPU's limit: a
+ * bigger one swaps and freezes the Mac.
  */
 export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
-  m.sizeBytes + context * m.slots * (m.bytesPerToken ?? BYTES_PER_TOKEN) <= hw.gpuLimitBytes;
+  totalBytes(m) + context * m.slots * (m.bytesPerToken ?? BYTES_PER_TOKEN) <= hw.gpuLimitBytes;
 /** The tier's pick or a smaller one; a bigger one that fits gets a warning. */
 export const advised = (m: LocalModelSpec, hw: Hardware) => m.minMemoryGB <= hw.memoryGB;
