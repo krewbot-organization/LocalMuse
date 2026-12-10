@@ -40,10 +40,13 @@ const model = (id: string, more: Partial<LocalModelSpec> = {}) => ({
 
 describe("reading a manifest", () => {
   test("the built-in list is a whole manifest: every entry read, every tier's model listed", () => {
-    const { list, problems, skipped } = parseManifest(builtIn, "1.1.9");
+    const { list, problems, skipped } = parseManifest(builtIn, "1.2.7");
     expect([problems, skipped]).toEqual([[], []]);
     expect(list!.models.map((m) => m.id)).toEqual(builtIn.models.map((m) => m.id));
-    expect(list!.tiers.map((t) => t.minMemoryGB)).toEqual([16, 24, 32, 64]);
+    expect(list!.tiers.map((t) => t.minMemoryGB)).toEqual([18, 32]);
+    // Inkling 2 Mini needs the app with Recommended: an older one skips it (and its picks fall back to the tiers).
+    expect(parseManifest(builtIn, "1.2.6").skipped).toEqual(["inkling-2-mini-q3", "inkling-2-mini"]);
+    expect(parseManifest(builtIn, "1.2.7").skipped).toEqual([]);
   });
 
   test("only known fields are read; a bad entry is left out and named; a newer app's entry is skipped", () => {
@@ -109,10 +112,13 @@ describe("reading a manifest", () => {
       "recommended[4]: 32 GB listed twice",
       "recommended[5]: z isn't a listed model",
     ]);
-    // The built-in list has one per tier, the tiers' picks at 64K, so older apps (which read tiers) get the same.
-    expect(BUILT_IN.recommended!.map((r) => [r.minMemoryGB, r.model, r.context])).toEqual(
+    // The built-in list's picks without a chip are the tiers' at 64K, so older apps (which read tiers) and a Mac whose
+    // chip isn't known get the same; Gemma 4 26B and Muse Glimmer 30B are listed but never picked.
+    expect(BUILT_IN.recommended!.filter((r) => !r.chip).map((r) => [r.minMemoryGB, r.model, r.context])).toEqual(
       BUILT_IN.tiers.map((t) => [t.minMemoryGB, t.model, 65_536]),
     );
+    const picked = [...BUILT_IN.tiers, ...BUILT_IN.recommended!].map((p) => p.model);
+    expect(["gemma-4-26b-a4b", "muse-glimmer-30b"].filter((id) => picked.includes(id))).toEqual([]);
   });
 
   test("another schema isn't read", () => {
@@ -167,6 +173,9 @@ describe("reading a manifest", () => {
       ["gpt-oss-20b", 32_096],
       ["gemma-4-26b-a4b", 28_000],
       ["muse-glimmer-30b", 20_832],
+      // Measured: peak GPU memory with both 64K slots filled, less the file, over 2 x 64K tokens.
+      ["inkling-2-mini-q3", 62_430],
+      ["inkling-2-mini", 61_088],
     ]);
   });
 
@@ -273,7 +282,7 @@ describe("the list on a Mac", () => {
     // Signed by another key: logged and ignored.
     publish(v1, sign(null, Buffer.from(JSON.stringify(v1)), generateKeyPairSync("ed25519").privateKey).toString("base64"));
     await lm.refreshList();
-    expect(lm.info().recommended).toBe("muse-glimmer-30b");
+    expect(lm.info().recommended).toBe("gpt-oss-20b");
     publish(v1);
     await lm.refreshList();
     expect([lm.info().models.map((m) => m.id), lm.info().recommended]).toEqual([["old"], "old"]);
@@ -335,9 +344,9 @@ describe("the list on a Mac", () => {
 
   test("a Mac that took its pick before the manifest came counts as on the pick: Recommended", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-manifest-"));
-    const settings = { model: "muse-glimmer-30b" };
+    const settings = { model: "gpt-oss-20b" };
     mkdirSync(join(dataDir, "models"), { recursive: true });
-    writeFileSync(join(dataDir, "models", "Muse-Glimmer-30B-UD-Q4_K_XL.gguf"), "w");
+    writeFileSync(join(dataDir, "models", "gpt-oss-20b-MXFP4.gguf"), "w");
     const lm = mac(dataDir, settings);
     publish(v2);
     await lm.refreshList();
@@ -345,7 +354,7 @@ describe("the list on a Mac", () => {
       "",
       "recommended",
       "new",
-      "muse-glimmer-30b",
+      "gpt-oss-20b",
     ]);
     lm.stop();
   });

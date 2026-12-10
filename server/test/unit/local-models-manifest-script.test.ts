@@ -32,7 +32,10 @@ test("the repo's list: every entry read, no channel or serial, a source for each
 test("Recommended's picks name only listed models: one naming another model fails the check", () => {
   const unlisted = { ...builtIn, recommended: [...builtIn.recommended, { minMemoryGB: 128, model: "not-listed", context: 65_536 }] };
   const r = run("check", write("unlisted.json", unlisted));
-  expect([r.code, r.err]).toEqual([1, expect.stringContaining("recommended[4]: not-listed isn't a listed model")]);
+  expect([r.code, r.err]).toEqual([
+    1,
+    expect.stringContaining(`recommended[${builtIn.recommended.length}]: not-listed isn't a listed model`),
+  ]);
 });
 
 test("a published model's file or SHA-256 can't change under its id; a new id can", () => {
