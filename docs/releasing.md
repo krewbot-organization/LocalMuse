@@ -105,7 +105,7 @@ publishes it as a signed manifest, so models and their safe settings change with
   an optional `parts` (a model split in several GGUFs: the files after `file`, in order, each with its `file`,
   `sha256`, `sizeBytes` and `source`, named `<name>-0000N-of-0000M.gguf` as llama-server looks for them; every part
   is downloaded and checked, `file` last, and the fit and disk checks count them all; older apps read only `file`, so
-  a split model needs a `minApp` of 1.2.8 or later), an optional `settings` (its tested sampling and reasoning,
+  a split model needs a `minApp` of 1.2.7 or later), an optional `settings` (its tested sampling and reasoning,
   given to llama-server when it starts: `temperature` 0–2, `topP` 0–1, `topK` 0–1000, `minP` 0–1,
   `presencePenalty` -2–2, `reasoning` `on` or `off`, `reasoningEffort` `low`, `medium` or `high`; known keys only,
   each range-checked, never raw flags; older apps ignore it and run llama-server's defaults),
