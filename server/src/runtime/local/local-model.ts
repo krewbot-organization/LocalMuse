@@ -213,8 +213,10 @@ export class LocalModel {
     return this.models().length ? NO_PICK : NO_LIST;
   }
 
+  /** The list in use; a model whose engine this build doesn't have (lamq) is left out, as an older app leaves it out. */
   private list(): ModelList {
-    return localModels(this.catalog.list());
+    const list = localModels(this.catalog.list());
+    return this.d.lamqBinary ? list : { ...list, models: list.models.filter((m) => m.engine !== "lamq") };
   }
 
   private models() {

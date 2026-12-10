@@ -367,7 +367,7 @@ describe("the list on a Mac", () => {
   function mac(
     dataDir: string,
     settings: { model?: string; active?: boolean; context?: number },
-    o: { version?: string; channel?: string; memoryGB?: number; appleSilicon?: boolean } = {},
+    o: { version?: string; channel?: string; memoryGB?: number; appleSilicon?: boolean; lamq?: boolean } = {},
   ) {
     const memoryGB = o.memoryGB ?? 64;
     return new LocalModel({
@@ -381,6 +381,7 @@ describe("the list on a Mac", () => {
       context: () => settings.context ?? 65_536,
       changed() {},
       binary: "/bin/true",
+      ...(o.lamq ? { lamqBinary: "/bin/true" } : {}),
       hardware: { appleSilicon: o.appleSilicon ?? true, memoryGB, gpuLimitBytes: gpuLimit(memoryGB * GB) },
       first: () => false,
       activity() {},
@@ -393,6 +394,27 @@ describe("the list on a Mac", () => {
     mkdirSync(join(dataDir, "models"), { recursive: true });
     writeFileSync(join(dataDir, "models", `${id}.gguf`), "w");
   };
+
+  test("a lamq model is offered and picked only by a build that has lamq; one without falls back to the next pick", async () => {
+    const list = {
+      schema: 1,
+      models: [model("small"), model("big", { engine: "lamq", file: "big.tar" })],
+      tiers: [
+        { minMemoryGB: 32, model: "small" },
+        { minMemoryGB: 48, model: "big" },
+      ],
+    };
+    const ids = async (lamq: boolean) => {
+      publish(list);
+      const lm = mac(mkdtempSync(join(tmpdir(), "lm-lamq-")), { active: false }, { lamq });
+      await lm.refreshList();
+      const r = [lm.info().models.map((m) => m.id), lm.info().recommended];
+      lm.stop();
+      return r;
+    };
+    expect(await ids(true)).toEqual([["small", "big"], "big"]);
+    expect(await ids(false)).toEqual([["small"], "small"]);
+  });
 
   test("unread or unsigned: the list it started with; a signed one replaces it and is kept for the next launch offline", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-manifest-"));
