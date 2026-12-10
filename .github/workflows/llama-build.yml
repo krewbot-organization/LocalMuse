@@ -1,0 +1,96 @@
+# Builds "Run on this Mac"'s llama-server once and hosts it on the update server, for apps/scripts/bundle-server.sh to
+# download and check (docs/releasing.md, "llama-server"). llama.cpp's official macOS release can't run Inkling 2 Mini's
+# attention on the GPU until upstream merges llama.cpp PR #32808, so this builds a pinned llama.cpp release with that
+# change applied (apps/scripts/patches/). Run by hand: gh workflow run llama-build.yml --ref <branch>. Each run uploads
+# a new file (named by this repo's commit), never replacing one; then pin its URL and SHA-256 in bundle-server.sh.
+# Drop the patch, and this workflow, once a llama.cpp release includes PR #32808: bundle-server.sh then takes the
+# official release again.
+name: llama-build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LLAMA_TAG: b13132
+  LLAMA_COMMIT: 756aea708a097e27c1aa437c4f1a2059c592ab8a
+  PATCH: apps/scripts/patches/llama-b13132-inkling.patch
+  # The app's own minimum macOS (apps/project.yml deploymentTarget).
+  MACOS_MIN: "14.0"
+  BASE_URL: https://krewbot-updates.threenineosevenllc.workers.dev
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: apps/scripts/patches
+      - name: llama.cpp at the pinned commit, with the patch
+        run: |
+          set -euo pipefail
+          git init -q llama.cpp
+          cd llama.cpp
+          git fetch -q --depth 1 https://github.com/ggml-org/llama.cpp "$LLAMA_COMMIT"
+          git checkout -q --detach FETCH_HEAD
+          [ "$(git rev-parse HEAD)" = "$LLAMA_COMMIT" ]
+          git apply --whitespace=nowarn "../$PATCH"
+          git status --short
+      - name: Build llama-server (static, Metal, any Apple Silicon Mac from macOS 14)
+        working-directory: llama.cpp
+        run: |
+          set -euo pipefail
+          # Static: one binary, no dylibs. Native off: runs on every Apple chip, not just the runner's. No OpenSSL or UI:
+          # KrewBot runs it offline, without its web UI.
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOS_MIN" \
+            -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON \
+            -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_NUMBER="${LLAMA_TAG#b}" -DLLAMA_BUILD_COMMIT="${LLAMA_COMMIT::9}"
+          cmake --build build --config Release -j "$(sysctl -n hw.logicalcpu)" --target llama-server
+      - name: Check the binary
+        working-directory: llama.cpp
+        run: |
+          set -euo pipefail
+          bin=build/bin/llama-server
+          [ "$(lipo -archs "$bin")" = arm64 ] || { echo "not arm64 only: $(lipo -archs "$bin")" >&2; exit 1; }
+          # Only the system's libraries: nothing a Mac might not have.
+          if otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)'; then
+            echo "links a library outside the system (above)" >&2; exit 1
+          fi
+          minos="$(otool -l "$bin" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+          [ "$minos" = "$MACOS_MIN" ] || { echo "minimum macOS is $minos, not $MACOS_MIN" >&2; exit 1; }
+          "$bin" --version
+      - name: Pack
+        run: |
+          set -euo pipefail
+          mkdir -p pack/llama
+          cp llama.cpp/build/bin/llama-server llama.cpp/LICENSE pack/llama/
+          cp "$PATCH" pack/llama/
+          tar -czf llama-server-macos-arm64.tar.gz -C pack llama
+          echo "KEY=llama/$LLAMA_TAG-inkling-${GITHUB_SHA::9}/llama-server-macos-arm64.tar.gz" >> "$GITHUB_ENV"
+          echo "SHA256=$(shasum -a 256 llama-server-macos-arm64.tar.gz | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Upload (once per commit, never replaced)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          dest="s3://krewbot-updates/$KEY"
+          if [ -n "$(s3 ls "$dest" | awk '{print $3}')" ]; then echo "$KEY is already there: it's never replaced." >&2; exit 1; fi
+          s3 cp llama-server-macos-arm64.tar.gz "$dest" --content-type application/gzip
+          # The bytes R2 holds, read back.
+          got="$(s3 cp "$dest" - | shasum -a 256 | cut -d' ' -f1)"
+          [ "$got" = "$SHA256" ] || { echo "R2's copy has SHA-256 $got, not $SHA256." >&2; exit 1; }
+          {
+            echo "### llama-server for bundle-server.sh"
+            echo
+            echo "llama_url=$BASE_URL/$KEY"
+            echo "llama_sha256=$SHA256"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
