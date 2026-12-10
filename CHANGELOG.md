@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.9](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.8...v1.2.9) (2026-12-10)
+
+
+### Features
+
+* read Run on this Mac's model list only from its signed manifest ([#98](https://github.com/krewbot-organization/LocalMuse/issues/98)) ([7c08b25](https://github.com/krewbot-organization/LocalMuse/commit/7c08b250959f955f41afd8654dd5845ca8ae8dae))
+
 ## [1.2.8](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.7...v1.2.8) (2026-12-10)
 
 
