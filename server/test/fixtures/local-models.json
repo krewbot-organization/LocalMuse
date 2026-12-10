@@ -1,5 +1,5 @@
 {
-  "comment": "Run on this Mac's tested models (docs/releasing.md, \"Local models\"). The picks come from testing: the models were run on an M4 Max with KrewBot's own tasks, kept loaded with two conversations at once, and its speeds were scaled per chip (by memory bandwidth and GPU cores) to choose, per memory size and chip class, the strongest tool-caller that stays responsive and leaves memory for macOS, Chrome and KrewBot. Files and SHA-256s are the publishers' GGUFs. Every model is trained for 128k tokens or more, so llama-server doesn't cap the context. Fields the app doesn't know (like comment) are ignored. settings are each model's tested sampling and reasoning (its publisher's model-card values, thinking effort capped at medium unless the publisher advises more for agent work), given to llama-server when it starts; the top-level reasoning stays for older apps. parts lists a split model's files after file, in order; the disk check counts every part, the fit check all but those marked gpu: false (kept in CPU memory, like Qwen4's n-gram table; older apps count them too, so they pick it only where it fits counted whole). bytesPerToken (memory per token of context, for whether a model and its context fit the GPU's share of memory): measured where a model was measured (its peak GPU memory loaded with two 64k conversations, less its file, over 2x64k tokens); otherwise each GGUF's full-attention layers' f16 KV cache (layers x KV heads x key+value length x 2 bytes; sliding-window and recurrent layers hold a fixed amount, not per token) plus 7520 bytes, the rest measured on Gemma 4 26B at 2x64k (KV 20480 of its 28000). source is where upload-local-models copies the file from; the app ignores it. recommended is what Recommended runs: per memory tier (and optionally chip class: base, pro, max or ultra), a model and its context length; below 32 GB only Macs with the small-Mac alpha run one. Older apps read tiers instead (by memory alone), so keep both; a tier naming a model too new for an app falls back to the tier below. Gemma 4 26B and Muse Glimmer 30B are no longer picked: listed so Macs that have them keep them.",
+  "comment": "A model list for the tests: the one published for every channel on 2026-12-10. The app has none built in; the published list is maintained separately.",
   "schema": 1,
   "models": [
     {
@@ -8,7 +8,7 @@
       "file": "Qwen3.5-9B-Q4_K_M.gguf",
       "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
       "sizeBytes": 5680522464,
-      "minMemoryGB": 16,
+      "minMemoryGB": 18,
       "slots": 2,
       "bytesPerToken": 40288,
       "note": "A lighter model: it may struggle with long tasks of many steps.",

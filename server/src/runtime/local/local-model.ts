@@ -13,7 +13,6 @@ import { startLlama, stopLeftover, type Loaded } from "./llama-server.ts";
 import { LocalModelCatalog, manifestUrl, RETRY_MAX_MS, RETRY_MS, sameFile, type Followed } from "./manifest.ts";
 import {
   advised,
-  BUILT_IN,
   CONTEXT_CHOICES,
   DEFAULT_CONTEXT,
   fits,
@@ -44,6 +43,8 @@ export const NO_ROOM = "There isn't enough free disk space for the model. Free s
 export const DISK_FILLED = "The disk ran out of space while downloading the model. Free some space, then try again.";
 export const UNREACHABLE = "Couldn't reach the model's download server. It tries again with your next message.";
 export const MODEL_STOPPED = "The model on this Mac stopped. It starts again with your next message.";
+/** No list of models read yet (the app has none built in): offline since it was installed, or the list not out yet. */
+export const NO_LIST = "KrewBot hasn't got its list of models yet. Check this Mac's internet connection, then try again.";
 /** The model or its context length doesn't fit this Mac's memory (settings.json changed by hand, or a new list). */
 export const tooBig = (name: string) =>
   `${name} needs more memory than this Mac has for it. Choose a smaller model or context length in Settings → Model.`;
@@ -94,10 +95,12 @@ export interface LocalModelDeps {
   first(session: string | undefined): boolean;
   activity(session: string | undefined, waiting: boolean): void;
   now?(): number;
-  /** This Mac's update channel (dev, beta or prod): its model manifest is read. None: the built-in list only. */
+  /** This Mac's update channel (dev, beta or prod): its model manifest is read. None: none is (tests). */
   channel?: string;
   /** The manifest's signing key (tests); the ones compiled in otherwise. */
   manifestKey?: string;
+  /** The list until a manifest is read (tests); the app has none: the list is published separately. */
+  builtIn?: ModelList;
   appVersion?: string;
   fetch?: typeof fetch;
 }
@@ -139,11 +142,10 @@ export class LocalModel {
     this.dir = join(d.dataDir, "models");
     this.catalog = new LocalModelCatalog({
       dir: this.dir,
-      builtIn: BUILT_IN,
+      builtIn: d.builtIn ?? { models: [], tiers: [] },
       appVersion: d.appVersion ?? VERSION,
       channel: d.channel,
-      // Only a Mac that can run the model (or has it chosen) reads the list: elsewhere the built-in one is all there
-      // is to show.
+      // Only a Mac that can run the model (or has it chosen) reads the list: elsewhere there's none to show.
       url: () => (d.active() || !this.macReason() ? manifestUrl(d.channel) : undefined),
       ...(d.manifestKey ? { publicKeys: [d.manifestKey] } : {}),
       downloaded: (m) => this.anyHere(m),
@@ -200,6 +202,11 @@ export class LocalModel {
     if (mac) return mac;
     if (!this.d.binary) return "This build of KrewBot doesn't include the local model runtime.";
     return undefined;
+  }
+
+  /** Why there's no model to run: no list read yet, or none in it for this Mac. */
+  private noPick() {
+    return this.models().length ? NO_PICK : NO_LIST;
   }
 
   private list(): ModelList {
@@ -561,7 +568,7 @@ export class LocalModel {
     if (reason) throw RpcError.conflict(reason);
     const pick = id ? undefined : this.pick();
     const m = id ? this.models().find((x) => x.id === id) : pick?.model;
-    if (!m) throw RpcError.invalidParams(id ? `There's no model named ${id} to run on this Mac` : NO_PICK);
+    if (!m) throw RpcError.invalidParams(id ? `There's no model named ${id} to run on this Mac` : this.noPick());
     if (!fits(m, this.hw, pick?.context ?? this.d.context()))
       throw RpcError.conflict(`${m.name} is too big for this Mac's memory: it would freeze the Mac.`);
     if (this.revoked(m)) throw RpcError.conflict(withdrawn(m.name));
@@ -652,7 +659,7 @@ export class LocalModel {
     if (reason) throw new Error(reason);
     if (!this.d.active()) throw new Error("Run on this Mac isn't the chosen model.");
     const m = this.current();
-    if (!m) throw new Error(NO_PICK);
+    if (!m) throw new Error(this.noPick());
     const context = this.d.context();
     this.noteSettings();
     // Before anything is downloaded or stopped: what can't run here never starts.

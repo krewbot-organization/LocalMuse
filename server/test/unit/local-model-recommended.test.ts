@@ -18,6 +18,7 @@ import {
 } from "../../src/runtime/local/local-model.ts";
 import { RETRY_MS } from "../../src/runtime/local/manifest.ts";
 import { gpuLimit, type LocalModelSpec } from "../../src/runtime/local/models.ts";
+import { LIST } from "../support/local-models.ts";
 
 const GB = 2 ** 30;
 const MIN = 60_000;
@@ -103,6 +104,7 @@ let clock = Date.now();
 function mac(dataDir: string, s: Mac, o: { memoryGB?: number; gpuLimitBytes?: number; channel?: string } = {}) {
   const memoryGB = o.memoryGB ?? 64;
   return new LocalModel({
+    builtIn: LIST,
     dataDir,
     runsOn: () => "mac",
     active: () => s.active ?? true,

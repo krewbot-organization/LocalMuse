@@ -1,6 +1,6 @@
 // Run on this Mac's model list as a signed manifest, so models and their safe settings change without an app release
-// (docs/releasing.md, "Local models"). local-models.json is the source: built into the app as its list, and published
-// by CI, signed with an Ed25519 key only CI holds, once per update channel. The server reads its Mac's channel's copy at
+// (docs/releasing.md, "Local models"). The list is published separately, signed with an Ed25519 key only its CI holds,
+// once per update channel; the app has none built in. The server reads its Mac's channel's copy at
 // launch and once a day, keeps the last good one, and ignores one whose signature fails, that was signed for another
 // channel, or that is older (a lower serial) than the one it has. A manifest can change the list, each memory tier's
 // pick and the fields below; never llama-server's flags nor the engine.
@@ -8,7 +8,7 @@ import { createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../../core/log.ts";
-import type { Chip, LocalModelSpec, ModelPart, ModelSettings } from "./models.ts";
+import { modelFiles, type Chip, type LocalModelSpec, type ModelPart, type ModelSettings } from "./models.ts";
 
 const log = logger("local-models");
 
@@ -97,8 +97,6 @@ export function compareVersions(a: string, b: string): number {
 }
 
 const int = (v: unknown, min: number, max: number) => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
-/** Every file of a model (models.ts modelFiles; not imported: models.ts reads the built-in list through this file). */
-const modelFiles = (m: LocalModelSpec) => [{ file: m.file, sha256: m.sha256 }, ...(m.parts ?? [])];
 const num = (v: unknown, min: number, max: number) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
 /** A split GGUF's first file: llama-server finds part n beside it as <prefix>-0000n-of-0000N.gguf. */
 const SPLIT = /^(.+)-00001-of-(\d{5})\.gguf$/;
@@ -437,7 +435,7 @@ function readSaved(raw: unknown): { saved: Saved; problems: string[] } {
   return { saved, problems };
 }
 
-/** The models this Mac can run: the channel's manifest (or the built-in list), plus the ones it dropped that are here. */
+/** The models this Mac can run: the channel's manifest (none until one is read), plus the ones it dropped that are here. */
 export class LocalModelCatalog {
   private saved: Saved = {};
   private fetched?: Manifest;
@@ -457,7 +455,7 @@ export class LocalModelCatalog {
       if (problems.length) log.warn("catalog.json: entries left out", { problems });
     } catch (err) {
       this.lost = true;
-      log.warn("catalog.json unreadable: using the built-in list", { error: String(err) });
+      log.warn("catalog.json unreadable: no model list until the manifest is read", { error: String(err) });
     }
     // Another channel's list (the Mac moved channel): not this one's, nor is its serial. Its models on this Mac (or
     // the pick it runs) stay, as a dropped model does: moving channel never changes or downloads the model.
@@ -479,7 +477,7 @@ export class LocalModelCatalog {
   }
 
   /**
-   * The list in use: the manifest's, then any model it doesn't list that is on this Mac (kept or built-in). A model
+   * The list in use: the manifest's, then any model it doesn't list that is on this Mac (kept). A model
    * this Mac has whose file the manifest changed stays as it is here: the new file is another model, never a download.
    */
   list(): ModelList {

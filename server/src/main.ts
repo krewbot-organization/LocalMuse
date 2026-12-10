@@ -109,6 +109,9 @@ if (command !== "serve") process.on("uncaughtException", (err) => fail(err.messa
 
 switch (command) {
   case "serve": {
+    // The Mac app passes its update channel. A build without one (run from source, or one that doesn't update) reads
+    // prod's list of models to run on this Mac: the app has none built in.
+    process.env.KREWBOT_UPDATE_CHANNEL ||= "prod";
     const options = (standby = false): AppOptions => ({
       ...dirs,
       secrets: (process.env.KREWBOT_SECRETS as "keychain" | "file") ?? (process.platform === "darwin" ? "keychain" : "file"),

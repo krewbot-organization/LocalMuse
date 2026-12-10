@@ -7,11 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   advised,
-  BUILT_IN,
   CONTEXT_CHOICES,
   fits,
   gpuLimit,
-  LOCAL_MODELS,
   chipClass,
   type Chip,
   settingsArgs,
@@ -22,6 +20,7 @@ import {
   LocalModel,
   MODEL_STOPPED,
   modelServerUrlProblem,
+  NO_LIST,
   NO_ROOM,
   NO_ROOM_FOR_CONTEXT,
   UNREACHABLE,
@@ -32,6 +31,9 @@ import { LocalGate } from "../../src/runtime/local/gate.ts";
 import { lineDiff } from "../../src/memory/snapshot.ts";
 import { opencodeProviderConfig } from "../../src/runtime/opencode/opencode-engine.ts";
 import { PROVIDERS } from "../../src/runtime/providers.ts";
+import { LIST as BUILT_IN } from "../support/local-models.ts";
+
+const LOCAL_MODELS = BUILT_IN.models;
 
 const GB = 2 ** 30;
 const mac = (memoryGB: number) => ({ appleSilicon: true, memoryGB, gpuLimitBytes: gpuLimit(memoryGB * GB) });
@@ -487,6 +489,7 @@ test("a call that waited for the load: the model shows as loading until that cal
   const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
   for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
   const lm = new LocalModel({
+    builtIn: BUILT_IN,
     dataDir,
     runsOn: () => "mac",
     active: () => true,
@@ -526,8 +529,9 @@ test("a call that waited for the load: the model shows as loading until that cal
 }, 30_000);
 
 test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB), no alpha; there, every model stays listed", () => {
-  const on = (hardware: { appleSilicon: boolean; memoryGB: number; gpuLimitBytes: number }, binary = true) =>
+  const on = (hardware: { appleSilicon: boolean; memoryGB: number; gpuLimitBytes: number }, binary = true, list = BUILT_IN) =>
     new LocalModel({
+      builtIn: list,
       dataDir: mkdtempSync(join(tmpdir(), "lm-offer-")),
       runsOn: () => "mac",
       active: () => false,
@@ -570,6 +574,11 @@ test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB), 
   const lm = on(mac(32));
   expect([lm.info().available, lm.info().recommended, lm.info().models.length]).toEqual([true, "gpt-oss-20b", LOCAL_MODELS.length]);
   expect(lm.choose("qwen3.5-9b")).toBe("qwen3.5-9b");
+  // No list read yet (the app has none built in): offered, and picking it says so plainly.
+  const none = on(mac(32), true, { models: [], tiers: [] });
+  expect([none.info().available, none.info().recommended, none.info().models]).toEqual([true, undefined, []]);
+  expect(() => none.choose(undefined)).toThrow(NO_LIST);
+  none.stop();
   lm.stop();
 });
 
@@ -600,6 +609,7 @@ test("a download without room on the disk ends in an error, not a pause", async 
   const env = { URL: "http://127.0.0.1:1/big.gguf", SHA256: "00".repeat(32), SIZE: String(1e17) };
   for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
   const lm = new LocalModel({
+    builtIn: BUILT_IN,
     dataDir,
     runsOn: () => "mac",
     active: () => true,
@@ -629,6 +639,7 @@ test("a download that can't connect, or a model that stops while loading, says s
   const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
   for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
   const lm = new LocalModel({
+    builtIn: BUILT_IN,
     dataDir,
     runsOn: () => "mac",
     active: () => true,
@@ -694,6 +705,7 @@ test("another context, another provider or Delete stops the download under way",
   let context = 65_536;
   let active = true;
   const lm = new LocalModel({
+    builtIn: BUILT_IN,
     dataDir,
     runsOn: () => "mac",
     active: () => active,
@@ -761,6 +773,7 @@ test("another context waits for the reply being written, then loads", async () =
   for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
   let context = 65_536;
   const lm = new LocalModel({
+    builtIn: BUILT_IN,
     dataDir,
     runsOn: () => "mac",
     active: () => true,
@@ -809,6 +822,7 @@ test("a llama-server a killed run left behind is stopped at the next start; anot
   });
   const lm = () =>
     new LocalModel({
+      builtIn: BUILT_IN,
       dataDir,
       runsOn: () => "mac",
       active: () => false,
@@ -870,6 +884,7 @@ test("the context setting: offered where the model in use fits it, refused where
   expect(CONTEXT_CHOICES.map((c) => fits(gemma, tight, c))).toEqual([true, false]);
   let context = 65_536;
   const lm = new LocalModel({
+    builtIn: BUILT_IN,
     dataDir: mkdtempSync(join(tmpdir(), "lm-ctx-")),
     runsOn: () => "mac",
     active: () => true,

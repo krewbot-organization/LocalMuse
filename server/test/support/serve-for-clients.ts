@@ -30,14 +30,18 @@ import { InProcessClock } from "../../src/core/wake-clock.ts";
 import { gpuLimit } from "../../src/runtime/local/models.ts";
 import { startTestServer } from "./harness.ts";
 import { seedForUi } from "./seed-ui.ts";
+import { LIST_JSON } from "./local-models.ts";
 import { seedShowcase } from "./seed-showcase.ts";
 
 // The apps' UI tests: never the developer's Keychain (a `krewbot` started from here inherits it; preload.ts).
 process.env.KREWBOT_SECRETS ??= "file";
 
 let goodnight: (() => Promise<void>) | undefined;
-// --new-pick: the update server's model manifest (signed with a key made here) and its tiny weights; the new pick's
-// download starts and then waits, so Settings shows Recommended's background download.
+// --mac-model: the update server's model manifest (signed with a key made here; the app has no list built in): the
+// tests' list (fixtures/local-models.json), its files tiny stand-ins. --new-pick: a list of tiny models, then a later
+// manifest's new pick, whose download starts and then waits, so Settings shows
+// Recommended's background download.
+const macModel = process.argv.includes("--mac-model");
 const newPick = process.argv.includes("--new-pick");
 const manifestKey = generateKeyPairSync("ed25519");
 const weights = Buffer.from("tiny weights for the UI tests");
@@ -65,7 +69,7 @@ const pickIs = (pick: string, name: string) => {
     recommended: [{ minMemoryGB: 32, model: pick, context: 65_536 }],
   });
 };
-if (newPick) {
+if (macModel) {
   const updates = Bun.serve({
     port: 0,
     idleTimeout: 0,
@@ -88,20 +92,21 @@ if (newPick) {
   process.env.KREWBOT_LOCAL_MODEL_BASE_URL = `http://127.0.0.1:${updates.port}/models/llm/`;
   // The Mac's update channel: only a manifest signed for it is read.
   process.env.KREWBOT_UPDATE_CHANNEL = "dev";
-  pickIs("old-pick", "Gemma 4 26B");
+  if (newPick) pickIs("old-pick", "Gemma 4 26B");
+  else manifest = JSON.stringify({ ...LIST_JSON, channel: "dev", serial: ++serial });
 }
 const seedBrowser = process.env.KREWBOT_SEED_BROWSER === "1";
 const macMemory = Number(process.argv.find((a) => a.startsWith("--mac-memory="))?.split("=")[1]) || undefined;
 const t = await startTestServer({
   // The stand-in llama-server is a bun script, which macOS's sandbox for llama-server won't start.
-  ...(process.argv.includes("--mac-model") ? { sandbox: false } : {}),
+  ...(macModel ? { sandbox: false } : {}),
   onMac: !process.argv.includes("--container"),
   // A tailnet listener, reached by TailnetRouteTests' stand-in for the Tailscale helper.
   tailnet: process.argv.includes("--tailnet"),
   // Asked for: the seeded live browser starts a real Chrome on this machine.
   allowBrowser: seedBrowser,
   // --mac-model: Run on this Mac offered, as on a 32 GB Apple Silicon Mac (llama-server stood in for).
-  ...(process.argv.includes("--mac-model")
+  ...(macModel
     ? {
         localModel: {
           // With --new-pick, a 64 GB Mac: the new pick (Glimmer's real size) and its context fit its GPU's limit.
@@ -111,9 +116,7 @@ const t = await startTestServer({
               ? { appleSilicon: true, memoryGB: macMemory, gpuLimitBytes: gpuLimit(macMemory * 2 ** 30) }
               : { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
           binary: join(import.meta.dir, "fake-llama-server.ts"),
-          ...(newPick
-            ? { manifestKey: Buffer.from(manifestKey.publicKey.export({ format: "jwk" }).x!, "base64url").toString("base64") }
-            : {}),
+          manifestKey: Buffer.from(manifestKey.publicKey.export({ format: "jwk" }).x!, "base64url").toString("base64"),
         },
       }
     : {}),
@@ -128,10 +131,10 @@ const t = await startTestServer({
 if (!process.argv.includes("--first-run")) t.app.services.settings.finishSetup();
 const showcase = process.argv.includes("--showcase");
 if (process.argv.includes("--seed") || showcase) await seedForUi(t, { browser: seedBrowser });
+if (macModel) await t.app.services.localModel.refreshList();
 if (newPick) {
   // Run on this Mac, Recommended, on its pick (downloaded and loaded), then a manifest with a new pick: it downloads
   // in the background.
-  await t.app.services.localModel.refreshList();
   await t.host.call("settings.setModel", { provider: "mac-local" });
   await t.app.services.localModel.ready();
   pickIs("new-pick", "Muse Glimmer 30B");
