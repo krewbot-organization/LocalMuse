@@ -4,7 +4,7 @@
 // `recommended` section, and nothing downloaded or loaded that wasn't chosen (or Recommended's) or doesn't fit.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import builtIn from "../../src/runtime/local/local-models.json";
@@ -19,7 +19,7 @@ import {
   verifyManifest,
 } from "../../src/runtime/local/manifest.ts";
 import { LocalModel, tooBig, withdrawn } from "../../src/runtime/local/local-model.ts";
-import { BUILT_IN, BYTES_PER_TOKEN, fits, gpuLimit, type LocalModelSpec } from "../../src/runtime/local/models.ts";
+import { BUILT_IN, BYTES_PER_TOKEN, fits, gpuLimit, totalBytes, type LocalModelSpec } from "../../src/runtime/local/models.ts";
 
 const GB = 2 ** 30;
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -40,10 +40,13 @@ const model = (id: string, more: Partial<LocalModelSpec> = {}) => ({
 
 describe("reading a manifest", () => {
   test("the built-in list is a whole manifest: every entry read, every tier's model listed", () => {
-    const { list, problems, skipped } = parseManifest(builtIn, "1.1.9");
+    const { list, problems, skipped } = parseManifest(builtIn, "1.2.7");
     expect([problems, skipped]).toEqual([[], []]);
     expect(list!.models.map((m) => m.id)).toEqual(builtIn.models.map((m) => m.id));
-    expect(list!.tiers.map((t) => t.minMemoryGB)).toEqual([16, 24, 32, 64]);
+    expect(list!.tiers.map((t) => t.minMemoryGB)).toEqual([18, 32, 48]);
+    // The new models need the release that reads settings and parts: an older app skips them (its picks fall back to the tiers).
+    expect(parseManifest(builtIn, "1.2.6").skipped).toEqual(["inkling-2-mini-q3", "inkling-2-mini", "qwen4-35b-a3b"]);
+    expect(parseManifest(builtIn, "1.2.7").skipped).toEqual([]);
   });
 
   test("only known fields are read; a bad entry is left out and named; a newer app's entry is skipped", () => {
@@ -109,10 +112,84 @@ describe("reading a manifest", () => {
       "recommended[4]: 32 GB listed twice",
       "recommended[5]: z isn't a listed model",
     ]);
-    // The built-in list has one per tier, the tiers' picks at 64K, so older apps (which read tiers) get the same.
-    expect(BUILT_IN.recommended!.map((r) => [r.minMemoryGB, r.model, r.context])).toEqual(
-      BUILT_IN.tiers.map((t) => [t.minMemoryGB, t.model, 65_536]),
+    // The built-in list's picks without a chip are the tiers' models, so older apps (which read tiers) and a Mac whose
+    // chip isn't known get the same model; Gemma 4 26B and Muse Glimmer 30B are listed but never picked.
+    expect(BUILT_IN.recommended!.filter((r) => !r.chip).map((r) => [r.minMemoryGB, r.model])).toEqual(
+      BUILT_IN.tiers.map((t) => [t.minMemoryGB, t.model]),
     );
+    const picked = [...BUILT_IN.tiers, ...BUILT_IN.recommended!].map((p) => p.model);
+    expect(["gemma-4-26b-a4b", "muse-glimmer-30b"].filter((id) => picked.includes(id))).toEqual([]);
+  });
+
+  test("a model's settings: known keys only, each in range; a bad one leaves the model out", () => {
+    const settings = {
+      temperature: 0.7,
+      topP: 0.8,
+      topK: 20,
+      minP: 0,
+      presencePenalty: 1.5,
+      reasoning: "off",
+      reasoningEffort: "high",
+    } as const;
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { settings: { ...settings, flags: "--n-gpu-layers 0" } as never }),
+          model("b", { settings: { temperature: 3 } }),
+          model("c", { settings: { topK: 1.5 } }),
+          model("d", { settings: { reasoning: "maybe" } as never }),
+          model("e", { settings: { reasoningEffort: "xhigh" } as never }),
+          model("f", { settings: "--temp 2" as never }),
+          model("g", { settings: { presencePenalty: -3 } }),
+          model("h", { settings: {} }),
+        ],
+        tiers: [],
+      },
+      "1.2.0",
+    );
+    expect(list!.models.map((m) => [m.id, m.settings])).toEqual([
+      ["a", settings],
+      ["h", undefined],
+    ]);
+    expect(problems).toEqual([
+      "models[1] (b): settings.temperature: a number from 0 to 2",
+      "models[2] (c): settings.topK: a whole number from 0 to 1000",
+      'models[3] (d): settings.reasoning: "on" or "off"',
+      'models[4] (e): settings.reasoningEffort: "low", "medium" or "high"',
+      "models[5] (f): settings: an object",
+      "models[6] (g): settings.presencePenalty: a number from -2 to 2",
+    ]);
+  });
+
+  test("a split model: its parts in order, named as llama-server finds them, each file once across the list", () => {
+    const part = (file: string, more = {}) => ({ file, sha256: "b".repeat(64), sizeBytes: 500, ...more });
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { file: "a-00001-of-00002.gguf", parts: [part("a-00002-of-00002.gguf")] }),
+          model("b", { file: "b.gguf", parts: [part("b-00002-of-00002.gguf")] }),
+          model("c", { file: "c-00001-of-00003.gguf", parts: [part("c-00003-of-00003.gguf"), part("c-00002-of-00003.gguf")] }),
+          model("d", { file: "d-00001-of-00002.gguf", parts: [part("d-00002-of-00002.gguf", { sha256: "nope" })] }),
+          model("e", { file: "e-00001-of-00002.gguf", parts: [] }),
+          model("f", { file: "a-00002-of-00002.gguf" }),
+        ],
+        tiers: [],
+      },
+      "1.2.0",
+    );
+    expect(list!.models.map((m) => [m.id, m.parts?.map((p) => p.file)])).toEqual([["a", ["a-00002-of-00002.gguf"]]]);
+    expect(totalBytes(list!.models[0]!)).toBe(1500);
+    expect(problems).toEqual([
+      "models[1] (b): file: a split model's first file, ...-00001-of-00002.gguf",
+      "models[2] (c): parts[0].file: c-00002-of-00003.gguf",
+      "models[3] (d): parts[0].sha256: 64 lowercase hex digits",
+      "models[4] (e): parts: a list of 1 to 63 files",
+      "models[5] (f): file: another entry has it",
+    ]);
+    // An app from before parts reads only the first file: the split models in the built-in list are for newer apps.
+    for (const m of BUILT_IN.models.filter((x) => x.parts)) expect(compareVersions(m.minApp!, "1.2.6")).toBe(1);
   });
 
   test("another schema isn't read", () => {
@@ -167,6 +244,11 @@ describe("reading a manifest", () => {
       ["gpt-oss-20b", 32_096],
       ["gemma-4-26b-a4b", 28_000],
       ["muse-glimmer-30b", 20_832],
+      // Measured: peak GPU memory with both 64K slots filled, less the file, over 2 x 64K tokens.
+      ["inkling-2-mini-q3", 62_430],
+      ["inkling-2-mini", 61_088],
+      // From its GGUF (10 full-attention layers x 2 KV heads x 256 x 2 x 2 bytes + 7520): no fit measured.
+      ["qwen4-35b-a3b", 28_000],
     ]);
   });
 
@@ -273,7 +355,7 @@ describe("the list on a Mac", () => {
     // Signed by another key: logged and ignored.
     publish(v1, sign(null, Buffer.from(JSON.stringify(v1)), generateKeyPairSync("ed25519").privateKey).toString("base64"));
     await lm.refreshList();
-    expect(lm.info().recommended).toBe("muse-glimmer-30b");
+    expect(lm.info().recommended).toBe("qwen4-35b-a3b");
     publish(v1);
     await lm.refreshList();
     expect([lm.info().models.map((m) => m.id), lm.info().recommended]).toEqual([["old"], "old"]);
@@ -335,9 +417,9 @@ describe("the list on a Mac", () => {
 
   test("a Mac that took its pick before the manifest came counts as on the pick: Recommended", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-manifest-"));
-    const settings = { model: "muse-glimmer-30b" };
+    const settings = { model: "qwen4-35b-a3b" };
     mkdirSync(join(dataDir, "models"), { recursive: true });
-    writeFileSync(join(dataDir, "models", "Muse-Glimmer-30B-UD-Q4_K_XL.gguf"), "w");
+    writeFileSync(join(dataDir, "models", "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"), "w");
     const lm = mac(dataDir, settings);
     publish(v2);
     await lm.refreshList();
@@ -345,7 +427,7 @@ describe("the list on a Mac", () => {
       "",
       "recommended",
       "new",
-      "muse-glimmer-30b",
+      "qwen4-35b-a3b",
     ]);
     lm.stop();
   });
@@ -524,6 +606,40 @@ describe("a published list can't be replayed, swapped or used to download unaske
       true,
       false,
     ]);
+    lm.stop();
+  });
+
+  test("a split model: every part downloads (the first last), each is checked before a load, Delete removes them all", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-split-"));
+    const dir = join(dataDir, "models");
+    const hash = (name: string) => createHash("sha256").update(name).digest("hex");
+    const [one, two, three] = [1, 2, 3].map((i) => `s-0000${i}-of-00003.gguf`) as [string, string, string];
+    const split = model("s", {
+      file: one,
+      sha256: hash(one),
+      sizeBytes: one.length,
+      parts: [two, three].map((file) => ({ file, sha256: hash(file), sizeBytes: file.length })),
+    });
+    publish(list("s", split), { channel: "dev", serial: 1 });
+    const settings = { model: "s", active: false };
+    const before = mac(dataDir, settings);
+    await before.refreshList();
+    before.stop();
+    settings.active = true;
+    const lm = mac(dataDir, settings);
+    // Sizes and the fit check count every part.
+    expect(lm.info().models.find((m) => m.id === "s")?.sizeBytes).toBe(one.length + two.length + three.length);
+    await error(lm.ready());
+    expect([weights, [one, two, three].map((f) => existsSync(join(dir, f)))]).toEqual([3, [true, true, true]]);
+    // A damaged part: it and the first file go (so the model counts as not downloaded); it never loads.
+    writeFileSync(join(dir, three), "changed");
+    expect(await error(lm.ready())).toContain("damaged");
+    expect([one, two, three].map((f) => existsSync(join(dir, f)))).toEqual([false, true, false]);
+    // Delete removes every part and part file.
+    writeFileSync(join(dir, `${three}.part`), "x");
+    settings.active = false;
+    await lm.delete("s");
+    expect(readdirSync(dir).filter((f) => f.startsWith("s-"))).toEqual([]);
     lm.stop();
   });
 

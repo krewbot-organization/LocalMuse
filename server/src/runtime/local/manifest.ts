@@ -8,7 +8,7 @@ import { createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../../core/log.ts";
-import type { Chip, LocalModelSpec } from "./models.ts";
+import type { Chip, LocalModelSpec, ModelPart, ModelSettings } from "./models.ts";
 
 const log = logger("local-models");
 
@@ -97,6 +97,55 @@ export function compareVersions(a: string, b: string): number {
 }
 
 const int = (v: unknown, min: number, max: number) => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
+/** Every file of a model (models.ts modelFiles; not imported: models.ts reads the built-in list through this file). */
+const modelFiles = (m: LocalModelSpec) => [{ file: m.file, sha256: m.sha256 }, ...(m.parts ?? [])];
+const num = (v: unknown, min: number, max: number) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+/** A split GGUF's first file: llama-server finds part n beside it as <prefix>-0000n-of-0000N.gguf. */
+const SPLIT = /^(.+)-00001-of-(\d{5})\.gguf$/;
+
+/** A model's settings: its known keys only (others are ignored), each in range, or why not. */
+function parseSettings(v: unknown): { settings: ModelSettings } | { problem: string } {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== "object" || Array.isArray(o)) return { problem: "settings: an object" };
+  const ranges = { temperature: [0, 2], topP: [0, 1], minP: [0, 1], presencePenalty: [-2, 2] } as const;
+  const settings: ModelSettings = {};
+  for (const [k, [min, max]] of Object.entries(ranges) as Array<[keyof typeof ranges, readonly [number, number]]>) {
+    if (o[k] === undefined) continue;
+    if (!num(o[k], min, max)) return { problem: `settings.${k}: a number from ${min} to ${max}` };
+    settings[k] = o[k] as number;
+  }
+  if (o.topK !== undefined) {
+    if (!int(o.topK, 0, 1000)) return { problem: "settings.topK: a whole number from 0 to 1000" };
+    settings.topK = o.topK as number;
+  }
+  if (o.reasoning !== undefined) {
+    if (o.reasoning !== "on" && o.reasoning !== "off") return { problem: 'settings.reasoning: "on" or "off"' };
+    settings.reasoning = o.reasoning;
+  }
+  if (o.reasoningEffort !== undefined) {
+    if (o.reasoningEffort !== "low" && o.reasoningEffort !== "medium" && o.reasoningEffort !== "high")
+      return { problem: 'settings.reasoningEffort: "low", "medium" or "high"' };
+    settings.reasoningEffort = o.reasoningEffort;
+  }
+  return { settings };
+}
+
+/** A split model's files after its first, in order, named as llama-server looks for them; or why not. */
+function parseParts(v: unknown, file: string): { parts: ModelPart[] } | { problem: string } {
+  if (!Array.isArray(v) || v.length < 1 || v.length > 63) return { problem: "parts: a list of 1 to 63 files" };
+  const split = file.match(SPLIT);
+  if (!split || Number(split[2]) !== v.length + 1)
+    return { problem: `file: a split model's first file, ...-00001-of-${String(v.length + 1).padStart(5, "0")}.gguf` };
+  const parts: ModelPart[] = [];
+  for (const [i, p] of (v as Array<Record<string, unknown> | null>).entries()) {
+    const name = `${split[1]}-${String(i + 2).padStart(5, "0")}-of-${split[2]}.gguf`;
+    if (!p || typeof p !== "object" || p.file !== name) return { problem: `parts[${i}].file: ${name}` };
+    if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: `parts[${i}].sha256: 64 lowercase hex digits` };
+    if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: `parts[${i}].sizeBytes: a whole number of bytes` };
+    parts.push({ file: name, sha256: p.sha256, sizeBytes: p.sizeBytes as number });
+  }
+  return { parts };
+}
 
 /**
  * One model entry, its known fields only (others are ignored), or why it can't be read. Shared by the manifest and
@@ -117,6 +166,10 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (o.note !== undefined && typeof o.note !== "string") return { problem: "note: text" };
   if (o.reasoning !== undefined && o.reasoning !== "off") return { problem: 'reasoning: "off" or left out' };
   if (typeof o.minApp !== "string" || !MIN_APP.test(o.minApp)) return { problem: "minApp: a version like 1.2.0" };
+  const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file);
+  if (parts && "problem" in parts) return parts;
+  const settings = o.settings === undefined ? undefined : parseSettings(o.settings);
+  if (settings && "problem" in settings) return settings;
   return {
     model: {
       id: o.id,
@@ -130,6 +183,8 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       ...(o.note ? { note: o.note } : {}),
       ...(o.reasoning ? { reasoning: "off" as const } : {}),
       minApp: o.minApp,
+      ...(parts ? { parts: parts.parts } : {}),
+      ...(settings && Object.keys(settings.settings).length ? { settings: settings.settings } : {}),
     },
   };
 }
@@ -165,10 +220,10 @@ export function parseManifest(raw: unknown, appVersion: string): { list?: Manife
     }
     const m = r.model;
     if (models.some((x) => x.id === m.id) || skipped.includes(m.id)) bad("id listed twice");
-    else if (files.includes(m.file)) bad("file: another entry has it");
-    else if (revoked.includes(m.sha256)) bad("sha256: revoked");
+    else if (modelFiles(m).some((f) => files.includes(f.file))) bad("file: another entry has it");
+    else if (modelFiles(m).some((f) => revoked.includes(f.sha256))) bad("sha256: revoked");
     else {
-      files.push(m.file);
+      files.push(...modelFiles(m).map((f) => f.file));
       if (compareVersions(m.minApp!, appVersion) > 0) skipped.push(m.id);
       else models.push(m);
     }

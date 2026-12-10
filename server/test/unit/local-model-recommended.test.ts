@@ -197,11 +197,11 @@ describe("Recommended", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-rec-lost-"));
     mkdirSync(join(dataDir, "models"), { recursive: true });
     writeFileSync(join(dataDir, "models", "catalog.json"), "{broken");
-    // The built-in list's 24 GB pick is here; this 64 GB Mac's pick (Muse Glimmer) isn't.
-    writeFileSync(join(dataDir, "models", "gpt-oss-20b-MXFP4.gguf"), "w");
+    // The built-in list's 18 GB pick is here; this 64 GB Mac's pick (gpt-oss 20B, no chip known) isn't.
+    writeFileSync(join(dataDir, "models", "Qwen3.5-9B-Q4_K_M.gguf"), "w");
     const s: Mac = { model: "", contexts: [] };
     const lm = mac(dataDir, s, { channel: "none" });
-    expect([lm.current()?.id, saved(dataDir).mode]).toEqual(["gpt-oss-20b", "recommended"]);
+    expect([lm.current()?.id, saved(dataDir).mode]).toEqual(["qwen3.5-9b", "recommended"]);
     lm.stop();
   });
 

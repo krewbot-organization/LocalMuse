@@ -7,7 +7,7 @@
 #   opencode             the OpenCode binary from the @opencode/cli platform packages
 #   krewbot-tailscale  the tsnet helper
 #   krewbot-disclaim   starts the agent's processes without KrewBot.app's macOS permissions
-#   llama/             llama.cpp's llama-server and its dylibs, arm64 only ("Run on this Mac")
+#   llama/             llama.cpp's llama-server (one static binary) and its licence, arm64 only ("Run on this Mac")
 # Usage: bundle-server.sh <output dir>
 # KREWBOT_ARCHS="arm64" or "x64" builds one chip only (quick local builds); the default is both.
 set -euo pipefail
@@ -82,19 +82,21 @@ join claude "${claude[@]}"
 join opencode "${opencode[@]}"
 join krewbot-tailscale "${tailscale[@]}"
 
-# "Run on this Mac": llama.cpp's llama-server, its official macOS arm64 release (Apple Silicon only: Intel Macs report
-# the feature unavailable), checked against its pinned SHA-256. The binary loads its dylibs from its own folder
-# (@rpath = @loader_path), so llama/ holds it and exactly the ten it links, symlinks resolved.
-llama_version=b13024
-llama_sha256=275b536fe986487c7f69520e4f1e7296069da98a462576ff74ea340c4ab42ad1
-llama_libs=(libggml.1.dylib libggml-base.1.dylib libggml-blas.1.dylib libggml-cpu.1.dylib libggml-metal.1.dylib
-  libggml-rpc.1.dylib libllama.1.dylib libllama-common.1.dylib libllama-server-impl.dylib libmtmd.1.dylib)
+# "Run on this Mac": llama.cpp's llama-server (Apple Silicon only: Intel Macs report the feature unavailable), checked
+# against its pinned SHA-256. Not llama.cpp's official release for now: that one can't run Inkling 2 Mini's attention on
+# the GPU until upstream merges llama.cpp PR #32808, so the llama-build workflow builds release b13132 with that change
+# (apps/scripts/patches/llama-b13132-inkling.patch) once, as one static binary, and hosts it on the update server.
+# Rebuilding: dispatch the workflow and pin the URL and SHA-256 it prints. Once a llama.cpp release includes #32808,
+# drop the patch and the workflow and take the official release again (docs/releasing.md, "llama-server").
+llama_build=b13132-inkling-cd6816dba
+llama_url="https://krewbot-updates.threenineosevenllc.workers.dev/llama/$llama_build/llama-server-macos-arm64.tar.gz"
+llama_sha256=43bec9e0b48f5c01a141e6c938e15b74feed3865d9b9f2ca5ada544e2eca7bfe
 if [[ " ${archs[*]} " == *" arm64 "* ]]; then
-  tarball="$cache/llama-$llama_version-macos-arm64.tgz"
+  tarball="$cache/llama-$llama_build-macos-arm64.tgz"
   sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
   if [ ! -f "$tarball" ] || [ "$(sum "$tarball")" != "$llama_sha256" ]; then
-    curl -fsSL --retry 3 "https://github.com/ggml-org/llama.cpp/releases/download/$llama_version/llama-$llama_version-bin-macos-arm64.tar.gz" -o "$tarball.part"
-    [ "$(sum "$tarball.part")" = "$llama_sha256" ] || { rm -f "$tarball.part"; echo "llama.cpp $llama_version doesn't match its pinned SHA-256" >&2; exit 1; }
+    curl -fsSL --retry 3 "$llama_url" -o "$tarball.part"
+    [ "$(sum "$tarball.part")" = "$llama_sha256" ] || { rm -f "$tarball.part"; echo "llama-server $llama_build doesn't match its pinned SHA-256" >&2; exit 1; }
     mv "$tarball.part" "$tarball"
   fi
   echo "$tarball" >>"$work/used"
@@ -102,7 +104,7 @@ if [[ " ${archs[*]} " == *" arm64 "* ]]; then
   tar -xzf "$tarball" -C "$work/llama"
   rm -rf "$out/llama"
   mkdir -p "$out/llama"
-  for f in llama-server LICENSE "${llama_libs[@]}"; do cp -L "$work/llama/llama-$llama_version/$f" "$out/llama/$f"; done
+  for f in llama-server LICENSE; do cp -L "$work/llama/llama/$f" "$out/llama/$f"; done
   chmod +x "$out/llama/llama-server"
 fi
 

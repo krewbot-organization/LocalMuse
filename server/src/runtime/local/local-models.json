@@ -1,5 +1,5 @@
 {
-  "comment": "Run on this Mac's tested models (docs/releasing.md, \"Local models\"). Per tier, the strongest tool-caller that stays responsive and leaves memory for macOS, Chrome and KrewBot, kept loaded with two conversations at once. Files and SHA-256s are the publishers' GGUFs. Every model is trained for 128k tokens or more, so llama-server doesn't cap the context. Fields the app doesn't know (like comment) are ignored. bytesPerToken (memory per token of context, for whether a model and its context fit the GPU's share of memory): each GGUF's full-attention layers' f16 KV cache (layers x KV heads x key+value length x 2 bytes; sliding-window and recurrent layers hold a fixed amount, not per token) plus 7520 bytes, the rest measured on Gemma 4 26B at 2x64k (KV 20480 of its 28000). source is where upload-local-models copies the file from; the app ignores it. recommended is what Recommended runs: per memory tier (and optionally chip class: base, pro, max or ultra), a model and its context length; older apps read tiers instead, so keep both.",
+  "comment": "Run on this Mac's tested models (docs/releasing.md, \"Local models\"). The picks come from testing: the models were run on an M4 Max with KrewBot's own tasks, kept loaded with two conversations at once, and its speeds were scaled per chip (by memory bandwidth and GPU cores) to choose, per memory size and chip class, the strongest tool-caller that stays responsive and leaves memory for macOS, Chrome and KrewBot. Files and SHA-256s are the publishers' GGUFs. Every model is trained for 128k tokens or more, so llama-server doesn't cap the context. Fields the app doesn't know (like comment) are ignored. settings are each model's tested sampling and reasoning (its publisher's model-card values, thinking effort capped at medium unless the publisher advises more for agent work), given to llama-server when it starts; the top-level reasoning stays for older apps. parts lists a split model's files after file, in order; the fit check and the disk check count every part. bytesPerToken (memory per token of context, for whether a model and its context fit the GPU's share of memory): measured where a model was measured (its peak GPU memory loaded with two 64k conversations, less its file, over 2x64k tokens); otherwise each GGUF's full-attention layers' f16 KV cache (layers x KV heads x key+value length x 2 bytes; sliding-window and recurrent layers hold a fixed amount, not per token) plus 7520 bytes, the rest measured on Gemma 4 26B at 2x64k (KV 20480 of its 28000). source is where upload-local-models copies the file from; the app ignores it. recommended is what Recommended runs: per memory tier (and optionally chip class: base, pro, max or ultra), a model and its context length; below 32 GB only Macs with the small-Mac alpha run one. Older apps read tiers instead (by memory alone), so keep both; a tier naming a model too new for an app falls back to the tier below. Gemma 4 26B and Muse Glimmer 30B are no longer picked: listed so Macs that have them keep them.",
   "schema": 1,
   "models": [
     {
@@ -14,6 +14,14 @@
       "note": "A lighter model: it may struggle with long tasks of many steps.",
       "reasoning": "off",
       "minApp": "1.1.0",
+      "settings": {
+        "reasoning": "off",
+        "temperature": 0.7,
+        "topP": 0.8,
+        "topK": 20,
+        "minP": 0,
+        "presencePenalty": 1.5
+      },
       "comment": "Thinking on (llama-server's default for its template), it sometimes closed its thinking twice mid-answer: a stray </think> in the reply, then a broken tool call. Off, it answers at once, also faster on a 16 GB Mac.",
       "source": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
     },
@@ -27,6 +35,13 @@
       "slots": 2,
       "bytesPerToken": 32096,
       "minApp": "1.1.0",
+      "settings": {
+        "reasoningEffort": "medium",
+        "temperature": 1.0,
+        "topP": 1.0,
+        "topK": 0,
+        "minP": 0
+      },
       "comment": "Mixture of experts: as fast as a 4B model per word, with 9.5 GB left on a 24 GB Mac.",
       "source": "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/main/gpt-oss-20b-MXFP4.gguf"
     },
@@ -40,6 +55,13 @@
       "slots": 2,
       "bytesPerToken": 28000,
       "minApp": "1.1.0",
+      "settings": {
+        "reasoning": "on",
+        "temperature": 1.0,
+        "topP": 0.95,
+        "topK": 64,
+        "minP": 0
+      },
       "comment": "Google's QAT q4_0: the Q4_K_M quant (16.95 GB) is bigger for no gain. On 24 GB it leaves only ~5 GB.",
       "source": "https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/main/gemma-4-26B_q4_0-it.gguf"
     },
@@ -53,48 +75,136 @@
       "slots": 2,
       "bytesPerToken": 20832,
       "minApp": "1.1.0",
+      "settings": {
+        "reasoningEffort": "high",
+        "temperature": 1.0,
+        "topP": 0.95,
+        "topK": 64,
+        "minP": 0
+      },
       "comment": "Dense and agent-leaning: reads and writes ~5x slower than the mixture-of-experts models on a base chip (unusable on 24 GB); the bigger Macs' memory bandwidth makes it responsive.",
       "source": "https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/main/Muse-Glimmer-30B-UD-Q4_K_XL.gguf"
+    },
+    {
+      "id": "inkling-2-mini-q3",
+      "name": "Inkling 2 Mini Q3",
+      "file": "Inkling-2-Mini-UD-Q3_K_XL.gguf",
+      "sha256": "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639",
+      "sizeBytes": 13631779296,
+      "minMemoryGB": 32,
+      "slots": 2,
+      "bytesPerToken": 62430,
+      "minApp": "1.2.7",
+      "settings": {
+        "reasoningEffort": "medium",
+        "temperature": 1.0,
+        "minP": 0
+      },
+      "comment": "The 3-bit Inkling 2 Mini for 32 GB Max chips, where the 4-bit one doesn't fit. bytesPerToken measured: 20.3 GiB at 2x64k (20804 MiB less the file, over 131072 tokens).",
+      "source": "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-UD-Q3_K_XL.gguf"
+    },
+    {
+      "id": "inkling-2-mini",
+      "name": "Inkling 2 Mini Q4",
+      "file": "Inkling-2-Mini-UD-Q4_K_M.gguf",
+      "sha256": "78fcedcf93c5d1bfe83e225513b71392bb52259be0eaa5f8899c856a2e5834ae",
+      "sizeBytes": 16610544608,
+      "minMemoryGB": 36,
+      "slots": 2,
+      "bytesPerToken": 61088,
+      "minApp": "1.2.7",
+      "settings": {
+        "reasoningEffort": "medium",
+        "temperature": 1.0,
+        "minP": 0
+      },
+      "comment": "The strongest in testing; on a Max or Ultra chip responsive enough. bytesPerToken measured: 22.9 GiB at 2x64k (23477 MiB less the file, over 131072 tokens), so it doesn't fit 32 GB at 64k.",
+      "source": "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-UD-Q4_K_M.gguf"
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "name": "Qwen4 35B",
+      "file": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+      "sha256": "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6",
+      "sizeBytes": 24719106144,
+      "minMemoryGB": 64,
+      "slots": 2,
+      "bytesPerToken": 28000,
+      "minApp": "1.2.7",
+      "parts": [
+        {
+          "file": "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "sizeBytes": 11520258240,
+          "source": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"
+        }
+      ],
+      "settings": {
+        "reasoning": "on",
+        "reasoningEffort": "high",
+        "temperature": 1.0,
+        "topP": 0.95,
+        "topK": 20,
+        "minP": 0,
+        "presencePenalty": 0
+      },
+      "comment": "Mixture of experts in two files: the second is a per-layer token table. Thinking effort high: its publisher advises against lower effort for agent work (its template has no medium). bytesPerToken from its GGUF (10 full-attention layers), not measured. Counted whole (both files) it fits from 64 GB.",
+      "source": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
     }
   ],
   "tiers": [
     {
-      "minMemoryGB": 16,
+      "minMemoryGB": 18,
       "model": "qwen3.5-9b"
     },
     {
-      "minMemoryGB": 24,
+      "minMemoryGB": 32,
       "model": "gpt-oss-20b"
     },
     {
-      "minMemoryGB": 32,
-      "model": "gemma-4-26b-a4b"
-    },
-    {
-      "minMemoryGB": 64,
-      "model": "muse-glimmer-30b"
+      "minMemoryGB": 48,
+      "model": "qwen4-35b-a3b"
     }
   ],
   "recommended": [
     {
-      "minMemoryGB": 16,
+      "minMemoryGB": 18,
       "model": "qwen3.5-9b",
       "context": 65536
     },
     {
-      "minMemoryGB": 24,
+      "minMemoryGB": 32,
       "model": "gpt-oss-20b",
       "context": 65536
     },
     {
       "minMemoryGB": 32,
-      "model": "gemma-4-26b-a4b",
+      "chip": "max",
+      "model": "inkling-2-mini-q3",
       "context": 65536
     },
     {
-      "minMemoryGB": 64,
-      "model": "muse-glimmer-30b",
+      "minMemoryGB": 36,
+      "chip": "max",
+      "model": "inkling-2-mini",
       "context": 65536
+    },
+    {
+      "minMemoryGB": 48,
+      "model": "qwen4-35b-a3b",
+      "context": 131072
+    },
+    {
+      "minMemoryGB": 48,
+      "chip": "max",
+      "model": "inkling-2-mini",
+      "context": 131072
+    },
+    {
+      "minMemoryGB": 48,
+      "chip": "ultra",
+      "model": "inkling-2-mini",
+      "context": 131072
     }
   ]
 }
