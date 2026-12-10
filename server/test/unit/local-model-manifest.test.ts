@@ -7,7 +7,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import builtIn from "../../src/runtime/local/local-models.json";
+import { LIST as BUILT_IN, LIST_JSON as builtIn } from "../support/local-models.ts";
 import {
   compareVersions,
   LocalModelCatalog,
@@ -19,7 +19,7 @@ import {
   verifyManifest,
 } from "../../src/runtime/local/manifest.ts";
 import { LocalModel, tooBig, withdrawn } from "../../src/runtime/local/local-model.ts";
-import { BUILT_IN, BYTES_PER_TOKEN, fits, gpuLimit, totalBytes, type LocalModelSpec } from "../../src/runtime/local/models.ts";
+import { BYTES_PER_TOKEN, fits, gpuLimit, totalBytes, type LocalModelSpec } from "../../src/runtime/local/models.ts";
 
 const GB = 2 ** 30;
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -39,7 +39,7 @@ const model = (id: string, more: Partial<LocalModelSpec> = {}) => ({
 });
 
 describe("reading a manifest", () => {
-  test("the built-in list is a whole manifest: every entry read, every tier's model listed", () => {
+  test("the tests' list is a whole manifest: every entry read, every tier's model listed", () => {
     const { list, problems, skipped } = parseManifest(builtIn, "1.2.7");
     expect([problems, skipped]).toEqual([[], []]);
     expect(list!.models.map((m) => m.id)).toEqual(builtIn.models.map((m) => m.id));
@@ -112,7 +112,7 @@ describe("reading a manifest", () => {
       "recommended[4]: 32 GB listed twice",
       "recommended[5]: z isn't a listed model",
     ]);
-    // The built-in list's picks without a chip are the tiers' models, so older apps (which read tiers) and a Mac whose
+    // The tests' list's picks without a chip are the tiers' models, so older apps (which read tiers) and a Mac whose
     // chip isn't known get the same model; Gemma 4 26B and Muse Glimmer 30B are listed but never picked.
     expect(BUILT_IN.recommended!.filter((r) => !r.chip).map((r) => [r.minMemoryGB, r.model])).toEqual(
       BUILT_IN.tiers.map((t) => [t.minMemoryGB, t.model]),
@@ -198,7 +198,7 @@ describe("reading a manifest", () => {
       "models[5] (f): file: another entry has it",
       "models[7] (h): parts[0].gpu: true or false",
     ]);
-    // An app from before parts reads only the first file: the split models in the built-in list are for newer apps.
+    // An app from before parts reads only the first file: the split models in the tests' list are for newer apps.
     for (const m of BUILT_IN.models.filter((x) => x.parts)) expect(compareVersions(m.minApp!, "1.2.6")).toBe(1);
   });
 
@@ -248,7 +248,7 @@ describe("reading a manifest", () => {
     // 1000 bytes of weights, 2 slots of 1000 tokens: only the per-token figure differs.
     const hw = { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 1000 + 2000 * BYTES_PER_TOKEN };
     expect([fits(a!, hw, 1000), fits(b!, hw, 1000)]).toEqual([false, true]);
-    // The built-in list's figures come from each GGUF's attention layers.
+    // The tests' list's figures come from each GGUF's attention layers.
     expect(BUILT_IN.models.map((m) => [m.id, m.bytesPerToken])).toEqual([
       ["qwen3.5-9b", 40_288],
       ["gpt-oss-20b", 32_096],
@@ -334,6 +334,7 @@ describe("the list on a Mac", () => {
   ) {
     const memoryGB = o.memoryGB ?? 64;
     return new LocalModel({
+      builtIn: BUILT_IN,
       dataDir,
       runsOn: () => "mac",
       active: () => settings.active ?? true,
@@ -356,7 +357,7 @@ describe("the list on a Mac", () => {
     writeFileSync(join(dataDir, "models", `${id}.gguf`), "w");
   };
 
-  test("unread or unsigned: the built-in list; a signed one replaces it and is kept for the next launch offline", async () => {
+  test("unread or unsigned: the list it started with; a signed one replaces it and is kept for the next launch offline", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-manifest-"));
     const lm = mac(dataDir, { active: false });
     await lm.refreshList();
@@ -484,6 +485,7 @@ describe("a published list can't be replayed, swapped or used to download unaske
   ) {
     const memoryGB = o.memoryGB ?? 64;
     return new LocalModel({
+      builtIn: BUILT_IN,
       dataDir,
       runsOn: () => "mac",
       active: () => settings.active ?? true,
@@ -534,7 +536,7 @@ describe("a published list can't be replayed, swapped or used to download unaske
     publish(list("d", model("d")), { channel: "dev", serial: 21 });
     expect([await again.refreshList(), ids(again)]).toEqual([true, ["d"]]);
     again.stop();
-    // The Mac moved to beta: dev's list isn't beta's; the built-in one until beta's comes.
+    // The Mac moved to beta: dev's list isn't beta's; the one it started with until beta's comes.
     const beta = mac(dataDir, { active: false }, { channel: "beta" });
     expect(ids(beta)).toEqual(builtIn.models.map((m) => m.id));
     publish(list("e", model("e")), { channel: "beta", serial: 5 });

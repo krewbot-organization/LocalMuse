@@ -1,11 +1,9 @@
 // "Run on this Mac": the tested models, picked by the Mac's memory (Settings → Model can pick another listed one
-// that fits). The list is local-models.json, updated by a signed manifest (manifest.ts). Weights come from KrewBot's
-// own copy, SHA-256 pinned in the list and checked on every load.
+// that fits). The list is published separately, as a signed manifest per update channel (manifest.ts): the app has
+// none built in. Weights come from KrewBot's own copy, SHA-256 pinned in the list and checked on every load.
 import { totalmem } from "node:os";
 import { systemBin } from "../../core/system-bin.ts";
-import { VERSION } from "../../core/version.ts";
-import builtInManifest from "./local-models.json";
-import { parseManifest, type ModelList } from "./manifest.ts";
+import type { ModelList } from "./manifest.ts";
 
 export type { ModelList } from "./manifest.ts";
 
@@ -102,15 +100,12 @@ export function unavailableReason(appleSilicon: boolean, minGB: number): string 
     ? `This Mac needs at least ${minGB} GB of memory to run a model on it.`
     : `Running a model on this Mac needs Apple silicon and at least ${minGB} GB of memory.`;
 }
-/** This release's list (local-models.json): used until, and wherever, the channel's signed manifest isn't read. */
-export const BUILT_IN: ModelList = parseManifest(builtInManifest, VERSION).list!;
-export const LOCAL_MODELS: LocalModelSpec[] = BUILT_IN.models;
 
 /**
  * The models offered: `list`, or one test model when KREWBOT_LOCAL_MODEL_URL names a GGUF (with
  * KREWBOT_LOCAL_MODEL_SHA256, its hex SHA-256; KREWBOT_LOCAL_MODEL_SIZE its size in bytes, for the progress).
  */
-export function localModels(list: ModelList = BUILT_IN, env = process.env): ModelList {
+export function localModels(list: ModelList, env = process.env): ModelList {
   const url = env.KREWBOT_LOCAL_MODEL_URL;
   if (!url) return list;
   return {

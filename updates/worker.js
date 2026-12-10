@@ -5,9 +5,9 @@
 //   /models/<set>/...              voice calls' speech models (design §16), one folder per set, never changed:
 //                                  manifest.json and the files it lists (apps/scripts/voice-models.sh uploads them)
 //   /models/llm/<file>.gguf        "Run on this Mac"'s model weights, uploaded once and never changed
-//                                  (the upload-local-models workflow)
+//                                  (published separately with the list)
 //   /models/llm/{dev,beta,prod}/manifest.json(.sig)  each channel's list of models to run on a Mac, and its signature
-//                                  (the local-models-manifest workflow): changed by each publish, so cached briefly
+//                                  (published separately): changed by each publish, so cached briefly
 //   /llama/<build>/llama-server-macos-arm64.tar.gz  the llama-server the Mac app bundles, built once by the llama-build
 //                                  workflow and never changed (apps/scripts/bundle-server.sh pins its SHA-256)
 // Read-only: only the workflow writes to the bucket, with its own R2 token.

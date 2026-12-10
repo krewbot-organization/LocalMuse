@@ -82,7 +82,7 @@ The update server (`updates/`, the `krewbot-updates` Worker and R2 bucket) serve
 | `/dmg/KrewBot-vX.Y.Z.dmg` | each released version, uploaded once, never changed |
 | `/models/llm/dev/`, `/models/llm/beta/`, `/models/llm/prod/` | each channel's list of models to run on a Mac: `manifest.json` and its signature `manifest.json.sig` (below) |
 | `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent) |
-| `/models/llm/<file>.gguf` | "Run on this Mac"'s model weights, uploaded once and never changed. After adding a model to `server/src/runtime/local/models.ts`, add it to `.github/workflows/upload-local-models.yml` and run that workflow: it copies the file from its publisher and checks its SHA-256 |
+| `/models/llm/<file>.gguf` | "Run on this Mac"'s model weights, uploaded once and never changed (published separately with the list, below) |
 | `/llama/<build>/llama-server-macos-arm64.tar.gz` | the llama-server the Mac app bundles, built once by the `llama-build` workflow and never changed ("llama-server", below) |
 
 A Mac reads its channel's feed (`KrewBot.updateChannel`: `dev`, `beta` or `prod`). On its first launch it compares
@@ -95,9 +95,10 @@ less advanced channel stays on its newer version until that channel catches up.
 
 ## Local models
 
-"Run on this Mac" offers a tested list of models, one picked per memory tier. The list is
-`server/src/runtime/local/local-models.json`, the single source: the app builds it in as its own list, and CI
-publishes it as a signed manifest, so models and their safe settings change without an app release.
+"Run on this Mac" offers a tested list of models, one picked per memory tier. The list and its model files are
+published separately, as a signed manifest per update channel, so models and their safe settings change without an
+app release. The app has no list built in: this repository holds only its format (the parser,
+`server/src/runtime/local/manifest.ts`) and how a Mac reads it.
 
 - **What it may say:** per model `id`, `name`, `file` (its GGUF, under `/models/llm/` on the update server; one file
   per id), `sha256`, `sizeBytes`, `minMemoryGB` (smaller Macs get a warning when picking it), `slots`, an optional
@@ -111,31 +112,29 @@ publishes it as a signed manifest, so models and their safe settings change with
   `presencePenalty` -2–2, `reasoning` `on` or `off`, `reasoningEffort` `low`, `medium` or `high`; known keys only,
   each range-checked, never raw flags; older apps ignore it and run llama-server's defaults),
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a
-  pre-release counts as older than its release), and `source`, where `upload-local-models` copies the file from
-  (ignored by the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the
+  pre-release counts as older than its release), and `source`, where the file was copied from (ignored by
+  the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the
   smallest tier is also the least memory "Run on this Mac" runs on (never under 18 GB, whatever it says);
   `recommended`, what Recommended runs: per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
   `ultra`, from the Mac's `machdep.cpu.brand_string`; an entry with one comes before one without), a `model` and its
   `context` (`65536` or `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for
-  `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context; CI fails an entry
-  naming an unlisted model); and `revoked`, SHA-256s of files that must never run again. Never llama-server flags or the engine. Fields the app doesn't know (like `comment`) are ignored; an
+  `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context); and `revoked`, SHA-256s of files that must never run again. Never llama-server flags or the engine. Fields the app doesn't know (like `comment`) are ignored; an
   entry with a bad field, or for a newer app than the one reading it, is left out. A model's `file` and `sha256`
-  never change once published: new weights get a new `id` (CI refuses otherwise).
+  never change once published: new weights get a new `id`.
 - **Reading it:** each Mac that can run a model (Apple Silicon with the memory for it), or has chosen one, reads its
   update channel's copy at launch and once a day (the Mac app passes the channel to its server as
   `KREWBOT_UPDATE_CHANNEL`), checks its Ed25519 signature against the keys built into the app, and keeps the last
-  good one in its models folder (`catalog.json`); offline it uses that, and with none the built-in list. CI stamps
-  each published copy with its `channel` and a `serial` that only goes up: a Mac ignores (and logs) a manifest whose
+  good one in its models folder (`catalog.json`); offline it uses that. With none yet (offline since it was installed)
+  it offers no model, and picking Run on this Mac says the list isn't there yet. Each published copy is stamped with its `channel` and a `serial` that only goes up: a Mac ignores (and logs) a manifest whose
   signature fails, one signed for another channel, and one whose serial isn't above the one it has, and tries again
-  in a few minutes (up to an hour apart). A build with no update channel (built from source) uses only its built-in
-  list. `KREWBOT_LOCAL_MODEL_MANIFEST_URL` reads another address (testing; its signature, channel and serial are
+  in a few minutes (up to an hour apart). A build with no update channel (built from source) reads prod's. `KREWBOT_LOCAL_MODEL_MANIFEST_URL` reads another address (testing; its signature, channel and serial are
   still checked).
 - **What changes on a Mac:** a model the list drops (or whose file it changes) keeps working for whoever has
   downloaded it, until deleted, also when the Mac moves channel. Settings → Model has two modes:
   - **Recommended** (`model` empty in `settings.json`; new installs, and Macs that never chose by hand): choosing it
     is the person's consent to KrewBot downloading and deleting the models it picks, recorded with the mode in
     `catalog.json`, which also records each file's origin (downloaded by Recommended or chosen by hand). Only a
-    freshly verified manifest with a higher serial changes its pick, never the built-in list, a channel move, a
+    freshly verified manifest with a higher serial changes its pick, never a channel move, a
     first launch or an unreadable `catalog.json`. The new pick downloads in the background (a status line in
     Settings, never the chat's card), only while Run on this Mac is in use and with room on the disk for both
     models (else it waits, quietly); a download that keeps failing stops after 3 tries until the next manifest. It
@@ -150,24 +149,11 @@ publishes it as a signed manifest, so models and their safe settings change with
   A model whose file is revoked, or that doesn't fit the Mac's memory with its context length, doesn't load and
   says why.
 
-**Changing a model:** add it (with its `source`) to `local-models.json` and run `upload-local-models.yml`, which
-copies each file not yet in R2 to a staging key, checks the SHA-256 of the bytes R2 holds, and only then copies it
-to `models/llm/<file>` (never changed once there). Then open a pull request changing `local-models.json`. Merging it
-runs `local-models-manifest.yml`, which checks every entry (the fields; each file is in R2 with that size; no
-published model's file or SHA-256 changed under its id; a new or changed file's SHA-256, read back from R2), stamps
-it for dev with a new serial, signs it and uploads it to `/models/llm/dev/`. **Promoting** it, only when the
-maintainers say so, takes the SHA-256 of the dev manifest being promoted, refuses if dev's differs, and publishes
-the same models stamped and signed for the channel:
-
-```sh
-sha=$(curl -fsS https://krewbot-updates.threenineosevenllc.workers.dev/models/llm/dev/manifest.json | sha256sum | cut -d' ' -f1)
-gh workflow run local-models-manifest.yml -f channel=beta -f dev_sha256=$sha   # later: -f channel=prod
-```
-
-The signing key is the `release` environment secret `LOCAL_MODELS_MANIFEST_KEY` (an Ed25519 private key, PEM); its
-public half is the first of `MANIFEST_PUBLIC_KEYS` in `server/src/runtime/local/manifest.ts`. The second is the
-next key (empty for now): a new key ships there in an app release first, then CI signs with it and it becomes the
-first. A key the app doesn't have is ignored: the Macs keep the last good list.
+The list is signed with an Ed25519 key held only where it's published; its public half is the first of
+`MANIFEST_PUBLIC_KEYS` in `server/src/runtime/local/manifest.ts`. The second is the next key (empty for now): a new
+key ships there in an app release first, then the list is signed with it and it becomes the first. A key the app
+doesn't have is ignored: the Macs keep the last good list. A change to the list's format here ships in an app release
+before any list uses it.
 
 ### llama-server
 
@@ -248,7 +234,7 @@ force-quit), it stops it and starts its own, so an update never goes on talking 
 All in the **`release` environment** (Settings → Environments; only `main` can use it), never repository-wide:
 `MAC_DEVELOPER_ID_P12`, `MAC_DEVELOPER_ID_P12_PASSWORD`, `MAC_PROVISIONING_PROFILE`, `ASC_KEY_ID`, `ASC_ISSUER_ID`,
 `ASC_KEY_P8` ([release-signing.md](release-signing.md)), `SPARKLE_ED_PRIVATE_KEY`, `R2_ACCOUNT_ID`,
-`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (below), `LOCAL_MODELS_MANIFEST_KEY` (Local models, above) and `FLY_ASSISTANTS_DEPLOY_TOKEN` (above). Workflows pin every
+`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (below) and `FLY_ASSISTANTS_DEPLOY_TOKEN` (above). Workflows pin every
 action to a commit and keep the signing identity out of the logs.
 
 ### Setting it up (once)
