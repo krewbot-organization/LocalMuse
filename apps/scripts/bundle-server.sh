@@ -88,9 +88,9 @@ join krewbot-tailscale "${tailscale[@]}"
 # (apps/scripts/patches/llama-b13132-inkling.patch) once, as one static binary, and hosts it on the update server.
 # Rebuilding: dispatch the workflow and pin the URL and SHA-256 it prints. Once a llama.cpp release includes #32808,
 # drop the patch and the workflow and take the official release again (docs/releasing.md, "llama-server").
-llama_build=b13132-inkling-PENDING
+llama_build=b13132-inkling-cd6816dba
 llama_url="https://krewbot-updates.threenineosevenllc.workers.dev/llama/$llama_build/llama-server-macos-arm64.tar.gz"
-llama_sha256=PENDING
+llama_sha256=43bec9e0b48f5c01a141e6c938e15b74feed3865d9b9f2ca5ada544e2eca7bfe
 if [[ " ${archs[*]} " == *" arm64 "* ]]; then
   tarball="$cache/llama-$llama_build-macos-arm64.tgz"
   sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
