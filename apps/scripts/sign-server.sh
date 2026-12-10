@@ -43,10 +43,11 @@ for bin in "$dir"/*; do
   echo "signed $(basename "$bin")"
 done
 
-# llama-server ("Run on this Mac", arm64 only): its dylibs first, then the binary that loads them, all with the app's
-# team (library validation), plain hardened runtime (no JIT).
+# llama-server ("Run on this Mac", arm64 only): any dylibs first (a static build has none), then the binary that
+# loads them, all with the app's team (library validation), plain hardened runtime (no JIT).
 if [ -d "$dir/llama" ]; then
   for lib in "$dir"/llama/*.dylib "$dir/llama/llama-server"; do
+    [ -f "$lib" ] || continue
     codesign --force ${runtime[@]+"${runtime[@]}"} "$timestamp" --sign "$identity" "$lib"
   done
   echo "signed llama/"

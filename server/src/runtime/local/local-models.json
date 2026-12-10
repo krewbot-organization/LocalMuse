@@ -94,7 +94,7 @@
       "minMemoryGB": 32,
       "slots": 2,
       "bytesPerToken": 62430,
-      "minApp": "1.2.7",
+      "minApp": "1.2.8",
       "settings": {
         "reasoningEffort": "medium",
         "temperature": 1.0,
@@ -112,7 +112,7 @@
       "minMemoryGB": 36,
       "slots": 2,
       "bytesPerToken": 61088,
-      "minApp": "1.2.7",
+      "minApp": "1.2.8",
       "settings": {
         "reasoningEffort": "medium",
         "temperature": 1.0,
@@ -130,7 +130,7 @@
       "minMemoryGB": 64,
       "slots": 2,
       "bytesPerToken": 28000,
-      "minApp": "1.2.7",
+      "minApp": "1.2.8",
       "parts": [
         {
           "file": "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",

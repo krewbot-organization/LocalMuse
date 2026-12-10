@@ -40,13 +40,13 @@ const model = (id: string, more: Partial<LocalModelSpec> = {}) => ({
 
 describe("reading a manifest", () => {
   test("the built-in list is a whole manifest: every entry read, every tier's model listed", () => {
-    const { list, problems, skipped } = parseManifest(builtIn, "1.2.7");
+    const { list, problems, skipped } = parseManifest(builtIn, "1.2.8");
     expect([problems, skipped]).toEqual([[], []]);
     expect(list!.models.map((m) => m.id)).toEqual(builtIn.models.map((m) => m.id));
     expect(list!.tiers.map((t) => t.minMemoryGB)).toEqual([18, 32, 48]);
-    // Inkling 2 Mini needs the app with Recommended: an older one skips it (and its picks fall back to the tiers).
-    expect(parseManifest(builtIn, "1.2.6").skipped).toEqual(["inkling-2-mini-q3", "inkling-2-mini", "qwen4-35b-a3b"]);
-    expect(parseManifest(builtIn, "1.2.7").skipped).toEqual([]);
+    // The new models need the release that reads settings and parts: an older app skips them (its picks fall back to the tiers).
+    expect(parseManifest(builtIn, "1.2.7").skipped).toEqual(["inkling-2-mini-q3", "inkling-2-mini", "qwen4-35b-a3b"]);
+    expect(parseManifest(builtIn, "1.2.8").skipped).toEqual([]);
   });
 
   test("only known fields are read; a bad entry is left out and named; a newer app's entry is skipped", () => {
@@ -189,7 +189,7 @@ describe("reading a manifest", () => {
       "models[5] (f): file: another entry has it",
     ]);
     // An app from before parts reads only the first file: the split models in the built-in list are for newer apps.
-    for (const m of BUILT_IN.models.filter((x) => x.parts)) expect(compareVersions(m.minApp!, "1.2.6")).toBe(1);
+    for (const m of BUILT_IN.models.filter((x) => x.parts)) expect(compareVersions(m.minApp!, "1.2.7")).toBe(1);
   });
 
   test("another schema isn't read", () => {

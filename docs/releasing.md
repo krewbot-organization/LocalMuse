@@ -83,6 +83,7 @@ The update server (`updates/`, the `krewbot-updates` Worker and R2 bucket) serve
 | `/models/llm/dev/`, `/models/llm/beta/`, `/models/llm/prod/` | each channel's list of models to run on a Mac: `manifest.json` and its signature `manifest.json.sig` (below) |
 | `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent) |
 | `/models/llm/<file>.gguf` | "Run on this Mac"'s model weights, uploaded once and never changed. After adding a model to `server/src/runtime/local/models.ts`, add it to `.github/workflows/upload-local-models.yml` and run that workflow: it copies the file from its publisher and checks its SHA-256 |
+| `/llama/<build>/llama-server-macos-arm64.tar.gz` | the llama-server the Mac app bundles, built once by the `llama-build` workflow and never changed ("llama-server", below) |
 
 A Mac reads its channel's feed (`KrewBot.updateChannel`: `dev`, `beta` or `prod`). On its first launch it compares
 its own version with each feed's current one: at most prod's → prod, else at most beta's → beta, else dev (a GitHub
@@ -104,7 +105,7 @@ publishes it as a signed manifest, so models and their safe settings change with
   an optional `parts` (a model split in several GGUFs: the files after `file`, in order, each with its `file`,
   `sha256`, `sizeBytes` and `source`, named `<name>-0000N-of-0000M.gguf` as llama-server looks for them; every part
   is downloaded and checked, `file` last, and the fit and disk checks count them all; older apps read only `file`, so
-  a split model needs a `minApp` of 1.2.7 or later), an optional `settings` (its tested sampling and reasoning,
+  a split model needs a `minApp` of 1.2.8 or later), an optional `settings` (its tested sampling and reasoning,
   given to llama-server when it starts: `temperature` 0–2, `topP` 0–1, `topK` 0–1000, `minP` 0–1,
   `presencePenalty` -2–2, `reasoning` `on` or `off`, `reasoningEffort` `low`, `medium` or `high`; known keys only,
   each range-checked, never raw flags; older apps ignore it and run llama-server's defaults),
@@ -165,6 +166,18 @@ The signing key is the `release` environment secret `LOCAL_MODELS_MANIFEST_KEY` 
 public half is the first of `MANIFEST_PUBLIC_KEYS` in `server/src/runtime/local/manifest.ts`. The second is the
 next key (empty for now): a new key ships there in an app release first, then CI signs with it and it becomes the
 first. A key the app doesn't have is ignored: the Macs keep the last good list.
+
+### llama-server
+
+The Mac app bundles llama.cpp's `llama-server` (`apps/scripts/bundle-server.sh`, `llama/` in the server's folder),
+downloaded from the update server and checked against the SHA-256 pinned in that script. For now it isn't llama.cpp's
+official release: that one runs Inkling 2 Mini's attention on the CPU (much slower) until upstream merges llama.cpp
+PR #32808. The `llama-build` workflow builds llama.cpp release b13132 with that change
+(`apps/scripts/patches/llama-b13132-inkling.patch`) as one static arm64 binary (any Apple Silicon Mac from macOS 14,
+only system libraries), checks it, and uploads it once to `/llama/b13132-inkling-<commit>/llama-server-macos-arm64.tar.gz`
+(never replaced). **Rebuilding:** `gh workflow run llama-build.yml --ref <branch>`, then pin the `llama_url` and
+`llama_sha256` it prints (the run's summary) in `bundle-server.sh`. **Once a llama.cpp release includes PR #32808:**
+drop the patch and the workflow, and point `bundle-server.sh` at that official release again.
 
 ## Hosted assistants (decided 2026-11-29)
 
