@@ -125,11 +125,16 @@ final class UILogicTests: XCTestCase {
         var quiet = local
         quiet.state = "ready"
         quiet.download = nil
+        // The provider row says what the model on this Mac is doing (it said "Not used yet" while loaded).
+        XCTAssertEqual(quiet.statusLine, "Loaded")
+        var idle = quiet
+        idle.state = "idle"
+        XCTAssertEqual(idle.statusLine, "Loads with your next message")
         XCTAssertNotNil(quiet.upgrade)
         XCTAssertFalse(quiet.isPreparing)
         let total = try XCTUnwrap(local.upgrade?.total)
         local.upgrade?.received = total
-        XCTAssertEqual(local.upgradeLine, "Muse Glimmer 30B is ready. KrewBot switches to it when it isn't busy.")
+        XCTAssertEqual(local.upgradeLine, "Muse Glimmer 30B is ready. It switches in when you're not using it.")
         local.upgrade?.problem = "Not enough free disk space for the newer model. KrewBot tries again later."
         XCTAssertEqual(local.upgradeLine, "Not enough free disk space for the newer model. KrewBot tries again later.")
         XCTAssertEqual(LocalModelInfo.recommendedNote, "KrewBot keeps the model up to date; it may download a new one.")

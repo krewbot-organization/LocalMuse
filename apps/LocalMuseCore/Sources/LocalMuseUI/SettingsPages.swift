@@ -833,7 +833,13 @@ struct SettingsPageView: View {
         switch session.info?.model.status {
         case .ok: Label("Working", systemImage: "checkmark.circle.fill").foregroundStyle(MuseTheme.sage)
         case .needsReplacing: Label("Model token needs replacing", systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)
-        case .unknown: Text("Not used yet")
+        case .unknown:
+            if currentProvider == .macLocal, let local = session.info?.localModel {
+                Text(local.statusLine).foregroundStyle(local.state == "error" ? MuseTheme.danger : .secondary)
+                    .accessibilityIdentifier("model.localStatus")
+            } else {
+                Text("Not used yet")
+            }
         case .notConfigured, nil: Text("No token").foregroundStyle(.secondary)
         }
     }
@@ -934,6 +940,10 @@ struct SettingsPageView: View {
         if let local = session.info?.localModel, let current = local.context {
             let choices = local.contextChoices(onThisMac: onThisMac)
             Section {
+                #if os(iOS)
+                // iOS drops a segmented picker's label in a form: the title the Mac shows beside it, above it.
+                Text("Context length")
+                #endif
                 Picker("Context length", selection: Binding(get: { current }, set: { tokens in
                     guard choices.contains(where: { $0.tokens == tokens && $0.open }) else { return }
                     runLocal { try await session.setLocalModelContext(tokens) }

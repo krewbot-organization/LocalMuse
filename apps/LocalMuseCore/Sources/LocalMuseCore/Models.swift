@@ -1154,10 +1154,10 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     /// Recommended or Advanced, from a server with the modes (nil: an older one, or a mode this app doesn't know).
     public var currentMode: Mode? { mode.flatMap(Mode.init(rawValue:)) }
 
-    /// What Recommended runs now: "Gemma 4 26B · 64K context".
+    /// What Recommended runs now: "Using Gemma 4 26B · 64K context".
     public var runningLine: String? {
         guard let m = model(nil) else { return nil }
-        return m.name + (context.map { " · \($0 / 1024)K context" } ?? "")
+        return "Using " + m.name + (context.map { " · \($0 / 1024)K context" } ?? "")
     }
 
     /// Recommended's newer pick in one status line, or why it waits.
@@ -1165,8 +1165,20 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
         guard let u = upgrade else { return nil }
         if let problem = u.problem { return problem }
         let name = models.first { $0.id == u.modelId }?.name ?? u.modelId
-        if u.received >= u.total { return "\(name) is ready. KrewBot switches to it when it isn't busy." }
-        return String(format: "Downloading \(name) in the background · %.1f of %.1f GB", Double(u.received) / 1e9, Double(u.total) / 1e9)
+        if u.received >= u.total { return "\(name) is ready. It switches in when you're not using it." }
+        return String(format: "Updating to \(name) · downloading %.1f of %.1f GB", Double(u.received) / 1e9, Double(u.total) / 1e9)
+    }
+
+    /// Settings → Model's provider row on Run on this Mac, before any reply has said "Working": what the model is
+    /// doing now ("Not used yet" read as broken while it was loaded).
+    public var statusLine: String {
+        switch state {
+        case "ready": "Loaded"
+        case "loading": "Loading…"
+        case "downloading": "Downloading…"
+        case "error": "Stopped. It starts again with your next message."
+        default: "Loads with your next message"
+        }
     }
 
     /// Recommended's one line under what it runs.

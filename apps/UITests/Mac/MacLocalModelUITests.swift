@@ -70,10 +70,15 @@ final class MacLocalModelUITests: XCTestCase {
         guard mode.waitForExistence(timeout: 10) else {
             throw XCTSkip("Not on Run on this Mac: run with SERVER_ARGS=\"--seed --mac-model --new-pick\"")
         }
-        app.waitFor("Gemma 4 26B · 64K context")
+        app.waitFor("Using Gemma 4 26B · 64K context")
+        app.waitFor("Updating to Muse Glimmer 30B · downloading")
         app.waitFor("KrewBot keeps the model up to date; it may download a new one.")
         XCTAssertTrue(app.descendants(matching: .any)["localModel.upgrade"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["localModel.switch"].exists, "Recommended offers nothing with Switch")
+        // The provider row says what the model is doing, not "Not used yet" while it's loaded.
+        let status = app.descendants(matching: .any)["model.localStatus"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertEqual([status.label, status.value as? String ?? ""].first { !$0.isEmpty }, "Loaded")
         shot("recommended")
 
         mode.radioButtons["Advanced"].firstMatch.click()

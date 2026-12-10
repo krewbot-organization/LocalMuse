@@ -140,8 +140,8 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(local.model(nil)?.name, "Gemma 4 26B", "none chosen: the recommended one")
         XCTAssertNil(local.offeredPick, "Recommended takes a changed pick itself: nothing offered with Switch")
         XCTAssertEqual(local.currentMode, .recommended)
-        XCTAssertEqual(local.runningLine, "Gemma 4 26B · 64K context")
-        XCTAssertEqual(local.upgradeLine, "Downloading Muse Glimmer 30B in the background · 3.0 of 17.6 GB")
+        XCTAssertEqual(local.runningLine, "Using Gemma 4 26B · 64K context")
+        XCTAssertEqual(local.upgradeLine, "Updating to Muse Glimmer 30B · downloading 3.0 of 17.6 GB")
         // A server from before the modes: no mode (today's list), its changed pick offered with Switch.
         var before = try XCTUnwrap((try JSONSerialization.jsonObject(with: load("server-info.json")) as? [String: Any])?["localModel"] as? [String: Any])
         before.removeValue(forKey: "mode")

@@ -35,12 +35,17 @@ final class PhoneLocalModelUITests: XCTestCase {
             throw XCTSkip("Not on Run on this Mac: run with SERVER_ARGS=\"--seed --mac-model --new-pick --phone\"")
         }
         XCTAssertTrue(mode.buttons["Recommended"].isSelected)
-        app.waitFor("Gemma 4 26B · 64K context")
+        app.waitFor("Using Gemma 4 26B · 64K context")
+        app.waitFor("Updating to Muse Glimmer 30B · downloading")
         app.waitFor("KrewBot keeps the model up to date; it may download a new one.")
         // The newer pick: one status line (downloading, or waiting for disk room), never the chat's card.
         XCTAssertTrue(app.descendants(matching: .any)["localModel.upgrade"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["localModel.switch"].exists, "Recommended offers nothing with Switch")
         XCTAssertFalse(app.descendants(matching: .any)["localModel.context"].exists, "Recommended sets the context")
+        // The provider row says what the model is doing, not "Not used yet" while it's loaded.
+        let status = app.descendants(matching: .any)["model.localStatus"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertEqual([status.label, status.value as? String ?? ""].first { !$0.isEmpty }, "Loaded")
         shot("recommended")
 
         mode.buttons["Advanced"].tap()
@@ -48,6 +53,7 @@ final class PhoneLocalModelUITests: XCTestCase {
         XCTAssertTrue(inUse.waitForExistence(timeout: 10), "no list in Advanced")
         XCTAssertTrue(inUse.isSelected, "Advanced starts from Recommended's model")
         XCTAssertFalse(app.descendants(matching: .any)["localModel.upgrade"].exists, "Advanced downloads nothing on its own")
+        XCTAssertTrue(app.staticTexts["Context length"].waitForExistence(timeout: 5), "the context control has its title")
         shot("advanced")
 
         mode.buttons["Recommended"].tap()
