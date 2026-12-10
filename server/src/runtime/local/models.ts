@@ -87,15 +87,21 @@ export function settingsArgs(m: LocalModelSpec): string[] {
 /** Where the weights are downloaded from; KREWBOT_LOCAL_MODEL_BASE_URL overrides it (testing, e.g. a Hugging Face resolve URL). */
 export const MODEL_BASE_URL = "https://krewbot-updates.threenineosevenllc.workers.dev/models/llm/";
 /**
- * Below this much memory "Run on this Mac" can't be picked (the apps grey it, with UNAVAILABLE): on a smaller Mac a
- * model and macOS, Chrome and KrewBot don't leave room to work. The tiers below it stay listed as manual picks.
+ * The least memory "Run on this Mac" ever runs on: a 16 GB Mac doesn't, whatever an older list's tiers say (macOS,
+ * Chrome and KrewBot leave a model no room to work there).
  */
-export const MIN_MEMORY_GB = 32;
-export const UNAVAILABLE = "Needs an Apple Silicon Mac with 32 GB of memory or more";
-/** With the smallMacLocalModels alpha on: the smallest tier's Mac (16 GB) can pick it too. */
-export const SMALL_MAC_MIN_MEMORY_GB = 16;
-export const SMALL_MAC_UNAVAILABLE = "Needs an Apple Silicon Mac with 16 GB of memory or more";
-
+export const MIN_MEMORY_GB = 18;
+/** The memory a Mac needs to run a model: the list's smallest tier, never under MIN_MEMORY_GB. */
+export function minMemoryGB(list: Pick<ModelList, "tiers">): number {
+  const smallest = Math.min(...list.tiers.map((t) => t.minMemoryGB));
+  return Number.isFinite(smallest) ? Math.max(MIN_MEMORY_GB, smallest) : MIN_MEMORY_GB;
+}
+/** Why a Mac can't run a model (the apps grey "Run on this Mac" with it): too little memory, or not Apple silicon. */
+export function unavailableReason(appleSilicon: boolean, minGB: number): string {
+  return appleSilicon
+    ? `This Mac needs at least ${minGB} GB of memory to run a model on it.`
+    : `Running a model on this Mac needs Apple silicon and at least ${minGB} GB of memory.`;
+}
 /** This release's list (local-models.json): used until, and wherever, the channel's signed manifest isn't read. */
 export const BUILT_IN: ModelList = parseManifest(builtInManifest, VERSION).list!;
 export const LOCAL_MODELS: LocalModelSpec[] = BUILT_IN.models;

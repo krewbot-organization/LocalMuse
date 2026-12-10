@@ -113,9 +113,9 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(local.contextChoices(onThisMac: false).map(\.open), [true, true])
         var small = info
         small.localModel?.available = false
-        small.localModel?.reason = "Needs an Apple Silicon Mac with 32 GB of memory or more"
-        XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: small), "an Intel Mac or one under 32 GB: shown greyed")
-        XCTAssertEqual(small.localModel?.pitch, "Needs an Apple Silicon Mac with 32 GB of memory or more")
+        small.localModel?.reason = "This Mac needs at least 18 GB of memory to run a model on it."
+        XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: small), "an Intel Mac or one under 18 GB: shown greyed")
+        XCTAssertEqual(small.localModel?.pitch, "This Mac needs at least 18 GB of memory to run a model on it.")
         XCTAssertTrue(LocalModelInfo.offers(.modelServer, in: small), "your model server, whatever the Mac's memory")
         small.localModel?.reason = nil
         XCTAssertFalse(LocalModelInfo.offers(.macLocal, in: small), "a build without the runtime: not shown")

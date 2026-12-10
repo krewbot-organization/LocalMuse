@@ -112,7 +112,8 @@ publishes it as a signed manifest, so models and their safe settings change with
   each range-checked, never raw flags; older apps ignore it and run llama-server's defaults),
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a
   pre-release counts as older than its release), and `source`, where `upload-local-models` copies the file from
-  (ignored by the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it);
+  (ignored by the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the
+  smallest tier is also the least memory "Run on this Mac" runs on (never under 18 GB, whatever it says);
   `recommended`, what Recommended runs: per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
   `ultra`, from the Mac's `machdep.cpu.brand_string`; an entry with one comes before one without), a `model` and its
   `context` (`65536` or `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for

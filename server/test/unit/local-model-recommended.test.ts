@@ -94,7 +94,6 @@ interface Mac {
   active?: boolean;
   context?: number;
   busy?: boolean;
-  small?: boolean;
   /** setContext calls, and whether they apply at once (else they wait, as summarizing does). */
   contexts: number[];
   deferred?: () => void;
@@ -122,7 +121,6 @@ function mac(dataDir: string, s: Mac, o: { memoryGB?: number; gpuLimitBytes?: nu
     keepLoaded: () => true,
     context: () => s.context ?? 65_536,
     changed() {},
-    smallMacs: () => s.small ?? false,
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
     hardware: { appleSilicon: true, memoryGB, gpuLimitBytes: o.gpuLimitBytes ?? gpuLimit(memoryGB * GB) },
     first: () => true,
@@ -396,16 +394,16 @@ describe("Recommended", () => {
     lm.stop();
   });
 
-  test("downloads only while Run on this Mac is in use; the small-Mac alpha turned off stops it", async () => {
+  test("downloads only while Run on this Mac is in use, on the smallest tier's Mac (18 GB) too", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-rec-off-"));
-    const s: Mac = { active: false, small: true, contexts: [] };
+    const s: Mac = { active: false, contexts: [] };
     const small = (pick: string, models: ReturnType<typeof model>[]) => ({
       ...list(pick, models),
-      tiers: [{ minMemoryGB: 16, model: models[0]!.id }],
-      recommended: [{ minMemoryGB: 16, model: pick, context: 65_536 }],
+      tiers: [{ minMemoryGB: 18, model: models[0]!.id }],
+      recommended: [{ minMemoryGB: 18, model: pick, context: 65_536 }],
     });
     publish(small("a", [model("a")]));
-    const lm = mac(dataDir, s, { memoryGB: 16 });
+    const lm = mac(dataDir, s, { memoryGB: 18 });
     await lm.refreshList();
     chooseRecommended(lm, s);
     await until(() => lm.info().state === "ready");
@@ -413,15 +411,11 @@ describe("Recommended", () => {
     publish(small("b", [model("a"), model("b")]));
     await lm.refreshList();
     await until(() => !!lm.info().upgrade?.downloading && downloads.includes("b.gguf"));
-    s.small = false;
-    lm.availabilityChanged();
-    await Bun.sleep(50);
-    expect([lm.info().available, lm.info().upgrade]).toEqual([false, undefined]);
-    tick(lm);
-    // Another provider: nothing downloads either.
-    s.small = true;
+    // Another provider: the download stops, and nothing more downloads.
     s.active = false;
     lm.leave();
+    await Bun.sleep(50);
+    expect(lm.info().upgrade).toBeUndefined();
     tick(lm);
     expect(downloads).toEqual(["a.gguf", "b.gguf"]);
     lm.stop();

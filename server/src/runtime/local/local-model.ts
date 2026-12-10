@@ -19,14 +19,12 @@ import {
   fits,
   hardware,
   localModels,
-  MIN_MEMORY_GB,
+  minMemoryGB,
   modelFiles,
   modelUrl,
   recommended,
-  SMALL_MAC_MIN_MEMORY_GB,
-  SMALL_MAC_UNAVAILABLE,
   totalBytes,
-  UNAVAILABLE,
+  unavailableReason,
   type Hardware,
   type LocalModelSpec,
   type ModelList,
@@ -39,6 +37,8 @@ export const UNLOAD_AFTER_MS = 10 * 60_000;
 /** A second crash within this long isn't restarted: the turn says so. */
 const CRASH_WINDOW_MS = 10 * 60_000;
 export const OUT_OF_MEMORY = "The model on this Mac ran out of memory.";
+/** Recommended, on a Mac that can run one, with no listed model that fits its GPU's share of memory. */
+export const NO_PICK = "None of the tested models fits this Mac's memory.";
 export const NO_ROOM_FOR_CONTEXT = "Needs more memory on this Mac";
 export const NO_ROOM = "There isn't enough free disk space for the model. Free some space, then try again.";
 export const DISK_FILLED = "The disk ran out of space while downloading the model. Free some space, then try again.";
@@ -88,8 +88,6 @@ export interface LocalModelDeps {
   context(): number;
   /** Something ServerInfo shows changed (progress at most about once a second). */
   changed(): void;
-  /** The smallMacLocalModels alpha is on: 16 and 24 GB Macs can pick it too. Read at every check. */
-  smallMacs?(): boolean;
   /** The bundled llama-server, if this build has one. */
   binary?: string;
   hardware?: Hardware;
@@ -146,7 +144,7 @@ export class LocalModel {
       channel: d.channel,
       // Only a Mac that can run the model (or has it chosen) reads the list: elsewhere the built-in one is all there
       // is to show.
-      url: () => (d.active() || this.canRun() ? manifestUrl(d.channel) : undefined),
+      url: () => (d.active() || !this.macReason() ? manifestUrl(d.channel) : undefined),
       ...(d.manifestKey ? { publicKeys: [d.manifestKey] } : {}),
       downloaded: (m) => this.anyHere(m),
       inUse: () => (d.active() ? this.chosenId() : undefined),
@@ -189,16 +187,17 @@ export class LocalModel {
     if (this.gate) this.d.changed();
   }
 
-  /** An Apple Silicon Mac with the memory to run a model (the runtime aside). */
-  private canRun(): boolean {
-    const min = (this.d.smallMacs?.() ?? false) ? SMALL_MAC_MIN_MEMORY_GB : MIN_MEMORY_GB;
-    return this.d.runsOn() === "mac" && this.hw.appleSilicon && this.hw.memoryGB >= min;
+  /** Why this Mac can't run a model (not Apple Silicon, or less memory than the list's smallest tier), or undefined. */
+  private macReason(): string | undefined {
+    const min = minMemoryGB(this.list());
+    const appleSilicon = this.d.runsOn() === "mac" && this.hw.appleSilicon;
+    return appleSilicon && this.hw.memoryGB >= min ? undefined : unavailableReason(appleSilicon, min);
   }
 
   /** Why this server can't run a model itself, or undefined when it can. */
   unavailable(): string | undefined {
-    const small = this.d.smallMacs?.() ?? false;
-    if (!this.canRun()) return small ? SMALL_MAC_UNAVAILABLE : UNAVAILABLE;
+    const mac = this.macReason();
+    if (mac) return mac;
     if (!this.d.binary) return "This build of KrewBot doesn't include the local model runtime.";
     return undefined;
   }
@@ -526,7 +525,7 @@ export class LocalModel {
     return {
       available: !reason,
       // Only this Mac's reason: the apps grey the option with it. Without the runtime they don't show it.
-      ...(reason === UNAVAILABLE || reason === SMALL_MAC_UNAVAILABLE ? { reason } : {}),
+      ...(reason && reason === this.macReason() ? { reason } : {}),
       memoryGB: this.hw.memoryGB,
       ...(shown && !reason ? { recommended: shown.id } : {}),
       ...(this.d.active() && !reason ? { mode: this.d.modelId() ? ("advanced" as const) : ("recommended" as const) } : {}),
@@ -562,7 +561,7 @@ export class LocalModel {
     if (reason) throw RpcError.conflict(reason);
     const pick = id ? undefined : this.pick();
     const m = id ? this.models().find((x) => x.id === id) : pick?.model;
-    if (!m) throw RpcError.invalidParams(id ? `There's no model named ${id} to run on this Mac` : UNAVAILABLE);
+    if (!m) throw RpcError.invalidParams(id ? `There's no model named ${id} to run on this Mac` : NO_PICK);
     if (!fits(m, this.hw, pick?.context ?? this.d.context()))
       throw RpcError.conflict(`${m.name} is too big for this Mac's memory: it would freeze the Mac.`);
     if (this.revoked(m)) throw RpcError.conflict(withdrawn(m.name));
@@ -604,20 +603,6 @@ export class LocalModel {
     // Not while starting up (no gate yet): the first call gets it ready.
     if (!this.gate || !this.d.active() || this.unavailable()) return;
     void this.ready().catch(() => {});
-  }
-
-  /**
-   * The smallMacLocalModels alpha was switched. Off on a Mac it no longer allows: the model stops, as on a Mac that
-   * never could run one (calls then fail with unavailable()'s reason). On while it's the chosen model: it gets ready.
-   */
-  availabilityChanged() {
-    if (this.unavailable()) this.leave();
-    else {
-      this.prepare();
-      // Not read while this Mac couldn't run a model.
-      void this.catalog.refresh();
-    }
-    this.d.changed();
   }
 
   /** llama-server for the current model, once downloaded, checked and loaded. Shared by every waiting call. */
@@ -667,7 +652,7 @@ export class LocalModel {
     if (reason) throw new Error(reason);
     if (!this.d.active()) throw new Error("Run on this Mac isn't the chosen model.");
     const m = this.current();
-    if (!m) throw new Error(UNAVAILABLE);
+    if (!m) throw new Error(NO_PICK);
     const context = this.d.context();
     this.noteSettings();
     // Before anything is downloaded or stopped: what can't run here never starts.

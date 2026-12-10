@@ -92,8 +92,9 @@ off-paths (and their tests) in the same PR, update the spec ("stable since <date
   and no `friendsPaused`. The mirror is sent again at once on every switch. The cloud must take `paused` before
   an assistant sends it (an older gateway refuses the list as bad_request).
 
-## Local models on 16 and 24 GB Macs
+## Local models on 16 and 24 GB Macs (removed 2026-12-10)
 
-`alpha.smallMacLocalModels` (off by default): "Run on this Mac" needs 16 GB of memory instead of 32 GB, still on
-Apple Silicon only. The tiers, the GPU-limit check and the memory warning are unchanged. Turned off while a
-local model is chosen, the Mac behaves like one that can't run it: the model unloads and turns say why.
+`alpha.smallMacLocalModels` is gone. "Run on this Mac" now needs Apple Silicon and the model list's smallest
+tier (18 GB, never less), with no flag: 18 to 24 GB Macs get it, 16 GB and Intel Macs don't, and see "This Mac
+needs at least 18 GB of memory to run a model on it." A settings.json that still has the key is read as
+before; the key is ignored and Settings → Alpha features no longer lists it.

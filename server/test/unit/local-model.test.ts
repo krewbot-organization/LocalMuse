@@ -15,9 +15,8 @@ import {
   chipClass,
   type Chip,
   settingsArgs,
+  minMemoryGB,
   recommended,
-  SMALL_MAC_UNAVAILABLE,
-  UNAVAILABLE,
 } from "../../src/runtime/local/models.ts";
 import {
   LocalModel,
@@ -526,8 +525,8 @@ test("a call that waited for the load: the model shows as loading until that cal
   }
 }, 30_000);
 
-test("Run on this Mac can be picked only on Apple Silicon with 32 GB or more; there, every model stays listed", () => {
-  const on = (hardware: { appleSilicon: boolean; memoryGB: number; gpuLimitBytes: number }) =>
+test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB), no alpha; there, every model stays listed", () => {
+  const on = (hardware: { appleSilicon: boolean; memoryGB: number; gpuLimitBytes: number }, binary = true) =>
     new LocalModel({
       dataDir: mkdtempSync(join(tmpdir(), "lm-offer-")),
       runsOn: () => "mac",
@@ -536,85 +535,62 @@ test("Run on this Mac can be picked only on Apple Silicon with 32 GB or more; th
       keepLoaded: () => true,
       context: () => 65_536,
       changed() {},
-      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      ...(binary ? { binary: join(import.meta.dir, "../support/fake-llama-server.ts") } : {}),
       hardware,
       first: () => true,
       activity() {},
     });
-  for (const hw of [mac(24), { ...mac(64), appleSilicon: false }]) {
+  expect(minMemoryGB(BUILT_IN)).toBe(18);
+  const small = "This Mac needs at least 18 GB of memory to run a model on it.";
+  const intel = "Running a model on this Mac needs Apple silicon and at least 18 GB of memory.";
+  for (const [hw, reason] of [
+    [mac(8), small],
+    [mac(16), small],
+    [{ ...mac(64), appleSilicon: false }, intel],
+  ] as const) {
     const lm = on(hw);
-    // Greyed in the apps with this reason; refused if picked anyway.
-    expect([lm.info().available, lm.info().reason]).toEqual([false, UNAVAILABLE]);
-    expect(() => lm.choose(undefined)).toThrow(UNAVAILABLE);
+    // Greyed in the apps with this reason; refused if picked anyway, by hand too.
+    expect([lm.info().available, lm.info().reason]).toEqual([false, reason]);
+    expect(() => lm.choose(undefined)).toThrow(reason);
+    expect(() => lm.choose("qwen3.5-9b")).toThrow(reason);
     lm.stop();
   }
   // A build without the runtime: no reason, so the apps don't show it at all.
-  const bare = new LocalModel({
-    dataDir: mkdtempSync(join(tmpdir(), "lm-offer-")),
-    runsOn: () => "mac",
-    active: () => false,
-    modelId: () => undefined,
-    keepLoaded: () => true,
-    context: () => 65_536,
-    changed() {},
-    hardware: mac(32),
-    first: () => true,
-    activity() {},
-  });
+  const bare = on(mac(32), false);
   expect([bare.info().available, bare.info().reason]).toEqual([false, undefined]);
   bare.stop();
+  // 18 and 24 GB: Recommended runs Qwen 3.5 9B (64K, 2 slots); the GPU-limit check still holds.
+  for (const gb of [18, 24]) {
+    const lm = on(mac(gb));
+    expect([lm.info().available, lm.info().reason, lm.info().recommended]).toEqual([true, undefined, "qwen3.5-9b"]);
+    expect(lm.choose(undefined)).toBe("");
+    expect(() => lm.choose("gemma-4-26b-a4b")).toThrow("too big");
+    lm.stop();
+  }
   const lm = on(mac(32));
   expect([lm.info().available, lm.info().recommended, lm.info().models.length]).toEqual([true, "gpt-oss-20b", LOCAL_MODELS.length]);
   expect(lm.choose("qwen3.5-9b")).toBe("qwen3.5-9b");
   lm.stop();
 });
 
-test("Local models on 16 and 24 GB Macs (alpha): off, under 32 GB can't pick it; on, 16 GB can by hand and 24 GB Recommended, 8 GB and Intel still can't", () => {
-  let small = false;
-  let changes = 0;
-  const on = (hardware: { appleSilicon: boolean; memoryGB: number; gpuLimitBytes: number }) =>
-    new LocalModel({
-      dataDir: mkdtempSync(join(tmpdir(), "lm-small-")),
-      runsOn: () => "mac",
-      active: () => false,
-      modelId: () => undefined,
-      keepLoaded: () => true,
-      context: () => 65_536,
-      changed: () => void changes++,
-      smallMacs: () => small,
-      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
-      hardware,
-      first: () => true,
-      activity() {},
-    });
-  const m16 = on(mac(16));
-  const m24 = on(mac(24));
-  const m8 = on(mac(8));
-  const intel = on({ ...mac(64), appleSilicon: false });
-  expect([m16.info().available, m16.info().reason]).toEqual([false, UNAVAILABLE]);
-  expect([m24.info().available, m24.info().reason]).toEqual([false, UNAVAILABLE]);
-  // Turned on: read at the next check, nothing restarts; the apps are told (server.updated).
-  small = true;
-  m16.availabilityChanged();
-  expect(changes).toBe(1);
-  // 16 GB has no Recommended pick (too tight in testing); its models can still be chosen by hand.
-  expect([m16.info().available, m16.info().reason, m16.info().recommended]).toEqual([true, undefined, undefined]);
-  expect(m16.choose("qwen3.5-9b")).toBe("qwen3.5-9b");
-  expect(() => m16.choose(undefined)).toThrow(UNAVAILABLE);
-  expect([m24.info().available, m24.info().recommended]).toEqual([true, "qwen3.5-9b"]);
-  // No model named: Recommended, saved as settings.json's empty model.
-  expect(m24.choose(undefined)).toBe("");
-  // The GPU-limit check still holds: Gemma doesn't fit a 24 GB Mac.
-  expect(() => m24.choose("gemma-4-26b-a4b")).toThrow("too big");
-  expect([m8.info().available, m8.info().reason]).toEqual([false, SMALL_MAC_UNAVAILABLE]);
-  expect(() => m8.choose(undefined)).toThrow(SMALL_MAC_UNAVAILABLE);
-  expect([intel.info().available, intel.info().reason]).toEqual([false, SMALL_MAC_UNAVAILABLE]);
-  // Off again: like a Mac that can't run one.
-  small = false;
-  m16.availabilityChanged();
-  expect([m16.info().available, m16.info().reason]).toEqual([false, UNAVAILABLE]);
-  expect(() => m16.choose(undefined)).toThrow(UNAVAILABLE);
-  for (const lm of [m16, m24, m8, intel]) lm.stop();
+test("the threshold is the list's smallest tier, never under 18 GB: an older list's 16 GB tier doesn't open it to 16 GB Macs", () => {
+  expect(
+    minMemoryGB({
+      tiers: [
+        { minMemoryGB: 16, model: "a" },
+        { minMemoryGB: 24, model: "b" },
+      ],
+    }),
+  ).toBe(18);
+  expect(
+    minMemoryGB({
+      tiers: [
+        { minMemoryGB: 48, model: "b" },
+        { minMemoryGB: 24, model: "a" },
+      ],
+    }),
+  ).toBe(24);
+  expect(minMemoryGB({ tiers: [] })).toBe(18);
 });
 
 // The download runs on any network; without room on the disk it ends in an error the next message tries again
