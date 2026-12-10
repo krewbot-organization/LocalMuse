@@ -453,9 +453,16 @@ final class IntegrationTests: XCTestCase {
         // Library: a file the agent wrote in a subfolder (its id has a slash) downloads and deletes.
         try await session.loadMessages(main.id)
         let revision = session.libraryRevision
-        try await session.send("run:mkdir -p reports && printf 'Q3 numbers' > reports/q3.md", in: main.id)
+        // The command's own reply, after the command: a reply that writes a file is followed by a card (so not the
+        // last message), and the tracking step above left a "Tool said" reply too (so not just any).
+        let command = "run:mkdir -p reports && printf 'Q3 numbers' > reports/q3.md"
+        try await session.send(command, in: main.id)
+        try await eventually(60, "the command's result") {
+            let messages = session.messages[main.id] ?? []
+            guard let sent = messages.lastIndex(where: { $0.text == command }) else { return false }
+            return messages[(sent + 1)...].contains { $0.text.contains("Tool said") && $0.status == .complete }
+        }
         try await eventually(60, "library change") { session.libraryRevision > revision }
-        try await eventually(60, "the command's result") { session.messages[main.id]?.last.map { $0.text.contains("Tool said") && $0.status == .complete } ?? false }
         let files = try await session.library()
         let file = try XCTUnwrap(files.first { $0.id == "ws:reports/q3.md" })
         let url = try await session.downloadLibraryItem(file)
