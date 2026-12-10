@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.8](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.7...v1.2.8) (2026-12-10)
+
+
+### Features
+
+* a model part can stay off the GPU; Qwen4 35B 128K from 48 GB ([#99](https://github.com/krewbot-organization/LocalMuse/issues/99)) ([4b0ede6](https://github.com/krewbot-organization/LocalMuse/commit/4b0ede641b81b4d396a69afe1b28e069dd78e1f7))
+
 ## [1.2.7](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.6...v1.2.7) (2026-12-10)
 
 
