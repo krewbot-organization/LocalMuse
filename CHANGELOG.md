@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.7](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.6...v1.2.7) (2026-12-10)
+
+
+### Features
+
+* Recommended keeps the local model up to date ([#93](https://github.com/krewbot-organization/LocalMuse/issues/93)) ([65f5ad7](https://github.com/krewbot-organization/LocalMuse/commit/65f5ad79c617f57b3f43ce044be4bd5073075e0d))
+* recommended local models by chip and memory from testing ([#95](https://github.com/krewbot-organization/LocalMuse/issues/95)) ([2bf5fc0](https://github.com/krewbot-organization/LocalMuse/commit/2bf5fc06745770dfcc743882ba0d42055d8571ab))
+
 ## [1.2.6](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.5...v1.2.6) (2026-12-09)
 
 
