@@ -154,7 +154,7 @@ export class PlainRuns {
     };
     const run: PlainRun = { command, stop: () => proc?.kill(), done: Promise.resolve() };
     try {
-      proc = Bun.spawn(this.argv(o), {
+      proc = Bun.spawn(lowPriority(this.command(o)), {
         cwd: this.as ? "/" : o.cwd,
         env: o.env,
         stdin: "pipe",
@@ -192,12 +192,13 @@ export class PlainRuns {
     for (const run of this.running) run.stop();
   }
 
-  private argv(o: PlainStart): string[] {
+  /** curl's command, which runs as work (lowPriority, at the spawn). */
+  private command(o: PlainStart): string[] {
     if (this.as)
       // As the engine user, changing into the call's folder as that user (sudoers CWD=*): the server's own user often
       // can't enter it (an agent-made /tmp folder, mktemp -d). No core file can be dumped from it, not even after a
       // change by that user: the hard limit is 0.
-      return lowPriority([
+      return [
         "/bin/sh",
         "-c",
         'ulimit -c 0 && exec "$@" 2>&1',
@@ -211,11 +212,11 @@ export class PlainRuns {
         o.cwd,
         this.as.curl,
         ...CURL_ARGS,
-      ]);
+      ];
     const curl = [`${SYSTEM_BIN}/curl`, ...CURL_ARGS];
     // Inside the agent's own sandbox, and through krewbot-disclaim on a Mac (no KrewBot.app permissions), as its commands.
     const sandboxed = disclaimed(o.sandboxProfile ? ["/usr/bin/sandbox-exec", "-f", this.profileFile(o.sandboxProfile), ...curl] : curl);
-    return lowPriority(["/bin/sh", "-c", 'exec "$@" 2>&1', "sh", ...sandboxed]);
+    return ["/bin/sh", "-c", 'exec "$@" 2>&1', "sh", ...sandboxed];
   }
 
   private profileFile(profile: string): string {
