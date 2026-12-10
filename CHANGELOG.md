@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.11](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.10...v1.2.11) (2026-12-10)
+
+
+### Bug Fixes
+
+* **server:** start a plain send's curl as work where the spawn reads it ([#106](https://github.com/krewbot-organization/LocalMuse/issues/106)) ([22fd6c7](https://github.com/krewbot-organization/LocalMuse/commit/22fd6c7c16051ef6961ec429b1715d145d58da8e))
+
 ## [1.2.10](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.9...v1.2.10) (2026-12-10)
 
 
