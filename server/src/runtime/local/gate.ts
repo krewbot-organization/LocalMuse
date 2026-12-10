@@ -16,6 +16,8 @@ export interface GateTarget {
   url: string;
   key: string;
   slots: number;
+  /** false: the server keeps its conversations' caches itself (lamq), so none are saved or restored through its API. */
+  slotFiles?: false;
 }
 
 export interface GateDeps {
@@ -208,9 +210,11 @@ export class LocalGate {
     if (!session || s.owner === session) return;
     // A conversation is in one slot at a time: another slot holding it is now stale.
     for (const other of this.slots) if (other.owner === session) other.owner = undefined;
-    if (s.owner) await this.slotAction(target, slot, "save", s.owner);
-    s.owner = undefined;
-    if (this.saved().includes(fileOf(session))) await this.slotAction(target, slot, "restore", session);
+    if (target.slotFiles !== false) {
+      if (s.owner) await this.slotAction(target, slot, "save", s.owner);
+      s.owner = undefined;
+      if (this.saved().includes(fileOf(session))) await this.slotAction(target, slot, "restore", session);
+    }
     s.owner = session;
   }
 

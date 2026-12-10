@@ -182,10 +182,11 @@ ${protectedRules(p)}
  * cache. shortcut: the GPU rules are from Metal's documented needs, not yet watched on an Apple Silicon Mac; if
  * llama-server can't reach the GPU there, its log names the denied operation to add.
  */
-export function modelServerProfile(p: { binDir: string; models: string; slots: string }): string {
+export function modelServerProfile(p: { bins: string[]; models: string; slots: string }): string {
+  const bins = p.bins.map((b) => `(subpath ${q(b)})`).join(" ");
   return `(version 1)
 (deny default)
-(allow process-exec (subpath ${q(p.binDir)}))
+(allow process-exec ${bins})
 (allow signal (target self))
 (allow sysctl-read)
 (allow file-read-metadata)
@@ -193,7 +194,7 @@ export function modelServerProfile(p: { binDir: string; models: string; slots: s
 (allow file-read*
   (subpath "/usr/lib") (subpath "/System") (subpath "/private/var/db/dyld") (subpath "/Library/Preferences/Logging")
   (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/dtracehelper")
-  (subpath ${q(p.binDir)}) (subpath ${q(p.models)}))
+  ${bins} (subpath ${q(p.models)}))
 (allow file-read* file-write*
   (subpath ${q(p.slots)}) (subpath "/private/var/folders") (subpath "/private/tmp")
   (literal "/dev/null"))

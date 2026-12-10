@@ -1,0 +1,14 @@
+diff --git a/server.py b/server.py
+index 3287085..20cdb31 100644
+--- a/server.py
++++ b/server.py
+@@ -2110,7 +2110,8 @@ def serve(args: argparse.Namespace) -> int:
+         engine_class = CudaEngine
+     else:
+         raise SystemExit("--device must be mlx, cuda, or cuda:N")
+-    if not loopback or api_key:
++    # LAMQ_SINGLE_CLIENT=1: the key is one client's own (a random key per start), so its prompt snapshots stay on.
++    if not loopback or (api_key and os.environ.get("LAMQ_SINGLE_CLIENT") != "1"):
+         args.prompt_cache = 0
+         args.prompt_cache_dir = None
+     model_id = args.model_id or str(args.model).rstrip("/").split("/")[-1]
