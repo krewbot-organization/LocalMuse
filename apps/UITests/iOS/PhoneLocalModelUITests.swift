@@ -1,6 +1,6 @@
-// Settings → Model on the iPhone, for a Mac assistant whose model list picked another model for that Mac: the new
-// pick is offered with its download size and Switch, and the model in use stays until then.
-// Needs the server started with SERVER_ARGS="--seed --mac-model --new-pick".
+// Settings → Model on the iPhone, for a Mac assistant on Run on this Mac: Recommended shows what it runs, its one
+// line and the newer pick downloading in the background; Advanced shows the list, starting from Recommended's model;
+// back to Recommended. Needs the server started with SERVER_ARGS="--seed --mac-model --new-pick --phone".
 import XCTest
 
 final class PhoneLocalModelUITests: XCTestCase {
@@ -17,24 +17,47 @@ final class PhoneLocalModelUITests: XCTestCase {
         app.launch()
     }
 
-    func testANewPickIsOfferedWithSwitch() throws {
+    private func shot(_ name: String) {
+        let s = XCTAttachment(screenshot: app.screenshot())
+        s.name = name
+        s.lifetime = .keepAlways
+        add(s)
+    }
+
+    func testRecommendedAndAdvanced() throws {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.phoneSettings()
         let row = app.descendants(matching: .any)["settings.model"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), "no Model in Settings")
         row.tap()
-        let offer = app.buttons["localModel.switch"]
-        if !offer.waitForExistence(timeout: 5) { _ = app.scrollTo("New recommended model: Muse Glimmer 30B") }
-        guard offer.waitForExistence(timeout: 10) else {
-            throw XCTSkip("No new pick: run with SERVER_ARGS=\"--seed --mac-model --new-pick\"")
+        let mode = app.segmentedControls["localModel.mode"]
+        guard mode.waitForExistence(timeout: 10) else {
+            throw XCTSkip("Not on Run on this Mac: run with SERVER_ARGS=\"--seed --mac-model --new-pick --phone\"")
         }
-        app.waitFor("New recommended model: Muse Glimmer 30B")
-        app.waitFor("A 15.9 GB download")
-        let before = XCTAttachment(screenshot: app.screenshot())
-        before.name = "offered"
-        before.lifetime = .keepAlways
-        add(before)
-        offer.tap()
-        XCTAssertTrue(offer.waitForNonExistence(timeout: 10), "still offered after Switch")
+        XCTAssertTrue(mode.buttons["Recommended"].isSelected)
+        app.waitFor("Using Gemma 4 26B · 64K context")
+        app.waitFor("Updating to Muse Glimmer 30B · downloading")
+        app.waitFor("KrewBot keeps the model up to date; it may download a new one.")
+        // The newer pick: one status line (downloading, or waiting for disk room), never the chat's card.
+        XCTAssertTrue(app.descendants(matching: .any)["localModel.upgrade"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["localModel.switch"].exists, "Recommended offers nothing with Switch")
+        XCTAssertFalse(app.descendants(matching: .any)["localModel.context"].exists, "Recommended sets the context")
+        // The provider row says what the model is doing, not "Not used yet" while it's loaded.
+        let status = app.descendants(matching: .any)["model.localStatus"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertEqual([status.label, status.value as? String ?? ""].first { !$0.isEmpty }, "Loaded")
+        shot("recommended")
+
+        mode.buttons["Advanced"].tap()
+        let inUse = app.descendants(matching: .any)["localModel.old-pick"]
+        XCTAssertTrue(inUse.waitForExistence(timeout: 10), "no list in Advanced")
+        XCTAssertTrue(inUse.isSelected, "Advanced starts from Recommended's model")
+        XCTAssertFalse(app.descendants(matching: .any)["localModel.upgrade"].exists, "Advanced downloads nothing on its own")
+        XCTAssertTrue(app.staticTexts["Context length"].waitForExistence(timeout: 5), "the context control has its title")
+        shot("advanced")
+
+        mode.buttons["Recommended"].tap()
+        app.waitFor("KrewBot keeps the model up to date; it may download a new one.")
+        shot("recommended-again")
     }
 }

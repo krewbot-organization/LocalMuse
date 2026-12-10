@@ -134,6 +134,8 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     basePath: "/v1",
     authHeader: bearer,
     opencodeProvider: "mac-local",
+    // Recommended (no model named): OpenCode's name for whichever model KrewBot runs; llama-server serves one.
+    defaultModel: "recommended",
     local: "mac",
   },
   "model-server": {

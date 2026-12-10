@@ -2,7 +2,7 @@
 // Model's Change… with the choice offered. Needs:
 //   SERVER_ARGS="--seed --first-run --mac-model" apps/scripts/ui-tests.sh mac   (the first run)
 //   SERVER_ARGS="--seed --mac-model" apps/scripts/ui-tests.sh mac               (Settings)
-//   SERVER_ARGS="--seed --mac-model --new-pick" apps/scripts/ui-tests.sh mac    (a new pick offered)
+//   SERVER_ARGS="--seed --mac-model --new-pick" apps/scripts/ui-tests.sh mac    (Recommended and Advanced)
 import XCTest
 
 final class MacLocalModelUITests: XCTestCase {
@@ -44,6 +44,8 @@ final class MacLocalModelUITests: XCTestCase {
         let row = app.descendants(matching: .any)["settings.model"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.click()
+        // With --new-pick this Mac's model is already in use, so Recommended / Advanced shows before and after.
+        let onThisMac = app.descendants(matching: .any)["localModel.mode"].waitForExistence(timeout: 3)
         app.buttons["model.change"].click()
         app.waitFor("How KrewBot reaches a model")
         let tile = app.buttons["Run on this Mac"].firstMatch
@@ -51,28 +53,48 @@ final class MacLocalModelUITests: XCTestCase {
         tile.click()
         app.waitFor("Private and free: the model runs on this Mac.")
         app.buttons["Cancel"].click()
+        // Cancelled: the provider in use is unchanged, so Recommended / Advanced shows only if it already did.
+        XCTAssertEqual(app.descendants(matching: .any)["localModel.mode"].exists, onThisMac)
     }
 
-    /// A later list picked another model for this Mac: Settings → Model offers it with its download size and
-    /// Switch, and the model in use stays until then.
-    func testANewPickIsOfferedWithSwitch() throws {
+    /// Run on this Mac, Recommended: what it runs, its one line and the newer pick downloading in the background;
+    /// Advanced shows the list from Recommended's model; back to Recommended.
+    func testRecommendedAndAdvanced() throws {
         let rail = app.buttons["rail.settings"].firstMatch
         XCTAssertTrue(rail.waitForExistence(timeout: 20))
         rail.click()
         let row = app.descendants(matching: .any)["settings.model"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.click()
-        let offer = app.buttons["localModel.switch"]
-        guard offer.waitForExistence(timeout: 10) else {
-            throw XCTSkip("No new pick: run with SERVER_ARGS=\"--seed --mac-model --new-pick\"")
+        let mode = app.descendants(matching: .any)["localModel.mode"].firstMatch
+        guard mode.waitForExistence(timeout: 10) else {
+            throw XCTSkip("Not on Run on this Mac: run with SERVER_ARGS=\"--seed --mac-model --new-pick\"")
         }
-        app.waitFor("New recommended model: Muse Glimmer 30B")
-        app.waitFor("A 15.9 GB download")
-        let before = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-        before.name = "offered"
-        before.lifetime = .keepAlways
-        add(before)
-        offer.click()
-        XCTAssertTrue(offer.waitForNonExistence(timeout: 10), "still offered after Switch")
+        app.waitFor("Using Gemma 4 26B · 64K context")
+        app.waitFor("Updating to Muse Glimmer 30B · downloading")
+        app.waitFor("KrewBot keeps the model up to date; it may download a new one.")
+        XCTAssertTrue(app.descendants(matching: .any)["localModel.upgrade"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["localModel.switch"].exists, "Recommended offers nothing with Switch")
+        // The provider row says what the model is doing, not "Not used yet" while it's loaded.
+        let status = app.descendants(matching: .any)["model.localStatus"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertEqual([status.label, status.value as? String ?? ""].first { !$0.isEmpty }, "Loaded")
+        shot("recommended")
+
+        mode.radioButtons["Advanced"].firstMatch.click()
+        XCTAssertTrue(app.descendants(matching: .any)["localModel.old-pick"].waitForExistence(timeout: 10), "no list in Advanced")
+        XCTAssertFalse(app.descendants(matching: .any)["localModel.upgrade"].exists)
+        shot("advanced")
+
+        mode.radioButtons["Recommended"].firstMatch.click()
+        app.waitFor("KrewBot keeps the model up to date; it may download a new one.")
+        shot("recommended-again")
+    }
+
+    private func shot(_ name: String) {
+        let s = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        s.name = name
+        s.lifetime = .keepAlways
+        add(s)
     }
 }

@@ -12,6 +12,7 @@ import {
   fits,
   gpuLimit,
   LOCAL_MODELS,
+  chipClass,
   recommended,
   SMALL_MAC_UNAVAILABLE,
   UNAVAILABLE,
@@ -42,12 +43,12 @@ describe("tiers", () => {
   });
 
   test("each Mac gets the biggest pick of its tier that fits; bigger ones fit or not, never advised", () => {
-    const picks = [16, 24, 32, 48, 64, 128].map((gb) => recommended(BUILT_IN, mac(gb))?.id);
+    const picks = [16, 24, 32, 48, 64, 128].map((gb) => recommended(BUILT_IN, mac(gb))?.model.id);
     expect(picks).toEqual(["qwen3.5-9b", "gpt-oss-20b", "gemma-4-26b-a4b", "gemma-4-26b-a4b", "muse-glimmer-30b", "muse-glimmer-30b"]);
     // 64 GB and up: Muse Glimmer 30B only (Qwen 3.8 27B was dropped).
     expect(LOCAL_MODELS.filter((m) => m.minMemoryGB === 64).map((m) => m.id)).toEqual(["muse-glimmer-30b"]);
     expect(recommended(BUILT_IN, mac(8))).toBeUndefined();
-    expect(recommended(BUILT_IN, mac(24))?.sizeBytes).toBe(12_109_566_624);
+    expect(recommended(BUILT_IN, mac(24))?.model.sizeBytes).toBe(12_109_566_624);
     const gemma = LOCAL_MODELS.find((m) => m.minMemoryGB === 32)!;
     // With its 64k context for two chats (18.1 GB measured), Gemma doesn't fit a 24 GB Mac's GPU limit.
     expect([fits(gemma, mac(24)), fits(gemma, mac(32)), advised(gemma, mac(24))]).toEqual([false, true, false]);
@@ -55,6 +56,47 @@ describe("tiers", () => {
     expect([fits(big, mac(24)), fits(big, mac(32)), advised(big, mac(48))]).toEqual([false, true, false]);
     expect([fits(big, mac(64)), advised(big, mac(64))]).toEqual([true, true]);
     for (const m of LOCAL_MODELS) expect([m.id, m.sha256, m.slots]).toEqual([m.id, expect.stringMatching(/^[0-9a-f]{64}$/), 2]);
+  });
+
+  test("the chip class from machdep.cpu.brand_string; another chip or a virtual Mac has none", () => {
+    expect(
+      ["Apple M4 Max", "Apple M2", "Apple M3 Pro", "Apple M2 Ultra", "Apple M1 (Virtual)", "Intel(R) Core(TM) i9", ""].map(chipClass),
+    ).toEqual(["max", "base", "pro", "ultra", undefined, undefined, undefined]);
+  });
+
+  test("Recommended's section: the memory tier, a chip-class entry first, its context; a skipped model or none: the tiers", () => {
+    const m = (id: string, sizeBytes = GB) => ({ ...LOCAL_MODELS[0]!, id, file: `${id}.gguf`, sizeBytes, bytesPerToken: 10_000 });
+    const list = {
+      models: [m("small"), m("mid"), m("fast"), m("huge", 60 * GB)],
+      tiers: [
+        { minMemoryGB: 32, model: "small" },
+        { minMemoryGB: 64, model: "mid" },
+      ],
+      recommended: [
+        { minMemoryGB: 32, model: "small", context: 65_536 },
+        { minMemoryGB: 64, model: "mid", context: 131_072 },
+        { minMemoryGB: 64, chip: "max" as const, model: "fast", context: 131_072 },
+        { minMemoryGB: 128, model: "huge", context: 131_072 },
+      ],
+    };
+    const pick = (hw: ReturnType<typeof mac> & { chip?: "base" | "pro" | "max" | "ultra" }) => {
+      const p = recommended(list, hw);
+      return p && [p.model.id, p.context];
+    };
+    expect(pick(mac(32))).toEqual(["small", 65_536]);
+    expect(pick(mac(64))).toEqual(["mid", 131_072]);
+    expect(pick({ ...mac(64), chip: "max" })).toEqual(["fast", 131_072]);
+    expect(pick({ ...mac(64), chip: "pro" })).toEqual(["mid", 131_072]);
+    // 128 GB's pick doesn't fit its GPU limit with its context: the next one down that does.
+    expect(pick({ ...mac(128), gpuLimitBytes: 50 * GB })).toEqual(["mid", 131_072]);
+    // The entry's model skipped (for a newer app): the tiers decide, at the default context.
+    const noFast = { ...list, models: list.models.filter((x) => x.id !== "fast") };
+    expect(recommended(noFast, { ...mac(64), chip: "max" })).toMatchObject({ model: { id: "mid" }, context: 65_536 });
+    expect(recommended({ ...list, models: list.models.filter((x) => x.id !== "mid") }, mac(64))).toMatchObject({
+      model: { id: "small" },
+      context: 65_536,
+    });
+    expect(recommended({ ...list, recommended: undefined }, mac(64))).toMatchObject({ model: { id: "mid" }, context: 65_536 });
   });
 });
 
@@ -461,7 +503,8 @@ test("Local models on 16 and 24 GB Macs (alpha): off, under 32 GB can't pick it;
   m16.availabilityChanged();
   expect(changes).toBe(1);
   expect([m16.info().available, m16.info().reason, m16.info().recommended]).toEqual([true, undefined, "qwen3.5-9b"]);
-  expect(m16.choose(undefined)).toBe("qwen3.5-9b");
+  // No model named: Recommended, saved as settings.json's empty model.
+  expect(m16.choose(undefined)).toBe("");
   expect([m24.info().available, m24.info().recommended]).toEqual([true, "gpt-oss-20b"]);
   // The GPU-limit check still holds: Gemma doesn't fit a 24 GB Mac.
   expect(() => m24.choose("gemma-4-26b-a4b")).toThrow("too big");

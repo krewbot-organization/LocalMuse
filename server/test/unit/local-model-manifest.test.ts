@@ -1,7 +1,7 @@
 // Run on this Mac's signed model manifest: what an app reads from it (known fields, its version's entries), the
 // signature (two trusted keys), its channel and serial (no rollback, no other channel's list), the last good one kept
-// on disk, models it drops or changes kept for whoever has them, a changed pick offered, never switched to, revoked
-// files, and nothing downloaded or loaded that wasn't chosen or doesn't fit.
+// on disk, models it drops or changes kept for whoever has them (also across a channel move), revoked files, the
+// `recommended` section, and nothing downloaded or loaded that wasn't chosen (or Recommended's) or doesn't fit.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -79,6 +79,40 @@ describe("reading a manifest", () => {
       { minMemoryGB: 32, model: "a" },
       { minMemoryGB: 64, model: "b" },
     ]);
+  });
+
+  test("the recommended section: memory tier, optional chip class, a listed model and a context; older apps ignore it", () => {
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [model("a"), model("b", { minApp: "9.0.0" })],
+        tiers: [{ minMemoryGB: 32, model: "a" }],
+        recommended: [
+          { minMemoryGB: 32, model: "a", context: 65_536 },
+          { minMemoryGB: 64, chip: "max", model: "b", context: 131_072 },
+          { minMemoryGB: 64, chip: "turbo", model: "a", context: 65_536 },
+          { minMemoryGB: 64, model: "a", context: 32_768 },
+          { minMemoryGB: 32, model: "a", context: 131_072 },
+          { minMemoryGB: 96, model: "z", context: 65_536 },
+        ],
+      },
+      "1.2.0",
+    );
+    expect(list!.recommended).toEqual([
+      { minMemoryGB: 32, model: "a", context: 65_536 },
+      // Its model skipped for this app: kept, so a Mac on it falls back to the tiers.
+      { minMemoryGB: 64, chip: "max", model: "b", context: 131_072 },
+    ]);
+    expect(problems).toEqual([
+      "recommended[2]: chip is base, pro, max or ultra",
+      "recommended[3]: context is 65536 or 131072",
+      "recommended[4]: 32 GB listed twice",
+      "recommended[5]: z isn't a listed model",
+    ]);
+    // The built-in list has one per tier, the tiers' picks at 64K, so older apps (which read tiers) get the same.
+    expect(BUILT_IN.recommended!.map((r) => [r.minMemoryGB, r.model, r.context])).toEqual(
+      BUILT_IN.tiers.map((t) => [t.minMemoryGB, t.model, 65_536]),
+    );
   });
 
   test("another schema isn't read", () => {
@@ -213,6 +247,7 @@ describe("the list on a Mac", () => {
       runsOn: () => "mac",
       active: () => settings.active ?? true,
       modelId: () => settings.model,
+      setModelId: (id) => void (settings.model = id),
       keepLoaded: () => true,
       context: () => settings.context ?? 65_536,
       changed() {},
@@ -251,17 +286,18 @@ describe("the list on a Mac", () => {
     again.stop();
   });
 
-  test("a changed pick is offered to a Mac on the old pick, never switched to; dropped, the old model stays while it's here", async () => {
+  test("Recommended: a changed pick becomes the next one, never offered; dropped, the model in use stays while it's here", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-manifest-"));
     const settings: { model?: string } = {};
     publish(v1);
     const lm = mac(dataDir, settings);
     await lm.refreshList();
-    // First run: no model named, so KrewBot's pick.
+    // First run: no model named, so Recommended, KrewBot's pick.
     settings.model = lm.choose(undefined);
-    lm.chosen(settings.model, false);
+    lm.choosing();
+    lm.prepare();
     download(dataDir, "old");
-    expect(settings.model).toBe("old");
+    expect([settings.model, lm.current()?.id]).toEqual(["", "old"]);
 
     publish(v2);
     await lm.refreshList();
@@ -271,39 +307,46 @@ describe("the list on a Mac", () => {
       ["new", false],
       ["old", true],
     ]);
-    expect([info.recommended, info.newRecommended, lm.current()?.id]).toEqual(["new", "new", "old"]);
-
-    // Switch: the new pick, no longer offered.
-    settings.model = lm.choose(undefined);
-    lm.chosen(settings.model, false);
-    expect([lm.current()?.id, lm.info().newRecommended]).toEqual(["new", undefined]);
-    // Deleted, the dropped model is gone from the list.
-    await lm.delete("old");
-    expect(lm.info().models.map((m) => m.id)).toEqual(["new"]);
+    expect([info.recommended, info.newRecommended, info.upgrade?.modelId, lm.current()?.id]).toEqual(["old", undefined, "new", "old"]);
     lm.stop();
   });
 
-  test("a model picked by hand is never offered another", async () => {
+  test("Advanced (a model picked by hand) is never offered another, nor given one", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-manifest-"));
     const settings: { model?: string } = {};
     publish(v1);
     const lm = mac(dataDir, settings);
     await lm.refreshList();
     settings.model = lm.choose("old");
-    lm.chosen(settings.model, true);
+    lm.choosing();
+    lm.prepare();
     download(dataDir, "old");
     publish(v2);
     await lm.refreshList();
-    expect([lm.info().recommended, lm.info().newRecommended, lm.current()?.id]).toEqual(["new", undefined, "old"]);
+    expect([lm.info().mode, lm.info().recommended, lm.info().newRecommended, lm.info().upgrade, lm.current()?.id]).toEqual([
+      "advanced",
+      "new",
+      undefined,
+      undefined,
+      "old",
+    ]);
     lm.stop();
   });
 
-  test("a Mac that took its pick before the manifest came counts as on the pick", async () => {
+  test("a Mac that took its pick before the manifest came counts as on the pick: Recommended", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-manifest-"));
-    const lm = mac(dataDir, { model: "muse-glimmer-30b" });
+    const settings = { model: "muse-glimmer-30b" };
+    mkdirSync(join(dataDir, "models"), { recursive: true });
+    writeFileSync(join(dataDir, "models", "Muse-Glimmer-30B-UD-Q4_K_XL.gguf"), "w");
+    const lm = mac(dataDir, settings);
     publish(v2);
     await lm.refreshList();
-    expect([lm.info().recommended, lm.info().newRecommended, lm.current()?.id]).toEqual(["new", "new", "muse-glimmer-30b"]);
+    expect([settings.model, lm.info().mode, lm.info().upgrade?.modelId, lm.current()?.id]).toEqual([
+      "",
+      "recommended",
+      "new",
+      "muse-glimmer-30b",
+    ]);
     lm.stop();
   });
 });
@@ -410,17 +453,19 @@ describe("a published list can't be replayed, swapped or used to download unaske
 
   test("a changed file or SHA-256 under the same id: the one on this Mac stays and is used; the new one isn't downloaded", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-swap-"));
-    const settings: { model?: string } = {};
+    const settings: { model?: string; active?: boolean } = { active: false };
     publish(list("a", model("a")), { channel: "dev", serial: 1 });
     const lm = mac(dataDir, settings);
     await lm.refreshList();
-    settings.model = lm.choose(undefined);
-    lm.chosen(settings.model, false);
     mkdirSync(join(dataDir, "models"), { recursive: true });
     writeFileSync(join(dataDir, "models", "a.gguf"), "w");
+    settings.active = true;
+    settings.model = lm.choose(undefined);
+    lm.choosing();
+    lm.prepare();
     publish(list("a", model("a", { sha256: "c".repeat(64) })), { channel: "dev", serial: 2 });
     await lm.refreshList();
-    expect([lm.current()?.sha256, lm.info().newRecommended]).toEqual(["a".repeat(64), undefined]);
+    expect([lm.current()?.sha256, lm.info().upgrade]).toEqual(["a".repeat(64), undefined]);
     publish(list("a", model("a", { file: "a2.gguf" })), { channel: "dev", serial: 3 });
     await lm.refreshList();
     expect([lm.current()?.file, lm.current()?.sha256]).toEqual(["a.gguf", "a".repeat(64)]);
@@ -430,7 +475,7 @@ describe("a published list can't be replayed, swapped or used to download unaske
     lm.stop();
   });
 
-  test("set up by settings.json alone: the pick downloads; a later list's new pick or changed file never does", async () => {
+  test("set up by settings.json alone (Recommended): the pick downloads; a changed file never does; a hand-named model is Advanced", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-unnamed-"));
     // Each file's content is its name: an entry's SHA-256 is the hash of its name.
     const real = (id: string, more: Partial<LocalModelSpec> = {}) =>
@@ -451,16 +496,12 @@ describe("a published list can't be replayed, swapped or used to download unaske
     await lm.refreshList();
     await error(lm.ready());
     expect([weights, lm.current()?.sha256]).toEqual([1, real("a").sha256]);
-    // A later list picks b: offered, not downloaded.
-    publish(list("b", real("a", { sha256: "c".repeat(64) }), real("b")), { channel: "dev", serial: 3 });
+    // model.model edited by hand to b: the person's choice (Advanced), as in Settings → Model; it downloads.
+    publish(list("a", real("a", { sha256: "c".repeat(64) }), real("b")), { channel: "dev", serial: 3 });
     await lm.refreshList();
-    await error(lm.ready());
-    expect([weights, lm.current()?.id, lm.info().newRecommended]).toEqual([1, "a", "b"]);
-
-    // model.model edited by hand to b: the person's choice, as in Settings → Model; it downloads.
     settings.model = "b";
     await error(lm.ready());
-    expect([weights, existsSync(join(dataDir, "models", "b.gguf"))]).toEqual([2, true]);
+    expect([weights, existsSync(join(dataDir, "models", "b.gguf")), lm.info().mode]).toEqual([2, true, "advanced"]);
     lm.stop();
   });
 
@@ -516,6 +557,8 @@ describe("a published list can't be replayed, swapped or used to download unaske
     expect(await error(lm.ready())).toBe(withdrawn("A"));
     expect(() => lm.choose("a")).toThrow(withdrawn("A"));
     settings.model = lm.choose("b");
+    lm.choosing();
+    lm.prepare();
     await lm.delete("a");
     expect([ids(lm), existsSync(join(dataDir, "models", "a.gguf"))]).toEqual([["b"], false]);
     lm.stop();

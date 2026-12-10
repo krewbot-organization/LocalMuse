@@ -67,8 +67,14 @@ describe("Run on this Mac", () => {
     // A half-finished download from an earlier run is resumed with a range.
     await Bun.write(join(modelsDir(), "tiny.gguf.part"), weights.subarray(0, 1000));
 
+    // No model named: Recommended, settings.json's model left empty.
     const { info: set } = await t.host.call("settings.setModel", { provider: "mac-local" });
-    expect(set.model).toMatchObject({ provider: "mac-local", model: "test" });
+    expect([set.model.provider, set.model.model, set.localModel?.mode, set.localModel?.recommended]).toEqual([
+      "mac-local",
+      undefined,
+      "recommended",
+      "test",
+    ]);
     await until(async () => (await info()).state === "ready");
     expect(ranges).toBe(1);
     expect((await info()).models[0]!.downloaded).toBe(true);
@@ -98,7 +104,7 @@ describe("Run on this Mac", () => {
     expect(reply.status).toBe("complete");
     expect(textOf(reply)).toBe("Hello from the Mac.");
     const call = llamaLog().findLast((e) => e.body)!.body;
-    expect(call).toMatchObject({ id_slot: 0, cache_prompt: true, return_progress: true, model: "test", stream: true });
+    expect(call).toMatchObject({ id_slot: 0, cache_prompt: true, return_progress: true, model: "recommended", stream: true });
     // Cache-friendly: the turn's notes close the message.
     const last = JSON.stringify(call.messages.at(-1).content);
     expect(last.indexOf("hello there")).toBeLessThan(last.indexOf("<context>"));

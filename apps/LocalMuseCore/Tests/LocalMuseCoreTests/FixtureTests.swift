@@ -138,7 +138,21 @@ final class FixtureTests: XCTestCase {
         let local = try XCTUnwrap(info.localModel)
         XCTAssertTrue(local.available)
         XCTAssertEqual(local.model(nil)?.name, "Gemma 4 26B", "none chosen: the recommended one")
-        XCTAssertEqual(local.offeredPick?.name, "Gemma 4 26B", "a changed pick, offered with Switch")
+        XCTAssertNil(local.offeredPick, "Recommended takes a changed pick itself: nothing offered with Switch")
+        XCTAssertEqual(local.currentMode, .recommended)
+        XCTAssertEqual(local.runningLine, "Using Gemma 4 26B · 64K context")
+        XCTAssertEqual(local.upgradeLine, "Updating to Muse Glimmer 30B · downloading 3.0 of 17.6 GB")
+        // A server from before the modes: no mode (today's list), its changed pick offered with Switch.
+        var before = try XCTUnwrap((try JSONSerialization.jsonObject(with: load("server-info.json")) as? [String: Any])?["localModel"] as? [String: Any])
+        before.removeValue(forKey: "mode")
+        before.removeValue(forKey: "upgrade")
+        before["newRecommended"] = "gemma-4-26b-a4b"
+        let older = try JSONDecoder().decode(LocalModelInfo.self, from: JSONSerialization.data(withJSONObject: before))
+        XCTAssertNil(older.currentMode)
+        XCTAssertEqual(older.offeredPick?.name, "Gemma 4 26B", "a changed pick, offered with Switch")
+        // A mode from a newer server: not one this app knows, so the list as before.
+        before["mode"] = "someday"
+        XCTAssertNil(try JSONDecoder().decode(LocalModelInfo.self, from: JSONSerialization.data(withJSONObject: before)).currentMode)
         XCTAssertEqual(local.models.map(\.fits), [true, true, true, false])
         XCTAssertEqual(local.models.map(\.advised), [true, true, false, false])
         XCTAssertEqual(local.models[2].note, "Slower on this Mac")

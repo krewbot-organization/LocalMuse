@@ -103,8 +103,12 @@ publishes it as a signed manifest, so models and their safe settings change with
   `bytesPerToken` (memory per token of context, for whether the model and its context fit; a default otherwise),
   an optional `note` (shown under it) and `reasoning: "off"`, `minApp`, the oldest app version that runs it (a
   pre-release counts as older than its release), and `source`, where `upload-local-models` copies the file from
-  (ignored by the app); `tiers`, the pick for each memory size; and `revoked`, SHA-256s of files that must never
-  run again. Never llama-server flags or the engine. Fields the app doesn't know (like `comment`) are ignored; an
+  (ignored by the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it);
+  `recommended`, what Recommended runs: per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
+  `ultra`, from the Mac's `machdep.cpu.brand_string`; an entry with one comes before one without), a `model` and its
+  `context` (`65536` or `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for
+  `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context; CI fails an entry
+  naming an unlisted model); and `revoked`, SHA-256s of files that must never run again. Never llama-server flags or the engine. Fields the app doesn't know (like `comment`) are ignored; an
   entry with a bad field, or for a newer app than the one reading it, is left out. A model's `file` and `sha256`
   never change once published: new weights get a new `id` (CI refuses otherwise).
 - **Reading it:** each Mac that can run a model (Apple Silicon with the memory for it), or has chosen one, reads its
@@ -117,12 +121,24 @@ publishes it as a signed manifest, so models and their safe settings change with
   list. `KREWBOT_LOCAL_MODEL_MANIFEST_URL` reads another address (testing; its signature, channel and serial are
   still checked).
 - **What changes on a Mac:** a model the list drops (or whose file it changes) keeps working for whoever has
-  downloaded it, until deleted. A changed pick is offered, never forced: a Mac running its earlier pick (never
-  picked by hand, or none named in `settings.json`) keeps it, and Settings → Model shows the new recommended model
-  with **Switch** and its download size. Nothing downloads unasked: only a model the person chose is downloaded, in
-  Settings → Model or by setting `model` in `settings.json` (no model named: the Mac's pick at that moment). A
-  later list never chooses: a new pick is only offered, and a changed file under the same id keeps the one chosen. A model whose file
-  is revoked, or that doesn't fit the Mac's memory with its context length, doesn't load and says why.
+  downloaded it, until deleted, also when the Mac moves channel. Settings → Model has two modes:
+  - **Recommended** (`model` empty in `settings.json`; new installs, and Macs that never chose by hand): choosing it
+    is the person's consent to KrewBot downloading and deleting the models it picks, recorded with the mode in
+    `catalog.json`, which also records each file's origin (downloaded by Recommended or chosen by hand). Only a
+    freshly verified manifest with a higher serial changes its pick, never the built-in list, a channel move, a
+    first launch or an unreadable `catalog.json`. The new pick downloads in the background (a status line in
+    Settings, never the chat's card), only while Run on this Mac is in use and with room on the disk for both
+    models (else it waits, quietly); a download that keeps failing stops after 3 tries until the next manifest. It
+    switches once nothing has run for 10 minutes, at most once a day, a shorter context length first summarizing
+    the long chats. The pick it replaced is kept 7 days after the new one served a call (an upstream flip back needs
+    no download), then deleted; a file chosen by hand is never deleted. A revoked pick stops at once and the new
+    one downloads in the foreground, with the chat's card.
+  - **Advanced** (a model named): nothing downloads unasked; only a model the person chose is downloaded, in
+    Settings → Model or by setting `model` in `settings.json`. A later list never chooses, and a changed file
+    under the same id keeps the one chosen.
+
+  A model whose file is revoked, or that doesn't fit the Mac's memory with its context length, doesn't load and
+  says why.
 
 **Changing a model:** add it (with its `source`) to `local-models.json` and run `upload-local-models.yml`, which
 copies each file not yet in R2 to a staging key, checks the SHA-256 of the bytes R2 holds, and only then copies it

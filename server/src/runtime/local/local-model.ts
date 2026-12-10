@@ -1,7 +1,7 @@
 // "Run on this Mac" (provider mac-local): the model's download, its llama-server, and what Settings → Model shows
 // (ServerInfo.localModel). Nothing here ever reaches a cloud model: while the model downloads or loads, model calls
 // wait (runtime/local/gate.ts), and turns are answered once it's ready.
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../../core/log.ts";
 import { RpcError } from "../../core/errors.ts";
@@ -10,11 +10,12 @@ import type { LocalModelInfo } from "../../protocol/models.ts";
 import { download, LowDiskError, sha256File, WordsError } from "./download.ts";
 import { LocalGate, type GateTarget } from "./gate.ts";
 import { startLlama, stopLeftover, type Loaded } from "./llama-server.ts";
-import { LocalModelCatalog, manifestUrl } from "./manifest.ts";
+import { LocalModelCatalog, manifestUrl, RETRY_MAX_MS, RETRY_MS, sameFile, type Followed } from "./manifest.ts";
 import {
   advised,
   BUILT_IN,
   CONTEXT_CHOICES,
+  DEFAULT_CONTEXT,
   fits,
   hardware,
   localModels,
@@ -27,6 +28,7 @@ import {
   type Hardware,
   type LocalModelSpec,
   type ModelList,
+  type Recommendation,
 } from "./models.ts";
 
 const log = logger("local-model");
@@ -47,6 +49,16 @@ export const tooBig = (name: string) =>
 export const withdrawn = (name: string) => `${name} was withdrawn and can't run. Choose another model in Settings → Model, then delete it.`;
 /** Only a model chosen (in Settings → Model or settings.json) is downloaded: one a list changed under it isn't. */
 export const notDownloaded = (name: string) => `${name} isn't downloaded. Choose it in Settings → Model to download it.`;
+/** Recommended switches to a newer pick only after this long with nothing running, and at most this often. */
+export const QUIET_MS = 10 * 60_000;
+export const SWITCH_EVERY_MS = 24 * 60 * 60_000;
+/** The pick Recommended ran before stays this long after the next one served a call: a flip back needs no download. */
+export const KEEP_PREVIOUS_MS = 7 * 24 * 60 * 60_000;
+/** A newer pick whose download failed (a damaged file, a refused one) this many times waits for a newer list. */
+export const MAX_FAILURES = 3;
+/** Recommended's background download, as Settings → Model's one status line (never an error card). */
+export const UPGRADE_NO_ROOM = "Not enough free disk space for the newer model. KrewBot tries again later.";
+export const UPGRADE_FAILED = "The newer model didn't download correctly. KrewBot tries again with the next update.";
 
 export interface LocalModelDeps {
   dataDir: string;
@@ -55,8 +67,20 @@ export interface LocalModelDeps {
   runsOn(): "mac" | "hosted" | "server";
   /** mac-local is the chosen provider. */
   active(): boolean;
-  /** The chosen model's id (settings.json model.model); empty: this Mac's pick. */
+  /** The chosen model's id (settings.json model.model); empty: Recommended, KrewBot's pick for this Mac. */
   modelId(): string | undefined;
+  /**
+   * Writes settings.json's model.model (and fastModel): "" is Recommended. Only for sorting a Mac from before the
+   * modes into one; in Recommended the server never names a model there (that would read as a choice by hand).
+   */
+  setModelId?(id: string): void;
+  /**
+   * Sets settings.json localModel.context to Recommended's pick's, as Settings → Model does (a shorter one once the
+   * long chats are summarized), then runs `then` and gets the model ready. Without it (tests): `then` at once.
+   */
+  setContext?(tokens: number, then: () => void): void;
+  /** A turn (a chat, a worker, a check-in) runs now: Recommended doesn't switch models under it. */
+  busy?(): boolean;
   keepLoaded(): boolean;
   /** settings.json localModel.context: tokens per conversation. */
   context(): number;
@@ -98,13 +122,19 @@ export class LocalModel {
     this.contextChange = c;
     this.d.changed();
   }
-  private lastUsed = 0;
+  private lastUsed: number;
+  /** Recommended's newer pick downloading in the background: never `pending` or `download` (the chat's card). */
+  private bg?: { file: string; abort: AbortController; received: number };
+  private bgRetryAt = 0;
+  private bgErrors = 0;
+  private upgradeProblem?: string;
   private stopping = new WeakSet<Loaded>();
   private stopped = new WeakSet<GateTarget>();
   private timer: ReturnType<typeof setInterval>;
   private readonly catalog: LocalModelCatalog;
 
   constructor(private readonly d: LocalModelDeps) {
+    this.lastUsed = this.now();
     this.hw = d.hardware ?? hardware();
     this.dir = join(d.dataDir, "models");
     this.catalog = new LocalModelCatalog({
@@ -118,19 +148,16 @@ export class LocalModel {
       ...(d.manifestKey ? { publicKeys: [d.manifestKey] } : {}),
       downloaded: (m) => existsSync(this.file(m)) || existsSync(`${this.file(m)}.part`),
       inUse: () => (d.active() ? this.chosenId() : undefined),
-      // A Mac on its pick with no model named: the pick it had is the one it keeps (a new one is offered).
-      beforeUpdate: () => this.pin(),
       changed: () => {
         // A newer list revoked the loaded model's file: it stops now.
         if (this.loaded && this.revoked(this.loaded.spec)) this.unload();
+        this.listChanged();
         d.changed();
       },
       ...(d.fetch ? { fetch: d.fetch } : {}),
     });
-    // The first launch with the manifest: a Mac on its pick took it as KrewBot's (the apps never asked otherwise).
-    if (!this.catalog.existed && d.active() && d.modelId() && d.modelId() === this.pick()?.id) this.catalog.setDefault(d.modelId());
-    this.pin();
-    this.noteSettings();
+    this.sort();
+    this.noteSettings(!this.catalog.lost);
 
     this.gate = new LocalGate({
       ready: () => this.ready(),
@@ -142,6 +169,7 @@ export class LocalModel {
       used: () => {
         this.lastUsed = this.now();
         if (this.loaded && this.state === "loading") this.set("ready");
+        this.served();
       },
     });
     // One a killed run left behind holds the memory a new one needs.
@@ -152,6 +180,11 @@ export class LocalModel {
 
   private now() {
     return this.d.now?.() ?? Date.now();
+  }
+
+  /** ServerInfo changed; not while starting up (no gate yet), when the server's info can't be read yet. */
+  private notify() {
+    if (this.gate) this.d.changed();
   }
 
   /** An Apple Silicon Mac with the memory to run a model (the runtime aside). */
@@ -176,58 +209,267 @@ export class LocalModel {
     return this.list().models;
   }
 
-  /** This Mac's pick from the list in use (never a revoked file). */
-  private pick() {
+  /** This Mac's pick from the list in use (never a revoked file): a model and its context length. */
+  private pick(): Recommendation | undefined {
     const list = this.list();
     return recommended({ ...list, models: list.models.filter((m) => !list.revoked?.includes(m.sha256)) }, this.hw);
   }
 
-  /** The chosen model's id: settings.json model.model, or with none named the pick this Mac was given. */
+  /** The chosen model's id: settings.json model.model, or with none named (Recommended) the pick it runs. */
   private chosenId(): string | undefined {
     return this.d.modelId() || this.catalog.default;
   }
 
-  /** Run on this Mac chosen with no model named and no pick saved yet: this Mac's pick now is the one it keeps. */
-  private pin() {
-    if (this.d.active() && !this.d.modelId() && !this.catalog.default) {
-      const pick = this.pick();
-      if (pick) this.catalog.setDefault(pick.id);
+  /** Recommended, with its consent: KrewBot picks, downloads and deletes this Mac's model. */
+  private isAuto(): boolean {
+    return this.d.active() && !this.d.modelId() && this.catalog.auto.consentAt !== undefined;
+  }
+
+  /**
+   * A Mac from before Recommended and Advanced, at its first launch with them: one that never chose by hand (on its
+   * pick, at the default context) is Recommended, which takes a newer pick waiting for it (quietly, by
+   * Recommended's rules); one that did is Advanced, with its model named and its values kept.
+   */
+  private sort() {
+    if (this.catalog.auto.mode || this.catalog.lost || !this.d.active()) return;
+    const named = this.d.modelId();
+    const onPick = !named || named === this.catalog.default || (!this.catalog.existed && named === this.pick()?.model.id);
+    const m = this.current();
+    if (!m) return;
+    // Files chosen before: kept for good, unless it's the pick Recommended now runs.
+    for (const sha of this.catalog.approvedFiles) if (!onPick || sha !== m.sha256) this.catalog.setOrigin(sha, "chosen");
+    if (onPick && this.d.context() === DEFAULT_CONTEXT) {
+      this.d.setModelId?.("");
+      this.catalog.settingsSeen = "";
+      this.catalog.setAuto({ mode: "recommended", consentAt: this.now() });
+      this.follow({ model: m, context: this.d.context() });
+      const p = this.pick();
+      if (p && !samePick(p, this.catalog.auto.following)) this.setNext(p);
+      log.info("Run on this Mac: Recommended (never chosen by hand)", { model: m.id });
+    } else {
+      // A model named (settings.json changed since it was last taken, too) is taken as before, by noteSettings.
+      if (!named) {
+        this.d.setModelId?.(m.id);
+        this.catalog.settingsSeen = m.id;
+      }
+      this.catalog.setAuto({ mode: "advanced" });
+      this.catalog.setDefault(undefined);
+      this.catalog.setOrigin(m.sha256, "chosen");
+      log.info("Run on this Mac: Advanced (chosen by hand)", { model: m.id });
     }
   }
 
   /**
-   * settings.json chose Run on this Mac (or a model of it) in a way not taken yet: set up by editing the file, or
-   * model.model edited by hand. That's the person's choice, as in Settings → Model: the named model's file (or with
-   * none named, this Mac's pick now, which it then stays on) may download. A later list never chooses anything.
+   * settings.json chose Run on this Mac (or a model of it) in a way not taken yet: in Settings → Model, by editing the
+   * file, or model.model edited by hand. No model named is Recommended, applied now; a model named is Advanced.
    */
-  private noteSettings() {
+  private noteSettings(now = true) {
     if (!this.d.active()) return;
     const named = this.d.modelId() ?? "";
     if (this.catalog.settingsSeen === named) return;
-    if (!named) {
-      const pick = this.pick();
-      if (pick) this.catalog.setDefault(pick.id);
-    }
-    const m = this.current();
-    if (m && !this.revoked(m)) this.catalog.approve(m.sha256);
     this.catalog.settingsSeen = named;
+    if (named) this.advanced();
+    else this.recommend(now);
+  }
+
+  /** Advanced: the person names the model and sets each value; Recommended's background work stops, its files stay. */
+  private advanced() {
+    this.dropNext();
+    this.catalog.setAuto({ mode: "advanced", consentAt: undefined, following: undefined, retired: undefined });
+    this.catalog.setDefault(undefined);
+    const m = this.current();
+    if (m && !this.revoked(m)) {
+      this.catalog.approve(m.sha256);
+      this.catalog.setOrigin(m.sha256, "chosen");
+    }
+  }
+
+  /**
+   * Recommended: choosing it consents to KrewBot downloading and deleting the models it picks. Its pick applies now
+   * (`now`), or, when it isn't known what this Mac ran (catalog.json unreadable), a pick already here is kept.
+   */
+  private recommend(now: boolean) {
+    this.catalog.setAuto({ mode: "recommended", consentAt: this.now() });
+    const p = this.pick();
+    if (!p) return;
+    if (now) return this.follow(p);
+    if (this.catalog.auto.following) return;
+    const here = existsSync(this.file(p.model))
+      ? undefined
+      : this.models()
+          .filter((m) => existsSync(this.file(m)) && !this.revoked(m) && fits(m, this.hw, this.d.context()))
+          .sort((a, b) => a.sizeBytes - b.sizeBytes)
+          .at(-1);
+    this.follow(here ? { model: here, context: this.d.context() } : p);
+  }
+
+  /**
+   * Recommended runs `p` from now: its file may download, and its context length is set first. The pick it ran
+   * before is retired: kept a week once `p` served a call, or deleted soon when it was revoked.
+   */
+  private follow(p: Recommendation) {
+    const f: Followed = { id: p.model.id, file: p.model.file, sha256: p.model.sha256, context: p.context };
+    const apply = () => {
+      const { next, following: old, retired = [] } = this.catalog.auto;
+      // Its background download, if any, carries on in the foreground from its part file.
+      if (next && sameFile(next, f)) this.dropNext(true);
+      const rest = retired.filter((r) => !sameFile(r, f) && !(old && sameFile(r, old)));
+      if (old && !sameFile(old, f))
+        rest.push({ file: old.file, sha256: old.sha256, ...(this.list().revoked?.includes(old.sha256) ? { until: 0 } : {}) });
+      this.catalog.setAuto({ following: f, retired: rest.length ? rest : undefined });
+      this.catalog.setDefault(f.id);
+      this.catalog.approve(f.sha256);
+      this.catalog.setOrigin(f.sha256, "auto");
+      this.notify();
+    };
+    if (p.context === this.d.context() || !this.d.setContext) {
+      apply();
+      this.load();
+    } else this.d.setContext(p.context, apply);
+  }
+
+  /**
+   * A freshly verified list (a higher serial): the only thing that changes Recommended's pick. A revoked pick is
+   * left now, the new one downloading in the foreground; another newer pick downloads quietly, switched to later.
+   */
+  private listChanged() {
+    if (!this.isAuto()) return;
+    const f = this.catalog.auto.following;
+    const p = this.pick();
+    // Revoked: it stopped already; the new pick downloads now, with the chat's card.
+    if (f && this.list().revoked?.includes(f.sha256)) return p && this.follow(p);
+    if (!p || samePick(p, f)) return this.dropNext();
+    // Nothing of the pick it runs is on this Mac yet (a first run before any list was read): the new pick instead.
+    if (f && !existsSync(join(this.dir, f.file)) && !existsSync(join(this.dir, `${f.file}.part`))) return this.follow(p);
+    if (!samePick(p, this.catalog.auto.next)) this.setNext(p);
+    this.tick();
+  }
+
+  /** A newer pick to download in the background (any earlier one stops, its part file deleted). */
+  private setNext(p: Recommendation) {
+    this.dropNext();
+    this.catalog.setOrigin(p.model.sha256, "auto");
+    this.catalog.setAuto({ next: { id: p.model.id, file: p.model.file, sha256: p.model.sha256, context: p.context } });
+    this.bgRetryAt = 0;
+    this.bgErrors = 0;
+  }
+
+  /** No newer pick any more (Advanced, or the list went back): its download stops and its part file goes. */
+  private dropNext(keepPart = false) {
+    const next = this.catalog.auto.next;
+    this.bg?.abort.abort();
+    this.bg = undefined;
+    this.upgradeProblem = undefined;
+    if (!next) return;
+    const f = this.catalog.auto.following;
+    if (!keepPart && (!f || !sameFile(f, next))) rmSync(join(this.dir, `${next.file}.part`), { force: true });
+    this.catalog.setAuto({ next: undefined });
+    this.notify();
+  }
+
+  /**
+   * Recommended's background work, once a minute: retired picks past their week deleted, the pick's context set, and
+   * a newer pick downloaded (only while Run on this Mac is in use), then switched to after QUIET_MS with nothing
+   * running, at most once a day.
+   */
+  private tick() {
+    if (!this.isAuto() || this.unavailable()) return;
+    const now = this.now();
+    const { following, next, retired = [], switchedAt = 0 } = this.catalog.auto;
+    const expired = retired.filter((r) => r.until !== undefined && r.until <= now);
+    if (expired.length) {
+      this.catalog.setAuto({ retired: retired.filter((r) => !expired.includes(r)) });
+      for (const r of expired) this.remove(r);
+    }
+    // settings.json's context edited by hand while Recommended: Recommended sets it.
+    if (following && following.context !== this.d.context() && !this.contextChange.summarizing && !this.contextChange.error)
+      this.d.setContext?.(following.context, () => {});
+    if (!next) return;
+    const m = this.models().find((x) => sameFile(x, next));
+    if (!m) return this.dropNext();
+    if (!existsSync(this.file(m))) {
+      if (!this.bg && now >= this.bgRetryAt && (next.failures ?? 0) < MAX_FAILURES) void this.downloadNext(m);
+      return;
+    }
+    const quiet = !this.gate.busy && !this.d.busy?.() && !this.pending && !this.contextChange.summarizing;
+    if (!quiet || now - this.lastUsed < QUIET_MS || now - switchedAt < SWITCH_EVERY_MS) return;
+    this.catalog.setAuto({ switchedAt: now });
+    log.info("Recommended: switching to the newer pick", { model: m.id, context: next.context });
+    this.follow({ model: m, context: next.context });
+  }
+
+  /** The newer pick's file, downloaded apart from the model in use; failures are retried quietly, a few times. */
+  private async downloadNext(m: LocalModelSpec) {
+    const abort = new AbortController();
+    const bg = { file: m.file, abort, received: 0 };
+    this.bg = bg;
+    this.upgradeProblem = undefined;
+    this.notify();
+    try {
+      mkdirSync(this.dir, { recursive: true });
+      await download(modelUrl(m), this.file(m), {
+        sha256: m.sha256,
+        size: m.sizeBytes,
+        signal: abort.signal,
+        onProgress: (received) => {
+          bg.received = received;
+          this.notify();
+        },
+      });
+      this.catalog.approve(m.sha256);
+      log.info("Recommended: the newer pick is downloaded", { model: m.id });
+    } catch (err) {
+      if (abort.signal.aborted) return;
+      log.info("Recommended: the newer pick's download stopped; tried again later", { model: m.id, error: String(err) });
+      if (err instanceof LowDiskError || (err as { code?: unknown }).code === "ENOSPC") {
+        this.upgradeProblem = UPGRADE_NO_ROOM;
+        this.bgRetryAt = this.now() + RETRY_MAX_MS;
+      } else if (err instanceof WordsError) {
+        // Damaged, too big or refused: a few tries, then it waits for a newer list.
+        const next = this.catalog.auto.next;
+        const failures = (next?.failures ?? 0) + 1;
+        if (next) this.catalog.setAuto({ next: { ...next, failures } });
+        if (failures >= MAX_FAILURES) this.upgradeProblem = UPGRADE_FAILED;
+        this.bgRetryAt = this.now() + RETRY_MS;
+      } else this.bgRetryAt = this.now() + Math.min(RETRY_MS * 2 ** this.bgErrors++, RETRY_MAX_MS);
+    } finally {
+      if (this.bg === bg) this.bg = undefined;
+      this.notify();
+    }
+    this.tick();
+  }
+
+  /**
+   * A call ended on the model loaded: once it's the pick Recommended switched to, the pick before it is kept a week
+   * (a flip back needs no download) and older ones are deleted.
+   */
+  private served() {
+    const { following, retired } = this.catalog.auto;
+    if (!this.loaded || !following || !sameFile(this.loaded.spec, following) || !retired?.some((r) => r.until === undefined)) return;
+    const until = this.now() + KEEP_PREVIOUS_MS;
+    this.catalog.setAuto({ retired: retired.filter((r) => r.until === undefined).map((r) => ({ ...r, until })) });
+    for (const r of retired) if (r.until !== undefined) this.remove(r);
+  }
+
+  /**
+   * Deletes a file Recommended downloaded and no longer runs: never one chosen by hand, its pick, its next pick or
+   * the model loaded.
+   */
+  private remove(r: { file: string; sha256: string }) {
+    const { origins, following, next } = this.catalog.auto;
+    if (origins?.[r.sha256] !== "auto") return;
+    if ([following, next, this.loaded?.spec].some((x) => x && sameFile(x, r))) return;
+    rmSync(join(this.dir, r.file), { force: true });
+    rmSync(join(this.dir, `${r.file}.part`), { force: true });
+    this.catalog.unapprove(r.sha256);
+    log.info("Recommended: deleted a model it no longer runs", { file: r.file });
+    this.notify();
   }
 
   /** The model to run: the chosen one, else this Mac's pick. */
   current(): LocalModelSpec | undefined {
     const id = this.chosenId();
-    return (id && this.models().find((m) => m.id === id)) || this.pick();
-  }
-
-  /**
-   * A newer pick for this Mac than the model in use, when that one was KrewBot's earlier pick (never picked by hand,
-   * or none named): offered in Settings → Model with Switch, never switched to on its own (it would download unasked).
-   */
-  private newPick(): LocalModelSpec | undefined {
-    const pick = this.pick();
-    const id = this.chosenId();
-    if (!pick || !id || id !== this.catalog.default || pick.id === id) return undefined;
-    return fits(pick, this.hw, this.d.context()) ? pick : undefined;
+    return (id && this.models().find((m) => m.id === id)) || this.pick()?.model;
   }
 
   /** Reads the channel's model manifest now, then once a day. */
@@ -240,9 +482,12 @@ export class LocalModel {
     return this.catalog.refresh();
   }
 
-  /** settings.setModel saved `id`: KrewBot's pick (none named) or one picked by hand, which is never offered another. */
-  chosen(id: string, byHand: boolean) {
-    this.catalog.setDefault(byHand ? undefined : id);
+  /**
+   * Settings → Model is about to save Run on this Mac: what settings.json then says is taken as the person's choice
+   * (prepare), even unchanged: Recommended (no model named) applied now, or the model named (Advanced).
+   */
+  choosing() {
+    this.catalog.settingsSeen = undefined;
   }
 
   private file(m: LocalModelSpec) {
@@ -251,15 +496,18 @@ export class LocalModel {
 
   info(): LocalModelInfo {
     const reason = this.unavailable();
-    const pick = this.pick();
-    const newPick = reason ? undefined : this.newPick();
+    const pick = this.pick()?.model;
+    const auto = !reason && this.isAuto();
+    // In Recommended, the pick it runs (a newer one is `upgrade`'s); older apps tick it in their list.
+    const shown = auto ? this.current() : pick;
     return {
       available: !reason,
       // Only this Mac's reason: the apps grey the option with it. Without the runtime they don't show it.
       ...(reason === UNAVAILABLE || reason === SMALL_MAC_UNAVAILABLE ? { reason } : {}),
       memoryGB: this.hw.memoryGB,
-      ...(pick && !reason ? { recommended: pick.id } : {}),
-      ...(newPick ? { newRecommended: newPick.id } : {}),
+      ...(shown && !reason ? { recommended: shown.id } : {}),
+      ...(this.d.active() && !reason ? { mode: this.d.modelId() ? ("advanced" as const) : ("recommended" as const) } : {}),
+      ...(auto ? this.upgrade() : {}),
       models: this.models().map((m) => ({
         id: m.id,
         name: m.name,
@@ -283,20 +531,39 @@ export class LocalModel {
   }
 
   /**
-   * Settings → Model picked "Run on this Mac" (or another of its models): checked, and its download and load
-   * started without waiting. Returns the model's id (the Mac's pick when none was given).
+   * Settings → Model picked "Run on this Mac" (or another of its models): checked before it's saved. Returns what
+   * settings.json's model.model gets: the id, or "" for Recommended (none given).
    */
   choose(id: string | undefined): string {
     const reason = this.unavailable();
     if (reason) throw RpcError.conflict(reason);
-    const m = id ? this.models().find((x) => x.id === id) : this.pick();
+    const pick = id ? undefined : this.pick();
+    const m = id ? this.models().find((x) => x.id === id) : pick?.model;
     if (!m) throw RpcError.invalidParams(id ? `There's no model named ${id} to run on this Mac` : UNAVAILABLE);
-    if (!fits(m, this.hw, this.d.context()))
+    if (!fits(m, this.hw, pick?.context ?? this.d.context()))
       throw RpcError.conflict(`${m.name} is too big for this Mac's memory: it would freeze the Mac.`);
     if (this.revoked(m)) throw RpcError.conflict(withdrawn(m.name));
-    // Chosen by the person: the one download that may start (none starts on its own).
+    // Chosen by the person: the one download that may start (Advanced: only those ever start).
     this.catalog.approve(m.sha256);
-    return m.id;
+    return id ? m.id : "";
+  }
+
+  /** Recommended's newer pick, for Settings → Model's one status line. */
+  private upgrade(): Pick<LocalModelInfo, "upgrade"> {
+    const next = this.catalog.auto.next;
+    const m = next && this.models().find((x) => sameFile(x, next));
+    if (!m) return {};
+    const part = `${this.file(m)}.part`;
+    const received = existsSync(this.file(m)) ? m.sizeBytes : (this.bg?.received ?? (existsSync(part) ? statSync(part).size : 0));
+    return {
+      upgrade: {
+        modelId: m.id,
+        received,
+        total: m.sizeBytes,
+        ...(this.bg ? { downloading: true } : {}),
+        ...(this.upgradeProblem ? { problem: this.upgradeProblem } : {}),
+      },
+    };
   }
 
   /** A context length for the model in use on this Mac: refused when it doesn't leave room in memory. */
@@ -308,7 +575,12 @@ export class LocalModel {
   /** The chosen model changed, or it was chosen: start getting it ready (its download, then its load). */
   prepare() {
     this.noteSettings();
-    if (!this.d.active() || this.unavailable()) return;
+    this.load();
+  }
+
+  private load() {
+    // Not while starting up (no gate yet): the first call gets it ready.
+    if (!this.gate || !this.d.active() || this.unavailable()) return;
     void this.ready().catch(() => {});
   }
 
@@ -356,9 +628,11 @@ export class LocalModel {
     });
   }
 
-  /** Not the chosen provider any more: its download or load stops, it unloads, and its error goes. */
+  /** Not the chosen provider any more: its download or load stops (Recommended's too: resumed later), it unloads, and its error goes. */
   leave() {
     this.pending?.abort.abort();
+    this.bg?.abort.abort();
+    this.bg = undefined;
     this.unload();
     // Its error isn't the model in use's: Settings would show it under your model server.
     this.error = undefined;
@@ -535,6 +809,7 @@ export class LocalModel {
   }
 
   private idleCheck() {
+    this.tick();
     if (!this.loaded) return;
     if (!this.d.active()) return this.unload();
     const idleMs = this.now() - this.lastUsed;
@@ -616,6 +891,9 @@ export function modelServerUrlProblem(url: string): string | undefined {
   const name = !v4 && !host.includes(":") && (host === "localhost" || host.endsWith(".local") || !host.includes("."));
   return privateV4 || privateV6 || name ? undefined : "Use https:// for a model server outside this machine or your home network.";
 }
+
+/** The same file and context length. */
+const samePick = (p: Recommendation, f: Followed | undefined) => !!f && sameFile(p.model, f) && p.context === f.context;
 
 function withoutStart<T extends { startedAt: number; startedFrom: number }>(p: T): Omit<T, "startedAt" | "startedFrom"> {
   const { startedAt: _a, startedFrom: _b, ...rest } = p;

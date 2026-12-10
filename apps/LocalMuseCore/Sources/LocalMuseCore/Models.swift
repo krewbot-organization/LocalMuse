@@ -1088,6 +1088,17 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
         public var tokens: Int
         public var fits: Bool
     }
+    /// Recommended's newer pick, downloaded in the background and switched to once the Mac is quiet.
+    public struct Upgrade: Codable, Hashable, Sendable {
+        public var modelId: String
+        public var received: Int64
+        public var total: Int64
+        public var downloading: Bool?
+        /// Why it waits (no disk room, a damaged download): shown as one status line, never an error.
+        public var problem: String?
+    }
+    /// Run on this Mac's two modes: KrewBot picks and updates everything, or the person sets each.
+    public enum Mode: String, Codable, Hashable, Sendable { case recommended, advanced }
     /// The person's own OpenAI-compatible model server (settings.json `localModel.url`).
     public struct Server: Codable, Hashable, Sendable {
         public var url: String
@@ -1099,10 +1110,15 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     /// unavailable: a build without the runtime, where it isn't shown.
     public var reason: String?
     public var memoryGB: Double
-    /// The model picked for this Mac.
+    /// The model picked for this Mac; in Recommended, the one it runs.
     public var recommended: String?
-    /// This Mac's pick changed while it runs the earlier pick (never picked by hand): the new one, offered with Switch.
+    /// Servers before Recommended: this Mac's pick changed while it runs the earlier pick, offered with Switch.
     public var newRecommended: String?
+    /// With Run on this Mac in use: Recommended (settings.json `model` empty) or Advanced (a model named). A string
+    /// so a newer mode decodes; nil from servers before the modes, which get the list as before.
+    public var mode: String?
+    /// Recommended's newer pick on its way: never `download` or `state` (the chat's card).
+    public var upgrade: Upgrade?
     public var models: [Model]
     /// "idle", "downloading", "loading", "ready" or "error"; a string so newer states decode.
     public var state: String
@@ -1132,8 +1148,41 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
         return models.first { $0.id == id }
     }
 
-    /// The new pick Settings → Model offers with Switch, if any (never switched to unasked).
+    /// The new pick Settings → Model offers with Switch, if any (never switched to unasked): servers before the modes.
     public var offeredPick: Model? { newRecommended.flatMap { id in models.first { $0.id == id } } }
+
+    /// Recommended or Advanced, from a server with the modes (nil: an older one, or a mode this app doesn't know).
+    public var currentMode: Mode? { mode.flatMap(Mode.init(rawValue:)) }
+
+    /// What Recommended runs now: "Using Gemma 4 26B · 64K context".
+    public var runningLine: String? {
+        guard let m = model(nil) else { return nil }
+        return "Using " + m.name + (context.map { " · \($0 / 1024)K context" } ?? "")
+    }
+
+    /// Recommended's newer pick in one status line, or why it waits.
+    public var upgradeLine: String? {
+        guard let u = upgrade else { return nil }
+        if let problem = u.problem { return problem }
+        let name = models.first { $0.id == u.modelId }?.name ?? u.modelId
+        if u.received >= u.total { return "\(name) is ready. It switches in when you're not using it." }
+        return String(format: "Updating to \(name) · downloading %.1f of %.1f GB", Double(u.received) / 1e9, Double(u.total) / 1e9)
+    }
+
+    /// Settings → Model's provider row on Run on this Mac, before any reply has said "Working": what the model is
+    /// doing now ("Not used yet" read as broken while it was loaded).
+    public var statusLine: String {
+        switch state {
+        case "ready": "Loaded"
+        case "loading": "Loading…"
+        case "downloading": "Downloading…"
+        case "error": "Stopped. It starts again with your next message."
+        default: "Loads with your next message"
+        }
+    }
+
+    /// Recommended's one line under what it runs.
+    public static let recommendedNote = "KrewBot keeps the model up to date; it may download a new one."
 
     /// Getting the model ready: downloading or loading. The chat shows a card meanwhile.
     public var isPreparing: Bool { state == "downloading" || state == "loading" || download != nil }

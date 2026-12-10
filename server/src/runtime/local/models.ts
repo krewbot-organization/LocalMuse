@@ -95,12 +95,23 @@ export function modelUrl(m: LocalModelSpec, env = process.env): string {
   return `${base}${base.endsWith("/") ? "" : "/"}${m.file}`;
 }
 
+/** An Apple chip's class: the recommended picks can differ by it (a Max reads a prompt faster than a base chip). */
+export type Chip = "base" | "pro" | "max" | "ultra";
+
 export interface Hardware {
   /** An Apple Silicon Mac: only there does llama-server run on the GPU (Metal). */
   appleSilicon: boolean;
   memoryGB: number;
   /** How much memory macOS lets the GPU wire, in bytes. */
   gpuLimitBytes: number;
+  /** None for a chip not known here or a virtual Mac: picked by memory alone. */
+  chip?: Chip;
+}
+
+/** "Apple M4 Max" → max, "Apple M2" → base; anything else (another chip, a virtual Mac) → undefined. */
+export function chipClass(brand: string): Chip | undefined {
+  const m = brand.trim().match(/^Apple M\d+(?: (Pro|Max|Ultra))?$/);
+  return m ? ((m[1]?.toLowerCase() ?? "base") as Chip) : undefined;
 }
 
 /**
@@ -110,12 +121,13 @@ export interface Hardware {
 export function hardware(): Hardware {
   const bytes = totalmem();
   const appleSilicon = process.platform === "darwin" && process.arch === "arm64";
-  let wiredMb = 0;
-  if (appleSilicon) {
-    const r = Bun.spawnSync([systemBin("sysctl"), "-n", "iogpu.wired_limit_mb"], { stdout: "pipe", stderr: "ignore" });
-    wiredMb = Number(r.stdout.toString().trim()) || 0;
-  }
-  return { appleSilicon, memoryGB: Math.round(bytes / 2 ** 30), gpuLimitBytes: gpuLimit(bytes, wiredMb) };
+  const sysctl = (key: string) =>
+    Bun.spawnSync([systemBin("sysctl"), "-n", key], { stdout: "pipe", stderr: "ignore" })
+      .stdout.toString()
+      .trim();
+  const wiredMb = appleSilicon ? Number(sysctl("iogpu.wired_limit_mb")) || 0 : 0;
+  const chip = appleSilicon ? chipClass(sysctl("machdep.cpu.brand_string")) : undefined;
+  return { appleSilicon, memoryGB: Math.round(bytes / 2 ** 30), gpuLimitBytes: gpuLimit(bytes, wiredMb), ...(chip ? { chip } : {}) };
 }
 
 export function gpuLimit(memBytes: number, wiredLimitMb = 0): number {
@@ -123,13 +135,33 @@ export function gpuLimit(memBytes: number, wiredLimitMb = 0): number {
   return Math.floor(memBytes * (memBytes <= 36 * 2 ** 30 ? 2 / 3 : 3 / 4));
 }
 
-/** This Mac's pick: the model of the biggest tier this Mac reaches whose weights fit (a smaller tier's when they don't). */
-export function recommended(list: ModelList, hw: Hardware): LocalModelSpec | undefined {
-  return list.tiers
+/** What Recommended runs: a model and its context length. */
+export interface Recommendation {
+  model: LocalModelSpec;
+  context: number;
+}
+
+/**
+ * This Mac's pick: the list's `recommended` entry for the biggest memory tier this Mac reaches (one naming its chip
+ * class before one that doesn't) whose model fits with its context; an entry whose model this app doesn't list
+ * (skipped for a newer app), or no section at all, leaves it to `tiers`: the model of the biggest tier that fits with
+ * the default context.
+ */
+export function recommended(list: ModelList, hw: Hardware): Recommendation | undefined {
+  const entries = (list.recommended ?? [])
+    .filter((e) => e.minMemoryGB <= hw.memoryGB && (!e.chip || e.chip === hw.chip))
+    .sort((a, b) => b.minMemoryGB - a.minMemoryGB || Number(!!b.chip) - Number(!!a.chip));
+  for (const e of entries) {
+    const model = list.models.find((m) => m.id === e.model);
+    if (!model) break;
+    if (fits(model, hw, e.context)) return { model, context: e.context };
+  }
+  const model = list.tiers
     .filter((t) => t.minMemoryGB <= hw.memoryGB)
     .map((t) => list.models.find((m) => m.id === t.model))
-    .filter((m) => !!m && m.sizeBytes <= hw.gpuLimitBytes)
+    .filter((m) => !!m && fits(m, hw, DEFAULT_CONTEXT))
     .at(-1);
+  return model && { model, context: DEFAULT_CONTEXT };
 }
 
 /**

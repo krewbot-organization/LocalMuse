@@ -86,7 +86,7 @@ import { HarnessGate } from "./browser/harness-gate.ts";
 import { outsideSandboxTools } from "./mcp/tools/outside-sandbox.ts";
 import type { Platform, ServerInfo } from "./protocol/models.ts";
 import { callVoice } from "./protocol/models.ts";
-import { buildRouter } from "./rpc/handlers.ts";
+import { buildRouter, changeLocalContext } from "./rpc/handlers.ts";
 import type { Engine } from "./browser/chrome.ts";
 import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-engine.ts";
 import { ModelProxy } from "./runtime/model-proxy.ts";
@@ -1146,6 +1146,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     runsOn: () => runsOn(),
     active: () => settings.model.provider === "mac-local",
     modelId: () => settings.model.model,
+    setModelId: (id) => settingsFile.update((d) => void (d.model = { ...d.model!, model: id, fastModel: id })),
+    setContext: (tokens, then) => changeLocalContext(services, tokens, then),
+    busy: () => (services.turns?.busyCount() ?? 0) > 0,
     keepLoaded: () => settingsFile.value.localModel?.keepLoaded ?? true,
     context: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
     changed: () => publishInfo(),
