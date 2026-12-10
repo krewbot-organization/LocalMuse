@@ -3,6 +3,8 @@
 //   SERVER_ARGS="--seed --first-run --mac-model" apps/scripts/ui-tests.sh mac   (the first run)
 //   SERVER_ARGS="--seed --mac-model" apps/scripts/ui-tests.sh mac               (Settings)
 //   SERVER_ARGS="--seed --mac-model --new-pick" apps/scripts/ui-tests.sh mac    (Recommended and Advanced)
+//   SERVER_ARGS="--seed --mac-model --mac-memory=16" TEST_RUNNER_KREWBOT_MAC_MEMORY=16 apps/scripts/ui-tests.sh mac
+//   (and 24): the provider sheet by the Mac's memory
 import XCTest
 
 final class MacLocalModelUITests: XCTestCase {
@@ -55,6 +57,40 @@ final class MacLocalModelUITests: XCTestCase {
         app.buttons["Cancel"].click()
         // Cancelled: the provider in use is unchanged, so Recommended / Advanced shows only if it already did.
         XCTAssertEqual(app.descendants(matching: .any)["localModel.mode"].exists, onThisMac)
+    }
+
+    /// Run on this Mac by the Mac's memory, with no alpha: 16 GB is greyed with why (it needs 18 GB); 24 GB is
+    /// offered, Qwen 3.5 9B marked Recommended.
+    func testTheProviderSheetByTheMacsMemory() throws {
+        guard let gb = ProcessInfo.processInfo.environment["KREWBOT_MAC_MEMORY"].flatMap(Int.init) else {
+            throw XCTSkip("Run with SERVER_ARGS=\"--seed --mac-model --mac-memory=<GB>\" TEST_RUNNER_KREWBOT_MAC_MEMORY=<GB>")
+        }
+        let rail = app.buttons["rail.settings"].firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: 20))
+        rail.click()
+        let row = app.descendants(matching: .any)["settings.model"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        app.buttons["model.change"].click()
+        app.waitFor("How KrewBot reaches a model")
+        let tile = app.buttons["Run on this Mac"].firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        if gb <= 16 {
+            XCTAssertFalse(tile.isEnabled, "a \(gb) GB Mac can't pick it")
+            app.waitFor("This Mac needs at least 18 GB of memory to run a model on it.")
+        } else {
+            XCTAssertTrue(tile.isEnabled, "a \(gb) GB Mac can pick it, no alpha")
+            tile.click()
+            let qwen = app.descendants(matching: .any)["localModel.qwen3.5-9b"].firstMatch
+            XCTAssertTrue(qwen.waitForExistence(timeout: 5))
+            let badge = qwen.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Recommended' OR value CONTAINS 'Recommended'"))
+            XCTAssertGreaterThan(badge.count, 0, "Qwen 3.5 9B is this Mac's Recommended")
+        }
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "provider-sheet-\(gb)gb"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Cancel"].click()
     }
 
     /// Run on this Mac, Recommended: what it runs, its one line and the newer pick downloading in the background;

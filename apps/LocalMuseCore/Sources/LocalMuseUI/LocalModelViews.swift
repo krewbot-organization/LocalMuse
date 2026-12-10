@@ -9,7 +9,7 @@ extension LocalModelInfo {
     /// it. "Run on this Mac" needs a Mac: not on a container.
     static func offers(_ provider: ModelProvider, in info: ServerInfo?) -> Bool {
         guard let info, let local = info.localModel, info.hosted != true else { return false }
-        // A Mac that can't run it (Intel, under 32 GB) shows it greyed with the reason; a build without the
+        // A Mac that can't run it (Intel, under 18 GB) shows it greyed with the reason; a build without the
         // runtime (no reason given) doesn't show it.
         return provider != .macLocal || (!info.headless && (local.available || local.reason != nil))
     }

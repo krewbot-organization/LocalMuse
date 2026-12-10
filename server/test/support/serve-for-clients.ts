@@ -20,12 +20,14 @@
 // "sleepmac:<text>" streams <text> slowly while the Mac running it goes to sleep and, 45 s later, wakes
 // (system.willSleep / system.didWake). --phone pairs an iPhone too (`phoneToken`), for tests that run as one.
 // --first-run leaves setup undone (the apps show the first run); --container runs it as a server with no Mac
-// (a hosted assistant's layout and behaviour). --mac-model offers Run on this Mac as a 32 GB Apple Silicon Mac would;
+// (a hosted assistant's layout and behaviour). --mac-model offers Run on this Mac as a 32 GB Apple Silicon Mac would
+// (--mac-memory=<GB> another size, e.g. 16 for the "needs at least 18 GB" message, 24 for Qwen 3.5 9B);
 // with --new-pick too, it runs a model a later signed manifest replaced as this Mac's pick (Settings → Model's Switch).
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { InProcessClock } from "../../src/core/wake-clock.ts";
+import { gpuLimit } from "../../src/runtime/local/models.ts";
 import { startTestServer } from "./harness.ts";
 import { seedForUi } from "./seed-ui.ts";
 import { seedShowcase } from "./seed-showcase.ts";
@@ -89,6 +91,7 @@ if (newPick) {
   pickIs("old-pick", "Gemma 4 26B");
 }
 const seedBrowser = process.env.KREWBOT_SEED_BROWSER === "1";
+const macMemory = Number(process.argv.find((a) => a.startsWith("--mac-memory="))?.split("=")[1]) || undefined;
 const t = await startTestServer({
   // The stand-in llama-server is a bun script, which macOS's sandbox for llama-server won't start.
   ...(process.argv.includes("--mac-model") ? { sandbox: false } : {}),
@@ -104,7 +107,9 @@ const t = await startTestServer({
           // With --new-pick, a 64 GB Mac: the new pick (Glimmer's real size) and its context fit its GPU's limit.
           hardware: newPick
             ? { appleSilicon: true, memoryGB: 64, gpuLimitBytes: 48 * 2 ** 30 }
-            : { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
+            : macMemory
+              ? { appleSilicon: true, memoryGB: macMemory, gpuLimitBytes: gpuLimit(macMemory * 2 ** 30) }
+              : { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
           binary: join(import.meta.dir, "fake-llama-server.ts"),
           ...(newPick
             ? { manifestKey: Buffer.from(manifestKey.publicKey.export({ format: "jwk" }).x!, "base64url").toString("base64") }
