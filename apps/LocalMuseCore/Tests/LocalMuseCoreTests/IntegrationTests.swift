@@ -468,6 +468,20 @@ final class IntegrationTests: XCTestCase {
         let url = try await session.downloadLibraryItem(file)
         XCTAssertEqual(url.lastPathComponent, "q3.md")
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "Q3 numbers")
+        // A name with a path in it (a hostile server's) keeps only its last part; a dotfile name loses its dot.
+        var hostile = file
+        let escaped = "escaped-\(UUID().uuidString).txt"
+        hostile.name = "../../\(escaped)"
+        let kept = try await session.downloadLibraryItem(hostile)
+        XCTAssertEqual(kept.lastPathComponent, escaped)
+        XCTAssertEqual(kept.deletingLastPathComponent().deletingLastPathComponent().path,
+                       FileManager.default.temporaryDirectory.appendingPathComponent("KrewBot-library").standardizedFileURL.path)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory.appendingPathComponent(escaped).path))
+        hostile.name = ".zshrc"
+        let undotted = try await session.downloadLibraryItem(hostile)
+        XCTAssertEqual(undotted.lastPathComponent, "zshrc")
+        XCTAssertEqual(undotted.deletingLastPathComponent().deletingLastPathComponent().path,
+                       kept.deletingLastPathComponent().deletingLastPathComponent().path)
         try await session.deleteLibraryItem(file.id)
         let after = try await session.library()
         XCTAssertFalse(after.contains { $0.id == file.id })

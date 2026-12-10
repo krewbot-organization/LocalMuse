@@ -26,6 +26,11 @@ trap 'rm -rf "$work"' EXIT
 (cd "$pkg" && swift build -c release --product VoiceModelsTool)
 "$pkg/.build/release/VoiceModelsTool" "$work/set"
 
+# The apps use only the manifest they pin: keep its copy, and pin its hash, in the release that uses the set.
+mkdir -p "$updates/models/$set_version"
+cp "$work/set/manifest.json" "$updates/models/$set_version/manifest.json"
+echo "Pin VoiceModelSet.manifestSHA256 = $(shasum -a 256 "$work/set/manifest.json" | cut -d' ' -f1); commit updates/models/$set_version/manifest.json with it."
+
 export PATH="$HOME/.bun/bin:$PATH"
 # Wrangler keeps a .wrangler cache in its working directory: run it from the Worker's folder.
 cd "$updates"

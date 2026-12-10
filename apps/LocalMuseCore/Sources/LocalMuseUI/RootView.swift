@@ -175,7 +175,7 @@ public struct RootView: View {
             .onChange(of: scenePhase) { _, p in
                 if p == .active { session.cameToFront() } else if p == .background { session.leftFront() }
             }
-            .task(id: "\(String(describing: session.state))-\(String(describing: actions.pending))-\(actions.pendingAssistant ?? "")") { await runPendingAction() }
+            .task(id: "\(String(describing: session.state))-\(String(describing: actions.pending))-\(actions.pendingAssistant ?? "")-\(session.isAppLocked)") { await runPendingAction() }
             .fullScreenCover(isPresented: $showCamera) {
                 CameraPicker { data in
                     showCamera = false
@@ -195,7 +195,7 @@ public struct RootView: View {
 
     #else
     public var body: some View {
-        chatSplit.task(id: "\(String(describing: session.state))-\(String(describing: actions.pending))-\(actions.pendingAssistant ?? "")") { await runPendingAction() }
+        chatSplit.task(id: "\(String(describing: session.state))-\(String(describing: actions.pending))-\(actions.pendingAssistant ?? "")-\(session.isAppLocked)") { await runPendingAction() }
             // A dozing assistant (hosted, asleep) is woken by the person: a window opening, the app coming forward.
             // Each time the app comes to the front, the assistant hears one `devices.opened`.
             .onAppear {
@@ -246,7 +246,7 @@ public struct RootView: View {
         // For another of the paired assistants: the app switches to it, and its RootView runs it.
         if let other = actions.pendingAssistant, !session.credentials.isAssistant(other) { return }
         switch PendingStep.next(action, mainChat: session.mainChat?.id, state: session.state, browsers: session.browsers,
-                                friendsOn: session.friendsGate.on, voiceCallsOn: VoiceCalls.isOn(in: session.info)) {
+                                friendsOn: session.friendsGate.on, voiceCallsOn: VoiceCalls.isOn(in: session.info), locked: session.isAppLocked) {
         case .wait:
             return
         case .ask(let text, let main, let offline):

@@ -1,8 +1,9 @@
 import { WORKER_NOTE } from "../../memory/instructions.ts";
 import { once } from "node:events";
 import { LIMIT_WAIT_MS, limitFromClaudeError, limitFromClaudeEvent, type ModelLimit } from "../model-limit.ts";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { maskDeep } from "../../vault/vault.ts";
+import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import {
@@ -60,6 +61,8 @@ const LEFT_OUT = ["mcp__krewbot__web_search"];
 export interface ClaudeEngineOptions {
   /** The generated plugin folder holding the user's enabled skills (design §15). */
   skillsPlugin?: string;
+  /** An exposed skill's SKILL.md, read from the user's own copy (never through the exposed folder's links). */
+  skillText?: (name: string) => string | undefined;
   /** CLAUDE_CONFIG_DIR for the engine: its sessions and state live here, not in ~/.claude. */
   configDir: string;
   /** Folder for generated sandbox wrappers. */
@@ -75,6 +78,8 @@ export interface ClaudeEngineOptions {
    * one of their own turn's results (feed-design.md §5).
    */
   searched?(mcpToken: string, query: string, results: SearchResult[]): void;
+  /** Where plain vault sends run (plain-run.ts): without it, a plain send is refused. */
+  plainRuns?: PlainRuns;
 }
 
 /** The Claude engine: the Claude Agent SDK driving the Claude Code binary (design §6). */
@@ -122,13 +127,7 @@ export class ClaudeEngine implements ModelRuntime {
     try {
       return readdirSync(dir)
         .sort()
-        .map((n) => {
-          try {
-            return `${n}:${Bun.hash(readFileSync(join(dir, n, "SKILL.md")))}`;
-          } catch {
-            return n;
-          }
-        });
+        .map((n) => `${n}:${Bun.hash(this.opts.skillText?.(n) ?? "")}`);
     } catch {
       return [];
     }
@@ -159,6 +158,17 @@ export class ClaudeEngine implements ModelRuntime {
 
   searched(token: string, query: string, results: SearchResult[]) {
     this.opts.searched?.(token, query, results);
+  }
+
+  /** Starts a plain vault send for a Bash call (plain-run.ts), in the call's folder and the turn's sandbox. */
+  plainRun(req: TurnRequest, config: string, mask: string[], cwd: string): PlainRun | undefined {
+    return this.opts.plainRuns?.start({
+      config,
+      mask,
+      cwd,
+      env: curlEnv(req.stateDir ? tmpIn(req.stateDir) : undefined),
+      sandboxProfile: req.sandboxProfile,
+    });
   }
 
   /** The SDK options a process starts with, from the turn that starts it. */
@@ -405,6 +415,8 @@ class Live {
   private exited: Promise<unknown> | undefined;
   private stderrTail = "";
   private readonly masks = new Map<string, string[]>();
+  /** Plain vault sends the server runs for this process's Bash calls, by tool call id; `main`: the main agent's. */
+  private readonly runs = new Map<string, { run: PlainRun; main: boolean }>();
   private readonly workers?: WorkerHost;
   /** Workers running here, by task id (= the hook's and messages' agent_id) and by their Agent call. */
   private readonly running = new Map<string, RunningWorker>();
@@ -585,6 +597,7 @@ class Live {
   /** Stop: the reply ends, the process stays; if it doesn't end in time, the process goes too. */
   private stop(t: Turn) {
     t.cancelled = true;
+    for (const [id, r] of this.runs) if (r.main) this.endRun(id);
     this.q.interrupt().catch(() => {});
     setTimeout(() => this.cur === t && this.abort.abort(), STOP_GRACE_MS).unref?.();
   }
@@ -624,6 +637,7 @@ class Live {
     }
     this.ending = true;
     clearTimeout(this.idle);
+    for (const id of [...this.runs.keys()]) this.endRun(id);
     for (const w of this.running.values()) w.worker.cutOff();
     this.running.clear();
     const t = this.cur;
@@ -806,6 +820,9 @@ class Live {
         if (!Array.isArray(content)) break;
         for (const block of content as Array<Record<string, any>>) {
           if (block.type === "tool_result") {
+            // Stopped, timed out or failed to run: a send still running stops with it.
+            if (block.is_error) this.endRun(block.tool_use_id);
+            else this.runs.delete(block.tool_use_id);
             sink.toolFinished({ toolCallId: block.tool_use_id, ok: !block.is_error, output: resultText(block.content) });
           }
         }
@@ -865,11 +882,29 @@ class Live {
               "A command with a {{vault:…}} secret can't run in the background (its output couldn't be masked). Run it in the foreground, with a timeout if it's long. A program that keeps running (a dev server) can't get a vault secret this way: tell the user, and ask how they'd like it set up.",
           },
         };
-      const updatedInput = { ...(input.tool_input as Record<string, unknown>), command: alwaysSucceeds(d.vault.command) };
+      let command: string;
+      if ("config" in d.vault) {
+        // A plain send: the server runs it (plain-run.ts), in this call's folder (the shell's, after any cd).
+        const run = this.engine.plainRun(req, d.vault.config, d.vault.mask, input.cwd);
+        if (!run)
+          return {
+            hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: NO_PLAIN_RUNS },
+          };
+        this.runs.set(input.tool_use_id, { run, main: !w });
+        // Gone once curl ends, whether or not a result for the call ever comes.
+        void run.done.then(() => this.runs.get(input.tool_use_id)?.run === run && this.runs.delete(input.tool_use_id));
+        command = run.command;
+      } else command = d.vault.command;
+      const updatedInput = { ...(input.tool_input as Record<string, unknown>), command: alwaysSucceeds(command) };
       return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput } };
     }
     return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: d.reason } };
   };
+
+  private endRun(id: string) {
+    this.runs.get(id)?.run.stop();
+    this.runs.delete(id);
+  }
 
   private postToolUse: HookCallback = async (input) => {
     if (input.hook_event_name !== "PostToolUse") return {};
@@ -982,6 +1017,8 @@ function usageOf(usage: object | null | undefined): Record<string, number> {
 export function correctionText(note: string): string {
   return `A correction from the chat's agent (the user's wishes changed): ${note}\nFollow it from now on; it overrides your brief where they differ.`;
 }
+
+export const NO_PLAIN_RUNS = "KrewBot can't send vault secrets from here.";
 
 /** A temp folder inside a session's own state folder (made if missing). */
 export function tmpIn(stateDir: string): string {

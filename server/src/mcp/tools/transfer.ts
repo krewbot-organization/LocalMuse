@@ -1,9 +1,11 @@
 import { z } from "zod";
 import type { Approvals } from "../../approvals/approvals.ts";
-import type { Migration } from "../../migration/migration.ts";
+import type { Migration, TargetFacts } from "../../migration/migration.ts";
 import { validSshTarget } from "../../migration/ssh.ts";
 import { withApproval } from "../approval.ts";
 import { defineTool } from "../endpoint.ts";
+
+const CHECK_VALID_MS = 30 * 60_000;
 
 const sshTarget = z
   .string()
@@ -18,6 +20,8 @@ const sshTarget = z
  * approval. Uses this Mac's own ssh and keys; the server does the steps, not the agent's shell.
  */
 export function transferTools(migration: Migration, approvals: Approvals) {
+  /** transfer_check_target's findings by target, for transfer_start's card. */
+  const checked = new Map<string, { facts: TargetFacts; at: number }>();
   const statusText = () => {
     const s = migration.status();
     const checks = s.checks.map((c) => `- ${c.ok ? "✓" : "✗"} ${c.name}${c.detail ? `: ${c.detail}` : ""}`).join("\n");
@@ -28,24 +32,35 @@ export function transferTools(migration: Migration, approvals: Approvals) {
       name: "transfer_check_target",
       title: "Check a server for the move",
       description:
-        "Before moving KrewBot to a server the user has (a VPS): connect over SSH with this Mac's keys and report what it has (OS, architecture, Docker, free disk). Read-only. If it can't log in, ask the user to set up SSH key access first (or check the address). The devices follow through the relay, so this assistant must have joined it (registered); transfer_start refuses otherwise.",
+        "Before moving KrewBot to a server the user has (a VPS): connect over SSH with this Mac's keys and report what it has (OS, architecture, Docker, free disk). Read-only; asks the user first. If it can't log in, ask the user to set up SSH key access first (or check the address). The devices follow through the relay, so this assistant must have joined it (registered); transfer_start refuses otherwise.",
       input: { ssh: sshTarget },
       readOnly: true,
-      handler: async (_ctx, { ssh }) => {
-        const facts = await migration.inspect(ssh);
-        if (!facts.reachable)
-          return { text: `Couldn't log in to ${ssh} over SSH (keys only, no password prompts): ${facts.error}`, isError: true };
-        const plan = migration
-          .plan(ssh, facts)
-          .map((p, i) => `${i + 1}. ${p}`)
-          .join("\n");
-        return {
-          text:
-            `${ssh}: ${facts.os} ${facts.arch}, ${facts.root ? "root" : facts.sudo ? "not root, passwordless sudo works" : "not root and no passwordless sudo (the plan needs one of them)"}, Docker ${facts.docker ? "installed" : "not installed"}, ${facts.freeGb} GB free.` +
-            (facts.existingContainer ? "\nIt already runs a container named krewbot: the move can't start until that's removed." : "") +
-            `\n\nThe plan transfer_start runs (one approval):\n${plan}`,
-        };
-      },
+      handler: async (ctx, { ssh }) =>
+        // Asks first: it logs in with this Mac's keys, and the host could be anyone's.
+        withApproval(
+          approvals,
+          ctx,
+          "transfer_check_target",
+          { ssh },
+          `Check ${ssh} for a move: log in over SSH with this Mac's keys and read what it has (system, Docker, free disk). Read-only: nothing is moved or changed there`,
+          async () => {
+            const facts = await migration.inspect(ssh);
+            if (!facts.reachable)
+              return { text: `Couldn't log in to ${ssh} over SSH (keys only, no password prompts): ${facts.error}`, isError: true };
+            checked.set(ssh, { facts, at: Date.now() });
+            const plan = migration
+              .plan(ssh, facts)
+              .map((p, i) => `${i + 1}. ${p}`)
+              .join("\n");
+            return {
+              text:
+                `${ssh}: ${facts.os} ${facts.arch}, ${facts.root ? "root" : facts.sudo ? "not root, passwordless sudo works" : "not root and no passwordless sudo (the plan needs one of them)"}, Docker ${facts.docker ? "installed" : "not installed"}, ${facts.freeGb} GB free.` +
+                (facts.existingContainer ? "\nIt already runs a container named krewbot: the move can't start until that's removed." : "") +
+                `\n\nThe plan transfer_start runs (one approval):\n${plan}`,
+            };
+          },
+          { kind: "move" },
+        ),
     }),
     defineTool({
       name: "transfer_start",
@@ -54,9 +69,9 @@ export function transferTools(migration: Migration, approvals: Approvals) {
         "Start moving KrewBot to the server checked with transfer_check_target: sets it up, copies everything while the user keeps working, and checks the copy. Needs the user's approval for the whole plan. Progress shows in this chat; when the check is done you'll be told, then ask the user to switch over (transfer_handoff).",
       input: { ssh: sshTarget },
       handler: async (ctx, { ssh }) => {
-        const facts = await migration.inspect(ssh);
-        if (!facts.reachable) return { text: `Couldn't log in to ${ssh} over SSH: ${facts.error}`, isError: true };
-        const plan = migration.plan(ssh, facts);
+        // No login before the card: the plan comes from a recent check, if any (the move inspects again once approved).
+        const recent = checked.get(ssh);
+        const plan = migration.plan(ssh, recent && Date.now() - recent.at < CHECK_VALID_MS ? recent.facts : undefined);
         return withApproval(
           approvals,
           ctx,

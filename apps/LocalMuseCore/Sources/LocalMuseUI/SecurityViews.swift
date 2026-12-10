@@ -192,20 +192,52 @@ struct PasscodeChooser: View {
 /// Covers the app until it's unlocked with Face ID / Touch ID or the passcode; locks again after
 /// `appLock.afterMinutes` in the background (0: every time). The passcode is checked against this device's
 /// copy when it has one (works offline and while the assistant sleeps), otherwise with the server, waiting
-/// for the connection (decision of 2026-11-12, "offline check, synced").
+/// for the connection (decision of 2026-11-12, "offline check, synced"). On the iPhone the lock is a window of its
+/// own above the app's, so it covers every sheet and full-screen cover too (Settings, a live browser, a call), which
+/// keep running under it and are as they were after unlocking.
 struct AppLock: ViewModifier {
     let session: Session
-    /// Kept on the session, so what must not show above the lock can tell.
-    private var locked: Bool {
-        get { session.appLockEngaged }
-        nonmutating set { session.appLockEngaged = newValue }
-    }
     @Environment(\.scenePhase) private var phase
-    @State private var backgroundedAt: Date?
+
+    func body(content: Content) -> some View {
+        content
+            #if os(macOS)
+            .overlay {
+                if session.isAppLocked {
+                    ZStack {
+                        Rectangle().fill(MuseTheme.canvas).ignoresSafeArea()
+                        Rectangle().fill(MuseTheme.softGlow).opacity(0.5).ignoresSafeArea()
+                        AppLockScreen(session: session)
+                    }
+                }
+            }
+            #else
+            .onChange(of: session.isAppLocked, initial: true) { _, locked in
+                if locked { AppLockWindow.shared.show(session) } else { AppLockWindow.shared.hide(session) }
+            }
+            .onDisappear { AppLockWindow.shared.hide(session) }
+            #endif
+            // Initial too: an assistant switched to (or the Mac's window opened) is back in the app.
+            .onChange(of: phase, initial: true) { _, p in
+                switch p {
+                case .background: session.appLockLeft()
+                case .active: session.appLockReturned()
+                default: break
+                }
+            }
+    }
+}
+
+/// The lock's pad, Face ID / Touch ID and Forgot passcode. Unlocking here unlocks the app (the main window and Mac
+/// Quick Ask share the session's lock).
+struct AppLockScreen: View {
+    let session: Session
+    /// Face ID / Touch ID asked for at once. Quick Ask's panel waits for the button: the system's dialog takes focus.
+    var biometricsAtOnce = true
+    /// Told when a Face ID / Touch ID check starts (true) and ends (false).
+    var checkingBiometrics: (Bool) -> Void = { _ in }
     @State private var problem: String?
     @State private var showingForgot = false
-
-    private var enabled: Bool { session.info?.passcode?.set == true }
 
     /// Where a forgotten passcode is reset: on the server's own machine, or (hosted) by KrewBot support.
     private var forgotHelp: String {
@@ -214,50 +246,34 @@ struct AppLock: ViewModifier {
             : "On the computer running KrewBot, run `krewbot passcode reset`, then set a new passcode."
     }
 
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                if enabled && locked {
-                    ZStack {
-                        Rectangle().fill(MuseTheme.canvas).ignoresSafeArea()
-                        Rectangle().fill(MuseTheme.softGlow).opacity(0.5).ignoresSafeArea()
-                        VStack(spacing: 8) {
-                            PasscodePad(title: "Enter your KrewBot passcode", problem: problem, onDone: unlock, busy: session.checkingPasscode)
-                            if session.checkingPasscodeOnline {
-                                HStack(spacing: 8) {
-                                    ProgressView().controlSize(.small)
-                                    Text("Connecting to check your passcode…").font(.callout).foregroundStyle(.secondary)
-                                }
-                                .accessibilityIdentifier("app-lock-connecting")
-                            }
-                            // Only where there are biometrics to use, named for the kind there is (UX 7).
-                            if let kind = Self.biometricKind() {
-                                Button("Use \(kind.name)", systemImage: kind.symbol) { biometrics() }.buttonStyle(MuseSecondaryButtonStyle())
-                            }
-                            // Reachable from the lock itself: Settings, where the hint used to be, is behind it.
-                            Button("Forgot passcode?") { showingForgot = true }
-                                .buttonStyle(MuseQuietButtonStyle())
-                                .accessibilityIdentifier("app-lock-forgot")
-                                .alert("Forgot your passcode?", isPresented: $showingForgot) {
-                                    Button("OK", role: .cancel) {}
-                                } message: {
-                                    Text(LocalizedStringKey(forgotHelp))
-                                }
-                        }
-                    }
-                    .accessibilityIdentifier("app-lock")
-                    .task { biometrics() }
+    var body: some View {
+        VStack(spacing: 8) {
+            PasscodePad(title: "Enter your KrewBot passcode", problem: problem, onDone: unlock, busy: session.checkingPasscode)
+            if session.checkingPasscodeOnline {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Connecting to check your passcode…").font(.callout).foregroundStyle(.secondary)
                 }
+                .accessibilityIdentifier("app-lock-connecting")
             }
-            .onChange(of: phase) { _, p in
-                switch p {
-                case .background: backgroundedAt = backgroundedAt ?? Date()
-                case .active:
-                    if let at = backgroundedAt, Date().timeIntervalSince(at) >= Double((session.info?.appLock?.afterMinutes ?? 5) * 60) { locked = true }
-                    backgroundedAt = nil
-                default: break
+            // Only where there are biometrics to use, named for the kind there is (UX 7).
+            if let kind = Self.biometricKind() {
+                Button("Use \(kind.name)", systemImage: kind.symbol) { biometrics() }.buttonStyle(MuseSecondaryButtonStyle())
+            }
+            // Reachable from the lock itself: Settings, where the hint used to be, is behind it.
+            Button("Forgot passcode?") { showingForgot = true }
+                .buttonStyle(MuseQuietButtonStyle())
+                .accessibilityIdentifier("app-lock-forgot")
+                .alert("Forgot your passcode?", isPresented: $showingForgot) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(LocalizedStringKey(forgotHelp))
                 }
-            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("app-lock")
+        // Not in a UI test: no finger there, and the system's dialog would take the keyboard.
+        .task { if biometricsAtOnce, UITestServer.credentials() == nil { biometrics() } }
     }
 
     private func unlock(_ code: String) {
@@ -265,7 +281,7 @@ struct AppLock: ViewModifier {
             do {
                 try await session.unlock(with: code)
                 problem = nil
-                locked = false
+                session.appUnlocked()
             } catch is PasscodeBusy {
             } catch {
                 problem = error.localizedDescription
@@ -288,11 +304,56 @@ struct AppLock: ViewModifier {
     private func biometrics() {
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return }
+        checkingBiometrics(true)
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock KrewBot") { ok, _ in
-            if ok { Task { @MainActor in locked = false } }
+            Task { @MainActor in
+                checkingBiometrics(false)
+                if ok { session.appUnlocked() }
+            }
         }
     }
 }
+
+#if os(iOS)
+import UIKit
+
+/// The iPhone's lock window, above the app's own (and its sheets, covers and alerts); one at a time, for the
+/// assistant in front.
+@MainActor
+final class AppLockWindow {
+    static let shared = AppLockWindow()
+    private var window: UIWindow?
+    private weak var session: Session?
+
+    func show(_ session: Session) {
+        guard window == nil || self.session !== session else { return }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        // A field under the lock keeps no keyboard over it.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        let w = UIWindow(windowScene: scene)
+        w.windowLevel = .alert + 1
+        let screen = ZStack {
+            Rectangle().fill(MuseTheme.canvas).ignoresSafeArea()
+            Rectangle().fill(MuseTheme.softGlow).opacity(0.5).ignoresSafeArea()
+            AppLockScreen(session: session)
+        }
+        w.rootViewController = UIHostingController(rootView: screen.museSession(session, pointer: MusePointer()))
+        w.makeKeyAndVisible()
+        window?.isHidden = true
+        window = w
+        self.session = session
+    }
+
+    func hide(_ session: Session) {
+        guard self.session === session, let w = window else { return }
+        w.isHidden = true
+        window = nil
+        self.session = nil
+        w.windowScene?.windows.first { $0.windowLevel == .normal }?.makeKey()
+    }
+}
+#endif
 
 extension View {
     /// Locks the app behind the passcode (or Face ID / Touch ID) once one is set.

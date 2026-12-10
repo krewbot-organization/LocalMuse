@@ -2,6 +2,7 @@
 // streams, each said once; tool work gets one short status line, never on top of speech; approvals are read aloud
 // once and Ask-only ones say they need a tap; a short yes or no answers, anything longer is a new message.
 import AVFoundation
+import CryptoKit
 import XCTest
 @testable import LocalMuseCore
 @testable import LocalMuseUI
@@ -382,6 +383,34 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertNil(VoiceModelDownloader.safePath("a/../../x", in: root))
         XCTAssertNil(VoiceModelDownloader.safePath("/etc/passwd", in: root))
         XCTAssertNil(VoiceModelDownloader.safePath("", in: root))
+    }
+
+    /// The manifest is used only as pinned: today's served copy (checked in) hashes to the pin; another manifest, one
+    /// for another set, or a version that's a path needs a newer app; a page that isn't a manifest is a network error.
+    func testOnlyThePinnedManifestIsUsed() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let copy = try Data(contentsOf: repo.appendingPathComponent("updates/models/\(VoiceModelSet.version)/manifest.json"))
+        let manifest = try VoiceModelDownloader.pinned(copy)
+        XCTAssertEqual(manifest.version, VoiceModelSet.version)
+        XCTAssertFalse(manifest.files.isEmpty)
+
+        func error(_ data: Data, sha256: String? = nil, version: String = VoiceModelSet.version) -> String? {
+            let pin = sha256 ?? SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            do { _ = try VoiceModelDownloader.pinned(data, sha256: pin, version: version); return nil } catch {
+                return VoiceModelDownloader.describe(error)
+            }
+        }
+        let update = "Voice calls need a newer KrewBot. Update the app."
+        var changed = manifest
+        changed.files[0].sha256 = String(repeating: "0", count: 64)
+        XCTAssertEqual(error(try JSONEncoder().encode(changed), sha256: VoiceModelSet.manifestSHA256), update)
+        let escape = try JSONEncoder().encode(VoiceModelManifest(version: "../../../LaunchAgents", files: manifest.files))
+        XCTAssertEqual(error(escape, version: "../../../LaunchAgents"), update, "a version that's a path, even pinned")
+        XCTAssertEqual(error(try JSONEncoder().encode(VoiceModelManifest(version: "fluidaudio-9", files: []))), update, "another set")
+        XCTAssertEqual(error(Data("<html>Sign in to the Wi-Fi</html>".utf8)), "The voice download couldn't reach KrewBot. It'll try again.")
+        for bad in ["", ".hidden", "a..b", "a/b", "a b", "é"] { XCTAssertFalse(VoiceModelDownloader.plainVersion(bad), bad) }
+        XCTAssertTrue(VoiceModelDownloader.plainVersion(VoiceModelSet.version))
     }
 
     func testAFileIsKeptOnlyWithTheRightSizeAndHash() throws {

@@ -5,6 +5,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readFileSync,
   readlinkSync,
@@ -117,4 +118,37 @@ export function copyInside(root: string, rel: string, from: string | Uint8Array)
     closeSync(fd);
   }
   return true;
+}
+
+/**
+ * Where `path` really is, following links only while every step stays inside one of `allowed` (real paths) or on
+ * the way down to one: each link is read with readlink and its target judged as text before anything there is
+ * touched (an automounted folder such as /net blocks on any look-up). Undefined when it leaves them (logged).
+ */
+export function resolveWithin(path: string, allowed: string[]): string | undefined {
+  const near = (p: string) => allowed.some((a) => p === a || p.startsWith(`${a}/`) || a.startsWith(p === "/" ? "/" : `${p}/`));
+  const parts = path.split("/").filter(Boolean);
+  let at = "/";
+  for (let hops = 0; parts.length;) {
+    const part = parts.shift()!;
+    const next = part === "." ? at : part === ".." ? dirname(at) : join(at, part);
+    if (!near(next)) {
+      log.warn("refused a link outside the allowed folders", { path, at: next });
+      return undefined;
+    }
+    let link: string | undefined;
+    try {
+      link = lstatSync(next).isSymbolicLink() ? readlinkSync(next) : undefined;
+    } catch {
+      return undefined;
+    }
+    if (link === undefined) {
+      at = next;
+      continue;
+    }
+    if (++hops > 8) return undefined;
+    parts.unshift(...link.split("/").filter(Boolean));
+    if (isAbsolute(link)) at = "/";
+  }
+  return at;
 }

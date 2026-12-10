@@ -22,7 +22,7 @@ public struct InviteSignIn: View {
     }
 
     /// What joining someone's private server means, said before signing in.
-    public static let sharingNote = "This assistant runs on KrewBot Cloud. Sign in with Apple to join it. Its owner sees your Apple email (or that it's private), and everything on it is shared: chats, memory and connected apps."
+    public static let sharingNote = "This assistant runs on KrewBot Cloud. Sign in with Apple to join it. Everyone on it sees your Apple email (or that it's private), and everything on it is shared: chats, memory and connected apps."
 
     public var body: some View {
         VStack(spacing: 12) {

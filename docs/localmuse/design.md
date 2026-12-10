@@ -767,11 +767,18 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     itself is Leave), `settings.setAssistantName` and `server.erase`. Since the security review of 2026-12-06 also
     what manages the assistant: the model's provider and key (`settings.setModel` with another provider or a
     token, `settings.signIn.*`, a `model-token` or `tavily-key` secret card, `settings.setSearchKey`,
-    `settings.setMetricsToken`), replacing or removing a vault entry already saved, `friends.*` changes (invites,
-    sharing, rename, remove) and turning full access on (`settings.setFullAccess`, a card's `fullAccess`). A guest
-    still picks models within the owner's provider, adds its own vault entries, answers cards (Always included),
-    connects apps and fills a mail password. A `model-token` or `tavily-key` card the agent asks for in a guest's
-    chat goes to the owner's main chat, with an alert. The apps hide or disable those controls on a guest's device.
+    `settings.setMetricsToken`), replacing or removing a vault secret already saved, `friends.*` changes (invites,
+    sharing, rename, remove) and turning full access on (`settings.setFullAccess`, a card's `fullAccess`). Also
+    Composio's key and sign-in (`apps.setComposioKey`, `apps.setUpComposio`,
+    `apps.signOutComposio`) and the push key (`push.setKey`); and the same settings through the agent
+    (critical.ts `OWNER_ONLY`: the name, the model's provider, full access and sharing conversations turned on,
+    `friends.sharing`, `appLock`, `push`): settings_update refuses them in a guest's chat, a guest's device can't
+    allow a card that changes them (in any chat; its text says only the owner can), and a guest's Undo on a
+    settings card is refused when it would change them. A guest still picks models within the owner's provider,
+    adds its own vault entries and changes any saved login (logins are shared), answers cards (Always included),
+    connects apps through the owner's Composio (asked before it's set up, the agent and the card tell it to ask the
+    owner) and fills a mail password. A `model-token` or `tavily-key` card the agent asks for in a guest's chat goes
+    to the owner's main chat, with an alert. The apps hide or disable those controls on a guest's device.
 
   The log (`POST <cloud.url>/v1/account/log`, an aid-signed `lm-logread`) syncs before joins, on resume and on
   relay reconnect. It applies `remove`, `setting` and Apple's own `apple` notifications; for the owner's account
@@ -1123,13 +1130,21 @@ Full detail is in [permissions.md](permissions.md).
 - **Crossing the sandbox has no Always:** the card says Allow / Turn on full access / Don't allow.
   run_outside_sandbox's Allow runs that command under the full-access profile; use_file copies one file in.
   restart_server, remove_connector and transfer_cancel are Allow once too, with no Always.
+  An approved command runs in an empty folder of its own (in `~/Library/Caches/krewbot-crossings`, which only
+  these commands write: one for each run, removed when the command ends, and all emptied at each start), with its
+  own temp folder (`TMPDIR`, `HOMEBREW_TEMP`), git kept from finding a repo above it or above a folder in the
+  workspace (`GIT_CEILING_DIRECTORIES`), and only absolute PATH entries (cleaned after the login profile).
+  Relative paths don't reach the workspace; the card's "Runs scripts from your assistant's workspace" line shows
+  whenever the command goes into it (`cd`, `~` included, `-C`, `--prefix`, git there, a script there). The
+  forbidden list and the run use the same folder.
 - **Ask-only** (one tap from any device, no Always): money (buying, paying, ordering, booking, donating,
   subscribing, tipping, sending money or any price, in the browser too), devices, accounts, the model or
   provider, the `browser` settings (the user's Chrome and profiles), full access on, a longer app
-  lock, a connection level loosened, an Apple app back on, sharing conversations again, the move.
+  lock, the push key's IDs, a connection level loosened, an Apple app back on, sharing conversations again, the move.
 - **Never the agent's, not even with a card:** `network`, `tailscale`, the relay, the gateway, the Google
   and Microsoft clients and `telemetry.url`: settings_update refuses them. Keeping the Mac awake is an ordinary change
-  with Undo.
+  with Undo. Undo puts back only the keys its card changed (a list's items it added or removed), all of them or none
+  when one changed since; what it turns back on is announced, as from Settings.
 - **Tightening takes effect at once.** Full access turned off (from any device or in settings.json) stops
   every running turn and background pass ("Stopped: full access was turned off") and the engines' process
   trees, read with `ps` before anything stops (`turns/process-tree.ts`); a job detached with `nohup … &`
@@ -1242,7 +1257,11 @@ Full detail is in [permissions.md](permissions.md).
   folder (the Claude sandbox wrapper and profile, written again before every start) and to the plugin's own
   folder in the data folder (`opencode-guard`; in a container, read-only to the engine user), written again and
   checked before every OpenCode start. The plugin's check-in secret is read once and taken out of OpenCode's
-  environment, and `/ready` takes it once.
+  environment, and `/ready` takes it once. OpenCode's global config folder (`OPENCODE_CONFIG_DIR`, where it loads
+  plugins and an `opencode.json` from) is the server's too, empty and locked the same way (`opencode-config`),
+  for every OpenCode (chats, friend sessions, sign-ins); `XDG_CONFIG_HOME` stays the engine's, for other tools'
+  config. Project config stays off. Before a process runs its first turn, its plugins must be the guard and
+  OpenCode's built-ins only (by source type), else the turn doesn't run.
 - **The memory's history is private:** its git repo lives in the data folder (`memory.git`; a `memory/.git` is
   moved there once, its hooks and config replaced), every git call runs with no hooks, fsmonitor, system or
   global config, so no filter or diff driver runs, and live migration carries it as its own area. The server
@@ -1953,6 +1972,10 @@ Messages and container behaviour:
 - **Installing from a link** goes through an approval card showing the contents. Their scripts run under the
   normal rules.
 - **Settings:** a list of skills, with on/off and Remove for each.
+- **Reading them:** the server reads a `SKILL.md` only as a regular file (never a FIFO, socket or device), and
+  follows links only into the skills folder, the user folder or (on a Mac) the home folder, judging each link's
+  target as text before opening anything there. Anything else is skipped and logged. Claude Code's restart check
+  reads the user's own copy, not the exposed folder's link.
 
 **Decisions (approved 2026-11-07):**
 
@@ -1965,6 +1988,13 @@ Messages and container behaviour:
 - **Vault in commands:** the guard replaces `{{vault:name}}` in a command just before it runs (both
   engines' pre-tool hooks accept edited input) and replaces the value with •••• in the output. Two entry
   kinds: login (site, username, password) and secret (one value).
+  A plain curl to the secret's own site runs on the server's side: the server starts the system's curl in the
+  call's folder (inside the agent's sandbox on a Mac; as the engine user, from a root-owned copy it can run but not
+  read, on a hosted machine), with `-q` first and every word and value in curl's config on stdin, so no value is in
+  any process's arguments or environment. Its output is masked as it comes into a file the agent reads but can't
+  write (stopped at 50 MB: the agent saves larger replies with `-o`, which, as before, isn't masked); the engine
+  runs a short command that prints it in place of the agent's, so the call, its timeout and its stop stay the
+  engine's, and the model and the app see the agent's own curl. Options that read stdin aren't plain (they ask).
 - **Order after skills and the vault:** connectors next.
 - **Connectors (approved 2026-11-07):**
   - Tools the server marks `readOnlyHint` start as allowed; Settings lists each connector's tools with an
@@ -2192,6 +2222,10 @@ Messages and container behaviour:
     by starting the server in standby (no device listeners, no scheduled work); the final copy sends the
     files the target reports as different. The target drops the old host device and the engine sessions
     (engines are re-seeded from the chats) and picks its own tailnet name.
+  - The check signs in to the server over ssh, so `transfer_check_target` asks first (the move's card, worded as a
+    read-only check), and `transfer_start` never logs in before its own card (its plan comes from a check of the
+    last 30 minutes, or says Docker is installed if missing). The move's ssh never forwards the user's
+    ssh-agent or runs a `LocalCommand`, and its commands open no forwardings from the user's ssh config.
   - **Handoff through the relay (as built 2026-11-12):** a move starts only once the assistant has joined
     the relay (registered: the "Relay" check, also re-checked at handoff). The check names the devices that
     don't have the relay route yet ("Devices", not blocking): a device paired directly before the relay
@@ -2546,7 +2580,9 @@ to KrewBot" while you have it. Close is apart, in the header, and asks before cl
     FluidAudio models (Parakeet, Kokoro and its eight voices; 322 MB) from our Cloudflare R2 copy, with progress
     and Wi-Fi only by default (settings.json `voice.cellularDownload`); no third party sees the download. Turning
     it off keeps them (off is dormant). The R2 copy is filled by a checked-in idempotent script
-    (`apps/scripts/voice-models.sh`), served by the update server under `models/<set>/`.
+    (`apps/scripts/voice-models.sh`), served by the update server under `models/<set>/`. The apps use only the
+    manifest whose SHA-256 they pin, of their own set (a plain version name); another one says to update the app,
+    and something that isn't a manifest (a Wi-Fi sign-in page) is a network error.
   - **Simpler than the on-device stack above, decided while building (2026-12-01, by precedent):** Parakeet's streaming model has
     its own end-of-utterance token, so it tells when you've finished: Smart Turn isn't used. Cutting in is
     recognised words (two or more) while it speaks, so Silero isn't used either; a cough doesn't stop it. The
@@ -2758,7 +2794,11 @@ key is a new relay identity, which Apple allows once a month.
   is not enough.
 - **App lock.** The apps ask when they open and after 5 minutes in the background
   (`appLock.afterMinutes` in settings.json, 0 = always). Face ID or Touch ID unlocks the app, with the
-  passcode as the fallback.
+  passcode as the fallback. On the iPhone the lock is a window of its own above everything (sheets, a live
+  browser, a call), which keeps running under it and is as it was after unlocking. What's handed over from outside
+  (Siri, Shortcuts, a notification tap, a friend link) waits while the app is locked or due to lock, and runs after
+  the unlock. On the Mac, Quick Ask asks for the passcode first while the app is locked; unlocking there unlocks the
+  app.
 - **Offline app lock (approved 2026-11-12, "offline check, synced").** Unlocking must work while a hosted
   assistant sleeps or the phone is offline, so each device keeps its own copy of the passcode: a
   PBKDF2-HMAC-SHA256 hash (CommonCrypto, random 16-byte salt, at least 600,000 rounds, more if the device

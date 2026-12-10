@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fullAccessProfile, type SandboxPaths } from "../../src/permissions/sandbox.ts";
+import { fullAccessProfile, sandboxedProfile, type SandboxPaths } from "../../src/permissions/sandbox.ts";
 
 let home: string;
 let data: string;
@@ -87,4 +87,30 @@ describe.skipIf(process.platform !== "darwin")("full access", () => {
     expect(run(card, `cat '${data}/secret.key'`).exitCode).not.toBe(0);
     expect(run(card, `mkdir -p '${home}/Library/LaunchAgents' && echo x > '${home}/Library/LaunchAgents/a.plist'`).exitCode).not.toBe(0);
   });
+
+  // Commands approved on run_outside_sandbox's card run in a folder of their own: the agent can't plant anything there.
+  test("only the card's command writes the crossings' folder", () => {
+    const crossings = join(home, "Library/Caches/krewbot-crossings");
+    mkdirSync(crossings, { recursive: true });
+    const withRuns = { ...paths, runFolder: crossings };
+    expect(run(fullAccessProfile(withRuns), `echo x > '${crossings}/planted'`).exitCode).not.toBe(0);
+    expect(run(sandboxedProfile(withRuns), `echo x > '${crossings}/planted'`).exitCode).not.toBe(0);
+    expect(run(fullAccessProfile(withRuns, { card: true }), `mkdir '${crossings}/a' && echo x > '${crossings}/a/out'`).exitCode).toBe(0);
+  });
+});
+
+test("the crossings' folder is closed to the agent's writes in its profiles, open to the card's", () => {
+  const p: SandboxPaths = {
+    home: "/Users/u",
+    writable: [],
+    engineState: "/e",
+    readable: [],
+    protectedPaths: [],
+    runFolder: "/Users/u/runs",
+  };
+  // It appears only in a write deny.
+  const denied = (profile: string) => profile.includes('(subpath "/Users/u/runs")');
+  expect(denied(sandboxedProfile(p))).toBe(true);
+  expect(denied(fullAccessProfile(p))).toBe(true);
+  expect(denied(fullAccessProfile(p, { card: true }))).toBe(false);
 });
