@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.10](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.9...v1.2.10) (2026-12-10)
+
+
+### Bug Fixes
+
+* server and app updates ([#104](https://github.com/krewbot-organization/LocalMuse/issues/104)) ([218da46](https://github.com/krewbot-organization/LocalMuse/commit/218da46e017a0ea6f95ef47e76b7b731247f3b97))
+
 ## [1.2.9](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.8...v1.2.9) (2026-12-10)
 
 
