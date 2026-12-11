@@ -36,7 +36,7 @@ export interface LocalModelSpec {
   settings?: ModelSettings;
   /** The bundled engine that runs it: "ds4" is DwarfStar's ds4-server; llama-server when absent. */
   engine?: "ds4";
-  /** The weights' bytes in GPU memory when that's less than the file (ds4 keeps n-gram tables on disk); the files' when absent. */
+  /** The weights' bytes in GPU memory when that's less than the files (ds4 keeps n-gram tables on disk; llama-server MoE experts kept on the CPU, settings.cpuMoeLayers); the files' when absent. */
   gpuBytes?: number;
   /** llama-server only: its MTP draft model (a separate GGUF), for speculative decoding; downloaded and checked like a part. */
   draft?: DraftModel;
@@ -81,6 +81,11 @@ export interface ModelSettings {
   draftCacheType?: CacheType;
   /** llama-server only: its physical batch (-ub); 2048 when absent. */
   ubatch?: number;
+  /**
+   * llama-server only: the MoE expert weights of the first this many layers stay in CPU memory (--n-cpu-moe), so a
+   * model fits a smaller Mac's GPU; the list's `gpuBytes` then gives what's left on the GPU, for the fit check.
+   */
+  cpuMoeLayers?: number;
 }
 
 /** llama.cpp KV cache types a draft may use, with their bytes per value relative to f16 (a q block: 32 values plus a scale). */
@@ -113,6 +118,7 @@ export function settingsArgs(m: LocalModelSpec, dir = "."): string[] {
     ...(s.topK !== undefined ? ["--top-k", String(s.topK)] : []),
     ...(s.minP !== undefined ? ["--min-p", String(s.minP)] : []),
     ...(s.presencePenalty !== undefined ? ["--presence-penalty", String(s.presencePenalty)] : []),
+    ...(s.cpuMoeLayers !== undefined ? ["--n-cpu-moe", String(s.cpuMoeLayers)] : []),
     ...(m.draft || s.mtp
       ? [
           "--spec-type",
@@ -152,10 +158,10 @@ export function ds4Fields(m: LocalModelSpec): Record<string, unknown> {
 /** Where the weights are downloaded from; KREWBOT_LOCAL_MODEL_BASE_URL overrides it (testing, e.g. a Hugging Face resolve URL). */
 export const MODEL_BASE_URL = "https://krewbot-updates.threenineosevenllc.workers.dev/models/llm/";
 /**
- * The least memory "Run on this Mac" ever runs on: a 16 GB Mac doesn't, whatever an older list's tiers say (macOS,
- * Chrome and KrewBot leave a model no room to work there).
+ * The least memory "Run on this Mac" ever runs on: a smaller Mac doesn't, whatever the list's tiers say (macOS,
+ * Chrome and KrewBot leave a model no room to work there). A 16 GB Mac runs one only when the list has a tier for it.
  */
-export const MIN_MEMORY_GB = 18;
+export const MIN_MEMORY_GB = 16;
 /** The memory a Mac needs to run a model: the list's smallest tier, never under MIN_MEMORY_GB. */
 export function minMemoryGB(list: Pick<ModelList, "tiers">): number {
   const smallest = Math.min(...list.tiers.map((t) => t.minMemoryGB));

@@ -76,6 +76,10 @@ export async function startLlama(o: {
         String(o.model.settings?.ubatch ?? 2048),
         "-b",
         String(Math.max(2048, o.model.settings?.ubatch ?? 0)),
+        // Never fits on its own (llama-server's default since b13132): it would move layers to the CPU behind the fit
+        // check's back; the list says what stays on the CPU (settings.cpuMoeLayers).
+        "--fit",
+        "off",
         "--slot-save-path",
         o.slotsDir,
         "--no-webui",

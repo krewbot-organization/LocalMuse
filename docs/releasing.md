@@ -116,7 +116,11 @@ app release. The app has no list built in: this repository holds only its format
   draft-mtp` with no draft file, from 1.2.15, so such an entry needs that `minApp`; a `draft` takes its place); for a
   llama-server model also `ubatch`, a power of two from 32 to 4096 (its `-ub`, 2048 when absent), and with a `draft`
   or `mtp`: `draftMax` 1–16, `draftPMin` 0–1 and `draftCacheType`
-  `f16`, `q8_0` or `q4_0` (its K/V cache type, f16 when absent); ds4 ignores these), an optional `draft` (llama-server
+  `f16`, `q8_0` or `q4_0` (its K/V cache type, f16 when absent); and `cpuMoeLayers` 1–128, the MoE expert weights of
+  the first this many layers kept in CPU memory (`--n-cpu-moe`), so a model fits a smaller Mac's GPU: give the
+  GPU-resident bytes as `gpuBytes` for the fit check; apps up to 1.2.15 ignore it and would load the whole model on
+  the GPU, so such an entry needs a `minApp` of 1.2.16; ds4 ignores these. llama-server always runs with `--fit off`,
+  so it never moves layers off the GPU on its own), an optional `draft` (llama-server
   models only: an MTP draft model, a separate GGUF, with its `file`, `sha256`, `sizeBytes`, `bytesPerToken` (its KV
   cache per token of context at f16) and `source`; downloaded and checked like a part, before `file`; the fit check
   counts its weights and its KV for the whole context at `draftCacheType`; llama-server gets it as
@@ -127,7 +131,8 @@ app release. The app has no list built in: this repository holds only its format
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a
   pre-release counts as older than its release), and `source`, where the file was copied from (ignored by
   the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the
-  smallest tier is also the least memory "Run on this Mac" runs on (never under 18 GB, whatever it says);
+  smallest tier is also the least memory "Run on this Mac" runs on (never under 16 GB, whatever it says; apps up
+  to 1.2.15 never under 18 GB);
   `recommended`, what Recommended runs: per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
   `ultra`, from the Mac's `machdep.cpu.brand_string`; an entry with one comes before one without), a `model` and its
   `context` (`65536` or `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for

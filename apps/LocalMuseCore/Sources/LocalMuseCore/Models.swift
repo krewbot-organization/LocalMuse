@@ -1106,7 +1106,7 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     }
     /// This server's Mac can run the model.
     public var available: Bool
-    /// Why this Mac can't ("This Mac needs at least 18 GB of memory to run a model on it."): shown greyed. None while
+    /// Why this Mac can't ("This Mac needs at least 16 GB of memory to run a model on it."): shown greyed. None while
     /// unavailable: a build without the runtime, where it isn't shown.
     public var reason: String?
     public var memoryGB: Double
