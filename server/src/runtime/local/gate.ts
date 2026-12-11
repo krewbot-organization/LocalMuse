@@ -61,7 +61,7 @@ export class LocalGate {
   async handle(req: Request, path: string): Promise<Response> {
     const session = req.headers.get("x-opencode-session") ?? undefined;
     this.d.activity(session, true);
-    const body = req.method === "POST" ? ((await req.json()) as Record<string, unknown>) : undefined;
+    const body = req.method === "POST" ? withoutImages((await req.json()) as Record<string, unknown>) : undefined;
     let target: GateTarget;
     let slot: number;
     for (;;) {
@@ -299,4 +299,28 @@ const fileOf = (session: string) => `${session.replace(/[^\w-]/g, "_")}.bin`;
  */
 export function modelError(message: string): Response {
   return Response.json({ error: { message, type: "invalid_request_error" } }, { status: 400 });
+}
+
+/** What a text-only model reads in place of an image (a browser screenshot, a photo in the chat). */
+export const IMAGE_LEFT_OUT =
+  "[An image was here, left out: the model on this Mac reads text only. Read the page's text or ask the user instead.]";
+
+/**
+ * The listed models on this Mac read text only (llama-server without a vision projector, ds4-server without
+ * --vision), and refuse a whole call with an image in it: one screenshot in a chat would fail every later call. Each
+ * image part of a chat call's messages becomes a short note.
+ */
+export function withoutImages(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body;
+  let changed = false;
+  const messages = (body.messages as Array<Record<string, unknown>>).map((m) => {
+    if (!m || !Array.isArray(m.content)) return m;
+    const content = (m.content as Array<Record<string, unknown>>).map((p) => {
+      if (!p || typeof p.type !== "string" || !/image/.test(p.type)) return p;
+      changed = true;
+      return { type: "text", text: IMAGE_LEFT_OUT };
+    });
+    return { ...m, content };
+  });
+  return changed ? { ...body, messages } : body;
 }
