@@ -121,13 +121,13 @@ struct ChatView: View {
     /// One set of typing dots per reply, at the bottom (seen 2026-11-23: a notice or a card the server posts
     /// mid-reply goes after the reply's agent message, which is still streaming with no text yet; that message
     /// kept its own dots after its tool group while the bottom ones showed too). Only the last message shows
-    /// them itself: an agent message still streaming with no text yet.
+    /// them itself: an agent message still streaming, whenever it's between steps (MessageView.working).
     /// While the model on the Mac gets ready, its card is the sign: no dots (seen on a test Mac: dots for minutes
     /// under the download read as the assistant typing all that time).
     static func typing(_ messages: [Message], busy: Bool, sending: Bool, preparing: Bool = false) -> Typing {
         if preparing { return .none }
         if let last = messages.last, last.author == .agent, last.status == .streaming {
-            return last.text.isEmpty ? .inMessage(last.id) : .none
+            return .inMessage(last.id)
         }
         return sending || (busy && messages.last?.author != .agent) ? .bottom : .none
     }
@@ -865,9 +865,21 @@ struct MessageView: View {
     var showsAvatar = true
     var lively = false
     var mood: MuseAvatar.Mood = .idle
-    /// The typing dots after the message: in a chat, only on its last message (ChatView.typing); elsewhere
-    /// (nil), while it streams with no text yet.
+    /// The typing dots after the message (a Thinking row once it has something): in a chat, only on its last message
+    /// (ChatView.typing); elsewhere (nil), while it streams. Either way only while it's between steps (`working`).
     var showsTyping: Bool? = nil
+    /// The reply's words grew a moment ago (StreamingMarkdown.idleAfterMs): they're the sign it's working.
+    @State private var textArriving = false
+
+    /// A streaming reply always shows it's working: the dots before its first part, a Thinking row after (ToolRow,
+    /// ToolPart.thinking), unless its words are arriving or a step is running (its own spinner) or waits on the
+    /// person. Seen 2026-12-11: with a local model, 10–90 s between steps with text, tools or a browser already in
+    /// the reply showed nothing but Stop.
+    static func working(_ message: Message, textArriving: Bool) -> Bool {
+        message.status == .streaming && !textArriving && !message.parts.contains {
+            if case .tool(let t) = $0 { t.status == .running || t.status == .awaitingApproval } else { false }
+        }
+    }
     /// The open browsers this reply opened: each card right after the call that opened it, so what the reply says
     /// after (its findings) comes after the browsers, as Muse's results come after its browsers (owner 2026-12-09).
     var browsers: [BrowserInfo] = []
@@ -920,8 +932,8 @@ struct MessageView: View {
                                 .transition(.opacity)
                         }
                     }
-                    if showsTyping ?? (message.status == .streaming && message.text.isEmpty) {
-                        MuseTypingIndicator()
+                    if showsTyping ?? true, Self.working(message, textArriving: textArriving) {
+                        if message.parts.isEmpty { MuseTypingIndicator() } else { ToolRow(session: session, tool: .thinking) }
                     }
                     if let error = message.error.map(Self.withoutStuckDetail) {
                         Label(error, systemImage: message.status == .error ? "exclamationmark.triangle" : "stop.circle")
@@ -938,6 +950,12 @@ struct MessageView: View {
                 .frame(maxWidth: ChatBubbles.agent(chatWidth), alignment: .leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .task(id: message.text.count) {
+                guard message.status == .streaming, !message.text.isEmpty else { return textArriving = false }
+                textArriving = true
+                try? await Task.sleep(for: .milliseconds(StreamingMarkdown.idleAfterMs))
+                if !Task.isCancelled { textArriving = false }
+            }
         case .system, .unknown:
             // System notes are small and quiet; cards keep normal type (they're what the user acts on).
             VStack(spacing: 8) {
