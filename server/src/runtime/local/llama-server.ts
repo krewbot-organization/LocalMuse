@@ -57,7 +57,7 @@ export async function startLlama(o: {
   const ds4 = o.model.engine === "ds4";
   const name = ds4 ? "ds4-server" : "llama-server";
   const args = ds4
-    ? ["--host", "127.0.0.1", "--port", String(port), ...ds4Args(o.model, o.context), "-m", o.file]
+    ? ["--host", "127.0.0.1", "--port", String(port), ...ds4Args(o.model, o.context, dirname(o.file)), "-m", o.file]
     : [
         "--host",
         "127.0.0.1",

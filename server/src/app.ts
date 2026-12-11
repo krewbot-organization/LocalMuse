@@ -25,7 +25,7 @@ import { DeviceRegistry, HOSTED_NO_RELAY, PLATFORM_NAMES } from "./devices/devic
 import { deviceLabel } from "./devices/names.ts";
 import { DeviceTokens, type Authenticator } from "./devices/authenticator.ts";
 import { HttpServers } from "./http/server.ts";
-import { McpEndpoint, MCP_PATH } from "./mcp/endpoint.ts";
+import { McpEndpoint, MCP_PATH, type McpTool } from "./mcp/endpoint.ts";
 import { Reveals } from "./mcp/reveals.ts";
 import { chatSearchTools } from "./mcp/tools/chat-search.ts";
 import { attachmentTools } from "./mcp/tools/attachments.ts";
@@ -1998,6 +1998,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...(opts.exaUrl ? { exaUrl: opts.exaUrl } : {}),
     chatgptSignIn: async () => (await opencode.signIns())[0]?.value,
   });
+  // The tools that answer with a picture aren't offered to a model on this Mac that reads text only.
+  const pictureTools = new Set(["browser_screenshot", "mac_window_screenshot"]);
+  const readsImages = () => settings.model.provider !== "mac-local" || !!localModel.current()?.vision;
+  const forModel = (tools: McpTool[]) =>
+    tools.map((t) => (pictureTools.has(t.name) ? { ...t, available: () => readsImages() && (t.available?.() ?? true) } : t));
   mcp.register(
     ...chatSearchTools(chats),
     ...memoryTools(facts, wiki, chats, approvals, () => {
@@ -2042,25 +2047,27 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...skillTools(skills, new SkillSource({ githubApi: opts.githubApi }), approvals),
     ...vaultTools(vault, chats),
     ...connectorTools(connectors, chats, logos, composio),
-    ...browserTools(
-      browsers,
-      approvals,
-      chats,
-      vault,
-      events,
-      profileChoice,
-      siteLogins,
-      // A server's own browser takes the user's logins from their Mac's Chrome, site by site.
-      (url, chatId) =>
-        !onMac && settingsFile.value.browser?.syncFromMac !== false && browserEngine() !== "your-chrome"
-          ? loginsFromMac(mac, browsers, url, chats.askerOf(chatId))
-          : Promise.resolve(0),
-      chromeSetup,
-      () => (browserEngine() === "your-chrome" ? chromePicker : undefined),
-      harnessGate,
-      macAround,
+    ...forModel(
+      browserTools(
+        browsers,
+        approvals,
+        chats,
+        vault,
+        events,
+        profileChoice,
+        siteLogins,
+        // A server's own browser takes the user's logins from their Mac's Chrome, site by site.
+        (url, chatId) =>
+          !onMac && settingsFile.value.browser?.syncFromMac !== false && browserEngine() !== "your-chrome"
+            ? loginsFromMac(mac, browsers, url, chats.askerOf(chatId))
+            : Promise.resolve(0),
+        chromeSetup,
+        () => (browserEngine() === "your-chrome" ? chromePicker : undefined),
+        harnessGate,
+        macAround,
+      ),
     ),
-    ...macTools(mac, approvals, chats, services.connections, macAccess, macAround, () => settings.assistantName),
+    ...forModel(macTools(mac, approvals, chats, services.connections, macAccess, macAround, () => settings.assistantName)),
     ...setupTools(chats, () => setupDone(services), services),
     ...configureTools(services, { restart: opts.restart }),
     // Only a sandboxed Mac has anything to step outside of.

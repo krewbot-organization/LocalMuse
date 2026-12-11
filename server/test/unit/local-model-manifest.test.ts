@@ -279,6 +279,32 @@ describe("reading a manifest", () => {
     expect(fits({ ...a, settings: {} }, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room }, 1)).toBe(false);
   });
 
+  test("a ds4 model's vision encoder: one plain file, ds4 models only, not its own file; it counts on disk", () => {
+    const vision = (more = {}) => ({ file: "mmproj-a.gguf", sha256: "d".repeat(64), sizeBytes: 300, ...more });
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { engine: "ds4", vision: { ...vision(), source: "ignored" } as never }),
+          model("b", { engine: "ds4", vision: vision({ file: "../x.gguf" }) }),
+          model("c", { engine: "ds4", vision: vision({ file: "mmproj-c.gguf", sha256: "D".repeat(64) }) }),
+          model("d", { vision: vision({ file: "mmproj-d.gguf" }) }),
+          model("e", { engine: "ds4", vision: vision({ file: "e.gguf" }) }),
+        ],
+        tiers: [],
+      },
+      "1.2.0",
+    );
+    expect(list!.models.map((m) => [m.id, m.vision])).toEqual([["a", vision()]]);
+    expect(problems).toEqual([
+      "models[1] (b): vision.file: one plain .gguf file name",
+      "models[2] (c): vision.sha256: 64 lowercase hex digits",
+      "models[3] (d): vision: ds4-server models only",
+      "models[4] (e): vision.file: the model's own file",
+    ]);
+    expect(totalBytes(list!.models[0]!)).toBe(1300);
+  });
+
   test("an entry with a draft and tuning, shaped for older apps: its minApp skips it there, cleanly; its tier falls back", () => {
     // Apps up to 1.2.12 read only the fields they know: without minApp they'd run it with no draft and their own ubatch.
     const qwen = model("qwen4-mtp", {

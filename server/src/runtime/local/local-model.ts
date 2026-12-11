@@ -700,7 +700,9 @@ export class LocalModel {
       const binary = m.engine === "ds4" ? this.d.ds4Binary : this.d.binary;
       if (!binary) throw new WordsError("This build of KrewBot doesn't include the local model runtime.");
       mkdirSync(this.dir, { recursive: true });
-      downloading = !existsSync(this.file(m));
+      // Its first file is written last, so with it the model is here; a file the list added since (a vision
+      // encoder) is fetched then.
+      downloading = modelFiles(m).some((f) => !existsSync(join(this.dir, f.file)));
       if (downloading) await this.download(m, signal);
       downloading = false;
       this.set("loading");
@@ -729,7 +731,13 @@ export class LocalModel {
         llama.stop();
         signal.throwIfAborted();
       }
-      const target = { url: llama.url, key: llama.key, slots: m.slots, ...(m.engine === "ds4" ? { ds4: ds4Fields(m) } : {}) };
+      const target = {
+        url: llama.url,
+        key: llama.key,
+        slots: m.slots,
+        ...(m.engine === "ds4" ? { ds4: ds4Fields(m) } : {}),
+        ...(m.vision ? { vision: true } : {}),
+      };
       this.loaded = { spec: m, context, llama, target };
       this.lastUsed = this.now();
       void llama.exited.then(() => {

@@ -19,6 +19,8 @@ export interface GateTarget {
   slots: number;
   /** ds4-server: the model's settings, sent under each call's own fields (it takes none at start). */
   ds4?: Record<string, unknown>;
+  /** The model reads images (ds4-server with its vision encoder); otherwise they reach it as a note (withoutImages). */
+  vision?: boolean;
 }
 
 export interface GateDeps {
@@ -61,7 +63,7 @@ export class LocalGate {
   async handle(req: Request, path: string): Promise<Response> {
     const session = req.headers.get("x-opencode-session") ?? undefined;
     this.d.activity(session, true);
-    const body = req.method === "POST" ? withoutImages((await req.json()) as Record<string, unknown>) : undefined;
+    const body = req.method === "POST" ? ((await req.json()) as Record<string, unknown>) : undefined;
     let target: GateTarget;
     let slot: number;
     for (;;) {
@@ -91,10 +93,11 @@ export class LocalGate {
     try {
       await this.prepare(target, slot, session);
       // Prefill progress (a long prompt takes minutes on a base chip), and the slot this conversation's cache is in.
+      const read = target.vision ? body : withoutImages(body);
       const sent = JSON.stringify(
         target.ds4
-          ? { ...target.ds4, ...body }
-          : { ...body, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) },
+          ? { ...target.ds4, ...read }
+          : { ...read, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) },
       );
       let res: Response;
       for (;;) {
@@ -306,9 +309,9 @@ export const IMAGE_LEFT_OUT =
   "[An image was here, left out: the model on this Mac reads text only. Read the page's text or ask the user instead.]";
 
 /**
- * The listed models on this Mac read text only (llama-server without a vision projector, ds4-server without
- * --vision), and refuse a whole call with an image in it: one screenshot in a chat would fail every later call. Each
- * image part of a chat call's messages becomes a short note.
+ * A model on this Mac without vision (llama-server, ds4-server without its encoder) refuses a whole call with an
+ * image in it: one screenshot in a chat would fail every later call. Each image part of a chat call's messages
+ * becomes a short note.
  */
 export function withoutImages(body: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(body.messages)) return body;

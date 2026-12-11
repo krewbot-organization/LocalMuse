@@ -208,6 +208,16 @@ function parseDraft(v: unknown): { draft: DraftModel } | { problem: string } {
   return { draft: { file: p.file, sha256: p.sha256, sizeBytes: p.sizeBytes as number, bytesPerToken: p.bytesPerToken as number } };
 }
 
+/** A ds4 model's vision encoder file, or why not. */
+function parseVision(v: unknown): { vision: ModelPart } | { problem: string } {
+  const p = v as Record<string, unknown> | null;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return { problem: "vision: an object" };
+  if (typeof p.file !== "string" || !FILE.test(p.file)) return { problem: "vision.file: one plain .gguf file name" };
+  if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: "vision.sha256: 64 lowercase hex digits" };
+  if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: "vision.sizeBytes: a whole number of bytes" };
+  return { vision: { file: p.file, sha256: p.sha256, sizeBytes: p.sizeBytes as number } };
+}
+
 /**
  * One model entry, its known fields only (others are ignored), or why it can't be read. Shared by the manifest and
  * catalog.json's kept models, so what's on disk is held to the same rules as what's signed.
@@ -241,6 +251,11 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (o.byMemory !== undefined && o.engine === "ds4") return { problem: "byMemory: llama-server models only" };
   const byMemory = o.byMemory === undefined ? undefined : parseByMemory(o.byMemory, o.minMemoryGB as number);
   if (byMemory && "problem" in byMemory) return byMemory;
+  if (o.vision !== undefined && o.engine !== "ds4") return { problem: "vision: ds4-server models only" };
+  const vision = o.vision === undefined ? undefined : parseVision(o.vision);
+  if (vision && "problem" in vision) return vision;
+  if (vision && [o.file, ...(parts?.parts ?? []).map((p) => p.file)].includes(vision.vision.file))
+    return { problem: "vision.file: the model's own file" };
   return {
     model: {
       id: o.id,
@@ -260,6 +275,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       ...(o.gpuBytes !== undefined ? { gpuBytes: o.gpuBytes as number } : {}),
       ...(draft ? { draft: draft.draft } : {}),
       ...(byMemory ? { byMemory: byMemory.byMemory } : {}),
+      ...(vision ? { vision: vision.vision } : {}),
     },
   };
 }
