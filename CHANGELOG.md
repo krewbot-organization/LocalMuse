@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.16](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.15...v1.2.16) (2026-12-11)
+
+
+### Features
+
+* **local-model:** run a model on 16 GB Macs with MoE experts on the CPU ([#121](https://github.com/krewbot-organization/LocalMuse/issues/121)) ([259644a](https://github.com/krewbot-organization/LocalMuse/commit/259644a49904477d96910908252d91a4ca4a357c))
+
 ## [1.2.15](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.14...v1.2.15) (2026-12-11)
 
 
