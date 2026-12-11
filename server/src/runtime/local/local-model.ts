@@ -350,8 +350,9 @@ export class LocalModel {
     // Revoked: it stopped already; the new pick downloads now, with the chat's card.
     if (f && this.list().revoked?.includes(f.sha256)) return p && this.follow(p);
     if (!p || samePick(p, f)) return this.dropNext();
-    // Nothing of the pick it runs is on this Mac yet (a first run before any list was read): the new pick instead.
-    if (f && !existsSync(join(this.dir, f.file)) && !existsSync(join(this.dir, `${f.file}.part`))) return this.follow(p);
+    // No pick followed yet (Recommended chosen before any list was read), or nothing of it on this Mac yet: the new
+    // pick is followed now, with its context length; only a pick already here waits for a quiet switch.
+    if (!f || (!existsSync(join(this.dir, f.file)) && !existsSync(join(this.dir, `${f.file}.part`)))) return this.follow(p);
     if (!samePick(p, this.catalog.auto.next)) this.setNext(p);
     this.tick();
   }
