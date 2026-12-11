@@ -168,7 +168,8 @@ function parseByMemory(v: unknown, minMemoryGB: number): { byMemory: ModelPlacem
       return { problem: "byMemory: each minMemoryGB a whole number of GB above the model's" };
     if (byMemory.some((p) => p.minMemoryGB === e.minMemoryGB)) return { problem: `byMemory: ${String(e.minMemoryGB)} GB listed twice` };
     if (!int(e.cpuMoeLayers, 0, 128)) return { problem: "byMemory: each cpuMoeLayers a whole number from 0 to 128" };
-    if (e.gpuBytes !== undefined && !int(e.gpuBytes, 1, Number.MAX_SAFE_INTEGER)) return { problem: "byMemory: gpuBytes a whole number of bytes" };
+    if (e.gpuBytes !== undefined && !int(e.gpuBytes, 1, Number.MAX_SAFE_INTEGER))
+      return { problem: "byMemory: gpuBytes a whole number of bytes" };
     byMemory.push({
       minMemoryGB: e.minMemoryGB as number,
       cpuMoeLayers: e.cpuMoeLayers as number,

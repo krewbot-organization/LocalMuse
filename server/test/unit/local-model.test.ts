@@ -1150,6 +1150,8 @@ test("a model's byMemory placement replaces its CPU layers and GPU bytes on a Ma
     changed() {},
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
     hardware: hw(18),
+    first: () => true,
+    activity() {},
   });
   expect([lm.info().recommended, lm.info().models[0]?.fits]).toEqual([ora.id, true]);
   lm.stop();
