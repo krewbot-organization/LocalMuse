@@ -118,7 +118,8 @@ export function settingsArgs(m: LocalModelSpec, dir = "."): string[] {
     ...(s.topK !== undefined ? ["--top-k", String(s.topK)] : []),
     ...(s.minP !== undefined ? ["--min-p", String(s.minP)] : []),
     ...(s.presencePenalty !== undefined ? ["--presence-penalty", String(s.presencePenalty)] : []),
-    ...(s.cpuMoeLayers !== undefined ? ["--n-cpu-moe", String(s.cpuMoeLayers)] : []),
+    // With experts on the CPU the list says what stays there: llama-server's own fitting (on by default) is turned off.
+    ...(s.cpuMoeLayers !== undefined ? ["--n-cpu-moe", String(s.cpuMoeLayers), "--fit", "off"] : []),
     ...(m.draft || s.mtp
       ? [
           "--spec-type",

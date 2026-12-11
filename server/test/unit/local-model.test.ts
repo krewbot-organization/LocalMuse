@@ -960,10 +960,11 @@ test("a model with an MTP draft starts llama-server drafting with it, at the lis
   expect(await started({ ...qwen, settings: { ...tuned, ubatch: 4096 } })).toContain(
     "--presence-penalty 0 -c 262144 -np 2 -ub 4096 -b 4096 ",
   );
-  expect(await started(qwen)).toContain("-ub 2048 -b 2048 --fit off ");
-  // Some MoE expert layers kept on the CPU (a 16 GB Mac): --n-cpu-moe, and llama-server never fits on its own.
+  expect(await started(qwen)).toContain("-ub 2048 -b 2048 --slot-save-path");
+  expect(await started(qwen)).not.toContain("--fit");
+  // Some MoE expert layers kept on the CPU (a 16 GB Mac): --n-cpu-moe, and only then llama-server's own fitting off.
   expect(await started({ ...qwen, settings: { ...qwen.settings, cpuMoeLayers: 12 } })).toContain(
-    "--presence-penalty 0 --n-cpu-moe 12 -c 262144 -np 2 -ub 2048 -b 2048 --fit off --slot-save-path",
+    "--presence-penalty 0 --n-cpu-moe 12 --fit off -c 262144 -np 2 -ub 2048 -b 2048 --slot-save-path",
   );
   // The model's own MTP head (settings.mtp, no draft file): drafting with no draft model; with a draft, the draft wins.
   expect(await started({ ...qwen, settings: { ...tuned, mtp: true } })).toContain(
