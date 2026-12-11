@@ -236,6 +236,14 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
         const lines = [
           `KrewBot ${info.version}${info.hosted ? " (hosted: devices are added from the user's KrewBot account)" : info.headless ? " (server without a Mac)" : ""}; assistant name "${info.assistantName}"`,
           `Model: ${info.model.provider ?? "none"}${info.model.model ? ` / ${info.model.model}` : ""}, status ${info.model.status}`,
+          // "recommended" names a mode, not a model: say which model this Mac runs, so the assistant can name it.
+          ...(info.model.provider === "mac-local"
+            ? [
+                ((m) => `Model on this Mac: ${m ? `${m.name} (${m.id})` : "none yet"}, ${s.localModel.info().context} tokens per chat`)(
+                  s.localModel.current(),
+                ),
+              ]
+            : []),
           `First run finished: ${info.setupDone ? "yes" : "no"}. Passcode: ${info.passcode.set ? "set" : "not set"}${info.passcode.lockedUntil ? `, locked until ${new Date(info.passcode.lockedUntil).toISOString()}` : ""}`,
           `Full access: ${info.fullAccess ? "on" : "off"}`,
           `Tailscale: ${info.tailscale.state}${info.tailscale.via === "system" ? ` via the Tailscale app (${info.tailscale.address})` : info.tailscale.dnsName ? ` as ${info.tailscale.dnsName}` : ""}${info.tailscale.error ? ` (${info.tailscale.error})` : ""}`,

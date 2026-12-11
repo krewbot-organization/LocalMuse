@@ -9,6 +9,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startTestServer, type TestServer } from "../support/harness.ts";
+import { configureTools } from "../../src/mcp/tools/configure.ts";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const weights = (id: string) => Buffer.from(`weights of ${id}`);
@@ -120,6 +121,12 @@ test("Recommended takes a newer pick in the background, never offered; choosing 
   await until(async () => (await info()).state === "ready");
   await t.host.call("localModel.setContext", { tokens: 131_072 });
   expect([(await info()).mode, settingsModel().model, (await info()).context]).toEqual(["advanced", "third", 131_072]);
+
+  // krewbot_status names the model this Mac runs, not just "recommended", so the assistant can say which it is.
+  await t.host.call("settings.setModel", { provider: "mac-local" });
+  const status = configureTools(t.app.services, {}).find((x) => x.name === "krewbot_status")!;
+  const text = (await status.handler({} as never, {} as never)).text;
+  expect(text).toContain(`Model on this Mac: ${entry("third").name} (third), 65536 tokens per chat`);
 }, 60_000);
 
 test("another channel's list or an older one is refused; a changed file under the same id isn't downloaded; a revoked one stops", async () => {
