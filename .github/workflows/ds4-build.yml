@@ -1,0 +1,84 @@
+# Builds "Run on this Mac"'s second engine, DwarfStar's ds4-server (github.com/antirez/ds4), once and hosts it on the
+# update server, for apps/scripts/bundle-server.sh to download and check (docs/releasing.md, "ds4-server"). It runs the
+# models whose list entry says `"engine": "ds4"`. Run by hand: gh workflow run ds4-build.yml --ref <branch>. Each run
+# uploads a new file (named by DS4's commit and this repo's), never replacing one; then pin its URL and SHA-256 in
+# bundle-server.sh.
+name: ds4-build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DS4_COMMIT: 68112aaa8e8edefd8657d7f7a648c8f98666ed12
+  # The app's own minimum macOS (apps/project.yml deploymentTarget).
+  MACOS_MIN: "14.0"
+  BASE_URL: https://krewbot-updates.threenineosevenllc.workers.dev
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: release
+    steps:
+      - name: ds4 at the pinned commit
+        run: |
+          set -euo pipefail
+          git init -q ds4
+          cd ds4
+          git fetch -q --depth 1 https://github.com/antirez/ds4 "$DS4_COMMIT"
+          git checkout -q --detach FETCH_HEAD
+          [ "$(git rev-parse HEAD)" = "$DS4_COMMIT" ]
+      - name: Build ds4-server (Metal, any Apple Silicon Mac from macOS 14)
+        working-directory: ds4
+        run: |
+          set -euo pipefail
+          # Not -mcpu=native (the Makefile's default): runs on every Apple chip, not just the runner's. It links only
+          # the system's libraries and frameworks; its Metal shaders are compiled at load from metal/ beside it.
+          make -j "$(sysctl -n hw.logicalcpu)" ds4-server DEBUG_FLAGS= \
+            NATIVE_CPU_FLAG="-mcpu=apple-m1 -arch arm64 -mmacosx-version-min=$MACOS_MIN"
+      - name: Check the binary
+        working-directory: ds4
+        run: |
+          set -euo pipefail
+          bin=ds4-server
+          [ "$(lipo -archs "$bin")" = arm64 ] || { echo "not arm64 only: $(lipo -archs "$bin")" >&2; exit 1; }
+          if otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)'; then
+            echo "links a library outside the system (above)" >&2; exit 1
+          fi
+          minos="$(otool -l "$bin" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+          [ "$minos" = "$MACOS_MIN" ] || { echo "minimum macOS is $minos, not $MACOS_MIN" >&2; exit 1; }
+          "./$bin" --help >/dev/null
+      - name: Pack
+        run: |
+          set -euo pipefail
+          mkdir -p pack/ds4/metal
+          cp ds4/ds4-server ds4/LICENSE pack/ds4/
+          cp -R ds4/licenses pack/ds4/
+          cp ds4/metal/*.metal pack/ds4/metal/
+          tar -czf ds4-server-macos-arm64.tar.gz -C pack ds4
+          echo "KEY=ds4/${DS4_COMMIT::9}-${GITHUB_SHA::9}/ds4-server-macos-arm64.tar.gz" >> "$GITHUB_ENV"
+          echo "SHA256=$(shasum -a 256 ds4-server-macos-arm64.tar.gz | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Upload (once per commit, never replaced)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          dest="s3://krewbot-updates/$KEY"
+          if [ -n "$(s3 ls "$dest" | awk '{print $3}')" ]; then echo "$KEY is already there: it's never replaced." >&2; exit 1; fi
+          s3 cp ds4-server-macos-arm64.tar.gz "$dest" --content-type application/gzip
+          # The bytes R2 holds, read back.
+          got="$(s3 cp "$dest" - | shasum -a 256 | cut -d' ' -f1)"
+          [ "$got" = "$SHA256" ] || { echo "R2's copy has SHA-256 $got, not $SHA256." >&2; exit 1; }
+          {
+            echo "### ds4-server for bundle-server.sh"
+            echo
+            echo "ds4_build=${KEY#ds4/}" | sed 's|/ds4-server-macos-arm64.tar.gz||'
+            echo "ds4_sha256=$SHA256"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
