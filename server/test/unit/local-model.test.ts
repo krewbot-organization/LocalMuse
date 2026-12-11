@@ -23,6 +23,7 @@ import {
   MODEL_STOPPED,
   modelServerUrlProblem,
   NO_LIST,
+  NO_PICK,
   NO_ROOM,
   NO_ROOM_FOR_CONTEXT,
   UNREACHABLE,
@@ -530,7 +531,7 @@ test("a call that waited for the load: the model shows as loading until that cal
   }
 }, 30_000);
 
-test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB), no alpha; there, every model stays listed", () => {
+test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB here), no alpha; there, every model stays listed", () => {
   const on = (hardware: { appleSilicon: boolean; memoryGB: number; gpuLimitBytes: number }, binary = true, list = BUILT_IN) =>
     new LocalModel({
       builtIn: list,
@@ -547,6 +548,7 @@ test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB), 
       activity() {},
     });
   expect(minMemoryGB(BUILT_IN)).toBe(18);
+  // A 16 GB Mac with no tier for it in the list: refused, saying what the list needs.
   const small = "This Mac needs at least 18 GB of memory to run a model on it.";
   const intel = "Running a model on this Mac needs Apple silicon and at least 18 GB of memory.";
   for (const [hw, reason] of [
@@ -584,15 +586,67 @@ test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB), 
   lm.stop();
 });
 
-test("the threshold is the list's smallest tier, never under 18 GB: an older list's 16 GB tier doesn't open it to 16 GB Macs", () => {
+test("a 16 GB Mac runs a model when the list has a 16 GB tier that fits it (MoE experts on the CPU)", () => {
+  const on = (memoryGB: number, list: typeof BUILT_IN) =>
+    new LocalModel({
+      builtIn: list,
+      dataDir: mkdtempSync(join(tmpdir(), "lm-16-")),
+      runsOn: () => "mac",
+      active: () => false,
+      modelId: () => undefined,
+      keepLoaded: () => true,
+      context: () => 65_536,
+      changed() {},
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      hardware: mac(memoryGB),
+      first: () => true,
+      activity() {},
+    });
+  // 11.9 GB of weights, 9.5 GB of them on the GPU: under a 16 GB Mac's limit (10.67 GiB) with 64K for one chat.
+  const ora: LocalModelSpec = {
+    id: "qwen4-ora",
+    name: "Qwen4 Ora",
+    file: "qwen4-ora.gguf",
+    sha256: "e".repeat(64),
+    sizeBytes: 11_870_000_000,
+    gpuBytes: 9_500_000_000,
+    minMemoryGB: 16,
+    slots: 1,
+    bytesPerToken: 10_000,
+    settings: { cpuMoeLayers: 12 },
+  };
+  const list = {
+    ...BUILT_IN,
+    models: [...BUILT_IN.models, ora],
+    tiers: [{ minMemoryGB: 16, model: ora.id }, ...BUILT_IN.tiers],
+    recommended: [{ minMemoryGB: 16, model: ora.id, context: 65_536 }, ...(BUILT_IN.recommended ?? [])],
+  };
+  expect(minMemoryGB(list)).toBe(16);
+  const lm = on(16, list);
+  expect([lm.info().available, lm.info().reason, lm.info().recommended]).toEqual([true, undefined, ora.id]);
+  expect(lm.choose(undefined)).toBe("");
+  lm.stop();
+  // Still never under 16 GB, whatever the list says.
+  const tiny = on(8, { ...list, tiers: [{ minMemoryGB: 8, model: ora.id }] });
+  expect([tiny.info().available, tiny.info().reason]).toEqual([false, "This Mac needs at least 16 GB of memory to run a model on it."]);
+  tiny.stop();
+  // A 16 GB tier whose model doesn't fit this Mac's GPU: offered, but no model to run.
+  const big = { ...ora, gpuBytes: undefined };
+  const none = on(16, { ...list, models: [...BUILT_IN.models, big], recommended: BUILT_IN.recommended });
+  expect(none.info().recommended).toBeUndefined();
+  expect(() => none.choose(undefined)).toThrow(NO_PICK);
+  none.stop();
+});
+
+test("the threshold is the list's smallest tier, never under 16 GB: a list's 8 or 12 GB tier doesn't open it to smaller Macs", () => {
   expect(
     minMemoryGB({
       tiers: [
-        { minMemoryGB: 16, model: "a" },
+        { minMemoryGB: 12, model: "a" },
         { minMemoryGB: 24, model: "b" },
       ],
     }),
-  ).toBe(18);
+  ).toBe(16);
   expect(
     minMemoryGB({
       tiers: [
@@ -601,7 +655,8 @@ test("the threshold is the list's smallest tier, never under 18 GB: an older lis
       ],
     }),
   ).toBe(24);
-  expect(minMemoryGB({ tiers: [] })).toBe(18);
+  expect(minMemoryGB({ tiers: [{ minMemoryGB: 16, model: "a" }] })).toBe(16);
+  expect(minMemoryGB({ tiers: [] })).toBe(16);
 });
 
 // The download runs on any network; without room on the disk it ends in an error the next message tries again
@@ -905,7 +960,12 @@ test("a model with an MTP draft starts llama-server drafting with it, at the lis
   expect(await started({ ...qwen, settings: { ...tuned, ubatch: 4096 } })).toContain(
     "--presence-penalty 0 -c 262144 -np 2 -ub 4096 -b 4096 ",
   );
-  expect(await started(qwen)).toContain("-ub 2048 -b 2048 ");
+  expect(await started(qwen)).toContain("-ub 2048 -b 2048 --slot-save-path");
+  expect(await started(qwen)).not.toContain("--fit");
+  // Some MoE expert layers kept on the CPU (a 16 GB Mac): --n-cpu-moe, and only then llama-server's own fitting off.
+  expect(await started({ ...qwen, settings: { ...qwen.settings, cpuMoeLayers: 12 } })).toContain(
+    "--presence-penalty 0 --n-cpu-moe 12 --fit off -c 262144 -np 2 -ub 2048 -b 2048 --slot-save-path",
+  );
   // The model's own MTP head (settings.mtp, no draft file): drafting with no draft model; with a draft, the draft wins.
   expect(await started({ ...qwen, settings: { ...tuned, mtp: true } })).toContain(
     "--presence-penalty 0 --spec-type draft-mtp --spec-draft-n-max 6 --spec-draft-p-min 0.7 -ctkd q4_0 -ctvd q4_0 -c 262144 -np 2 -ub 64 -b 2048 ",
@@ -922,7 +982,7 @@ test("a model on the ds4 engine starts ds4-server: its context per session, its 
   const l = await startLlama({
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
     // llama-server's tuning isn't ds4-server's: left out.
-    model: { ...qwen, engine: "ds4", settings: { ...qwen.settings, mtp: true, draftMax: 6, ubatch: 64 } },
+    model: { ...qwen, engine: "ds4", settings: { ...qwen.settings, mtp: true, draftMax: 6, ubatch: 64, cpuMoeLayers: 12 } },
     context: 65_536,
     file: join(dir, "m.gguf"),
     slotsDir: join(dir, "slots"),

@@ -304,6 +304,36 @@ describe("reading a manifest", () => {
     expect([now.problems, now.skipped, now.list!.models[1]!.draft?.file]).toEqual([[], [], "mtp-q.gguf"]);
   });
 
+  test("cpuMoeLayers: a whole number from 1 to 128; an entry with it needs a minApp of 1.2.16, which older apps skip", () => {
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { settings: { cpuMoeLayers: 12 } }),
+          model("b", { settings: { cpuMoeLayers: 0 } }),
+          model("c", { settings: { cpuMoeLayers: 129 } }),
+          model("d", { settings: { cpuMoeLayers: 2.5 } }),
+          model("e", { settings: { cpuMoeLayers: "4" as never } }),
+          model("f", { settings: { cpuMoeLayers: 1 } }),
+          model("g", { settings: { cpuMoeLayers: 128 } }),
+        ],
+        tiers: [],
+      },
+      "1.2.16",
+    );
+    expect(list!.models.map((m) => [m.id, m.settings])).toEqual([
+      ["a", { cpuMoeLayers: 12 }],
+      ["f", { cpuMoeLayers: 1 }],
+      ["g", { cpuMoeLayers: 128 }],
+    ]);
+    const why = "settings.cpuMoeLayers: a whole number from 1 to 128";
+    expect(problems).toEqual([`models[1] (b): ${why}`, `models[2] (c): ${why}`, `models[3] (d): ${why}`, `models[4] (e): ${why}`]);
+    // Apps up to 1.2.15 ignore it and would put every layer on the GPU: its minApp leaves it out there.
+    const raw = { schema: 1, models: [model("old"), model("moe", { settings: { cpuMoeLayers: 12 }, minApp: "1.2.16" })], tiers: [] };
+    expect(parseManifest(raw, "1.2.15").skipped).toEqual(["moe"]);
+    expect(parseManifest(raw, "1.2.16").skipped).toEqual([]);
+  });
+
   test("another schema isn't read", () => {
     expect(parseManifest({ ...builtIn, schema: 2 }, "1.0.0").list).toBeUndefined();
   });

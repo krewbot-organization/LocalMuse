@@ -151,6 +151,10 @@ function parseSettings(v: unknown): { settings: ModelSettings } | { problem: str
     if (!int(n, 32, 4096) || (n & (n - 1)) !== 0) return { problem: "settings.ubatch: a power of two from 32 to 4096" };
     settings.ubatch = n;
   }
+  if (o.cpuMoeLayers !== undefined) {
+    if (!int(o.cpuMoeLayers, 1, 128)) return { problem: "settings.cpuMoeLayers: a whole number from 1 to 128" };
+    settings.cpuMoeLayers = o.cpuMoeLayers as number;
+  }
   return { settings };
 }
 
