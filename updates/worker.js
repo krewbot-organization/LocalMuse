@@ -10,6 +10,7 @@
 //                                  (published separately): changed by each publish, so cached briefly
 //   /llama/<build>/llama-server-macos-arm64.tar.gz  the llama-server the Mac app bundles, built once by the llama-build
 //                                  workflow and never changed (apps/scripts/bundle-server.sh pins its SHA-256)
+//   /ds4/<build>/ds4-server-macos-arm64.tar.gz  DwarfStar's ds4-server, the same way (the ds4-build workflow)
 // Read-only: only the workflow writes to the bucket, with its own R2 token.
 // A model set's file: plain names in folders; "." and ".." segments are refused.
 const MODEL = /^models\/fluidaudio-[0-9a-z.-]+\/(?!(.*\/)?\.\.?(\/|$))[A-Za-z0-9_.+\/-]+$/;
@@ -17,8 +18,9 @@ const MODEL = /^models\/fluidaudio-[0-9a-z.-]+\/(?!(.*\/)?\.\.?(\/|$))[A-Za-z0-9
 const LLM = /^models\/llm\/[A-Za-z0-9][A-Za-z0-9_.+-]*\.gguf$/;
 // A channel's local-model manifest or its signature.
 const LLM_MANIFEST = /^models\/llm\/(dev|beta|prod)\/manifest\.json(\.sig)?$/;
-// A llama-server build: llama.cpp's release, what was applied, and this repo's commit (b13132-inkling-0123abcde).
-const LLAMA = /^llama\/b[0-9]+(-[a-z0-9]+)*-[0-9a-f]{9}\/llama-server-macos-arm64\.tar\.gz$/;
+// A model server build: llama.cpp's release, what was applied, and this repo's commit (b13132-inkling-0123abcde); or
+// ds4's commit and this repo's (68112aaa8-0123abcde).
+const ENGINE = /^(llama\/b[0-9]+(-[a-z0-9]+)*-[0-9a-f]{9}\/llama-server|ds4\/[0-9a-f]{9}-[0-9a-f]{9}\/ds4-server)-macos-arm64\.tar\.gz$/;
 
 export default {
   async fetch(request, env) {
@@ -30,7 +32,7 @@ export default {
       // A malformed percent-encoding (e.g. /%E0%A4%A): no such file, not a server error.
       return new Response("Not found", { status: 404 });
     }
-    if (!/^((dev|beta|prod)\/appcast\.xml|(beta|prod)\/KrewBot\.dmg|dmg\/KrewBot-v[0-9]+\.[0-9]+\.[0-9]+\.dmg)$/.test(key) && !MODEL.test(key) && !LLM.test(key) && !LLM_MANIFEST.test(key) && !LLAMA.test(key))
+    if (!/^((dev|beta|prod)\/appcast\.xml|(beta|prod)\/KrewBot\.dmg|dmg\/KrewBot-v[0-9]+\.[0-9]+\.[0-9]+\.dmg)$/.test(key) && !MODEL.test(key) && !LLM.test(key) && !LLM_MANIFEST.test(key) && !ENGINE.test(key))
       return new Response("Not found", { status: 404 });
     const object = request.method === "HEAD" ? await env.UPDATES.head(key) : await env.UPDATES.get(key, { range: request.headers, onlyIf: request.headers });
     if (!object) return new Response("Not found", { status: 404 });
@@ -39,13 +41,13 @@ export default {
     headers.set("etag", object.httpEtag);
     headers.set("accept-ranges", "bytes");
     // The feeds, the channels' links and model manifests change with each promotion; a versioned DMG or a model never does.
-    const fixed = (key.startsWith("dmg/") || key.startsWith("models/") || LLAMA.test(key)) && !LLM_MANIFEST.test(key);
+    const fixed = (key.startsWith("dmg/") || key.startsWith("models/") || ENGINE.test(key)) && !LLM_MANIFEST.test(key);
     headers.set("cache-control", fixed ? "public, max-age=31536000, immutable" : "public, max-age=300");
     if (key.endsWith(".xml")) headers.set("content-type", "application/xml; charset=utf-8");
     else if (key.endsWith(".json")) headers.set("content-type", "application/json");
     else if (key.endsWith(".sig")) headers.set("content-type", "text/plain; charset=utf-8");
     else if (key.startsWith("models/")) headers.set("content-type", "application/octet-stream");
-    else if (LLAMA.test(key)) headers.set("content-type", "application/gzip");
+    else if (ENGINE.test(key)) headers.set("content-type", "application/gzip");
     else headers.set("content-type", "application/x-apple-diskimage");
     if (request.method === "HEAD") {
       headers.set("content-length", String(object.size));
