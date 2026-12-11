@@ -80,8 +80,9 @@ public struct FriendsGate: Equatable, Sendable {
     public func showsText(_ t: TextPart) -> Bool { on || (t.friend == nil && t.from != "friend") }
 
     /// A chat message: one that's only a friend's words isn't shown while Friends is off (its other parts are).
+    /// One with no parts yet isn't a friend's: a reply that failed before its first word shows its error.
     public func showsMessage(_ m: Message) -> Bool {
-        on || m.parts.contains { if case .text(let t) = $0 { showsText(t) } else { true } }
+        on || m.parts.isEmpty || m.parts.contains { if case .text(let t) = $0 { showsText(t) } else { true } }
     }
 
     /// A notification: one about a friend isn't shown while Friends is off.

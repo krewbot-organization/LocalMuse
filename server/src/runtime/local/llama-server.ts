@@ -69,7 +69,7 @@ export async function startLlama(o: {
         "127.0.0.1",
         "--port",
         String(port),
-        ...ds4Args(o.model, o.context),
+        ...ds4Args(o.model, o.context, dirname(o.file)),
         ...(o.stable ? ds4DiskCache(o.slotsDir) : []),
         "-m",
         o.file,

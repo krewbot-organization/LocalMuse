@@ -43,6 +43,8 @@ export interface GateTarget {
   ds4?: Record<string, unknown>;
   /** The shared start's name for this model and its settings: none, it isn't read ahead. */
   start?: string;
+  /** The model reads images (ds4-server with its vision encoder); otherwise they reach it as a note (withoutImages). */
+  vision?: boolean;
 }
 
 export interface GateDeps {
@@ -148,10 +150,11 @@ export class LocalGate {
     try {
       await this.prepare(target, slot, session);
       // Prefill progress (a long prompt takes minutes on a base chip), and the slot this conversation's cache is in.
+      const read = target.vision ? body : withoutImages(body);
       const sent = JSON.stringify(
         target.ds4
-          ? { ...target.ds4, ...body }
-          : { ...body, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) },
+          ? { ...target.ds4, ...read }
+          : { ...read, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) },
       );
       let res: Response;
       for (;;) {
@@ -642,4 +645,28 @@ function emptyReply(body: Record<string, unknown>): Response {
  */
 export function modelError(message: string): Response {
   return Response.json({ error: { message, type: "invalid_request_error" } }, { status: 400 });
+}
+
+/** What a text-only model reads in place of an image (a browser screenshot, a photo in the chat). */
+export const IMAGE_LEFT_OUT =
+  "[An image was here, left out: the model on this Mac reads text only. Read the page's text or ask the user instead.]";
+
+/**
+ * A model on this Mac without vision (llama-server, ds4-server without its encoder) refuses a whole call with an
+ * image in it: one screenshot in a chat would fail every later call. Each image part of a chat call's messages
+ * becomes a short note.
+ */
+export function withoutImages(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body;
+  let changed = false;
+  const messages = (body.messages as Array<Record<string, unknown>>).map((m) => {
+    if (!m || !Array.isArray(m.content)) return m;
+    const content = (m.content as Array<Record<string, unknown>>).map((p) => {
+      if (!p || typeof p.type !== "string" || !/image/.test(p.type)) return p;
+      changed = true;
+      return { type: "text", text: IMAGE_LEFT_OUT };
+    });
+    return { ...m, content };
+  });
+  return changed ? { ...body, messages } : body;
 }

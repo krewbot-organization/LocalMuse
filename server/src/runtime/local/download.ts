@@ -103,8 +103,9 @@ export interface ModelFile {
 
 /**
  * Every file of a model into `dir`, each resumed and checked as download() does, with progress over all of them. The
- * parts after the first come first and the first file last, so once it's there the whole model is. Room on the disk
- * is checked for all that's left before anything starts.
+ * parts after the first come first and the first file last, so once it's there the whole model is; a file already
+ * here is skipped (one the list added to a model already downloaded). Room on the disk is checked for all that's left
+ * before anything starts.
  */
 export async function downloadModel(
   files: ModelFile[],
@@ -127,7 +128,7 @@ export async function downloadModel(
   if ((o.free ?? freeBytes)(dir) < left + DISK_HEADROOM) throw new LowDiskError(left + DISK_HEADROOM);
   let done = 0;
   for (const f of [...rest, first]) {
-    if (f !== first && here(f)) {
+    if (here(f)) {
       done += f.sizeBytes;
       continue;
     }

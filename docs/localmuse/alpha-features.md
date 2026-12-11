@@ -96,5 +96,6 @@ off-paths (and their tests) in the same PR, update the spec ("stable since <date
 
 `alpha.smallMacLocalModels` is gone. "Run on this Mac" now needs Apple Silicon and the model list's smallest
 tier (18 GB, never less), with no flag: 18 to 24 GB Macs get it, 16 GB and Intel Macs don't, and see "This Mac
-needs at least 18 GB of memory to run a model on it." A settings.json that still has the key is read as
+needs at least 18 GB of memory to run a model on it." (Since 1.2.16 the floor is 16 GB: a 16 GB Mac runs a model
+when the list has a tier for it.) A settings.json that still has the key is read as
 before; the key is ignored and Settings → Alpha features no longer lists it.

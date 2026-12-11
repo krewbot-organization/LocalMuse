@@ -16,6 +16,7 @@ import {
   settingsArgs,
   ds4Fields,
   minMemoryGB,
+  placed,
   recommended,
 } from "../../src/runtime/local/models.ts";
 import {
@@ -24,13 +25,14 @@ import {
   powerOk,
   modelServerUrlProblem,
   NO_LIST,
+  NO_PICK,
   NO_ROOM,
   NO_ROOM_FOR_CONTEXT,
   UNREACHABLE,
 } from "../../src/runtime/local/local-model.ts";
 import { ds4DiskCache, startLlama } from "../../src/runtime/local/llama-server.ts";
 import { download, downloadModel, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
-import { LocalGate } from "../../src/runtime/local/gate.ts";
+import { IMAGE_LEFT_OUT, LocalGate, withoutImages } from "../../src/runtime/local/gate.ts";
 import { lineDiff } from "../../src/memory/snapshot.ts";
 import { opencodeProviderConfig } from "../../src/runtime/opencode/opencode-engine.ts";
 import { PROVIDERS } from "../../src/runtime/providers.ts";
@@ -531,7 +533,7 @@ test("a call that waited for the load: the model shows as loading until that cal
   }
 }, 30_000);
 
-test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB), no alpha; there, every model stays listed", () => {
+test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB here), no alpha; there, every model stays listed", () => {
   const on = (hardware: { appleSilicon: boolean; memoryGB: number; gpuLimitBytes: number }, binary = true, list = BUILT_IN) =>
     new LocalModel({
       builtIn: list,
@@ -548,6 +550,7 @@ test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB), 
       activity() {},
     });
   expect(minMemoryGB(BUILT_IN)).toBe(18);
+  // A 16 GB Mac with no tier for it in the list: refused, saying what the list needs.
   const small = "This Mac needs at least 18 GB of memory to run a model on it.";
   const intel = "Running a model on this Mac needs Apple silicon and at least 18 GB of memory.";
   for (const [hw, reason] of [
@@ -585,15 +588,67 @@ test("Run on this Mac needs Apple Silicon and the list's smallest tier (18 GB), 
   lm.stop();
 });
 
-test("the threshold is the list's smallest tier, never under 18 GB: an older list's 16 GB tier doesn't open it to 16 GB Macs", () => {
+test("a 16 GB Mac runs a model when the list has a 16 GB tier that fits it (MoE experts on the CPU)", () => {
+  const on = (memoryGB: number, list: typeof BUILT_IN) =>
+    new LocalModel({
+      builtIn: list,
+      dataDir: mkdtempSync(join(tmpdir(), "lm-16-")),
+      runsOn: () => "mac",
+      active: () => false,
+      modelId: () => undefined,
+      keepLoaded: () => true,
+      context: () => 65_536,
+      changed() {},
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      hardware: mac(memoryGB),
+      first: () => true,
+      activity() {},
+    });
+  // 11.9 GB of weights, 9.5 GB of them on the GPU: under a 16 GB Mac's limit (10.67 GiB) with 64K for one chat.
+  const ora: LocalModelSpec = {
+    id: "qwen4-ora",
+    name: "Qwen4 Ora",
+    file: "qwen4-ora.gguf",
+    sha256: "e".repeat(64),
+    sizeBytes: 11_870_000_000,
+    gpuBytes: 9_500_000_000,
+    minMemoryGB: 16,
+    slots: 1,
+    bytesPerToken: 10_000,
+    settings: { cpuMoeLayers: 12 },
+  };
+  const list = {
+    ...BUILT_IN,
+    models: [...BUILT_IN.models, ora],
+    tiers: [{ minMemoryGB: 16, model: ora.id }, ...BUILT_IN.tiers],
+    recommended: [{ minMemoryGB: 16, model: ora.id, context: 65_536 }, ...(BUILT_IN.recommended ?? [])],
+  };
+  expect(minMemoryGB(list)).toBe(16);
+  const lm = on(16, list);
+  expect([lm.info().available, lm.info().reason, lm.info().recommended]).toEqual([true, undefined, ora.id]);
+  expect(lm.choose(undefined)).toBe("");
+  lm.stop();
+  // Still never under 16 GB, whatever the list says.
+  const tiny = on(8, { ...list, tiers: [{ minMemoryGB: 8, model: ora.id }] });
+  expect([tiny.info().available, tiny.info().reason]).toEqual([false, "This Mac needs at least 16 GB of memory to run a model on it."]);
+  tiny.stop();
+  // A 16 GB tier whose model doesn't fit this Mac's GPU: offered, but no model to run.
+  const big = { ...ora, gpuBytes: undefined };
+  const none = on(16, { ...list, models: [...BUILT_IN.models, big], recommended: BUILT_IN.recommended });
+  expect(none.info().recommended).toBeUndefined();
+  expect(() => none.choose(undefined)).toThrow(NO_PICK);
+  none.stop();
+});
+
+test("the threshold is the list's smallest tier, never under 16 GB: a list's 8 or 12 GB tier doesn't open it to smaller Macs", () => {
   expect(
     minMemoryGB({
       tiers: [
-        { minMemoryGB: 16, model: "a" },
+        { minMemoryGB: 12, model: "a" },
         { minMemoryGB: 24, model: "b" },
       ],
     }),
-  ).toBe(18);
+  ).toBe(16);
   expect(
     minMemoryGB({
       tiers: [
@@ -602,7 +657,8 @@ test("the threshold is the list's smallest tier, never under 18 GB: an older lis
       ],
     }),
   ).toBe(24);
-  expect(minMemoryGB({ tiers: [] })).toBe(18);
+  expect(minMemoryGB({ tiers: [{ minMemoryGB: 16, model: "a" }] })).toBe(16);
+  expect(minMemoryGB({ tiers: [] })).toBe(16);
 });
 
 // The download runs on any network; without room on the disk it ends in an error the next message tries again
@@ -906,17 +962,34 @@ test("a model with an MTP draft starts llama-server drafting with it, at the lis
   expect(await started({ ...qwen, settings: { ...tuned, ubatch: 4096 } })).toContain(
     "--presence-penalty 0 -c 262144 -np 2 -ub 4096 -b 4096 ",
   );
-  expect(await started(qwen)).toContain("-ub 2048 -b 2048 ");
+  expect(await started(qwen)).toContain("-ub 2048 -b 2048 --slot-save-path");
+  expect(await started(qwen)).not.toContain("--fit");
+  // Some MoE expert layers kept on the CPU (a 16 GB Mac): --n-cpu-moe, and only then llama-server's own fitting off.
+  expect(await started({ ...qwen, settings: { ...qwen.settings, cpuMoeLayers: 12 } })).toContain(
+    "--presence-penalty 0 --n-cpu-moe 12 --fit off -c 262144 -np 2 -ub 2048 -b 2048 --slot-save-path",
+  );
+  // The model's own MTP head (settings.mtp, no draft file): drafting with no draft model; with a draft, the draft wins.
+  expect(await started({ ...qwen, settings: { ...tuned, mtp: true } })).toContain(
+    "--presence-penalty 0 --spec-type draft-mtp --spec-draft-n-max 6 --spec-draft-p-min 0.7 -ctkd q4_0 -ctvd q4_0 -c 262144 -np 2 -ub 64 -b 2048 ",
+  );
+  expect(await started({ ...qwen, draft, settings: { ...tuned, mtp: true } })).toContain(
+    `--spec-type draft-mtp --spec-draft-model ${join(dir, "mtp.gguf")} --spec-draft-n-max 6`,
+  );
 }, 30_000);
 
-test("a model on the ds4 engine starts ds4-server: its context per session, its slots as batched sessions, MTP, no key", async () => {
+test("a model on the ds4 engine starts ds4-server: its context per session, its slots as batched sessions, MTP, its vision encoder, no key", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lm-ds4-"));
   writeFileSync(join(dir, "m.gguf"), "x");
   const qwen = LOCAL_MODELS.find((m) => m.id === "qwen4-35b-a3b")!;
   const l = await startLlama({
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
     // llama-server's tuning isn't ds4-server's: left out.
-    model: { ...qwen, engine: "ds4", settings: { ...qwen.settings, mtp: true, draftMax: 6, ubatch: 64 } },
+    model: {
+      ...qwen,
+      engine: "ds4",
+      settings: { ...qwen.settings, mtp: true, draftMax: 6, ubatch: 64, cpuMoeLayers: 12 },
+      vision: { file: "enc.gguf", sha256: "a".repeat(64), sizeBytes: 1 },
+    },
     context: 65_536,
     file: join(dir, "m.gguf"),
     slotsDir: join(dir, "slots"),
@@ -928,7 +1001,7 @@ test("a model on the ds4 engine starts ds4-server: its context per session, its 
   // Seen on a Mac where another user's ds4 held /tmp/ds4.lock: ds4-server refused to start.
   expect(lock).toBe(join(dir, "slots", "ds4.lock"));
   expect(args.join(" ")).toBe(
-    `--host 127.0.0.1 --port ${new URL(l.url).port} --ctx 65536 --batched-session 2 --mtp -m ${join(dir, "m.gguf")}`,
+    `--host 127.0.0.1 --port ${new URL(l.url).port} --ctx 65536 --batched-session 2 --mtp --vision ${join(dir, "enc.gguf")} -m ${join(dir, "m.gguf")}`,
   );
 }, 30_000);
 
@@ -1273,3 +1346,201 @@ test("OpenCode gets a local provider as an OpenAI-compatible one, with the conte
     },
   });
 });
+
+test("a model's byMemory placement replaces its CPU layers and GPU bytes on a Mac with that much memory", async () => {
+  // 20 expert layers on the CPU at 16 GB, 14 from 18 GB, all on the GPU from 24 GB.
+  const ora: LocalModelSpec = {
+    id: "qwen4-ora",
+    name: "Qwen4 Ora",
+    file: "qwen4-ora.gguf",
+    sha256: "e".repeat(64),
+    sizeBytes: 11_870_000_000,
+    gpuBytes: 8_200_000_000,
+    minMemoryGB: 16,
+    slots: 1,
+    bytesPerToken: 28_000,
+    settings: { mtp: true, cpuMoeLayers: 20 },
+    byMemory: [
+      { minMemoryGB: 24, cpuMoeLayers: 0, gpuBytes: 13_000_000_000 },
+      { minMemoryGB: 18, cpuMoeLayers: 14, gpuBytes: 9_600_000_000 },
+    ],
+  };
+  const at = (gb: number) => placed(ora, { memoryGB: gb });
+  expect([16, 17, 18, 23, 24, 32].map((gb) => [at(gb).settings?.cpuMoeLayers, at(gb).gpuBytes])).toEqual([
+    [20, 8_200_000_000],
+    [20, 8_200_000_000],
+    [14, 9_600_000_000],
+    [14, 9_600_000_000],
+    [undefined, 13_000_000_000],
+    [undefined, 13_000_000_000],
+  ]);
+  expect(at(24).settings).toEqual({ mtp: true });
+  expect(settingsArgs(at(18)).join(" ")).toContain("--n-cpu-moe 14 --fit off");
+  expect(settingsArgs(at(24)).join(" ")).not.toContain("--n-cpu-moe");
+  // The fit check counts the placement's bytes: all on the GPU doesn't fit 18 GB, 14 layers on the CPU does.
+  const hw = (gb: number) => ({ appleSilicon: true, memoryGB: gb, gpuLimitBytes: gpuLimit(gb * 2 ** 30) });
+  expect(fits({ ...ora, settings: { mtp: true }, gpuBytes: 13_000_000_000 }, hw(18), 65_536)).toBe(false);
+  expect(fits(at(18), hw(18), 65_536)).toBe(true);
+  // The Mac's list in use is placed: on 18 GB a default placement too big for it is replaced by one that fits.
+  const big = { ...ora, gpuBytes: 12_000_000_000 };
+  expect(fits(big, hw(18), 65_536)).toBe(false);
+  const list = { ...BUILT_IN, models: [big], tiers: [], recommended: [{ minMemoryGB: 16, model: ora.id, context: 65_536 }] };
+  const lm = new LocalModel({
+    builtIn: list,
+    dataDir: mkdtempSync(join(tmpdir(), "lm-placed-")),
+    runsOn: () => "mac",
+    active: () => false,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => 65_536,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: hw(18),
+    first: () => true,
+    activity() {},
+  });
+  expect([lm.info().recommended, lm.info().models[0]?.fits]).toEqual([ora.id, true]);
+  lm.stop();
+});
+
+// Seen on the Mac Studio (2026-12-11): a browser screenshot in a chat made ds4-server refuse every later call
+// ("image input requires starting ds4-server with --vision FILE"): the chat stopped answering.
+test("images in a call reach the model on this Mac as a note: it reads text only", async () => {
+  const seen: unknown[] = [];
+  const upstream = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
+      seen.push(((await req.json()) as { messages: unknown }).messages);
+      return Response.json({ ok: true });
+    },
+  });
+  const target = { url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1 };
+  const gate = new LocalGate({
+    ready: async () => target,
+    current: () => target,
+    crashed: async () => {},
+    first: () => true,
+    activity() {},
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  const messages = [
+    { role: "user", content: "find flights" },
+    {
+      role: "tool",
+      tool_call_id: "c1",
+      content: [
+        { type: "text", text: "Screenshot of https://example.com" },
+        { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } },
+      ],
+    },
+  ];
+  const res = await gate.handle(
+    new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ messages }) }),
+    "/v1/chat/completions",
+  );
+  await res.text();
+  expect(seen).toEqual([
+    [
+      messages[0],
+      {
+        ...messages[1],
+        content: [
+          { type: "text", text: "Screenshot of https://example.com" },
+          { type: "text", text: IMAGE_LEFT_OUT },
+        ],
+      },
+    ],
+  ]);
+  expect(withoutImages({ messages: [messages[0]] })).toEqual({ messages: [messages[0]] });
+  // A model with vision (ds4-server with its encoder) gets them as they are.
+  const vision = { ...target, vision: true };
+  const seeing = new LocalGate({
+    ready: async () => vision,
+    current: () => vision,
+    crashed: async () => {},
+    first: () => true,
+    activity() {},
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  await (
+    await seeing.handle(
+      new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ messages }) }),
+      "/v1/chat/completions",
+    )
+  ).text();
+  expect(seen.at(-1)).toEqual(messages);
+  upstream.stop(true);
+});
+
+// The ds4 model's vision encoder came in a later list than the model: a Mac that already has the model fetches only
+// the encoder, counts it on the GPU, and starts ds4-server with it.
+test("a vision encoder added to a downloaded model: only it is fetched, it counts on the GPU, ds4-server gets --vision", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-vision-"));
+  const weights = Buffer.from("tiny weights");
+  const encoder = Buffer.from("tiny encoder");
+  const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+  const fetched: string[] = [];
+  const files = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const name = new URL(req.url).pathname.split("/").pop()!;
+      fetched.push(name);
+      return new Response(name === "enc.gguf" ? encoder : weights);
+    },
+  });
+  process.env.KREWBOT_LOCAL_MODEL_BASE_URL = `http://127.0.0.1:${files.port}/`;
+  const ds4: LocalModelSpec = {
+    id: "ds4-tiny",
+    name: "DS4 tiny",
+    file: "tiny.gguf",
+    sha256: sha(weights),
+    sizeBytes: weights.length,
+    gpuBytes: 10 * GB,
+    minMemoryGB: 16,
+    slots: 1,
+    bytesPerToken: 1000,
+    engine: "ds4",
+    vision: { file: "enc.gguf", sha256: sha(encoder), sizeBytes: 2 * GB },
+  };
+  // 12 GB on the GPU with the encoder: 10 GB of weights alone would fit an 11 GB limit, the encoder doesn't.
+  const hw = (gb: number) => ({ appleSilicon: true, memoryGB: 64, gpuLimitBytes: gb * GB });
+  expect([fits({ ...ds4, vision: undefined }, hw(11), 1000), fits(ds4, hw(11), 1000), fits(ds4, hw(13), 1000)]).toEqual([
+    true,
+    false,
+    true,
+  ]);
+  mkdirSync(join(dataDir, "models"), { recursive: true });
+  writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+  const lm = new LocalModel({
+    builtIn: { models: [{ ...ds4, vision: { ...ds4.vision!, sizeBytes: encoder.length } }], tiers: [{ minMemoryGB: 16, model: ds4.id }] },
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => ds4.id,
+    keepLoaded: () => true,
+    context: () => 65_536,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    ds4Binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: hw(48),
+    first: () => true,
+    activity() {},
+  });
+  try {
+    const target = await lm.ready();
+    expect(fetched).toEqual(["enc.gguf"]);
+    expect(target.vision).toBe(true);
+    const log = readFileSync(join(dataDir, "models", "fake-llama.jsonl"), "utf8")
+      .trim()
+      .split("\n");
+    const { started } = JSON.parse(log.at(-1)!) as { started: string[] };
+    expect(started.join(" ")).toContain(`--vision ${join(dataDir, "models", "enc.gguf")} -m`);
+  } finally {
+    lm.stop();
+    files.stop(true);
+    delete process.env.KREWBOT_LOCAL_MODEL_BASE_URL;
+  }
+}, 30_000);

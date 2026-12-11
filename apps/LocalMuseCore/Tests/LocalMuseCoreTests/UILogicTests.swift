@@ -444,8 +444,8 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(ChatView.typing([ask, reply, m("n1", .system)], busy: true, sending: false), .bottom)
         // The reply is the last message: its own dots, not the bottom ones.
         XCTAssertEqual(ChatView.typing([ask, reply], busy: true, sending: false), .inMessage("a1"))
-        // Its words are arriving: they're the sign, no dots.
-        XCTAssertEqual(ChatView.typing([ask, m("a1", .agent, .streaming, text: "On it")], busy: true, sending: false), .none)
+        // With words in it: still its own sign (MessageView.working decides when it shows).
+        XCTAssertEqual(ChatView.typing([ask, m("a1", .agent, .streaming, text: "On it")], busy: true, sending: false), .inMessage("a1"))
         // Not started yet, or done.
         XCTAssertEqual(ChatView.typing([ask], busy: true, sending: false), .bottom)
         XCTAssertEqual(ChatView.typing([ask, m("a1", .agent, text: "Done")], busy: false, sending: false), .none)
@@ -453,6 +453,27 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(ChatView.typing([ask], busy: true, sending: true, preparing: true), .none)
         XCTAssertEqual(ChatView.typing([ask, reply], busy: true, sending: false, preparing: true), .none)
         XCTAssertEqual(ChatView.shown([ask, reply], typing: .none).map(\.id), ["u1"])
+    }
+
+    /// Seen 2026-12-11: a reply with a step and a browser in it showed nothing but Stop between steps (10–90 s with a
+    /// local model). Streaming, it shows it's working unless its words are arriving or a step runs or waits.
+    func testAStreamingReplyShowsItsWorkingBetweenSteps() {
+        func tool(_ status: ToolStatus) -> Part {
+            .tool(ToolPart(toolCallId: "t1", name: "Go to a page", rawName: "krewbot_browser_go", status: status,
+                           summary: "Go to a page", approvalId: nil, input: nil, output: nil))
+        }
+        func reply(_ status: Message.Status, _ parts: [Part]) -> Message {
+            Message(id: "a1", chatId: "c1", author: .agent, createdAt: 0, status: status, parts: parts, error: nil)
+        }
+        let words = Part.text(TextPart(text: "Opening the page."))
+        XCTAssertTrue(MessageView.working(reply(.streaming, []), textArriving: false), "no part yet")
+        XCTAssertTrue(MessageView.working(reply(.streaming, [words, tool(.done)]), textArriving: false), "between steps")
+        XCTAssertTrue(MessageView.working(reply(.streaming, [words]), textArriving: false), "words stopped")
+        XCTAssertFalse(MessageView.working(reply(.streaming, [words]), textArriving: true), "words arriving")
+        XCTAssertFalse(MessageView.working(reply(.streaming, [words, tool(.running)]), textArriving: false), "a step running")
+        XCTAssertFalse(MessageView.working(reply(.streaming, [tool(.awaitingApproval)]), textArriving: false), "waits on you")
+        XCTAssertFalse(MessageView.working(reply(.complete, [words, tool(.done)]), textArriving: false), "done")
+        XCTAssertEqual(ToolPart.thinking.status, .running)
     }
 
     /// Seen 2026-11-25 on the iPhone: a reply with no word yet showed as an empty bubble above a scheduled task's

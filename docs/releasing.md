@@ -111,21 +111,37 @@ app release. The app has no list built in: this repository holds only its format
   it fits counted whole); older apps read only `file`, so a split model needs a `minApp` of 1.2.7 or later), an optional `settings` (its tested sampling and reasoning,
   given to llama-server when it starts: `temperature` 0–2, `topP` 0–1, `topK` 0–1000, `minP` 0–1,
   `presencePenalty` -2–2, `reasoning` `on` or `off`, `reasoningEffort` `low`, `medium` or `high`; known keys only,
-  each range-checked, never raw flags; older apps ignore it and run llama-server's defaults; for a ds4 model also
-  `mtp`, true or false, its MTP speculative decoding; for a llama-server model also `ubatch`, a power of two from 32
-  to 4096 (its `-ub`, 2048 when absent), and with a `draft`: `draftMax` 1–16, `draftPMin` 0–1 and `draftCacheType`
-  `f16`, `q8_0` or `q4_0` (its K/V cache type, f16 when absent); ds4 ignores these), an optional `draft` (llama-server
+  each range-checked, never raw flags; older apps ignore it and run llama-server's defaults; `mtp`, true or false,
+  speculative decoding with the MTP head built into the model's file (ds4's `--mtp`; for llama-server `--spec-type
+  draft-mtp` with no draft file, from 1.2.15, so such an entry needs that `minApp`; a `draft` takes its place); for a
+  llama-server model also `ubatch`, a power of two from 32 to 4096 (its `-ub`, 2048 when absent), and with a `draft`
+  or `mtp`: `draftMax` 1–16, `draftPMin` 0–1 and `draftCacheType`
+  `f16`, `q8_0` or `q4_0` (its K/V cache type, f16 when absent); and `cpuMoeLayers` 1–128, the MoE expert weights of
+  the first this many layers kept in CPU memory (`--n-cpu-moe`), so a model fits a smaller Mac's GPU: give the
+  GPU-resident bytes as `gpuBytes` for the fit check; apps up to 1.2.15 ignore it and would load the whole model on
+  the GPU, so such an entry needs a `minApp` of 1.2.16; with it llama-server also gets `--fit off`, so it doesn't
+  move more layers off the GPU on its own (other models keep its default fitting); ds4 ignores these), an optional
+  `byMemory` (llama-server models only, from 1.2.17: a list of `{minMemoryGB, cpuMoeLayers, gpuBytes}` placements for
+  Macs with more memory than the entry's `minMemoryGB`; the one with the biggest `minMemoryGB` a Mac reaches replaces
+  `settings.cpuMoeLayers` and `gpuBytes` there, `cpuMoeLayers` 0 meaning all on the GPU; older apps ignore it and use
+  the entry's own placement everywhere, so it needs no `minApp`), an optional `draft` (llama-server
   models only: an MTP draft model, a separate GGUF, with its `file`, `sha256`, `sizeBytes`, `bytesPerToken` (its KV
   cache per token of context at f16) and `source`; downloaded and checked like a part, before `file`; the fit check
   counts its weights and its KV for the whole context at `draftCacheType`; llama-server gets it as
   `--spec-type draft-mtp --spec-draft-model <file>`; apps up to 1.2.12 ignore it and these settings and would run the
   model without it, so an entry with either needs a `minApp` of 1.2.13 or later), an optional `engine` (`llama`, the default, or `ds4`:
   DwarfStar's ds4-server runs it; older apps don't know it, so a ds4 model needs a `minApp` of the first release that
-  bundles ds4-server),
+  bundles ds4-server), an optional `vision` (ds4 models only, from 1.2.19: the model's vision encoder, a separate
+  GGUF, with its `file`, `sha256`, `sizeBytes` and `source`; downloaded and checked like a part, also by a Mac that
+  already has the model; the fit check counts it on top of `gpuBytes`; ds4-server gets `--vision <file>` and the model
+  reads images and is offered the screenshot tools; a model without one gets each image as a short note instead and
+  isn't offered them; older apps ignore it and run the model text-only, still offering those tools, so such an
+  entry takes a `minApp` of 1.2.19),
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a
   pre-release counts as older than its release), and `source`, where the file was copied from (ignored by
   the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the
-  smallest tier is also the least memory "Run on this Mac" runs on (never under 18 GB, whatever it says);
+  smallest tier is also the least memory "Run on this Mac" runs on (never under 16 GB, whatever it says; apps up
+  to 1.2.15 never under 18 GB);
   `recommended`, what Recommended runs: per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
   `ultra`, from the Mac's `machdep.cpu.brand_string`; an entry with one comes before one without), a `model` and its
   `context` (`65536` or `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for

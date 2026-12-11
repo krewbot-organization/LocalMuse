@@ -24,6 +24,7 @@ import {
   minMemoryGB,
   modelFiles,
   modelUrl,
+  placed,
   recommended,
   totalBytes,
   unavailableReason,
@@ -225,8 +226,10 @@ export class LocalModel {
     return this.models().length ? NO_PICK : NO_LIST;
   }
 
+  /** The list in use, each model placed for this Mac's memory (models.ts placed). */
   private list(): ModelList {
-    return localModels(this.catalog.list());
+    const list = localModels(this.catalog.list());
+    return { ...list, models: list.models.map((m) => placed(m, this.hw)) };
   }
 
   private models() {
@@ -718,7 +721,9 @@ export class LocalModel {
       const binary = m.engine === "ds4" ? this.d.ds4Binary : this.d.binary;
       if (!binary) throw new WordsError("This build of KrewBot doesn't include the local model runtime.");
       mkdirSync(this.dir, { recursive: true });
-      downloading = !existsSync(this.file(m));
+      // Its first file is written last, so with it the model is here; a file the list added since (a vision
+      // encoder) is fetched then.
+      downloading = modelFiles(m).some((f) => !existsSync(join(this.dir, f.file)));
       if (downloading) await this.download(m, signal);
       downloading = false;
       this.set("loading");
@@ -758,6 +763,7 @@ export class LocalModel {
         slots: m.slots,
         ...(m.engine === "ds4" ? { ds4: ds4Fields(m) } : {}),
         ...(shared ? { start: startName(m, context, template) } : {}),
+        ...(m.vision ? { vision: true } : {}),
       };
       this.loaded = { spec: m, context, stable, llama, target };
       this.lastUsed = this.now();

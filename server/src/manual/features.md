@@ -164,8 +164,9 @@ save or delete them. Files in the workspace you remove yourself.
   Device" connections in Settings → Connections. Messages can't yet start a new group, send SMS to people not
   on iMessage, tapback, reply in a thread or unsend.
 - **Quick Ask:** ⌥Space opens a floating panel on the Mac.
-- **Run on this Mac** needs Apple Silicon with at least 18 GB of memory (the model list's smallest tier); 16 GB
-  Macs and Intel Macs can't run one. 18 to 24 GB Macs get a lighter model that leaves less room.
+- **Run on this Mac** needs Apple Silicon with the memory of the model list's smallest tier, never under 16 GB: a
+  16 GB Mac runs one only when the list has a pick for it; smaller Macs and Intel Macs can't. 16 to 24 GB Macs get a
+  lighter model that leaves less room.
   Settings → Model has two modes: **Recommended** (`model.model` empty: KrewBot picks the model, context and
   thinking for this Mac and keeps them up to date, downloading a newer pick in the background and switching once
   nothing has run for 10 minutes) and **Advanced** (a model named: the user picks each; nothing changes on its own).

@@ -22,7 +22,7 @@
 // (system.willSleep / system.didWake). --phone pairs an iPhone too (`phoneToken`), for tests that run as one.
 // --first-run leaves setup undone (the apps show the first run); --container runs it as a server with no Mac
 // (a hosted assistant's layout and behaviour). --mac-model offers Run on this Mac as a 32 GB Apple Silicon Mac would
-// (--mac-memory=<GB> another size, e.g. 16 for the "needs at least 18 GB" message, 24 for Qwen 3.5 9B);
+// (--mac-memory=<GB> another size, e.g. 16 for the "needs at least 18 GB" message (the tests' list starts at 18 GB), 24 for Qwen 3.5 9B);
 // with --new-pick too, it runs a model a later signed manifest replaced as this Mac's pick (Settings → Model's Switch).
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";

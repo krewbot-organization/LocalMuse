@@ -16,6 +16,7 @@ import {
   type DraftModel,
   type LocalModelSpec,
   type ModelPart,
+  type ModelPlacement,
   type ModelSettings,
 } from "./models.ts";
 
@@ -151,7 +152,31 @@ function parseSettings(v: unknown): { settings: ModelSettings } | { problem: str
     if (!int(n, 32, 4096) || (n & (n - 1)) !== 0) return { problem: "settings.ubatch: a power of two from 32 to 4096" };
     settings.ubatch = n;
   }
+  if (o.cpuMoeLayers !== undefined) {
+    if (!int(o.cpuMoeLayers, 1, 128)) return { problem: "settings.cpuMoeLayers: a whole number from 1 to 128" };
+    settings.cpuMoeLayers = o.cpuMoeLayers as number;
+  }
   return { settings };
+}
+
+/** A model's placements by memory (models.ts ModelPlacement), above its own minimum; or why not. */
+function parseByMemory(v: unknown, minMemoryGB: number): { byMemory: ModelPlacement[] } | { problem: string } {
+  if (!Array.isArray(v) || v.length < 1 || v.length > 8) return { problem: "byMemory: a list of 1 to 8 placements" };
+  const byMemory: ModelPlacement[] = [];
+  for (const e of v as Array<Record<string, unknown>>) {
+    if (!e || typeof e !== "object" || !int(e.minMemoryGB, minMemoryGB + 1, 4096))
+      return { problem: "byMemory: each minMemoryGB a whole number of GB above the model's" };
+    if (byMemory.some((p) => p.minMemoryGB === e.minMemoryGB)) return { problem: `byMemory: ${String(e.minMemoryGB)} GB listed twice` };
+    if (!int(e.cpuMoeLayers, 0, 128)) return { problem: "byMemory: each cpuMoeLayers a whole number from 0 to 128" };
+    if (e.gpuBytes !== undefined && !int(e.gpuBytes, 1, Number.MAX_SAFE_INTEGER))
+      return { problem: "byMemory: gpuBytes a whole number of bytes" };
+    byMemory.push({
+      minMemoryGB: e.minMemoryGB as number,
+      cpuMoeLayers: e.cpuMoeLayers as number,
+      ...(e.gpuBytes !== undefined ? { gpuBytes: e.gpuBytes as number } : {}),
+    });
+  }
+  return { byMemory };
 }
 
 /** A split model's files after its first, in order, named as llama-server looks for them; or why not. */
@@ -181,6 +206,16 @@ function parseDraft(v: unknown): { draft: DraftModel } | { problem: string } {
   if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: "draft.sizeBytes: a whole number of bytes" };
   if (!int(p.bytesPerToken, 1, 10_000_000)) return { problem: "draft.bytesPerToken: a whole number from 1 to 10000000" };
   return { draft: { file: p.file, sha256: p.sha256, sizeBytes: p.sizeBytes as number, bytesPerToken: p.bytesPerToken as number } };
+}
+
+/** A ds4 model's vision encoder file, or why not. */
+function parseVision(v: unknown): { vision: ModelPart } | { problem: string } {
+  const p = v as Record<string, unknown> | null;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return { problem: "vision: an object" };
+  if (typeof p.file !== "string" || !FILE.test(p.file)) return { problem: "vision.file: one plain .gguf file name" };
+  if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: "vision.sha256: 64 lowercase hex digits" };
+  if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: "vision.sizeBytes: a whole number of bytes" };
+  return { vision: { file: p.file, sha256: p.sha256, sizeBytes: p.sizeBytes as number } };
 }
 
 /**
@@ -218,6 +253,14 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
     (o.engine === "ds4" || typeof o.chatTemplate !== "string" || !o.chatTemplate || o.chatTemplate.length > 65_536)
   )
     return { problem: "chatTemplate: a llama-server model's template, up to 64 KiB of text" };
+  if (o.byMemory !== undefined && o.engine === "ds4") return { problem: "byMemory: llama-server models only" };
+  const byMemory = o.byMemory === undefined ? undefined : parseByMemory(o.byMemory, o.minMemoryGB as number);
+  if (byMemory && "problem" in byMemory) return byMemory;
+  if (o.vision !== undefined && o.engine !== "ds4") return { problem: "vision: ds4-server models only" };
+  const vision = o.vision === undefined ? undefined : parseVision(o.vision);
+  if (vision && "problem" in vision) return vision;
+  if (vision && [o.file, ...(parts?.parts ?? []).map((p) => p.file)].includes(vision.vision.file))
+    return { problem: "vision.file: the model's own file" };
   return {
     model: {
       id: o.id,
@@ -237,6 +280,8 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       ...(o.gpuBytes !== undefined ? { gpuBytes: o.gpuBytes as number } : {}),
       ...(draft ? { draft: draft.draft } : {}),
       ...(o.chatTemplate ? { chatTemplate: o.chatTemplate as string } : {}),
+      ...(byMemory ? { byMemory: byMemory.byMemory } : {}),
+      ...(vision ? { vision: vision.vision } : {}),
     },
   };
 }

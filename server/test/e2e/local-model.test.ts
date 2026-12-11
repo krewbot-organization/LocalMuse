@@ -84,6 +84,8 @@ describe("Run on this Mac", () => {
     expect(started).toEqual(expect.arrayContaining(["--host", "127.0.0.1", "--jinja", "-np", "1", "--slot-save-path", "-m"]));
     // The key isn't on its command line.
     expect(started.join(" ")).not.toContain("api-key");
+    // It reads text only: the tools that answer with a picture aren't offered.
+    expect(t.app.services.mcp.offeredNames()).not.toContain("browser_screenshot");
   }, 60_000);
 
   test("first run: how to greet comes with the greeting request, so the instructions stay the same after setup", async () => {
@@ -285,6 +287,7 @@ describe("Run on this Mac", () => {
   test("switching to another provider unloads the model", async () => {
     await t.host.call("settings.setModel", { provider: "opencode-free" });
     await until(async () => (await info()).state === "idle");
+    expect(t.app.services.mcp.offeredNames()).toEqual(expect.arrayContaining(["browser_screenshot"]));
     // The chats' caches go with it.
     expect(readdirSync(join(modelsDir(), "slots"))).toEqual([]);
     rmSync(join(modelsDir(), "fake-llama.jsonl"), { force: true });
