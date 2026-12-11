@@ -126,6 +126,13 @@ public struct ToolPart: Codable, Hashable, Sendable {
     public var output: String?
 }
 
+extension ToolPart {
+    /// A streaming reply between steps (no step running, no words arriving): a row like its steps', with a spinner.
+    /// Only on screen while it lasts, never a part of the message.
+    public static let thinking = ToolPart(toolCallId: "thinking", name: "Thinking", rawName: "", status: .running,
+                                          summary: "Thinking", approvalId: nil, input: nil, output: nil)
+}
+
 public enum CardKind: String, Codable, Sendable {
     case tailscaleSignin = "tailscale_signin"
     case skillCreated = "skill_created"

@@ -91,6 +91,12 @@ final class FriendsAlphaTests: XCTestCase {
         case .friendNotes:
             XCTAssertEqual(gate.showsMessage(friendNote), on)
             XCTAssertTrue(gate.showsMessage(both), "a message with something else in it stays")
+            // Seen 2026-12-11: replies that failed before their first word (an error, no parts) were hidden.
+            let failed = try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: [
+                "id": "m2", "chatId": "c1", "author": "agent", "status": "error", "createdAt": 0, "parts": [],
+                "error": "The model stopped",
+            ]))
+            XCTAssertTrue(gate.showsMessage(failed), "a failed reply with no words still shows its error")
             if case .text(let t) = friendNote.parts[0] { XCTAssertEqual(gate.showsText(t), on) } else { XCTFail() }
         case .calendarShared:
             // Connections, calendar apps and Privacy & Security all show Session.calendarSharedWithFriends.
