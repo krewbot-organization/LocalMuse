@@ -473,11 +473,19 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(Double(frames), 16_000, accuracy: 400, "one second in, about one second out")
     }
 
+    func testWhatsHeardJustAfterTheAssistantSpeaksIsItsOwnEcho() {
+        let done = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(EchoTail.hears(at: done, doneSpeakingAt: nil), "before it ever spoke")
+        XCTAssertFalse(EchoTail.hears(at: done, doneSpeakingAt: done), "the moment it stops")
+        XCTAssertFalse(EchoTail.hears(at: done.addingTimeInterval(0.59), doneSpeakingAt: done), "its voice's tail")
+        XCTAssertTrue(EchoTail.hears(at: done.addingTimeInterval(0.6), doneSpeakingAt: done), "the user answering")
+    }
+
     func testASilentMicrophoneIsRetriedThenTheCallEnds() {
         var health = MicHealth()
-        XCTAssertEqual(MicCheck.decide(health, retried: false), .retryWithoutVoiceProcessing, "nothing at all")
+        XCTAssertEqual(MicCheck.decide(health, retried: false), .retry, "nothing at all")
         health.buffers = 90
-        XCTAssertEqual(MicCheck.decide(health, retried: false), .retryWithoutVoiceProcessing, "digital zeros")
+        XCTAssertEqual(MicCheck.decide(health, retried: false), .retry, "digital zeros")
         XCTAssertEqual(MicCheck.decide(health, retried: true), .giveUp)
         health.peak = 0.002
         XCTAssertEqual(MicCheck.decide(health, retried: false), .fine, "a quiet room is fine")

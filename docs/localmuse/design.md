@@ -3095,7 +3095,8 @@ ingestor. The cloud and relay parts are in their own design records.
     the image; the English-only one missed Italian names) run in its own process at the lowest CPU priority (nice
     19) on one thread, one run at a time; the process exits after, so all its memory comes back. It starts only
     with 512 MB free (`MemAvailable`): its peak is ~290 MB, plus a 200 MB margin. Measured 2026-12-05: 99% of
-    hosted Base samples over 7 days had that much; on the worst evening the upload waits instead.
+    hosted Base samples over 7 days had that much; on the worst evening the upload waits instead. It's
+    configurable: `telemetry.nameModel` (default true); off, the patterns and the names KrewBot knows mask them.
 - **Never slower, never unredacted** (2026-12-05): names aren't looked for while a chat turn is running, nor with
   too little memory. Then the upload waits and is tried again 30 s later and with each new batch (up to 500 spans
   held, the oldest dropped unsent; all dropped if sharing is turned off). A bug report says to try again in a

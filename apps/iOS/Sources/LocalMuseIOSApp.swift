@@ -358,11 +358,17 @@ struct LocalMuseIOSApp: App {
                     // changed in Settings or on another device shows (StoreKit and the cloud read again).
                     SubscriptionLive.shared.foreground()
                 // Away: let the connection go, so the server pushes to this iPhone instead of writing to a
-                // connection iOS has frozen (UX 2). A message still on its way keeps it while iOS allows.
+                // connection iOS has frozen (UX 2). A message still on its way keeps it while iOS allows; a call
+                // keeps it while it goes on (CallKit keeps the app running, locked or on the Home Screen).
                 case .background:
+                    if VoiceCallController.shared.callGoingOn { break }
                     if let session = model.session, session.hasSending { model.keepSending(session) } else { model.assistants.pause() }
                 default: break
                 }
+            }
+            // A call that ends while the app is away lets the connection go then.
+            .onChange(of: VoiceCallController.shared.callGoingOn) { _, on in
+                if !on, phase == .background { model.assistants.pause() }
             }
         }
     }
