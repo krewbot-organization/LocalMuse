@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.17](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.16...v1.2.17) (2026-12-11)
+
+
+### Features
+
+* **local-model:** place a model by the Mac's memory ([#124](https://github.com/krewbot-organization/LocalMuse/issues/124)) ([e055fb9](https://github.com/krewbot-organization/LocalMuse/commit/e055fb9a41ea4a422ad9fcd6dfc4e36836f90c75))
+
 ## [1.2.16](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.15...v1.2.16) (2026-12-11)
 
 
