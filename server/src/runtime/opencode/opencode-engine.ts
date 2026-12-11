@@ -792,6 +792,9 @@ export class OpenCodeEngine implements ModelRuntime {
       small_model: `${id}/${fast}`,
       enabled_providers: [id],
       providers: opencodeProviderConfig(provider, req.modelEndpoint, [model, fast], this.opts.localContext?.()),
+      // A model the person runs reads one call at a time: OpenCode's background summary (sent beside a step as a chat
+      // nears compaction, without KrewBot's prompt) would make the step wait while the whole chat is read again.
+      ...(provider.local ? { compaction: { background: false } } : {}),
       plugins: [this.opts.pluginDir],
       ...(this.opts.skillsPath ? { skills: [this.opts.skillsPath] } : {}),
       mcp: {
