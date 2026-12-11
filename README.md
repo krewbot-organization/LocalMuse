@@ -27,6 +27,19 @@
   <a href="https://discord.gg/TnPRqu6EmV"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Discord"></a>
 </p>
 
+> [!NOTE]
+> **🆕 New: Qwen4-35B-A3B-Ora-3.5bpw now runs on 24 GB Macs, fully local.** A 35B model, compressed to 3.5 bits per
+> weight, that fits a 24 GB Mac: about 60 tokens a second on an M5 Pro, with a 64K context, and smart enough to drive
+> the browser on its own. Pick it in **Settings → Model → Run on this Mac → Advanced** (KrewBot 1.2.12 or later).
+> Below, it searches Reddit for posts about KrewBot and sums them up in a table, with nothing leaving the Mac.
+>
+> ⭐ **Like it? [Star the repo](https://github.com/krewbot-organization/LocalMuse/stargazers)**: every star helps
+> other people find a private assistant that runs on their own Mac, and tells us which models to bring next.
+
+<p align="center">
+  <img src="docs/screenshots/qwen4-ora-reddit-demo.gif" width="100%" alt="KrewBot running Qwen4-35B-A3B-Ora-3.5bpw on a 24 GB Mac: it says hello, then searches Reddit in its browser for posts about KrewBot and sums them up in a table">
+</p>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mac-chat-dark.png">
@@ -89,7 +102,8 @@ model provider reading your chats.
   for macOS and Chrome.
 - **Recommended keeps it current.** KrewBot downloads the pick for your Mac, checks it against a signed list, and
   swaps in a better one in the background when we publish it.
-- **Advanced** lets you choose any listed model and its context length yourself.
+- **Advanced** lets you choose any listed model and its context length yourself. New there: **Qwen4-35B-A3B-Ora-3.5bpw**
+  (27.0 GB download, 64K context), Qwen4 35B compressed to fit a **24 GB Mac**, one conversation at a time.
 
 | Your Mac (Apple silicon) | What Recommended runs | Download | Context |
 |---|---|---|---|
@@ -319,7 +333,8 @@ KrewBot is early and moving fast: we ship often ([CHANGELOG](CHANGELOG.md)).
 - **Code:** read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [AGENTS.md](AGENTS.md) if an AI agent is writing it.
 - **Security problems:** see [SECURITY.md](SECURITY.md).
 
-If KrewBot is useful to you, **star the repo**: it helps other people find it. Watch → Custom → Releases tells
+If KrewBot is useful to you, **[⭐ star the repo](https://github.com/krewbot-organization/LocalMuse/stargazers)**:
+it's free, takes one click, and it's the main way other people find KrewBot. Stars also tell us what to build next. Watch → Custom → Releases tells
 you when a new version ships.
 
 ## License
