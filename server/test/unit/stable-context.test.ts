@@ -9,7 +9,8 @@ import { buildStableInstructions, buildSystemInstructions, howTo, memory as memo
 import { ChatSnapshots } from "../../src/memory/snapshot.ts";
 import { MEMORY, NOW, USER, Wiki } from "../../src/memory/wiki.ts";
 import { GUARD_PLUGIN_SOURCE } from "../../src/runtime/opencode/guard-plugin.ts";
-import { stableBody, workerBriefOf } from "../../src/runtime/stable-request.ts";
+import { OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
+import { memoryText, stableBody, workerBriefOf } from "../../src/runtime/stable-request.ts";
 import { startAfterSummary } from "../../src/runtime/local/gate.ts";
 import { workerBrief } from "../../src/memory/instructions.ts";
 import { IDLE_AFTER_MS, IdleCompaction, type IdleCompactionDeps } from "../../src/turns/idle-compaction.ts";
@@ -197,7 +198,9 @@ test("idle compaction: an idle stable chat over its share is compacted, and only
   expect(await busy.ic.check()).toEqual([]);
 });
 
-test("the plugin leaves OpenCode's date and environment out of a stable chat's start, and gives its tools their how-tos", async () => {
+// The free models' gateway refuses a request with no environment block ("Free models work in OpenCode"): the date
+// goes, the block stays. A provider OpenCode reaches itself gets the memory message from the plugin.
+test("the plugin leaves OpenCode's date out of a stable chat's start, keeps its environment, adds the memory, and gives its tools their how-tos", async () => {
   const dir = mkdtempSync(join(tmpdir(), "krewbot-plugin-"));
   const file = join(dir, "index.js");
   writeFileSync(file, GUARD_PLUGIN_SOURCE);
@@ -218,6 +221,7 @@ test("the plugin leaves OpenCode's date and environment out of a stable chat's s
         text: "Here is some useful information about the environment you are running in:\n<env>\n  Working directory: /w\n</env>",
       },
     ],
+    messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
     tools: { krewbot_web_search: { description: "old" }, read: { description: "r" } },
   });
   try {
@@ -226,8 +230,18 @@ test("the plugin leaves OpenCode's date and environment out of a stable chat's s
     answer = { system: "SYS", builtin: ["read"], hidden: [], stable: true, describe: { krewbot_web_search: "new" } };
     const e = event();
     await hooks.get("context")!(e);
-    expect(e.system.map((b) => b.text)).toEqual(["SYS", "You are model X."]);
+    expect(e.system.map((b) => b.text)).toEqual(["SYS", "You are model X.", event().system[2]!.text]);
     expect(e.tools.krewbot_web_search.description).toBe("new");
+    expect(e.messages).toHaveLength(1);
+    // A keyless provider's request (the bridge sends its memory): the memory message first, on turns and compactions.
+    answer = { system: "SYS", builtin: ["read"], hidden: [], stable: true, memory: "MEM" };
+    const free = event();
+    await hooks.get("context")!(free);
+    expect(free.messages.map((m) => m.content[0]!.text)).toEqual(["MEM", "hi"]);
+    answer = { memory: "MEM" };
+    const compaction = event();
+    await hooks.get("compaction")!(compaction);
+    expect(compaction.messages.map((m) => m.content[0]!.text)).toEqual(["MEM", "hi"]);
     // Off: as before.
     answer = { system: "SYS", builtin: ["read"], hidden: [] };
     const old = event();
@@ -240,6 +254,31 @@ test("the plugin leaves OpenCode's date and environment out of a stable chat's s
     else process.env.KREWBOT_BRIDGE = saved.bridge;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Free models (and a ChatGPT plan) never reach the model proxy: the bridge hands the plugin their chat's memory.
+test("the OpenCode bridge gives the memory message only for a provider the model proxy doesn't see", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lm-oc-"));
+  let provider = "opencode-free";
+  const engine = new OpenCodeEngine({
+    stateDir: join(dir, "state"),
+    runDir: join(dir, "run"),
+    pluginDir: join(dir, "plugin"),
+    configDir: join(dir, "opencode-config"),
+    executable: "/usr/bin/false",
+    provider: () => provider,
+    fastModel: () => undefined,
+    mcpCatalogToken: "t",
+    memoryOf: (chatId: string) => (chatId === "c1" ? "MEM" : undefined),
+  } as never) as any;
+  engine.compacting.set("ses1", "c1");
+  engine.compacting.set("ses2", "c2");
+  expect(engine.memoryOf("ses1")).toBe(memoryText("MEM"));
+  expect(engine.memoryOf("ses2")).toBeUndefined(); // not on the stable context
+  expect(engine.memoryOf("unknown")).toBeUndefined();
+  provider = "anthropic"; // the proxy adds it
+  expect(engine.memoryOf("ses1")).toBeUndefined();
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("a worker's request on the Claude engine is told apart from its chat's by its brief", async () => {

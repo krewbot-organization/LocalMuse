@@ -1211,9 +1211,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const named = req.headers.get("x-krewbot-chat");
       const chatId = named ?? (session ? opencode.chatOfSession(session) : undefined);
       if (!chatId) return undefined;
-      const parent = chats.parentOf(chatId);
-      if (!settings.stableContext) return undefined;
-      if (!chatSnapshots.has(chatId) && parent && chatSnapshots.has(parent)) chatSnapshots.take(chatId);
+      const memory = stableMemoryOf(chatId);
       // The Claude engine: a worker runs in its chat's process (the same header), so it's told apart by its brief
       // (the worker note opens it) and gets its own snapshot, taken when it starts.
       if (named && chatSnapshots.has(chatId)) {
@@ -1224,7 +1222,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
           return chatSnapshots.text(worker);
         }
       }
-      return chatSnapshots.text(chatId);
+      return memory;
     },
   });
 
@@ -1386,6 +1384,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     extraEnv: opts.opencode?.extraEnv,
     guardReadyMs: opts.opencode?.guardReadyMs,
     turnEnv,
+    memoryOf: (chatId) => stableMemoryOf(chatId),
   });
   // Friend sessions keep their engine state and working folder apart from the owner's (and each other's
   // kind of data): the sandbox opens only these. Inside the engine state folder, and made (with both engines'
@@ -1676,6 +1675,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     join(paths.dataDir, "context"),
   );
   startWrite(() => chatSnapshots.prune((id) => chats.exists(id)));
+  /** The stable context: the chat's memory snapshot (a worker with none yet starts with a fresh one). */
+  const stableMemoryOf = (chatId: string): string | undefined => {
+    if (!settings.stableContext) return undefined;
+    const parent = chats.parentOf(chatId);
+    if (!chatSnapshots.has(chatId) && parent && chatSnapshots.has(parent)) chatSnapshots.take(chatId);
+    return chatSnapshots.text(chatId);
+  };
   // Turned off, every chat is back on the old layout at once (its instructions carry memory again).
   const onStable = (chatId: string) => settings.stableContext && chatSnapshots.has(chatId);
   /** A chat on the stable context; one starting while it's on joins it (one that has run before keeps its layout). */

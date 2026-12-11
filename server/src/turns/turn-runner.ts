@@ -796,7 +796,7 @@ export class TurnRunner {
       toolStarted: (t) => {
         w.watch.toolStarted(
           t.toolCallId,
-          `${friendlyToolName(t.rawName, (n) => this.mcp.title(n))}: ${toolSummary(t.rawName, t.input)}`,
+          `${friendlyToolName(t.rawName, (n) => this.mcp.title(n), t.input)}: ${toolSummary(t.rawName, t.input)}`,
           Date.now(),
         );
         sink.toolStarted(t);
@@ -2067,7 +2067,7 @@ class ReplyStream {
     const part: ToolPart = {
       type: "tool",
       toolCallId: id,
-      name: friendlyToolName(rawName, (n) => this.titles(n)),
+      name: friendlyToolName(rawName, (n) => this.titles(n), input),
       rawName,
       status: pending?.status ?? "running",
       summary: toolSummary(rawName, input),

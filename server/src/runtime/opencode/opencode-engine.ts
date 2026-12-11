@@ -18,6 +18,7 @@ import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
 import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
 import { WORKER_NOTE, workerBrief } from "../../memory/instructions.ts";
 import { disclaimed } from "../disclaim.ts";
+import { memoryText } from "../stable-request.ts";
 
 const log = logger("opencode");
 
@@ -101,6 +102,8 @@ export interface OpenCodeEngineOptions {
   extraEnv?: Record<string, string>;
   /** A chat's environment for its shell commands (the browser-harness gate's address), as the Claude engine's. */
   turnEnv?: (chatId: string) => Record<string, string>;
+  /** The stable context: the chat's memory snapshot, when the chat is on it (the model proxy's, for keyless providers). */
+  memoryOf?: (chatId: string) => string | undefined;
   /**
    * A process of its own (apartFor): the owner's sign-in, handed over before each run (OpenCode keeps a ChatGPT
    * plan's sign-in in its own data folder, which this process doesn't share).
@@ -1349,9 +1352,11 @@ export class OpenCodeEngine implements ModelRuntime {
           const s = await this.running?.client.session.get({ sessionID: body.sessionID }).catch(() => undefined);
           if (s?.parentID) turn = this.workerFor(body.sessionID, s.parentID, s.title);
         }
-        // A request with no KrewBot turn behind it gets no instructions and no tools.
-        if (!turn) return Response.json({});
+        // A request with no KrewBot turn behind it gets no instructions and no tools (a compaction: only its memory).
+        const memory = this.memoryOf(body.sessionID);
+        if (!turn) return Response.json(memory ? { memory } : {});
         return Response.json({
+          ...(memory ? { memory } : {}),
           // A worker: the usual instructions plus the worker note, and no workers of its own. On the stable context its
           // instructions are the chat's (its note opens its brief).
           system: turn.worker && !turn.req.stable ? `${turn.req.systemPrompt}\n\n${WORKER_NOTE}` : turn.req.systemPrompt,
@@ -1381,9 +1386,18 @@ export class OpenCodeEngine implements ModelRuntime {
     return new Response("not found", { status: 404 });
   }
 
-  private async guard(
-    c: GuardCall,
-  ): Promise<{
+  /**
+   * The stable context's memory message for a provider OpenCode reaches itself (keyless): the model proxy, which adds
+   * it for every other provider, never sees those requests, so the guard plugin adds it.
+   */
+  private memoryOf(session: unknown): string | undefined {
+    if (typeof session !== "string" || !PROVIDERS[this.opts.provider()!]?.keyless) return undefined;
+    const chatId = this.chatOfSession(session);
+    const memory = chatId ? this.opts.memoryOf?.(chatId) : undefined;
+    return memory === undefined ? undefined : memoryText(memory);
+  }
+
+  private async guard(c: GuardCall): Promise<{
     allow: boolean;
     reason?: string;
     command?: string;

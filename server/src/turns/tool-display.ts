@@ -1,4 +1,5 @@
 // How tool activity is shown to the user: a friendly name and a one-line summary (design §6 parts).
+import { bareTool } from "../permissions/guard.ts";
 
 const NAMES: Record<string, string> = {
   Bash: "Run a command",
@@ -44,12 +45,19 @@ export function canonicalToolName(raw: string): string {
   return raw;
 }
 
+/** A run_tool call is shown as the tool it runs, with that tool's input. */
+function unwrap(rawName: string, input: unknown): [string, unknown] {
+  const i = input as { name?: unknown; input?: unknown } | undefined;
+  if (canonicalToolName(rawName) !== "mcp__krewbot__run_tool" || typeof i?.name !== "string") return [rawName, input];
+  return [`mcp__krewbot__${bareTool(i.name)}`, i.input];
+}
+
 /**
  * The name shown for a tool call. Our endpoint's tools (and connectors') carry their own titles: `title`
  * looks one up by the endpoint's name for it.
  */
-export function friendlyToolName(rawName: string, title?: (name: string) => string | undefined): string {
-  const raw = canonicalToolName(rawName);
+export function friendlyToolName(rawName: string, title?: (name: string) => string | undefined, input?: unknown): string {
+  const raw = canonicalToolName(unwrap(rawName, input)[0]);
   if (NAMES[raw]) return NAMES[raw];
   const ours = raw.startsWith("mcp__krewbot__") ? title?.(raw.slice("mcp__krewbot__".length)) : undefined;
   if (ours) return ours;
@@ -62,6 +70,7 @@ export function friendlyToolName(rawName: string, title?: (name: string) => stri
 }
 
 export function toolSummary(rawName: string, input: unknown): string {
+  [rawName, input] = unwrap(rawName, input);
   const raw = canonicalToolName(rawName);
   const i = (input ?? {}) as Record<string, unknown>;
   const s = (k: string): string => (typeof i[k] === "string" ? (i[k] as string) : k === "file_path" ? s("filePath") || s("path") : "");

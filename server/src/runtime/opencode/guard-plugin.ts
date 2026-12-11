@@ -130,23 +130,29 @@ export default {
         } catch {}
       }
     });
+    // A provider OpenCode reaches itself (free models, a ChatGPT plan) bypasses KrewBot's model proxy, which adds the
+    // stable context's memory message: it goes in here, first, on every request (never stored, so no compaction
+    // touches it).
+    const remember = (e, memory) => {
+      if (typeof memory === "string") e.messages.unshift({ role: "user", content: [{ type: "text", text: memory }] });
+    };
+    await ctx.session.hook("compaction", async (e) => remember(e, (await ask("/context", { sessionID: e.sessionID }).catch(() => ({}))).memory));
     // Each model request: the turn's instructions, and only the tools KrewBot lets it see.
     await ctx.session.hook("context", async (e) => {
       const turn = await ask("/context", { sessionID: e.sessionID });
+      remember(e, turn.memory);
       // The agent's own system prompt is the first block (a stand-in, so OpenCode's coding prompt is left out):
       // the turn's prompt takes its place. The blocks after it (the model, the date and environment, skills) stay.
       if (turn.system) {
         if (e.system[0]) e.system[0] = { ...e.system[0], text: turn.system };
         else e.system.push({ type: "text", text: turn.system });
       }
-      // The stable context: no date or environment block, so the start is the same every day and in every chat (the
-      // time comes in the notes at the end of each message); our tools' descriptions carry their how-tos.
+      // The stable context: no date line, so the start is the same every day (the time comes in the notes at the end
+      // of each message); our tools' descriptions carry their how-tos. The environment block stays: it's the same in
+      // every chat (their folder is the workspace), and OpenCode's free models refuse requests without it.
       if (turn.stable) {
         for (let i = e.system.length - 1; i > 0; i--) {
-          const text = (e.system[i].text || "")
-            .replace(/^Today's date[^\\n]*\\n?/gm, "")
-            .replace(/^Here is some useful information about the environment[^\\n]*\\n<env>[\\s\\S]*?<\\/env>\\n?/gm, "")
-            .trim();
+          const text = (e.system[i].text || "").replace(/^Today's date[^\\n]*\\n?/gm, "").trim();
           if (!text) e.system.splice(i, 1);
           else if (text !== (e.system[i].text || "").trim()) e.system[i] = { ...e.system[i], text };
         }

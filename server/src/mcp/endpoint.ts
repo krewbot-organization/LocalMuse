@@ -216,7 +216,7 @@ export class McpEndpoint {
   title(name: string): string | undefined {
     const ours = this.tools.find((t) => t.name === name);
     if (ours) return ours.title;
-    return this.external().find((t) => t.name === name)?.title;
+    return (this.external().find((t) => t.name === name) ?? this.revealTools().find((t) => t.name === name))?.title;
   }
 
   issueToken(ctx: Omit<McpCallContext, "turnId"> & { turnId?: string }): string {
@@ -605,8 +605,8 @@ export class McpEndpoint {
           return result({ text: `${name} isn't available in this background run.`, isError: true });
         if (this.tools.some((t) => t.name === name && t.passOnly) && !passGrants(ctx, name))
           return result({ text: `Unknown tool ${name}`, isError: true });
-        if (ctx.stable && this.tools.some((t) => t.name === name && !(t.available?.() ?? true)))
-          return result({ text: unusable(name), isError: true });
+        // A plain "connect it first" answer, not a failure (the app marks errors).
+        if (ctx.stable && this.tools.some((t) => t.name === name && !(t.available?.() ?? true))) return result({ text: unusable(name) });
         const tool = [...this.tools.filter((t) => t.available?.() ?? true), ...this.revealTools(ctx.stable)].find((t) => t.name === name);
         if (tool) {
           const parsed = z.object(tool.input).safeParse(args);

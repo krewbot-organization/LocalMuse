@@ -1,5 +1,7 @@
 // The stable context's tools: a fixed list, find_tools/run_tool for the rest, and run_tool checked as the tool it runs
 // by every check keyed by a tool's name (one test per check), with the engines' prefixed names too.
+import { mailCalendarTools } from "../../src/mcp/tools/mail-calendar.ts";
+import { friendlyToolName, toolSummary } from "../../src/turns/tool-display.ts";
 import { afterAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -105,7 +107,12 @@ test("a stable chat lists a fixed core, find_tools and run_tool, unusable tools 
 
 test("an unusable tool says what to do; through run_tool too, with prefixed names", async () => {
   const { c, run } = await client({ chatId: "chat1", timeZone: "UTC", stable: true });
-  expect(await run("mail_read", { text: "x" })).toEqual({ text: expect.stringContaining("connect it first"), isError: true });
+  // A plain answer, not an error (the app showed a warning on it).
+  expect(await run("mail_read", { text: "x" })).toEqual({ text: expect.stringContaining("connect it first"), isError: false });
+  expect(await run("run_tool", { name: "mail_read", input: { text: "x" } })).toEqual({
+    text: expect.stringContaining("connect it first"),
+    isError: false,
+  });
   expect((await run("run_tool", { name: "mac_reminder_create", input: { text: "milk" } })).text).toBe("ran mac_reminder_create");
   expect((await run("run_tool", { name: "mcp__krewbot__feed_post", input: { text: "a" } })).text).toBe("ran feed_post");
   expect((await run("run_tool", { name: "krewbot_feed_post", input: { text: "a" } })).text).toBe("ran feed_post");
@@ -204,4 +211,28 @@ test("find_tools finds an alpha's tools only while that alpha is on", async () =
   friendsAlpha = true;
   expect((await run("find_tools", { query: "ask a friend" })).text).toContain("friend_ask");
   friendsAlpha = false;
+});
+
+// The app's tool list showed every run_tool call as "run tool (krewbot)".
+test("a run_tool call is shown as the tool it runs", () => {
+  const title = (n: string) => ({ feed_post: "Post to the feed", slack__send_message: "Slack: send message" })[n];
+  const call = (name: string, input: object) => ({ name, input });
+  expect(friendlyToolName("krewbot_run_tool", title, call("krewbot_feed_post", { text: "a" }))).toBe("Post to the feed");
+  expect(friendlyToolName("mcp__krewbot__run_tool", title, call("slack__send_message", {}))).toBe("Slack: send message");
+  expect(friendlyToolName("krewbot_run_tool", () => undefined, call("linear__list_issues", {}))).toBe("list issues (linear)");
+  expect(toolSummary("krewbot_run_tool", call("web_search", { query: "flights" }))).toBe("flights");
+  // find_tools has its title too (it showed as "find tools (krewbot)").
+  expect(friendlyToolName("krewbot_find_tools", (n) => mcp.title(n))).toBe("Find tools");
+});
+
+// "No mail account is connected" is the expected answer, not a failure: the app showed a warning on it.
+test("mail and calendar tools with no account answer plainly, not as an error", async () => {
+  const none = { list: () => [] } as never;
+  for (const apps of [[], ["Gmail"]]) {
+    const tools = mailCalendarTools(none, {} as never, {} as never, () => apps);
+    const search = tools.find((t) => t.name === "mail_search")!;
+    const r = await search.handler({ chatId: "c" } as never, { query: "x" } as never);
+    expect(r.text).toContain("connected");
+    expect(r.isError).toBeUndefined();
+  }
 });
