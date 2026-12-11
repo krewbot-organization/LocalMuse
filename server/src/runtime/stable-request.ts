@@ -29,6 +29,25 @@ export async function systemOf(req: Request): Promise<string> {
   }
 }
 
+/** The words that open Claude Code's request to summarize a chat (its compaction). */
+const CLAUDE_SUMMARY = "create a detailed summary of the conversation so far";
+
+/**
+ * Whether the request is Claude Code's compaction: its last message asks for the summary. It goes without the memory
+ * message (the summary holds only the conversation; memory comes back as its own message on every request after it).
+ */
+export async function isClaudeSummary(req: Request): Promise<boolean> {
+  try {
+    const body = (await req.clone().json()) as { messages?: Array<{ role?: string; content?: unknown }> };
+    const last = body.messages?.at(-1);
+    if (last?.role !== "user") return false;
+    const text = typeof last.content === "string" ? last.content : JSON.stringify(last.content ?? "");
+    return text.includes(CLAUDE_SUMMARY);
+  } catch {
+    return false;
+  }
+}
+
 /** The memory message's first words. */
 export const MEMORY_HEADING = "[KrewBot] Your memory, as this chat started";
 

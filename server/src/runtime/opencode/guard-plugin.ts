@@ -132,11 +132,11 @@ export default {
     });
     // A provider OpenCode reaches itself (free models, a ChatGPT plan) bypasses KrewBot's model proxy, which adds the
     // stable context's memory message: it goes in here, first, on every request (never stored, so no compaction
-    // touches it).
+    // touches it). Not on a compaction: the summary holds only the conversation (KrewBot is told, for the proxy too).
     const remember = (e, memory) => {
       if (typeof memory === "string") e.messages.unshift({ role: "user", content: [{ type: "text", text: memory }] });
     };
-    await ctx.session.hook("compaction", async (e) => remember(e, (await ask("/context", { sessionID: e.sessionID }).catch(() => ({}))).memory));
+    await ctx.session.hook("compaction", async (e) => void (await ask("/context", { sessionID: e.sessionID, compaction: true }).catch(() => {})));
     // Each model request: the turn's instructions, and only the tools KrewBot lets it see.
     await ctx.session.hook("context", async (e) => {
       const turn = await ask("/context", { sessionID: e.sessionID });

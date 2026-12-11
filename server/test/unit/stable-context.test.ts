@@ -330,15 +330,15 @@ test("the plugin leaves OpenCode's date out of a stable chat's start, keeps its 
     await hooks.get("context")!(e);
     expect(e.tools.subagent.description).toBe("Starts a subagent.\n\nHOW");
     expect(e.messages).toHaveLength(1);
-    // A keyless provider's request (the bridge sends its memory): the memory message first, on turns and compactions.
+    // A keyless provider's request (the bridge sends its memory): the memory message first on turns; none on a
+    // compaction (its summary holds only the conversation).
     answer = { system: "SYS", builtin: ["read"], hidden: [], stable: true, memory: "MEM" };
     const free = event();
     await hooks.get("context")!(free);
     expect(free.messages.map((m) => m.content[0]!.text)).toEqual(["MEM", "hi"]);
-    answer = { memory: "MEM" };
     const compaction = event();
     await hooks.get("compaction")!(compaction);
-    expect(compaction.messages.map((m) => m.content[0]!.text)).toEqual(["MEM", "hi"]);
+    expect(compaction.messages.map((m) => m.content[0]!.text)).toEqual(["hi"]);
     // Off: as before.
     answer = { system: "SYS", builtin: ["read"], hidden: [] };
     const old = event();
@@ -376,8 +376,16 @@ test("the OpenCode bridge gives the memory message only for a provider the model
   expect(engine.memoryOf("turn")).toBe(memoryText("MEM"));
   expect(engine.chatOfSession("pass")).toBeUndefined();
   expect(engine.memoryOf("pass")).toBeUndefined();
-  expect(engine.memoryOf("ses1")).toBe(memoryText("MEM"));
-  expect(engine.memoryOf("ses2")).toBeUndefined(); // not on the stable context
+  // Being compacted: no memory message (the summary holds only the conversation), and the proxy adds none either.
+  expect(engine.memoryOf("ses1")).toBeUndefined();
+  expect(engine.isCompacting("ses1")).toBe(true);
+  expect(engine.isCompacting("turn")).toBe(false);
+  // OpenCode summarizing a chat's session on its own (mid-turn): from its compaction hook to the summary's end.
+  engine.turns.set("turn", { req: { chatId: "c1", stable: true }, sink: {}, tools: new Map() });
+  engine.summarizing.add("turn");
+  expect(engine.memoryOf("turn")).toBeUndefined();
+  engine.onEvent({ type: "session.compaction.ended", data: { sessionID: "turn", text: "" } });
+  expect(engine.memoryOf("turn")).toBe(memoryText("MEM"));
   expect(engine.memoryOf("unknown")).toBeUndefined();
   provider = "anthropic"; // the proxy adds it
   expect(engine.memoryOf("ses1")).toBeUndefined();

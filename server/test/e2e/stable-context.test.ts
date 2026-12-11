@@ -38,7 +38,7 @@ test("a chat's own requests carry its memory; Claude Code's side requests in its
   const own = await ask(chat.id, "hello");
   expect(own.memory).toContain(MEMORY_HEADING);
   const { baseUrl, token } = t.app.services.modelAccess.endpoint();
-  const side = async (system: unknown) => {
+  const side = async (system: unknown, messages: unknown[] = [{ role: "user", content: "hi" }]) => {
     await fetch(`${baseUrl}/v1/messages`, {
       method: "POST",
       headers: { "x-api-key": token, "content-type": "application/json", "anthropic-version": "2023-06-01", "x-krewbot-chat": chat.id },
@@ -47,13 +47,20 @@ test("a chat's own requests carry its memory; Claude Code's side requests in its
         max_tokens: 10,
         system,
         tools: [{ name: "t", description: "d", input_schema: { type: "object" } }],
-        messages: [{ role: "user", content: "hi" }],
+        messages,
       }),
     });
     return last().body.messages;
   };
   expect(await side("KrewBot: summarize this conversation")).toHaveLength(1);
   expect(await side(own.body.system)).toHaveLength(2);
+  // Claude Code's compaction (the chat's own instructions, its summary prompt last): no memory message, or the summary
+  // takes the memory for something the user pasted and drops the chat's own facts.
+  const summary = [
+    { role: "user", content: "hi" },
+    { role: "user", content: "Your task is to create a detailed summary of the conversation so far, paying close attention to…" },
+  ];
+  expect(await side(own.body.system, summary)).toHaveLength(2);
 }, 60_000);
 
 test("idle past the engine's cache life (1 hour on the Claude engine), a chat's snapshot is taken again; within it, a change comes as a note", async () => {

@@ -94,7 +94,7 @@ import { ModelProxy } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
 import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
 import { startAfterSummary } from "./runtime/local/gate.ts";
-import { memoryText, systemOf } from "./runtime/stable-request.ts";
+import { isClaudeSummary, memoryText, systemOf } from "./runtime/stable-request.ts";
 import { DEFAULT_CONTEXT, type Hardware } from "./runtime/local/models.ts";
 import type { ModelAccess } from "./runtime/model-access.ts";
 import { findOpenCodeBinary, OpenCodeEngine } from "./runtime/opencode/opencode-engine.ts";
@@ -1205,13 +1205,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
     // The stable context: the chat a call is for (the Claude engine names it, OpenCode's session says it). The Claude
     // engine names it on every request of the chat's process: Claude Code's own side requests (other instructions) get
-    // no memory message.
+    // no memory message. Nor does a compaction: its summary holds only the conversation (with the memory in it, a model
+    // took it for something the user pasted, and kept the chat's own facts out by its rules for what the user shares).
     memoryFor: async (req) => {
       const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
+      if (session && opencode.isCompacting(session)) return undefined;
       const named = req.headers.get("x-krewbot-chat");
       const chatId = named ?? (session ? opencode.chatOfSession(session) : undefined);
       const memory = chatId ? stableMemoryOf(chatId) : undefined;
       if (memory !== undefined && named && !(await systemOf(req)).includes(stableInstructions())) return undefined;
+      if (memory !== undefined && named && (await isClaudeSummary(req))) return undefined;
       return memory;
     },
   });

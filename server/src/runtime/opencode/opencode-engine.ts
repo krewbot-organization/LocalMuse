@@ -299,6 +299,8 @@ export class OpenCodeEngine implements ModelRuntime {
   private compactions = new Map<string, (r: { ok: true; summary: string } | { ok: false; error: string }) => void>();
   /** Sessions being compacted, by the chat they are (chatOfSession). */
   private compacting = new Map<string, string>();
+  /** Sessions OpenCode is summarizing on its own (a full context mid-turn), from its compaction hook to the summary's end. */
+  private summarizing = new Set<string>();
   /** Turns using the process, from the moment they have it (before their session is set up) to their end. */
   private busy = 0;
   private mcpUpstream = "";
@@ -689,6 +691,11 @@ export class OpenCodeEngine implements ModelRuntime {
       this.busy--;
       if (this.busy === 0) for (const r of this.idleWaiters.splice(0)) r();
     }
+  }
+
+  /** Whether OpenCode is summarizing the session now (its compaction goes without the memory message). */
+  isCompacting(session: string): boolean {
+    return this.compacting.has(session) || this.summarizing.has(session);
   }
 
   chatOfSession(session: string): string | undefined {
@@ -1133,6 +1140,7 @@ export class OpenCodeEngine implements ModelRuntime {
       if (e.data.parentID) this.workerFor(sessionId, e.data.parentID, e.data.title);
       return;
     }
+    if (e.type === "session.compaction.ended" || e.type === "session.compaction.failed") this.summarizing.delete(sessionId);
     const compaction = this.compactions.get(sessionId);
     if (compaction && e.type === "session.compaction.ended") compaction({ ok: true, summary: e.data.text.trim() });
     if (compaction && e.type === "session.compaction.failed") compaction({ ok: false, error: e.data.error.message });
@@ -1344,6 +1352,11 @@ export class OpenCodeEngine implements ModelRuntime {
     if (req.headers.get("x-krewbot-bridge") !== this.bridgeSecret) return new Response("forbidden", { status: 403 });
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     let turn = typeof body.sessionID === "string" ? this.turns.get(body.sessionID) : undefined;
+    // OpenCode is about to summarize the session (its compaction hook): that request goes without the memory message.
+    if (url.pathname === "/context" && body.compaction === true && typeof body.sessionID === "string") {
+      this.summarizing.add(body.sessionID);
+      return Response.json({});
+    }
     switch (url.pathname) {
       case "/guard":
         return Response.json(await this.guard(body as unknown as GuardCall));
@@ -1353,7 +1366,7 @@ export class OpenCodeEngine implements ModelRuntime {
           const s = await this.running?.client.session.get({ sessionID: body.sessionID }).catch(() => undefined);
           if (s?.parentID) turn = this.workerFor(body.sessionID, s.parentID, s.title);
         }
-        // A request with no KrewBot turn behind it gets no instructions and no tools (a compaction: only its memory).
+        // A request with no KrewBot turn behind it gets no instructions and no tools.
         const memory = this.memoryOf(body.sessionID);
         if (!turn) return Response.json(memory ? { memory } : {});
         return Response.json({
@@ -1396,6 +1409,7 @@ export class OpenCodeEngine implements ModelRuntime {
    */
   private memoryOf(session: unknown): string | undefined {
     if (typeof session !== "string" || !PROVIDERS[this.opts.provider()!]?.keyless) return undefined;
+    if (this.isCompacting(session)) return undefined; // the summary holds only the conversation
     const chatId = this.chatOfSession(session);
     const memory = chatId ? this.opts.memoryOf?.(chatId) : undefined;
     return memory === undefined ? undefined : memoryText(memory);
