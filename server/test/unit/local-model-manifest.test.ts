@@ -479,6 +479,14 @@ describe("reading a manifest", () => {
   });
 });
 
+test("a model's chat template: text up to 64 KiB, for llama-server models only", () => {
+  const read = (more: Record<string, unknown>) =>
+    parseManifest({ schema: 1, models: [model("a", more)], tiers: [{ minMemoryGB: 32, model: "a" }] }, "1.2.0");
+  expect(read({ chatTemplate: "{{ messages }}" }).list!.models[0]!.chatTemplate).toBe("{{ messages }}");
+  for (const bad of [{ chatTemplate: "" }, { chatTemplate: 1 }, { chatTemplate: "x".repeat(65_537) }, { chatTemplate: "x", engine: "ds4" }])
+    expect(read(bad).problems).toContain("models[0] (a): chatTemplate: a llama-server model's template, up to 64 KiB of text");
+});
+
 describe("the list on a Mac", () => {
   // What the update server serves, changed by each test.
   let served = { text: "", sig: "" };

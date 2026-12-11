@@ -1,7 +1,7 @@
 // llama.cpp's llama-server, bundled with the Mac app: one child process for the loaded model, on 127.0.0.1 with a
 // random port and key per start, sandboxed on its own profile (it reads the models, listens locally, connects nowhere).
 // A model whose entry names the ds4 engine runs on DwarfStar's ds4-server instead, the same way (it takes no key).
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomToken } from "../../core/ids.ts";
 import { logger } from "../../core/log.ts";
@@ -50,6 +50,13 @@ export async function startLlama(o: {
   runDir?: string;
   /** Its pid, for stopLeftover() after KrewBot was killed before it could stop it. */
   pidFile?: string;
+  /** The list's chat template for it, written to a file (in the models folder, which its sandbox reads). */
+  chatTemplateFile?: string;
+  /**
+   * The stable context (settings.json model.stableContext): llama-server keeps no host prompt cache (the gate saves each
+   * conversation's cache to disk); ds4-server keeps its prefix cache on disk, in the slots folder.
+   */
+  stable?: boolean;
 }): Promise<Loaded> {
   mkdirSync(o.slotsDir, { recursive: true });
   const key = randomToken(24);
@@ -57,7 +64,16 @@ export async function startLlama(o: {
   const ds4 = o.model.engine === "ds4";
   const name = ds4 ? "ds4-server" : "llama-server";
   const args = ds4
-    ? ["--host", "127.0.0.1", "--port", String(port), ...ds4Args(o.model, o.context, dirname(o.file)), "-m", o.file]
+    ? [
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        ...ds4Args(o.model, o.context, dirname(o.file)),
+        ...(o.stable ? ds4DiskCache(o.slotsDir) : []),
+        "-m",
+        o.file,
+      ]
     : [
         "--host",
         "127.0.0.1",
@@ -78,6 +94,9 @@ export async function startLlama(o: {
         String(Math.max(2048, o.model.settings?.ubatch ?? 0)),
         "--slot-save-path",
         o.slotsDir,
+        // No host prompt cache: the gate saves each conversation's cache to disk, and this RAM isn't in the fit check.
+        ...(o.stable ? ["--cache-ram", "0"] : []),
+        ...(o.chatTemplateFile ? ["--chat-template-file", o.chatTemplateFile] : []),
         "--no-webui",
         "--offline",
         "-m",
@@ -145,6 +164,26 @@ export async function startLlama(o: {
  * The llama-server a killed KrewBot left running (the Mac app kills a server that doesn't stop in time): stopped,
  * if the pid is still ours (it names a model in our models folder: the pid may since be another process's). Either engine.
  */
+/**
+ * ds4-server's disk prefix cache (its --kv-disk-dir / --kv-disk-space-mb), in the slots folder (its sandbox writes
+ * there): the smaller of 10 GiB and 5% of the disk, like the gate's saved caches.
+ */
+export function ds4DiskCache(slotsDir: string, diskBytes = diskSize(slotsDir)): string[] {
+  const dir = join(slotsDir, "ds4-kv");
+  mkdirSync(dir, { recursive: true });
+  const mb = Math.floor(Math.min(10 * 2 ** 30, diskBytes * 0.05) / 2 ** 20);
+  return mb > 0 ? ["--kv-disk-dir", dir, "--kv-disk-space-mb", String(mb)] : [];
+}
+
+function diskSize(dir: string): number {
+  try {
+    const s = statfsSync(dir);
+    return s.blocks * s.bsize;
+  } catch {
+    return 0;
+  }
+}
+
 export function stopLeftover(pidFile: string, modelsDir: string) {
   let pid: number;
   try {

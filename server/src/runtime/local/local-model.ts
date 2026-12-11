@@ -1,10 +1,12 @@
 // "Run on this Mac" (provider mac-local): the model's download, its llama-server, and what Settings → Model shows
 // (ServerInfo.localModel). Nothing here ever reaches a cloud model: while the model downloads or loads, model calls
 // wait (runtime/local/gate.ts), and turns are answered once it's ready.
-import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../../core/log.ts";
 import { RpcError } from "../../core/errors.ts";
+import { systemBin } from "../../core/system-bin.ts";
 import { VERSION } from "../../core/version.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
 import { downloadModel, LowDiskError, sha256File, WordsError } from "./download.ts";
@@ -107,6 +109,12 @@ export interface LocalModelDeps {
   builtIn?: ModelList;
   appVersion?: string;
   fetch?: typeof fetch;
+  /** settings.json model.stableContext: every chat starts the same, so that start is read ahead at setup and shared. */
+  stableStart?(): boolean;
+  /** Runs one hidden turn, as a chat's, whose message is `marker` (the gate answers it): the shared start's read. */
+  readStart?(marker: string): Promise<unknown>;
+  /** Background reads may run now: on power, or the battery above half (onPowerOrHalf when not given). */
+  mayWork?(): boolean;
 }
 
 type State = LocalModelInfo["state"];
@@ -118,10 +126,12 @@ export class LocalModel {
   private state: State = "idle";
   private error?: string;
   private progress?: NonNullable<LocalModelInfo["download"]> & { startedAt: number; startedFrom: number };
-  private loaded?: { spec: LocalModelSpec; context: number; llama: Loaded; target: GateTarget };
+  private loaded?: { spec: LocalModelSpec; context: number; stable: boolean; llama: Loaded; target: GateTarget };
   /** The model and context being got ready, and how to stop it (another one chosen, or none). */
   private pending?: { key: string; abort: AbortController; promise: Promise<GateTarget> };
   private lastCrash = 0;
+  /** The shared start is being read at setup: chats wait for it, then start from it. */
+  private readingStart = false;
   /** A shorter context length waits for the long chats' summaries (localModel.setContext); or why it didn't apply. */
   contextChange: { summarizing?: boolean; error?: string } = {};
 
@@ -172,6 +182,9 @@ export class LocalModel {
       first: d.first,
       activity: d.activity,
       slotsDir: join(this.dir, "slots"),
+      sharedDir: join(this.dir, "start"),
+      stable: () => d.stableStart?.() ?? false,
+      mayRead: () => (d.mayWork ?? onPowerOrHalf)(),
       used: () => {
         this.lastUsed = this.now();
         if (this.loaded && this.state === "loading") this.set("ready");
@@ -622,10 +635,18 @@ export class LocalModel {
   /** llama-server for the current model, once downloaded, checked and loaded. Shared by every waiting call. */
   ready(): Promise<GateTarget> {
     const m = this.current();
-    if (this.loaded && this.loaded.spec.id === m?.id && this.loaded.context === this.d.context())
+    // The stable context turned on or off: the model loads again with its arguments (and its shared start).
+    const stable = this.d.stableStart?.() ?? false;
+    if (
+      this.loaded &&
+      this.loaded.spec.id === m?.id &&
+      this.loaded.context === this.d.context() &&
+      this.loaded.stable === stable &&
+      !this.readingStart
+    )
       return Promise.resolve(this.loaded.target);
     // Another model or context than the one being got ready: that one's download or load stops first.
-    const key = `${m?.id}@${this.d.context()}`;
+    const key = `${m?.id}@${this.d.context()}@${stable}`;
     if (this.pending?.key !== key || this.pending.abort.signal.aborted) {
       const before = this.pending;
       before?.abort.abort();
@@ -718,6 +739,9 @@ export class LocalModel {
           throw new WordsError("The model file was damaged, so it was deleted. Choose the model again to download it.");
         }
       }
+      const stable = this.d.stableStart?.() ?? false;
+      const shared = stable && this.d.readStart && m.engine !== "ds4";
+      const template = shared && m.chatTemplate ? this.templateFile(m.chatTemplate) : undefined;
       const llama = await startLlama({
         binary,
         model: m,
@@ -726,6 +750,8 @@ export class LocalModel {
         slotsDir: join(this.dir, "slots"),
         runDir: this.d.runDir,
         pidFile: join(this.dir, "llama-server.pid"),
+        ...(template ? { chatTemplateFile: template } : {}),
+        ...(stable ? { stable } : {}),
       });
       if (signal.aborted) {
         llama.stop();
@@ -736,9 +762,10 @@ export class LocalModel {
         key: llama.key,
         slots: m.slots,
         ...(m.engine === "ds4" ? { ds4: ds4Fields(m) } : {}),
+        ...(shared ? { start: startName(m, context, template) } : {}),
         ...(m.vision ? { vision: true } : {}),
       };
-      this.loaded = { spec: m, context, llama, target };
+      this.loaded = { spec: m, context, stable, llama, target };
       this.lastUsed = this.now();
       void llama.exited.then(() => {
         if (this.stopping.has(llama) || this.loaded?.llama !== llama) return;
@@ -746,6 +773,21 @@ export class LocalModel {
         this.loaded = undefined;
         this.set("idle");
       });
+      if (target.start) {
+        // The first time for this model and its settings, chats wait (the model shows as loading) and then start from
+        // it; a start that changed since (an update, another template) is read again in the background. A failed read
+        // doesn't stop chats: they read the start themselves, and it's tried again at the next load.
+        if (existsSync(join(this.dir, "start", `${target.start}.bin`))) void this.readStart(true);
+        else {
+          this.readingStart = true;
+          try {
+            await this.readStart(false);
+          } finally {
+            this.readingStart = false;
+          }
+          signal.throwIfAborted();
+        }
+      }
       // A call waited for the load: it first reads KrewBot's whole prompt (minutes on a base chip), so the chat's
       // card says the model is loading until that call is done.
       this.set(this.gate.busy ? "loading" : "ready");
@@ -770,6 +812,27 @@ export class LocalModel {
       this.set("error");
       throw new Error(this.error, { cause: err });
     }
+  }
+
+  /** The shared start's read (the gate answers the hidden turn's call). */
+  private async readStart(background: boolean) {
+    const ok = await this.gate.readStart((marker) => this.d.readStart!(marker), background);
+    if (!ok && !background) log.info("the shared start wasn't read ahead; chats read it themselves");
+  }
+
+  /**
+   * After a chat's summary (when idle): its new start (the request its next turn sends, without that turn's message)
+   * read ahead into its own saved cache. False when it wasn't (not Run on this Mac with the shared start, or it gave way).
+   */
+  prefill(session: string, body: Record<string, unknown>): Promise<boolean> {
+    return this.loaded?.target.start ? this.gate.prefill(session, body) : Promise.resolve(false);
+  }
+
+  /** The list's chat template, in the models folder (named by its hash, so a new one is a new file and start). */
+  private templateFile(text: string) {
+    const file = join(this.dir, `template-${sha16(text)}.jinja`);
+    if (!existsSync(file)) writeFileSync(file, text);
+    return file;
   }
 
   /** Its SHA-256 is on the list's revoked list: it never loads, even kept. */
@@ -849,6 +912,9 @@ export class LocalModel {
     this.tick();
     if (!this.loaded) return;
     if (!this.d.active()) return this.unload();
+    // A re-read that gave way to a chat (or waited for power): again once nothing runs.
+    if (this.gate.stale && this.loaded.target.start && !this.gate.busy && !this.d.busy?.() && (this.d.mayWork ?? onPowerOrHalf)())
+      void this.readStart(true);
     const idleMs = this.now() - this.lastUsed;
     if (!this.d.keepLoaded() && !this.gate.busy && idleMs >= UNLOAD_AFTER_MS) {
       log.info("unloading the model after 10 minutes unused");
@@ -928,6 +994,25 @@ export function modelServerUrlProblem(url: string): string | undefined {
   const name = !v4 && !host.includes(":") && (host === "localhost" || host.endsWith(".local") || !host.includes("."));
   return privateV4 || privateV6 || name ? undefined : "Use https:// for a model server outside this machine or your home network.";
 }
+
+const sha16 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
+
+/**
+ * The shared start's name: the model and every llama-server setting that changes its cache (context, slots, sampling
+ * and reasoning, draft, chat template). The KV cache type and checkpoint count are llama-server's defaults, so they
+ * come with its build, which is in the saved start's key (gate.ts) with the start's bytes.
+ */
+const startName = (m: LocalModelSpec, context: number, template?: string) =>
+  sha16(JSON.stringify([m.sha256, context, m.slots, m.settings ?? null, m.reasoning ?? null, m.draft?.sha256 ?? null, template ?? null]));
+
+/** On power, or the battery above half (pmset); not a Mac: always. */
+export function onPowerOrHalf(): boolean {
+  if (process.platform !== "darwin") return true;
+  return powerOk(Bun.spawnSync([systemBin("pmset"), "-g", "batt"], { stdout: "pipe", stderr: "ignore" }).stdout.toString());
+}
+
+/** pmset -g batt's output: drawing from AC power, or the battery above 50% (no battery: a desktop Mac). */
+export const powerOk = (pmset: string) => pmset.includes("'AC Power'") || Number(pmset.match(/(\d+)%/)?.[1] ?? 100) > 50;
 
 /** The same file and context length. */
 const samePick = (p: Recommendation, f: Followed | undefined) => !!f && sameFile(p.model, f) && p.context === f.context;

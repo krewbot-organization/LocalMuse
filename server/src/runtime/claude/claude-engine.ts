@@ -1,4 +1,4 @@
-import { WORKER_NOTE } from "../../memory/instructions.ts";
+import { WORKER_DESCRIPTION, WORKER_NOTE, WORKERS_HOW_TO, workerBrief } from "../../memory/instructions.ts";
 import { once } from "node:events";
 import { LIMIT_WAIT_MS, limitFromClaudeError, limitFromClaudeEvent, type ModelLimit } from "../model-limit.ts";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
@@ -20,7 +20,7 @@ import { logger } from "../../core/log.ts";
 import { lowPriority } from "../../core/low-priority.ts";
 import { writeInside } from "../../core/no-links.ts";
 import { sha256Hex } from "../../core/ids.ts";
-import { readsUntrusted, type NeutralCall } from "../../permissions/guard.ts";
+import { krewbotCall, readsUntrusted, type NeutralCall } from "../../permissions/guard.ts";
 import type { SearchResult } from "../../search/web-search.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { heldSink } from "../held-sink.ts";
@@ -57,6 +57,8 @@ export const CLAUDE_TOOLS = [
   "Skill",
 ];
 const LEFT_OUT = ["mcp__krewbot__web_search"];
+/** The stable context's: those the agent used in tests (the same on OpenCode). */
+export const STABLE_CLAUDE_TOOLS = ["Bash", "Read", "Write", "Edit", "Grep", "WebFetch", "WebSearch", "Skill"];
 
 export interface ClaudeEngineOptions {
   /** The generated plugin folder holding the user's enabled skills (design §15). */
@@ -187,19 +189,21 @@ export class ClaudeEngine implements ModelRuntime {
       // No git-commit attribution note in each request: KrewBot isn't a coding tool (2026-11-30).
       settings: { attribution: false },
       // A bare run (friends.md): none of Claude Code's own tools, only our MCP tools.
-      tools: req.bare ? [] : req.live?.workers ? [...CLAUDE_TOOLS, "Agent"] : CLAUDE_TOOLS,
+      tools: req.bare ? [] : [...(req.stable ? STABLE_CLAUDE_TOOLS : CLAUDE_TOOLS), ...(req.live?.workers ? ["Agent"] : [])],
       disallowedTools: LEFT_OUT,
       // Workers: the usual instructions and the same model, in the background.
       ...(req.live?.workers && !req.bare
         ? {
             agents: {
               worker: {
-                description:
-                  "A background worker for a task likely to take more than a couple of minutes, or one part of a task that splits into independent parts. Give it a self-contained brief: the goal, the constraints, and what the user already said.",
-                prompt: `${req.systemPrompt}\n\n${WORKER_NOTE}`,
+                // The stable context: the workers' how-to is here, on the tool that starts one.
+                description: `${WORKER_DESCRIPTION}${req.stable ? `\n\n${WORKERS_HOW_TO}` : ""}`,
+                // The stable context: the chat's instructions and tools (its note opens its brief; preToolUse refuses
+                // it a worker of its own).
+                prompt: req.stable ? req.systemPrompt : `${req.systemPrompt}\n\n${WORKER_NOTE}`,
                 model: "inherit",
                 background: true,
-                disallowedTools: ["Agent"], // workers can't start workers
+                ...(req.stable ? {} : { disallowedTools: ["Agent"] }), // workers can't start workers
               },
             },
           }
@@ -212,7 +216,13 @@ export class ClaudeEngine implements ModelRuntime {
       permissionMode: "bypassPermissions" as const,
       allowDangerouslySkipPermissions: true,
       mcpServers: {
-        krewbot: { type: "http" as const, url: req.mcp.url, headers: { Authorization: `Bearer ${req.mcp.token}` }, alwaysLoad: true },
+        // The stable context: listed as they come (no tool search: ENABLE_TOOL_SEARCH), find_tools for the rest.
+        krewbot: {
+          type: "http" as const,
+          url: req.mcp.url,
+          headers: { Authorization: `Bearer ${req.mcp.token}` },
+          ...(req.stable ? {} : { alwaysLoad: true }),
+        },
       },
       includePartialMessages: true,
     };
@@ -237,6 +247,9 @@ export class ClaudeEngine implements ModelRuntime {
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
       DISABLE_AUTOUPDATER: "1",
       CLAUDE_AGENT_SDK_CLIENT_APP: "krewbot/0.1",
+      // The stable context: Claude Code's own tool search stays off (find_tools is ours), and the model proxy knows
+      // the chat by this header (its memory snapshot goes in first).
+      ...(req.stable ? { ENABLE_TOOL_SEARCH: "false", ANTHROPIC_CUSTOM_HEADERS: `x-krewbot-chat: ${req.chatId}` } : {}),
       ...this.opts.turnEnv?.(req.chatId),
       ...this.opts.extraEnv,
     };
@@ -293,7 +306,7 @@ export function toNeutralCall(tool: string, input: Record<string, unknown>, cwd:
     case "TaskStop":
       return { kind: "safe" };
   }
-  if (tool.startsWith("mcp__krewbot__")) return { kind: "krewbot", tool: tool.slice("mcp__krewbot__".length) };
+  if (tool.startsWith("mcp__krewbot__")) return krewbotCall(tool.slice("mcp__krewbot__".length), input);
   return { kind: "external", tool };
 }
 
@@ -325,8 +338,8 @@ function userMessage(req: TurnRequest): SDKUserMessage {
 
 /** What a process starts with that a later turn can't change in it. */
 function processKey(req: TurnRequest): string {
-  const { systemPrompt, model, cwd, mcp, modelEndpoint, sandboxProfile } = req;
-  return JSON.stringify([systemPrompt, model, cwd, mcp, modelEndpoint, sandboxProfile]);
+  const { systemPrompt, model, cwd, mcp, modelEndpoint, sandboxProfile, stable } = req;
+  return JSON.stringify([systemPrompt, model, cwd, mcp, modelEndpoint, sandboxProfile, ...(stable ? [stable] : [])]);
 }
 
 /** How long a stopped reply may take to end before its process is ended instead (a hung tool, a stuck turn). */
@@ -859,8 +872,24 @@ class Live {
     const w = input.agent_id ? this.running.get(input.agent_id)?.worker : undefined;
     const chatId = w?.chatId ?? req.chatId;
     const call = toNeutralCall(input.tool_name, input.tool_input as Record<string, unknown>, req.cwd);
+    // The stable context lists Agent for workers too (one tool list): they can't start workers.
+    if (w && input.tool_name === "Agent")
+      return {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: "Workers can't start workers: do it yourself.",
+        },
+      };
     const d = await (w?.guard ?? req.guard)({ chatId, toolCallId: input.tool_use_id, rawName: input.tool_name, call });
     if (d.decision === "allow") {
+      // The stable context: the worker note opens a worker's brief (its instructions are the chat's).
+      if (req.stable && input.tool_name === "Agent") {
+        const brief = input.tool_input as Record<string, unknown>;
+        const prompt = String(brief.prompt ?? "");
+        const updatedInput = { ...brief, prompt: req.briefWorker?.(prompt) ?? workerBrief(prompt) };
+        return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput } };
+      }
       if (!w && call.kind === "bash" && readsUntrusted(call)) this.fromOutside.add(input.tool_use_id);
       if (input.tool_name.startsWith("mcp__krewbot__")) {
         // Always set here, so a value the model wrote itself never reaches the server.

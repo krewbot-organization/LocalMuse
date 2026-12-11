@@ -7,7 +7,7 @@ import { randomToken, sha256Hex } from "../../core/ids.ts";
 import { readInside, writeInside } from "../../core/no-links.ts";
 import { logger } from "../../core/log.ts";
 import { lowPriority } from "../../core/low-priority.ts";
-import type { NeutralCall } from "../../permissions/guard.ts";
+import { krewbotCall, type NeutralCall } from "../../permissions/guard.ts";
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
@@ -16,8 +16,9 @@ import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, Turn
 import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
 import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
 import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
-import { WORKER_NOTE } from "../../memory/instructions.ts";
+import { WORKER_DESCRIPTION, WORKER_NOTE, WORKERS_HOW_TO, workerBrief } from "../../memory/instructions.ts";
 import { disclaimed } from "../disclaim.ts";
+import { memoryText, SUMMARY_NOTE } from "../stable-request.ts";
 
 const log = logger("opencode");
 
@@ -36,6 +37,8 @@ const SESSION_META = "ai.opencode/sessionID";
 // No "websearch": OpenCode's has no search service set up and failed beside KrewBot's web_search, which the Feed's
 // citations need anyway (2026-12-01). One search tool.
 export const BUILTIN_TOOLS = ["read", "write", "edit", "patch", "glob", "grep", "shell", "webfetch", "skill", "todowrite"];
+/** The stable context's: those the agent used in tests (the same on the Claude engine). */
+export const STABLE_BUILTIN_TOOLS = ["read", "write", "edit", "grep", "shell", "webfetch", "skill"];
 
 /**
  * OpenCode's own permission prompts are off: our guard plugin is the single gate (design §9). Code Mode's
@@ -59,11 +62,13 @@ const PERMISSIONS = [
  * own tools and, through hiddenTools, only its own KrewBot tools.
  */
 export function contextTools(
-  req: Pick<TurnRequest, "bare" | "hiddenTools" | "live">,
+  req: Pick<TurnRequest, "bare" | "hiddenTools" | "live" | "stable" | "workersListed">,
   worker = false,
 ): { builtin: string[]; hidden: string[] } {
+  // The stable context: a worker lists what its chat does (the guard refuses it a worker of its own).
+  const builtin = req.stable ? STABLE_BUILTIN_TOOLS : BUILTIN_TOOLS;
   return {
-    builtin: req.bare ? [] : !worker && req.live?.workers ? [...BUILTIN_TOOLS, "subagent"] : BUILTIN_TOOLS,
+    builtin: req.bare ? [] : (req.stable || !worker) && (req.live?.workers || req.workersListed) ? [...builtin, "subagent"] : builtin,
     hidden: (req.hiddenTools ?? []).map((t) => `krewbot_${t.replace(/[^a-zA-Z0-9_-]/g, "_")}`),
   };
 }
@@ -97,6 +102,8 @@ export interface OpenCodeEngineOptions {
   extraEnv?: Record<string, string>;
   /** A chat's environment for its shell commands (the browser-harness gate's address), as the Claude engine's. */
   turnEnv?: (chatId: string) => Record<string, string>;
+  /** The stable context: the chat's memory snapshot, when the chat is on it (the model proxy's, for keyless providers). */
+  memoryOf?: (chatId: string) => string | undefined;
   /**
    * A process of its own (apartFor): the owner's sign-in, handed over before each run (OpenCode keeps a ChatGPT
    * plan's sign-in in its own data folder, which this process doesn't share).
@@ -290,6 +297,12 @@ export class OpenCodeEngine implements ModelRuntime {
   private idleWaiters: Array<() => void> = [];
   /** Summaries asked for with compact(), by session: told when OpenCode ends one. */
   private compactions = new Map<string, (r: { ok: true; summary: string } | { ok: false; error: string }) => void>();
+  /** Sessions being compacted, by the chat they are (chatOfSession). */
+  private compacting = new Map<string, string>();
+  /** Sessions OpenCode is summarizing on its own (a full context mid-turn), from its compaction hook to the summary's end. */
+  private summarizing = new Set<string>();
+  /** An idle compaction's request, by session: its summary request starts as the chat's turns do. */
+  private compactReqs = new Map<string, TurnRequest>();
   /** Turns using the process, from the moment they have it (before their session is set up) to their end. */
   private busy = 0;
   private mcpUpstream = "";
@@ -658,17 +671,44 @@ export class OpenCodeEngine implements ModelRuntime {
     }
     // Counted as a turn: no other one restarts the process under it.
     this.busy++;
+    // Its summary is the chat's: the model proxy gives it the chat's memory snapshot (the stable context).
+    if (req.stable) {
+      this.compacting.set(sessionID, req.chatId);
+      this.compactReqs.set(sessionID, req);
+    }
+    // Stopped (an idle compaction a person's message interrupts): OpenCode stops it, and it ends as not done.
+    const onAbort = () => {
+      void oc.client.session.interrupt({ sessionID }).catch(() => {});
+      this.compactions.get(sessionID)?.({ ok: false, error: "Cancelled" });
+    };
+    req.signal.addEventListener("abort", onAbort);
     try {
       const done = new Promise<{ ok: true; summary: string } | { ok: false; error: string }>((r) => this.compactions.set(sessionID, r));
+      if (req.signal.aborted) onAbort();
       await oc.client.session.compact({ sessionID });
       return await Promise.race([done, oc.proc.exited.then(() => ({ ok: false as const, error: "OpenCode stopped" }))]);
     } catch (err) {
       return { ok: false, error: describeError(err) };
     } finally {
+      req.signal.removeEventListener("abort", onAbort);
+      this.compacting.delete(sessionID);
+      this.compactReqs.delete(sessionID);
       this.compactions.delete(sessionID);
       this.busy--;
       if (this.busy === 0) for (const r of this.idleWaiters.splice(0)) r();
     }
+  }
+
+  /** Whether OpenCode is summarizing the session now (its compaction goes without the memory message). */
+  isCompacting(session: string): boolean {
+    return this.compacting.has(session) || this.summarizing.has(session);
+  }
+
+  chatOfSession(session: string): string | undefined {
+    const turn = this.turns.get(session);
+    // A chat's own turns on the stable context (its workers' too): never a background pass's (memory, titles, check-in…).
+    if (turn) return turn.req.stable ? turn.req.chatId : undefined;
+    return this.compacting.get(session);
   }
 
   /** The chat was deleted: its reply and its workers stop. */
@@ -817,8 +857,7 @@ export class OpenCodeEngine implements ModelRuntime {
         [WORKER_AGENT]: {
           system: AGENT_SYSTEM,
           mode: "subagent",
-          description:
-            "A background worker for a task likely to take more than a couple of minutes, or one part of a task that splits into independent parts. Give it a self-contained brief: the goal, the constraints, and what the user already said.",
+          description: WORKER_DESCRIPTION,
         },
       },
     };
@@ -1110,6 +1149,7 @@ export class OpenCodeEngine implements ModelRuntime {
       if (e.data.parentID) this.workerFor(sessionId, e.data.parentID, e.data.title);
       return;
     }
+    if (e.type === "session.compaction.ended" || e.type === "session.compaction.failed") this.summarizing.delete(sessionId);
     const compaction = this.compactions.get(sessionId);
     if (compaction && e.type === "session.compaction.ended") compaction({ ok: true, summary: e.data.text.trim() });
     if (compaction && e.type === "session.compaction.failed") compaction({ ok: false, error: e.data.error.message });
@@ -1321,22 +1361,43 @@ export class OpenCodeEngine implements ModelRuntime {
     if (req.headers.get("x-krewbot-bridge") !== this.bridgeSecret) return new Response("forbidden", { status: 403 });
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     let turn = typeof body.sessionID === "string" ? this.turns.get(body.sessionID) : undefined;
+    // OpenCode is about to summarize the session (its compaction hook): it starts as the turns do, with the summary note.
+    const summary = url.pathname === "/context" && body.compaction === true && typeof body.sessionID === "string";
+    if (summary) this.summarizing.add(body.sessionID as string);
+    const compactReq = typeof body.sessionID === "string" ? this.compactReqs.get(body.sessionID) : undefined;
+    if (!turn && compactReq) turn = { req: compactReq } as unknown as ActiveTurn;
     switch (url.pathname) {
       case "/guard":
         return Response.json(await this.guard(body as unknown as GuardCall));
-      case "/context":
+      case "/context": {
         // A worker's first request can come before its creation event: ask OpenCode whose child it is.
         if (!turn && typeof body.sessionID === "string" && this.chats.size) {
           const s = await this.running?.client.session.get({ sessionID: body.sessionID }).catch(() => undefined);
           if (s?.parentID) turn = this.workerFor(body.sessionID, s.parentID, s.title);
         }
         // A request with no KrewBot turn behind it gets no instructions and no tools.
-        if (!turn) return Response.json({});
+        const memory = this.memoryOf(body.sessionID);
+        // The summary note, where the bridge adds the memory message (a provider the model proxy doesn't see).
+        const note = summary && memory ? { note: SUMMARY_NOTE } : {};
+        if (!turn) return Response.json(memory ? { memory, ...note } : {});
         return Response.json({
-          // A worker: the usual instructions plus the worker note, and no workers of its own.
-          system: turn.worker ? `${turn.req.systemPrompt}\n\n${WORKER_NOTE}` : turn.req.systemPrompt,
+          ...(memory ? { memory, ...note } : {}),
+          // A worker: the usual instructions plus the worker note, and no workers of its own. On the stable context its
+          // instructions are the chat's (its note opens its brief).
+          system: turn.worker && !turn.req.stable ? `${turn.req.systemPrompt}\n\n${WORKER_NOTE}` : turn.req.systemPrompt,
           ...contextTools(turn.req, !!turn.worker),
+          ...(turn.req.stable
+            ? {
+                stable: true,
+                describe: Object.fromEntries(
+                  Object.entries(turn.req.descriptions ?? {}).map(([n, d]) => [`krewbot_${n.replace(/[^a-zA-Z0-9_-]/g, "_")}`, d]),
+                ),
+                // The workers' how-to, on the tool that starts one.
+                extend: { subagent: WORKERS_HOW_TO },
+              }
+            : {}),
         });
+      }
       case "/after": {
         const hint = turn && typeof body.output === "string" ? turn.req.afterShell?.(body.output) : undefined;
         return Response.json({ hint: hint ?? null });
@@ -1353,12 +1414,31 @@ export class OpenCodeEngine implements ModelRuntime {
     return new Response("not found", { status: 404 });
   }
 
-  private async guard(
-    c: GuardCall,
-  ): Promise<{ allow: boolean; reason?: string; command?: string; env?: Record<string, string>; run?: string; mask?: string[] }> {
+  /**
+   * The stable context's memory message for a provider OpenCode reaches itself (keyless): the model proxy, which adds
+   * it for every other provider, never sees those requests, so the guard plugin adds it.
+   */
+  private memoryOf(session: unknown): string | undefined {
+    if (typeof session !== "string" || !PROVIDERS[this.opts.provider()!]?.keyless) return undefined;
+    const chatId = this.chatOfSession(session);
+    const memory = chatId ? this.opts.memoryOf?.(chatId) : undefined;
+    return memory === undefined ? undefined : memoryText(memory);
+  }
+
+  private async guard(c: GuardCall): Promise<{
+    allow: boolean;
+    reason?: string;
+    command?: string;
+    env?: Record<string, string>;
+    run?: string;
+    mask?: string[];
+    prompt?: string;
+  }> {
     const turn = this.turns.get(c.sessionID);
     if (!turn) return { allow: false, reason: "No KrewBot turn is running for this session" };
     await turn.envReady;
+    // The stable context lists it for workers too (one tool list): they can't start workers.
+    if (c.tool === "subagent" && turn.worker) return { allow: false, reason: "Workers can't start workers: do it yourself." };
     let d: GuardDecision;
     try {
       // A worker's call acts for its chat.
@@ -1377,6 +1457,11 @@ export class OpenCodeEngine implements ModelRuntime {
       // Its child session shows up next: the brief goes with it (OpenCode adds its own first line to the prompt).
       const a = (c.args ?? {}) as Record<string, unknown>;
       this.chats.get(c.sessionID)?.briefs.push({ title: String(a.description ?? ""), brief: String(a.prompt ?? "") });
+      // The stable context: the worker note opens its brief (its instructions are the chat's).
+      if (turn.req.stable) {
+        const brief = String(a.prompt ?? "");
+        return { allow: true, prompt: turn.req.briefWorker?.(brief) ?? workerBrief(brief) };
+      }
     }
     // A plain send runs on the server's side (plain-run.ts): the plugin gets only the command that prints its masked
     // result, never a value. In the call's folder (its workdir, as OpenCode's shell resolves it).
@@ -1472,7 +1557,7 @@ export function toNeutralCall(tool: string, input: Record<string, unknown>, cwd:
     case "invalid":
       return { kind: "safe" };
   }
-  if (tool.startsWith("krewbot_")) return { kind: "krewbot", tool: tool.slice("krewbot_".length) };
+  if (tool.startsWith("krewbot_")) return krewbotCall(tool.slice("krewbot_".length), input);
   return { kind: "external", tool };
 }
 

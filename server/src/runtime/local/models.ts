@@ -41,6 +41,11 @@ export interface LocalModelSpec {
   /** llama-server only: its MTP draft model (a separate GGUF), for speculative decoding; downloaded and checked like a part. */
   draft?: DraftModel;
   /**
+   * llama-server only: a chat template in place of the one in the GGUF (--chat-template-file), e.g. without a line that
+   * changes every day, so every chat starts with the same bytes and its saved start can be reused.
+   */
+  chatTemplate?: string;
+  /**
    * llama-server only: how it's placed on Macs with more memory than the smallest it's for: the entry with the biggest
    * `minMemoryGB` this Mac reaches replaces `settings.cpuMoeLayers` and `gpuBytes` (`placed`).
    */

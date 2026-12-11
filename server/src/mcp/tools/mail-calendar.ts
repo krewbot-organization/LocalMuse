@@ -322,6 +322,7 @@ function writeAccountOrFirstMatch(r: Account[] | ToolResult): Account | ToolResu
 }
 
 function noAccounts(what: "mail" | "calendar", apps: string[]): ToolResult {
+  // Plain answers, not failures: the app marks errors, and "connect it first" is the expected reply.
   // These tools read IMAP/CalDAV accounts; Gmail, Google Calendar and Outlook are apps (2026-11-15).
   if (apps.length)
     return {
@@ -331,11 +332,9 @@ function noAccounts(what: "mail" | "calendar", apps: string[]): ToolResult {
         `Next: call find_tools (in your tool list as find_tools, krewbot_find_tools or mcp__krewbot__find_tools) with query "${apps[0]} ${what === "mail" ? "fetch emails" : "list events"}", then call what it finds with run_tool.`,
         `Don't use the browser or web fetch for ${apps.join(" or ")}. If find_tools isn't in your tool list, tell the user to send the message again.`,
       ].join(" "),
-      isError: true,
     };
   return {
     text: `No ${what === "mail" ? "mail" : "calendar"} account is connected. The user can connect ${what === "mail" ? "Gmail or Outlook" : "Google Calendar or Outlook"} as an app (connector_request), or an iCloud, Yahoo or other IMAP account in Settings → Connections.`,
-    isError: true,
   };
 }
 

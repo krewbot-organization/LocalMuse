@@ -180,6 +180,9 @@ export class Settings {
       fastModel: opts.fastModel?.trim() ?? "",
       // Kept only when given, like the other two: a model of another provider wouldn't run on this one.
       ...(opts.voiceModel?.trim() ? { voiceModel: opts.voiceModel.trim() } : {}),
+      // The context layout isn't the model's: choosing a model keeps it.
+      ...(this.file.value.model?.stableContext !== undefined ? { stableContext: this.file.value.model.stableContext } : {}),
+      ...(this.file.value.model?.contextTools ? { contextTools: this.file.value.model.contextTools } : {}),
     };
     const same = JSON.stringify(this.file.value.model ?? {}) === JSON.stringify(model);
     this.file.update((d) => void (d.model = model));
@@ -204,6 +207,11 @@ export class Settings {
     else await this.secrets.delete(TAVILY_KEY);
     kvSet(this.db, "search.tavily", key ? "1" : "");
     this.changed();
+  }
+
+  /** New chats get the stable model context (settings.json model.stableContext). */
+  get stableContext(): boolean {
+    return this.file.value.model?.stableContext ?? false;
   }
 
   /** How long a chat's engine process stays open after its last reply. */

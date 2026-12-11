@@ -242,6 +242,24 @@ export function dataLinks(call: NeutralCall): URL[] {
   }
 }
 
+/**
+ * Our tool's bare name as the model wrote it: without the engines' prefixes (`mcp__krewbot__`, OpenCode's `krewbot_`;
+ * krewbot_status is a name of its own).
+ */
+export function bareTool(name: string): string {
+  const n = name.replace(/^mcp__krewbot__/, "");
+  return n.startsWith("krewbot_") && n !== "krewbot_status" ? n.slice("krewbot_".length) : n;
+}
+
+/**
+ * One of our tools, called directly or through run_tool: a run_tool call is checked as the tool it runs, so every
+ * check keyed by a tool's name (background passes' allow-lists, approvals) sees that tool.
+ */
+export function krewbotCall(tool: string, input: Record<string, unknown> | undefined): NeutralCall {
+  const inner = tool === "run_tool" ? input?.name : undefined;
+  return { kind: "krewbot", tool: typeof inner === "string" && inner ? bareTool(inner) : tool };
+}
+
 /** A stable key for "this exact call", used to let an approved call through once. */
 export function callKey(call: NeutralCall): string {
   return JSON.stringify(call);

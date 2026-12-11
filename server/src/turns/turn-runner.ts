@@ -1,4 +1,4 @@
-import { WORKER_NOTE } from "../memory/instructions.ts";
+import { WORKER_NOTE, workerBrief } from "../memory/instructions.ts";
 import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { stopProcesses, treeOf } from "./process-tree.ts";
@@ -47,9 +47,11 @@ import { friendlyToolName, toolSummary, truncate } from "./tool-display.ts";
 import type { ModelEndpoint } from "../runtime/model-access.ts";
 import { limitMessage, type ModelLimit } from "../runtime/model-limit.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
+import { neutralise } from "../runtime/stable-request.ts";
 import type { Telemetry } from "../telemetry/telemetry.ts";
 import { traced, type TurnTraceInfo } from "../telemetry/turn-trace.ts";
-import type { TurnResult, Usage } from "../telemetry/usage.ts";
+import { tokensOf, type TurnResult, type Usage } from "../telemetry/usage.ts";
+import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS } from "../memory/snapshot.ts";
 import type { MadeItem } from "../chats/made.ts";
 
 const log = logger("turns");
@@ -66,7 +68,15 @@ const PERSIST_EVERY_MS = 750;
 /** Everything a turn needs from the environment, resolved fresh for each turn. */
 export interface TurnEnvironment {
   runtime(): ModelRuntime | undefined;
-  systemPrompt(): string;
+  /** The chat's instructions (a chat on the stable context gets its own kind). */
+  systemPrompt(chatId?: string): string;
+  /**
+   * Whether the chat is on the stable context (settings.json model.stableContext): a chat that starts while it's on
+   * joins it (its memory snapshot is taken then); one started before keeps the old layout.
+   */
+  stable?(chatId: string): boolean;
+  /** On the stable context: the memory changes since the snapshot the chat (or a worker's chat) reads, as notes. */
+  memoryChanges?(chatId: string): string[];
   model(): string | undefined;
   /** What answers a message said on a voice call (alpha voiceCalls); undefined: the chats' model. */
   voiceModel?(): string | undefined;
@@ -87,7 +97,11 @@ export interface TurnEnvironment {
   /** How long scheduled results wait to go to a chat's agent together; default a minute. */
   resultWindowMs?(): number;
   /** Other things the agent should hear at the start of its next turn in a chat, by heading. */
-  agentNotes?(chatId: string): Array<{ heading: string; notes: string[] }>;
+  /**
+   * `untrusted`: written by others (friends' assistants, websites, Ideas): on the stable context these go before the
+   * person's words, KrewBot's own facts after. `asker`: whose turn it is.
+   */
+  agentNotes?(chatId: string, asker?: string): Array<{ heading: string; notes: string[]; untrusted?: boolean }>;
   /**
    * The guests' accounts here (hosted; undefined otherwise): nothing of one no longer here runs (a resumed or queued
    * message or note, a wake with their worker's result, an approval of theirs someone else approved).
@@ -122,7 +136,7 @@ export interface TurnEnvironment {
   /** A user message came with the device's time zone (valid): remembered for the check-ins. */
   sawTimeZone?(timeZone: string): void;
   /** A user message came from a device of this platform: the setup steps follow the device the user is on. */
-  sawPlatform?(platform: Platform): void;
+  sawPlatform?(platform: Platform, asker: string): void;
   /**
    * Stuck-task detection (turns/stuck.ts): on when `on()` says so (hosted). Tests shorten the times and stand
    * in for the CPU reading.
@@ -197,6 +211,10 @@ export interface HiddenTurn {
    * the engine that made it (`HiddenTurnResult.engine`).
    */
   resume?: { engine: string; sessionId: string };
+  /** Sent as a chat turn's request is (its tools too): the shared start's read (runtime/local/gate.ts). */
+  asChat?: boolean;
+  /** With asChat: as a chat on the stable context (its instructions are `systemPrompt`, its tools the fixed list). */
+  stable?: boolean;
   signal?: AbortSignal;
 }
 
@@ -297,6 +315,8 @@ export class TurnRunner {
   private ownerTurns = new Map<string, string>();
   /** Engine sessions' chats, as their turns said (the local model's queue names calls by session). */
   private sessionChats = new Map<string, string>();
+  /** Idle compactions under way, by chat (compactIdle). */
+  private idleCompactions = new Map<string, AbortController>();
   /** Why a chat's running turn was stopped, shown on its reply instead of "Stopped". */
   private stopNotes = new Map<string, string>();
   private shuttingDown = false;
@@ -348,7 +368,9 @@ export class TurnRunner {
     if (!parts.length) throw new Error("Empty message");
     const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId, asker, ideaId);
     if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
-    if (platform) this.env.sawPlatform?.(platform);
+    if (platform) this.env.sawPlatform?.(platform, asker);
+    // A person's message: an idle compaction of this chat under way stops (tried again later).
+    this.idleCompactions.get(chatId)?.abort();
     this.enqueue(chatId, { kind: "user", message, timeZone, asker, ...(via ? { via } : {}) });
     return message;
   }
@@ -441,13 +463,13 @@ export class TurnRunner {
   }
 
   /** The chat's open process's token: kept while it's open, with this turn's time zone and id. */
-  private openToken(engine: string, chatId: string, timeZone: string): string {
+  private openToken(engine: string, chatId: string, timeZone: string, stable?: boolean): string {
     const open = this.open.get(`${engine} ${chatId}`);
     if (open) {
       this.mcp.renewToken(open.token, timeZone);
       return open.token;
     }
-    const token = this.mcp.issueToken({ chatId, timeZone });
+    const token = this.mcp.issueToken({ chatId, timeZone, ...(stable ? { stable } : {}) });
     this.open.set(`${engine} ${chatId}`, { token, release: this.env.hold?.(`chat ${chatId} open`) ?? (() => {}) });
     return token;
   }
@@ -633,9 +655,11 @@ export class TurnRunner {
       },
       generation: (g) => this.env.usage?.generation(runtime.engine, g, undefined, t.source),
     });
+    const stable = !!(t.asChat && t.stable);
     const mcpToken = this.mcp.issueToken({
       chatId: t.chatId,
       timeZone: t.timeZone,
+      ...(stable ? { stable } : {}),
       ...(t.passId ? { turnId: t.passId } : {}),
       ...(t.onlyTools ? { only: t.onlyTools } : {}),
       ...(t.krewbotTools ? { krewbotTools: t.krewbotTools } : {}),
@@ -658,18 +682,21 @@ export class TurnRunner {
               systemPrompt: t.systemPrompt ?? this.env.systemPrompt(),
               model: t.model,
               cwd: t.cwd ?? this.env.cwd,
-              mcp: { url: this.env.mcpUrl, token: mcpToken },
+              mcp: { url: this.env.mcpUrl, token: mcpToken, ...(stable ? { listed: this.mcp.listedNames(t.chatId, true) } : {}) },
+              ...(stable ? { stable, descriptions: this.mcp.stableDescriptions() } : {}),
               // A friend session (onlyTools) lists only its own tools. An engine with one catalog connection
               // (OpenCode) switches every other tool off for the turn.
               ...(t.onlyTools
                 ? { bare: true, hiddenTools: this.mcp.catalogExcept(t.onlyTools) }
                 : {
                     // A pass's own tools (passOnly) stay on for the pass that names them.
-                    hiddenTools: [...this.mcp.hiddenFor(t.chatId), ...(t.krewbotTools ? this.mcp.notIn(t.krewbotTools) : [])].filter(
-                      (n) => !t.krewbotTools?.has(n),
-                    ),
+                    hiddenTools: [
+                      ...this.mcp.hiddenFor(t.chatId, stable),
+                      ...(t.krewbotTools ? this.mcp.notIn(t.krewbotTools) : []),
+                    ].filter((n) => !t.krewbotTools?.has(n)),
                   }),
               ...(t.stateDir ? { stateDir: t.stateDir } : {}),
+              ...(t.asChat ? { workersListed: true } : {}),
               ...(t.resume ? { sessionId: t.resume.sessionId } : {}),
               modelEndpoint: this.env.modelEndpoint(),
               sandboxProfile: t.sandboxProfile ? t.sandboxProfile() : this.env.sandboxProfile(),
@@ -772,7 +799,7 @@ export class TurnRunner {
       toolStarted: (t) => {
         w.watch.toolStarted(
           t.toolCallId,
-          `${friendlyToolName(t.rawName, (n) => this.mcp.title(n))}: ${toolSummary(t.rawName, t.input)}`,
+          `${friendlyToolName(t.rawName, (n) => this.mcp.title(n), t.input)}: ${toolSummary(t.rawName, t.input)}`,
           Date.now(),
         );
         sink.toolStarted(t);
@@ -1130,22 +1157,56 @@ export class TurnRunner {
   async compact(chatId: string): Promise<void> {
     // A reply under way first: its turn would record the same summary again.
     await this.idle(chatId);
+    await this.compactNow(chatId, new AbortController().signal);
+  }
+
+  /**
+   * Idle compaction (the stable context): the chat is compacted in the background while nothing runs in it, the chat
+   * held meanwhile (a message waits for it). A person's message stops it (send); it's tried again later. Whether it ran.
+   */
+  async compactIdle(chatId: string): Promise<boolean> {
+    if (this.running.has(chatId) || this.queues.get(chatId)?.length || this.frozen || this.shuttingDown) return false;
+    if (this.chats.workers().some((w) => w.chatId === chatId && w.state === "running")) return false;
+    const ctl = new AbortController();
+    this.running.set(chatId, ctl);
+    this.idleCompactions.set(chatId, ctl);
+    try {
+      await this.compactNow(chatId, ctl.signal);
+      return !ctl.signal.aborted;
+    } catch (err) {
+      if (!ctl.signal.aborted) log.warn("idle compaction failed", { chatId, error: String(err) });
+      return false;
+    } finally {
+      this.idleCompactions.delete(chatId);
+      this.running.delete(chatId);
+      // What came meanwhile runs now.
+      if (this.queues.get(chatId)?.length) void this.drain(chatId);
+      else {
+        for (const r of this.idleWaiters.get(chatId) ?? []) r();
+        this.idleWaiters.delete(chatId);
+      }
+    }
+  }
+
+  private async compactNow(chatId: string, signal: AbortSignal): Promise<void> {
     const runtime = this.env.runtime();
     const sessionId = runtime && this.chats.engineSession(chatId, runtime.engine);
     if (!runtime?.compact || !sessionId) return;
+    const stable = this.env.stable?.(chatId) ?? false;
     const r = await runtime.compact({
       chatId,
       sessionId,
       prompt: "",
       images: [],
-      systemPrompt: this.env.systemPrompt(),
+      systemPrompt: this.env.systemPrompt(chatId),
+      ...(stable ? { stable } : {}),
       model: this.env.model(),
       cwd: this.env.cwd,
       mcp: { url: this.env.mcpUrl, token: "" },
       modelEndpoint: this.env.modelEndpoint(),
       sandboxProfile: this.env.sandboxProfile(),
       guard: async () => ({ decision: "deny", reason: "Only summarizing" }),
-      signal: new AbortController().signal,
+      signal,
     });
     if (!r.ok) throw new Error(r.error);
     if (r.summary) this.chats.addCheckpoint(chatId, runtime.engine, r.summary);
@@ -1376,6 +1437,7 @@ export class TurnRunner {
     const runtime = this.env.runtime();
     const open = runtime && this.open.get(`${runtime.engine} ${chatId}`);
     if (!runtime || !open || !this.chats.exists(chatId)) return;
+    const stable = this.env.stable?.(chatId) ?? false;
     // Its reply appears only if there's one to take.
     let stream: ReplyStream | undefined;
     const out = () =>
@@ -1401,10 +1463,11 @@ export class TurnRunner {
             chatId,
             prompt: "",
             images: [],
-            systemPrompt: this.env.systemPrompt(),
+            systemPrompt: this.env.systemPrompt(chatId),
+            ...(stable ? { stable, descriptions: this.mcp.stableDescriptions(), briefWorker: this.briefWorker(chatId) } : {}),
             model: this.env.model(),
             cwd: this.env.cwd,
-            mcp: { url: this.env.mcpUrl, token: open.token, listed: this.mcp.listedNames(chatId) },
+            mcp: { url: this.env.mcpUrl, token: open.token, listed: this.mcp.listedNames(chatId, stable) },
             modelEndpoint: this.env.modelEndpoint(),
             sandboxProfile: this.env.sandboxProfile(),
             guard: (g) => (gone ? Promise.resolve({ decision: "deny", reason: GONE_REASON }) : this.guard(g, out())),
@@ -1459,9 +1522,10 @@ export class TurnRunner {
     // outside (as it did live).
     if (items.some((i) => i.kind === "system" && (i.resumed || i.result) && RESULT_NOTE.test(textOf(i.message))))
       this.approvals.readUntrusted(chatId);
+    const stable = this.env.stable?.(chatId) ?? false;
     let prompt: string, images: ImageInput[];
     try {
-      ({ prompt, images } = this.buildPrompt(chatId, items, timeZone));
+      ({ prompt, images } = this.buildPrompt(chatId, items, timeZone, stable));
     } catch (err) {
       // Reading or copying an attachment failed: the reply says so instead of streaming forever.
       log.warn("couldn't build the prompt", { chatId, error: String(err) });
@@ -1489,13 +1553,18 @@ export class TurnRunner {
     // The go-aheads this turn's person now has start their minutes (approvals.ts GRANT_TTL_MS).
     this.approvals.pickedUp(chatId);
     // A process that outlives the turn keeps its token (its MCP header can't change): one per open process.
-    const turnToken = runtime.live ? undefined : this.mcp.issueToken({ chatId, timeZone });
+    const turnToken = runtime.live ? undefined : this.mcp.issueToken({ chatId, timeZone, ...(stable ? { stable } : {}) });
     const mcpFor = () => ({
       url: this.env.mcpUrl,
-      token: turnToken ?? this.openToken(runtime.engine, chatId, timeZone),
-      listed: this.mcp.listedNames(chatId),
+      token: turnToken ?? this.openToken(runtime.engine, chatId, timeZone, stable),
+      listed: this.mcp.listedNames(chatId, stable),
     });
     const stream = new ReplyStream(reply, this.chats, this.events, (n) => this.mcp.title(n));
+    // The gap since the chat's last model call, beside what this turn's calls read from the provider's cache: whether
+    // the cache outlives the gaps people leave (logged per turn, and on its trace).
+    const lastCall = this.env.usage?.context(chatId)?.updatedAt;
+    const gapS = lastCall === undefined ? undefined : Math.round((Date.now() - lastCall) / 1000);
+    const cache = { read: 0, write: 0, input: 0 };
     // Each model call runs under its own stop, so the silence rule can end one and try it again (SILENT_RETRIES);
     // Stop and the stuck rule end the turn as before.
     let attemptCtl = new AbortController();
@@ -1512,7 +1581,13 @@ export class TurnRunner {
         this.env.usage?.compacted(chatId, runtime.engine);
         this.env.compacted?.(chatId);
       },
-      generation: (g) => this.env.usage?.generation(runtime.engine, g, chatId),
+      generation: (g) => {
+        const t = tokensOf(g);
+        cache.read += t.cacheRead;
+        cache.write += t.cacheWrite;
+        cache.input += t.input;
+        this.env.usage?.generation(runtime.engine, g, chatId);
+      },
       compactsAt: (n) => this.env.usage?.compactsAt(chatId, n),
       session: (id) => {
         this.sessionChats.set(id, chatId);
@@ -1530,14 +1605,20 @@ export class TurnRunner {
     try {
       const base = {
         chatId,
-        prompt,
+        // The stable context: a worker's instructions are the chat's, its note opens its brief (its first message).
+        prompt: stable && worker && !this.chats.engineSession(chatId, runtime.engine) ? this.briefWorker(chatId)(prompt) : prompt,
         images,
         // A scheduled task's own session is a worker: told so, and it can't start workers.
-        systemPrompt: worker ? `${this.env.systemPrompt()}\n\n${WORKER_NOTE}` : this.env.systemPrompt(),
+        systemPrompt: stable
+          ? this.env.systemPrompt(chatId)
+          : worker
+            ? `${this.env.systemPrompt()}\n\n${WORKER_NOTE}`
+            : this.env.systemPrompt(),
+        ...(stable ? { stable, descriptions: this.mcp.stableDescriptions(), briefWorker: this.briefWorker(chatId) } : {}),
         // Said on a voice call: the voice calls' model when one is chosen (owner, 2026-12-02).
         model: (items.some((i) => i.kind === "user" && i.via === "call") && this.env.voiceModel?.()) || this.env.model(),
         cwd: this.env.cwd,
-        hiddenTools: this.mcp.hiddenFor(chatId),
+        hiddenTools: this.mcp.hiddenFor(chatId, stable),
         modelEndpoint: this.env.modelEndpoint(),
         sandboxProfile: this.env.sandboxProfile(),
         afterShell: this.afterShell(),
@@ -1558,6 +1639,7 @@ export class TurnRunner {
             ? asked.map((i) => textOf(i.message)).join("\n\n")
             : `[system] ${items.map((i) => textOf(i.message)).join("\n")}`,
           tags: [chat.kind === "main" ? "main-chat" : "side-chat", ...(asked.length ? [] : ["system"])],
+          ...(gapS !== undefined ? { metadata: { turnGapS: String(gapS) } } : {}),
         }),
         sink,
         async (traceSink) => {
@@ -1599,6 +1681,15 @@ export class TurnRunner {
       );
       this.env.usage?.turn(runtime.engine, resultOf(outcome, !!(watched?.stuckOn || watched?.silent)), (Date.now() - started) / 1000);
       counted = true;
+      log.info("turn cache", {
+        chatId,
+        provider: this.env.traceContext?.().provider,
+        gapS,
+        coldAfterS: (runtime.engine === "claude" ? CLAUDE_CACHE_IDLE_MS : CACHE_IDLE_MS) / 1000,
+        cacheRead: cache.read,
+        cacheWrite: cache.write,
+        input: cache.input,
+      });
       outcome = this.limited(outcome);
       for (const skill of this.env.skillNames?.() ?? []) {
         if (!skillsBefore.has(skill)) this.chats.addMessage(chatId, "system", [{ type: "card", card: "skill_created", skill }]);
@@ -1820,18 +1911,27 @@ export class TurnRunner {
   }
 
   /** A turn's trace: its name, the tags and metadata every trace carries, and the turn's own. */
-  private traceInfo(name: string, engine: string, turn: { sessionId?: string; input: unknown; tags: string[] }): TurnTraceInfo {
+  private traceInfo(
+    name: string,
+    engine: string,
+    turn: { sessionId?: string; input: unknown; tags: string[]; metadata?: Record<string, string> },
+  ): TurnTraceInfo {
     const ctx = this.env.traceContext?.() ?? { version: "unknown" };
     return {
       name,
       ...(turn.sessionId ? { sessionId: turn.sessionId } : {}),
       input: turn.input,
       tags: [name, `engine:${engine}`, ...(ctx.provider ? [`provider:${ctx.provider}`] : []), ...turn.tags],
-      metadata: { engine, version: ctx.version, ...(ctx.provider ? { provider: ctx.provider } : {}) },
+      metadata: { engine, version: ctx.version, ...(ctx.provider ? { provider: ctx.provider } : {}), ...turn.metadata },
     };
   }
 
-  private buildPrompt(chatId: string, items: MessageItem[], tz: string): { prompt: string; images: ImageInput[] } {
+  /** A worker's first message on the stable context: the note, the memory changes since its chat's snapshot, the brief. */
+  private briefWorker(chatId: string) {
+    return (brief: string) => workerBrief(brief, this.env.memoryChanges?.(chatId) ?? []);
+  }
+
+  private buildPrompt(chatId: string, items: MessageItem[], tz: string, stable = false): { prompt: string; images: ImageInput[] } {
     const chat = this.chats.get(chatId);
     const images: ImageInput[] = [];
     const context: string[] = [];
@@ -1873,8 +1973,12 @@ export class TurnRunner {
       );
     const notes = this.approvals.takeAgentNotes(chatId);
     if (notes.length) context.push("Approval updates:\n" + notes.map((n) => `- ${n}`).join("\n"));
-    for (const extra of this.env.agentNotes?.(chatId) ?? []) {
-      if (extra.notes.length) context.push(`${extra.heading}:\n` + extra.notes.map((n) => `- ${n}`).join("\n"));
+    // The stable context: what others wrote goes before the person's words, KrewBot's own facts after them.
+    const others: string[] = [];
+    const asker = items.map(personOf).findLast((a) => a !== undefined);
+    for (const extra of this.env.agentNotes?.(chatId, asker) ?? []) {
+      if (extra.notes.length)
+        (stable && extra.untrusted ? others : context).push(`${extra.heading}:\n` + extra.notes.map((n) => `- ${n}`).join("\n"));
     }
 
     const body: string[] = [];
@@ -1891,6 +1995,7 @@ export class TurnRunner {
       body.push(item.kind === "system" ? `[KrewBot] ${lines.join("\n")}` : lines.join("\n"));
     }
     const note = `<context>\n${context.join("\n\n")}\n</context>`;
+    if (stable) return { prompt: stableLayout(others, body.join("\n\n"), context, this.env.notesLast?.()), images };
     return { prompt: this.env.notesLast?.() ? `${body.join("\n\n")}\n\n${note}` : `${note}\n\n${body.join("\n\n")}`, images };
   }
 
@@ -1995,7 +2100,7 @@ class ReplyStream {
     const part: ToolPart = {
       type: "tool",
       toolCallId: id,
-      name: friendlyToolName(rawName, (n) => this.titles(n)),
+      name: friendlyToolName(rawName, (n) => this.titles(n), input),
       rawName,
       status: pending?.status ?? "running",
       summary: toolSummary(rawName, input),
@@ -2113,4 +2218,19 @@ function resultOf(o: TurnOutcome, stuck: boolean): TurnResult {
 function describeSecrets(command: string): string {
   const names = [...new Set([...command.matchAll(PLACEHOLDER)].map((m) => m[1]!.toLowerCase()))].sort();
   return `the vault secret${names.length > 1 ? "s" : ""} ${names.map((n) => `“${n}”`).join(", ")}`;
+}
+
+/**
+ * The stable context's message: what others wrote (friends' assistants, sites, Ideas) before the person's words, as
+ * cloud models always had it; KrewBot's own facts (time, memory changes, device, to-do) after, so the rest stays the
+ * same from turn to turn. Every note escaped; `local` (a model the person runs): its special tokens made plain too.
+ */
+export function stableLayout(others: string[], body: string, facts: string[], local = false): string {
+  const block = (parts: string[]) => `<context>\n${parts.map((p) => escapeNote(p, local)).join("\n\n")}\n</context>`;
+  return [...(others.length ? [block(others)] : []), body, block(facts)].join("\n\n");
+}
+
+/** A note's text, unable to close or open its <context> block (stable context); `local`: nor to carry special tokens. */
+export function escapeNote(text: string, local = false): string {
+  return (local ? neutralise(text) : text).replace(/<(\/?)context>/gi, "‹$1context›");
 }
