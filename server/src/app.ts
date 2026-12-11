@@ -684,7 +684,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const ner = opts.nameFinder ?? (onMac ? undefined : nerFinder());
   const telemetry = new Telemetry({
     names: knownNames,
-    finder: () => (relayLate.mac?.hostHas(NAMES_TOOL) ? findNames : ner),
+    finder: () => (relayLate.mac?.hostHas(NAMES_TOOL) ? findNames : settings.nameModel ? ner : undefined),
     // Names wait while a chat turn runs: redaction never slows the assistant (decision of 2026-12-05).
     busy: () => (late.turns?.busyCount() ?? 0) > 0,
     identity,
