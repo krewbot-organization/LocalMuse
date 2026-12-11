@@ -4,6 +4,7 @@
 // - Each conversation keeps its llama slot's cache: a slot taken over by another conversation is saved to disk
 //   first, and restored when its conversation comes back, so going back to a chat doesn't re-read it.
 // - A call waiting (for the download, the load or a slot) isn't silence; prefill progress is a sign of life.
+// - ds4-server (a model on the ds4 engine) gets none of llama-server's slot fields: it keeps each session's cache itself.
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../../core/log.ts";
@@ -16,6 +17,8 @@ export interface GateTarget {
   url: string;
   key: string;
   slots: number;
+  /** ds4-server: the model's settings, sent under each call's own fields (it takes none at start). */
+  ds4?: Record<string, unknown>;
 }
 
 export interface GateDeps {
@@ -88,7 +91,11 @@ export class LocalGate {
     try {
       await this.prepare(target, slot, session);
       // Prefill progress (a long prompt takes minutes on a base chip), and the slot this conversation's cache is in.
-      const sent = JSON.stringify({ ...body, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) });
+      const sent = JSON.stringify(
+        target.ds4
+          ? { ...target.ds4, ...body }
+          : { ...body, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) },
+      );
       let res: Response;
       for (;;) {
         try {
@@ -205,7 +212,7 @@ export class LocalGate {
   /** Puts `session`'s cache in `slot`: the slot's other conversation is saved first, and this one's restored. */
   private async prepare(target: GateTarget, slot: number, session: string | undefined) {
     const s = this.slots[slot]!;
-    if (!session || s.owner === session) return;
+    if (!session || s.owner === session || target.ds4) return;
     // A conversation is in one slot at a time: another slot holding it is now stale.
     for (const other of this.slots) if (other.owner === session) other.owner = undefined;
     if (s.owner) await this.slotAction(target, slot, "save", s.owner);

@@ -13,7 +13,7 @@ const model = arg("-m");
 const key = process.env.LLAMA_API_KEY;
 const logFile = join(dirname(model), "fake-llama.jsonl");
 const log = (entry: unknown) => appendFileSync(logFile, JSON.stringify(entry) + "\n");
-log({ started: process.argv.slice(2) });
+log({ started: process.argv.slice(2), ...(process.env.DS4_LOCK_FILE ? { lock: process.env.DS4_LOCK_FILE } : {}) });
 
 const enc = new TextEncoder();
 const chunk = (o: unknown) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);
@@ -25,6 +25,8 @@ Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/health") return Response.json({ status: "ok" });
+    // Started as ds4-server (no key): it lists its model once loaded, which is its readiness check.
+    if (url.pathname === "/v1/models" && !key) return Response.json({ object: "list", data: [{ id: model }] });
     if (req.headers.get("authorization") !== `Bearer ${key}`)
       return Response.json({ error: { code: 401, message: "Invalid API Key", type: "authentication_error" } }, { status: 401 });
     const slot = url.pathname.match(/^\/slots\/(\d+)$/);

@@ -52,3 +52,8 @@ if [ -d "$dir/llama" ]; then
   done
   echo "signed llama/"
 fi
+# ds4-server, the same way: one binary on system libraries only (its Metal shaders are resources, sealed with the app).
+if [ -f "$dir/ds4/ds4-server" ]; then
+  codesign --force ${runtime[@]+"${runtime[@]}"} "$timestamp" --sign "$identity" "$dir/ds4/ds4-server"
+  echo "signed ds4/"
+fi

@@ -13,6 +13,7 @@ import {
   chipClass,
   type Chip,
   settingsArgs,
+  ds4Fields,
   minMemoryGB,
   recommended,
 } from "../../src/runtime/local/models.ts";
@@ -875,6 +876,77 @@ test("each model starts with its settings: Qwen 3.5 9B thinking off, the others 
   expect(settingsArgs(bare)).toEqual([]);
   expect(settingsArgs({ ...bare, reasoning: "off", settings: { reasoning: "on" } })).toEqual(["--reasoning", "on"]);
 }, 30_000);
+
+test("a model on the ds4 engine starts ds4-server: its context per session, its slots as batched sessions, MTP, no key", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lm-ds4-"));
+  writeFileSync(join(dir, "m.gguf"), "x");
+  const qwen = LOCAL_MODELS.find((m) => m.id === "qwen4-35b-a3b")!;
+  const l = await startLlama({
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    model: { ...qwen, engine: "ds4", settings: { ...qwen.settings, mtp: true } },
+    context: 65_536,
+    file: join(dir, "m.gguf"),
+    slotsDir: join(dir, "slots"),
+  });
+  l.stop();
+  await l.exited;
+  const log = readFileSync(join(dir, "fake-llama.jsonl"), "utf8").trim().split("\n");
+  const { started: args, lock } = JSON.parse(log.at(-1)!) as { started: string[]; lock: string };
+  // Seen on a Mac where another user's ds4 held /tmp/ds4.lock: ds4-server refused to start.
+  expect(lock).toBe(join(dir, "slots", "ds4.lock"));
+  expect(args.join(" ")).toBe(
+    `--host 127.0.0.1 --port ${new URL(l.url).port} --ctx 65536 --batched-session 2 --mtp -m ${join(dir, "m.gguf")}`,
+  );
+}, 30_000);
+
+test("the gate sends ds4-server the model's settings under the call's own, and none of llama-server's slot fields", async () => {
+  const paths: string[] = [];
+  const bodies: Array<Record<string, unknown>> = [];
+  const upstream = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      paths.push(new URL(req.url).pathname);
+      bodies.push((await req.json()) as Record<string, unknown>);
+      return Response.json({ ok: true });
+    },
+  });
+  const qwen = LOCAL_MODELS.find((m) => m.id === "qwen4-35b-a3b")!;
+  const target = { url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1, ds4: ds4Fields(qwen) };
+  const gate = new LocalGate({
+    ready: async () => target,
+    current: () => target,
+    crashed: async () => {},
+    first: () => true,
+    activity() {},
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  // Two chats through one slot: llama-server would save one's cache and restore the other's there.
+  for (const session of ["a", "b"])
+    await (
+      await gate.handle(
+        new Request("http://x/v1/chat/completions", {
+          method: "POST",
+          headers: { "x-opencode-session": session },
+          body: JSON.stringify({ messages: [], stream: true, temperature: 0.2 }),
+        }),
+        "/v1/chat/completions",
+      )
+    ).text();
+  expect(paths).toEqual(["/v1/chat/completions", "/v1/chat/completions"]);
+  expect(bodies[1]).toEqual({
+    think: true,
+    reasoning_effort: "high",
+    temperature: 0.2,
+    top_p: 0.95,
+    top_k: 20,
+    min_p: 0,
+    presence_penalty: 0,
+    messages: [],
+    stream: true,
+  });
+  upstream.stop(true);
+});
 
 test("the context setting: offered where the model in use fits it, refused where it doesn't", () => {
   const gemma = LOCAL_MODELS.find((m) => m.id === "gemma-4-26b-a4b")!;

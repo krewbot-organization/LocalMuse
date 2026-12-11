@@ -91,7 +91,7 @@ import type { Engine } from "./browser/chrome.ts";
 import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-engine.ts";
 import { ModelProxy } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
-import { findLlamaServer } from "./runtime/local/llama-server.ts";
+import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
 import { DEFAULT_CONTEXT, type Hardware } from "./runtime/local/models.ts";
 import type { ModelAccess } from "./runtime/model-access.ts";
 import { findOpenCodeBinary, OpenCodeEngine } from "./runtime/opencode/opencode-engine.ts";
@@ -377,7 +377,7 @@ export interface AppOptions {
    * Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux), llama-server's binary, and the
    * key the model manifest is signed with (tests sign their own).
    */
-  localModel?: { hardware?: Hardware; binary?: string; manifestKey?: string };
+  localModel?: { hardware?: Hardware; binary?: string; ds4Binary?: string; manifestKey?: string };
   /** Extra environment for a chat's turns on top of the browser-harness gate's (tests stand in for the gate). */
   turnEnv?: (chatId: string) => Record<string, string>;
   /** Override the home folder used by the permission policy (tests). */
@@ -1166,6 +1166,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     context: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
     changed: () => publishInfo(),
     binary: opts.localModel?.binary ?? findLlamaServer(),
+    ds4Binary: opts.localModel?.ds4Binary ?? findDs4Server(),
     ...(opts.localModel?.hardware ? { hardware: opts.localModel.hardware } : {}),
     // The Mac app passes its update channel: the Macs on it read that channel's model manifest.
     ...(process.env.KREWBOT_UPDATE_CHANNEL ? { channel: process.env.KREWBOT_UPDATE_CHANNEL } : {}),

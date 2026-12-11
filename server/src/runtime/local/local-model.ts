@@ -15,6 +15,7 @@ import {
   advised,
   CONTEXT_CHOICES,
   DEFAULT_CONTEXT,
+  ds4Fields,
   fits,
   hardware,
   localModels,
@@ -91,6 +92,8 @@ export interface LocalModelDeps {
   changed(): void;
   /** The bundled llama-server, if this build has one. */
   binary?: string;
+  /** The bundled ds4-server (for models whose entry names the ds4 engine), if this build has one. */
+  ds4Binary?: string;
   hardware?: Hardware;
   first(session: string | undefined): boolean;
   activity(session: string | undefined, waiting: boolean): void;
@@ -175,7 +178,7 @@ export class LocalModel {
       },
     });
     // One a killed run left behind holds the memory a new one needs.
-    stopLeftover(join(this.dir, "llama-server.pid"), join(this.dir, "slots"));
+    stopLeftover(join(this.dir, "llama-server.pid"), this.dir);
     this.timer = setInterval(() => this.idleCheck(), 60_000);
     this.timer.unref?.();
   }
@@ -689,6 +692,9 @@ export class LocalModel {
     this.error = undefined;
     let downloading = false;
     try {
+      // Before the download: a build without the model's engine never fetches it.
+      const binary = m.engine === "ds4" ? this.d.ds4Binary : this.d.binary;
+      if (!binary) throw new WordsError("This build of KrewBot doesn't include the local model runtime.");
       mkdirSync(this.dir, { recursive: true });
       downloading = !existsSync(this.file(m));
       if (downloading) await this.download(m, signal);
@@ -707,7 +713,7 @@ export class LocalModel {
         }
       }
       const llama = await startLlama({
-        binary: this.d.binary!,
+        binary,
         model: m,
         context,
         file: this.file(m),
@@ -719,7 +725,7 @@ export class LocalModel {
         llama.stop();
         signal.throwIfAborted();
       }
-      const target = { url: llama.url, key: llama.key, slots: m.slots };
+      const target = { url: llama.url, key: llama.key, slots: m.slots, ...(m.engine === "ds4" ? { ds4: ds4Fields(m) } : {}) };
       this.loaded = { spec: m, context, llama, target };
       this.lastUsed = this.now();
       void llama.exited.then(() => {
