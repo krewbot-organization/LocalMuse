@@ -135,6 +135,19 @@ export const SettingsSchema = Type.Object(
         { additionalProperties: false },
       ),
     ),
+    context: Type.Optional(
+      Type.Object(
+        {
+          stable: Type.Optional(
+            Type.Boolean({
+              description:
+                "The new context layout (default false): every chat starts with the same instructions and tools, so models reuse their cached start. Run on this Mac then reads that start once when the model is set up (the model shows as loading until it's done) and every new chat starts from it. Applies to new chats",
+            }),
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
     fullAccess: Type.Optional(Type.Boolean({ description: "The assistant works outside its sandbox (manual: access)" })),
     timeZone: Type.Optional(
       Type.String({

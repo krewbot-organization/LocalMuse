@@ -50,6 +50,8 @@ export async function startLlama(o: {
   runDir?: string;
   /** Its pid, for stopLeftover() after KrewBot was killed before it could stop it. */
   pidFile?: string;
+  /** The list's chat template for it, written to a file (in the models folder, which its sandbox reads). */
+  chatTemplateFile?: string;
 }): Promise<Loaded> {
   mkdirSync(o.slotsDir, { recursive: true });
   const key = randomToken(24);
@@ -78,6 +80,10 @@ export async function startLlama(o: {
         String(Math.max(2048, o.model.settings?.ubatch ?? 0)),
         "--slot-save-path",
         o.slotsDir,
+        // No host prompt cache: the gate saves each conversation's cache to disk, and this RAM isn't in the fit check.
+        "--cache-ram",
+        "0",
+        ...(o.chatTemplateFile ? ["--chat-template-file", o.chatTemplateFile] : []),
         "--no-webui",
         "--offline",
         "-m",

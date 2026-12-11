@@ -2,7 +2,7 @@
 // checksum, disk), the queue's order, the memory notes, and OpenCode's provider entry.
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,6 +21,7 @@ import {
 import {
   LocalModel,
   MODEL_STOPPED,
+  powerOk,
   modelServerUrlProblem,
   NO_LIST,
   NO_ROOM,
@@ -978,6 +979,219 @@ test("the gate sends ds4-server the model's settings under the call's own, and n
     stream: true,
   });
   upstream.stop(true);
+});
+
+describe("the shared start", () => {
+  const fake = join(import.meta.dir, "../support/fake-llama-server.ts");
+  const tools = [{ type: "function", function: { name: "mail_search", parameters: {} } }];
+  const sys = { role: "system", content: "You are KrewBot." };
+  let dir: string;
+  const lines = () =>
+    readFileSync(join(dir, "fake-llama.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, any>);
+  const call = (gate: LocalGate, session: string, messages: unknown[]) =>
+    gate
+      .handle(
+        new Request("http://x/v1/chat/completions", {
+          method: "POST",
+          headers: { "x-opencode-session": session },
+          body: JSON.stringify({ model: "m", stream: true, tools, messages }),
+        }),
+        "/v1/chat/completions",
+      )
+      .then((r) => r.text());
+
+  test("read once at the end of the tools, writing nothing, and kept apart; chats without a cache start from it; re-read when it changes", async () => {
+    dir = mkdtempSync(join(tmpdir(), "lm-start-"));
+    writeFileSync(join(dir, "m.gguf"), "x");
+    const l = await startLlama({
+      binary: fake,
+      model: { ...LOCAL_MODELS[0]!, slots: 1 },
+      context: 65_536,
+      file: join(dir, "m.gguf"),
+      slotsDir: join(dir, "slots"),
+    });
+    const target = { url: l.url, key: l.key, slots: 1, start: "s1" };
+    let power = false;
+    const gate = new LocalGate({
+      ready: async () => target,
+      current: () => target,
+      crashed: async () => {},
+      first: () => true,
+      activity() {},
+      slotsDir: join(dir, "slots"),
+      sharedDir: join(dir, "start"),
+      mayRead: () => power,
+      disk: () => ({ free: 100e9, total: 1000e9 }),
+      used() {},
+    });
+    try {
+      const hidden = (system: typeof sys) => async (marker: string) =>
+        expect(await call(gate, "hidden", [system, { role: "user", content: marker }])).toContain("[DONE]");
+      expect(await gate.readStart(hidden(sys), false)).toBe(true);
+      const start = `<system>You are KrewBot.</system><tools>${JSON.stringify(tools)}</tools><user>`;
+      expect(lines().filter((e) => e.completion)).toEqual([{ completion: { text: start, n_predict: 0, id_slot: 0 } }]);
+      // The hidden turn's call never reached the model as a chat.
+      expect(lines().some((e) => e.body)).toBe(false);
+      expect(readdirSync(join(dir, "start")).sort()).toEqual(["s1.bin", "s1.key"]);
+      expect(readdirSync(join(dir, "slots"))).toEqual([]);
+
+      // Two new chats: each starts from it (through a link, gone after); the first one's own cache is saved for later.
+      await call(gate, "c1", [sys, { role: "user", content: "hi" }]);
+      await call(gate, "c2", [sys, { role: "user", content: "hello" }]);
+      const slots = lines().filter((e) => e.action);
+      expect(slots.map((e) => `${e.action} ${e.filename}`)).toEqual([
+        "save start-s1.bin",
+        "restore start-s1.bin",
+        "save c1.bin",
+        "restore start-s1.bin",
+      ]);
+      expect(readdirSync(join(dir, "slots"))).toEqual(["c1.bin"]);
+      // forget() (another model or context) leaves it.
+      gate.forget();
+      expect(readdirSync(join(dir, "start")).sort()).toEqual(["s1.bin", "s1.key"]);
+
+      // Unchanged: not read again. Changed (an update's instructions): in the background, only on power or above half.
+      const reads = () => lines().filter((e) => e.completion).length;
+      expect(await gate.readStart(hidden(sys), true)).toBe(true);
+      expect(reads()).toBe(1);
+      const changed = { ...sys, content: "You are KrewBot, updated." };
+      expect(await gate.readStart(hidden(changed), true)).toBe(false);
+      expect([reads(), gate.stale]).toEqual([1, true]);
+      power = true;
+      expect(await gate.readStart(hidden(changed), true)).toBe(true);
+      expect([reads(), gate.stale]).toEqual([2, false]);
+
+      // A chat's new start after its summary: read ahead into its own cache, from the shared start, then saved.
+      const summary = [changed, { role: "user", content: "Summary: we talked." }];
+      expect(await gate.prefill("c1", { model: "m", tools, messages: summary })).toBe(true);
+      expect(
+        lines()
+          .filter((e) => e.completion)
+          .at(-1)!.completion.text,
+      ).toEndWith("<user>Summary: we talked.</user><user>");
+      expect(
+        lines()
+          .filter((e) => e.action)
+          .slice(-2)
+          .map((e) => `${e.action} ${e.filename}`),
+      ).toEqual(["restore start-s1.bin", "save c1.bin"]);
+    } finally {
+      l.stop();
+    }
+  }, 30_000);
+
+  test("conversations' caches stay within a byte budget (5% of a small disk), none saved with under 20 GB free", async () => {
+    dir = mkdtempSync(join(tmpdir(), "lm-budget-"));
+    writeFileSync(join(dir, "m.gguf"), "x");
+    const l = await startLlama({
+      binary: fake,
+      model: { ...LOCAL_MODELS[0]!, slots: 1 },
+      context: 65_536,
+      file: join(dir, "m.gguf"),
+      slotsDir: join(dir, "slots"),
+    });
+    const target = { url: l.url, key: l.key, slots: 1 };
+    // Each saved file is 2 bytes; 5% of 100 bytes keeps two.
+    let disk = { free: 100e9, total: 100 };
+    const gate = new LocalGate({
+      ready: async () => target,
+      current: () => target,
+      crashed: async () => {},
+      first: () => true,
+      activity() {},
+      slotsDir: join(dir, "slots"),
+      disk: () => disk,
+      used() {},
+    });
+    try {
+      for (const s of ["a", "b", "c", "d"]) {
+        await call(gate, s, [sys, { role: "user", content: s }]);
+        await Bun.sleep(10);
+      }
+      expect(readdirSync(join(dir, "slots")).sort()).toEqual(["b.bin", "c.bin"]);
+      disk = { free: 19e9, total: 1000e9 };
+      await call(gate, "e", [sys, { role: "user", content: "e" }]);
+      expect(readdirSync(join(dir, "slots")).sort()).toEqual(["b.bin", "c.bin"]);
+    } finally {
+      l.stop();
+    }
+  }, 30_000);
+
+  test("at setup, chats wait for the read and start from it; a failed read doesn't stop them", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-setup-"));
+    const weights = Buffer.from("tiny weights");
+    mkdirSync(join(dataDir, "models"));
+    writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+    const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
+    for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+    dir = join(dataDir, "models");
+    let fail = false;
+    let during = "";
+    const lm: LocalModel = new LocalModel({
+      builtIn: BUILT_IN,
+      dataDir,
+      runsOn: () => "mac",
+      active: () => true,
+      modelId: () => undefined,
+      keepLoaded: () => true,
+      context: () => 65_536,
+      changed() {},
+      binary: fake,
+      hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+      first: () => true,
+      activity() {},
+      stableStart: () => true,
+      readStart: async (marker) => {
+        if (fail) throw new Error("no engine");
+        during = lm.info().state;
+        await Bun.sleep(200);
+        return call(lm.gate, "hidden", [sys, { role: "user", content: marker }]);
+      },
+    });
+    try {
+      const reply = await call(lm.gate, "c1", [sys, { role: "user", content: "hi" }]);
+      expect(reply).toContain("Hello from the Mac.");
+      // The read is part of the model's setup: it shows as loading (no new state for older apps).
+      expect(during).toBe("loading");
+      const order = lines()
+        .filter((e) => e.completion || e.action || e.body)
+        .map((e) => (e.completion ? "read" : e.action ? `${e.action} ${e.filename.replace(/[0-9a-f]{16}/, "*")}` : "chat"));
+      expect(order).toEqual(["read", "save start-*.bin", "restore start-*.bin", "chat"]);
+      // A failed read at the next load (another start): chats aren't stopped, they read it themselves.
+      lm.unload();
+      rmSync(join(dataDir, "models", "start"), { recursive: true });
+      fail = true;
+      expect(await call(lm.gate, "c2", [sys, { role: "user", content: "hi" }])).toContain("Hello from the Mac.");
+    } finally {
+      lm.stop();
+      for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+    }
+  }, 30_000);
+
+  test("llama-server has no host prompt cache, and the list's chat template when the start is shared", async () => {
+    dir = mkdtempSync(join(tmpdir(), "lm-tmpl-"));
+    writeFileSync(join(dir, "m.gguf"), "x");
+    const l = await startLlama({
+      binary: fake,
+      model: LOCAL_MODELS[0]!,
+      context: 65_536,
+      file: join(dir, "m.gguf"),
+      slotsDir: join(dir, "slots"),
+      chatTemplateFile: join(dir, "t.jinja"),
+    });
+    l.stop();
+    expect((lines()[0]!.started as string[]).join(" ")).toContain("--cache-ram 0 --chat-template-file " + join(dir, "t.jinja"));
+  }, 30_000);
+
+  test("background reads run on power or with the battery above half", () => {
+    expect(powerOk("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t20%; charging;")).toBe(true);
+    expect(powerOk("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t51%; discharging;")).toBe(true);
+    expect(powerOk("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t50%; discharging;")).toBe(false);
+    expect(powerOk("Now drawing from 'AC Power'\n")).toBe(true);
+  });
 });
 
 test("the context setting: offered where the model in use fits it, refused where it doesn't", () => {

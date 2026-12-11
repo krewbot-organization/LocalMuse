@@ -1173,6 +1173,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...(opts.localModel?.manifestKey ? { manifestKey: opts.localModel.manifestKey } : {}),
     first: (session) => services.turns?.personWaits(session) ?? false,
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
+    stableStart: () => settingsFile.value.context?.stable ?? false,
+    // A hidden turn as a chat's (same instructions, tools and model): the gate reads its start and answers it.
+    readStart: (marker) =>
+      services.turns.runHidden({
+        chatId: chats.mainChatId(),
+        passId: "start-read",
+        prompt: marker,
+        model: settings.model.model || undefined,
+        timeZone: userTimeZone(),
+        refuse: () => "Reading the start ahead: no tools.",
+        asChat: true,
+      }),
   });
   const modelAccess = use.modelAccess({
     settings,

@@ -197,6 +197,8 @@ export interface HiddenTurn {
    * the engine that made it (`HiddenTurnResult.engine`).
    */
   resume?: { engine: string; sessionId: string };
+  /** Sent as a chat turn's request is (its tools too): the shared start's read (runtime/local/gate.ts). */
+  asChat?: boolean;
   signal?: AbortSignal;
 }
 
@@ -670,6 +672,7 @@ export class TurnRunner {
                     ),
                   }),
               ...(t.stateDir ? { stateDir: t.stateDir } : {}),
+              ...(t.asChat ? { workersListed: true } : {}),
               ...(t.resume ? { sessionId: t.resume.sessionId } : {}),
               modelEndpoint: this.env.modelEndpoint(),
               sandboxProfile: t.sandboxProfile ? t.sandboxProfile() : this.env.sandboxProfile(),

@@ -59,11 +59,11 @@ const PERMISSIONS = [
  * own tools and, through hiddenTools, only its own KrewBot tools.
  */
 export function contextTools(
-  req: Pick<TurnRequest, "bare" | "hiddenTools" | "live">,
+  req: Pick<TurnRequest, "bare" | "hiddenTools" | "live" | "workersListed">,
   worker = false,
 ): { builtin: string[]; hidden: string[] } {
   return {
-    builtin: req.bare ? [] : !worker && req.live?.workers ? [...BUILTIN_TOOLS, "subagent"] : BUILTIN_TOOLS,
+    builtin: req.bare ? [] : !worker && (req.live?.workers || req.workersListed) ? [...BUILTIN_TOOLS, "subagent"] : BUILTIN_TOOLS,
     hidden: (req.hiddenTools ?? []).map((t) => `krewbot_${t.replace(/[^a-zA-Z0-9_-]/g, "_")}`),
   };
 }
