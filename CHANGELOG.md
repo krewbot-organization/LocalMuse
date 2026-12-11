@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.14](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.13...v1.2.14) (2026-12-11)
+
+
+### Bug Fixes
+
+* follow the first model pick at once, and run the Tailscale app binary as its CLI ([#115](https://github.com/krewbot-organization/LocalMuse/issues/115)) ([299a981](https://github.com/krewbot-organization/LocalMuse/commit/299a981f0416492a51e8feb0c385da4efa2732a4))
+
 ## [1.2.13](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.12...v1.2.13) (2026-12-11)
 
 
