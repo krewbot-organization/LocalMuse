@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.13](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.12...v1.2.13) (2026-12-11)
+
+
+### Features
+
+* speculative decoding (MTP draft) and llama-server tuning in the model list ([#112](https://github.com/krewbot-organization/LocalMuse/issues/112)) ([d62c620](https://github.com/krewbot-organization/LocalMuse/commit/d62c620faf1fbe52da7679dba1c0ba32bc2bd20f))
+
 ## [1.2.12](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.11...v1.2.12) (2026-12-11)
 
 
