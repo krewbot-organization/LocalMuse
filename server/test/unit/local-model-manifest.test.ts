@@ -183,6 +183,17 @@ describe("reading a manifest", () => {
     expect(problems).toEqual(['models[2] (c): engine: "llama" or "ds4"', "models[3] (d): settings.mtp: true or false"]);
   });
 
+  test("gpuBytes: the weights in GPU memory when less than the file (ds4's on-disk tables), in the fit check", () => {
+    const { list, problems } = parseManifest(
+      { schema: 1, models: [model("a", { engine: "ds4", gpuBytes: 400 }), model("b", { gpuBytes: -1 })], tiers: [] },
+      "1.2.0",
+    );
+    const a = list!.models[0]!;
+    const hw = { appleSilicon: true, memoryGB: 96, gpuLimitBytes: 400 + 2 * (a.bytesPerToken ?? BYTES_PER_TOKEN) };
+    expect([a.gpuBytes, a.sizeBytes > 400, fits(a, hw, 1), fits({ ...a, gpuBytes: undefined }, hw, 1)]).toEqual([400, true, true, false]);
+    expect(problems).toEqual(["models[1] (b): gpuBytes: a whole number of bytes"]);
+  });
+
   test("a split model: its parts in order, named as llama-server finds them, each file once across the list", () => {
     const part = (file: string, more = {}) => ({ file, sha256: "b".repeat(64), sizeBytes: 500, ...more });
     const { list, problems } = parseManifest(

@@ -35,6 +35,8 @@ export interface LocalModelSpec {
   settings?: ModelSettings;
   /** The bundled engine that runs it: "ds4" is DwarfStar's ds4-server; llama-server when absent. */
   engine?: "ds4";
+  /** The weights' bytes in GPU memory when that's less than the file (ds4 keeps n-gram tables on disk); the files' when absent. */
+  gpuBytes?: number;
 }
 
 /** One more file of a model split in parts. */
@@ -69,7 +71,7 @@ export const modelFiles = (m: LocalModelSpec): ModelPart[] => [
 /** All its files' bytes: what a download takes on disk. */
 export const totalBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => n + f.sizeBytes, 0);
 /** The bytes of its files that go on the GPU: what the fit check counts. */
-const gpuBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => n + (f.gpu === false ? 0 : f.sizeBytes), 0);
+const gpuBytes = (m: LocalModelSpec) => m.gpuBytes ?? modelFiles(m).reduce((n, f) => n + (f.gpu === false ? 0 : f.sizeBytes), 0);
 
 /** llama-server's flags for a model's settings (and the older `reasoning`). */
 export function settingsArgs(m: LocalModelSpec): string[] {

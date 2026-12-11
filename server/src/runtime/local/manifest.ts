@@ -170,6 +170,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (o.reasoning !== undefined && o.reasoning !== "off") return { problem: 'reasoning: "off" or left out' };
   if (typeof o.minApp !== "string" || !MIN_APP.test(o.minApp)) return { problem: "minApp: a version like 1.2.0" };
   if (o.engine !== undefined && o.engine !== "llama" && o.engine !== "ds4") return { problem: 'engine: "llama" or "ds4"' };
+  if (o.gpuBytes !== undefined && !int(o.gpuBytes, 1, Number.MAX_SAFE_INTEGER)) return { problem: "gpuBytes: a whole number of bytes" };
   const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file);
   if (parts && "problem" in parts) return parts;
   const settings = o.settings === undefined ? undefined : parseSettings(o.settings);
@@ -190,6 +191,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       ...(parts ? { parts: parts.parts } : {}),
       ...(settings && Object.keys(settings.settings).length ? { settings: settings.settings } : {}),
       ...(o.engine === "ds4" ? { engine: "ds4" as const } : {}),
+      ...(o.gpuBytes !== undefined ? { gpuBytes: o.gpuBytes as number } : {}),
     },
   };
 }
