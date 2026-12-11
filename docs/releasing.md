@@ -178,8 +178,7 @@ server's folder, with its Metal shaders, which it compiles at load, and licences
 `"engine": "ds4"`, meant for Macs with 96 GB or more. Same path as llama-server: the `ds4-build` workflow builds it
 at the commit it pins (arm64, any Apple Silicon Mac from macOS 14, only system libraries), checks it, and uploads it
 once to `/ds4/<ds4 commit>-<commit>/ds4-server-macos-arm64.tar.gz`; `bundle-server.sh` pins `ds4_build` and
-`ds4_sha256` (empty until the first run: then nothing is bundled and a ds4 model says the runtime isn't in the
-build). KrewBot starts it with the context per conversation (`--ctx`), the model's `slots` as batched sessions
+`ds4_sha256` (a build without them bundles nothing, and a ds4 model then says the runtime isn't in the build). KrewBot starts it with the context per conversation (`--ctx`), the model's `slots` as batched sessions
 (`--batched-session`) and `--mtp` when its settings say so; its sampling and reasoning settings go in each request
 (ds4-server takes no flags for them), under the call's own fields. Its one-instance lock is in KrewBot's own folder (`DS4_LOCK_FILE`), not
 `/tmp/ds4.lock`, which another user's ds4 may hold. It keeps each session's cache itself, so the

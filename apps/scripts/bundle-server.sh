@@ -114,8 +114,8 @@ fi
 # dispatch it and pin the ds4_build and ds4_sha256 it prints (docs/releasing.md, "ds4-server").
 # shortcut: empty until the workflow first runs, so nothing is bundled yet (a ds4 model then says the runtime isn't in
 # this build); pin it before a list names a ds4 model.
-ds4_build=
-ds4_sha256=
+ds4_build=68112aaa8-0db90a626
+ds4_sha256=a58ab910df178e7cc3c26bb57de2c36cded18d181798ac1cec5167110b8e03b8
 if [ -n "$ds4_build" ] && [[ " ${archs[*]} " == *" arm64 "* ]]; then
   tarball="$cache/ds4-$ds4_build-macos-arm64.tgz"
   sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
