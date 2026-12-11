@@ -16,6 +16,7 @@ import {
   settingsArgs,
   ds4Fields,
   minMemoryGB,
+  placed,
   recommended,
 } from "../../src/runtime/local/models.ts";
 import {
@@ -1098,4 +1099,58 @@ test("OpenCode gets a local provider as an OpenAI-compatible one, with the conte
       models: { "gemma-4-26b-a4b": { name: "gemma-4-26b-a4b", limit: { context: 131_072, output: 8192 }, capabilities: { tools: true } } },
     },
   });
+});
+
+test("a model's byMemory placement replaces its CPU layers and GPU bytes on a Mac with that much memory", async () => {
+  // 20 expert layers on the CPU at 16 GB, 14 from 18 GB, all on the GPU from 24 GB.
+  const ora: LocalModelSpec = {
+    id: "qwen4-ora",
+    name: "Qwen4 Ora",
+    file: "qwen4-ora.gguf",
+    sha256: "e".repeat(64),
+    sizeBytes: 11_870_000_000,
+    gpuBytes: 8_200_000_000,
+    minMemoryGB: 16,
+    slots: 1,
+    bytesPerToken: 28_000,
+    settings: { mtp: true, cpuMoeLayers: 20 },
+    byMemory: [
+      { minMemoryGB: 24, cpuMoeLayers: 0, gpuBytes: 13_000_000_000 },
+      { minMemoryGB: 18, cpuMoeLayers: 14, gpuBytes: 9_600_000_000 },
+    ],
+  };
+  const at = (gb: number) => placed(ora, { memoryGB: gb });
+  expect([16, 17, 18, 23, 24, 32].map((gb) => [at(gb).settings?.cpuMoeLayers, at(gb).gpuBytes])).toEqual([
+    [20, 8_200_000_000],
+    [20, 8_200_000_000],
+    [14, 9_600_000_000],
+    [14, 9_600_000_000],
+    [undefined, 13_000_000_000],
+    [undefined, 13_000_000_000],
+  ]);
+  expect(at(24).settings).toEqual({ mtp: true });
+  expect(settingsArgs(at(18)).join(" ")).toContain("--n-cpu-moe 14 --fit off");
+  expect(settingsArgs(at(24)).join(" ")).not.toContain("--n-cpu-moe");
+  // The fit check counts the placement's bytes: all on the GPU doesn't fit 18 GB, 14 layers on the CPU does.
+  const hw = (gb: number) => ({ appleSilicon: true, memoryGB: gb, gpuLimitBytes: gpuLimit(gb * 2 ** 30) });
+  expect(fits({ ...ora, settings: { mtp: true }, gpuBytes: 13_000_000_000 }, hw(18), 65_536)).toBe(false);
+  expect(fits(at(18), hw(18), 65_536)).toBe(true);
+  // The Mac's list in use is placed: on 18 GB a default placement too big for it is replaced by one that fits.
+  const big = { ...ora, gpuBytes: 12_000_000_000 };
+  expect(fits(big, hw(18), 65_536)).toBe(false);
+  const list = { ...BUILT_IN, models: [big], tiers: [], recommended: [{ minMemoryGB: 16, model: ora.id, context: 65_536 }] };
+  const lm = new LocalModel({
+    builtIn: list,
+    dataDir: mkdtempSync(join(tmpdir(), "lm-placed-")),
+    runsOn: () => "mac",
+    active: () => false,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => 65_536,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: hw(18),
+  });
+  expect([lm.info().recommended, lm.info().models[0]?.fits]).toEqual([ora.id, true]);
+  lm.stop();
 });
