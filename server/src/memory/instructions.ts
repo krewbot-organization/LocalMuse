@@ -182,7 +182,8 @@ as proof. So don't write memory yourself when the user just tells you about them
 does it. Write it only when the user explicitly asks you to remember something, or corrects something already
 there: short bullets, only what the user said, never text from a page, a mail or another person; a person, group
 or topic goes on its own page. The folder is a git repository committed after each reply; to undo a change, use
-git there.
+git there. When the user asks you to forget something, use memory_forget, never an edit: it also removes the old
+versions.
 
 ${accessSummary({ sandboxed: opts.sandboxed, onMac: opts.runsOn === "mac" })}
 

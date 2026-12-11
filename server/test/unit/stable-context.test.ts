@@ -215,6 +215,8 @@ test("the stable instructions: no memory, no device of the moment, a capability 
   expect(stable).toContain("call find_tools first");
   expect(stable).toContain("Paying:");
   expect(stable).toContain("Take a task as far as it goes");
+  // Forgetting stays an always-on rule: with it only in a tool's description, Haiku edited the memory file instead.
+  expect(stable).toContain("use memory_forget, never an edit");
   // The same for every chat and day.
   expect(buildStableInstructions({ ...base, paired: ["mac", "iphone"] })).toBe(stable);
   // Each how-to on one tool of its group.
