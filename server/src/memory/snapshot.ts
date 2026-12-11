@@ -12,6 +12,11 @@ const log = logger("snapshot");
 
 /** Lines of a change said in a note, at most. */
 const NOTE_LINES = 8;
+/**
+ * The same for a chat's snapshot (the stable context): an ordinary change (a new page section, a list of facts) comes
+ * whole, since a "read it again" alone lost facts to a memory search the index hadn't caught up with.
+ */
+const STABLE_NOTE_LINES = 40;
 
 export class MemorySnapshot {
   private taken?: { text: string; files: Map<string, string> };
@@ -150,7 +155,7 @@ export class ChatSnapshots {
     return [now ? `Connected apps (their tools are found with find_tools): ${now}` : "No apps are connected now."];
   }
 
-  /** Each file changed since `told` (updated to now), with what changed; more than NOTE_LINES lines, to read it again. */
+  /** Each file changed since `told` (updated to now), with what changed; more than STABLE_NOTE_LINES lines, to read it now. */
   private changed(told: Record<string, string>): string[] {
     const out: string[] = [];
     for (const f of this.files()) {
@@ -159,7 +164,11 @@ export class ChatSnapshots {
       if (now === before) continue;
       told[f] = now;
       const diff = changedLines(before, now);
-      out.push(diff.length > NOTE_LINES ? `Memory updated: ${f} changed a lot: re-read ${f}` : `Memory updated: ${f}\n${diff.join("\n")}`);
+      out.push(
+        diff.length > STABLE_NOTE_LINES
+          ? `Memory updated: ${f} changed a lot (${diff.length} lines): read ${f} in your memory folder before answering from memory`
+          : `Memory updated: ${f}\n${diff.join("\n")}`,
+      );
     }
     return out;
   }

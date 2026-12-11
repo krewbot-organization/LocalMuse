@@ -95,12 +95,20 @@ test("a forget takes every snapshot again: the forgotten words are never sent ag
   }
 });
 
-test("a change of more than 8 lines says to read the file again", async () => {
+test("an ordinary change comes whole; one of more than 40 lines says to read the file now", async () => {
   const { wiki, snapshots } = await memory();
   const s = snapshots();
   s.take("c");
-  await wiki.write(NOW, `# NOW.md\n${Array.from({ length: 9 }, (_, i) => `- item ${i}`).join("\n")}\n`, "test");
-  expect(s.notes("c")).toEqual([`Memory updated: ${NOW} changed a lot: re-read ${NOW}`]);
+  // 11 new lines (a new section): a "read it again" alone lost these facts to a memory search.
+  const items = (n: number) => Array.from({ length: n }, (_, i) => `- item ${i}`).join("\n");
+  await wiki.write(NOW, `# NOW.md\n${items(11)}\n`, "test");
+  const whole = s.notes("c").join("\n");
+  for (let i = 0; i < 11; i++) expect(whole).toContain(`+ - item ${i}`);
+  expect(whole).not.toContain("changed a lot");
+  await wiki.write(NOW, `# NOW.md\n${items(60)}\n`, "test");
+  expect(s.notes("c")).toEqual([
+    `Memory updated: ${NOW} changed a lot (49 lines): read ${NOW} in your memory folder before answering from memory`,
+  ]);
 });
 
 test("others' notes go before the person's words, KrewBot's facts after; no note closes its block, nor carries special tokens to a local model", () => {
