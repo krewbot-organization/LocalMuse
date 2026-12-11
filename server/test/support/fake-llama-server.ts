@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
 // A stand-in for llama.cpp's llama-server in tests, with the parts KrewBot uses, shaped as the real one (b13024)
 // answers: --port, the key from LLAMA_API_KEY, /health, streamed /v1/chat/completions with prompt_progress chunks
-// (return_progress), and /slots/<id>?action=save|restore into --slot-save-path. It logs each request it gets to
+// (return_progress), and /slots/<id>?action=save|restore into --slot-save-path; for reading a start ahead, /props,
+// /apply-template (a made-up template: each message in role tags, the tools after the system messages), /tokenize (one
+// token per character) and /completion (logged). It logs each request it gets to
 // fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does ("crash-once": the first time); "slow-reply" takes 1.5 s.
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -29,6 +31,24 @@ Bun.serve({
     if (url.pathname === "/v1/models" && !key) return Response.json({ object: "list", data: [{ id: model }] });
     if (req.headers.get("authorization") !== `Bearer ${key}`)
       return Response.json({ error: { code: 401, message: "Invalid API Key", type: "authentication_error" } }, { status: 401 });
+    if (url.pathname === "/props") return Response.json({ build_info: "b13024-fake" });
+    if (url.pathname === "/apply-template") {
+      const { messages, tools } = (await req.json()) as { messages: Array<{ role: string; content: unknown }>; tools?: unknown };
+      const tag = (m: { role: string; content: unknown }) =>
+        `<${m.role}>${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}</${m.role}>`;
+      const system = messages.filter((m) => m.role === "system");
+      const rest = messages.filter((m) => m.role !== "system");
+      return Response.json({ prompt: [...system.map(tag), `<tools>${JSON.stringify(tools ?? [])}</tools>`, ...rest.map(tag)].join("") });
+    }
+    if (url.pathname === "/tokenize") {
+      const { content } = (await req.json()) as { content: string };
+      return Response.json({ tokens: [...content].map((c) => c.codePointAt(0)) });
+    }
+    if (url.pathname === "/completion") {
+      const { prompt, n_predict, id_slot } = (await req.json()) as { prompt: number[]; n_predict: number; id_slot: number };
+      log({ completion: { text: String.fromCodePoint(...prompt), n_predict, id_slot } });
+      return Response.json({ content: "", tokens_evaluated: prompt.length });
+    }
     const slot = url.pathname.match(/^\/slots\/(\d+)$/);
     if (slot && req.method === "POST") {
       const { filename } = (await req.json()) as { filename: string };

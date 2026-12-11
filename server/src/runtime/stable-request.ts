@@ -1,6 +1,7 @@
 // The stable context (settings.json model.stableContext), on a model request: the chat's memory snapshot goes in as
 // the first message after the instructions and tools, on every request (never stored in the conversation, so no
 // compaction touches it), and the model's special-token strings in the conversation are made plain text.
+import { WORKER_NOTE } from "../memory/instructions.ts";
 
 /**
  * Chat-template control strings (ChatML's <|im_start|>, gpt-oss's <|start|>, Gemma's <start_of_turn>, Llama's
@@ -10,12 +11,30 @@ const SPECIAL = /<\|[A-Za-z0-9_.:-]{1,40}\|>|<\/?(?:start_of_turn|end_of_turn|st
 
 /** The text with each special-token string broken by a zero-width space (it reads the same, it's no longer a token). */
 export function neutralise(text: string): string {
-  return text.replace(SPECIAL, (m) => `${m[0]}​${m.slice(1)}`);
+  return text.replace(SPECIAL, (m) => `${m[0]}\u200b${m.slice(1)}`);
 }
 
+/**
+ * A worker's request on the Claude engine (its chat's process, so its chat's header): its first message, which the
+ * worker note opens (workerBrief); undefined for the chat's own.
+ */
+export async function workerBriefOf(req: Request): Promise<string | undefined> {
+  try {
+    const body = (await req.clone().json()) as { messages?: Array<{ role?: string; content?: unknown }> };
+    const first = body.messages?.[0];
+    const text = JSON.stringify(first?.content ?? "");
+    return first?.role === "user" && text.includes(NOTE_JSON) ? text : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const NOTE_JSON = JSON.stringify(WORKER_NOTE).slice(1, -1);
+
+/** The memory message's first words. */
+export const MEMORY_HEADING = "[KrewBot] Your memory, as this chat started";
+
 /** The memory message's text. */
-export const memoryText = (memory: string) =>
-  `[KrewBot] Your memory, as this chat started (changes since come at the end of messages):\n\n${memory}`;
+export const memoryText = (memory: string) => `${MEMORY_HEADING} (changes since come at the end of messages):\n\n${memory}`;
 
 type Json = Record<string, unknown>;
 
@@ -46,7 +65,8 @@ export function stableBody(body: Json, memory: string): Json {
     };
   }
   if (Array.isArray(body.input)) return { ...body, input: insert(body.input, { role: "user", content: [{ type: "input_text", text }] }) };
-  if (Array.isArray(body.contents)) return { ...body, contents: [{ role: "user", parts: [{ text }] }, ...(body.contents as Json[]).map(plainObject)] };
+  if (Array.isArray(body.contents))
+    return { ...body, contents: [{ role: "user", parts: [{ text }] }, ...(body.contents as Json[]).map(plainObject)] };
   return body;
 }
 

@@ -50,6 +50,7 @@ export function ideaTools(ideas: Ideas, on: () => boolean) {
       },
       passOnly: true,
       available: on,
+      alpha: on,
       handler: (ctx, { expiresOn, ...input }) => {
         const expiresAt = expiresOn ? localToInstant(`${expiresOn}T23:59`, ctx.timeZone) + 60_000 : undefined;
         const r = ideas.add({ ...input, ...(expiresAt !== undefined ? { expiresAt } : {}) }, ctx.turnId);
@@ -64,6 +65,7 @@ export function ideaTools(ideas: Ideas, on: () => boolean) {
       input: { id: z.string().min(1).max(64) },
       passOnly: true,
       available: on,
+      alpha: on,
       handler: (_ctx, { id }) => {
         const r = ideas.retire(id);
         if (typeof r === "string") return { text: r, isError: true };
@@ -79,6 +81,7 @@ export function ideaTools(ideas: Ideas, on: () => boolean) {
       readOnly: true,
       passOnly: true,
       available: on,
+      alpha: on,
       handler: () => ({ text: ideasText(ideas) }),
     }),
   ];

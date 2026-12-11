@@ -40,6 +40,11 @@ export interface LocalModelSpec {
   gpuBytes?: number;
   /** llama-server only: its MTP draft model (a separate GGUF), for speculative decoding; downloaded and checked like a part. */
   draft?: DraftModel;
+  /**
+   * llama-server only: a chat template in place of the one in the GGUF (--chat-template-file), e.g. without a line that
+   * changes every day, so every chat starts with the same bytes and its saved start can be reused.
+   */
+  chatTemplate?: string;
 }
 
 /** One more file of a model split in parts. */

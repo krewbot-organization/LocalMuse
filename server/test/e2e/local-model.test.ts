@@ -3,7 +3,8 @@
 // only stand-in (it answers as llama-server b13024 does). The Mac is a 24 GB Apple Silicon one, as the server sees it.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FIRST_RUN_NOTE } from "../../src/memory/instructions.ts";
 import { SETUP_DONE_TEXT } from "../../src/settings/first-run.ts";
@@ -287,4 +288,82 @@ describe("Run on this Mac", () => {
     expect(readdirSync(join(modelsDir(), "slots"))).toEqual([]);
     rmSync(join(modelsDir(), "fake-llama.jsonl"), { force: true });
   }, 30_000);
+});
+
+describe("Run on this Mac with the shared start (model.stableContext)", () => {
+  let s: TestServer;
+  const log = () =>
+    readFileSync(join(s.dirs.dataDir, "models", "fake-llama.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+  beforeAll(async () => {
+    const home = mkdtempSync(join(tmpdir(), "krewbot-start-"));
+    mkdirSync(join(home, "Library/Application Support/KrewBot"), { recursive: true });
+    writeFileSync(join(home, "Library/Application Support/KrewBot/settings.json"), JSON.stringify({ model: { stableContext: true } }));
+    s = await startTestServer({
+      home,
+      configureModel: false,
+      localModel: {
+        hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
+        binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      },
+    });
+  }, 30_000);
+  afterAll(() => s?.stop(), 30_000);
+
+  test("setup reads the chats' start through a hidden turn; a new chat starts from it, with the same instructions and tools", async () => {
+    await s.host.call("settings.setModel", { provider: "mac-local" });
+    for (const end = Date.now() + 30_000; (await s.host.call("server.info", {})).localModel!.state !== "ready"; await Bun.sleep(100))
+      if (Date.now() > end) throw new Error("not ready");
+    const read = log().find((e) => e.completion)?.completion;
+    expect(read).toMatchObject({ n_predict: 0 });
+    expect(readdirSync(join(s.dirs.dataDir, "models", "start")).length).toBe(2);
+    // The hidden turn shows nowhere.
+    expect(log().some((e) => e.body)).toBe(false);
+
+    const { chat } = await s.host.call("chats.create", { title: "New" });
+    expect(textOf(await s.ask(chat.id, "hello there"))).toBe("Hello from the Mac.");
+    expect(
+      log()
+        .filter((e) => e.action === "restore")
+        .map((e) => e.filename),
+    ).toEqual([expect.stringMatching(/^start-[0-9a-f]{16}\.bin$/)]);
+    // The bytes read ahead are the start of what the chat's call renders: its instructions and tools.
+    const body = log().findLast((e) => e.body).body;
+    const system = body.messages.filter((m: { role: string }) => m.role === "system");
+    const rendered = [
+      ...system.map(
+        (m: { content: unknown }) => `<system>${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}</system>`,
+      ),
+      `<tools>${JSON.stringify(body.tools ?? [])}</tools>`,
+    ].join("");
+    expect(read.text).toBe(`${rendered}<user>`);
+  }, 60_000);
+
+  test("after an idle compaction, the chat's new start is read ahead into its own cache: the start of its next call", async () => {
+    const { chat } = await s.host.call("chats.create", { title: "Summarized" });
+    await s.ask(chat.id, "first message");
+    const before = log().length;
+    // As the idle check does: compacted while idle, then its listeners.
+    expect(await s.app.services.idleCompaction!["d"].compact(chat.id)).toBe(true);
+    for (const fn of s.app.services.idleCompaction!["listeners"]) fn(chat.id);
+    let read: { text: string } | undefined;
+    for (const end = Date.now() + 20_000; !read; await Bun.sleep(100)) {
+      read = log()
+        .slice(before)
+        .find((e) => e.completion)?.completion;
+      if (Date.now() > end) throw new Error("no read ahead");
+    }
+    await s.ask(chat.id, "after the summary");
+    const body = log().findLast((e) => e.body).body;
+    const tag = (m: { role: string; content: unknown }) =>
+      `<${m.role}>${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}</${m.role}>`;
+    const system = body.messages.filter((m: { role: string }) => m.role === "system");
+    const rest = body.messages.filter((m: { role: string }) => m.role !== "system");
+    const rendered = [...system.map(tag), `<tools>${JSON.stringify(body.tools ?? [])}</tools>`, ...rest.map(tag)].join("");
+    // Instructions, tools, memory and summary: all of it, up to the new message.
+    expect(read.text).toContain("<conversation-checkpoint>");
+    expect(rendered.startsWith(read.text)).toBe(true);
+  }, 60_000);
 });

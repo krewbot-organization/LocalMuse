@@ -34,6 +34,8 @@ export interface TurnRequest {
    * lists every chat's revealed tools: it switches these off for the turn.
    */
   hiddenTools?: string[];
+  /** The workers' tool listed as in a chat turn, with no worker host (calls are refused): a hidden turn standing in for a chat. */
+  workersListed?: boolean;
   /** Where the engine reaches the model, and the only credential it holds (ModelAccess). */
   modelEndpoint: ModelEndpoint;
   /** Run the engine inside this sandbox-exec profile (macOS), or undefined for none. */

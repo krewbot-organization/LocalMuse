@@ -13,7 +13,7 @@ import { toNeutralCall as opencodeCall } from "../../src/runtime/opencode/openco
 
 const calls: Array<{ name: string; ctx: McpCallContext; args: unknown }> = [];
 const untrusted: string[] = [];
-let mailOn = false;
+const mailOn = false;
 const tool = (name: string, extra: Partial<Parameters<typeof defineTool>[0]> = {}) =>
   defineTool({
     name,
@@ -37,7 +37,9 @@ mcp.register(
   tool("page_read", { untrusted: true }),
   tool("ideas_only", { passOnly: true }),
   tool("krewbot_status"),
+  tool("friend_ask", { description: "Asks a friend's assistant.", alpha: () => friendsAlpha, available: () => friendsAlpha }),
 );
+let friendsAlpha = false;
 let stableOn = true;
 mcp.useStable({
   on: () => stableOn,
@@ -46,7 +48,14 @@ mcp.useStable({
 });
 mcp.addSource({
   list: () => [
-    { name: "slack__send_message", title: "Slack: Send message", description: "Send a Slack message to a channel.", inputSchema: { type: "object" }, readOnly: false, group: "slack" },
+    {
+      name: "slack__send_message",
+      title: "Slack: Send message",
+      description: "Send a Slack message to a channel.",
+      inputSchema: { type: "object" },
+      readOnly: false,
+      group: "slack",
+    },
   ],
   call: async (_ctx, name) => ({ text: `app ran ${name}` }),
 });
@@ -76,7 +85,16 @@ test("a stable chat lists a fixed core, find_tools and run_tool, unusable tools 
   // OpenCode's one connection: the rest switched off for the stable chat, and an old chat's list unchanged but for
   // what the catalog lists now.
   expect(mcp.hiddenFor("chat1", true).sort()).toEqual(
-    ["feed_post", "ideas_only", "krewbot_status", "mac_message_send", "mac_reminder_create", "page_read", "slack__send_message"].sort(),
+    [
+      "feed_post",
+      "friend_ask",
+      "ideas_only",
+      "krewbot_status",
+      "mac_message_send",
+      "mac_reminder_create",
+      "page_read",
+      "slack__send_message",
+    ].sort(),
   );
   expect(mcp.hiddenFor("old")).toEqual(expect.arrayContaining(["mail_read", "find_tools", "run_tool", "ideas_only"]));
   stableOn = false;
@@ -169,8 +187,21 @@ test("the engines check run_tool as the tool it runs, with either prefix", () =>
 
 test("the check-in's allow-list refuses a tool run through run_tool", () => {
   const checkIn = new CheckIn({} as unknown as ConstructorParameters<typeof CheckIn>[0]);
-  const refuse = (call: ReturnType<typeof claudeCall>) => (checkIn as unknown as { refuse(c: typeof call): string | undefined }).refuse(call);
-  expect(refuse(opencodeCall("krewbot_run_tool", { name: "mac_message_send", input: {} }, "/"))).toContain("isn't available in the background check-in");
-  expect(refuse(claudeCall("mcp__krewbot__run_tool", { name: "krewbot_mac_message_send" }, "/"))).toContain("isn't available in the background check-in");
+  const refuse = (call: ReturnType<typeof claudeCall>) =>
+    (checkIn as unknown as { refuse(c: typeof call): string | undefined }).refuse(call);
+  expect(refuse(opencodeCall("krewbot_run_tool", { name: "mac_message_send", input: {} }, "/"))).toContain(
+    "isn't available in the background check-in",
+  );
+  expect(refuse(claudeCall("mcp__krewbot__run_tool", { name: "krewbot_mac_message_send" }, "/"))).toContain(
+    "isn't available in the background check-in",
+  );
   expect(refuse(claudeCall("mcp__krewbot__run_tool", { name: "feed_post" }, "/"))).toBeUndefined();
+});
+
+test("find_tools finds an alpha's tools only while that alpha is on", async () => {
+  const { run } = await client({ chatId: "chat1", timeZone: "UTC", stable: true });
+  expect((await run("find_tools", { query: "ask a friend" })).text).not.toContain("friend_ask");
+  friendsAlpha = true;
+  expect((await run("find_tools", { query: "ask a friend" })).text).toContain("friend_ask");
+  friendsAlpha = false;
 });

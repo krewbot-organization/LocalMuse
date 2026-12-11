@@ -61,13 +61,13 @@ const PERMISSIONS = [
  * own tools and, through hiddenTools, only its own KrewBot tools.
  */
 export function contextTools(
-  req: Pick<TurnRequest, "bare" | "hiddenTools" | "live" | "stable">,
+  req: Pick<TurnRequest, "bare" | "hiddenTools" | "live" | "stable" | "workersListed">,
   worker = false,
 ): { builtin: string[]; hidden: string[] } {
   // The stable context: a worker lists what its chat does (the guard refuses it a worker of its own).
   const builtin = req.stable ? STABLE_BUILTIN_TOOLS : BUILTIN_TOOLS;
   return {
-    builtin: req.bare ? [] : (req.stable || !worker) && req.live?.workers ? [...builtin, "subagent"] : builtin,
+    builtin: req.bare ? [] : (req.stable || !worker) && (req.live?.workers || req.workersListed) ? [...builtin, "subagent"] : builtin,
     hidden: (req.hiddenTools ?? []).map((t) => `krewbot_${t.replace(/[^a-zA-Z0-9_-]/g, "_")}`),
   };
 }
@@ -1383,7 +1383,15 @@ export class OpenCodeEngine implements ModelRuntime {
 
   private async guard(
     c: GuardCall,
-  ): Promise<{ allow: boolean; reason?: string; command?: string; env?: Record<string, string>; run?: string; mask?: string[]; prompt?: string }> {
+  ): Promise<{
+    allow: boolean;
+    reason?: string;
+    command?: string;
+    env?: Record<string, string>;
+    run?: string;
+    mask?: string[];
+    prompt?: string;
+  }> {
     const turn = this.turns.get(c.sessionID);
     if (!turn) return { allow: false, reason: "No KrewBot turn is running for this session" };
     await turn.envReady;

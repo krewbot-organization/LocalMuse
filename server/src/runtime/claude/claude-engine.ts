@@ -875,7 +875,11 @@ class Live {
     // The stable context lists Agent for workers too (one tool list): they can't start workers.
     if (w && input.tool_name === "Agent")
       return {
-        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Workers can't start workers: do it yourself." },
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: "Workers can't start workers: do it yourself.",
+        },
       };
     const d = await (w?.guard ?? req.guard)({ chatId, toolCallId: input.tool_use_id, rawName: input.tool_name, call });
     if (d.decision === "allow") {

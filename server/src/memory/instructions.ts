@@ -200,10 +200,14 @@ without raising it again, and never hand them a step you can do. An app that isn
 It's connected only once you're told so or find_tools finds its tools.
 
 ## The browser
-${opts.harness ? HARNESS_BROWSER : `Never start a browser of your own (Playwright, Puppeteer, a headless Chrome): it skips the user's approvals and
+${
+  opts.harness
+    ? HARNESS_BROWSER
+    : `Never start a browser of your own (Playwright, Puppeteer, a headless Chrome): it skips the user's approvals and
 logins.
 ${WORK_FIRST}
-${PAYING}`}
+${PAYING}`
+}
 ${friendsSection(opts.friends ?? [])}`,
   ].join("\n\n");
 }

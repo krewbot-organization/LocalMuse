@@ -208,6 +208,10 @@ export interface HiddenTurn {
    * the engine that made it (`HiddenTurnResult.engine`).
    */
   resume?: { engine: string; sessionId: string };
+  /** Sent as a chat turn's request is (its tools too): the shared start's read (runtime/local/gate.ts). */
+  asChat?: boolean;
+  /** With asChat: as a chat on the stable context (its instructions are `systemPrompt`, its tools the fixed list). */
+  stable?: boolean;
   signal?: AbortSignal;
 }
 
@@ -648,9 +652,11 @@ export class TurnRunner {
       },
       generation: (g) => this.env.usage?.generation(runtime.engine, g, undefined, t.source),
     });
+    const stable = !!(t.asChat && t.stable);
     const mcpToken = this.mcp.issueToken({
       chatId: t.chatId,
       timeZone: t.timeZone,
+      ...(stable ? { stable } : {}),
       ...(t.passId ? { turnId: t.passId } : {}),
       ...(t.onlyTools ? { only: t.onlyTools } : {}),
       ...(t.krewbotTools ? { krewbotTools: t.krewbotTools } : {}),
@@ -673,18 +679,21 @@ export class TurnRunner {
               systemPrompt: t.systemPrompt ?? this.env.systemPrompt(),
               model: t.model,
               cwd: t.cwd ?? this.env.cwd,
-              mcp: { url: this.env.mcpUrl, token: mcpToken },
+              mcp: { url: this.env.mcpUrl, token: mcpToken, ...(stable ? { listed: this.mcp.listedNames(t.chatId, true) } : {}) },
+              ...(stable ? { stable, descriptions: this.mcp.stableDescriptions() } : {}),
               // A friend session (onlyTools) lists only its own tools. An engine with one catalog connection
               // (OpenCode) switches every other tool off for the turn.
               ...(t.onlyTools
                 ? { bare: true, hiddenTools: this.mcp.catalogExcept(t.onlyTools) }
                 : {
                     // A pass's own tools (passOnly) stay on for the pass that names them.
-                    hiddenTools: [...this.mcp.hiddenFor(t.chatId), ...(t.krewbotTools ? this.mcp.notIn(t.krewbotTools) : [])].filter(
-                      (n) => !t.krewbotTools?.has(n),
-                    ),
+                    hiddenTools: [
+                      ...this.mcp.hiddenFor(t.chatId, stable),
+                      ...(t.krewbotTools ? this.mcp.notIn(t.krewbotTools) : []),
+                    ].filter((n) => !t.krewbotTools?.has(n)),
                   }),
               ...(t.stateDir ? { stateDir: t.stateDir } : {}),
+              ...(t.asChat ? { workersListed: true } : {}),
               ...(t.resume ? { sessionId: t.resume.sessionId } : {}),
               modelEndpoint: this.env.modelEndpoint(),
               sandboxProfile: t.sandboxProfile ? t.sandboxProfile() : this.env.sandboxProfile(),
@@ -1586,7 +1595,11 @@ export class TurnRunner {
         prompt: stable && worker && !this.chats.engineSession(chatId, runtime.engine) ? workerBrief(prompt) : prompt,
         images,
         // A scheduled task's own session is a worker: told so, and it can't start workers.
-        systemPrompt: stable ? this.env.systemPrompt(chatId) : worker ? `${this.env.systemPrompt()}\n\n${WORKER_NOTE}` : this.env.systemPrompt(),
+        systemPrompt: stable
+          ? this.env.systemPrompt(chatId)
+          : worker
+            ? `${this.env.systemPrompt()}\n\n${WORKER_NOTE}`
+            : this.env.systemPrompt(),
         ...(stable ? { stable, descriptions: this.mcp.stableDescriptions() } : {}),
         // Said on a voice call: the voice calls' model when one is chosen (owner, 2026-12-02).
         model: (items.some((i) => i.kind === "user" && i.via === "call") && this.env.voiceModel?.()) || this.env.model(),
@@ -1931,7 +1944,8 @@ export class TurnRunner {
     const others: string[] = [];
     const asker = items.map(personOf).findLast((a) => a !== undefined);
     for (const extra of this.env.agentNotes?.(chatId, asker) ?? []) {
-      if (extra.notes.length) (stable && extra.untrusted ? others : context).push(`${extra.heading}:\n` + extra.notes.map((n) => `- ${n}`).join("\n"));
+      if (extra.notes.length)
+        (stable && extra.untrusted ? others : context).push(`${extra.heading}:\n` + extra.notes.map((n) => `- ${n}`).join("\n"));
     }
 
     const body: string[] = [];

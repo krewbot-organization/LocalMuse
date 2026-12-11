@@ -67,6 +67,8 @@ export interface McpTool<S extends ZodRawShape = ZodRawShape> {
    * its `krewbotTools` or `only`, never in chats.
    */
   passOnly?: boolean;
+  /** An alpha feature's tool: false while that alpha is off (find_tools doesn't find it then). */
+  alpha?: () => boolean;
   handler(ctx: McpCallContext, args: z.infer<z.ZodObject<S>>): Promise<ToolResult> | ToolResult;
 }
 
@@ -692,13 +694,13 @@ export class McpEndpoint {
   }
 
   /**
-   * find_tools on the stable context: our tools not listed and every app's, KrewBot's first unless the query names an
+   * find_tools on the stable context: our tools not listed (an alpha's only while it's on) and every app's, KrewBot's first unless the query names an
    * app, matched with synonyms; full descriptions with how-tos and schemas. Nothing is added to the chat's list.
    */
   private findStable(query: string): ToolResult {
     const listed = new Set(this.stableTools().map((t) => t.name));
     const ours = this.tools
-      .filter((t) => !t.passOnly && !listed.has(t.name))
+      .filter((t) => !t.passOnly && !listed.has(t.name) && (t.alpha?.() ?? true))
       .map((t) => ({
         name: t.name,
         title: t.title,
@@ -733,7 +735,9 @@ export class McpEndpoint {
       .sort((a, b) => b.score - a.score || a.t.name.localeCompare(b.t.name))
       .slice(0, FOUND_MAX);
     if (!scored.length) return { text: `No tools match "${query}". Try other words, or the app's name.` };
-    const lines = scored.map(({ t }) => `- ${t.name}${t.readOnly ? " (read-only)" : ""}: ${t.description}\n  input: ${JSON.stringify(t.inputSchema)}`);
+    const lines = scored.map(
+      ({ t }) => `- ${t.name}${t.readOnly ? " (read-only)" : ""}: ${t.description}\n  input: ${JSON.stringify(t.inputSchema)}`,
+    );
     return { text: `${scored.length} tool${scored.length === 1 ? "" : "s"} found. Run one with run_tool:\n${lines.join("\n")}` };
   }
 
