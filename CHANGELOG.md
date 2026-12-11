@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.12](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.11...v1.2.12) (2026-12-11)
+
+
+### Features
+
+* DwarfStar engine for large Macs (dormant until a model uses it) ([#109](https://github.com/krewbot-organization/LocalMuse/issues/109)) ([ef8cc64](https://github.com/krewbot-organization/LocalMuse/commit/ef8cc6471f7553241b93de2581e5c16da328c722))
+
 ## [1.2.11](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.10...v1.2.11) (2026-12-10)
 
 
