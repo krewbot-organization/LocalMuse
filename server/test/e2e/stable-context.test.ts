@@ -56,7 +56,7 @@ test("a chat's own requests carry its memory; Claude Code's side requests in its
   expect(await side(own.body.system)).toHaveLength(2);
 }, 60_000);
 
-test("idle past the cache's life, a chat's snapshot is taken again; within it, a change comes as a note", async () => {
+test("idle past the engine's cache life (1 hour on the Claude engine), a chat's snapshot is taken again; within it, a change comes as a note", async () => {
   const { chat } = await t.host.call("chats.create", { title: "Idle" });
   await ask(chat.id, "hello");
   await addLine("- Moved to Rome");
@@ -64,7 +64,14 @@ test("idle past the cache's life, a chat's snapshot is taken again; within it, a
   expect(soon.memory).not.toContain("Rome");
   expect(soon.end).toContain("Moved to Rome");
   await addLine("- Likes tea");
-  t.app.services.db.query("UPDATE chat_context SET updated_at = updated_at - ? WHERE chat_id = ?").run(6 * 60_000, chat.id);
+  const idleFor = (ms: number) =>
+    t.app.services.db.query("UPDATE chat_context SET updated_at = updated_at - ? WHERE chat_id = ?").run(ms, chat.id);
+  // The Claude engine asks for the 1-hour cache: 6 minutes idle, the cache is still warm and the snapshot stays.
+  idleFor(6 * 60_000);
+  const warm = await ask(chat.id, "still there?");
+  expect(warm.memory).not.toContain("Likes tea");
+  expect(warm.end).toContain("Likes tea");
+  idleFor(61 * 60_000);
   const later = await ask(chat.id, "and now?");
   expect(later.memory).toContain("Likes tea");
   expect(later.end).not.toContain("Memory updated");

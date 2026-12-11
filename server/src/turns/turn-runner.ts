@@ -51,7 +51,7 @@ import { neutralise } from "../runtime/stable-request.ts";
 import type { Telemetry } from "../telemetry/telemetry.ts";
 import { traced, type TurnTraceInfo } from "../telemetry/turn-trace.ts";
 import { tokensOf, type TurnResult, type Usage } from "../telemetry/usage.ts";
-import { CACHE_IDLE_MS } from "../memory/snapshot.ts";
+import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS } from "../memory/snapshot.ts";
 import type { MadeItem } from "../chats/made.ts";
 
 const log = logger("turns");
@@ -1685,7 +1685,7 @@ export class TurnRunner {
         chatId,
         provider: this.env.traceContext?.().provider,
         gapS,
-        coldAfterS: CACHE_IDLE_MS / 1000,
+        coldAfterS: (runtime.engine === "claude" ? CLAUDE_CACHE_IDLE_MS : CACHE_IDLE_MS) / 1000,
         cacheRead: cache.read,
         cacheWrite: cache.write,
         input: cache.input,

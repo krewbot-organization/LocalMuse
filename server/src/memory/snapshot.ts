@@ -79,6 +79,8 @@ interface Saved {
  * engine may use the 1-hour one): a chat idle longer reads its start again anyway, so its snapshot is taken again then.
  */
 export const CACHE_IDLE_MS = 5 * 60_000;
+/** The Claude engine asks for the 1-hour cache on its requests: its chats keep a warm cache that long. */
+export const CLAUDE_CACHE_IDLE_MS = 60 * 60_000;
 
 /**
  * The stable context (settings.json model.stableContext): each chat's own memory snapshot, taken when it starts and

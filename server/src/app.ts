@@ -48,7 +48,7 @@ import { ownerCalendar } from "./friends/calendar.ts";
 import { Spaces } from "./spaces/spaces.ts";
 import { tailscaleTools } from "./mcp/tools/tailscale.ts";
 import { buildStableInstructions, buildSystemInstructions, howTo, memory as memorySection, STABLE_CORE } from "./memory/instructions.ts";
-import { CACHE_IDLE_MS, ChatSnapshots, MemorySnapshot } from "./memory/snapshot.ts";
+import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS, ChatSnapshots, MemorySnapshot } from "./memory/snapshot.ts";
 import { IdleCompaction, macPowerOk } from "./turns/idle-compaction.ts";
 import { hasMac, jobSystemPrompt, setupStepsHere } from "./memory/instructions.ts";
 import { Wiki } from "./memory/wiki.ts";
@@ -1673,7 +1673,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const onStable = (chatId: string) => settings.stableContext && chatSnapshots.has(snapOf(chatId));
   /**
    * Why the chat's cache is gone anyway, so its snapshot is taken again at no cost: a cloud model's, idle past
-   * CACHE_IDLE_MS; this Mac's, no cache saved. Your model server's isn't known: kept until its compaction.
+   * its engine's cache lifetime (CACHE_IDLE_MS, or CLAUDE_CACHE_IDLE_MS on the Claude engine); this Mac's, no cache saved. Your model server's isn't known: kept until its compaction.
    */
   const cacheGone = (chatId: string): string | undefined => {
     if (settings.model.provider === "mac-local") {
@@ -1681,7 +1681,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
       return session && !localModel.gate.cached(session) ? "no saved cache" : undefined;
     }
     const at = local() ? undefined : usage.context(chatId)?.updatedAt;
-    return at !== undefined && Date.now() - at > CACHE_IDLE_MS ? "idle" : undefined;
+    const provider = settings.model.provider;
+    const coldAfter = provider && PROVIDERS[provider].engine === "claude" ? CLAUDE_CACHE_IDLE_MS : CACHE_IDLE_MS;
+    return at !== undefined && Date.now() - at > coldAfter ? "idle" : undefined;
   };
   /**
    * A chat on the stable context (its snapshot taken again when its cache is gone); one starting while it's on joins
