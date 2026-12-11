@@ -53,3 +53,25 @@ test("the compaction summary isn't shown, and becomes the checkpoint", () => {
   send("session.text.ended", { assistantMessageID: "a2", ordinal: 0, text: "Here are your flights." });
   expect(shown.join("")).toBe("Here are your flights.");
 });
+
+test("a model the person runs gets no background summary beside a step; a provider's model keeps it", () => {
+  const configFor = (provider: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "lm-oc-"));
+    const engine = new OpenCodeEngine({
+      stateDir: join(dir, "state"),
+      runDir: join(dir, "run"),
+      pluginDir: join(dir, "plugin"),
+      configDir: join(dir, "opencode-config"),
+      executable: "/usr/bin/false",
+      provider: () => provider,
+      fastModel: () => undefined,
+      mcpCatalogToken: "t",
+    } as never);
+    (engine as any).bridge = { port: 1 };
+    return (engine as any).config({ model: "m", modelEndpoint: { baseUrl: "http://127.0.0.1:1/model", token: "t" } });
+  };
+  // One call at a time on this Mac: the summary would make the step wait while it reads the whole chat again.
+  expect(configFor("mac-local").compaction).toEqual({ background: false });
+  expect(configFor("model-server").compaction).toEqual({ background: false });
+  expect(configFor("anthropic").compaction).toBeUndefined();
+});
