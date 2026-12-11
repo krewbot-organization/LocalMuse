@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MEMORY } from "../../src/memory/wiki.ts";
-import { MEMORY_HEADING } from "../../src/runtime/stable-request.ts";
+import { MEMORY_HEADING, SUMMARY_NOTE } from "../../src/runtime/stable-request.ts";
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
@@ -54,13 +54,16 @@ test("a chat's own requests carry its memory; Claude Code's side requests in its
   };
   expect(await side("KrewBot: summarize this conversation")).toHaveLength(1);
   expect(await side(own.body.system)).toHaveLength(2);
-  // Claude Code's compaction (the chat's own instructions, its summary prompt last): no memory message, or the summary
-  // takes the memory for something the user pasted and drops the chat's own facts.
-  const summary = [
+  // Claude Code's compaction (the chat's own instructions, its summary prompt last): it starts as the turns do (memory
+  // message included, so their cache is read) and the summary note comes at its end.
+  const prompt = "Your task is to create a detailed summary of the conversation so far, paying close attention to…";
+  const summary = await side(own.body.system, [
     { role: "user", content: "hi" },
-    { role: "user", content: "Your task is to create a detailed summary of the conversation so far, paying close attention to…" },
-  ];
-  expect(await side(own.body.system, summary)).toHaveLength(2);
+    { role: "user", content: prompt },
+  ]);
+  expect(JSON.stringify(summary[0])).toContain(MEMORY_HEADING);
+  expect(summary.at(-1)!.content).toBe(`${prompt}\n\n${SUMMARY_NOTE}`);
+  expect(JSON.stringify(await side(own.body.system))).not.toContain(SUMMARY_NOTE);
 }, 60_000);
 
 test("idle past the engine's cache life (1 hour on the Claude engine), a chat's snapshot is taken again; within it, a change comes as a note", async () => {

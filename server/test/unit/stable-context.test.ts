@@ -10,7 +10,7 @@ import { ChatSnapshots } from "../../src/memory/snapshot.ts";
 import { MEMORY, NOW, USER, Wiki } from "../../src/memory/wiki.ts";
 import { GUARD_PLUGIN_SOURCE } from "../../src/runtime/opencode/guard-plugin.ts";
 import { OpenCodeEngine } from "../../src/runtime/opencode/opencode-engine.ts";
-import { memoryText, stableBody } from "../../src/runtime/stable-request.ts";
+import { memoryText, stableBody, SUMMARY_NOTE } from "../../src/runtime/stable-request.ts";
 import { startAfterSummary } from "../../src/runtime/local/gate.ts";
 import { WORKERS_HOW_TO, workerBrief } from "../../src/memory/instructions.ts";
 import { IDLE_AFTER_MS, IdleCompaction, type IdleCompactionDeps } from "../../src/turns/idle-compaction.ts";
@@ -93,6 +93,20 @@ test("a forget takes every snapshot again: the forgotten words are never sent ag
     expect(s.notes(id).join("\n")).not.toContain("Zorbel");
     expect(s.changes(id).join("\n")).not.toContain("Zorbel");
   }
+});
+
+test("a summary request keeps the turns' start and gets the summary note on its last user message", () => {
+  const body = {
+    system: "S",
+    messages: [
+      { role: "user", content: [{ type: "text", text: "hi" }] },
+      { role: "assistant", content: [{ type: "text", text: "yo" }] },
+    ],
+  };
+  const out = stableBody(body, "MEM", false, true) as { messages: Array<{ role: string; content: Array<{ text: string }> }> };
+  expect(out.messages.map((m) => m.content.map((p) => p.text))).toEqual([[memoryText("MEM")], ["hi", SUMMARY_NOTE], ["yo"]]);
+  // A turn: no note.
+  expect(JSON.stringify(stableBody(body, "MEM"))).not.toContain(SUMMARY_NOTE);
 });
 
 test("an ordinary change comes whole; one of more than 40 lines says to read the file now", async () => {
@@ -332,15 +346,18 @@ test("the plugin leaves OpenCode's date out of a stable chat's start, keeps its 
     await hooks.get("context")!(e);
     expect(e.tools.subagent.description).toBe("Starts a subagent.\n\nHOW");
     expect(e.messages).toHaveLength(1);
-    // A keyless provider's request (the bridge sends its memory): the memory message first on turns; none on a
-    // compaction (its summary holds only the conversation).
+    // A keyless provider's request (the bridge sends its memory): the memory message first, on turns and summaries;
+    // a summary starts as the turns do (instructions, tools) and gets the summary note at its end.
     answer = { system: "SYS", builtin: ["read"], hidden: [], stable: true, memory: "MEM" };
     const free = event();
     await hooks.get("context")!(free);
     expect(free.messages.map((m) => m.content[0]!.text)).toEqual(["MEM", "hi"]);
+    answer = { system: "SYS", builtin: ["read"], hidden: [], stable: true, memory: "MEM", note: "NOTE" };
     const compaction = event();
     await hooks.get("compaction")!(compaction);
-    expect(compaction.messages.map((m) => m.content[0]!.text)).toEqual(["hi"]);
+    expect(compaction.messages.map((m) => m.content.map((p) => p.text))).toEqual([["MEM"], ["hi", "NOTE"]]);
+    expect(compaction.system[0]!.text).toBe("SYS");
+    expect(Object.keys(compaction.tools)).toEqual(Object.keys(free.tools));
     // Off: as before.
     answer = { system: "SYS", builtin: ["read"], hidden: [] };
     const old = event();
@@ -378,16 +395,16 @@ test("the OpenCode bridge gives the memory message only for a provider the model
   expect(engine.memoryOf("turn")).toBe(memoryText("MEM"));
   expect(engine.chatOfSession("pass")).toBeUndefined();
   expect(engine.memoryOf("pass")).toBeUndefined();
-  // Being compacted: no memory message (the summary holds only the conversation), and the proxy adds none either.
-  expect(engine.memoryOf("ses1")).toBeUndefined();
+  // Being compacted: its summary starts as its turns do, memory message included.
+  expect(engine.memoryOf("ses1")).toBe(memoryText("MEM"));
   expect(engine.isCompacting("ses1")).toBe(true);
   expect(engine.isCompacting("turn")).toBe(false);
   // OpenCode summarizing a chat's session on its own (mid-turn): from its compaction hook to the summary's end.
   engine.turns.set("turn", { req: { chatId: "c1", stable: true }, sink: {}, tools: new Map() });
   engine.summarizing.add("turn");
-  expect(engine.memoryOf("turn")).toBeUndefined();
+  expect(engine.isCompacting("turn")).toBe(true);
   engine.onEvent({ type: "session.compaction.ended", data: { sessionID: "turn", text: "" } });
-  expect(engine.memoryOf("turn")).toBe(memoryText("MEM"));
+  expect(engine.isCompacting("turn")).toBe(false);
   expect(engine.memoryOf("unknown")).toBeUndefined();
   provider = "anthropic"; // the proxy adds it
   expect(engine.memoryOf("ses1")).toBeUndefined();

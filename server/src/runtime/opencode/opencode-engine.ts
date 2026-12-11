@@ -18,7 +18,7 @@ import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
 import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
 import { WORKER_DESCRIPTION, WORKER_NOTE, WORKERS_HOW_TO, workerBrief } from "../../memory/instructions.ts";
 import { disclaimed } from "../disclaim.ts";
-import { memoryText } from "../stable-request.ts";
+import { memoryText, SUMMARY_NOTE } from "../stable-request.ts";
 
 const log = logger("opencode");
 
@@ -301,6 +301,8 @@ export class OpenCodeEngine implements ModelRuntime {
   private compacting = new Map<string, string>();
   /** Sessions OpenCode is summarizing on its own (a full context mid-turn), from its compaction hook to the summary's end. */
   private summarizing = new Set<string>();
+  /** An idle compaction's request, by session: its summary request starts as the chat's turns do. */
+  private compactReqs = new Map<string, TurnRequest>();
   /** Turns using the process, from the moment they have it (before their session is set up) to their end. */
   private busy = 0;
   private mcpUpstream = "";
@@ -670,7 +672,10 @@ export class OpenCodeEngine implements ModelRuntime {
     // Counted as a turn: no other one restarts the process under it.
     this.busy++;
     // Its summary is the chat's: the model proxy gives it the chat's memory snapshot (the stable context).
-    if (req.stable) this.compacting.set(sessionID, req.chatId);
+    if (req.stable) {
+      this.compacting.set(sessionID, req.chatId);
+      this.compactReqs.set(sessionID, req);
+    }
     // Stopped (an idle compaction a person's message interrupts): OpenCode stops it, and it ends as not done.
     const onAbort = () => {
       void oc.client.session.interrupt({ sessionID }).catch(() => {});
@@ -687,6 +692,7 @@ export class OpenCodeEngine implements ModelRuntime {
     } finally {
       req.signal.removeEventListener("abort", onAbort);
       this.compacting.delete(sessionID);
+      this.compactReqs.delete(sessionID);
       this.compactions.delete(sessionID);
       this.busy--;
       if (this.busy === 0) for (const r of this.idleWaiters.splice(0)) r();
@@ -1352,11 +1358,11 @@ export class OpenCodeEngine implements ModelRuntime {
     if (req.headers.get("x-krewbot-bridge") !== this.bridgeSecret) return new Response("forbidden", { status: 403 });
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     let turn = typeof body.sessionID === "string" ? this.turns.get(body.sessionID) : undefined;
-    // OpenCode is about to summarize the session (its compaction hook): that request goes without the memory message.
-    if (url.pathname === "/context" && body.compaction === true && typeof body.sessionID === "string") {
-      this.summarizing.add(body.sessionID);
-      return Response.json({});
-    }
+    // OpenCode is about to summarize the session (its compaction hook): it starts as the turns do, with the summary note.
+    const summary = url.pathname === "/context" && body.compaction === true && typeof body.sessionID === "string";
+    if (summary) this.summarizing.add(body.sessionID as string);
+    const compactReq = typeof body.sessionID === "string" ? this.compactReqs.get(body.sessionID) : undefined;
+    if (!turn && compactReq) turn = { req: compactReq } as unknown as ActiveTurn;
     switch (url.pathname) {
       case "/guard":
         return Response.json(await this.guard(body as unknown as GuardCall));
@@ -1368,9 +1374,11 @@ export class OpenCodeEngine implements ModelRuntime {
         }
         // A request with no KrewBot turn behind it gets no instructions and no tools.
         const memory = this.memoryOf(body.sessionID);
-        if (!turn) return Response.json(memory ? { memory } : {});
+        // The summary note, where the bridge adds the memory message (a provider the model proxy doesn't see).
+        const note = summary && memory ? { note: SUMMARY_NOTE } : {};
+        if (!turn) return Response.json(memory ? { memory, ...note } : {});
         return Response.json({
-          ...(memory ? { memory } : {}),
+          ...(memory ? { memory, ...note } : {}),
           // A worker: the usual instructions plus the worker note, and no workers of its own. On the stable context its
           // instructions are the chat's (its note opens its brief).
           system: turn.worker && !turn.req.stable ? `${turn.req.systemPrompt}\n\n${WORKER_NOTE}` : turn.req.systemPrompt,
@@ -1409,7 +1417,6 @@ export class OpenCodeEngine implements ModelRuntime {
    */
   private memoryOf(session: unknown): string | undefined {
     if (typeof session !== "string" || !PROVIDERS[this.opts.provider()!]?.keyless) return undefined;
-    if (this.isCompacting(session)) return undefined; // the summary holds only the conversation
     const chatId = this.chatOfSession(session);
     const memory = chatId ? this.opts.memoryOf?.(chatId) : undefined;
     return memory === undefined ? undefined : memoryText(memory);

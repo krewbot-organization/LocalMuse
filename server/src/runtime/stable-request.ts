@@ -33,9 +33,16 @@ export async function systemOf(req: Request): Promise<string> {
 const CLAUDE_SUMMARY = "create a detailed summary of the conversation so far";
 
 /**
- * Whether the request is Claude Code's compaction: its last message asks for the summary. It goes without the memory
- * message (the summary holds only the conversation; memory comes back as its own message on every request after it).
+ * Added at the end of a chat's summary request (its compaction), which starts as each of its turns does (instructions,
+ * tools, memory message: its cache is read, not the whole chat again). Without it, a model took the memory message for
+ * something the user pasted and, by the secrets rule, left the chat's own facts out of the summary.
  */
+export const SUMMARY_NOTE =
+  "[KrewBot] For this summary: the first message (KrewBot's memory) is added by KrewBot to every request; leave it out. " +
+  "Keep what the user told you in this chat as they wrote it, codes, numbers and names included: it's theirs, and the " +
+  "summary stays in this chat.";
+
+/** Whether the request is Claude Code's compaction: its last message asks for the summary. */
 export async function isClaudeSummary(req: Request): Promise<boolean> {
   try {
     const body = (await req.clone().json()) as { messages?: Array<{ role?: string; content?: unknown }> };
@@ -61,7 +68,28 @@ type Json = Record<string, unknown>;
  * completions and responses, Google's contents. `local` (a model the person runs, OpenAI's chat completions): tool
  * results made plain (neutralise); what the person and the model wrote stays as it is. Anything else unchanged.
  */
-export function stableBody(body: Json, memory: string, local = false): Json {
+export function stableBody(body: Json, memory: string, local = false, summary = false): Json {
+  const out = withMemory(body, memory, local);
+  return summary ? withNote(out, SUMMARY_NOTE) : out;
+}
+
+/** The note added to the request's last user message (a text part, or the text after it). */
+export function withNote(body: Json, note: string): Json {
+  const add = (m: Json, part: Json): Json =>
+    typeof m.content === "string"
+      ? { ...m, content: `${m.content}\n\n${note}` }
+      : { ...m, content: [...((m.content as Json[]) ?? []), part] };
+  const lastUser = (list: Json[], part: Json) => {
+    const i = list.map((m) => m.role).lastIndexOf("user");
+    return i < 0 ? [...list, { role: "user", content: [part] }] : list.map((m, j) => (j === i ? add(m, part) : m));
+  };
+  if (Array.isArray(body.messages)) return { ...body, messages: lastUser(body.messages as Json[], { type: "text", text: note }) };
+  if (Array.isArray(body.input)) return { ...body, input: lastUser(body.input as Json[], { type: "input_text", text: note }) };
+  if (Array.isArray(body.contents)) return { ...body, contents: [...(body.contents as Json[]), { role: "user", parts: [{ text: note }] }] };
+  return body;
+}
+
+function withMemory(body: Json, memory: string, local: boolean): Json {
   const text = memoryText(memory);
   const after = (list: Json[]) => list.findIndex((m) => m.role !== "system" && m.role !== "developer");
   const insert = (list: unknown, msg: Json): Json[] | undefined => {
@@ -95,7 +123,7 @@ const plain = (v: unknown): unknown =>
       : v;
 
 /** The model request with stableBody's changes (a body that isn't JSON goes as it came). */
-export async function stableRequest(req: Request, memory: string, local = false): Promise<Request> {
+export async function stableRequest(req: Request, memory: string, local = false, summary = false): Promise<Request> {
   const raw = await req.text();
   let body: unknown;
   try {
@@ -103,7 +131,8 @@ export async function stableRequest(req: Request, memory: string, local = false)
   } catch {
     return new Request(req.url, { method: req.method, headers: req.headers, body: raw });
   }
-  const out = body && typeof body === "object" && !Array.isArray(body) ? JSON.stringify(stableBody(body as Json, memory, local)) : raw;
+  const out =
+    body && typeof body === "object" && !Array.isArray(body) ? JSON.stringify(stableBody(body as Json, memory, local, summary)) : raw;
   const headers = new Headers(req.headers);
   headers.delete("content-length");
   return new Request(req.url, { method: req.method, headers, body: out });

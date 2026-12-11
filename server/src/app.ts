@@ -90,7 +90,7 @@ import { callVoice } from "./protocol/models.ts";
 import { buildRouter, changeLocalContext } from "./rpc/handlers.ts";
 import type { Engine } from "./browser/chrome.ts";
 import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-engine.ts";
-import { ModelProxy } from "./runtime/model-proxy.ts";
+import { ModelProxy, type StableFor } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
 import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
 import { startAfterSummary } from "./runtime/local/gate.ts";
@@ -226,7 +226,7 @@ export interface Interfaces {
     /** A model call of this engine session waits, or shows a sign of life (the silence rule). */
     activity?: (session: string | undefined, waiting: boolean) => void;
     /** The stable context: the memory snapshot of the chat a model call is for. */
-    memoryFor?: (req: Request) => string | undefined | Promise<string | undefined>;
+    memoryFor?: (req: Request) => StableFor | undefined | Promise<StableFor | undefined>;
   }): ModelAccess;
   /** How alerts reach devices that aren't connected. Default: APNs with the owner's own key. */
   notifier(d: { settings: Settings; apnsHosts?: { sandbox: string; production: string }; relay: RelayPushDeps }): Notifier;
@@ -1205,17 +1205,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
     // The stable context: the chat a call is for (the Claude engine names it, OpenCode's session says it). The Claude
     // engine names it on every request of the chat's process: Claude Code's own side requests (other instructions) get
-    // no memory message. Nor does a compaction: its summary holds only the conversation (with the memory in it, a model
-    // took it for something the user pasted, and kept the chat's own facts out by its rules for what the user shares).
+    // no memory message. A compaction keeps its turns' start (its cache is read) and gets the summary note at its end.
     memoryFor: async (req) => {
       const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
-      if (session && opencode.isCompacting(session)) return undefined;
       const named = req.headers.get("x-krewbot-chat");
       const chatId = named ?? (session ? opencode.chatOfSession(session) : undefined);
       const memory = chatId ? stableMemoryOf(chatId) : undefined;
-      if (memory !== undefined && named && !(await systemOf(req)).includes(stableInstructions())) return undefined;
-      if (memory !== undefined && named && (await isClaudeSummary(req))) return undefined;
-      return memory;
+      if (memory === undefined) return undefined;
+      if (named && !(await systemOf(req)).includes(stableInstructions())) return undefined;
+      return { memory, summary: named ? await isClaudeSummary(req) : !!session && opencode.isCompacting(session) };
     },
   });
 

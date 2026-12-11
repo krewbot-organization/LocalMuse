@@ -132,15 +132,24 @@ export default {
     });
     // A provider OpenCode reaches itself (free models, a ChatGPT plan) bypasses KrewBot's model proxy, which adds the
     // stable context's memory message: it goes in here, first, on every request (never stored, so no compaction
-    // touches it). Not on a compaction: the summary holds only the conversation (KrewBot is told, for the proxy too).
+    // touches it).
     const remember = (e, memory) => {
       if (typeof memory === "string") e.messages.unshift({ role: "user", content: [{ type: "text", text: memory }] });
     };
-    await ctx.session.hook("compaction", async (e) => void (await ask("/context", { sessionID: e.sessionID, compaction: true }).catch(() => {})));
+    // A summary request (OpenCode's compaction) starts as the turns do, so it reads their cache rather than the whole
+    // chat again; KrewBot is told it's one (the model proxy adds the summary note), or sends the note here.
+    const note = (e, text) => {
+      if (typeof text !== "string") return;
+      const last = e.messages.findLastIndex((m) => m.role === "user");
+      if (last < 0) e.messages.push({ role: "user", content: [{ type: "text", text }] });
+      else e.messages[last] = { ...e.messages[last], content: [...(e.messages[last].content || []), { type: "text", text }] };
+    };
     // Each model request: the turn's instructions, and only the tools KrewBot lets it see.
-    await ctx.session.hook("context", async (e) => {
-      const turn = await ask("/context", { sessionID: e.sessionID });
+    const shape = async (e, compaction) => {
+      const turn = await ask("/context", compaction ? { sessionID: e.sessionID, compaction: true } : { sessionID: e.sessionID });
       remember(e, turn.memory);
+      if (compaction) note(e, turn.note);
+      e.tools = e.tools || {};
       // The agent's own system prompt is the first block (a stand-in, so OpenCode's coding prompt is left out):
       // the turn's prompt takes its place. The blocks after it (the model, the date and environment, skills) stay.
       if (turn.system) {
@@ -175,7 +184,9 @@ export default {
         const ours = builtin.includes(name) || name.startsWith("krewbot_");
         if (!ours || hidden.includes(name)) delete e.tools[name];
       }
-    });
+    };
+    await ctx.session.hook("context", (e) => shape(e, false));
+    await ctx.session.hook("compaction", (e) => shape(e, true));
     // Tell KrewBot the check is on: it runs no turn on this OpenCode until this arrives (fails closed). A failure
     // here fails the plugin's setup, so KrewBot never hears it and runs nothing.
     if (READY) {
