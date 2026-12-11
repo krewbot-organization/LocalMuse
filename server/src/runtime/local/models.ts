@@ -40,6 +40,19 @@ export interface LocalModelSpec {
   gpuBytes?: number;
   /** llama-server only: its MTP draft model (a separate GGUF), for speculative decoding; downloaded and checked like a part. */
   draft?: DraftModel;
+  /**
+   * llama-server only: how it's placed on Macs with more memory than the smallest it's for: the entry with the biggest
+   * `minMemoryGB` this Mac reaches replaces `settings.cpuMoeLayers` and `gpuBytes` (`placed`).
+   */
+  byMemory?: ModelPlacement[];
+}
+
+/** A model's placement from some memory up: fewer expert layers on the CPU (0: all on the GPU), and what that puts on the GPU. */
+export interface ModelPlacement {
+  minMemoryGB: number;
+  cpuMoeLayers: number;
+  /** The weights' bytes in GPU memory at this placement; the files' when absent. */
+  gpuBytes?: number;
 }
 
 /** One more file of a model split in parts. */
@@ -91,6 +104,19 @@ export interface ModelSettings {
 /** llama.cpp KV cache types a draft may use, with their bytes per value relative to f16 (a q block: 32 values plus a scale). */
 export const CACHE_TYPES = { f16: 1, q8_0: 34 / 64, q4_0: 18 / 64 } as const;
 export type CacheType = keyof typeof CACHE_TYPES;
+
+/** The model as this Mac runs it: its `byMemory` placement for this Mac's memory, if any, in place of the default one. */
+export function placed(m: LocalModelSpec, hw: Pick<Hardware, "memoryGB">): LocalModelSpec {
+  const p = (m.byMemory ?? []).filter((e) => e.minMemoryGB <= hw.memoryGB).sort((a, b) => b.minMemoryGB - a.minMemoryGB)[0];
+  if (!p) return m;
+  const { cpuMoeLayers: _, ...settings } = m.settings ?? {};
+  const { gpuBytes: __, ...rest } = m;
+  return {
+    ...rest,
+    settings: { ...settings, ...(p.cpuMoeLayers > 0 ? { cpuMoeLayers: p.cpuMoeLayers } : {}) },
+    ...(p.gpuBytes !== undefined ? { gpuBytes: p.gpuBytes } : {}),
+  };
+}
 
 /** Every file of a model, in order: `file`, then its parts, then its draft. */
 export const modelFiles = (m: LocalModelSpec): ModelPart[] => [

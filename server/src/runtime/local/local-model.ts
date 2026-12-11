@@ -22,6 +22,7 @@ import {
   minMemoryGB,
   modelFiles,
   modelUrl,
+  placed,
   recommended,
   totalBytes,
   unavailableReason,
@@ -212,8 +213,10 @@ export class LocalModel {
     return this.models().length ? NO_PICK : NO_LIST;
   }
 
+  /** The list in use, each model placed for this Mac's memory (models.ts placed). */
   private list(): ModelList {
-    return localModels(this.catalog.list());
+    const list = localModels(this.catalog.list());
+    return { ...list, models: list.models.map((m) => placed(m, this.hw)) };
   }
 
   private models() {

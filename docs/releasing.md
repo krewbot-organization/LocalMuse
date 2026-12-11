@@ -120,7 +120,11 @@ app release. The app has no list built in: this repository holds only its format
   the first this many layers kept in CPU memory (`--n-cpu-moe`), so a model fits a smaller Mac's GPU: give the
   GPU-resident bytes as `gpuBytes` for the fit check; apps up to 1.2.15 ignore it and would load the whole model on
   the GPU, so such an entry needs a `minApp` of 1.2.16; with it llama-server also gets `--fit off`, so it doesn't
-  move more layers off the GPU on its own (other models keep its default fitting); ds4 ignores these), an optional `draft` (llama-server
+  move more layers off the GPU on its own (other models keep its default fitting); ds4 ignores these), an optional
+  `byMemory` (llama-server models only, from 1.2.17: a list of `{minMemoryGB, cpuMoeLayers, gpuBytes}` placements for
+  Macs with more memory than the entry's `minMemoryGB`; the one with the biggest `minMemoryGB` a Mac reaches replaces
+  `settings.cpuMoeLayers` and `gpuBytes` there, `cpuMoeLayers` 0 meaning all on the GPU; older apps ignore it and use
+  the entry's own placement everywhere, so it needs no `minApp`), an optional `draft` (llama-server
   models only: an MTP draft model, a separate GGUF, with its `file`, `sha256`, `sizeBytes`, `bytesPerToken` (its KV
   cache per token of context at f16) and `source`; downloaded and checked like a part, before `file`; the fit check
   counts its weights and its KV for the whole context at `draftCacheType`; llama-server gets it as

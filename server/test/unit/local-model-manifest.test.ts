@@ -334,6 +334,36 @@ describe("reading a manifest", () => {
     expect(parseManifest(raw, "1.2.16").skipped).toEqual([]);
   });
 
+  test("byMemory: placements above the model's own minimum, llama-server only; older apps ignore it", () => {
+    const placements = [
+      { minMemoryGB: 18, cpuMoeLayers: 14, gpuBytes: 9_600_000_000 },
+      { minMemoryGB: 24, cpuMoeLayers: 0 },
+    ];
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { minMemoryGB: 16, settings: { cpuMoeLayers: 20 }, byMemory: placements }),
+          model("b", { minMemoryGB: 16, byMemory: [{ minMemoryGB: 16, cpuMoeLayers: 0 }] }),
+          model("c", { minMemoryGB: 16, byMemory: [{ minMemoryGB: 24, cpuMoeLayers: 129 }] }),
+          model("d", { minMemoryGB: 16, byMemory: [placements[1]!, placements[1]!] }),
+          model("e", { minMemoryGB: 16, byMemory: [] }),
+          model("f", { minMemoryGB: 16, engine: "ds4", byMemory: [placements[1]!] }),
+        ],
+        tiers: [],
+      },
+      "1.2.17",
+    );
+    expect(list!.models.map((m) => [m.id, m.byMemory])).toEqual([["a", placements]]);
+    expect(problems).toEqual([
+      "models[1] (b): byMemory: each minMemoryGB a whole number of GB above the model's",
+      "models[2] (c): byMemory: each cpuMoeLayers a whole number from 0 to 128",
+      "models[3] (d): byMemory: 24 GB listed twice",
+      "models[4] (e): byMemory: a list of 1 to 8 placements",
+      "models[5] (f): byMemory: llama-server models only",
+    ]);
+  });
+
   test("another schema isn't read", () => {
     expect(parseManifest({ ...builtIn, schema: 2 }, "1.0.0").list).toBeUndefined();
   });
