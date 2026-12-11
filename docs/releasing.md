@@ -84,6 +84,7 @@ The update server (`updates/`, the `krewbot-updates` Worker and R2 bucket) serve
 | `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent); the apps use only the manifest whose SHA-256 they pin (`VoiceModelSet.manifestSHA256`, its copy in `updates/models/<set>/`), so a new set ships with the app release that pins it |
 | `/models/llm/<file>.gguf` | "Run on this Mac"'s model weights, uploaded once and never changed (published separately with the list, below) |
 | `/llama/<build>/llama-server-macos-arm64.tar.gz` | the llama-server the Mac app bundles, built once by the `llama-build` workflow and never changed ("llama-server", below) |
+| `/ds4/<build>/ds4-server-macos-arm64.tar.gz` | the ds4-server the Mac app bundles, built once by the `ds4-build` workflow and never changed ("ds4-server", below) |
 
 A Mac reads its channel's feed (`KrewBot.updateChannel`: `dev`, `beta` or `prod`). On its first launch it compares
 its own version with each feed's current one: at most prod's → prod, else at most beta's → beta, else dev (a GitHub
@@ -110,7 +111,10 @@ app release. The app has no list built in: this repository holds only its format
   it fits counted whole); older apps read only `file`, so a split model needs a `minApp` of 1.2.7 or later), an optional `settings` (its tested sampling and reasoning,
   given to llama-server when it starts: `temperature` 0–2, `topP` 0–1, `topK` 0–1000, `minP` 0–1,
   `presencePenalty` -2–2, `reasoning` `on` or `off`, `reasoningEffort` `low`, `medium` or `high`; known keys only,
-  each range-checked, never raw flags; older apps ignore it and run llama-server's defaults),
+  each range-checked, never raw flags; older apps ignore it and run llama-server's defaults; for a ds4 model also
+  `mtp`, true or false, its MTP speculative decoding), an optional `engine` (`llama`, the default, or `ds4`:
+  DwarfStar's ds4-server runs it; older apps don't know it, so a ds4 model needs a `minApp` of the first release that
+  bundles ds4-server),
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a
   pre-release counts as older than its release), and `source`, where the file was copied from (ignored by
   the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the
@@ -118,7 +122,7 @@ app release. The app has no list built in: this repository holds only its format
   `recommended`, what Recommended runs: per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
   `ultra`, from the Mac's `machdep.cpu.brand_string`; an entry with one comes before one without), a `model` and its
   `context` (`65536` or `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for
-  `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context); and `revoked`, SHA-256s of files that must never run again. Never llama-server flags or the engine. Fields the app doesn't know (like `comment`) are ignored; an
+  `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context); and `revoked`, SHA-256s of files that must never run again. Never an engine's flags, and the engine only among the bundled ones. Fields the app doesn't know (like `comment`) are ignored; an
   entry with a bad field, or for a newer app than the one reading it, is left out. A model's `file` and `sha256`
   never change once published: new weights get a new `id`.
 - **Reading it:** each Mac that can run a model (Apple Silicon with the memory for it), or has chosen one, reads its
@@ -166,6 +170,20 @@ only system libraries), checks it, and uploads it once to `/llama/b13132-inkling
 (never replaced). **Rebuilding:** `gh workflow run llama-build.yml --ref <branch>`, then pin the `llama_url` and
 `llama_sha256` it prints (the run's summary) in `bundle-server.sh`. **Once a llama.cpp release includes PR #32808:**
 drop the patch and the workflow, and point `bundle-server.sh` at that official release again.
+
+### ds4-server
+
+The Mac app also bundles DwarfStar's `ds4-server` ([antirez/ds4](https://github.com/antirez/ds4); `ds4/` in the
+server's folder, with its Metal shaders, which it compiles at load, and licences) for the models whose list entry says
+`"engine": "ds4"`, meant for Macs with 96 GB or more. Same path as llama-server: the `ds4-build` workflow builds it
+at the commit it pins (arm64, any Apple Silicon Mac from macOS 14, only system libraries), checks it, and uploads it
+once to `/ds4/<ds4 commit>-<commit>/ds4-server-macos-arm64.tar.gz`; `bundle-server.sh` pins `ds4_build` and
+`ds4_sha256` (empty until the first run: then nothing is bundled and a ds4 model says the runtime isn't in the
+build). KrewBot starts it with the context per conversation (`--ctx`), the model's `slots` as batched sessions
+(`--batched-session`) and `--mtp` when its settings say so; its sampling and reasoning settings go in each request
+(ds4-server takes no flags for them), under the call's own fields. It keeps each session's cache itself, so the
+queue sends it none of llama-server's slot fields. **Rebuilding:** `gh workflow run ds4-build.yml --ref <branch>`,
+then pin what it prints.
 
 ## Hosted assistants (decided 2026-11-29)
 

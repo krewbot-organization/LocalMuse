@@ -3,7 +3,7 @@
 // once per update channel; the app has none built in. The server reads its Mac's channel's copy at
 // launch and once a day, keeps the last good one, and ignores one whose signature fails, that was signed for another
 // channel, or that is older (a lower serial) than the one it has. A manifest can change the list, each memory tier's
-// pick and the fields below; never llama-server's flags nor the engine.
+// pick and the fields below; never an engine's flags, and the engine only among the bundled ones (llama, ds4).
 import { createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -125,6 +125,10 @@ function parseSettings(v: unknown): { settings: ModelSettings } | { problem: str
       return { problem: 'settings.reasoningEffort: "low", "medium" or "high"' };
     settings.reasoningEffort = o.reasoningEffort;
   }
+  if (o.mtp !== undefined) {
+    if (typeof o.mtp !== "boolean") return { problem: "settings.mtp: true or false" };
+    settings.mtp = o.mtp;
+  }
   return { settings };
 }
 
@@ -165,6 +169,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (o.note !== undefined && typeof o.note !== "string") return { problem: "note: text" };
   if (o.reasoning !== undefined && o.reasoning !== "off") return { problem: 'reasoning: "off" or left out' };
   if (typeof o.minApp !== "string" || !MIN_APP.test(o.minApp)) return { problem: "minApp: a version like 1.2.0" };
+  if (o.engine !== undefined && o.engine !== "llama" && o.engine !== "ds4") return { problem: 'engine: "llama" or "ds4"' };
   const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file);
   if (parts && "problem" in parts) return parts;
   const settings = o.settings === undefined ? undefined : parseSettings(o.settings);
@@ -184,6 +189,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       minApp: o.minApp,
       ...(parts ? { parts: parts.parts } : {}),
       ...(settings && Object.keys(settings.settings).length ? { settings: settings.settings } : {}),
+      ...(o.engine === "ds4" ? { engine: "ds4" as const } : {}),
     },
   };
 }

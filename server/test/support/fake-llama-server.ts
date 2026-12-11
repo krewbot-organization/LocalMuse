@@ -25,6 +25,8 @@ Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/health") return Response.json({ status: "ok" });
+    // Started as ds4-server (no key): it lists its model once loaded, which is its readiness check.
+    if (url.pathname === "/v1/models" && !key) return Response.json({ object: "list", data: [{ id: model }] });
     if (req.headers.get("authorization") !== `Bearer ${key}`)
       return Response.json({ error: { code: 401, message: "Invalid API Key", type: "authentication_error" } }, { status: 401 });
     const slot = url.pathname.match(/^\/slots\/(\d+)$/);

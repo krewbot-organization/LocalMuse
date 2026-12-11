@@ -8,6 +8,7 @@
 #   krewbot-tailscale  the tsnet helper
 #   krewbot-disclaim   starts the agent's processes without KrewBot.app's macOS permissions
 #   llama/             llama.cpp's llama-server (one static binary) and its licence, arm64 only ("Run on this Mac")
+#   ds4/               DwarfStar's ds4-server, its Metal shaders and licences, arm64 only (big models on big Macs)
 # Usage: bundle-server.sh <output dir>
 # KREWBOT_ARCHS="arm64" or "x64" builds one chip only (quick local builds); the default is both.
 set -euo pipefail
@@ -108,9 +109,32 @@ if [[ " ${archs[*]} " == *" arm64 "* ]]; then
   chmod +x "$out/llama/llama-server"
 fi
 
+# "Run on this Mac"'s second engine: DwarfStar's ds4-server (github.com/antirez/ds4), for the models whose list entry
+# says "engine": "ds4". The ds4-build workflow builds it once at a pinned commit and hosts it on the update server;
+# dispatch it and pin the ds4_build and ds4_sha256 it prints (docs/releasing.md, "ds4-server").
+# shortcut: empty until the workflow first runs, so nothing is bundled yet (a ds4 model then says the runtime isn't in
+# this build); pin it before a list names a ds4 model.
+ds4_build=
+ds4_sha256=
+if [ -n "$ds4_build" ] && [[ " ${archs[*]} " == *" arm64 "* ]]; then
+  tarball="$cache/ds4-$ds4_build-macos-arm64.tgz"
+  sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+  if [ ! -f "$tarball" ] || [ "$(sum "$tarball")" != "$ds4_sha256" ]; then
+    curl -fsSL --retry 3 "https://krewbot-updates.threenineosevenllc.workers.dev/ds4/$ds4_build/ds4-server-macos-arm64.tar.gz" -o "$tarball.part"
+    [ "$(sum "$tarball.part")" = "$ds4_sha256" ] || { rm -f "$tarball.part"; echo "ds4-server $ds4_build doesn't match its pinned SHA-256" >&2; exit 1; }
+    mv "$tarball.part" "$tarball"
+  fi
+  echo "$tarball" >>"$work/used"
+  mkdir -p "$work/ds4"
+  tar -xzf "$tarball" -C "$work/ds4"
+  rm -rf "$out/ds4"
+  cp -R "$work/ds4/ds4" "$out/ds4"
+  chmod +x "$out/ds4/ds4-server"
+fi
+
 # Only what this build used stays cached: an older version left behind by a lockfile change goes.
 for f in "$cache"/*.tgz; do grep -qxF "$f" "$work/used" || rm -f "$f"; done
 
 chmod +x "$out"/*
-for bin in "$out"/* "$out"/llama/llama-server; do if [ -f "$bin" ]; then echo "$(basename "$bin"): $(lipo -archs "$bin")"; fi; done
+for bin in "$out"/* "$out"/llama/llama-server "$out"/ds4/ds4-server; do if [ -f "$bin" ]; then echo "$(basename "$bin"): $(lipo -archs "$bin")"; fi; done
 echo "bundled server into $out"

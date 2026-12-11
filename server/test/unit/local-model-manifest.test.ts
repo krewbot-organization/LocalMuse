@@ -55,7 +55,7 @@ describe("reading a manifest", () => {
         schema: 1,
         comment: "ignored",
         models: [
-          { ...model("a"), flags: "--n-gpu-layers 0", engine: "other" },
+          { ...model("a"), flags: "--n-gpu-layers 0", backend: "other" },
           model("b", { minApp: "9.0.0" }),
           model("c", { file: "../evil.gguf" }),
           model("d", { reasoning: "on" as "off" }),
@@ -160,6 +160,27 @@ describe("reading a manifest", () => {
       "models[5] (f): settings: an object",
       "models[6] (g): settings.presencePenalty: a number from -2 to 2",
     ]);
+  });
+
+  test("a model's engine: llama (the default) or ds4, with ds4's MTP setting; another engine leaves the model out", () => {
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { engine: "ds4", settings: { mtp: true, temperature: 1 } }),
+          model("b", { engine: "llama" as never }),
+          model("c", { engine: "vllm" as never }),
+          model("d", { engine: "ds4", settings: { mtp: "yes" as never } }),
+        ],
+        tiers: [],
+      },
+      "1.2.0",
+    );
+    expect(list!.models.map((m) => [m.id, m.engine, m.settings])).toEqual([
+      ["a", "ds4", { mtp: true, temperature: 1 }],
+      ["b", undefined, undefined],
+    ]);
+    expect(problems).toEqual(['models[2] (c): engine: "llama" or "ds4"', "models[3] (d): settings.mtp: true or false"]);
   });
 
   test("a split model: its parts in order, named as llama-server finds them, each file once across the list", () => {

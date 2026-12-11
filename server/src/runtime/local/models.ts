@@ -17,7 +17,7 @@ export interface LocalModelSpec {
   sizeBytes: number;
   /** The smallest Mac (GB of memory) it's advised for: on a smaller one, picking it gets a warning. */
   minMemoryGB: number;
-  /** Conversations llama-server keeps at once (its slots). */
+  /** Conversations the engine keeps at once (llama-server's slots, ds4-server's batched sessions). */
   slots: number;
   /** Memory per token of context (KV cache and compute buffers); BYTES_PER_TOKEN when not given. */
   bytesPerToken?: number;
@@ -33,6 +33,8 @@ export interface LocalModelSpec {
   parts?: ModelPart[];
   /** Its tested sampling and reasoning, given to llama-server when it starts; llama-server's defaults when absent. */
   settings?: ModelSettings;
+  /** The bundled engine that runs it: "ds4" is DwarfStar's ds4-server; llama-server when absent. */
+  engine?: "ds4";
 }
 
 /** One more file of a model split in parts. */
@@ -55,6 +57,8 @@ export interface ModelSettings {
   reasoning?: "on" | "off";
   /** How hard it thinks, for templates that take a level. */
   reasoningEffort?: "low" | "medium" | "high";
+  /** ds4-server only: speculative decoding with the model's own MTP head (its --mtp). */
+  mtp?: boolean;
 }
 
 /** Every file of a model, in order: `file`, then its parts. */
@@ -80,6 +84,29 @@ export function settingsArgs(m: LocalModelSpec): string[] {
     ...(s.minP !== undefined ? ["--min-p", String(s.minP)] : []),
     ...(s.presencePenalty !== undefined ? ["--presence-penalty", String(s.presencePenalty)] : []),
   ];
+}
+
+/**
+ * ds4-server's flags for a model: its context per conversation (each of its batched sessions) and MTP. ds4-server takes
+ * no sampling flags: those go in each request (ds4Fields).
+ */
+export function ds4Args(m: LocalModelSpec, context: number): string[] {
+  return ["--ctx", String(context), "--batched-session", String(m.slots), ...(m.settings?.mtp ? ["--mtp"] : [])];
+}
+
+/** A model's settings as ds4-server's request fields, sent under each call's own (which come first). */
+export function ds4Fields(m: LocalModelSpec): Record<string, unknown> {
+  const s = m.settings ?? {};
+  const reasoning = s.reasoning ?? m.reasoning;
+  return {
+    ...(reasoning ? { think: reasoning === "on" } : {}),
+    ...(s.reasoningEffort ? { reasoning_effort: s.reasoningEffort } : {}),
+    ...(s.temperature !== undefined ? { temperature: s.temperature } : {}),
+    ...(s.topP !== undefined ? { top_p: s.topP } : {}),
+    ...(s.topK !== undefined ? { top_k: s.topK } : {}),
+    ...(s.minP !== undefined ? { min_p: s.minP } : {}),
+    ...(s.presencePenalty !== undefined ? { presence_penalty: s.presencePenalty } : {}),
+  };
 }
 
 /** Where the weights are downloaded from; KREWBOT_LOCAL_MODEL_BASE_URL overrides it (testing, e.g. a Hugging Face resolve URL). */
