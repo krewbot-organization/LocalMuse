@@ -174,7 +174,10 @@ export async function startTestServer(
     localHostName: opts.localHostName ?? null,
     // sandbox-exec is macOS only.
     sandbox: opts.sandbox ?? process.platform === "darwin",
-    claude: { extraEnv: { HOME: home }, ...(opts.claudeExecutable ? { executable: opts.claudeExecutable } : {}) },
+    claude: {
+      extraEnv: { HOME: home, ...(process.env.IS_SANDBOX ? { IS_SANDBOX: process.env.IS_SANDBOX } : {}) },
+      ...(opts.claudeExecutable ? { executable: opts.claudeExecutable } : {}),
+    },
     clock: opts.clock,
     autoSchedules: !opts.clock,
     autoCheckIn: false,

@@ -192,6 +192,8 @@ export class McpEndpoint {
    * adds there (the instructions leave it out).
    */
   private stable?: { on(): boolean; core(): ReadonlySet<string> | undefined; howTo(name: string): string | undefined };
+  /** The stable context: each chat's last find_tools search, until its next call (logged together). */
+  private lastFound = new Map<string, { query: string; found: string[] }>();
 
   /** At shutdown: a pending tool-list notice would read the closed database (seen in CI after a test). */
   stop(): void {
@@ -582,6 +584,7 @@ export class McpEndpoint {
       // The stable context: run_tool runs our own hidden tools as themselves, so every check below sees that tool.
       const inner = ctx.stable && name === "run_tool" && typeof args.name === "string" ? bareTool(args.name) : undefined;
       const viaRun = !!inner && inner !== "run_tool" && inner !== "find_tools" && this.tools.some((t) => t.name === inner);
+      const called = inner ?? name;
       if (viaRun) {
         name = inner!;
         args = args.input && typeof args.input === "object" && !Array.isArray(args.input) ? (args.input as Record<string, unknown>) : {};
@@ -600,6 +603,12 @@ export class McpEndpoint {
         return result({ text: "Error: that worker isn't this chat's", isError: true });
       const base = worker === undefined ? ctx : { ...ctx, chatId: worker };
       const callCtx = base.ownerTurn === undefined && this.ownerTurnOf ? { ...base, ownerTurn: this.ownerTurnOf(base.chatId) } : base;
+      // The stable context: the call after a find_tools search, logged with it (a miss: none of what it found).
+      const searched = ctx.stable ? this.lastFound.get(callCtx.chatId) : undefined;
+      if (searched) {
+        this.lastFound.delete(callCtx.chatId);
+        log.info("find_tools next call", { query: searched.query, next: called, used: searched.found.includes(called) });
+      }
       try {
         if (ctx.krewbotTools && this.tools.some((t) => t.name === name) && !ctx.krewbotTools.has(name))
           return result({ text: `${name} isn't available in this background run.`, isError: true });
@@ -651,15 +660,16 @@ export class McpEndpoint {
       defineTool({
         name: "find_tools",
         title: "Find tools",
+        // The same whatever is connected: the stable list never changes (the apps are named in its results and notes).
         description: stable
-          ? `Finds the tools that aren't listed: more of KrewBot's own and every connected app's${this.searchableApps()}. Search by what you want to do (e.g. "set a reminder on the Mac", "gmail fetch emails", "create a GitHub issue"); run what it finds with run_tool. If no listed tool fits exactly, call this first.`
+          ? `Finds the tools that aren't listed: more of KrewBot's own and every connected app's. Search by what you want to do (e.g. "set a reminder on the Mac", "gmail fetch emails", "create a GitHub issue"); run what it finds with run_tool. If no listed tool fits exactly, call this first.`
           : `Some connected apps have too many tools to list${this.searchableApps()}. Search them by what you want to do (e.g. "create a GitHub issue", "slack send message"). The matching tools are added to this chat: call them by name from your next step or turn, or right away with run_tool.`,
         input: { query: z.string().min(2).max(200).describe("What you want to do, in a few words, with the app's name if you know it") },
         readOnly: true,
         handler: async (ctx, { query }) => {
           // Sources that search elsewhere (Composio) add what they find first.
           const notes = (await Promise.all(this.sources.map((s) => s.search?.(query).catch(() => undefined)))).filter(Boolean);
-          const found = ctx.stable ? this.findStable(query) : this.findTools(ctx, query);
+          const found = ctx.stable ? this.findStable(ctx, query) : this.findTools(ctx, query);
           return notes.length ? { ...found, text: `${found.text}\n${notes.join("\n")}` } : found;
         },
       }),
@@ -682,6 +692,17 @@ export class McpEndpoint {
     ];
   }
 
+  /** The connected apps' names (the stable context names them in find_tools' results and in a note when they change). */
+  connectedApps(): string[] {
+    const apps = new Set(
+      this.external()
+        .map((t) => (t.title ?? t.group ?? "").split(":")[0]!.trim())
+        .filter(Boolean),
+    );
+    for (const s of this.sources) for (const a of s.searchable?.() ?? []) apps.add(a);
+    return [...apps].sort();
+  }
+
   private searchableApps(): string {
     const big = new Set(
       this.external()
@@ -697,7 +718,7 @@ export class McpEndpoint {
    * find_tools on the stable context: our tools not listed (an alpha's only while it's on) and every app's, KrewBot's first unless the query names an
    * app, matched with synonyms; full descriptions with how-tos and schemas. Nothing is added to the chat's list.
    */
-  private findStable(query: string): ToolResult {
+  private findStable(ctx: McpCallContext, query: string): ToolResult {
     const listed = new Set(this.stableTools().map((t) => t.name));
     const ours = this.tools
       .filter((t) => !t.passOnly && !listed.has(t.name) && (t.alpha?.() ?? true))
@@ -734,11 +755,17 @@ export class McpEndpoint {
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score || a.t.name.localeCompare(b.t.name))
       .slice(0, FOUND_MAX);
-    if (!scored.length) return { text: `No tools match "${query}". Try other words, or the app's name.` };
+    // What the model calls next says whether the search found it (the core is picked from these).
+    const names = scored.map(({ t }) => t.name);
+    log.info("find_tools searched", { query, found: names });
+    if (ctx.chatId) this.lastFound.set(ctx.chatId, { query, found: names });
+    const connected = this.connectedApps();
+    const appsLine = connected.length ? `\nConnected apps: ${connected.join(", ")}.` : "\nNo apps are connected.";
+    if (!scored.length) return { text: `No tools match "${query}". Try other words, or the app's name.${appsLine}` };
     const lines = scored.map(
       ({ t }) => `- ${t.name}${t.readOnly ? " (read-only)" : ""}: ${t.description}\n  input: ${JSON.stringify(t.inputSchema)}`,
     );
-    return { text: `${scored.length} tool${scored.length === 1 ? "" : "s"} found. Run one with run_tool:\n${lines.join("\n")}` };
+    return { text: `${scored.length} tool${scored.length === 1 ? "" : "s"} found. Run one with run_tool:\n${lines.join("\n")}${appsLine}` };
   }
 
   private findTools(ctx: McpCallContext, query: string): ToolResult {

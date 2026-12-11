@@ -1,34 +1,33 @@
 // The stable context (settings.json model.stableContext), on a model request: the chat's memory snapshot goes in as
 // the first message after the instructions and tools, on every request (never stored in the conversation, so no
-// compaction touches it), and the model's special-token strings in the conversation are made plain text.
-import { WORKER_NOTE } from "../memory/instructions.ts";
+// compaction touches it); for a model the person runs, its special-token strings in tool results are made plain text.
 
 /**
  * Chat-template control strings (ChatML's <|im_start|>, gpt-oss's <|start|>, Gemma's <start_of_turn>, Llama's
- * [INST]…): in text from elsewhere they'd be read as a turn boundary by a model that tokenizes them as special.
+ * [INST]…): in text from elsewhere they'd be read as a turn boundary by a model that tokenizes them as special. Not
+ * `<s>`: it's also plain HTML (strikethrough), and templates add the BOS token themselves.
  */
-const SPECIAL = /<\|[A-Za-z0-9_.:-]{1,40}\|>|<\/?(?:start_of_turn|end_of_turn|start_of_image|end_of_image|bos|eos|s)>|\[\/?INST\]/g;
+const SPECIAL = /<\|[A-Za-z0-9_.:-]{1,40}\|>|<\/?(?:start_of_turn|end_of_turn|start_of_image|end_of_image|bos|eos)>|\[\/?INST\]/g;
 
 /** The text with each special-token string broken by a zero-width space (it reads the same, it's no longer a token). */
 export function neutralise(text: string): string {
   return text.replace(SPECIAL, (m) => `${m[0]}\u200b${m.slice(1)}`);
 }
 
-/**
- * A worker's request on the Claude engine (its chat's process, so its chat's header): its first message, which the
- * worker note opens (workerBrief); undefined for the chat's own.
- */
-export async function workerBriefOf(req: Request): Promise<string | undefined> {
+/** The text of a request's instructions (Anthropic's `system`, or the system and developer messages). */
+export async function systemOf(req: Request): Promise<string> {
   try {
-    const body = (await req.clone().json()) as { messages?: Array<{ role?: string; content?: unknown }> };
-    const first = body.messages?.[0];
-    const text = JSON.stringify(first?.content ?? "");
-    return first?.role === "user" && text.includes(NOTE_JSON) ? text : undefined;
+    const body = (await req.clone().json()) as { system?: unknown; messages?: Array<{ role?: string; content?: unknown }> };
+    const texts = (v: unknown): string[] =>
+      typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap((b) => texts((b as { text?: unknown })?.text ?? b)) : [];
+    return [
+      ...texts(body.system),
+      ...(body.messages ?? []).filter((m) => m.role === "system" || m.role === "developer").flatMap((m) => texts(m.content)),
+    ].join("\n");
   } catch {
-    return undefined;
+    return "";
   }
 }
-const NOTE_JSON = JSON.stringify(WORKER_NOTE).slice(1, -1);
 
 /** The memory message's first words. */
 export const MEMORY_HEADING = "[KrewBot] Your memory, as this chat started";
@@ -39,19 +38,16 @@ export const memoryText = (memory: string) => `${MEMORY_HEADING} (changes since 
 type Json = Record<string, unknown>;
 
 /**
- * The request body with the memory message first (after any system messages) and the conversation's text made
- * plain: Anthropic's messages, OpenAI's chat completions and responses, Google's contents. Anything else unchanged.
+ * The request body with the memory message first (after any system messages): Anthropic's messages, OpenAI's chat
+ * completions and responses, Google's contents. `local` (a model the person runs, OpenAI's chat completions): tool
+ * results made plain (neutralise); what the person and the model wrote stays as it is. Anything else unchanged.
  */
-export function stableBody(body: Json, memory: string): Json {
+export function stableBody(body: Json, memory: string, local = false): Json {
   const text = memoryText(memory);
-  const plain = (v: unknown): unknown =>
-    typeof v === "string" ? neutralise(v) : Array.isArray(v) ? v.map(plain) : v && typeof v === "object" ? plainObject(v as Json) : v;
-  // Only the words: ids, names, arguments' keys and signatures stay as they are.
-  const plainObject = (o: Json): Json => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, TEXT_KEYS.has(k) ? plain(v) : v]));
   const after = (list: Json[]) => list.findIndex((m) => m.role !== "system" && m.role !== "developer");
   const insert = (list: unknown, msg: Json): Json[] | undefined => {
     if (!Array.isArray(list)) return undefined;
-    const out = (list as Json[]).map(plainObject);
+    const out = (list as Json[]).map((m) => (local && m.role === "tool" ? { ...m, content: plain(m.content) } : m));
     const at = after(out);
     out.splice(at < 0 ? out.length : at, 0, msg);
     return out;
@@ -65,16 +61,22 @@ export function stableBody(body: Json, memory: string): Json {
     };
   }
   if (Array.isArray(body.input)) return { ...body, input: insert(body.input, { role: "user", content: [{ type: "input_text", text }] }) };
-  if (Array.isArray(body.contents))
-    return { ...body, contents: [{ role: "user", parts: [{ text }] }, ...(body.contents as Json[]).map(plainObject)] };
+  if (Array.isArray(body.contents)) return { ...body, contents: [{ role: "user", parts: [{ text }] }, ...(body.contents as Json[])] };
   return body;
 }
 
-/** Where a message's words are, in each provider's shape. */
-const TEXT_KEYS = new Set(["content", "text", "output", "parts", "input_text"]);
+/** A tool result's text made plain: a string, or text parts. */
+const plain = (v: unknown): unknown =>
+  typeof v === "string"
+    ? neutralise(v)
+    : Array.isArray(v)
+      ? v.map((p) =>
+          p && typeof p === "object" && typeof (p as Json).text === "string" ? { ...p, text: neutralise((p as Json).text as string) } : p,
+        )
+      : v;
 
 /** The model request with stableBody's changes (a body that isn't JSON goes as it came). */
-export async function stableRequest(req: Request, memory: string): Promise<Request> {
+export async function stableRequest(req: Request, memory: string, local = false): Promise<Request> {
   const raw = await req.text();
   let body: unknown;
   try {
@@ -82,7 +84,7 @@ export async function stableRequest(req: Request, memory: string): Promise<Reque
   } catch {
     return new Request(req.url, { method: req.method, headers: req.headers, body: raw });
   }
-  const out = body && typeof body === "object" && !Array.isArray(body) ? JSON.stringify(stableBody(body as Json, memory)) : raw;
+  const out = body && typeof body === "object" && !Array.isArray(body) ? JSON.stringify(stableBody(body as Json, memory, local)) : raw;
   const headers = new Headers(req.headers);
   headers.delete("content-length");
   return new Request(req.url, { method: req.method, headers, body: out });

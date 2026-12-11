@@ -1,4 +1,4 @@
-import { WORKER_NOTE, workerBrief } from "../../memory/instructions.ts";
+import { WORKER_DESCRIPTION, WORKER_NOTE, WORKERS_HOW_TO, workerBrief } from "../../memory/instructions.ts";
 import { once } from "node:events";
 import { LIMIT_WAIT_MS, limitFromClaudeError, limitFromClaudeEvent, type ModelLimit } from "../model-limit.ts";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
@@ -196,8 +196,8 @@ export class ClaudeEngine implements ModelRuntime {
         ? {
             agents: {
               worker: {
-                description:
-                  "A background worker for a task likely to take more than a couple of minutes, or one part of a task that splits into independent parts. Give it a self-contained brief: the goal, the constraints, and what the user already said.",
+                // The stable context: the workers' how-to is here, on the tool that starts one.
+                description: `${WORKER_DESCRIPTION}${req.stable ? `\n\n${WORKERS_HOW_TO}` : ""}`,
                 // The stable context: the chat's instructions and tools (its note opens its brief; preToolUse refuses
                 // it a worker of its own).
                 prompt: req.stable ? req.systemPrompt : `${req.systemPrompt}\n\n${WORKER_NOTE}`,
@@ -886,7 +886,8 @@ class Live {
       // The stable context: the worker note opens a worker's brief (its instructions are the chat's).
       if (req.stable && input.tool_name === "Agent") {
         const brief = input.tool_input as Record<string, unknown>;
-        const updatedInput = { ...brief, prompt: workerBrief(String(brief.prompt ?? "")) };
+        const prompt = String(brief.prompt ?? "");
+        const updatedInput = { ...brief, prompt: req.briefWorker?.(prompt) ?? workerBrief(prompt) };
         return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput } };
       }
       if (!w && call.kind === "bash" && readsUntrusted(call)) this.fromOutside.add(input.tool_use_id);

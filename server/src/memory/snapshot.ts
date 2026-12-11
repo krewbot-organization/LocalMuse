@@ -67,12 +67,23 @@ export function lineDiff(before: string, after: string): string {
 interface Saved {
   text: string;
   told: Record<string, string>;
+  /** Each file as the snapshot has it (a worker's brief says what changed since). */
+  taken?: Record<string, string>;
   takenAt: number;
+  /** The connected apps the chat was last told of. */
+  apps?: string;
 }
 
 /**
+ * How long a cloud provider keeps a prompt cache unused (Anthropic's and OpenAI's default is 5 minutes; the Claude
+ * engine may use the 1-hour one): a chat idle longer reads its start again anyway, so its snapshot is taken again then.
+ */
+export const CACHE_IDLE_MS = 5 * 60_000;
+
+/**
  * The stable context (settings.json model.stableContext): each chat's own memory snapshot, taken when it starts and
- * again only at its own compaction (and, for cloud models, the nightly pass), kept on disk so a restart keeps it. It's
+ * again at its own compaction, when its cache is gone anyway (idle past CACHE_IDLE_MS on cloud, no saved cache on this
+ * Mac), after a forget, and for cloud models after the nightly pass; kept on disk so a restart keeps it. It's
  * sent as the request's first message (runtime/stable-request.ts), never stored in the conversation; changes since
  * reach the chat as notes at the end of a message. A chat with a snapshot is on the stable context: one started before
  * it was turned on keeps the old layout.
@@ -96,7 +107,8 @@ export class ChatSnapshots {
   /** Takes the chat's snapshot now: as it starts, or again after its compaction. */
   take(chatId: string): void {
     const told = Object.fromEntries(this.files().map((f) => [f, this.wiki.read(f)]));
-    this.save(chatId, { text: this.section(), told, takenAt: this.now() });
+    const apps = this.load(chatId)?.apps;
+    this.save(chatId, { text: this.section(), told, taken: { ...told }, takenAt: this.now(), ...(apps !== undefined ? { apps } : {}) });
   }
 
   /** The chat's memory as its snapshot has it; undefined when it isn't on the stable context. */
@@ -116,20 +128,41 @@ export class ChatSnapshots {
   notes(chatId: string): string[] {
     const saved = this.load(chatId);
     if (!saved) return [];
-    const out: string[] = [];
-    for (const f of this.files()) {
-      const now = this.wiki.read(f);
-      const before = saved.told[f] ?? "";
-      if (now === before) continue;
-      saved.told[f] = now;
-      const diff = changedLines(before, now);
-      out.push(diff.length > NOTE_LINES ? `Memory updated: ${f} changed a lot: re-read ${f}` : `Memory updated: ${f}\n${diff.join("\n")}`);
-    }
+    const out = this.changed(saved.told);
     if (out.length) this.save(chatId, saved);
     return out;
   }
 
-  /** Every chat's taken again (the nightly pass ran, for cloud models). */
+  /** What changed since the chat's snapshot, as notes (a worker starting on the chat's memory message); nothing marked told. */
+  changes(chatId: string): string[] {
+    const saved = this.load(chatId);
+    return saved ? this.changed({ ...(saved.taken ?? saved.told) }) : [];
+  }
+
+  /** The connected apps, when the chat wasn't told of them yet (none: nothing to say until there are). */
+  appsNote(chatId: string, apps: string[]): string[] {
+    const saved = this.load(chatId);
+    const now = apps.join(", ");
+    if (!saved || (saved.apps ?? "") === now) return [];
+    this.save(chatId, { ...saved, apps: now });
+    return [now ? `Connected apps (their tools are found with find_tools): ${now}` : "No apps are connected now."];
+  }
+
+  /** Each file changed since `told` (updated to now), with what changed; more than NOTE_LINES lines, to read it again. */
+  private changed(told: Record<string, string>): string[] {
+    const out: string[] = [];
+    for (const f of this.files()) {
+      const now = this.wiki.read(f);
+      const before = told[f] ?? "";
+      if (now === before) continue;
+      told[f] = now;
+      const diff = changedLines(before, now);
+      out.push(diff.length > NOTE_LINES ? `Memory updated: ${f} changed a lot: re-read ${f}` : `Memory updated: ${f}\n${diff.join("\n")}`);
+    }
+    return out;
+  }
+
+  /** Every chat's taken again (the nightly pass ran, for cloud models; something was forgotten). */
   retakeAll(): void {
     for (const f of readdirSync(this.dir)) if (f.endsWith(".json")) this.take(f.slice(0, -5));
   }

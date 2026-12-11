@@ -2,7 +2,7 @@ import { randomToken } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
 import type { Settings } from "../settings/settings.ts";
 import type { ModelAccess, ModelEndpoint } from "./model-access.ts";
-import { CREDENTIAL_HEADERS, PROVIDERS } from "./providers.ts";
+import { CREDENTIAL_HEADERS, isLocal, PROVIDERS } from "./providers.ts";
 import { stableRequest } from "./stable-request.ts";
 
 const log = logger("model-proxy");
@@ -44,9 +44,9 @@ export class ModelProxy implements ModelAccess {
     const presented = CREDENTIAL_HEADERS.map((h) => (req.headers.get(h) ?? "").replace(/^Bearer\s+/i, "")).filter(Boolean);
     if (!presented.includes(this.dummyToken)) return new Response("forbidden", { status: 403 });
 
-    const memory = req.method === "POST" ? await this.memoryFor?.(req) : undefined;
-    if (memory !== undefined) req = await stableRequest(req, memory);
     const provider = this.settings.model.provider;
+    const memory = req.method === "POST" ? await this.memoryFor?.(req) : undefined;
+    if (memory !== undefined) req = await stableRequest(req, memory, isLocal(provider));
     const path = url.pathname.slice(MODEL_PROXY_PREFIX.length) || "/";
     // Run on this Mac: the local model's queue in front of its llama-server (runtime/local/gate.ts).
     if (provider === "mac-local") {

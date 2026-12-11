@@ -16,7 +16,7 @@ import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, Turn
 import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
 import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
 import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
-import { WORKER_NOTE, workerBrief } from "../../memory/instructions.ts";
+import { WORKER_DESCRIPTION, WORKER_NOTE, WORKERS_HOW_TO, workerBrief } from "../../memory/instructions.ts";
 import { disclaimed } from "../disclaim.ts";
 import { memoryText } from "../stable-request.ts";
 
@@ -668,7 +668,7 @@ export class OpenCodeEngine implements ModelRuntime {
     // Counted as a turn: no other one restarts the process under it.
     this.busy++;
     // Its summary is the chat's: the model proxy gives it the chat's memory snapshot (the stable context).
-    this.compacting.set(sessionID, req.chatId);
+    if (req.stable) this.compacting.set(sessionID, req.chatId);
     // Stopped (an idle compaction a person's message interrupts): OpenCode stops it, and it ends as not done.
     const onAbort = () => {
       void oc.client.session.interrupt({ sessionID }).catch(() => {});
@@ -693,7 +693,9 @@ export class OpenCodeEngine implements ModelRuntime {
 
   chatOfSession(session: string): string | undefined {
     const turn = this.turns.get(session);
-    return turn?.worker?.chatId ?? turn?.req.chatId ?? this.compacting.get(session);
+    // A chat's own turns on the stable context (its workers' too): never a background pass's (memory, titles, check-in…).
+    if (turn) return turn.req.stable ? turn.req.chatId : undefined;
+    return this.compacting.get(session);
   }
 
   /** The chat was deleted: its reply and its workers stop. */
@@ -839,8 +841,7 @@ export class OpenCodeEngine implements ModelRuntime {
         [WORKER_AGENT]: {
           system: AGENT_SYSTEM,
           mode: "subagent",
-          description:
-            "A background worker for a task likely to take more than a couple of minutes, or one part of a task that splits into independent parts. Give it a self-contained brief: the goal, the constraints, and what the user already said.",
+          description: WORKER_DESCRIPTION,
         },
       },
     };
@@ -1346,7 +1347,7 @@ export class OpenCodeEngine implements ModelRuntime {
     switch (url.pathname) {
       case "/guard":
         return Response.json(await this.guard(body as unknown as GuardCall));
-      case "/context":
+      case "/context": {
         // A worker's first request can come before its creation event: ask OpenCode whose child it is.
         if (!turn && typeof body.sessionID === "string" && this.chats.size) {
           const s = await this.running?.client.session.get({ sessionID: body.sessionID }).catch(() => undefined);
@@ -1367,9 +1368,12 @@ export class OpenCodeEngine implements ModelRuntime {
                 describe: Object.fromEntries(
                   Object.entries(turn.req.descriptions ?? {}).map(([n, d]) => [`krewbot_${n.replace(/[^a-zA-Z0-9_-]/g, "_")}`, d]),
                 ),
+                // The workers' how-to, on the tool that starts one.
+                extend: { subagent: WORKERS_HOW_TO },
               }
             : {}),
         });
+      }
       case "/after": {
         const hint = turn && typeof body.output === "string" ? turn.req.afterShell?.(body.output) : undefined;
         return Response.json({ hint: hint ?? null });
@@ -1430,7 +1434,10 @@ export class OpenCodeEngine implements ModelRuntime {
       const a = (c.args ?? {}) as Record<string, unknown>;
       this.chats.get(c.sessionID)?.briefs.push({ title: String(a.description ?? ""), brief: String(a.prompt ?? "") });
       // The stable context: the worker note opens its brief (its instructions are the chat's).
-      if (turn.req.stable) return { allow: true, prompt: workerBrief(String(a.prompt ?? "")) };
+      if (turn.req.stable) {
+        const brief = String(a.prompt ?? "");
+        return { allow: true, prompt: turn.req.briefWorker?.(brief) ?? workerBrief(brief) };
+      }
     }
     // A plain send runs on the server's side (plain-run.ts): the plugin gets only the command that prints its masked
     // result, never a value. In the call's folder (its workdir, as OpenCode's shell resolves it).

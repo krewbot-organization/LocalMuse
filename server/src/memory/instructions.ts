@@ -224,26 +224,20 @@ resources, devices, connections, Tailscale, restarting, bug reports and moving t
 const APP_INDEX = `connected apps' tools (Gmail, Google Calendar, Drive, Outlook and others) are found with find_tools.`;
 
 /**
- * The how-tos the stable context moves out of the instructions into tools' descriptions (by tool, or by a name
- * prefix ending in "_"); the instructions keep only judgement and safety rules.
+ * The how-tos the stable context moves out of the instructions into tools' descriptions, each on one anchor tool of its
+ * group (the workers' on the tool that starts one: WORKERS_HOW_TO); the instructions keep only judgement and safety rules.
  */
 export const HOW_TO: Record<string, string> = {
   browser_open: `For sites, use the browser tools: browser_open, then act on the [ref=…] marks in the snapshot each action
 returns. Without a Mac paired there's no cookie import: for a site's login, use browser_login, or browser_show_user
 so the user signs in themselves.`,
-  workers_list: `Workers: for a task likely to take more than a couple of minutes (shopping, comparing many sites, long
-forms), start a worker with your subagent tool (the worker type) and keep talking with the user; split a task with
-independent parts into several. When the user changes their mind, worker_correct or worker_stop it, never start a
-second one. workers_list and worker_read show what a worker or a scheduled run did: read it before answering about one.
-There's one main chat and any number of side chats; search_chats and read_chat find past ones.`,
   manual_read: `Questions about KrewBot: manual_read; for a problem, krewbot_status first. A card a tool shows appears under
 your reply in the chat: point the user down to it, never up.`,
-  krewbot_status: `For a problem with KrewBot, check this first; questions about how KrewBot works: manual_read.`,
   offer_setup: `Use it when the user wants something that needs a sign-in, a connection or a device they haven't set up,
 with one line on what it gives them.`,
   request_secret: `For a secret KrewBot itself needs (a model token, the Tavily key, a mail app password).`,
-  mac_: `mac_* tools reach the user's Mac while KrewBot is open there. Prefer the Google Calendar or Outlook app when the
-user's calendar is there. For reminders, calendar, notes and the Mac's other apps, use mac_* tools, not shell or
+  mac_calendar_events: `mac_* tools reach the user's Mac while KrewBot is open there. Prefer the Google Calendar or Outlook app
+when the user's calendar is there. For reminders, calendar, notes and the Mac's other apps, use mac_* tools, not shell or
 osascript.`,
   memory_search: `To know about someone or something, open its page in the memory folder; not listed in INDEX.md: read
 INDEX.md or search the folder; still nothing: memory_search, then search_chats. To forget something for good, when
@@ -253,15 +247,24 @@ the user asks: memory_forget.`,
 files. Large files (videos, downloads, archives, datasets) go in the storage folder and are worked on there.`,
   skill_install: `Skills are folders in the skills folder, each with a SKILL.md (frontmatter: name, description). To make
 one, write it there (folder name = skill name, lowercase with dashes); to install one from a link, this tool.`,
-  mail_: `The mail_* and calendar_* tools cover IMAP accounts only; Gmail, Google Calendar, Google Drive and Outlook are
-apps: find_tools ("gmail fetch emails"), then run_tool.`,
-  calendar_: `The mail_* and calendar_* tools cover IMAP accounts only; Gmail, Google Calendar, Google Drive and Outlook
-are apps: find_tools ("google calendar events"), then run_tool.`,
+  mail_search: `The mail_* and calendar_* tools cover IMAP accounts only; Gmail, Google Calendar, Google Drive and Outlook are
+apps: find_tools ("gmail fetch emails", "google calendar events"), then run_tool.`,
 };
+
+/** The engines' worker type, as the tool that starts one describes it. */
+export const WORKER_DESCRIPTION =
+  "A background worker for a task likely to take more than a couple of minutes, or one part of a task that splits into independent parts. Give it a self-contained brief: the goal, the constraints, and what the user already said.";
+
+/** The workers' how-to, on the tool that starts one (the engines' worker type), on the stable context. */
+export const WORKERS_HOW_TO = `For a task likely to take more than a couple of minutes (shopping, comparing many sites, long
+forms), start a worker and keep talking with the user; split a task with independent parts into several. When the user
+changes their mind, worker_correct or worker_stop it, never start a second one. workers_list and worker_read show what a
+worker or a scheduled run did: read it before answering about one. There's one main chat and any number of side chats;
+search_chats and read_chat find past ones.`;
 
 /** A tool's how-to on the stable context (HOW_TO). */
 export function howTo(name: string): string | undefined {
-  return HOW_TO[name] ?? Object.entries(HOW_TO).find(([k]) => k.endsWith("_") && name.startsWith(k))?.[1];
+  return HOW_TO[name];
 }
 
 /**
@@ -292,8 +295,16 @@ export const STABLE_CORE: ReadonlySet<string> = new Set([
   "workers_list",
 ]);
 
-/** A worker's first message on the stable context starts with this (its instructions are the chat's). */
-export const workerBrief = (brief: string) => `${WORKER_NOTE}\n\n${brief}`;
+/**
+ * A worker's first message on the stable context: the worker note (its instructions are the chat's), the memory changes
+ * since the chat's memory message (which it reads too), then its brief.
+ */
+export const workerBrief = (brief: string, changes: string[] = []) =>
+  [
+    WORKER_NOTE,
+    ...(changes.length ? [`Memory changes since this chat's memory:\n${changes.map((c) => `- ${c}`).join("\n")}`] : []),
+    brief,
+  ].join("\n\n");
 
 /** USER.md, MEMORY.md and the top 30 lines of the wiki index (design §7). */
 export function memory(wiki: Wiki): string {

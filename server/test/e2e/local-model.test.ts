@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FIRST_RUN_NOTE } from "../../src/memory/instructions.ts";
+import { MEMORY } from "../../src/memory/wiki.ts";
 import { SETUP_DONE_TEXT } from "../../src/settings/first-run.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -344,6 +345,8 @@ describe("Run on this Mac with the shared start (model.stableContext)", () => {
   test("after an idle compaction, the chat's new start is read ahead into its own cache: the start of its next call", async () => {
     const { chat } = await s.host.call("chats.create", { title: "Summarized" });
     await s.ask(chat.id, "first message");
+    // Memory changed since the chat's snapshot: the one its compaction takes is what its next call starts with.
+    await s.app.services.wiki.write(MEMORY, `${s.app.services.wiki.read(MEMORY)}- Moved to Rome\n`, "test");
     const before = log().length;
     // As the idle check does: compacted while idle, then its listeners.
     expect(await s.app.services.idleCompaction!["d"].compact(chat.id)).toBe(true);
@@ -364,6 +367,7 @@ describe("Run on this Mac with the shared start (model.stableContext)", () => {
     const rendered = [...system.map(tag), `<tools>${JSON.stringify(body.tools ?? [])}</tools>`, ...rest.map(tag)].join("");
     // Instructions, tools, memory and summary: all of it, up to the new message.
     expect(read.text).toContain("<conversation-checkpoint>");
+    expect(read.text).toContain("Moved to Rome");
     expect(rendered.startsWith(read.text)).toBe(true);
   }, 60_000);
 });

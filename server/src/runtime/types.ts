@@ -51,6 +51,8 @@ export interface TurnRequest {
   stable?: boolean;
   /** On the stable context: our tools' descriptions, with their how-tos, in place of the shared list's. */
   descriptions?: Record<string, string>;
+  /** On the stable context: a worker's first message, from its brief (memory/instructions.ts workerBrief). */
+  briefWorker?(brief: string): string;
   /** The engine's own state folder for this run, in place of the usual one (a friend session's are kept apart). */
   stateDir?: string;
   /** Asked before every tool call. */

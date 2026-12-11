@@ -161,6 +161,13 @@ export default {
             if (e.tools[name] && typeof e.tools[name] === "object") e.tools[name].description = description;
           } catch {}
         }
+        // Added to an engine tool's own description (once: the tools may be the same objects on the next request).
+        for (const [name, more] of Object.entries(turn.extend || {})) {
+          try {
+            const t = e.tools[name];
+            if (t && typeof t === "object" && !String(t.description || "").endsWith(more)) t.description = (t.description || "") + "\\n\\n" + more;
+          } catch {}
+        }
       }
       const builtin = turn.builtin || [];
       const hidden = turn.hidden || [];

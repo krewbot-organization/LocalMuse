@@ -50,7 +50,8 @@ import { PROVIDERS } from "../runtime/providers.ts";
 import { neutralise } from "../runtime/stable-request.ts";
 import type { Telemetry } from "../telemetry/telemetry.ts";
 import { traced, type TurnTraceInfo } from "../telemetry/turn-trace.ts";
-import type { TurnResult, Usage } from "../telemetry/usage.ts";
+import { tokensOf, type TurnResult, type Usage } from "../telemetry/usage.ts";
+import { CACHE_IDLE_MS } from "../memory/snapshot.ts";
 import type { MadeItem } from "../chats/made.ts";
 
 const log = logger("turns");
@@ -74,6 +75,8 @@ export interface TurnEnvironment {
    * joins it (its memory snapshot is taken then); one started before keeps the old layout.
    */
   stable?(chatId: string): boolean;
+  /** On the stable context: the memory changes since the snapshot the chat (or a worker's chat) reads, as notes. */
+  memoryChanges?(chatId: string): string[];
   model(): string | undefined;
   /** What answers a message said on a voice call (alpha voiceCalls); undefined: the chats' model. */
   voiceModel?(): string | undefined;
@@ -1461,7 +1464,7 @@ export class TurnRunner {
             prompt: "",
             images: [],
             systemPrompt: this.env.systemPrompt(chatId),
-            ...(stable ? { stable, descriptions: this.mcp.stableDescriptions() } : {}),
+            ...(stable ? { stable, descriptions: this.mcp.stableDescriptions(), briefWorker: this.briefWorker(chatId) } : {}),
             model: this.env.model(),
             cwd: this.env.cwd,
             mcp: { url: this.env.mcpUrl, token: open.token, listed: this.mcp.listedNames(chatId, stable) },
@@ -1557,6 +1560,11 @@ export class TurnRunner {
       listed: this.mcp.listedNames(chatId, stable),
     });
     const stream = new ReplyStream(reply, this.chats, this.events, (n) => this.mcp.title(n));
+    // The gap since the chat's last model call, beside what this turn's calls read from the provider's cache: whether
+    // the cache outlives the gaps people leave (logged per turn, and on its trace).
+    const lastCall = this.env.usage?.context(chatId)?.updatedAt;
+    const gapS = lastCall === undefined ? undefined : Math.round((Date.now() - lastCall) / 1000);
+    const cache = { read: 0, write: 0, input: 0 };
     // Each model call runs under its own stop, so the silence rule can end one and try it again (SILENT_RETRIES);
     // Stop and the stuck rule end the turn as before.
     let attemptCtl = new AbortController();
@@ -1573,7 +1581,13 @@ export class TurnRunner {
         this.env.usage?.compacted(chatId, runtime.engine);
         this.env.compacted?.(chatId);
       },
-      generation: (g) => this.env.usage?.generation(runtime.engine, g, chatId),
+      generation: (g) => {
+        const t = tokensOf(g);
+        cache.read += t.cacheRead;
+        cache.write += t.cacheWrite;
+        cache.input += t.input;
+        this.env.usage?.generation(runtime.engine, g, chatId);
+      },
       compactsAt: (n) => this.env.usage?.compactsAt(chatId, n),
       session: (id) => {
         this.sessionChats.set(id, chatId);
@@ -1592,7 +1606,7 @@ export class TurnRunner {
       const base = {
         chatId,
         // The stable context: a worker's instructions are the chat's, its note opens its brief (its first message).
-        prompt: stable && worker && !this.chats.engineSession(chatId, runtime.engine) ? workerBrief(prompt) : prompt,
+        prompt: stable && worker && !this.chats.engineSession(chatId, runtime.engine) ? this.briefWorker(chatId)(prompt) : prompt,
         images,
         // A scheduled task's own session is a worker: told so, and it can't start workers.
         systemPrompt: stable
@@ -1600,7 +1614,7 @@ export class TurnRunner {
           : worker
             ? `${this.env.systemPrompt()}\n\n${WORKER_NOTE}`
             : this.env.systemPrompt(),
-        ...(stable ? { stable, descriptions: this.mcp.stableDescriptions() } : {}),
+        ...(stable ? { stable, descriptions: this.mcp.stableDescriptions(), briefWorker: this.briefWorker(chatId) } : {}),
         // Said on a voice call: the voice calls' model when one is chosen (owner, 2026-12-02).
         model: (items.some((i) => i.kind === "user" && i.via === "call") && this.env.voiceModel?.()) || this.env.model(),
         cwd: this.env.cwd,
@@ -1625,6 +1639,7 @@ export class TurnRunner {
             ? asked.map((i) => textOf(i.message)).join("\n\n")
             : `[system] ${items.map((i) => textOf(i.message)).join("\n")}`,
           tags: [chat.kind === "main" ? "main-chat" : "side-chat", ...(asked.length ? [] : ["system"])],
+          ...(gapS !== undefined ? { metadata: { turnGapS: String(gapS) } } : {}),
         }),
         sink,
         async (traceSink) => {
@@ -1666,6 +1681,15 @@ export class TurnRunner {
       );
       this.env.usage?.turn(runtime.engine, resultOf(outcome, !!(watched?.stuckOn || watched?.silent)), (Date.now() - started) / 1000);
       counted = true;
+      log.info("turn cache", {
+        chatId,
+        provider: this.env.traceContext?.().provider,
+        gapS,
+        coldAfterS: CACHE_IDLE_MS / 1000,
+        cacheRead: cache.read,
+        cacheWrite: cache.write,
+        input: cache.input,
+      });
       outcome = this.limited(outcome);
       for (const skill of this.env.skillNames?.() ?? []) {
         if (!skillsBefore.has(skill)) this.chats.addMessage(chatId, "system", [{ type: "card", card: "skill_created", skill }]);
@@ -1887,15 +1911,24 @@ export class TurnRunner {
   }
 
   /** A turn's trace: its name, the tags and metadata every trace carries, and the turn's own. */
-  private traceInfo(name: string, engine: string, turn: { sessionId?: string; input: unknown; tags: string[] }): TurnTraceInfo {
+  private traceInfo(
+    name: string,
+    engine: string,
+    turn: { sessionId?: string; input: unknown; tags: string[]; metadata?: Record<string, string> },
+  ): TurnTraceInfo {
     const ctx = this.env.traceContext?.() ?? { version: "unknown" };
     return {
       name,
       ...(turn.sessionId ? { sessionId: turn.sessionId } : {}),
       input: turn.input,
       tags: [name, `engine:${engine}`, ...(ctx.provider ? [`provider:${ctx.provider}`] : []), ...turn.tags],
-      metadata: { engine, version: ctx.version, ...(ctx.provider ? { provider: ctx.provider } : {}) },
+      metadata: { engine, version: ctx.version, ...(ctx.provider ? { provider: ctx.provider } : {}), ...turn.metadata },
     };
+  }
+
+  /** A worker's first message on the stable context: the note, the memory changes since its chat's snapshot, the brief. */
+  private briefWorker(chatId: string) {
+    return (brief: string) => workerBrief(brief, this.env.memoryChanges?.(chatId) ?? []);
   }
 
   private buildPrompt(chatId: string, items: MessageItem[], tz: string, stable = false): { prompt: string; images: ImageInput[] } {
@@ -1962,7 +1995,7 @@ export class TurnRunner {
       body.push(item.kind === "system" ? `[KrewBot] ${lines.join("\n")}` : lines.join("\n"));
     }
     const note = `<context>\n${context.join("\n\n")}\n</context>`;
-    if (stable) return { prompt: stableLayout(others, body.join("\n\n"), context), images };
+    if (stable) return { prompt: stableLayout(others, body.join("\n\n"), context, this.env.notesLast?.()), images };
     return { prompt: this.env.notesLast?.() ? `${body.join("\n\n")}\n\n${note}` : `${note}\n\n${body.join("\n\n")}`, images };
   }
 
@@ -2190,14 +2223,14 @@ function describeSecrets(command: string): string {
 /**
  * The stable context's message: what others wrote (friends' assistants, sites, Ideas) before the person's words, as
  * cloud models always had it; KrewBot's own facts (time, memory changes, device, to-do) after, so the rest stays the
- * same from turn to turn. Every note escaped.
+ * same from turn to turn. Every note escaped; `local` (a model the person runs): its special tokens made plain too.
  */
-export function stableLayout(others: string[], body: string, facts: string[]): string {
-  const block = (parts: string[]) => `<context>\n${parts.map(escapeNote).join("\n\n")}\n</context>`;
+export function stableLayout(others: string[], body: string, facts: string[], local = false): string {
+  const block = (parts: string[]) => `<context>\n${parts.map((p) => escapeNote(p, local)).join("\n\n")}\n</context>`;
   return [...(others.length ? [block(others)] : []), body, block(facts)].join("\n\n");
 }
 
-/** A note's text, unable to close or open its <context> block or to carry a model's special tokens (stable context). */
-export function escapeNote(text: string): string {
-  return neutralise(text).replace(/<(\/?)context>/gi, "‹$1context›");
+/** A note's text, unable to close or open its <context> block (stable context); `local`: nor to carry special tokens. */
+export function escapeNote(text: string, local = false): string {
+  return (local ? neutralise(text) : text).replace(/<(\/?)context>/gi, "‹$1context›");
 }

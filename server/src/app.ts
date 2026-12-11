@@ -48,7 +48,7 @@ import { ownerCalendar } from "./friends/calendar.ts";
 import { Spaces } from "./spaces/spaces.ts";
 import { tailscaleTools } from "./mcp/tools/tailscale.ts";
 import { buildStableInstructions, buildSystemInstructions, howTo, memory as memorySection, STABLE_CORE } from "./memory/instructions.ts";
-import { ChatSnapshots, MemorySnapshot } from "./memory/snapshot.ts";
+import { CACHE_IDLE_MS, ChatSnapshots, MemorySnapshot } from "./memory/snapshot.ts";
 import { IdleCompaction, macPowerOk } from "./turns/idle-compaction.ts";
 import { hasMac, jobSystemPrompt, setupStepsHere } from "./memory/instructions.ts";
 import { Wiki } from "./memory/wiki.ts";
@@ -94,8 +94,7 @@ import { ModelProxy } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
 import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
 import { startAfterSummary } from "./runtime/local/gate.ts";
-import { workerBriefOf } from "./runtime/stable-request.ts";
-import { sha256Hex } from "./core/ids.ts";
+import { memoryText, systemOf } from "./runtime/stable-request.ts";
 import { DEFAULT_CONTEXT, type Hardware } from "./runtime/local/models.ts";
 import type { ModelAccess } from "./runtime/model-access.ts";
 import { findOpenCodeBinary, OpenCodeEngine } from "./runtime/opencode/opencode-engine.ts";
@@ -1204,24 +1203,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     upstream: scriptedModel?.url ?? opts.modelUpstream,
     local: (req, path) => localModel.gate.handle(req, path),
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
-    // The stable context: the chat a call is for (the Claude engine names it, OpenCode's session says it); a worker
-    // with none yet starts with a fresh snapshot.
+    // The stable context: the chat a call is for (the Claude engine names it, OpenCode's session says it). The Claude
+    // engine names it on every request of the chat's process: Claude Code's own side requests (other instructions) get
+    // no memory message.
     memoryFor: async (req) => {
       const session = req.headers.get("x-opencode-session-id") ?? req.headers.get("x-opencode-session");
       const named = req.headers.get("x-krewbot-chat");
       const chatId = named ?? (session ? opencode.chatOfSession(session) : undefined);
-      if (!chatId) return undefined;
-      const memory = stableMemoryOf(chatId);
-      // The Claude engine: a worker runs in its chat's process (the same header), so it's told apart by its brief
-      // (the worker note opens it) and gets its own snapshot, taken when it starts.
-      if (named && chatSnapshots.has(chatId)) {
-        const brief = await workerBriefOf(req);
-        if (brief) {
-          const worker = `${chatId.slice(0, 40)}-w${(await sha256Hex(brief)).slice(0, 16)}`;
-          if (!chatSnapshots.has(worker)) chatSnapshots.take(worker);
-          return chatSnapshots.text(worker);
-        }
-      }
+      const memory = chatId ? stableMemoryOf(chatId) : undefined;
+      if (memory !== undefined && named && !(await systemOf(req)).includes(stableInstructions())) return undefined;
       return memory;
     },
   });
@@ -1675,19 +1665,47 @@ export async function startApp(opts: AppOptions): Promise<App> {
     join(paths.dataDir, "context"),
   );
   startWrite(() => chatSnapshots.prune((id) => chats.exists(id)));
-  /** The stable context: the chat's memory snapshot (a worker with none yet starts with a fresh one). */
-  const stableMemoryOf = (chatId: string): string | undefined => {
-    if (!settings.stableContext) return undefined;
-    const parent = chats.parentOf(chatId);
-    if (!chatSnapshots.has(chatId) && parent && chatSnapshots.has(parent)) chatSnapshots.take(chatId);
-    return chatSnapshots.text(chatId);
-  };
+  /** Whose snapshot a chat reads: a worker's is its chat's (its brief says what changed since). */
+  const snapOf = (chatId: string) => chats.parentOf(chatId) ?? chatId;
+  /** The stable context: the chat's memory snapshot. */
+  const stableMemoryOf = (chatId: string): string | undefined => (settings.stableContext ? chatSnapshots.text(snapOf(chatId)) : undefined);
   // Turned off, every chat is back on the old layout at once (its instructions carry memory again).
-  const onStable = (chatId: string) => settings.stableContext && chatSnapshots.has(chatId);
-  /** A chat on the stable context; one starting while it's on joins it (one that has run before keeps its layout). */
+  const onStable = (chatId: string) => settings.stableContext && chatSnapshots.has(snapOf(chatId));
+  /**
+   * Why the chat's cache is gone anyway, so its snapshot is taken again at no cost: a cloud model's, idle past
+   * CACHE_IDLE_MS; this Mac's, no cache saved. Your model server's isn't known: kept until its compaction.
+   */
+  const cacheGone = (chatId: string): string | undefined => {
+    if (settings.model.provider === "mac-local") {
+      const session = chats.engineSession(chatId, "opencode");
+      return session && !localModel.gate.cached(session) ? "no saved cache" : undefined;
+    }
+    const at = local() ? undefined : usage.context(chatId)?.updatedAt;
+    return at !== undefined && Date.now() - at > CACHE_IDLE_MS ? "idle" : undefined;
+  };
+  /**
+   * A chat on the stable context (its snapshot taken again when its cache is gone); one starting while it's on joins
+   * it (one that has run before keeps its layout). A worker is on it when its chat is.
+   */
   const stableChat = (chatId: string): boolean => {
-    if (onStable(chatId)) return true;
-    if (!settings.stableContext || !chats.exists(chatId) || (["claude", "opencode"] as const).some((e) => chats.engineSession(chatId, e)))
+    if (onStable(chatId)) {
+      const gone = chats.parentOf(chatId) ? undefined : cacheGone(chatId);
+      if (gone) {
+        log.info("chat memory snapshot retaken", {
+          chatId,
+          why: gone,
+          idleS: Math.round((Date.now() - (usage.context(chatId)?.updatedAt ?? 0)) / 1000),
+        });
+        chatSnapshots.take(chatId);
+      }
+      return true;
+    }
+    if (
+      !settings.stableContext ||
+      chats.parentOf(chatId) ||
+      !chats.exists(chatId) ||
+      (["claude", "opencode"] as const).some((e) => chats.engineSession(chatId, e))
+    )
       return false;
     chatSnapshots.take(chatId);
     return true;
@@ -1759,11 +1777,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
             ...(local() ? { memory: memorySnapshot.text() } : {}),
           }),
     stable: stableChat,
+    memoryChanges: (chatId) => chatSnapshots.changes(snapOf(chatId)),
     notesLast: local,
     compacted: (chatId) => {
-      // The stable context: only this chat's snapshot is taken again.
-      if (onStable(chatId)) chatSnapshots.take(chatId);
-      else if (local()) memorySnapshot.refresh();
+      // The stable context: only this chat's snapshot is taken again (a worker's is its chat's: kept).
+      if (onStable(chatId)) {
+        if (!chats.parentOf(chatId)) chatSnapshots.take(chatId);
+      } else if (local()) memorySnapshot.refresh();
     },
     model: () => settings.model.model,
     voiceModel: () => (alphaOn(settingsFile.value, "voiceCalls") ? settings.model.voiceModel : undefined),
@@ -1821,6 +1841,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         ...(onStable(chatId)
           ? [
               { heading: "Memory changes since this chat's memory", notes: chatSnapshots.notes(chatId) },
+              // Its tool list never names them (it'd change): told when they change.
+              { heading: "Apps", notes: chatSnapshots.appsNote(chatId, mcp.connectedApps()) },
               {
                 heading: "Where the user is",
                 notes: platformOf(asker) ? [`Writing from their ${PLATFORM_NAMES[platformOf(asker)!]}`] : [],
@@ -1918,7 +1940,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     const before = beforeSummary.get(chatId);
     beforeSummary.delete(chatId);
     const summary = chats.latestCheckpoint(chatId)?.summary;
-    if (before && summary) void localModel.prefill(before.session, startAfterSummary(before.last, summary));
+    // The memory message of the snapshot its compaction took (compacted), as its next call will have it.
+    const memory = stableMemoryOf(chatId);
+    if (before && summary && memory !== undefined)
+      void localModel.prefill(before.session, startAfterSummary(before.last, summary, memoryText(memory)));
   });
   if (!opts.standby) services.idleCompaction.start();
   reach.start();
@@ -2152,6 +2177,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
       // Chats not read yet may say it again: the pass starts after them (design §7, forget).
       const newest = (db.query("SELECT MAX(id) AS id FROM messages").get() as { id: string | null }).id;
       if (newest) kvSet(db, PASS_CURSOR, newest);
+      // Snapshots still hold it: every chat's is taken again, so it's never sent again (nor a note of its removal).
+      memorySnapshot.refresh();
+      chatSnapshots.retakeAll();
     }),
     ...attachmentTools(services.library, approvals, events),
     ...tailscaleTools(reach.tailscale, chats),

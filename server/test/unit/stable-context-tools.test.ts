@@ -236,3 +236,29 @@ test("mail and calendar tools with no account answer plainly, not as an error", 
     expect(r.isError).toBeUndefined();
   }
 });
+
+// Last: it connects an app for the rest of the file.
+test("connecting an app changes nothing a stable chat lists; find_tools' results name the connected apps", async () => {
+  const { c, run } = await client({ chatId: "chat-apps", timeZone: "UTC", stable: true });
+  const listed = async () =>
+    new Bun.CryptoHasher("sha256").update(JSON.stringify([(await c.listTools()).tools, mcp.stableDescriptions()])).digest("hex");
+  const before = await listed();
+  mcp.addSource({
+    list: () => [
+      {
+        name: "github__create_issue",
+        title: "GitHub: Create issue",
+        description: "Create a GitHub issue.",
+        inputSchema: { type: "object" },
+        readOnly: false,
+        group: "github",
+        hidden: true,
+      },
+    ],
+    call: async (_ctx, name) => ({ text: `app ran ${name}` }),
+  });
+  expect(await listed()).toBe(before);
+  expect(mcp.connectedApps()).toEqual(["GitHub", "Slack"]);
+  expect((await run("find_tools", { query: "create an issue" })).text).toContain("Connected apps: GitHub, Slack.");
+  await c.close();
+});
