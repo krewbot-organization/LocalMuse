@@ -976,14 +976,19 @@ test("a model with an MTP draft starts llama-server drafting with it, at the lis
   );
 }, 30_000);
 
-test("a model on the ds4 engine starts ds4-server: its context per session, its slots as batched sessions, MTP, no key", async () => {
+test("a model on the ds4 engine starts ds4-server: its context per session, its slots as batched sessions, MTP, its vision encoder, no key", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lm-ds4-"));
   writeFileSync(join(dir, "m.gguf"), "x");
   const qwen = LOCAL_MODELS.find((m) => m.id === "qwen4-35b-a3b")!;
   const l = await startLlama({
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
     // llama-server's tuning isn't ds4-server's: left out.
-    model: { ...qwen, engine: "ds4", settings: { ...qwen.settings, mtp: true, draftMax: 6, ubatch: 64, cpuMoeLayers: 12 } },
+    model: {
+      ...qwen,
+      engine: "ds4",
+      settings: { ...qwen.settings, mtp: true, draftMax: 6, ubatch: 64, cpuMoeLayers: 12 },
+      vision: { file: "enc.gguf", sha256: "a".repeat(64), sizeBytes: 1 },
+    },
     context: 65_536,
     file: join(dir, "m.gguf"),
     slotsDir: join(dir, "slots"),
@@ -995,7 +1000,7 @@ test("a model on the ds4 engine starts ds4-server: its context per session, its 
   // Seen on a Mac where another user's ds4 held /tmp/ds4.lock: ds4-server refused to start.
   expect(lock).toBe(join(dir, "slots", "ds4.lock"));
   expect(args.join(" ")).toBe(
-    `--host 127.0.0.1 --port ${new URL(l.url).port} --ctx 65536 --batched-session 2 --mtp -m ${join(dir, "m.gguf")}`,
+    `--host 127.0.0.1 --port ${new URL(l.url).port} --ctx 65536 --batched-session 2 --mtp --vision ${join(dir, "enc.gguf")} -m ${join(dir, "m.gguf")}`,
   );
 }, 30_000);
 
@@ -1208,5 +1213,93 @@ test("images in a call reach the model on this Mac as a note: it reads text only
     ],
   ]);
   expect(withoutImages({ messages: [messages[0]] })).toEqual({ messages: [messages[0]] });
+  // A model with vision (ds4-server with its encoder) gets them as they are.
+  const vision = { ...target, vision: true };
+  const seeing = new LocalGate({
+    ready: async () => vision,
+    current: () => vision,
+    crashed: async () => {},
+    first: () => true,
+    activity() {},
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  await (
+    await seeing.handle(
+      new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ messages }) }),
+      "/v1/chat/completions",
+    )
+  ).text();
+  expect(seen.at(-1)).toEqual(messages);
   upstream.stop(true);
 });
+
+// The ds4 model's vision encoder came in a later list than the model: a Mac that already has the model fetches only
+// the encoder, counts it on the GPU, and starts ds4-server with it.
+test("a vision encoder added to a downloaded model: only it is fetched, it counts on the GPU, ds4-server gets --vision", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-vision-"));
+  const weights = Buffer.from("tiny weights");
+  const encoder = Buffer.from("tiny encoder");
+  const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+  const fetched: string[] = [];
+  const files = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const name = new URL(req.url).pathname.split("/").pop()!;
+      fetched.push(name);
+      return new Response(name === "enc.gguf" ? encoder : weights);
+    },
+  });
+  process.env.KREWBOT_LOCAL_MODEL_BASE_URL = `http://127.0.0.1:${files.port}/`;
+  const ds4: LocalModelSpec = {
+    id: "ds4-tiny",
+    name: "DS4 tiny",
+    file: "tiny.gguf",
+    sha256: sha(weights),
+    sizeBytes: weights.length,
+    gpuBytes: 10 * GB,
+    minMemoryGB: 16,
+    slots: 1,
+    bytesPerToken: 1000,
+    engine: "ds4",
+    vision: { file: "enc.gguf", sha256: sha(encoder), sizeBytes: 2 * GB },
+  };
+  // 12 GB on the GPU with the encoder: 10 GB of weights alone would fit an 11 GB limit, the encoder doesn't.
+  const hw = (gb: number) => ({ appleSilicon: true, memoryGB: 64, gpuLimitBytes: gb * GB });
+  expect([fits({ ...ds4, vision: undefined }, hw(11), 1000), fits(ds4, hw(11), 1000), fits(ds4, hw(13), 1000)]).toEqual([
+    true,
+    false,
+    true,
+  ]);
+  mkdirSync(join(dataDir, "models"), { recursive: true });
+  writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+  const lm = new LocalModel({
+    builtIn: { models: [{ ...ds4, vision: { ...ds4.vision!, sizeBytes: encoder.length } }], tiers: [{ minMemoryGB: 16, model: ds4.id }] },
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => ds4.id,
+    keepLoaded: () => true,
+    context: () => 65_536,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    ds4Binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: hw(48),
+    first: () => true,
+    activity() {},
+  });
+  try {
+    const target = await lm.ready();
+    expect(fetched).toEqual(["enc.gguf"]);
+    expect(target.vision).toBe(true);
+    const log = readFileSync(join(dataDir, "models", "fake-llama.jsonl"), "utf8")
+      .trim()
+      .split("\n");
+    const { started } = JSON.parse(log.at(-1)!) as { started: string[] };
+    expect(started.join(" ")).toContain(`--vision ${join(dataDir, "models", "enc.gguf")} -m`);
+  } finally {
+    lm.stop();
+    files.stop(true);
+    delete process.env.KREWBOT_LOCAL_MODEL_BASE_URL;
+  }
+}, 30_000);

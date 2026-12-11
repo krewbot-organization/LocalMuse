@@ -131,7 +131,12 @@ app release. The app has no list built in: this repository holds only its format
   `--spec-type draft-mtp --spec-draft-model <file>`; apps up to 1.2.12 ignore it and these settings and would run the
   model without it, so an entry with either needs a `minApp` of 1.2.13 or later), an optional `engine` (`llama`, the default, or `ds4`:
   DwarfStar's ds4-server runs it; older apps don't know it, so a ds4 model needs a `minApp` of the first release that
-  bundles ds4-server),
+  bundles ds4-server), an optional `vision` (ds4 models only, from 1.2.19: the model's vision encoder, a separate
+  GGUF, with its `file`, `sha256`, `sizeBytes` and `source`; downloaded and checked like a part, also by a Mac that
+  already has the model; the fit check counts it on top of `gpuBytes`; ds4-server gets `--vision <file>` and the model
+  reads images and is offered the screenshot tools; a model without one gets each image as a short note instead and
+  isn't offered them; older apps ignore it and run the model text-only, still offering those tools, so such an
+  entry takes a `minApp` of 1.2.19),
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a
   pre-release counts as older than its release), and `source`, where the file was copied from (ignored by
   the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the

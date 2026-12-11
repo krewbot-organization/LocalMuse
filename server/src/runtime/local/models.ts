@@ -45,6 +45,11 @@ export interface LocalModelSpec {
    * `minMemoryGB` this Mac reaches replaces `settings.cpuMoeLayers` and `gpuBytes` (`placed`).
    */
   byMemory?: ModelPlacement[];
+  /**
+   * ds4-server only: its vision encoder (a separate GGUF), loaded with --vision so the model reads images; downloaded
+   * and checked like a part, and counted on the GPU on top of `gpuBytes`. Without one the model reads text only.
+   */
+  vision?: ModelPart;
 }
 
 /** A model's placement from some memory up: fewer expert layers on the CPU (0: all on the GPU), and what that puts on the GPU. */
@@ -118,16 +123,20 @@ export function placed(m: LocalModelSpec, hw: Pick<Hardware, "memoryGB">): Local
   };
 }
 
-/** Every file of a model, in order: `file`, then its parts, then its draft. */
+/** Every file of a model, in order: `file`, then its parts, then its draft, then its vision encoder. */
 export const modelFiles = (m: LocalModelSpec): ModelPart[] => [
   { file: m.file, sha256: m.sha256, sizeBytes: m.sizeBytes },
   ...(m.parts ?? []),
   ...(m.draft ? [m.draft] : []),
+  ...(m.vision ? [m.vision] : []),
 ];
 /** All its files' bytes: what a download takes on disk. */
 export const totalBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => n + f.sizeBytes, 0);
 /** The bytes of its files that go on the GPU: what the fit check counts. */
-const gpuBytes = (m: LocalModelSpec) => m.gpuBytes ?? modelFiles(m).reduce((n, f) => n + (f.gpu === false ? 0 : f.sizeBytes), 0);
+const gpuBytes = (m: LocalModelSpec) =>
+  m.gpuBytes !== undefined
+    ? m.gpuBytes + (m.vision?.sizeBytes ?? 0)
+    : modelFiles(m).reduce((n, f) => n + (f.gpu === false ? 0 : f.sizeBytes), 0);
 
 /**
  * llama-server's flags for a model's settings (and the older `reasoning`), and its MTP draft (`dir` is where its files
@@ -160,11 +169,18 @@ export function settingsArgs(m: LocalModelSpec, dir = "."): string[] {
 }
 
 /**
- * ds4-server's flags for a model: its context per conversation (each of its batched sessions) and MTP. ds4-server takes
- * no sampling flags: those go in each request (ds4Fields).
+ * ds4-server's flags for a model: its context per conversation (each of its batched sessions), MTP and its vision
+ * encoder (`dir` is where its files are). ds4-server takes no sampling flags: those go in each request (ds4Fields).
  */
-export function ds4Args(m: LocalModelSpec, context: number): string[] {
-  return ["--ctx", String(context), "--batched-session", String(m.slots), ...(m.settings?.mtp ? ["--mtp"] : [])];
+export function ds4Args(m: LocalModelSpec, context: number, dir = "."): string[] {
+  return [
+    "--ctx",
+    String(context),
+    "--batched-session",
+    String(m.slots),
+    ...(m.settings?.mtp ? ["--mtp"] : []),
+    ...(m.vision ? ["--vision", join(dir, m.vision.file)] : []),
+  ];
 }
 
 /** A model's settings as ds4-server's request fields, sent under each call's own (which come first). */
