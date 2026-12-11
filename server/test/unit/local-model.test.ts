@@ -31,7 +31,7 @@ import {
 } from "../../src/runtime/local/local-model.ts";
 import { startLlama } from "../../src/runtime/local/llama-server.ts";
 import { download, downloadModel, DISK_HEADROOM, LowDiskError } from "../../src/runtime/local/download.ts";
-import { LocalGate } from "../../src/runtime/local/gate.ts";
+import { IMAGE_LEFT_OUT, LocalGate, withoutImages } from "../../src/runtime/local/gate.ts";
 import { lineDiff } from "../../src/memory/snapshot.ts";
 import { opencodeProviderConfig } from "../../src/runtime/opencode/opencode-engine.ts";
 import { PROVIDERS } from "../../src/runtime/providers.ts";
@@ -1155,4 +1155,58 @@ test("a model's byMemory placement replaces its CPU layers and GPU bytes on a Ma
   });
   expect([lm.info().recommended, lm.info().models[0]?.fits]).toEqual([ora.id, true]);
   lm.stop();
+});
+
+// Seen on the Mac Studio (2026-12-11): a browser screenshot in a chat made ds4-server refuse every later call
+// ("image input requires starting ds4-server with --vision FILE"): the chat stopped answering.
+test("images in a call reach the model on this Mac as a note: it reads text only", async () => {
+  const seen: unknown[] = [];
+  const upstream = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
+      seen.push(((await req.json()) as { messages: unknown }).messages);
+      return Response.json({ ok: true });
+    },
+  });
+  const target = { url: `http://127.0.0.1:${upstream.port}`, key: "k", slots: 1 };
+  const gate = new LocalGate({
+    ready: async () => target,
+    current: () => target,
+    crashed: async () => {},
+    first: () => true,
+    activity() {},
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  const messages = [
+    { role: "user", content: "find flights" },
+    {
+      role: "tool",
+      tool_call_id: "c1",
+      content: [
+        { type: "text", text: "Screenshot of https://example.com" },
+        { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } },
+      ],
+    },
+  ];
+  const res = await gate.handle(
+    new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ messages }) }),
+    "/v1/chat/completions",
+  );
+  await res.text();
+  expect(seen).toEqual([
+    [
+      messages[0],
+      {
+        ...messages[1],
+        content: [
+          { type: "text", text: "Screenshot of https://example.com" },
+          { type: "text", text: IMAGE_LEFT_OUT },
+        ],
+      },
+    ],
+  ]);
+  expect(withoutImages({ messages: [messages[0]] })).toEqual({ messages: [messages[0]] });
+  upstream.stop(true);
 });
