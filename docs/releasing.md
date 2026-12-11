@@ -112,7 +112,14 @@ app release. The app has no list built in: this repository holds only its format
   given to llama-server when it starts: `temperature` 0–2, `topP` 0–1, `topK` 0–1000, `minP` 0–1,
   `presencePenalty` -2–2, `reasoning` `on` or `off`, `reasoningEffort` `low`, `medium` or `high`; known keys only,
   each range-checked, never raw flags; older apps ignore it and run llama-server's defaults; for a ds4 model also
-  `mtp`, true or false, its MTP speculative decoding), an optional `engine` (`llama`, the default, or `ds4`:
+  `mtp`, true or false, its MTP speculative decoding; for a llama-server model also `ubatch`, a power of two from 32
+  to 4096 (its `-ub`, 2048 when absent), and with a `draft`: `draftMax` 1–16, `draftPMin` 0–1 and `draftCacheType`
+  `f16`, `q8_0` or `q4_0` (its K/V cache type, f16 when absent); ds4 ignores these), an optional `draft` (llama-server
+  models only: an MTP draft model, a separate GGUF, with its `file`, `sha256`, `sizeBytes`, `bytesPerToken` (its KV
+  cache per token of context at f16) and `source`; downloaded and checked like a part, before `file`; the fit check
+  counts its weights and its KV for the whole context at `draftCacheType`; llama-server gets it as
+  `--spec-type draft-mtp --spec-draft-model <file>`; apps up to 1.2.12 ignore it and these settings and would run the
+  model without it, so an entry with either needs a `minApp` of 1.2.13 or later), an optional `engine` (`llama`, the default, or `ds4`:
   DwarfStar's ds4-server runs it; older apps don't know it, so a ds4 model needs a `minApp` of the first release that
   bundles ds4-server),
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a

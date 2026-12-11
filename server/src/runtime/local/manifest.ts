@@ -8,7 +8,16 @@ import { createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../../core/log.ts";
-import { modelFiles, type Chip, type LocalModelSpec, type ModelPart, type ModelSettings } from "./models.ts";
+import {
+  CACHE_TYPES,
+  modelFiles,
+  type CacheType,
+  type Chip,
+  type DraftModel,
+  type LocalModelSpec,
+  type ModelPart,
+  type ModelSettings,
+} from "./models.ts";
 
 const log = logger("local-models");
 
@@ -105,7 +114,7 @@ const SPLIT = /^(.+)-00001-of-(\d{5})\.gguf$/;
 function parseSettings(v: unknown): { settings: ModelSettings } | { problem: string } {
   const o = v as Record<string, unknown> | null;
   if (!o || typeof o !== "object" || Array.isArray(o)) return { problem: "settings: an object" };
-  const ranges = { temperature: [0, 2], topP: [0, 1], minP: [0, 1], presencePenalty: [-2, 2] } as const;
+  const ranges = { temperature: [0, 2], topP: [0, 1], minP: [0, 1], presencePenalty: [-2, 2], draftPMin: [0, 1] } as const;
   const settings: ModelSettings = {};
   for (const [k, [min, max]] of Object.entries(ranges) as Array<[keyof typeof ranges, readonly [number, number]]>) {
     if (o[k] === undefined) continue;
@@ -129,6 +138,19 @@ function parseSettings(v: unknown): { settings: ModelSettings } | { problem: str
     if (typeof o.mtp !== "boolean") return { problem: "settings.mtp: true or false" };
     settings.mtp = o.mtp;
   }
+  if (o.draftMax !== undefined) {
+    if (!int(o.draftMax, 1, 16)) return { problem: "settings.draftMax: a whole number from 1 to 16" };
+    settings.draftMax = o.draftMax as number;
+  }
+  if (o.draftCacheType !== undefined) {
+    if (!Object.hasOwn(CACHE_TYPES, o.draftCacheType as string)) return { problem: 'settings.draftCacheType: "f16", "q8_0" or "q4_0"' };
+    settings.draftCacheType = o.draftCacheType as CacheType;
+  }
+  if (o.ubatch !== undefined) {
+    const n = o.ubatch as number;
+    if (!int(n, 32, 4096) || (n & (n - 1)) !== 0) return { problem: "settings.ubatch: a power of two from 32 to 4096" };
+    settings.ubatch = n;
+  }
   return { settings };
 }
 
@@ -148,6 +170,17 @@ function parseParts(v: unknown, file: string): { parts: ModelPart[] } | { proble
     parts.push({ file: name, sha256: p.sha256, sizeBytes: p.sizeBytes as number, ...(p.gpu === false ? { gpu: false as const } : {}) });
   }
   return { parts };
+}
+
+/** An MTP draft model's file, or why not. */
+function parseDraft(v: unknown): { draft: DraftModel } | { problem: string } {
+  const p = v as Record<string, unknown> | null;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return { problem: "draft: an object" };
+  if (typeof p.file !== "string" || !FILE.test(p.file)) return { problem: "draft.file: one plain .gguf file name" };
+  if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: "draft.sha256: 64 lowercase hex digits" };
+  if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: "draft.sizeBytes: a whole number of bytes" };
+  if (!int(p.bytesPerToken, 1, 10_000_000)) return { problem: "draft.bytesPerToken: a whole number from 1 to 10000000" };
+  return { draft: { file: p.file, sha256: p.sha256, sizeBytes: p.sizeBytes as number, bytesPerToken: p.bytesPerToken as number } };
 }
 
 /**
@@ -175,6 +208,11 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (parts && "problem" in parts) return parts;
   const settings = o.settings === undefined ? undefined : parseSettings(o.settings);
   if (settings && "problem" in settings) return settings;
+  if (o.draft !== undefined && o.engine === "ds4") return { problem: "draft: llama-server models only (ds4 has settings.mtp)" };
+  const draft = o.draft === undefined ? undefined : parseDraft(o.draft);
+  if (draft && "problem" in draft) return draft;
+  if (draft && [o.file, ...(parts?.parts ?? []).map((p) => p.file)].includes(draft.draft.file))
+    return { problem: "draft.file: the model's own file" };
   return {
     model: {
       id: o.id,
@@ -192,6 +230,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       ...(settings && Object.keys(settings.settings).length ? { settings: settings.settings } : {}),
       ...(o.engine === "ds4" ? { engine: "ds4" as const } : {}),
       ...(o.gpuBytes !== undefined ? { gpuBytes: o.gpuBytes as number } : {}),
+      ...(draft ? { draft: draft.draft } : {}),
     },
   };
 }
