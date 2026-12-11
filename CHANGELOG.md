@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.18](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.17...v1.2.18) (2026-12-11)
+
+
+### Bug Fixes
+
+* **local-model:** a screenshot in a chat no longer stops the model on this Mac ([#127](https://github.com/krewbot-organization/LocalMuse/issues/127)) ([f76b4ee](https://github.com/krewbot-organization/LocalMuse/commit/f76b4eed242e9873a1f4ea78bfc2a2c3566dcc01))
+* **local-model:** KrewBot's status names the model this Mac runs ([#126](https://github.com/krewbot-organization/LocalMuse/issues/126)) ([b33fc17](https://github.com/krewbot-organization/LocalMuse/commit/b33fc17897393bd1a96b3dde6b8b9ca6a758f9e2))
+
 ## [1.2.17](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.16...v1.2.17) (2026-12-11)
 
 
