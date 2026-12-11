@@ -13,7 +13,7 @@ const model = arg("-m");
 const key = process.env.LLAMA_API_KEY;
 const logFile = join(dirname(model), "fake-llama.jsonl");
 const log = (entry: unknown) => appendFileSync(logFile, JSON.stringify(entry) + "\n");
-log({ started: process.argv.slice(2) });
+log({ started: process.argv.slice(2), ...(process.env.DS4_LOCK_FILE ? { lock: process.env.DS4_LOCK_FILE } : {}) });
 
 const enc = new TextEncoder();
 const chunk = (o: unknown) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);

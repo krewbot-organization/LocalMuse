@@ -89,9 +89,10 @@ export async function startLlama(o: {
     writeFileSync(profile, modelServerProfile({ binDir: dirname(o.binary), models: dirname(o.file), slots: o.slotsDir }), { mode: 0o600 });
     cmd = ["/usr/bin/sandbox-exec", "-f", profile, ...cmd];
   }
-  // The key goes in its environment, not its arguments (which `ps` shows every user). ds4-server takes none.
+  // The key goes in its environment, not its arguments (which `ps` shows every user). ds4-server takes none; its
+  // one-instance lock goes in our folder, not /tmp/ds4.lock, which another user's or tool's ds4 may hold.
   const proc = Bun.spawn(lowPriority(cmd), {
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...(ds4 ? {} : { LLAMA_API_KEY: key }) },
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...(ds4 ? { DS4_LOCK_FILE: join(o.slotsDir, "ds4.lock") } : { LLAMA_API_KEY: key }) },
     stdout: "ignore",
     stderr: "pipe",
   });

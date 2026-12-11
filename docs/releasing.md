@@ -181,7 +181,8 @@ once to `/ds4/<ds4 commit>-<commit>/ds4-server-macos-arm64.tar.gz`; `bundle-serv
 `ds4_sha256` (empty until the first run: then nothing is bundled and a ds4 model says the runtime isn't in the
 build). KrewBot starts it with the context per conversation (`--ctx`), the model's `slots` as batched sessions
 (`--batched-session`) and `--mtp` when its settings say so; its sampling and reasoning settings go in each request
-(ds4-server takes no flags for them), under the call's own fields. It keeps each session's cache itself, so the
+(ds4-server takes no flags for them), under the call's own fields. Its one-instance lock is in KrewBot's own folder (`DS4_LOCK_FILE`), not
+`/tmp/ds4.lock`, which another user's ds4 may hold. It keeps each session's cache itself, so the
 queue sends it none of llama-server's slot fields. **Rebuilding:** `gh workflow run ds4-build.yml --ref <branch>`,
 then pin what it prints.
 

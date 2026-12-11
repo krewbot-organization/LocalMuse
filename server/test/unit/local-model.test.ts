@@ -891,7 +891,9 @@ test("a model on the ds4 engine starts ds4-server: its context per session, its 
   l.stop();
   await l.exited;
   const log = readFileSync(join(dir, "fake-llama.jsonl"), "utf8").trim().split("\n");
-  const args = (JSON.parse(log.at(-1)!) as { started: string[] }).started;
+  const { started: args, lock } = JSON.parse(log.at(-1)!) as { started: string[]; lock: string };
+  // Seen on a Mac where another user's ds4 held /tmp/ds4.lock: ds4-server refused to start.
+  expect(lock).toBe(join(dir, "slots", "ds4.lock"));
   expect(args.join(" ")).toBe(
     `--host 127.0.0.1 --port ${new URL(l.url).port} --ctx 65536 --batched-session 2 --mtp -m ${join(dir, "m.gguf")}`,
   );
