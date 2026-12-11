@@ -906,6 +906,13 @@ test("a model with an MTP draft starts llama-server drafting with it, at the lis
     "--presence-penalty 0 -c 262144 -np 2 -ub 4096 -b 4096 ",
   );
   expect(await started(qwen)).toContain("-ub 2048 -b 2048 ");
+  // The model's own MTP head (settings.mtp, no draft file): drafting with no draft model; with a draft, the draft wins.
+  expect(await started({ ...qwen, settings: { ...tuned, mtp: true } })).toContain(
+    "--presence-penalty 0 --spec-type draft-mtp --spec-draft-n-max 6 --spec-draft-p-min 0.7 -ctkd q4_0 -ctvd q4_0 -c 262144 -np 2 -ub 64 -b 2048 ",
+  );
+  expect(await started({ ...qwen, draft, settings: { ...tuned, mtp: true } })).toContain(
+    `--spec-type draft-mtp --spec-draft-model ${join(dir, "mtp.gguf")} --spec-draft-n-max 6`,
+  );
 }, 30_000);
 
 test("a model on the ds4 engine starts ds4-server: its context per session, its slots as batched sessions, MTP, no key", async () => {

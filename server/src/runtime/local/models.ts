@@ -68,13 +68,16 @@ export interface ModelSettings {
   reasoning?: "on" | "off";
   /** How hard it thinks, for templates that take a level. */
   reasoningEffort?: "low" | "medium" | "high";
-  /** ds4-server only: speculative decoding with the model's own MTP head (its --mtp). */
+  /**
+   * Speculative decoding with the model's own MTP head, built into its file: ds4-server's --mtp, llama-server's
+   * draft-mtp with no draft file (a `draft` takes its place when there is one).
+   */
   mtp?: boolean;
-  /** llama-server only, with a `draft`: the most tokens drafted at a time. */
+  /** llama-server only, with a `draft` or `mtp`: the most tokens drafted at a time. */
   draftMax?: number;
-  /** llama-server only, with a `draft`: the least probability a drafted token needs. */
+  /** llama-server only, with a `draft` or `mtp`: the least probability a drafted token needs. */
   draftPMin?: number;
-  /** llama-server only, with a `draft`: the type of its KV cache (K and V); f16 when absent. */
+  /** llama-server only, with a `draft` or `mtp`: the type of the drafting KV cache (K and V); f16 when absent. */
   draftCacheType?: CacheType;
   /** llama-server only: its physical batch (-ub); 2048 when absent. */
   ubatch?: number;
@@ -110,12 +113,11 @@ export function settingsArgs(m: LocalModelSpec, dir = "."): string[] {
     ...(s.topK !== undefined ? ["--top-k", String(s.topK)] : []),
     ...(s.minP !== undefined ? ["--min-p", String(s.minP)] : []),
     ...(s.presencePenalty !== undefined ? ["--presence-penalty", String(s.presencePenalty)] : []),
-    ...(m.draft
+    ...(m.draft || s.mtp
       ? [
           "--spec-type",
           "draft-mtp",
-          "--spec-draft-model",
-          join(dir, m.draft.file),
+          ...(m.draft ? ["--spec-draft-model", join(dir, m.draft.file)] : []),
           ...(s.draftMax !== undefined ? ["--spec-draft-n-max", String(s.draftMax)] : []),
           ...(s.draftPMin !== undefined ? ["--spec-draft-p-min", String(s.draftPMin)] : []),
           ...(s.draftCacheType ? ["-ctkd", s.draftCacheType, "-ctvd", s.draftCacheType] : []),

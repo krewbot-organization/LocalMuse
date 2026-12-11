@@ -111,9 +111,11 @@ app release. The app has no list built in: this repository holds only its format
   it fits counted whole); older apps read only `file`, so a split model needs a `minApp` of 1.2.7 or later), an optional `settings` (its tested sampling and reasoning,
   given to llama-server when it starts: `temperature` 0–2, `topP` 0–1, `topK` 0–1000, `minP` 0–1,
   `presencePenalty` -2–2, `reasoning` `on` or `off`, `reasoningEffort` `low`, `medium` or `high`; known keys only,
-  each range-checked, never raw flags; older apps ignore it and run llama-server's defaults; for a ds4 model also
-  `mtp`, true or false, its MTP speculative decoding; for a llama-server model also `ubatch`, a power of two from 32
-  to 4096 (its `-ub`, 2048 when absent), and with a `draft`: `draftMax` 1–16, `draftPMin` 0–1 and `draftCacheType`
+  each range-checked, never raw flags; older apps ignore it and run llama-server's defaults; `mtp`, true or false,
+  speculative decoding with the MTP head built into the model's file (ds4's `--mtp`; for llama-server `--spec-type
+  draft-mtp` with no draft file, from 1.2.15, so such an entry needs that `minApp`; a `draft` takes its place); for a
+  llama-server model also `ubatch`, a power of two from 32 to 4096 (its `-ub`, 2048 when absent), and with a `draft`
+  or `mtp`: `draftMax` 1–16, `draftPMin` 0–1 and `draftCacheType`
   `f16`, `q8_0` or `q4_0` (its K/V cache type, f16 when absent); ds4 ignores these), an optional `draft` (llama-server
   models only: an MTP draft model, a separate GGUF, with its `file`, `sha256`, `sizeBytes`, `bytesPerToken` (its KV
   cache per token of context at f16) and `source`; downloaded and checked like a part, before `file`; the fit check
