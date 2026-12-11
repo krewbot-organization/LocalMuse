@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.19](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.18...v1.2.19) (2026-12-11)
+
+
+### Features
+
+* **local-model:** DS4 reads images with its vision encoder ([#131](https://github.com/krewbot-organization/LocalMuse/issues/131)) ([49015b2](https://github.com/krewbot-organization/LocalMuse/commit/49015b2347dbf4c73acce1e15c0609a0fbe27b31))
+
+
+### Bug Fixes
+
+* **apps:** every failed reply shows its error, and a reply between steps shows it's thinking ([#129](https://github.com/krewbot-organization/LocalMuse/issues/129)) ([46e5f80](https://github.com/krewbot-organization/LocalMuse/commit/46e5f8013b820143e31c8f9a17854ea260eb0e1f))
+* **local-model:** no background summary beside a step on a model the person runs ([#130](https://github.com/krewbot-organization/LocalMuse/issues/130)) ([692de9d](https://github.com/krewbot-organization/LocalMuse/commit/692de9d7b5f968c47ebf9692048ccf35de986022))
+
 ## [1.2.18](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.17...v1.2.18) (2026-12-11)
 
 
