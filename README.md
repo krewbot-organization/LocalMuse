@@ -9,7 +9,7 @@
 
 <p align="center">
   From your own Mac, KrewBot handles your email, calendar, flights and errands. Everything it learns stays with you.<br>
-  Free, MIT-licensed, and it runs on the Claude or ChatGPT plan you already have, or on a model that runs on your Mac.
+  Free and MIT-licensed. Run it <b>fully local</b>, with an open model on your own Mac, or on the Claude or ChatGPT plan you already have.
 </p>
 
 <p align="center">
@@ -44,6 +44,7 @@ you. KrewBot does the same kind of work from your own Mac.
 | Where it runs | A cloud computer Meta runs for you | **Your Mac, or your own server** |
 | Where your memory and chats live | Meta's cloud | **Your Mac, as files you can read and edit** |
 | The model it runs on | Muse Spark, Meta's model | **Your choice: your Claude or ChatGPT plan, an Anthropic, OpenAI, Google or OpenRouter key, or an open model running on your Mac** |
+| Can it run with no cloud model? | No | **Yes: an open model running on your Mac, chats never leave it** |
 | Training on your chats | On by default | **KrewBot trains no models** |
 | Price | Free tier, then $20 or $100 a month | **Free. You pay only your AI provider, or nothing with a model on your Mac** |
 | Where you use it | iPhone, Android, the web and WhatsApp | **Mac and iPhone** |
@@ -57,6 +58,9 @@ KrewBot is independent and not affiliated with Meta.</sub>
 
 ## Why KrewBot
 
+**Fully local, if you want it.** The model can run on your Mac too, so your chats never reach an AI company.
+[More below](#fully-local-the-model-runs-on-your-mac).
+
 **A proactive companion that knows its boundaries.** It reads new mail and calendar changes in the background
 and flags the deadline before it slips. Sending, paying, booking and deleting wait for your OK, on your Mac or
 your iPhone.
@@ -64,11 +68,6 @@ your iPhone.
 **Runs on the plan you have.** Sign in with your Claude or ChatGPT plan, or paste a key for Anthropic, OpenAI,
 Gemini or OpenRouter. Hit a limit? Switch providers and keep your memory. You can also start on OpenCode's free
 models (some may keep or train on your prompts, so check before using them for anything private).
-
-**Or runs on your Mac alone. New:** pick **Run on this Mac** and KrewBot downloads a tested open model (Qwen,
-gpt-oss, Gemma and others), runs it with llama.cpp, and your conversations never leave the Mac. No account, no
-key, no monthly bill. In **Recommended** mode it picks the best model for your chip and memory and keeps it up
-to date. It needs Apple silicon and 18 GB of memory or more; bigger Macs get bigger models.
 
 **Works in your own Chrome.** Already signed in where you are. Watch it book, compare and fill forms, and take
 over any time.
@@ -78,6 +77,38 @@ it and change it.
 
 **$0, with every feature.** You pay only your model provider, on the plan you already have, or nothing at all
 when the model runs on your Mac.
+
+## Fully local: the model runs on your Mac
+
+Pick **Run on this Mac** and KrewBot runs an open-weights model on your Mac with llama.cpp. The model, your
+conversations and your memory all stay on your machine. There is no AI account, no API key, no monthly bill, and no
+model provider reading your chats.
+
+- **Tested, not just listed.** We run each model on KrewBot's own work (tool calls, multi-step errands, two chats
+  at once) and pick, for each Mac's memory and chip, the strongest one that stays responsive and still leaves room
+  for macOS and Chrome.
+- **Recommended keeps it current.** KrewBot downloads the pick for your Mac, checks it against a signed list, and
+  swaps in a better one in the background when we publish it.
+- **Advanced** lets you choose any listed model and its context length yourself.
+
+| Your Mac (Apple silicon) | What Recommended runs | Download | Context |
+|---|---|---|---|
+| 18 to 31 GB | Qwen 3.5 9B (a lighter model, best for shorter tasks) | 5.7 GB | 64K |
+| 32 GB and up | gpt-oss 20B | 12.1 GB | 64K |
+| 32 GB, Max chip | Inkling 2 Mini (3-bit) | 13.6 GB | 64K |
+| 36 GB and up, Max chip | Inkling 2 Mini (4-bit) | 16.6 GB | 64K |
+| 48 GB and up | Qwen4 35B | 36.2 GB | 128K |
+| 48 GB and up, Max or Ultra chip | Inkling 2 Mini (4-bit) | 16.6 GB | 128K |
+
+<sub>The list as of v1.2.11. KrewBot reads the current one from its update server, so picks improve without an app
+update. Intel Macs and Macs with less than 18 GB can't run a model yet.</sub>
+
+**What still leaves your Mac**, and only when you use it: syncing mail and calendar with your own accounts, apps
+you connect through Composio, web searches (Exa or Tavily), the sites its browser visits, and the model download
+itself.
+
+**Already run your own model server?** Point KrewBot at any OpenAI-compatible server (Ollama, LM Studio,
+llama-server, vLLM) with the `model-server` provider, from a Mac or a Linux server. See [install.md](install.md).
 
 ## What it does
 
@@ -91,7 +122,7 @@ when the model runs on your Mac.
 | **Chats and schedules** | A main chat that is always there, plus a chat per topic, with search across all of them. Schedules and reminders in your time zone. |
 | **Spaces** | Small pages and apps the assistant builds for you, which keep their state. |
 | **Skills, connectors and a vault** | Add skills and remote MCP servers. Logins go in a vault the assistant can use without seeing them. |
-| **A model on your Mac** | **Run on this Mac**: a tested open model, picked for your chip and memory and kept up to date, so your conversations stay on the Mac. Apple silicon, 18 GB or more. |
+| **A model on your Mac** | **Run on this Mac**: a tested open model, picked for your chip and memory and kept up to date, so your conversations stay on the Mac. Apple silicon, 18 GB or more ([details](#fully-local-the-model-runs-on-your-mac)). |
 | **It configures itself** | Ask it to change a setting, connect an account or fix a problem. It knows its own manual; security-relevant changes need your passcode. |
 
 <table>
@@ -199,10 +230,9 @@ reach it, or connect KrewBot to your own server and it keeps running when your M
 <details>
 <summary><b>Can I use it without any AI subscription or cloud model?</b></summary>
 
-Yes. Choose **Run on this Mac** under Settings → Model and KrewBot runs an open model on your Mac with
-llama.cpp, so your conversations never leave it. You need Apple silicon with 18 GB of memory or more. 18 to 24 GB
-Macs get a lighter model, and Macs with 48 GB or more run larger ones with longer context. Apps you connect and
-web searches still reach those services. See [install.md](install.md) (provider `mac-local`).
+Yes. Choose **Run on this Mac** under Settings → Model and KrewBot runs an open model on your Mac, so your
+conversations never leave it. You need Apple silicon with 18 GB of memory or more; see
+[Fully local](#fully-local-the-model-runs-on-your-mac) for which model your Mac gets.
 </details>
 
 <details>
