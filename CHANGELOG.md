@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.15](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.14...v1.2.15) (2026-12-11)
+
+
+### Features
+
+* **local-model:** llama-server models can draft with their own MTP head ([#117](https://github.com/krewbot-organization/LocalMuse/issues/117)) ([ff9dcb2](https://github.com/krewbot-organization/LocalMuse/commit/ff9dcb2fc38fb8919fbe889991259a6e8a999b40))
+
 ## [1.2.14](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.13...v1.2.14) (2026-12-11)
 
 
