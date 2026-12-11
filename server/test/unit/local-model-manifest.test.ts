@@ -234,6 +234,76 @@ describe("reading a manifest", () => {
     for (const m of BUILT_IN.models.filter((x) => x.parts)) expect(compareVersions(m.minApp!, "1.2.6")).toBe(1);
   });
 
+  test("an MTP draft model and llama-server's tuning: known keys only, each in range; a draft counts on disk and in the fit", () => {
+    const draft = (more = {}) => ({ file: "mtp-a.gguf", sha256: "c".repeat(64), sizeBytes: 200, bytesPerToken: 64, ...more });
+    const tuning = { draftMax: 6, draftPMin: 0.7, draftCacheType: "q4_0", ubatch: 64 } as const;
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { draft: { ...draft(), source: "ignored" } as never, settings: tuning }),
+          model("b", { draft: draft({ file: "../x.gguf" }) }),
+          model("c", { draft: draft({ bytesPerToken: 0 }) }),
+          model("d", { draft: draft() }),
+          model("e", { engine: "ds4", draft: draft({ file: "mtp-e.gguf" }) }),
+          model("f", { settings: { draftMax: 17 } }),
+          model("g", { settings: { draftPMin: 1.5 } }),
+          model("h", { settings: { draftCacheType: "q5_1" as never } }),
+          model("i", { settings: { ubatch: 96 } }),
+          model("j", { settings: { ubatch: 8192 } }),
+          model("k", { draft: draft({ file: "k.gguf" }) }),
+        ],
+        tiers: [],
+      },
+      "1.2.0",
+    );
+    expect(list!.models.map((m) => [m.id, m.draft, m.settings])).toEqual([["a", draft(), tuning]]);
+    expect(problems).toEqual([
+      "models[1] (b): draft.file: one plain .gguf file name",
+      "models[2] (c): draft.bytesPerToken: a whole number from 1 to 10000000",
+      "models[3] (d): file: another entry has it",
+      "models[4] (e): draft: llama-server models only (ds4 has settings.mtp)",
+      "models[5] (f): settings.draftMax: a whole number from 1 to 16",
+      "models[6] (g): settings.draftPMin: a number from 0 to 1",
+      'models[7] (h): settings.draftCacheType: "f16", "q8_0" or "q4_0"',
+      "models[8] (i): settings.ubatch: a power of two from 32 to 4096",
+      "models[9] (j): settings.ubatch: a power of two from 32 to 4096",
+      "models[10] (k): draft.file: the model's own file",
+    ]);
+    // The draft's weights, and its KV for each slot's tokens at q4_0 (18 bytes per 32 values, f16's 64): 64 x 18/64 = 18.
+    const a = list!.models[0]!;
+    const room = 1000 + 200 + 2 * (BYTES_PER_TOKEN + 18);
+    expect([totalBytes(a), fits(a, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room }, 1)]).toEqual([1200, true]);
+    expect(fits(a, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room - 1 }, 1)).toBe(false);
+    // At f16 its KV is whole: the same room no longer fits.
+    expect(fits({ ...a, settings: {} }, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room }, 1)).toBe(false);
+  });
+
+  test("an entry with a draft and tuning, shaped for older apps: its minApp skips it there, cleanly; its tier falls back", () => {
+    // Apps up to 1.2.12 read only the fields they know: without minApp they'd run it with no draft and their own ubatch.
+    const qwen = model("qwen4-mtp", {
+      file: "q-00001-of-00002.gguf",
+      parts: [{ file: "q-00002-of-00002.gguf", sha256: "b".repeat(64), sizeBytes: 500, gpu: false }],
+      draft: { file: "mtp-q.gguf", sha256: "c".repeat(64), sizeBytes: 200, bytesPerToken: 64 },
+      settings: { reasoning: "on", draftMax: 6, draftPMin: 0.7, draftCacheType: "q4_0", ubatch: 64 },
+      minApp: "1.2.13",
+    });
+    const raw = {
+      schema: 1,
+      models: [model("old"), qwen],
+      tiers: [
+        { minMemoryGB: 32, model: "old" },
+        { minMemoryGB: 48, model: "qwen4-mtp" },
+      ],
+      recommended: [{ minMemoryGB: 48, model: "qwen4-mtp", context: 131_072 }],
+    };
+    const older = parseManifest(raw, "1.2.12");
+    expect([older.problems, older.skipped, older.list!.models.map((m) => m.id)]).toEqual([[], ["qwen4-mtp"], ["old"]]);
+    expect(parseManifest(raw, "1.2.13-dev.1").skipped).toEqual(["qwen4-mtp"]);
+    const now = parseManifest(raw, "1.2.13");
+    expect([now.problems, now.skipped, now.list!.models[1]!.draft?.file]).toEqual([[], [], "mtp-q.gguf"]);
+  });
+
   test("another schema isn't read", () => {
     expect(parseManifest({ ...builtIn, schema: 2 }, "1.0.0").list).toBeUndefined();
   });
@@ -652,7 +722,7 @@ describe("a published list can't be replayed, swapped or used to download unaske
     lm.stop();
   });
 
-  test("a split model: every part downloads (the first last), each is checked before a load, Delete removes them all", async () => {
+  test("a split model: every part and its draft download (the first last), each is checked before a load, Delete removes them all", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-split-"));
     const dir = join(dataDir, "models");
     const hash = (name: string) => createHash("sha256").update(name).digest("hex");
@@ -662,6 +732,7 @@ describe("a published list can't be replayed, swapped or used to download unaske
       sha256: hash(one),
       sizeBytes: one.length,
       parts: [two, three].map((file) => ({ file, sha256: hash(file), sizeBytes: file.length })),
+      draft: { file: "mtp-s.gguf", sha256: hash("mtp-s.gguf"), sizeBytes: "mtp-s.gguf".length, bytesPerToken: 64 },
     });
     publish(list("s", split), { channel: "dev", serial: 1 });
     const settings = { model: "s", active: false };
@@ -670,19 +741,20 @@ describe("a published list can't be replayed, swapped or used to download unaske
     before.stop();
     settings.active = true;
     const lm = mac(dataDir, settings);
-    // Sizes and the fit check count every part.
-    expect(lm.info().models.find((m) => m.id === "s")?.sizeBytes).toBe(one.length + two.length + three.length);
+    const draft = "mtp-s.gguf";
+    // Sizes and the fit check count every part and the draft.
+    expect(lm.info().models.find((m) => m.id === "s")?.sizeBytes).toBe(one.length + two.length + three.length + draft.length);
     await error(lm.ready());
-    expect([weights, [one, two, three].map((f) => existsSync(join(dir, f)))]).toEqual([3, [true, true, true]]);
+    expect([weights, [one, two, three, draft].map((f) => existsSync(join(dir, f)))]).toEqual([4, [true, true, true, true]]);
     // A damaged part: it and the first file go (so the model counts as not downloaded); it never loads.
     writeFileSync(join(dir, three), "changed");
     expect(await error(lm.ready())).toContain("damaged");
-    expect([one, two, three].map((f) => existsSync(join(dir, f)))).toEqual([false, true, false]);
+    expect([one, two, three, draft].map((f) => existsSync(join(dir, f)))).toEqual([false, true, false, true]);
     // Delete removes every part and part file.
     writeFileSync(join(dir, `${three}.part`), "x");
     settings.active = false;
     await lm.delete("s");
-    expect(readdirSync(dir).filter((f) => f.startsWith("s-"))).toEqual([]);
+    expect(readdirSync(dir).filter((f) => f.startsWith("s-") || f === draft)).toEqual([]);
     lm.stop();
   });
 

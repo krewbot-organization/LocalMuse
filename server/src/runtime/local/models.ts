@@ -2,6 +2,7 @@
 // that fits). The list is published separately, as a signed manifest per update channel (manifest.ts): the app has
 // none built in. Weights come from KrewBot's own copy, SHA-256 pinned in the list and checked on every load.
 import { totalmem } from "node:os";
+import { join } from "node:path";
 import { systemBin } from "../../core/system-bin.ts";
 import type { ModelList } from "./manifest.ts";
 
@@ -37,6 +38,8 @@ export interface LocalModelSpec {
   engine?: "ds4";
   /** The weights' bytes in GPU memory when that's less than the file (ds4 keeps n-gram tables on disk); the files' when absent. */
   gpuBytes?: number;
+  /** llama-server only: its MTP draft model (a separate GGUF), for speculative decoding; downloaded and checked like a part. */
+  draft?: DraftModel;
 }
 
 /** One more file of a model split in parts. */
@@ -46,6 +49,12 @@ export interface ModelPart {
   sizeBytes: number;
   /** false: llama-server keeps it in CPU memory (e.g. an n-gram table), so the fit check leaves it out. */
   gpu?: false;
+}
+
+/** An MTP draft model's file. */
+export interface DraftModel extends ModelPart {
+  /** Its KV cache per token of context at f16; the fit check scales it to `settings.draftCacheType`. */
+  bytesPerToken: number;
 }
 
 /** Sampling and reasoning for llama-server: known keys only, each range-checked (manifest.ts), never raw flags. */
@@ -61,20 +70,36 @@ export interface ModelSettings {
   reasoningEffort?: "low" | "medium" | "high";
   /** ds4-server only: speculative decoding with the model's own MTP head (its --mtp). */
   mtp?: boolean;
+  /** llama-server only, with a `draft`: the most tokens drafted at a time. */
+  draftMax?: number;
+  /** llama-server only, with a `draft`: the least probability a drafted token needs. */
+  draftPMin?: number;
+  /** llama-server only, with a `draft`: the type of its KV cache (K and V); f16 when absent. */
+  draftCacheType?: CacheType;
+  /** llama-server only: its physical batch (-ub); 2048 when absent. */
+  ubatch?: number;
 }
 
-/** Every file of a model, in order: `file`, then its parts. */
+/** llama.cpp KV cache types a draft may use, with their bytes per value relative to f16 (a q block: 32 values plus a scale). */
+export const CACHE_TYPES = { f16: 1, q8_0: 34 / 64, q4_0: 18 / 64 } as const;
+export type CacheType = keyof typeof CACHE_TYPES;
+
+/** Every file of a model, in order: `file`, then its parts, then its draft. */
 export const modelFiles = (m: LocalModelSpec): ModelPart[] => [
   { file: m.file, sha256: m.sha256, sizeBytes: m.sizeBytes },
   ...(m.parts ?? []),
+  ...(m.draft ? [m.draft] : []),
 ];
 /** All its files' bytes: what a download takes on disk. */
 export const totalBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => n + f.sizeBytes, 0);
 /** The bytes of its files that go on the GPU: what the fit check counts. */
 const gpuBytes = (m: LocalModelSpec) => m.gpuBytes ?? modelFiles(m).reduce((n, f) => n + (f.gpu === false ? 0 : f.sizeBytes), 0);
 
-/** llama-server's flags for a model's settings (and the older `reasoning`). */
-export function settingsArgs(m: LocalModelSpec): string[] {
+/**
+ * llama-server's flags for a model's settings (and the older `reasoning`), and its MTP draft (`dir` is where its files
+ * are).
+ */
+export function settingsArgs(m: LocalModelSpec, dir = "."): string[] {
   const s = m.settings ?? {};
   const reasoning = s.reasoning ?? m.reasoning;
   return [
@@ -85,6 +110,17 @@ export function settingsArgs(m: LocalModelSpec): string[] {
     ...(s.topK !== undefined ? ["--top-k", String(s.topK)] : []),
     ...(s.minP !== undefined ? ["--min-p", String(s.minP)] : []),
     ...(s.presencePenalty !== undefined ? ["--presence-penalty", String(s.presencePenalty)] : []),
+    ...(m.draft
+      ? [
+          "--spec-type",
+          "draft-mtp",
+          "--spec-draft-model",
+          join(dir, m.draft.file),
+          ...(s.draftMax !== undefined ? ["--spec-draft-n-max", String(s.draftMax)] : []),
+          ...(s.draftPMin !== undefined ? ["--spec-draft-p-min", String(s.draftPMin)] : []),
+          ...(s.draftCacheType ? ["-ctkd", s.draftCacheType, "-ctvd", s.draftCacheType] : []),
+        ]
+      : []),
   ];
 }
 
@@ -253,6 +289,9 @@ export function recommended(list: ModelList, hw: Hardware): Recommendation | und
  * bigger one swaps and freezes the Mac.
  */
 export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
-  gpuBytes(m) + context * m.slots * (m.bytesPerToken ?? BYTES_PER_TOKEN) <= hw.gpuLimitBytes;
+  gpuBytes(m) + context * m.slots * ((m.bytesPerToken ?? BYTES_PER_TOKEN) + draftBytesPerToken(m)) <= hw.gpuLimitBytes;
+/** The draft's KV cache per token, at its cache type: it holds as many tokens as the model's context. */
+const draftBytesPerToken = (m: LocalModelSpec) =>
+  m.draft ? Math.ceil(m.draft.bytesPerToken * CACHE_TYPES[m.settings?.draftCacheType ?? "f16"]) : 0;
 /** The tier's pick or a smaller one; a bigger one that fits gets a warning. */
 export const advised = (m: LocalModelSpec, hw: Hardware) => m.minMemoryGB <= hw.memoryGB;

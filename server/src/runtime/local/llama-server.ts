@@ -64,18 +64,18 @@ export async function startLlama(o: {
         "--port",
         String(port),
         "--jinja",
-        // The model's tested sampling and reasoning (the list's settings): llama-server's defaults when it has none.
-        ...settingsArgs(o.model),
+        // The model's tested sampling and reasoning (the list's settings) and its draft: llama-server's defaults when it has none.
+        ...settingsArgs(o.model, dirname(o.file)),
         // llama-server splits the context across its slots: each conversation gets `context`.
         "-c",
         String(o.context * o.model.slots),
         "-np",
         String(o.model.slots),
-        // Reads a long prompt ~6% faster on Apple chips than the default 512, for ~0.7 GB more.
+        // Reads a long prompt ~6% faster on Apple chips than the default 512, for ~0.7 GB more; the list's ubatch comes first.
         "-ub",
-        "2048",
+        String(o.model.settings?.ubatch ?? 2048),
         "-b",
-        "2048",
+        String(Math.max(2048, o.model.settings?.ubatch ?? 0)),
         "--slot-save-path",
         o.slotsDir,
         "--no-webui",

@@ -12,6 +12,7 @@ import {
   gpuLimit,
   chipClass,
   type Chip,
+  type LocalModelSpec,
   settingsArgs,
   ds4Fields,
   minMemoryGB,
@@ -877,13 +878,44 @@ test("each model starts with its settings: Qwen 3.5 9B thinking off, the others 
   expect(settingsArgs({ ...bare, reasoning: "off", settings: { reasoning: "on" } })).toEqual(["--reasoning", "on"]);
 }, 30_000);
 
+test("a model with an MTP draft starts llama-server drafting with it, at the list's draft settings and ubatch", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lm-draft-"));
+  writeFileSync(join(dir, "m.gguf"), "x");
+  const qwen = LOCAL_MODELS.find((m) => m.id === "qwen4-35b-a3b")!;
+  const draft = { file: "mtp.gguf", sha256: "c".repeat(64), sizeBytes: 1, bytesPerToken: 64 };
+  const started = async (model: LocalModelSpec) => {
+    const l = await startLlama({
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      model,
+      context: 131_072,
+      file: join(dir, "m.gguf"),
+      slotsDir: join(dir, "slots"),
+    });
+    l.stop();
+    await l.exited;
+    const log = readFileSync(join(dir, "fake-llama.jsonl"), "utf8").trim().split("\n");
+    return (JSON.parse(log.at(-1)!) as { started: string[] }).started.join(" ");
+  };
+  const tuned = { ...qwen.settings, draftMax: 6, draftPMin: 0.7, draftCacheType: "q4_0", ubatch: 64 } as const;
+  const args = await started({ ...qwen, draft, settings: tuned });
+  expect(args).toContain(
+    `--presence-penalty 0 --spec-type draft-mtp --spec-draft-model ${join(dir, "mtp.gguf")} --spec-draft-n-max 6 --spec-draft-p-min 0.7 -ctkd q4_0 -ctvd q4_0 -c 262144 -np 2 -ub 64 -b 2048 `,
+  );
+  // Without a draft: no drafting flags, whatever the settings; a ubatch above 2048 raises the batch with it.
+  expect(await started({ ...qwen, settings: { ...tuned, ubatch: 4096 } })).toContain(
+    "--presence-penalty 0 -c 262144 -np 2 -ub 4096 -b 4096 ",
+  );
+  expect(await started(qwen)).toContain("-ub 2048 -b 2048 ");
+}, 30_000);
+
 test("a model on the ds4 engine starts ds4-server: its context per session, its slots as batched sessions, MTP, no key", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lm-ds4-"));
   writeFileSync(join(dir, "m.gguf"), "x");
   const qwen = LOCAL_MODELS.find((m) => m.id === "qwen4-35b-a3b")!;
   const l = await startLlama({
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
-    model: { ...qwen, engine: "ds4", settings: { ...qwen.settings, mtp: true } },
+    // llama-server's tuning isn't ds4-server's: left out.
+    model: { ...qwen, engine: "ds4", settings: { ...qwen.settings, mtp: true, draftMax: 6, ubatch: 64 } },
     context: 65_536,
     file: join(dir, "m.gguf"),
     slotsDir: join(dir, "slots"),
