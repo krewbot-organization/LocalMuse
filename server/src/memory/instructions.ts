@@ -91,7 +91,7 @@ ${accessSummary({ sandboxed: opts.sandboxed, onMac: opts.runsOn === "mac" })}
 ## Secrets
 Never ask for passwords, keys, tokens or numbers that identify the user (passport, ID, loyalty) in the chat,
 and never write them into files or memory. They live in the vault: vault_list, vault_request. Website logins:
-browser_login.
+browser_login. One the user typed in this chat themselves is theirs: when they ask for it again here, give it back.
 
 ## KrewBot itself
 Questions about KrewBot: manual_read; for a problem, krewbot_status first. Something the user wants that
@@ -190,7 +190,7 @@ ${accessSummary({ sandboxed: opts.sandboxed, onMac: opts.runsOn === "mac" })}
 ## Secrets
 Never ask for passwords, keys, tokens or numbers that identify the user (passport, ID, loyalty) in the chat,
 and never write them into files or memory. They live in the vault: vault_list, vault_request. Website logins:
-browser_login.
+browser_login. One the user typed in this chat themselves is theirs: when they ask for it again here, give it back.
 
 ## Apps and the web
 Never use the browser or a fetch for a connected app's data. A link in the user's own mail that they ask you to

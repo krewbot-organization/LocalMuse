@@ -225,6 +225,8 @@ test("the stable instructions: no memory, no device of the moment, a capability 
   expect(stable).toContain("Take a task as far as it goes");
   // Forgetting stays an always-on rule: with it only in a tool's description, Haiku edited the memory file instead.
   expect(stable).toContain("use memory_forget, never an edit");
+  // A secret the user typed in the chat is theirs to have back (Haiku refused it after a compaction).
+  expect(stable).toContain("One the user typed in this chat themselves is theirs");
   // The same for every chat and day.
   expect(buildStableInstructions({ ...base, paired: ["mac", "iphone"] })).toBe(stable);
   // Each how-to on one tool of its group.
