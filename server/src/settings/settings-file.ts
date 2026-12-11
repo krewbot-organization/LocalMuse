@@ -97,6 +97,25 @@ export const SettingsSchema = Type.Object(
                 "Voice calls (alpha voiceCalls): the model that answers what's said on a call, same provider; empty = the chats' model",
             }),
           ),
+          stableContext: Type.Optional(
+            Type.Boolean({
+              description:
+                "Stable model context (being tested; default false): new chats keep the same start for every chat and day, so prompt caches keep hitting (a model the person runs answers sooner, cloud costs less). Each chat keeps its own memory snapshot (changes come as notes), a fixed tool list with find_tools/run_tool for the rest, and is compacted in the background when idle. Chats started before keep the old layout",
+            }),
+          ),
+          contextTools: Type.Optional(
+            Type.Object(
+              {
+                local: Type.Optional(Type.Union([Type.Literal("core"), Type.Literal("all")])),
+                cloud: Type.Optional(Type.Union([Type.Literal("core"), Type.Literal("all")])),
+              },
+              {
+                additionalProperties: false,
+                description:
+                  'Stable context: which of KrewBot\'s own tools a chat lists, for models the person runs (local, default "core") and cloud models (cloud, default "all"): "core" lists the most used and finds the rest with find_tools; apps\' tools are always found with find_tools',
+              },
+            ),
+          ),
           keepOpenMinutes: Type.Optional(
             Type.Integer({
               minimum: 0,

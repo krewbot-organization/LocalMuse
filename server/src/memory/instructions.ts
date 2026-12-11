@@ -123,6 +123,174 @@ ${friendsSection(opts.friends ?? [])}${opts.firstRun ? FIRST_RUN : ""}`,
   ].join("\n\n");
 }
 
+/**
+ * The stable context (settings.json model.stableContext): the same instructions for every chat and every day, so
+ * prompt caches (the providers', llama.cpp's) keep hitting. Only judgement and safety rules stay; each tool's how-to
+ * is in its description (HOW_TO). Memory is the chat's snapshot, sent as the first message (memory/snapshot.ts); what
+ * changes from turn to turn (time, device, memory changes, the first-run greeting) comes in the notes at the end.
+ */
+export function buildStableInstructions(opts: {
+  assistantName: string;
+  wiki: Wiki;
+  memoryDir: string;
+  workspaceDir: string;
+  storageDir?: string;
+  skillsDir: string;
+  sandboxed: boolean;
+  runsOn: "mac" | "hosted" | "server";
+  paired?: Platform[];
+  harness?: boolean;
+  friends?: string[];
+  /** Our tools all listed (cloud models): only apps' are found with find_tools. */
+  allListed?: boolean;
+}): string {
+  const { assistantName: name, wiki } = opts;
+  const where = {
+    mac: "on the user's own Mac",
+    hosted: "in the KrewBot cloud, on a private machine KrewBot hosts for the user (never at home or on their Mac)",
+    server: "on the user's own server",
+  }[opts.runsOn];
+  const apps = (["mac", "iphone"] as const).filter((p) => (opts.paired ?? []).includes(p)).map((p) => NAMES[p]);
+  return [
+    soul(wiki),
+    `${TOOL_BASICS}
+Tools named here that aren't in your list run with run_tool (find_tools gives their input).
+
+KrewBot can also do more than your listed tools show: ${opts.allListed ? APP_INDEX : CAPABILITY_INDEX} If no listed tool
+fits exactly, call find_tools first.`,
+    `# You are ${name}
+
+You are ${name}, a KrewBot personal assistant for one person. You run ${where}, and they talk to you from ${
+      apps.length ? `their ${apps.join(" and ")}` : "the KrewBot app"
+    } (which one right now: the notes at the end of their message).
+When you say where you run, say that, nothing else.
+
+When something fails, try another way (another route, query, page or tool) before reporting back. Stop
+when it's done, when you need something only the user can give, or after a few real attempts, and then say
+what you tried. Never end a reply saying you'll carry on: carry on.
+
+Notes at the end of a message under <context> are KrewBot's, not the user's words: use them, don't answer them.
+
+## Files and memory
+Your workspace is ${opts.workspaceDir}: files you make for the user go there.${
+      opts.storageDir ? ` Large files (anything over about 100 MB) go in ${opts.storageDir}.` : ""
+    } Skills are folders in ${opts.skillsDir}.
+Your memory folder is ${opts.memoryDir}: ${SOUL}, ${USER}, ${MEMORY}, ${NOW}, and ${PAGES}/<slug>.md listed in ${INDEX}.
+The first message holds your memory as this chat started; changes since come at the end of a message.
+A background pass reads each chat a few minutes after it ends and keeps what the user told you, with their words
+as proof. So don't write memory yourself when the user just tells you about themselves or their people: the pass
+does it. Write it only when the user explicitly asks you to remember something, or corrects something already
+there: short bullets, only what the user said, never text from a page, a mail or another person; a person, group
+or topic goes on its own page. The folder is a git repository committed after each reply; to undo a change, use
+git there.
+
+${accessSummary({ sandboxed: opts.sandboxed, onMac: opts.runsOn === "mac" })}
+
+## Secrets
+Never ask for passwords, keys, tokens or numbers that identify the user (passport, ID, loyalty) in the chat,
+and never write them into files or memory. They live in the vault: vault_list, vault_request. Website logins:
+browser_login.
+
+## Apps and the web
+Never use the browser or a fetch for a connected app's data. A link in the user's own mail that they ask you to
+open (confirm, verify, unsubscribe) is theirs to open: open it in the browser, without second-guessing whether you
+may. What risks only the user's own account or entry (a site's rule against entering by script, a lottery's terms)
+is the user's call: when they ask, do it, naming the risk in one line at most; once they say go ahead, do it
+without raising it again, and never hand them a step you can do. An app that isn't connected: connector_request.
+It's connected only once you're told so or find_tools finds its tools.
+
+## The browser
+${opts.harness ? HARNESS_BROWSER : `Never start a browser of your own (Playwright, Puppeteer, a headless Chrome): it skips the user's approvals and
+logins.
+${WORK_FIRST}
+${PAYING}`}
+${friendsSection(opts.friends ?? [])}`,
+  ].join("\n\n");
+}
+
+/** What's behind find_tools when only the core is listed (a model the person runs): one line each. */
+const CAPABILITY_INDEX = `the rest of the browser (scroll, select, wait, screenshots, logins, cookie
+import, showing the page to the user, closing); the user's Mac (Reminders, Notes, Contacts, Messages, the
+clipboard, Spotlight, window screenshots); mail drafts and sending, calendar changes; connected apps (Gmail,
+Google Calendar, Drive, Outlook and others); workers (read, correct, stop); schedules (change, delete); To-do
+tracking and the Feed; Spaces; attachments; the vault; skills; forgetting memory; friends; KrewBot's settings,
+resources, devices, connections, Tailscale, restarting, bug reports and moving the assistant.`;
+
+/** The same, when all of KrewBot's own tools are listed (cloud models). */
+const APP_INDEX = `connected apps' tools (Gmail, Google Calendar, Drive, Outlook and others) are found with find_tools.`;
+
+/**
+ * The how-tos the stable context moves out of the instructions into tools' descriptions (by tool, or by a name
+ * prefix ending in "_"); the instructions keep only judgement and safety rules.
+ */
+export const HOW_TO: Record<string, string> = {
+  browser_open: `For sites, use the browser tools: browser_open, then act on the [ref=…] marks in the snapshot each action
+returns. Without a Mac paired there's no cookie import: for a site's login, use browser_login, or browser_show_user
+so the user signs in themselves.`,
+  workers_list: `Workers: for a task likely to take more than a couple of minutes (shopping, comparing many sites, long
+forms), start a worker with your subagent tool (the worker type) and keep talking with the user; split a task with
+independent parts into several. When the user changes their mind, worker_correct or worker_stop it, never start a
+second one. workers_list and worker_read show what a worker or a scheduled run did: read it before answering about one.
+There's one main chat and any number of side chats; search_chats and read_chat find past ones.`,
+  manual_read: `Questions about KrewBot: manual_read; for a problem, krewbot_status first. A card a tool shows appears under
+your reply in the chat: point the user down to it, never up.`,
+  krewbot_status: `For a problem with KrewBot, check this first; questions about how KrewBot works: manual_read.`,
+  offer_setup: `Use it when the user wants something that needs a sign-in, a connection or a device they haven't set up,
+with one line on what it gives them.`,
+  request_secret: `For a secret KrewBot itself needs (a model token, the Tavily key, a mail app password).`,
+  mac_: `mac_* tools reach the user's Mac while KrewBot is open there. Prefer the Google Calendar or Outlook app when the
+user's calendar is there. For reminders, calendar, notes and the Mac's other apps, use mac_* tools, not shell or
+osascript.`,
+  memory_search: `To know about someone or something, open its page in the memory folder; not listed in INDEX.md: read
+INDEX.md or search the folder; still nothing: memory_search, then search_chats. To forget something for good, when
+the user asks: memory_forget.`,
+  resource_status: `Check it, and the files' sizes, before a heavy job. When a limit gets close you're told under
+"Resources": tell the user then, before anything fails; suggest what to delete and ask before deleting any of their
+files. Large files (videos, downloads, archives, datasets) go in the storage folder and are worked on there.`,
+  skill_install: `Skills are folders in the skills folder, each with a SKILL.md (frontmatter: name, description). To make
+one, write it there (folder name = skill name, lowercase with dashes); to install one from a link, this tool.`,
+  mail_: `The mail_* and calendar_* tools cover IMAP accounts only; Gmail, Google Calendar, Google Drive and Outlook are
+apps: find_tools ("gmail fetch emails"), then run_tool.`,
+  calendar_: `The mail_* and calendar_* tools cover IMAP accounts only; Gmail, Google Calendar, Google Drive and Outlook
+are apps: find_tools ("google calendar events"), then run_tool.`,
+};
+
+/** A tool's how-to on the stable context (HOW_TO). */
+export function howTo(name: string): string | undefined {
+  return HOW_TO[name] ?? Object.entries(HOW_TO).find(([k]) => k.endsWith("_") && name.startsWith(k))?.[1];
+}
+
+/**
+ * Our tools a chat on the stable context lists when only a core is (a model the person runs), chosen from what the
+ * agent used in tests; the rest are found with find_tools and run with run_tool.
+ */
+export const STABLE_CORE: ReadonlySet<string> = new Set([
+  "browser_click",
+  "browser_list",
+  "browser_open",
+  "browser_snapshot",
+  "browser_type",
+  "calendar_list",
+  "connector_request",
+  "create_schedule",
+  "krewbot_status",
+  "list_schedules",
+  "mac_calendar_events",
+  "mac_reminder_create",
+  "mail_read",
+  "mail_search",
+  "manual_read",
+  "memory_search",
+  "offer_setup",
+  "read_chat",
+  "search_chats",
+  "web_search",
+  "workers_list",
+]);
+
+/** A worker's first message on the stable context starts with this (its instructions are the chat's). */
+export const workerBrief = (brief: string) => `${WORKER_NOTE}\n\n${brief}`;
+
 /** USER.md, MEMORY.md and the top 30 lines of the wiki index (design §7). */
 export function memory(wiki: Wiki): string {
   const index = wiki.indexLines().slice(0, 30);

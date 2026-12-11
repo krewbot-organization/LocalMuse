@@ -21,8 +21,10 @@ export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: Tu
     // The passcode is optional (decisions of 2026-11-12): the first run doesn't ask for one. Without it, the
     // server's own machine works as before, and other devices are asked to set one for critical changes.
     const main = d.chats.mainChatId();
-    // A model the person runs gets how to greet with this message; a cloud one has it in its instructions.
-    const said = d.turns.sendSystem(main, SETUP_DONE_TEXT, isLocal(d.settings.model.provider) ? { note: FIRST_RUN_NOTE } : {});
+    // A model the person runs, and the stable context, get how to greet with this message; a cloud one has it in its
+    // instructions.
+    const note = isLocal(d.settings.model.provider) || d.settings.stableContext;
+    const said = d.turns.sendSystem(main, SETUP_DONE_TEXT, note ? { note: FIRST_RUN_NOTE } : {});
     // Run on this Mac: the model may still be downloading. Setup finishes now; the greeting comes once it's loaded
     // (its turn waits for the model), and nothing goes to a cloud model meanwhile.
     if (d.settings.model.provider === "mac-local") return d.settings.finishSetup();

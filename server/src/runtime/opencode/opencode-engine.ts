@@ -7,7 +7,7 @@ import { randomToken, sha256Hex } from "../../core/ids.ts";
 import { readInside, writeInside } from "../../core/no-links.ts";
 import { logger } from "../../core/log.ts";
 import { lowPriority } from "../../core/low-priority.ts";
-import type { NeutralCall } from "../../permissions/guard.ts";
+import { krewbotCall, type NeutralCall } from "../../permissions/guard.ts";
 import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
@@ -16,7 +16,7 @@ import type { BackgroundResult, GuardDecision, ModelRuntime, StartedWorker, Turn
 import { GUARD_PLUGIN_SOURCE } from "./guard-plugin.ts";
 import { correctionText, NO_PLAIN_RUNS } from "../claude/claude-engine.ts";
 import { curlEnv, type PlainRun, type PlainRuns } from "../../vault/plain-run.ts";
-import { WORKER_NOTE } from "../../memory/instructions.ts";
+import { WORKER_NOTE, workerBrief } from "../../memory/instructions.ts";
 import { disclaimed } from "../disclaim.ts";
 
 const log = logger("opencode");
@@ -36,6 +36,8 @@ const SESSION_META = "ai.opencode/sessionID";
 // No "websearch": OpenCode's has no search service set up and failed beside KrewBot's web_search, which the Feed's
 // citations need anyway (2026-12-01). One search tool.
 export const BUILTIN_TOOLS = ["read", "write", "edit", "patch", "glob", "grep", "shell", "webfetch", "skill", "todowrite"];
+/** The stable context's: those the agent used in tests (the same on the Claude engine). */
+export const STABLE_BUILTIN_TOOLS = ["read", "write", "edit", "grep", "shell", "webfetch", "skill"];
 
 /**
  * OpenCode's own permission prompts are off: our guard plugin is the single gate (design §9). Code Mode's
@@ -59,11 +61,13 @@ const PERMISSIONS = [
  * own tools and, through hiddenTools, only its own KrewBot tools.
  */
 export function contextTools(
-  req: Pick<TurnRequest, "bare" | "hiddenTools" | "live">,
+  req: Pick<TurnRequest, "bare" | "hiddenTools" | "live" | "stable">,
   worker = false,
 ): { builtin: string[]; hidden: string[] } {
+  // The stable context: a worker lists what its chat does (the guard refuses it a worker of its own).
+  const builtin = req.stable ? STABLE_BUILTIN_TOOLS : BUILTIN_TOOLS;
   return {
-    builtin: req.bare ? [] : !worker && req.live?.workers ? [...BUILTIN_TOOLS, "subagent"] : BUILTIN_TOOLS,
+    builtin: req.bare ? [] : (req.stable || !worker) && req.live?.workers ? [...builtin, "subagent"] : builtin,
     hidden: (req.hiddenTools ?? []).map((t) => `krewbot_${t.replace(/[^a-zA-Z0-9_-]/g, "_")}`),
   };
 }
@@ -290,6 +294,8 @@ export class OpenCodeEngine implements ModelRuntime {
   private idleWaiters: Array<() => void> = [];
   /** Summaries asked for with compact(), by session: told when OpenCode ends one. */
   private compactions = new Map<string, (r: { ok: true; summary: string } | { ok: false; error: string }) => void>();
+  /** Sessions being compacted, by the chat they are (chatOfSession). */
+  private compacting = new Map<string, string>();
   /** Turns using the process, from the moment they have it (before their session is set up) to their end. */
   private busy = 0;
   private mcpUpstream = "";
@@ -658,17 +664,33 @@ export class OpenCodeEngine implements ModelRuntime {
     }
     // Counted as a turn: no other one restarts the process under it.
     this.busy++;
+    // Its summary is the chat's: the model proxy gives it the chat's memory snapshot (the stable context).
+    this.compacting.set(sessionID, req.chatId);
+    // Stopped (an idle compaction a person's message interrupts): OpenCode stops it, and it ends as not done.
+    const onAbort = () => {
+      void oc.client.session.interrupt({ sessionID }).catch(() => {});
+      this.compactions.get(sessionID)?.({ ok: false, error: "Cancelled" });
+    };
+    req.signal.addEventListener("abort", onAbort);
     try {
       const done = new Promise<{ ok: true; summary: string } | { ok: false; error: string }>((r) => this.compactions.set(sessionID, r));
+      if (req.signal.aborted) onAbort();
       await oc.client.session.compact({ sessionID });
       return await Promise.race([done, oc.proc.exited.then(() => ({ ok: false as const, error: "OpenCode stopped" }))]);
     } catch (err) {
       return { ok: false, error: describeError(err) };
     } finally {
+      req.signal.removeEventListener("abort", onAbort);
+      this.compacting.delete(sessionID);
       this.compactions.delete(sessionID);
       this.busy--;
       if (this.busy === 0) for (const r of this.idleWaiters.splice(0)) r();
     }
+  }
+
+  chatOfSession(session: string): string | undefined {
+    const turn = this.turns.get(session);
+    return turn?.worker?.chatId ?? turn?.req.chatId ?? this.compacting.get(session);
   }
 
   /** The chat was deleted: its reply and its workers stop. */
@@ -1330,9 +1352,18 @@ export class OpenCodeEngine implements ModelRuntime {
         // A request with no KrewBot turn behind it gets no instructions and no tools.
         if (!turn) return Response.json({});
         return Response.json({
-          // A worker: the usual instructions plus the worker note, and no workers of its own.
-          system: turn.worker ? `${turn.req.systemPrompt}\n\n${WORKER_NOTE}` : turn.req.systemPrompt,
+          // A worker: the usual instructions plus the worker note, and no workers of its own. On the stable context its
+          // instructions are the chat's (its note opens its brief).
+          system: turn.worker && !turn.req.stable ? `${turn.req.systemPrompt}\n\n${WORKER_NOTE}` : turn.req.systemPrompt,
           ...contextTools(turn.req, !!turn.worker),
+          ...(turn.req.stable
+            ? {
+                stable: true,
+                describe: Object.fromEntries(
+                  Object.entries(turn.req.descriptions ?? {}).map(([n, d]) => [`krewbot_${n.replace(/[^a-zA-Z0-9_-]/g, "_")}`, d]),
+                ),
+              }
+            : {}),
         });
       case "/after": {
         const hint = turn && typeof body.output === "string" ? turn.req.afterShell?.(body.output) : undefined;
@@ -1352,10 +1383,12 @@ export class OpenCodeEngine implements ModelRuntime {
 
   private async guard(
     c: GuardCall,
-  ): Promise<{ allow: boolean; reason?: string; command?: string; env?: Record<string, string>; run?: string; mask?: string[] }> {
+  ): Promise<{ allow: boolean; reason?: string; command?: string; env?: Record<string, string>; run?: string; mask?: string[]; prompt?: string }> {
     const turn = this.turns.get(c.sessionID);
     if (!turn) return { allow: false, reason: "No KrewBot turn is running for this session" };
     await turn.envReady;
+    // The stable context lists it for workers too (one tool list): they can't start workers.
+    if (c.tool === "subagent" && turn.worker) return { allow: false, reason: "Workers can't start workers: do it yourself." };
     let d: GuardDecision;
     try {
       // A worker's call acts for its chat.
@@ -1374,6 +1407,8 @@ export class OpenCodeEngine implements ModelRuntime {
       // Its child session shows up next: the brief goes with it (OpenCode adds its own first line to the prompt).
       const a = (c.args ?? {}) as Record<string, unknown>;
       this.chats.get(c.sessionID)?.briefs.push({ title: String(a.description ?? ""), brief: String(a.prompt ?? "") });
+      // The stable context: the worker note opens its brief (its instructions are the chat's).
+      if (turn.req.stable) return { allow: true, prompt: workerBrief(String(a.prompt ?? "")) };
     }
     // A plain send runs on the server's side (plain-run.ts): the plugin gets only the command that prints its masked
     // result, never a value. In the call's folder (its workdir, as OpenCode's shell resolves it).
@@ -1469,7 +1504,7 @@ export function toNeutralCall(tool: string, input: Record<string, unknown>, cwd:
     case "invalid":
       return { kind: "safe" };
   }
-  if (tool.startsWith("krewbot_")) return { kind: "krewbot", tool: tool.slice("krewbot_".length) };
+  if (tool.startsWith("krewbot_")) return krewbotCall(tool.slice("krewbot_".length), input);
   return { kind: "external", tool };
 }
 

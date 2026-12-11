@@ -8,6 +8,7 @@ import type { MacAccessKind } from "../protocol/models.ts";
 import type { Reveals } from "./reveals.ts";
 import { WORKER_ARG } from "./worker-arg.ts";
 import { VERSION } from "../core/version.ts";
+import { bareTool } from "../permissions/guard.ts";
 
 const log = logger("mcp");
 export const MCP_PATH = "/mcp";
@@ -31,6 +32,8 @@ export interface McpCallContext {
    * connectors hold a pass to reads): the check-in was shown every tool, tried Mac ones and was refused.
    */
   krewbotTools?: ReadonlySet<string>;
+  /** A chat turn on the stable context (settings.json model.stableContext): the same tool list for the whole chat. */
+  stable?: boolean;
 }
 
 export interface ToolResult {
@@ -108,6 +111,39 @@ const STOP_WORDS = new Set("a an the to of for in on at by and or my me i it thi
 /** How many tools one find_tools search reveals at most. */
 const FOUND_MAX = 8;
 
+/** Words that mean the same to find_tools on the stable context (a query's word finds a tool by any of them). */
+const SYNONYMS = [
+  "delete remove cancel erase forget drop discard trash",
+  "change edit update modify move reschedule rename",
+  "text imessage sms message",
+  "vps server cloud migrate transfer hosting host",
+  "password secret credential token vault key",
+  "restart reboot reload",
+  "reminder remind todo track",
+  "screenshot capture",
+  "copy paste clipboard",
+  "setting preference config configure option",
+  "stop kill halt abort",
+  "storage disk quota usage resource",
+  "attachment upload photo image picture",
+  "login signin sign",
+  "draft compose",
+  "schedule recurring daily weekly",
+  "worker background",
+  "find search look lookup",
+  "list show",
+].map((s) => s.split(" "));
+
+/** On the stable context: what to do before an unusable tool works (it's listed all the same, so the list never changes). */
+function unusable(name: string): string {
+  if (name.startsWith("mac_") || name === "browser_import_cookies")
+    return `${name} needs the KrewBot app on a Mac paired with you: pair a Mac first (offer_setup tells the user how).`;
+  if (name.startsWith("mail_") || name.startsWith("calendar_"))
+    return `${name} needs a mail or calendar account connected, with this use allowed in Settings → Connections: connect it first (offer_setup).`;
+  if (name.startsWith("friend")) return `${name} needs Friends turned on: tell the user it's off.`;
+  return `${name} isn't available right now.`;
+}
+
 /** A pass-only tool is open to a run that names it (krewbotTools or only). */
 function passGrants(ctx: McpCallContext, name: string): boolean {
   return !!ctx.krewbotTools?.has(name) || !!ctx.only?.includes(name);
@@ -148,6 +184,12 @@ export class McpEndpoint {
   private appsOnDemand?: () => boolean;
   private cachedOnDemand = false;
   private notifyTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * The stable context (settings.json model.stableContext): `on` while new chats get it; `core`, our tools such a chat
+   * lists (undefined: all), the rest found with find_tools and run with run_tool; `howTo`, what a tool's description
+   * adds there (the instructions leave it out).
+   */
+  private stable?: { on(): boolean; core(): ReadonlySet<string> | undefined; howTo(name: string): string | undefined };
 
   /** At shutdown: a pending tool-list notice would read the closed database (seen in CI after a test). */
   stop(): void {
@@ -265,6 +307,37 @@ export class McpEndpoint {
     this.appsOnDemand = on;
   }
 
+  useStable(stable: NonNullable<McpEndpoint["stable"]>): void {
+    this.stable = stable;
+  }
+
+  /** The stable context was turned on or off: every connection lists again (the catalog lists more while it's on). */
+  relist(): void {
+    for (const sess of this.sessions.values()) void sess.server.sendToolListChanged().catch(() => {});
+  }
+
+  /** The stable context's core of our tools; undefined: all of them are listed. */
+  stableCore(): ReadonlySet<string> | undefined {
+    return this.stable?.core();
+  }
+
+  /** Our tools a chat on the stable context lists: the core (or all), never a pass's own. */
+  private stableTools(): McpTool<any>[] {
+    const core = this.stable?.core();
+    return this.tools.filter((t) => !t.passOnly && (!core || core.has(t.name)));
+  }
+
+  /** A tool's description, with its how-to on the stable context. */
+  private described(t: { name: string; description: string }, stable?: boolean): string {
+    const howTo = stable ? this.stable?.howTo(t.name) : undefined;
+    return howTo ? `${t.description}\n\n${howTo}` : t.description;
+  }
+
+  /** On the stable context, OpenCode's turns: the descriptions its listed tools get in place of the catalog's. */
+  stableDescriptions(): Record<string, string> {
+    return Object.fromEntries([...this.stableTools(), ...this.revealTools(true)].map((t) => [t.name, this.described(t, true)]));
+  }
+
   useReveals(reveals: Reveals): void {
     this.reveals = reveals;
     reveals.onChange((chatId) => this.notifyChanged(chatId));
@@ -281,7 +354,7 @@ export class McpEndpoint {
       for (const sess of this.sessions.values()) {
         const ctx = this.tokens.get(sess.token);
         if (!ctx) continue;
-        const now = this.listedNames(ctx.chatId);
+        const now = this.listedNames(ctx.chatId, ctx.stable);
         if (sess.sent === now) continue;
         sess.sent = now;
         void sess.server.sendToolListChanged().catch(() => {});
@@ -326,7 +399,8 @@ export class McpEndpoint {
    * while they're offered. Connecting an app whose tools are all behind find_tools (Composio) changes only
    * the latter; OpenCode keeps its list until told, so it never saw find_tools (2026-11-15).
    */
-  listedNames(chatId: string): string {
+  listedNames(chatId: string, stable?: boolean): string {
+    if (stable) return [...this.stableTools().map((t) => t.name), "find_tools", "run_tool"].join("\n");
     const { tools, anyHidden } = this.offeredExternal(chatId);
     return [...tools.map((t) => t.name), ...(anyHidden ? ["find_tools", "run_tool"] : [])].join("\n");
   }
@@ -365,10 +439,22 @@ export class McpEndpoint {
     return this.tools.map((t) => t.name).filter((n) => !krewbotTools.has(n));
   }
 
-  hiddenFor(chatId: string): string[] {
+  hiddenFor(chatId: string, stable?: boolean): string[] {
     // A background pass's own tools (passOnly) are switched off everywhere else; that pass lets its own through.
     const passOnly = this.tools.filter((t) => t.passOnly).map((t) => t.name);
-    if (!this.reveals) return passOnly;
+    // The stable context: only its fixed list; every app and the rest of ours through find_tools.
+    if (stable) {
+      const listed = new Set(this.stableTools().map((t) => t.name));
+      return [...this.tools.filter((t) => !listed.has(t.name)).map((t) => t.name), ...this.external().map((t) => t.name)];
+    }
+    // While it's on, the catalog lists what such chats do: the other chats switch off what they wouldn't list.
+    const stableExtra = this.stable?.on()
+      ? [
+          ...this.tools.filter((t) => !(t.available?.() ?? true)).map((t) => t.name),
+          ...(this.offeredExternal(chatId).anyHidden ? [] : ["find_tools", "run_tool"]),
+        ]
+      : [];
+    if (!this.reveals) return [...passOnly, ...stableExtra];
     const mine = this.reveals.revealed(chatId);
     const anywhere = this.reveals.revealedAnywhere();
     return [
@@ -376,6 +462,7 @@ export class McpEndpoint {
         .filter((t) => t.hidden && anywhere.has(t.name) && !mine.has(t.name))
         .map((t) => t.name),
       ...passOnly,
+      ...stableExtra,
     ];
   }
 
@@ -418,7 +505,7 @@ export class McpEndpoint {
             token,
             server,
             transport,
-            sent: this.listedNames(ctx.chatId),
+            sent: this.listedNames(ctx.chatId, ctx.stable),
           });
           // A long-lived token (the catalog) reconnects over the engine's life: keep its newest few sessions.
           const mine = [...this.sessions].filter(([, s]) => s.token === token);
@@ -447,28 +534,34 @@ export class McpEndpoint {
   /** An MCP server for one caller; what it lists is worked out on each request (reveals change it). */
   private server(ctx: McpCallContext): Server {
     const server = new Server({ name: "krewbot", version: VERSION }, { capabilities: { tools: { listChanged: true } } });
+    const listing = (t: McpTool<any>, stable?: boolean) => ({
+      name: t.name,
+      title: t.title,
+      description: this.described(t, stable),
+      inputSchema: z.toJSONSchema(z.object(t.input)) as { type: "object" },
+      annotations: { readOnlyHint: t.readOnly ?? false },
+    });
     server.setRequestHandler(ListToolsRequestSchema, async () => {
       // A friend session (friends.md) lists only its own tools: none from apps, no find_tools.
       const only = ctx.only;
+      // A chat on the stable context: its fixed list, whether or not each tool is usable yet (calling one says what to do).
+      if (ctx.stable && !only && !ctx.krewbotTools)
+        return { tools: [...this.stableTools(), ...this.revealTools(true)].map((t) => listing(t, true)) };
+      // The catalog, while the stable context is on: everything such a chat may list (the others switch it off).
+      const catalogStable = !ctx.chatId && !!this.stable?.on();
       const tools = this.tools.filter(
         (t) =>
-          (t.available?.() ?? true) &&
+          (catalogStable || (t.available?.() ?? true)) &&
           (!only || only.includes(t.name)) &&
           (!ctx.krewbotTools || ctx.krewbotTools.has(t.name)) &&
           // The catalog connection (chatId "") lists a pass's tools too: every other turn switches them off (hiddenFor).
           (!t.passOnly || !ctx.chatId || passGrants(ctx, t.name)),
       );
       const { tools: external, anyHidden } = only ? { tools: [], anyHidden: false } : this.offeredExternal(ctx.chatId);
-      const ours = anyHidden ? [...tools, ...this.revealTools()] : tools;
+      const ours = anyHidden || catalogStable ? [...tools, ...this.revealTools()] : tools;
       return {
         tools: [
-          ...ours.map((t) => ({
-            name: t.name,
-            title: t.title,
-            description: t.description,
-            inputSchema: z.toJSONSchema(z.object(t.input)) as { type: "object" },
-            annotations: { readOnlyHint: t.readOnly ?? false },
-          })),
+          ...ours.map((t) => listing(t)),
           ...external.map((t) => ({
             name: t.name,
             ...(t.title ? { title: t.title } : {}),
@@ -480,9 +573,17 @@ export class McpEndpoint {
       };
     });
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
-      const { name, arguments: tagged = {} } = request.params;
+      let { name } = request.params;
       // A worker's call: it acts for the worker's chat, which must be one of this token's chat.
-      const { [WORKER_ARG]: worker, ...args } = tagged;
+      const { [WORKER_ARG]: worker, ...given } = request.params.arguments ?? {};
+      let args: Record<string, unknown> = given;
+      // The stable context: run_tool runs our own hidden tools as themselves, so every check below sees that tool.
+      const inner = ctx.stable && name === "run_tool" && typeof args.name === "string" ? bareTool(args.name) : undefined;
+      const viaRun = !!inner && inner !== "run_tool" && inner !== "find_tools" && this.tools.some((t) => t.name === inner);
+      if (viaRun) {
+        name = inner!;
+        args = args.input && typeof args.input === "object" && !Array.isArray(args.input) ? (args.input as Record<string, unknown>) : {};
+      }
       const result = (r: ToolResult) => ({
         content: [
           { type: "text" as const, text: r.text },
@@ -502,10 +603,16 @@ export class McpEndpoint {
           return result({ text: `${name} isn't available in this background run.`, isError: true });
         if (this.tools.some((t) => t.name === name && t.passOnly) && !passGrants(ctx, name))
           return result({ text: `Unknown tool ${name}`, isError: true });
-        const tool = [...this.tools.filter((t) => t.available?.() ?? true), ...this.revealTools()].find((t) => t.name === name);
+        if (ctx.stable && this.tools.some((t) => t.name === name && !(t.available?.() ?? true)))
+          return result({ text: unusable(name), isError: true });
+        const tool = [...this.tools.filter((t) => t.available?.() ?? true), ...this.revealTools(ctx.stable)].find((t) => t.name === name);
         if (tool) {
           const parsed = z.object(tool.input).safeParse(args);
-          if (!parsed.success) return result({ text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}`, isError: true });
+          if (!parsed.success) {
+            // Through run_tool the model has no schema in its list: it gets it back to try again.
+            const schema = viaRun ? `\nIts input: ${JSON.stringify(z.toJSONSchema(z.object(tool.input)))}` : "";
+            return result({ text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}${schema}`, isError: true });
+          }
           const r = await tool.handler(callCtx, parsed.data);
           if (tool.untrusted) this.readUntrusted?.(callCtx.chatId);
           return result(r);
@@ -524,7 +631,8 @@ export class McpEndpoint {
     const ext = this.external().find((t) => t.name === name);
     if (!ext) return { text: `Unknown tool ${name}`, isError: true };
     // Using a tool keeps it revealed in this chat; calling one by name reveals it there too.
-    if (ext.hidden && this.reveals) {
+    // Not on the stable context: its list never changes.
+    if (ext.hidden && this.reveals && !ctx.stable) {
       if (this.reveals.revealed(ctx.chatId).has(name)) this.reveals.used(ctx.chatId, name);
       else this.reveals.reveal(ctx.chatId, [name]);
       for (const used of this.scheduleRuns.get(ctx.chatId)?.values() ?? []) used.add(name);
@@ -532,27 +640,33 @@ export class McpEndpoint {
     return ext.source.call(ctx, name, args);
   }
 
-  /** find_tools and run_tool: offered while some app keeps tools behind find_tools. */
-  private revealTools(): McpTool<any>[] {
+  /**
+   * find_tools and run_tool: offered while some app keeps tools behind find_tools, and always on the stable context
+   * (`stable`: their descriptions there), where they reach our hidden tools too and nothing is added to the list.
+   */
+  private revealTools(stable?: boolean): McpTool<any>[] {
     return [
       defineTool({
         name: "find_tools",
         title: "Find tools",
-        description: `Some connected apps have too many tools to list${this.searchableApps()}. Search them by what you want to do (e.g. "create a GitHub issue", "slack send message"). The matching tools are added to this chat: call them by name from your next step or turn, or right away with run_tool.`,
+        description: stable
+          ? `Finds the tools that aren't listed: more of KrewBot's own and every connected app's${this.searchableApps()}. Search by what you want to do (e.g. "set a reminder on the Mac", "gmail fetch emails", "create a GitHub issue"); run what it finds with run_tool. If no listed tool fits exactly, call this first.`
+          : `Some connected apps have too many tools to list${this.searchableApps()}. Search them by what you want to do (e.g. "create a GitHub issue", "slack send message"). The matching tools are added to this chat: call them by name from your next step or turn, or right away with run_tool.`,
         input: { query: z.string().min(2).max(200).describe("What you want to do, in a few words, with the app's name if you know it") },
         readOnly: true,
         handler: async (ctx, { query }) => {
           // Sources that search elsewhere (Composio) add what they find first.
           const notes = (await Promise.all(this.sources.map((s) => s.search?.(query).catch(() => undefined)))).filter(Boolean);
-          const found = this.findTools(ctx, query);
+          const found = ctx.stable ? this.findStable(query) : this.findTools(ctx, query);
           return notes.length ? { ...found, text: `${found.text}\n${notes.join("\n")}` } : found;
         },
       }),
       defineTool({
         name: "run_tool",
         title: "Run a found tool",
-        description:
-          "Runs a tool that find_tools found, by its exact name, with its input. Use it when the tool isn't in your list yet. The same approvals apply as calling it directly.",
+        description: stable
+          ? "Runs a tool that find_tools found, by its exact name, with its input. The same approvals apply as calling it directly."
+          : "Runs a tool that find_tools found, by its exact name, with its input. Use it when the tool isn't in your list yet. The same approvals apply as calling it directly.",
         input: {
           name: z.string().min(1).max(64),
           input: z.record(z.string(), z.unknown()).default({}).describe("The tool's input, as its schema from find_tools says"),
@@ -575,6 +689,52 @@ export class McpEndpoint {
     );
     for (const s of this.sources) for (const a of s.searchable?.() ?? []) big.add(a);
     return big.size ? ` (${[...big].slice(0, 12).join(", ")})` : "";
+  }
+
+  /**
+   * find_tools on the stable context: our tools not listed and every app's, KrewBot's first unless the query names an
+   * app, matched with synonyms; full descriptions with how-tos and schemas. Nothing is added to the chat's list.
+   */
+  private findStable(query: string): ToolResult {
+    const listed = new Set(this.stableTools().map((t) => t.name));
+    const ours = this.tools
+      .filter((t) => !t.passOnly && !listed.has(t.name))
+      .map((t) => ({
+        name: t.name,
+        title: t.title,
+        description: this.described(t, true),
+        readOnly: t.readOnly ?? false,
+        inputSchema: z.toJSONSchema(z.object(t.input)),
+        app: undefined as string | undefined,
+      }));
+    const apps = this.external().map((t) => ({ ...t, app: (t.title ?? t.group ?? "").split(":")[0]!.toLowerCase() }));
+    const words = query
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length > 1 && !STOP_WORDS.has(w));
+    const namedApp = apps.some((t) => t.app && words.some((w) => t.app!.includes(w) || (t.group ?? "").toLowerCase().includes(w)));
+    const stem = (w: string) => (w.length > 4 ? w.replace(/(es|s|ing|ed)$/, "") : w);
+    const alike = (w: string) => [stem(w), ...(SYNONYMS.find((g) => g.includes(w) || g.includes(stem(w))) ?? [])];
+    const scored = [...ours, ...apps]
+      .map((t) => {
+        const name = `${t.name.toLowerCase().replace(/[^a-z0-9]+/g, " ")} ${(t.title ?? "").toLowerCase()}`;
+        const text = t.description.toLowerCase();
+        let score = 0;
+        for (const w of words) {
+          const forms = alike(w);
+          if (forms.some((f) => name.includes(f))) score += 3;
+          else if (forms.some((f) => text.includes(f))) score += 1;
+        }
+        // KrewBot's own first, unless the query names an app.
+        if (score > 0 && !t.app && !namedApp) score += 2;
+        return { t, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.t.name.localeCompare(b.t.name))
+      .slice(0, FOUND_MAX);
+    if (!scored.length) return { text: `No tools match "${query}". Try other words, or the app's name.` };
+    const lines = scored.map(({ t }) => `- ${t.name}${t.readOnly ? " (read-only)" : ""}: ${t.description}\n  input: ${JSON.stringify(t.inputSchema)}`);
+    return { text: `${scored.length} tool${scored.length === 1 ? "" : "s"} found. Run one with run_tool:\n${lines.join("\n")}` };
   }
 
   private findTools(ctx: McpCallContext, query: string): ToolResult {

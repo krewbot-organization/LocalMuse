@@ -206,6 +206,11 @@ export class Settings {
     this.changed();
   }
 
+  /** New chats get the stable model context (settings.json model.stableContext). */
+  get stableContext(): boolean {
+    return this.file.value.model?.stableContext ?? false;
+  }
+
   /** How long a chat's engine process stays open after its last reply. */
   get keepOpenMinutes(): number {
     return this.file.value.model?.keepOpenMinutes ?? 5;

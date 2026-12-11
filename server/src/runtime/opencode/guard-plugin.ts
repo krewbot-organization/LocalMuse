@@ -88,6 +88,7 @@ export default {
         queued.set(e.id, { command: input.command, run: verdict.run });
       }
       if (typeof verdict.command === "string") input.command = verdict.command;
+      if (typeof verdict.prompt === "string") input.prompt = verdict.prompt;
       if (verdict.env) {
         const queue = pending.get(input.command) || [];
         queue.push(verdict.env);
@@ -137,6 +138,23 @@ export default {
       if (turn.system) {
         if (e.system[0]) e.system[0] = { ...e.system[0], text: turn.system };
         else e.system.push({ type: "text", text: turn.system });
+      }
+      // The stable context: no date or environment block, so the start is the same every day and in every chat (the
+      // time comes in the notes at the end of each message); our tools' descriptions carry their how-tos.
+      if (turn.stable) {
+        for (let i = e.system.length - 1; i > 0; i--) {
+          const text = (e.system[i].text || "")
+            .replace(/^Today's date[^\\n]*\\n?/gm, "")
+            .replace(/^Here is some useful information about the environment[^\\n]*\\n<env>[\\s\\S]*?<\\/env>\\n?/gm, "")
+            .trim();
+          if (!text) e.system.splice(i, 1);
+          else if (text !== (e.system[i].text || "").trim()) e.system[i] = { ...e.system[i], text };
+        }
+        for (const [name, description] of Object.entries(turn.describe || {})) {
+          try {
+            if (e.tools[name] && typeof e.tools[name] === "object") e.tools[name].description = description;
+          } catch {}
+        }
       }
       const builtin = turn.builtin || [];
       const hidden = turn.hidden || [];

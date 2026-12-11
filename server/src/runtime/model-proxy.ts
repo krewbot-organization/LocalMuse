@@ -3,6 +3,7 @@ import { logger } from "../core/log.ts";
 import type { Settings } from "../settings/settings.ts";
 import type { ModelAccess, ModelEndpoint } from "./model-access.ts";
 import { CREDENTIAL_HEADERS, PROVIDERS } from "./providers.ts";
+import { stableRequest } from "./stable-request.ts";
 
 const log = logger("model-proxy");
 export const MODEL_PROXY_PREFIX = "/model";
@@ -31,6 +32,8 @@ export class ModelProxy implements ModelAccess {
     private readonly local?: (req: Request, path: string) => Promise<Response>,
     /** A model call of this engine session waits (`waiting`), or shows a sign of life (turns/turn-runner.ts). */
     private readonly activity?: (session: string | undefined, waiting: boolean) => void,
+    /** The stable context: the memory snapshot of the chat a model call is for, when that chat is on it. */
+    private readonly memoryFor?: (req: Request) => string | undefined,
   ) {}
 
   endpoint(): ModelEndpoint {
@@ -41,6 +44,8 @@ export class ModelProxy implements ModelAccess {
     const presented = CREDENTIAL_HEADERS.map((h) => (req.headers.get(h) ?? "").replace(/^Bearer\s+/i, "")).filter(Boolean);
     if (!presented.includes(this.dummyToken)) return new Response("forbidden", { status: 403 });
 
+    const memory = req.method === "POST" ? this.memoryFor?.(req) : undefined;
+    if (memory !== undefined) req = await stableRequest(req, memory);
     const provider = this.settings.model.provider;
     const path = url.pathname.slice(MODEL_PROXY_PREFIX.length) || "/";
     // Run on this Mac: the local model's queue in front of its llama-server (runtime/local/gate.ts).
