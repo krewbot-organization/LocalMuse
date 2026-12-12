@@ -92,8 +92,7 @@ const TINY_VALUE = /^([a-z0-9]{0,3}|true|false|yes|no|on|off)$/i;
  * some (over 100 characters; an article's path is shorter). shortcut: data split over many short links, or put in
  * the host name, goes without a card; a speed bump like the upload card.
  */
-export const carriesData = (u: URL) =>
-  [...u.searchParams.values()].some((v) => !TINY_VALUE.test(v)) || u.pathname.length > 100;
+export const carriesData = (u: URL) => [...u.searchParams.values()].some((v) => !TINY_VALUE.test(v)) || u.pathname.length > 100;
 
 /**
  * The links a text shows, as `sameLink` matches them: whole ones, and a page's own (`/path?query`, `href="…"`).
