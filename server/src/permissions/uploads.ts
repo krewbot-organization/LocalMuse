@@ -101,7 +101,7 @@ export const carriesData = (u: URL) =>
  */
 export function linksIn(text: string): string[] {
   const t = text.replaceAll("&amp;", "&");
-  return [...t.matchAll(/https?:\/\/[^\s"'<>()\[\]]+/gi), ...t.matchAll(/(?<=["'(\s])\/[^\s"'<>()\[\]]*\?[^\s"'<>()\[\]]+/g)].map((m) => m[0]);
+  return [...t.matchAll(/https?:\/\/[^\s"'<>()[\]]+/gi), ...t.matchAll(/(?<=["'(\s])\/[^\s"'<>()[\]]*\?[^\s"'<>()[\]]+/g)].map((m) => m[0]);
 }
 
 /** Whether a link is one of `seen` (linksIn): the whole link, or its path and query as a page's own link. */
