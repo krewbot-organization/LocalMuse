@@ -760,7 +760,7 @@ export class LocalModel {
         if (sum !== f.sha256) {
           rmSync(join(this.dir, f.file), { force: true });
           // The runtime alone downloads again with the next try.
-          if (modelFiles(m).includes(f)) {
+          if (modelFiles(m).some((x) => x.file === f.file)) {
             // Without its first file the model counts as not downloaded: the next try fetches what's missing.
             rmSync(this.file(m), { force: true });
             this.catalog.unapprove(m.sha256);

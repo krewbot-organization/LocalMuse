@@ -5,6 +5,7 @@
 // "lamq"). A lamq model's own files are tars, unpacked into one folder before it loads.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { lowPriority } from "../../core/low-priority.ts";
 import { systemBin } from "../../core/system-bin.ts";
 import { DISK_HEADROOM, freeBytes, LowDiskError } from "./download.ts";
 import { modelFiles, totalBytes, type LocalModelSpec, type ModelPart } from "./models.ts";
@@ -107,7 +108,7 @@ async function untar(tars: string[], dest: string, flags: string[], mark: string
   mkdirSync(part, { recursive: true });
   try {
     for (const tar of tars) {
-      const p = Bun.spawn([systemBin("tar"), ...flags, "-f", tar, "-C", part], { stdout: "ignore", stderr: "pipe" });
+      const p = Bun.spawn(lowPriority([systemBin("tar"), ...flags, "-f", tar, "-C", part]), { stdout: "ignore", stderr: "pipe" });
       if ((await p.exited) !== 0) throw new Error(`tar: ${(await new Response(p.stderr).text()).slice(0, 300)}`);
     }
     if (plain) plainOnly(part);
