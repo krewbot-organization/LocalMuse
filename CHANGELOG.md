@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.21](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.20...v1.2.21) (2026-12-12)
+
+
+### Features
+
+* **chat:** a Copy button on quotes and code blocks; a quoted draft selects whole ([#136](https://github.com/krewbot-organization/LocalMuse/issues/136)) ([73081d9](https://github.com/krewbot-organization/LocalMuse/commit/73081d927dbba84be76e0546e4c8659db5bf0457))
+
 ## [1.2.20](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.19...v1.2.20) (2026-12-12)
 
 
