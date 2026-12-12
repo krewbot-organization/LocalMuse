@@ -1272,7 +1272,8 @@ Full detail is in [permissions.md](permissions.md).
   `--url-query`, `-K`; wget's `--post-*`, `--body-*`, `--method`, `-e`): a speed bump, not a boundary (a GET
   with data in its URL and inline code still send). Except after content from outside in a turn (an email, a web
   page, an app's result…), until the person's next message: a web fetch, curl or wget whose link carries data (a
-  query, a path over 100 characters) to a site they didn't name or set to Always asks, "Always allow <site>"
+  query value bigger than a flag like `rules=1`, a path over 100 characters) to a site they didn't name or set to
+  Always, and that no result this turn showed (a page's own link), asks, "Always allow <site>"
   (permissions.md). gh's read allows and git's push ask are matched on the
   subcommand (git's global options dropped).
 

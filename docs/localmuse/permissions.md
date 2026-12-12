@@ -169,9 +169,10 @@ sandbox stays off. The OpenCode block below is one generated output, not the sou
 - **After content from outside (approved 2026-12-07):** once a turn has read content from outside (a web fetch or
   search, curl or wget, an email, calendar event or message from other people, a browser page, an app's result,
   another service's tool, an attachment, a friend's assistant's note, or a worker's or scheduled run's report
-  that read one), until the person's next message, a web fetch, curl or wget whose link carries data (any query
-  string, or a path over 100 characters) to a site the person didn't name in their message and hasn't set to
-  Always asks "Send data out" for that site; its card shows what's sent and offers "Always allow <site>". An app's
+  that read one), until the person's next message, a web fetch, curl or wget whose link carries data (a query
+  value bigger than a flag, which is up to 3 letters or digits or true/false/yes/no/on/off, like `rules=1` or
+  `lang=en`; or a path over 100 characters) to a site the person didn't name in their message and hasn't set to
+  Always, and that no result this turn showed as it is (a page's own link, whole or as `/path?query`), asks "Send data out" for that site; its card shows what's sent and offers "Always allow <site>". An app's
   change that runs by default (creating, editing, uploading) asks too, with the tool's usual Always. Before any such
   read nothing changes. A worker starts with its chat's state. Data split over short links, put in the host name or
   sent by a browser page or another language still goes without a card.

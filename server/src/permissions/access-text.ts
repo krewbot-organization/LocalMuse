@@ -112,8 +112,8 @@ because KrewBot can't see the code: \`source\` of a file, and a download piped i
 
 **After content from outside** (an email, a web page or search, an app's data, an attachment, another
 service's tool) in a turn, until the user's next message: a web fetch, \`curl\` or \`wget\` whose link
-carries data (any \`?query\`, or a path over 100 characters) to a site the user didn't name in their message
-asks (send data out, with an Always for that site), and so do apps' changes (creating, editing, uploading).
+carries data (a \`?query\` value bigger than a flag like \`rules=1\` or \`lang=en\`, or a path over 100 characters)
+to a site the user didn't name in their message, and that no result this turn showed (a page's own link), asks (send data out, with an Always for that site), and so do apps' changes (creating, editing, uploading).
 
 ## Asks first
 
