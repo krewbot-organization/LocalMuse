@@ -188,7 +188,15 @@ describe("browser", () => {
   test("choosing an option in a dropdown picks that option, not the first one", async () => {
     t.fake.enqueue(
       { tools: [tool("browser_open", { url: at("/table") })] },
-      (req) => ({ tools: [tool("browser_select", { browser: browserIn(lastResult(req)), ref: refOf(lastResult(req), "combobox", "Time"), values: ["20:00"] })] }),
+      (req) => ({
+        tools: [
+          tool("browser_select", {
+            browser: browserIn(lastResult(req)),
+            ref: refOf(lastResult(req), "combobox", "Time"),
+            values: ["20:00"],
+          }),
+        ],
+      }),
       (req) => ({ text: lastResult(req) }),
     );
     const text = textOf(await t.ask(t.mainChatId, "pick 8pm"));

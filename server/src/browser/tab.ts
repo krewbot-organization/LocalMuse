@@ -1163,7 +1163,9 @@ export class Tab {
       (el: any, wanted: string[]) => {
         if (el.tagName !== "SELECT") throw new Error("That isn't a select element: click it and pick an option instead.");
         const options = Array.from(el.options) as any[];
-        const matches = options.filter((o) => wanted.includes(o.value) || wanted.includes(o.label) || wanted.includes((o.textContent ?? "").trim()));
+        const matches = options.filter(
+          (o) => wanted.includes(o.value) || wanted.includes(o.label) || wanted.includes((o.textContent ?? "").trim()),
+        );
         if (!matches.length) throw new Error(`No option matches ${JSON.stringify(wanted)}.`);
         // Chosen first, then set: unselecting a dropdown's only selected option makes the browser select its first
         // option again at once, so reading `selected` while unselecting would report that one.
