@@ -231,7 +231,7 @@ serve <folder>`), on 127.0.0.1 with a random port and a key (`LAMQ_API_KEY`, nee
 own sandbox profile (it runs and reads only its runtime's folder), the q8_0 cache and two prompt snapshots; it keeps
 each conversation's cache itself, so the queue sends it none of llama-server's slot fields. Until `LAMQ_RUNTIME` is
 pinned, and in a build that has none, lamq models are left out of the list (Recommended falls back to the next pick).
-**Rebuilding:** `gh workflow run lamq-build.yml --ref <branch>`, then pin the `build`, `sha256` and `sizeBytes` it
+**Rebuilding:** `gh workflow run lamq-build.yml --ref main` (its `release` environment runs only on main), then pin the `build`, `sha256` and `sizeBytes` it
 prints; an Intel Mac never runs it ("Run on this Mac" needs Apple silicon). **A build from source:**
 `apps/scripts/build-lamq-env.sh <folder>` on an Apple silicon Mac, then `KREWBOT_LAMQ_BIN=<folder>/bin/lamq` runs lamq
 models on it (unsigned, nothing downloaded). **A model:** `apps/scripts/pack-lamq-model.sh <model folder> <out> <id>`

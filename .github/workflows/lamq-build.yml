@@ -1,9 +1,9 @@
 # Builds "Run on this Mac"'s lamq runtime (LookAtMyQuant's MLX runtime: a standalone CPython with lamq at a pinned
 # commit, our patches and its pinned dependencies; apps/scripts/build-lamq-env.sh) once, signs every Mach-O in it with
 # KrewBot's Developer ID, notarizes it, and hosts it on the update server, where the app downloads it with the first
-# lamq model chosen (docs/releasing.md, "lamq"). Run by hand: gh workflow run lamq-build.yml --ref <branch>. Each run
-# uploads a new file (named by lamq's commit and this repo's), never replacing one; then pin the build, SHA-256 and
-# size it prints in server/src/runtime/local/lamq.ts (LAMQ_RUNTIME).
+# lamq model chosen (docs/releasing.md, "lamq"). Run by hand on main (its release environment runs only there):
+# gh workflow run lamq-build.yml --ref main. Each run uploads a new file (named by lamq's commit and this repo's), never
+# replacing one; then pin the build, SHA-256 and size it prints in server/src/runtime/local/lamq.ts (LAMQ_RUNTIME).
 name: lamq-build
 
 on:
