@@ -617,7 +617,7 @@ export class TurnRunner {
     if (t.signal?.aborted) ctl.abort();
     const watched = this.watch(() => ctl.abort());
     this.hiddenStops.add(ctl);
-    const sink: TurnSink = this.watchedSink(watched, {
+    const sink: TurnSink = this.watchedSink(watched, t.chatId, {
       textDelta: (key, text) => {
         blocks.set(key, (blocks.get(key) ?? "") + text);
         lastBlock = key;
@@ -763,8 +763,10 @@ export class TurnRunner {
     }
   }
 
-  /** The sink, with every call counted as a sign of life of the watched task. */
-  private watchedSink(w: Watched | undefined, sink: TurnSink): TurnSink {
+  /** The sink, with every call counted as a sign of life of the watched task, and the links results show kept (leakAsk). */
+  private watchedSink(w: Watched | undefined, chatId: string, sink: TurnSink): TurnSink {
+    const finished = sink.toolFinished;
+    sink = { ...sink, toolFinished: (t) => (this.approvals.sawLinks(chatId, t.output), finished(t)) };
     if (!w) return sink;
     const sign = () => w.watch.sign(Date.now());
     return {
@@ -1027,7 +1029,7 @@ export class TurnRunner {
     );
     return {
       chatId: worker.id,
-      sink: this.watchedSink(watched, {
+      sink: this.watchedSink(watched, worker.id, {
         textDelta: (key, text) => stream.text(key, text),
         toolStarted: (t) => stream.toolStarted(t.toolCallId, t.rawName, t.input),
         toolFinished: (t) => stream.toolFinished(t.toolCallId, t.ok, t.output),
@@ -1383,7 +1385,7 @@ export class TurnRunner {
         this.mcp.title(n),
       ));
     const watched = this.watch(stop);
-    const shown: TurnSink = this.watchedSink(watched, {
+    const shown: TurnSink = this.watchedSink(watched, chatId, {
       textDelta: (key, text) => out().text(key, text),
       toolStarted: (t) => out().toolStarted(t.toolCallId, t.rawName, t.input),
       toolFinished: (t) => out().toolFinished(t.toolCallId, t.ok, t.output),
@@ -1502,7 +1504,7 @@ export class TurnRunner {
     const onTurnStop = () => attemptCtl.abort();
     signal.addEventListener("abort", onTurnStop);
     const watched = this.watch(() => attemptCtl.abort());
-    const sink: TurnSink = this.watchedSink(watched, {
+    const sink: TurnSink = this.watchedSink(watched, chatId, {
       textDelta: (key, text) => stream.text(key, text),
       toolStarted: (t) => stream.toolStarted(t.toolCallId, t.rawName, t.input),
       toolFinished: (t) => stream.toolFinished(t.toolCallId, t.ok, t.output),
@@ -1689,7 +1691,7 @@ export class TurnRunner {
    */
   private leakAsk(chatId: string, call: NeutralCall, verdict: Verdict): Verdict {
     if (verdict.tier !== "allow" || !this.approvals.afterUntrusted(chatId)) return verdict;
-    const links = dataLinks(call).filter((u) => !this.approvals.knownSite(chatId, u.hostname));
+    const links = dataLinks(call).filter((u) => !this.approvals.knownSite(chatId, u.hostname) && !this.approvals.seenLink(chatId, u));
     if (!links.length) return verdict;
     const asks = [...new Set(links.map((u) => u.hostname))].map((scope) => ({ kind: "upload" as const, scope }));
     // What's sent, as the person reads it: a query's values (`?d=Anna%20Smith` is “Anna Smith”), else the path.

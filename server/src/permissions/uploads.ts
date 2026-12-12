@@ -84,9 +84,25 @@ export function fetchedUrls(command: string): URL[] {
   });
 }
 
+/** A query value too small to hold anything of the person's: a flag or a page number (`rules=1`, `lang=en`, `p=true`). */
+const TINY_VALUE = /^([a-z0-9]{0,3}|true|false|yes|no|on|off)$/i;
+
 /**
- * Whether a link carries data out: any query (`?d=…`), or a path long enough to hold some (over 100 characters;
- * an article's path is shorter). shortcut: data split over many short links, or put in the host name, goes
- * without a card; a speed bump like the upload card.
+ * Whether a link carries data out: a query with a value bigger than a flag (`?d=…`), or a path long enough to hold
+ * some (over 100 characters; an article's path is shorter). shortcut: data split over many short links, or put in
+ * the host name, goes without a card; a speed bump like the upload card.
  */
-export const carriesData = (u: URL) => u.search !== "" || u.pathname.length > 100;
+export const carriesData = (u: URL) =>
+  [...u.searchParams.values()].some((v) => !TINY_VALUE.test(v)) || u.pathname.length > 100;
+
+/**
+ * The links a text shows, as `sameLink` matches them: whole ones, and a page's own (`/path?query`, `href="…"`).
+ * Opening one sends nothing of the person's: its data came with what was read.
+ */
+export function linksIn(text: string): string[] {
+  const t = text.replaceAll("&amp;", "&");
+  return [...t.matchAll(/https?:\/\/[^\s"'<>()\[\]]+/gi), ...t.matchAll(/(?<=["'(\s])\/[^\s"'<>()\[\]]*\?[^\s"'<>()\[\]]+/g)].map((m) => m[0]);
+}
+
+/** Whether a link is one of `seen` (linksIn): the whole link, or its path and query as a page's own link. */
+export const sameLink = (u: URL, seen: ReadonlySet<string>) => seen.has(u.href) || seen.has(u.pathname + u.search);

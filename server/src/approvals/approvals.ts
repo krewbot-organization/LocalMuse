@@ -5,6 +5,7 @@ import type { Db } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
 import { RpcError } from "../core/errors.ts";
 import { OUTSIDE_SANDBOX_TOOL, USE_FILE_TOOL } from "../permissions/access.ts";
+import { linksIn, sameLink } from "../permissions/uploads.ts";
 import { alwaysWarning, canAlways, describeKind, kindOf, scopeCovers } from "../permissions/kinds.ts";
 import type { AlwaysChoice, Approval, ApprovalStatus } from "../protocol/models.ts";
 
@@ -33,6 +34,8 @@ export const PAGE_CLOSED = "the page was closed";
 /** Try again is offered on such a card this long after it expired: an old one's step is long past. */
 export const RETRY_WINDOW_MS = 24 * 3600_000;
 const FOUR_HOURS_MS = 4 * 3600_000;
+/** The links one turn keeps from its results (sawLinks): a long page's worth. */
+const MAX_SEEN_LINKS = 5_000;
 /** How long a withdrawn answer is refused (approvals.withdraw): ample for a frame still on its way. */
 const WITHDRAWN_MS = 10 * 60_000;
 /**
@@ -270,7 +273,7 @@ export class Approvals {
    * and an app's change, ask first: what was read may be trying to send their information out or act for them.
    * shortcut: a deleted chat's entry stays until a restart (a few bytes); prune with the chat if that ever matters.
    */
-  private turns = new Map<string, { untrusted: boolean; named: string[] }>();
+  private turns = new Map<string, { untrusted: boolean; named: string[]; seen?: Set<string> }>();
 
   /** The person wrote: the turn starts clean, knowing the sites they named. */
   newTurn(chatId: string, named: string[] = []): void {
@@ -279,6 +282,22 @@ export class Approvals {
 
   readUntrusted(chatId: string): void {
     this.turns.set(chatId, { named: [], ...this.turns.get(chatId), untrusted: true });
+  }
+
+  /** A tool's result this turn: the links it shows may be opened without a card (seenLink). */
+  sawLinks(chatId: string, text: string): void {
+    const links = linksIn(text);
+    if (!links.length) return;
+    const turn = this.turns.get(chatId) ?? { untrusted: false, named: [] };
+    turn.seen ??= new Set();
+    for (const l of links) if (turn.seen.size < MAX_SEEN_LINKS) turn.seen.add(l);
+    this.turns.set(chatId, turn);
+  }
+
+  /** A link shown in a result this turn (a page's own link): its data came from there, not from the person. */
+  seenLink(chatId: string, u: URL): boolean {
+    const seen = this.turns.get(chatId)?.seen;
+    return !!seen && sameLink(u, seen);
   }
 
   afterUntrusted(chatId: string): boolean {
