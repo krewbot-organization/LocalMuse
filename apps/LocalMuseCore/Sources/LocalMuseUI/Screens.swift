@@ -437,6 +437,13 @@ struct PairingQR: View {
     var onExpired: () -> Void = {}
     var onCancel: (() -> Void)?
 
+    // Shown on an iPhone, the code is for another device, not this one.
+    #if os(macOS)
+    static let scanIt = "Scan with the KrewBot app on your iPhone."
+    #else
+    static let scanIt = "Scan with the KrewBot app on the other iPhone or iPad."
+    #endif
+
     var body: some View {
         VStack(spacing: 10) {
             if let image = qrImage(code.link) {
@@ -445,7 +452,7 @@ struct PairingQR: View {
                     .background(.white, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
                     .shadow(color: MuseTheme.accent.opacity(0.15), radius: 12, y: 4)
             }
-            Text("Scan with the KrewBot app on your iPhone.").font(.callout)
+            Text(Self.scanIt).font(.callout)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text("Works once · expires in \(PairingCodeTimer.countdown(until: code.expiresAt.date, now: context.date))")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
