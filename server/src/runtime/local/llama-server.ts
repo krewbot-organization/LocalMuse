@@ -1,6 +1,7 @@
 // llama.cpp's llama-server, bundled with the Mac app: one child process for the loaded model, on 127.0.0.1 with a
 // random port and key per start, sandboxed on its own profile (it reads the models, listens locally, connects nowhere).
-// A model whose entry names the ds4 engine runs on DwarfStar's ds4-server instead, the same way (it takes no key).
+// A model whose entry names the ds4 engine runs on DwarfStar's ds4-server instead, the same way (it takes no key), and
+// one on lamq on LookAtMyQuant's `lamq serve` (lamq.ts), the same way too.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomToken } from "../../core/ids.ts";
@@ -8,11 +9,17 @@ import { logger } from "../../core/log.ts";
 import { lowPriority } from "../../core/low-priority.ts";
 import { systemBin } from "../../core/system-bin.ts";
 import { modelServerProfile } from "../../permissions/sandbox.ts";
-import { ds4Args, settingsArgs, type LocalModelSpec } from "./models.ts";
+import { runtimeRoot } from "./lamq.ts";
+import { ds4Args, lamqArgs, settingsArgs, type LocalModelSpec } from "./models.ts";
 
 const log = logger("llama-server");
 /** A big model takes a while to map and warm up. */
 const LOAD_TIMEOUT_MS = 10 * 60_000;
+/**
+ * lamq's prompt snapshots kept, about one per recent chat: Qwen4's stay in memory (~0.4 GB each at 30K tokens with the
+ * q8_0 cache), so two, the chat in use and one other.
+ */
+const LAMQ_SNAPSHOTS = 2;
 
 /** The bundled binary: KREWBOT_LLAMA_SERVER_BIN, else `llama/llama-server` next to the server; undefined when there's none. */
 export function findLlamaServer(): string | undefined {
@@ -43,7 +50,7 @@ export async function startLlama(o: {
   model: LocalModelSpec;
   /** Tokens per conversation. */
   context: number;
-  /** The model's (first) file: llama-server finds a split model's other parts beside it. */
+  /** The model's (first) file: llama-server finds a split model's other parts beside it. lamq: its unpacked folder. */
   file: string;
   slotsDir: string;
   /** Where its sandbox profile is written; undefined: no sandbox (not macOS, or tests). */
@@ -55,44 +62,84 @@ export async function startLlama(o: {
   const key = randomToken(24);
   const port = await freePort();
   const ds4 = o.model.engine === "ds4";
-  const name = ds4 ? "ds4-server" : "llama-server";
+  const lamq = o.model.engine === "lamq";
+  const name = ds4 ? "ds4-server" : lamq ? "lamq" : "llama-server";
   const args = ds4
     ? ["--host", "127.0.0.1", "--port", String(port), ...ds4Args(o.model, o.context, dirname(o.file)), "-m", o.file]
-    : [
-        "--host",
-        "127.0.0.1",
-        "--port",
-        String(port),
-        "--jinja",
-        // The model's tested sampling and reasoning (the list's settings) and its draft: llama-server's defaults when it has none.
-        ...settingsArgs(o.model, dirname(o.file)),
-        // llama-server splits the context across its slots: each conversation gets `context`.
-        "-c",
-        String(o.context * o.model.slots),
-        "-np",
-        String(o.model.slots),
-        // Reads a long prompt ~6% faster on Apple chips than the default 512, for ~0.7 GB more; the list's ubatch comes first.
-        "-ub",
-        String(o.model.settings?.ubatch ?? 2048),
-        "-b",
-        String(Math.max(2048, o.model.settings?.ubatch ?? 0)),
-        "--slot-save-path",
-        o.slotsDir,
-        "--no-webui",
-        "--offline",
-        "-m",
-        o.file,
-      ];
-  let cmd = [o.binary, ...args];
+    : lamq
+      ? [
+          "serve",
+          o.file,
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(port),
+          "--context",
+          String(o.context),
+          "--max-batch",
+          String(o.model.slots),
+          "--model-id",
+          o.model.id,
+          // Half the memory per token of its default 16-bit cache.
+          "--global-kv",
+          "q8_0",
+          // Its prompt snapshots (a chat gone back to isn't read again); those it writes to disk go in the slots folder.
+          "--prompt-cache",
+          String(LAMQ_SNAPSHOTS),
+          "--prompt-cache-dir",
+          join(o.slotsDir, "lamq"),
+          ...lamqArgs(o.model),
+        ]
+      : [
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(port),
+          "--jinja",
+          // The model's tested sampling and reasoning (the list's settings) and its draft: llama-server's defaults when it has none.
+          ...settingsArgs(o.model, dirname(o.file)),
+          // llama-server splits the context across its slots: each conversation gets `context`.
+          "-c",
+          String(o.context * o.model.slots),
+          "-np",
+          String(o.model.slots),
+          // Reads a long prompt ~6% faster on Apple chips than the default 512, for ~0.7 GB more; the list's ubatch comes first.
+          "-ub",
+          String(o.model.settings?.ubatch ?? 2048),
+          "-b",
+          String(Math.max(2048, o.model.settings?.ubatch ?? 0)),
+          "--slot-save-path",
+          o.slotsDir,
+          "--no-webui",
+          "--offline",
+          "-m",
+          o.file,
+        ];
+  // lamq's bin/lamq is a script its runtime's Python runs (isolated: no user site, no PYTHON* variables), so the
+  // sandbox needn't allow a shell; it may run and read its runtime's folder only.
+  let cmd = lamq ? [join(dirname(o.binary), "python3"), "-I", o.binary, ...args] : [o.binary, ...args];
   if (o.runDir) {
     const profile = join(o.runDir, "llama-server.sb");
-    writeFileSync(profile, modelServerProfile({ binDir: dirname(o.binary), models: dirname(o.file), slots: o.slotsDir }), { mode: 0o600 });
+    const binDir = lamq ? runtimeRoot(o.binary) : dirname(o.binary);
+    writeFileSync(profile, modelServerProfile({ binDir, models: dirname(o.file), slots: o.slotsDir }), { mode: 0o600 });
     cmd = ["/usr/bin/sandbox-exec", "-f", profile, ...cmd];
   }
   // The key goes in its environment, not its arguments (which `ps` shows every user). ds4-server takes none; its
   // one-instance lock goes in our folder, not /tmp/ds4.lock, which another user's or tool's ds4 may hold.
   const proc = Bun.spawn(lowPriority(cmd), {
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...(ds4 ? { DS4_LOCK_FILE: join(o.slotsDir, "ds4.lock") } : { LLAMA_API_KEY: key }) },
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      ...(ds4
+        ? { DS4_LOCK_FILE: join(o.slotsDir, "ds4.lock") }
+        : lamq
+          ? // Never the network (the model is on disk; Hugging Face's cache goes in the slots folder it may write).
+            // LAMQ_SINGLE_CLIENT, our patch (apps/scripts/patches): KrewBot is the one client of a key made for this
+            // start, so the prompt snapshots lamq turns off for any keyed server stay on.
+            { LAMQ_API_KEY: key, LAMQ_SINGLE_CLIENT: "1", HF_HUB_OFFLINE: "1", HF_HOME: join(o.slotsDir, "hf") }
+          : { LLAMA_API_KEY: key }),
+    },
+    // lamq's libraries read their working folder: one its sandbox lets it read.
+    ...(lamq ? { cwd: o.slotsDir } : {}),
     stdout: "ignore",
     stderr: "pipe",
   });
@@ -121,9 +168,13 @@ export async function startLlama(o: {
       log.warn(`${name} exited while loading`, { code: proc.exitCode, log: tail.join("\n") });
       throw new Error(`${name} exited (${proc.exitCode})`);
     }
-    // llama-server's /health answers 503 while the model loads, and needs no key; ds4-server listens once loaded.
+    // llama-server's /health answers 503 while the model loads, and needs no key; ds4-server listens once loaded;
+    // lamq's /health needs its key.
     if (
-      await fetch(`${url}${ds4 ? "/v1/models" : "/health"}`, { signal: AbortSignal.timeout(1000) }).then(
+      await fetch(`${url}${ds4 ? "/v1/models" : "/health"}`, {
+        ...(lamq ? { headers: { authorization: `Bearer ${key}` } } : {}),
+        signal: AbortSignal.timeout(1000),
+      }).then(
         (r) => r.ok,
         () => false,
       )
@@ -143,7 +194,7 @@ export async function startLlama(o: {
 
 /**
  * The llama-server a killed KrewBot left running (the Mac app kills a server that doesn't stop in time): stopped,
- * if the pid is still ours (it names a model in our models folder: the pid may since be another process's). Either engine.
+ * if the pid is still ours (it names a model in our models folder: the pid may since be another process's). Any engine.
  */
 export function stopLeftover(pidFile: string, modelsDir: string) {
   let pid: number;
@@ -155,7 +206,7 @@ export function stopLeftover(pidFile: string, modelsDir: string) {
   rmSync(pidFile, { force: true });
   if (!Number.isInteger(pid) || pid <= 1) return;
   const cmd = Bun.spawnSync([systemBin("ps"), "-o", "command=", "-p", String(pid)]).stdout.toString();
-  if (!cmd.includes(`-m ${modelsDir}/`)) return;
+  if (!cmd.includes(`-m ${modelsDir}/`) && !cmd.includes(` serve ${modelsDir}/`)) return;
   log.warn("stopping a model server left running", { pid });
   try {
     process.kill(pid, "SIGKILL");

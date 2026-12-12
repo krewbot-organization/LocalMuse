@@ -4,23 +4,26 @@
 //   /dmg/KrewBot-<tag>.dmg         each released version, uploaded once and never changed
 //   /models/<set>/...              voice calls' speech models (design §16), one folder per set, never changed:
 //                                  manifest.json and the files it lists (apps/scripts/voice-models.sh uploads them)
-//   /models/llm/<file>.gguf        "Run on this Mac"'s model weights, uploaded once and never changed
-//                                  (published separately with the list)
+//   /models/llm/<file>.gguf|.tar   "Run on this Mac"'s model weights (a lamq model's are tars), uploaded once and never
+//                                  changed (published separately with the list)
 //   /models/llm/{dev,beta,prod}/manifest.json(.sig)  each channel's list of models to run on a Mac, and its signature
 //                                  (published separately): changed by each publish, so cached briefly
 //   /llama/<build>/llama-server-macos-arm64.tar.gz  the llama-server the Mac app bundles, built once by the llama-build
 //                                  workflow and never changed (apps/scripts/bundle-server.sh pins its SHA-256)
 //   /ds4/<build>/ds4-server-macos-arm64.tar.gz  DwarfStar's ds4-server, the same way (the ds4-build workflow)
+//   /lamq/<build>/lamq-runtime-macos-arm64.tar.gz  lamq, the runtime the Mac app downloads with a lamq model, the same
+//                                  way (the lamq-build workflow; server/src/runtime/local/lamq.ts pins its SHA-256)
 // Read-only: only the workflow writes to the bucket, with its own R2 token.
 // A model set's file: plain names in folders; "." and ".." segments are refused.
 const MODEL = /^models\/fluidaudio-[0-9a-z.-]+\/(?!(.*\/)?\.\.?(\/|$))[A-Za-z0-9_.+\/-]+$/;
 // A local model's weights: one plain file name.
-const LLM = /^models\/llm\/[A-Za-z0-9][A-Za-z0-9_.+-]*\.gguf$/;
+const LLM = /^models\/llm\/[A-Za-z0-9][A-Za-z0-9_.+-]*\.(gguf|tar)$/;
 // A channel's local-model manifest or its signature.
 const LLM_MANIFEST = /^models\/llm\/(dev|beta|prod)\/manifest\.json(\.sig)?$/;
 // A model server build: llama.cpp's release, what was applied, and this repo's commit (b13132-inkling-0123abcde); or
-// ds4's commit and this repo's (68112aaa8-0123abcde).
-const ENGINE = /^(llama\/b[0-9]+(-[a-z0-9]+)*-[0-9a-f]{9}\/llama-server|ds4\/[0-9a-f]{9}-[0-9a-f]{9}\/ds4-server)-macos-arm64\.tar\.gz$/;
+// ds4's (or lamq's) commit and this repo's (68112aaa8-0123abcde).
+const ENGINE =
+  /^(llama\/b[0-9]+(-[a-z0-9]+)*-[0-9a-f]{9}\/llama-server|ds4\/[0-9a-f]{9}-[0-9a-f]{9}\/ds4-server|lamq\/[0-9a-f]{9}-[0-9a-f]{9}\/lamq-runtime)-macos-arm64\.tar\.gz$/;
 
 export default {
   async fetch(request, env) {

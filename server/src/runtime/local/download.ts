@@ -115,17 +115,19 @@ export async function downloadModel(
     signal: AbortSignal;
     onProgress(received: number, total: number): void;
     free?: (dir: string) => number;
+    /** Room needed on top of the files (a lamq model's folder, unpacked from them). */
+    reserve?: number;
   },
 ): Promise<void> {
   const [first, ...rest] = files;
   if (!first) return;
+  const here = (f: ModelFile) => existsSync(join(dir, f.file));
+  const partial = (f: ModelFile) => (existsSync(join(dir, `${f.file}.part`)) ? statSync(join(dir, `${f.file}.part`)).size : 0);
+  const left = files.reduce((n, f) => n + (here(f) ? 0 : f.sizeBytes - partial(f)), 0) + (o.reserve ?? 0);
+  if ((o.free ?? freeBytes)(dir) < left + DISK_HEADROOM) throw new LowDiskError(left + DISK_HEADROOM);
   const opts = (f: ModelFile) => ({ sha256: f.sha256, size: f.sizeBytes, signal: o.signal, ...(o.free ? { free: o.free } : {}) });
   if (!rest.length) return download(o.url(first.file), join(dir, first.file), { ...opts(first), onProgress: o.onProgress });
   const total = files.reduce((n, f) => n + f.sizeBytes, 0);
-  const here = (f: ModelFile) => existsSync(join(dir, f.file));
-  const partial = (f: ModelFile) => (existsSync(join(dir, `${f.file}.part`)) ? statSync(join(dir, `${f.file}.part`)).size : 0);
-  const left = files.reduce((n, f) => n + (here(f) ? 0 : f.sizeBytes - partial(f)), 0);
-  if ((o.free ?? freeBytes)(dir) < left + DISK_HEADROOM) throw new LowDiskError(left + DISK_HEADROOM);
   let done = 0;
   for (const f of [...rest, first]) {
     if (here(f)) {

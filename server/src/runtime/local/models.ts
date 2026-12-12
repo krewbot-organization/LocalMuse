@@ -11,7 +11,7 @@ export type { ModelList } from "./manifest.ts";
 export interface LocalModelSpec {
   id: string;
   name: string;
-  /** The GGUF file, under MODEL_BASE_URL and in the models folder. */
+  /** The GGUF file (lamq: a tar), under MODEL_BASE_URL and in the models folder. */
   file: string;
   /** Hex; checked when the download ends and before every load. */
   sha256: string;
@@ -34,8 +34,12 @@ export interface LocalModelSpec {
   parts?: ModelPart[];
   /** Its tested sampling and reasoning, given to llama-server when it starts; llama-server's defaults when absent. */
   settings?: ModelSettings;
-  /** The bundled engine that runs it: "ds4" is DwarfStar's ds4-server; llama-server when absent. */
-  engine?: "ds4";
+  /**
+   * The engine that runs it: "ds4" is DwarfStar's bundled ds4-server; "lamq" is LookAtMyQuant's MLX runtime, downloaded
+   * with the model (lamq.ts), whose model is a folder shipped as tars (`file` and its parts, unpacked into one folder);
+   * llama-server when absent.
+   */
+  engine?: "ds4" | "lamq";
   /** The weights' bytes in GPU memory when that's less than the files (ds4 keeps n-gram tables on disk; llama-server MoE experts kept on the CPU, settings.cpuMoeLayers); the files' when absent. */
   gpuBytes?: number;
   /** llama-server only: its MTP draft model (a separate GGUF), for speculative decoding; downloaded and checked like a part. */
@@ -65,7 +69,7 @@ export interface ModelPart {
   file: string;
   sha256: string;
   sizeBytes: number;
-  /** false: llama-server keeps it in CPU memory (e.g. an n-gram table), so the fit check leaves it out. */
+  /** false: the engine keeps it off the GPU (an n-gram table in CPU memory, or read from the disk), so the fit check leaves it out. */
   gpu?: false;
 }
 
@@ -180,6 +184,20 @@ export function ds4Args(m: LocalModelSpec, context: number, dir = "."): string[]
     String(m.slots),
     ...(m.settings?.mtp ? ["--mtp"] : []),
     ...(m.vision ? ["--vision", join(dir, m.vision.file)] : []),
+  ];
+}
+
+/**
+ * lamq's flags for a model's settings: it takes a temperature, a top-p and a reasoning effort (none for off) at start;
+ * llama.cpp's other samplers have no lamq flag.
+ */
+export function lamqArgs(m: LocalModelSpec): string[] {
+  const s = m.settings ?? {};
+  const reasoning = s.reasoning ?? m.reasoning;
+  return [
+    ...(reasoning === "off" ? ["--reasoning-effort", "none"] : s.reasoningEffort ? ["--reasoning-effort", s.reasoningEffort] : []),
+    ...(s.temperature !== undefined ? ["--temp", String(s.temperature)] : []),
+    ...(s.topP !== undefined ? ["--top-p", String(s.topP)] : []),
   ];
 }
 

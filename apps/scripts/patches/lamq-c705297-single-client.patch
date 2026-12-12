@@ -1,7 +1,12 @@
-diff --git a/server.py b/server.py
+KrewBot's patch to lamq c7052976 (v0.6.2), applied by apps/scripts/build-lamq-env.sh: LAMQ_SINGLE_CLIENT=1 keeps
+lamq's prompt snapshots on when a key is set. lamq turns them off for any keyed server, which may serve several
+clients; KrewBot makes a new key for each start and is its one client, and without snapshots every turn reads
+KrewBot's whole ~30K-token start again (minutes). Drop it once lamq has an equivalent.
+
+diff --git a/runtime_mlx/server.py b/runtime_mlx/server.py
 index 3287085..20cdb31 100644
---- a/server.py
-+++ b/server.py
+--- a/runtime_mlx/server.py
++++ b/runtime_mlx/server.py
 @@ -2110,7 +2110,8 @@ def serve(args: argparse.Namespace) -> int:
          engine_class = CudaEngine
      else:

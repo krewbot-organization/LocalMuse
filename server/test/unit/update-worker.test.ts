@@ -6,8 +6,13 @@ import { join } from "node:path";
 type Worker = { fetch(request: Request, env: unknown): Promise<Response> };
 const worker = ((await import(join(import.meta.dir, "../../../updates/worker.js"))) as { default: Worker }).default;
 const DS4 = "ds4/68112aaa8-0123abcde/ds4-server-macos-arm64.tar.gz";
+const LAMQ = "lamq/c7052976b-0123abcde/lamq-runtime-macos-arm64.tar.gz";
 const bucket = new Map<string, string>([
   ["models/llm/dev/manifest.json", "{}"],
+  ["models/llm/qwen4-lamq.tar", "tar"],
+  ["models/llm/qwen4-lamq.tgz", "tar"],
+  [LAMQ, "tgz"],
+  ["lamq/latest/lamq-runtime-macos-arm64.tar.gz", "tgz"],
   [DS4, "tgz"],
   ["ds4/latest/ds4-server-macos-arm64.tar.gz", "tgz"],
 ]);
@@ -44,4 +49,17 @@ test("a ds4-server build is served as a fixed gzip; any other ds4 key isn't", as
     "public, max-age=31536000, immutable",
   ]);
   expect((await get("/ds4/latest/ds4-server-macos-arm64.tar.gz")).status).toBe(404);
+});
+
+test("a lamq runtime build is served as a fixed gzip, a lamq model's tar as weights; other keys aren't", async () => {
+  const res = await get(`/${LAMQ}`);
+  expect([res.status, res.headers.get("content-type"), res.headers.get("cache-control")]).toEqual([
+    200,
+    "application/gzip",
+    "public, max-age=31536000, immutable",
+  ]);
+  const tar = await get("/models/llm/qwen4-lamq.tar");
+  expect([tar.status, tar.headers.get("content-type")]).toEqual([200, "application/octet-stream"]);
+  expect((await get("/lamq/latest/lamq-runtime-macos-arm64.tar.gz")).status).toBe(404);
+  expect((await get("/models/llm/qwen4-lamq.tgz")).status).toBe(404);
 });

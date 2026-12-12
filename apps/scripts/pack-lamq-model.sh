@@ -5,7 +5,8 @@
 # marked "gpu": false, so the fit check leaves it out. A model without the table gets one tar.
 #
 # Usage: pack-lamq-model.sh MODEL_DIR OUT_DIR ID. The tars are plain (uncompressed: the weights don't compress) and
-# reproducible (sorted names, fixed owner, mode and time), so the same folder gives the same SHA-256.
+# reproducible (sorted names, fixed owner, mode and time), so the same folder gives the same SHA-256. Hidden files and
+# folders (.gitattributes, the .cache/ a Hugging Face download leaves) stay out.
 set -euo pipefail
 src=${1:?usage: pack-lamq-model.sh MODEL_DIR OUT_DIR ID}
 out=${2:?usage: pack-lamq-model.sh MODEL_DIR OUT_DIR ID}
@@ -34,10 +35,13 @@ PY
   mv "$out/$tar.part" "$out/$tar"
 }
 core=()
-while IFS= read -r f; do [ "$f" = "$table" ] || core+=("$f"); done < <(cd "$src" && find -L . -type f ! -name '.*' | sed 's|^\./||' | LC_ALL=C sort)
+while IFS= read -r f; do [ "$f" = "$table" ] || core+=("$f"); done < <(cd "$src" && find -L . -name '.*' ! -name . -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort)
 pack "$id.tar" "${core[@]}"
 [ -e "$src/$table" ] && pack "$id-table.tar" "$table"
 
-entry() { echo "\"file\": \"$1\", \"sha256\": \"$(shasum -a 256 "$out/$1" | cut -d' ' -f1)\", \"sizeBytes\": $(stat -f %z "$out/$1")"; }
+entry() { python3 -I -c 'import hashlib, os, sys; p = sys.argv[1]; h = hashlib.sha256()
+with open(p, "rb") as f:
+    for b in iter(lambda: f.read(1 << 20), b""): h.update(b)
+print(f"\"file\": \"{os.path.basename(p)}\", \"sha256\": \"{h.hexdigest()}\", \"sizeBytes\": {os.path.getsize(p)}")' "$out/$1"; }
 echo "{ \"id\": \"$id\", \"engine\": \"lamq\", $(entry "$id.tar"),"
 [ -e "$out/$id-table.tar" ] && echo "  \"parts\": [{ $(entry "$id-table.tar"), \"gpu\": false }] }" || echo "}"
