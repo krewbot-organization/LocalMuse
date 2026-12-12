@@ -1,5 +1,3 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { serial } from "../core/serial.ts";
 import { auth, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,6 +10,7 @@ import { logger } from "../core/log.ts";
 import type { Db } from "../db/database.ts";
 import type { SettingsFile } from "../settings/settings-file.ts";
 import { withApproval } from "../mcp/approval.ts";
+import { fitResult } from "../mcp/fit-result.ts";
 import type { ExternalToolSource, McpCallContext, ToolResult } from "../mcp/endpoint.ts";
 import { classify, exposesCode, involvesOthers, isCodeHost, reachesPeople, runsByDefault } from "../apps/classify.ts";
 import { appTools } from "../permissions/kinds.ts";
@@ -98,9 +97,6 @@ function anyItems(text: string): boolean | "unknown" {
   return sawList ? false : "unknown";
 }
 const COMPOSIO_MISSING = "Composio isn't set up: add it again in Settings → Connections";
-const MAX_OUTPUT = 50_000;
-/** The full results that were too long, newest kept: in the workspace's hidden folder (the Library skips it). */
-const KEPT_RESULTS = 20;
 /** At most this much of one app result in a background check-in. */
 const BACKGROUND_OUTPUT = 8_000;
 /** How long one call to an app may take. */
@@ -953,24 +949,7 @@ export class Connectors {
 
   /** A result as the agent gets it: whole, or its start and where the whole of it is kept. */
   private fit(out: string, tool: string): string {
-    if (out.length <= MAX_OUTPUT) return out;
-    const head = out.slice(0, MAX_OUTPUT);
-    if (!this.resultsDir) return `${head}\n… (cut)`;
-    try {
-      mkdirSync(this.resultsDir, { recursive: true });
-      const path = join(
-        this.resultsDir,
-        `${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}-${tool.replace(/[^\w-]/g, "_").slice(0, 60)}.txt`,
-      );
-      writeFileSync(path, out);
-      const old = readdirSync(this.resultsDir).sort().slice(0, -KEPT_RESULTS);
-      for (const f of old) rmSync(join(this.resultsDir, f), { force: true });
-      // The note first: an engine may show only the start of a long result (Claude Code's preview).
-      return `(Cut at ${MAX_OUTPUT.toLocaleString("en-US")} of ${out.length.toLocaleString("en-US")} characters. The whole result is in ${path}: search it with your file tools, e.g. for links.)\n${head}\n… (cut)`;
-    } catch (err) {
-      log.warn("couldn't keep a long result", { tool, error: message(err) });
-      return `${head}\n… (cut)`;
-    }
+    return fitResult(out, tool, this.resultsDir, this.now());
   }
 
   /** `row` holds the app's tools; `account` is the account to use (the app's own unless one of several was named). */

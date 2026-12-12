@@ -240,7 +240,7 @@ describe("Composio", () => {
     const reply = textOf(await t.ask(t.mainChatId, "read the long one"));
     expect(reply).not.toContain("https://example.test/confirm");
     const kept = reply.match(/The whole result is in (\S+\.tool-results\/\S+\.txt):/)?.[1];
-    expect(reply).toContain("Cut at 50,000 of");
+    expect(reply).toContain("Cut at 40,000 of");
     expect(kept).toBeDefined();
     expect(readFileSync(kept!, "utf8")).toContain("https://example.test/confirm");
   }, 60_000);

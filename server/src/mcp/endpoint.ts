@@ -9,6 +9,7 @@ import type { Reveals } from "./reveals.ts";
 import { WORKER_ARG } from "./worker-arg.ts";
 import { VERSION } from "../core/version.ts";
 import { bareTool } from "../permissions/guard.ts";
+import { fitResult } from "./fit-result.ts";
 
 const log = logger("mcp");
 export const MCP_PATH = "/mcp";
@@ -165,6 +166,8 @@ export function defineTool<S extends ZodRawShape>(tool: McpTool<S>): McpTool<S> 
  * sees the tools revealed in any chat; each turn hides the rest (hiddenFor).
  */
 export class McpEndpoint {
+  /** Where a result too long for one reply is kept in full (the workspace's .tool-results; the Library skips it). */
+  resultsDir?: string;
   private tools: McpTool<any>[] = [];
   private tokens = new Map<string, McpCallContext>();
   private sources: ExternalToolSource[] = [];
@@ -626,7 +629,8 @@ export class McpEndpoint {
           }
           const r = await tool.handler(callCtx, parsed.data);
           if (tool.untrusted) this.readUntrusted?.(callCtx.chatId);
-          return result(r);
+          // Ours as apps' are (connectors): one too long comes cut, the whole of it kept for the file tools.
+          return result({ ...r, text: fitResult(r.text, name, this.resultsDir) });
         }
         return result(await this.callExternal(callCtx, name, args));
       } catch (err) {

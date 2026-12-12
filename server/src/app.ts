@@ -1153,6 +1153,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   await retireGoogleOutlook({ db, secrets, notify, ...(opts.googleRevokeUrl ? { revokeUrl: opts.googleRevokeUrl } : {}) });
   const cert: LanCertificate = await ensureLanCertificate(paths.certs);
   const mcp = new McpEndpoint();
+  mcp.resultsDir = join(paths.workspace, ".tool-results");
   mcp.useReveals(new Reveals(db));
   // A model the person runs reads connected apps' tools only once it looks for them: its start stays short.
   mcp.useAppsOnDemand(() => isLocal(settings.model.provider));
