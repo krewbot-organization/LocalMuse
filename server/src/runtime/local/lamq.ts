@@ -20,10 +20,14 @@ export interface LamqRuntime {
 }
 
 /**
- * The runtime this app downloads. shortcut: empty until the lamq-build workflow first runs on main; until it's pinned,
- * lamq models are left out of the list (a build from source runs one with KREWBOT_LAMQ_BIN).
+ * The runtime this app downloads, as the lamq-build workflow printed it (lamq c7052976 + our patch, mlx 0.32.5). Left
+ * empty, lamq models are left out of the list (a build from source runs one with KREWBOT_LAMQ_BIN).
  */
-export const LAMQ_RUNTIME: LamqRuntime = { build: "", sha256: "", sizeBytes: 0 };
+export const LAMQ_RUNTIME: LamqRuntime = {
+  build: "c7052976b-a75d81959",
+  sha256: "ccba22ad1cd5ac9333d674a0fb138739a174ac296b82a2e17e3a93d44f04578a",
+  sizeBytes: 147066660,
+};
 
 const UPDATES = "https://krewbot-updates.threenineosevenllc.workers.dev";
 /** Unpacked, the runtime takes about this many times its download. */
