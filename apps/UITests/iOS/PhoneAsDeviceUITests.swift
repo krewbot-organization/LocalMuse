@@ -61,6 +61,17 @@ final class PhoneAsDeviceUITests: XCTestCase {
         attachSettled(app, "Devices, pair again asks first")
     }
 
+    /// Add device on the iPhone shows a code for the other device to scan, worded for it, not for this iPhone.
+    func testAddDeviceOnThePhoneShowsACodeForTheOtherDevice() {
+        openDevices()
+        let add = app.buttons["Add device"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        app.waitFor("Scan with the KrewBot app on the other iPhone or iPad.")
+        XCTAssertFalse(app.staticTexts["Scan with the KrewBot app on your iPhone."].exists)
+        attachSettled(app, "Devices, Add device on the iPhone")
+    }
+
     private func send(_ text: String) {
         app.composer.tap()
         app.composer.typeText(text)
