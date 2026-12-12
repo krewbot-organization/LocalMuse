@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.21](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.20...v1.2.21) (2026-12-12)
+
+
+### Features
+
+* **chat:** a Copy button on quotes and code blocks; a quoted draft selects whole ([#136](https://github.com/krewbot-organization/LocalMuse/issues/136)) ([73081d9](https://github.com/krewbot-organization/LocalMuse/commit/73081d927dbba84be76e0546e4c8659db5bf0457))
+* **local-model:** lamq (LookAtMyQuant's MLX runtime) as a second engine, its runtime downloaded with the model ([#103](https://github.com/krewbot-organization/LocalMuse/issues/103)) ([4273843](https://github.com/krewbot-organization/LocalMuse/commit/42738431f1b68ef318aeb4acc148fb151b491c23))
+
+
+### Bug Fixes
+
+* **permissions:** links with only flag values, or that a result showed, don't ask after reading from outside ([#138](https://github.com/krewbot-organization/LocalMuse/issues/138)) ([7459c12](https://github.com/krewbot-organization/LocalMuse/commit/7459c1245c813c3f1d28dbe40921268a2881dacf))
+
 ## [1.2.20](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.19...v1.2.20) (2026-12-12)
 
 
