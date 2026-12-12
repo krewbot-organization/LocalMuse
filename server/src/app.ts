@@ -1213,7 +1213,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const memory = chatId ? stableMemoryOf(chatId) : undefined;
       if (memory === undefined) return undefined;
       if (named && !(await systemOf(req)).includes(stableInstructions())) return undefined;
-      return { memory, summary: named ? await isClaudeSummary(req) : !!session && opencode.isCompacting(session) };
+      const summary = named ? await isClaudeSummary(req) : !!session && opencode.isCompacting(session);
+      if (named && summary) claudeSummaries.add(named);
+      return { memory, summary };
     },
   });
 
@@ -1359,7 +1361,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const turnId = mcp.turnOf(token);
       if (turnId) searchLog.record(turnId, query, results);
     },
+    // A stable-context chat's summary request is known by Claude Code's wording (isClaudeSummary): one that summarized
+    // without it being seen got no summary note, so a changed wording is logged rather than missed.
+    compacted: (chatId) => {
+      const seen = claudeSummaries.delete(chatId);
+      if (!seen && stableMemoryOf(chatId) !== undefined)
+        log.warn("a chat summarized without its summary request being recognised: it got no summary note", { chatId });
+    },
   });
+  /** Stable-context chats whose summary request the model proxy recognised, until their compaction ends. */
+  const claudeSummaries = new Set<string>();
   const opencode = new OpenCodeEngine({
     plainRuns,
     stateDir: join(paths.engineState, "opencode"),

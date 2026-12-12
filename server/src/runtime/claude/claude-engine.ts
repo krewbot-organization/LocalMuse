@@ -82,6 +82,8 @@ export interface ClaudeEngineOptions {
   searched?(mcpToken: string, query: string, results: SearchResult[]): void;
   /** Where plain vault sends run (plain-run.ts): without it, a plain send is refused. */
   plainRuns?: PlainRuns;
+  /** A chat's engine summarized its conversation (Claude Code's compaction ended). */
+  compacted?(chatId: string): void;
 }
 
 /** The Claude engine: the Claude Agent SDK driving the Claude Code binary (design §6). */
@@ -160,6 +162,10 @@ export class ClaudeEngine implements ModelRuntime {
 
   searched(token: string, query: string, results: SearchResult[]) {
     this.opts.searched?.(token, query, results);
+  }
+
+  compacted(chatId: string) {
+    this.opts.compacted?.(chatId);
   }
 
   /** Starts a plain vault send for a Bash call (plain-run.ts), in the call's folder and the turn's sandbox. */
@@ -743,6 +749,7 @@ class Live {
         }
         // Compacting, or waiting to retry a model call, sends nothing for a while: not silence (turns/stuck.ts).
         if (m.subtype === "status") sink.quiet?.(m.status === "compacting" ? Infinity : undefined);
+        if (m.subtype === "compact_boundary") this.engine.compacted(this.chatId);
         if (m.subtype === "api_retry") {
           const limit = limitFromClaudeError(m.error);
           if (limit) t.limit = { ...limit, resetsAt: t.limit?.resetsAt ?? Date.now() + m.retry_delay_ms };

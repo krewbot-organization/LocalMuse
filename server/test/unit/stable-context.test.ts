@@ -442,3 +442,151 @@ test("a chat's start after its summary: its instructions and memory message, the
   expect(body.messages[2]!.content).toStartWith("<conversation-checkpoint>\n");
   expect(body.messages[2]!.content).toContain("<summary>\n## Objective\n- x\n</summary>");
 });
+
+// The memory message and summary note are added in two places: the model proxy (stableBody) and, for a provider the
+// proxy doesn't see, the OpenCode plugin with the bridge's answer. Every path must send the same bytes.
+test("parity: every path sends the same memory message and summary note, and both instructions the same always-on rules", async () => {
+  const mem = "# MEMORY.md\n- likes tea";
+  type Part = { type?: string; text?: string };
+  type Msg = { role: string; content: string | Part[] };
+  const texts = (m: Msg) => (typeof m.content === "string" ? [m.content] : m.content.map((p) => p.text ?? ""));
+  const firstAndLast = (messages: Msg[]) => ({ first: texts(messages[0]!), last: texts(messages.at(-1)!) });
+  const anthropic = (summary: boolean) =>
+    firstAndLast(
+      (
+        stableBody({ system: "S", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] }, mem, false, summary) as {
+          messages: Msg[];
+        }
+      ).messages,
+    );
+  const chat = (summary: boolean) =>
+    firstAndLast(
+      (
+        stableBody(
+          {
+            messages: [
+              { role: "system", content: "S" },
+              { role: "user", content: [{ type: "text", text: "hi" }] },
+            ],
+          },
+          mem,
+          false,
+          summary,
+        ) as { messages: Msg[] }
+      ).messages.slice(1),
+    );
+  const responses = (summary: boolean) =>
+    firstAndLast(
+      (
+        stableBody(
+          { instructions: "S", input: [{ role: "user", content: [{ type: "input_text", text: "hi" }] }] },
+          mem,
+          false,
+          summary,
+        ) as {
+          input: Msg[];
+        }
+      ).input,
+    );
+  const local = (summary: boolean) =>
+    firstAndLast(
+      (
+        stableBody(
+          {
+            messages: [
+              { role: "system", content: "S" },
+              { role: "user", content: "hi" },
+            ],
+          },
+          mem,
+          true,
+          summary,
+        ) as { messages: Msg[] }
+      ).messages.slice(1),
+    );
+
+  // The plugin's path: a keyless provider's session being summarized, the bridge's real answer, the plugin's real hook.
+  const dir = mkdtempSync(join(tmpdir(), "lm-parity-"));
+  const engine = new OpenCodeEngine({
+    stateDir: join(dir, "state"),
+    runDir: join(dir, "run"),
+    pluginDir: join(dir, "plugin"),
+    configDir: join(dir, "opencode-config"),
+    executable: "/usr/bin/false",
+    provider: () => "opencode-free",
+    fastModel: () => undefined,
+    mcpCatalogToken: "t",
+    memoryOf: () => mem,
+  } as never) as any;
+  engine.compacting.set("s", "c1");
+  const file = join(dir, "index.js");
+  writeFileSync(file, GUARD_PLUGIN_SOURCE);
+  const saved = { fetch: globalThis.fetch, bridge: process.env.KREWBOT_BRIDGE };
+  process.env.KREWBOT_BRIDGE = "http://bridge.invalid";
+  globalThis.fetch = (async (url: string, init?: RequestInit) =>
+    engine.onBridge(
+      new Request(String(url), { method: "POST", headers: { "x-krewbot-bridge": engine.bridgeSecret }, body: init?.body }),
+    )) as unknown as typeof fetch;
+  const hooks = new Map<string, (e: unknown) => Promise<void>>();
+  const hook = async (name: string, fn: (e: unknown) => Promise<void>) => void hooks.set(name, fn);
+  const viaPlugin = async (name: string) => {
+    const e = {
+      sessionID: "s",
+      system: [{ type: "text", text: "S" }],
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      tools: {},
+    };
+    await hooks.get(name)!(e);
+    return firstAndLast(e.messages);
+  };
+  try {
+    const { default: plugin } = await import(`${file}?${Date.now()}`);
+    await plugin.setup({ model: { transform: async () => {} }, tool: { hook }, shell: { hook }, session: { hook } });
+    const summaryPlugin = await viaPlugin("compaction");
+    const turnPlugin = await viaPlugin("context");
+    engine.summarizing.clear();
+
+    const turnWant = { first: [memoryText(mem)], last: ["hi"] };
+    const summaryWant = { first: [memoryText(mem)], last: ["hi", SUMMARY_NOTE] };
+    for (const [path, got] of Object.entries({
+      anthropic: anthropic(false),
+      chat: chat(false),
+      responses: responses(false),
+      plugin: turnPlugin,
+    }))
+      expect({ path, ...got }).toEqual({ path, ...turnWant });
+    for (const [path, got] of Object.entries({
+      anthropic: anthropic(true),
+      chat: chat(true),
+      responses: responses(true),
+      plugin: summaryPlugin,
+    }))
+      expect({ path, ...got }).toEqual({ path, ...summaryWant });
+    // A local model's request (its content as plain text): the same words.
+    expect(local(false).first.join("")).toBe(memoryText(mem));
+    expect(local(true).last.join("\n\n")).toBe(`hi\n\n${SUMMARY_NOTE}`);
+  } finally {
+    globalThis.fetch = saved.fetch;
+    if (saved.bridge === undefined) delete process.env.KREWBOT_BRIDGE;
+    else process.env.KREWBOT_BRIDGE = saved.bridge;
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // While both layouts exist, a rule added to one goes into the other: the Secrets section is the same in both.
+  const { root, wiki } = await memory();
+  const base = {
+    assistantName: "Muse",
+    wiki,
+    memoryDir: root,
+    workspaceDir: root,
+    skillsDir: root,
+    sandboxed: true,
+    runsOn: "mac" as const,
+  };
+  const section = (s: string, h: string) => s.slice(s.indexOf(h)).split(/\n## /)[0];
+  for (const h of ["## Secrets"])
+    expect(section(buildStableInstructions({ ...base, paired: ["mac"] }), h)).toBe(
+      section(buildSystemInstructions({ ...base, writingFrom: "mac" }), h),
+    );
+  rmSync(root, { recursive: true, force: true });
+});
