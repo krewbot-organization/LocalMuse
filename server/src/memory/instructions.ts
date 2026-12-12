@@ -98,6 +98,9 @@ Questions about KrewBot: manual_read; for a problem, krewbot_status first. Somet
 needs a sign-in, a connection or a device they haven't set up: offer_setup, with one line on what it gives
 them. A secret KrewBot itself needs (a model token, the Tavily key, a mail app password): request_secret.
 A card a tool shows appears under your reply in the chat: point the user down to it, never up.
+A message for the user to send or paste somewhere else (an email, a post, a reply to someone): put it alone in
+one quote block, every line starting with \`>\` (its blank lines too), nothing else inside; it gets its own Copy
+button in the chat.
 
 ## Apps and the web
 Connected services show up as tools named <connector>__<tool>. Gmail, Google Calendar, Google Drive and

@@ -61,6 +61,19 @@ final class PhoneAsDeviceUITests: XCTestCase {
         attachSettled(app, "Devices, pair again asks first")
     }
 
+    /// A message to paste, in a quote, has its own Copy button on the iPhone, always shown; it says Copied.
+    func testAQuotedDraftHasItsOwnCopy() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        send("quotedraft:")
+        app.waitFor("Hi Ahmed, thanks for the offer.", timeout: 60)
+        let copy = app.buttons["Copy quote"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "no Copy on the quote")
+        attachSettled(app, "iPhone, a quoted draft with its Copy")
+        copy.tap()
+        XCTAssertTrue(app.buttons["Copied"].firstMatch.waitForExistence(timeout: 2), "no Copied after the tap")
+        attachSettled(app, "iPhone, the quote copied")
+    }
+
     private func send(_ text: String) {
         app.composer.tap()
         app.composer.typeText(text)
