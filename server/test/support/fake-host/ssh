@@ -1,12 +1,14 @@
 #!/bin/bash
 # A fake `ssh` for migration tests: the "remote" machine is this one. Commands run locally with the fake
 # docker and sudo first on PATH; `-N -L l:host:r` forwards the local port l to r (forward.ts).
-# FAKE_HOST_ROOT: the fake machine's state (its docker containers and volumes).
+# FAKE_HOST_ROOT: the fake machine's state (its docker containers and volumes). Options act as ssh's do
+# where it matters: ClearAllForwardings=yes drops -L, as the real ssh does.
 here="$(cd "$(dirname "$0")" && pwd)"
-forward=""; nocmd=""
+forward=""; nocmd=""; clear=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    -o|-p) shift 2 ;;
+    -o) [ "$(echo "$2" | tr 'A-Z' 'a-z')" = "clearallforwardings=yes" ] && clear=1; shift 2 ;;
+    -p) shift 2 ;;
     -N) nocmd=1; shift ;;
     -L) forward="$2"; shift 2 ;;
     -*) shift ;;
@@ -14,6 +16,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 host="$1"; shift
+[ -n "$clear" ] && forward=""
 [ "${host#*@}" = "unreachable.example" ] && { echo "ssh: Could not resolve hostname $host" >&2; exit 255; }
 # The machine stopped answering (a test drops it after a handoff).
 [ -f "${FAKE_HOST_ROOT:-/nonexistent}/ssh-down" ] && { echo "ssh: connect to host ${host#*@} port 22: Connection refused" >&2; exit 255; }

@@ -7,6 +7,9 @@ import type { ComposioClient } from "../../apps/composio.ts";
 import { defineTool } from "../endpoint.ts";
 import { BUNDLED_LOGOS, composioLogo, type LogoCache } from "../../apps/logos.ts";
 
+/** On a guest's card for an app through Composio, before anyone set Composio up. */
+export const OWNER_SETS_UP_COMPOSIO = "Only the assistant's owner can set up Composio, which this app needs: ask them.";
+
 /** Asking for an app (design §15): a card in the chat; the user adds it and signs in, signs in again or turns it on. */
 export function connectorTools(connectors: Connectors, chats: ChatStore, logos: LogoCache, composio?: ComposioClient) {
   return [
@@ -82,6 +85,9 @@ export function connectorTools(connectors: Connectors, chats: ChatStore, logos: 
             text: `${existing.name} is already connected. If the user wants another account of it, call again with another_account.`,
             isError: true,
           };
+        // Composio is set up by the assistant's owner alone: a guest asks them.
+        const askOwner = !existing && composioFirst && chats.askerOf(ctx.chatId) !== "";
+        if (askOwner) reason = `${reason ? `${reason} ` : ""}${OWNER_SETS_UP_COMPOSIO}`;
         const action: "enable" | "reconnect" = existing && !existing.enabled ? "enable" : "reconnect";
         // An app through Composio shows Composio's logo for it (tested ones ship theirs in the apps).
         const toolkit = (existing?.url ?? target).startsWith("composio:") ? (existing?.url ?? target).slice("composio:".length) : undefined;
@@ -97,6 +103,10 @@ export function connectorTools(connectors: Connectors, chats: ChatStore, logos: 
           ...(existing ? { action, connectorId: existing.id } : composioFirst ? { action: "composio" as const } : {}),
         };
         chats.addMessage(ctx.chatId, "system", [{ type: "card", card: "connector_request", connector: card }]);
+        if (askOwner)
+          return {
+            text: `A card is now showing in the chat, but ${display} needs Composio, which only the assistant's owner can set up: tell the user to ask the owner to sign in to Composio (Settings → Connections). Once they have, the card connects it. Carry on with the rest.`,
+          };
         return {
           text: "A card is now showing in the chat. Carry on; once the user connects it, its tools are available from your next turn.",
         };

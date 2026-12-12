@@ -1352,8 +1352,35 @@ public final class Session {
 
     /// The app lock covers the app (SecurityViews' AppLock sets it): it starts locked.
     public var appLockEngaged = true
-    /// Behind the app lock: a passcode is set and the app isn't unlocked.
-    public var isAppLocked: Bool { info?.passcode?.set == true && appLockEngaged }
+    /// When the app went to the background: the lock engages again `appLock.afterMinutes` after it (0: every time).
+    public var appLockBackgroundedAt: Date?
+    /// Behind the app lock: a passcode is set and the app isn't unlocked, or it's back from the background long
+    /// enough to lock again (so an action handed over as it opens waits for the lock, not races it).
+    public var isAppLocked: Bool {
+        guard info?.passcode?.set == true else { return false }
+        return appLockEngaged || appLockDue()
+    }
+    /// Back from the background for at least `appLock.afterMinutes` as of `now`.
+    public func appLockDue(now: Date = Date()) -> Bool {
+        guard let at = appLockBackgroundedAt else { return false }
+        return now.timeIntervalSince(at) >= Double((info?.appLock?.afterMinutes ?? 5) * 60)
+    }
+    /// The app was left (the background; on the Mac also its window closed or another app in front): the lock's
+    /// time starts, unless it already runs.
+    public func appLockLeft(now: Date = Date()) {
+        appLockBackgroundedAt = appLockBackgroundedAt ?? now
+    }
+    /// Back in the app: the lock engages if it's due, and its time stops.
+    public func appLockReturned(now: Date = Date()) {
+        if appLockDue(now: now) { appLockEngaged = true }
+        appLockBackgroundedAt = nil
+    }
+    /// Unlocked with the passcode or Face ID / Touch ID: neither locked nor due until the app is left again (Mac
+    /// Quick Ask unlocks with no window to come back to, so nothing else would stop the time).
+    public func appUnlocked() {
+        appLockEngaged = false
+        appLockBackgroundedAt = nil
+    }
 
     // MARK: - the host Mac after a move
 
@@ -2863,15 +2890,15 @@ public final class Session {
     }
     /// Downloads a Library file into a temporary folder (for Quick Look and Share) and returns its URL.
     public func downloadLibraryItem(_ item: LibraryItem) async throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("KrewBot-library/\(UUID().uuidString)")
+        let url = try ServerFileName.url(item.name, in: dir)
         let data: Data = try await transfer(upload: false) {
             switch try await fileRoute() {
             case .http(let endpoint): try await AttachmentUploader.downloadLibrary(id: item.id, endpoint: endpoint)
             case .relay(let c): try await c.relayDownload("library", id: item.id, notFound: "File not found")
             }
         }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("KrewBot-library/\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent(item.name)
         try data.write(to: url)
         return url
     }

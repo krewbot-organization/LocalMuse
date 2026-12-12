@@ -52,7 +52,8 @@ RUN cp COPYING.GPLv2 /opt/ffmpeg/COPYING \
 FROM oven/bun:1.4.5
 # Xvfb: a virtual screen, so the browser runs with a real window (headless Chrome is what bot checks flag);
 # xauth: its cookie, so only the server user can use it.
-# curl: the vault's plain sends run /usr/bin/curl (server/src/vault/plain-send.ts).
+# curl: the vault's plain sends run it (server/src/vault/plain-run.ts), from a copy only the engine user's sudo rule
+# names (below).
 # Docs, man pages and translations are never read (no LANG is set; copyright files stay): removed in the
 # same layer as the install, or they stay in the image. The same for the Chromium deps below.
 RUN apt-get update \
@@ -125,7 +126,9 @@ RUN ldconfig && ffmpeg -hide_banner -version >/dev/null && test -s /opt/ffmpeg/C
 # the folders the agent works in, through `lmshare` (design §9: the container has no sandbox). The agent's
 # home is /data/home (the server creates it), so what it installs for itself survives upgrades. Only
 # processes running as `agent` get its ~/.local/bin on PATH (secure_path, and profile.d for login
-# shells), never the server's.
+# shells), never the server's. The vault's plain sends (server/src/vault/plain-run.ts) run as `agent` too, in the
+# call's folder (sudo -D), from vault-curl: root's, and runnable but not readable by `agent`, so the kernel keeps
+# `agent`'s other processes out of it (no /proc fd, environ or mem, no core dump) while it holds the secrets.
 RUN groupadd -g 2000 lmshare \
  && useradd -r -m -d /home/krewbot -s /usr/sbin/nologin -G lmshare krewbot \
  && useradd -r -M -d /data/home -s /bin/bash -G lmshare agent \
@@ -133,7 +136,9 @@ RUN groupadd -g 2000 lmshare \
     'Defaults:krewbot umask=0007, umask_override, !lecture' \
     'Defaults>agent secure_path="/data/home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' \
     'krewbot ALL=(agent) NOPASSWD:SETENV: /opt/krewbot/bin/claude, /opt/krewbot/bin/opencode' \
-    > /etc/sudoers.d/krewbot && chmod 0440 /etc/sudoers.d/krewbot \
+    'krewbot ALL=(agent) CWD=* NOPASSWD: /opt/krewbot/bin/vault-curl' \
+    > /etc/sudoers.d/krewbot && chmod 0440 /etc/sudoers.d/krewbot && visudo -cf /etc/sudoers.d/krewbot \
+ && install -o root -g root -m 0711 /usr/bin/curl /opt/krewbot/bin/vault-curl \
  && printf '%s\n' '#!/bin/sh' \
     '# Started as root (a fresh volume can mount /data owned by root): hand /data to the server user, then run as it.' \
     'if [ "$(id -u)" = 0 ]; then' \
@@ -184,6 +189,7 @@ ENV KREWBOT_DATA_DIR=/data \
     KREWBOT_SHARED_GID=2000 \
     KREWBOT_CLAUDE_BIN=/opt/krewbot/bin/claude \
     KREWBOT_OPENCODE_BIN=/opt/krewbot/bin/opencode \
+    KREWBOT_VAULT_CURL=/opt/krewbot/bin/vault-curl \
     KREWBOT_TAILSCALE_HELPER=/opt/krewbot/bin/krewbot-tailscale \
     NPM_CONFIG_PREFIX=/data/home/.local
 VOLUME /data

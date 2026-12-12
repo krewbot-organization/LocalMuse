@@ -25,7 +25,7 @@ import { DeviceRegistry, HOSTED_NO_RELAY, PLATFORM_NAMES } from "./devices/devic
 import { deviceLabel } from "./devices/names.ts";
 import { DeviceTokens, type Authenticator } from "./devices/authenticator.ts";
 import { HttpServers } from "./http/server.ts";
-import { McpEndpoint, MCP_PATH } from "./mcp/endpoint.ts";
+import { McpEndpoint, MCP_PATH, type McpTool } from "./mcp/endpoint.ts";
 import { Reveals } from "./mcp/reveals.ts";
 import { chatSearchTools } from "./mcp/tools/chat-search.ts";
 import { attachmentTools } from "./mcp/tools/attachments.ts";
@@ -91,7 +91,7 @@ import type { Engine } from "./browser/chrome.ts";
 import { ClaudeEngine, findClaudeBinary, tmpIn } from "./runtime/claude/claude-engine.ts";
 import { ModelProxy } from "./runtime/model-proxy.ts";
 import { LocalModel } from "./runtime/local/local-model.ts";
-import { findLamq, findLlamaServer } from "./runtime/local/llama-server.ts";
+import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
 import { DEFAULT_CONTEXT, type Hardware } from "./runtime/local/models.ts";
 import type { ModelAccess } from "./runtime/model-access.ts";
 import { findOpenCodeBinary, OpenCodeEngine } from "./runtime/opencode/opencode-engine.ts";
@@ -111,7 +111,16 @@ import { GatewayClock, InProcessClock, isUserAction, type WakeClock } from "./co
 import { DirectReach, type DirectReachDeps } from "./net/direct-reach.ts";
 import type { Reachability } from "./net/reachability.ts";
 import { Push } from "./push/push.ts";
-import { engineHome, engineWrapper, engineWrapperDir, guardPluginDir, shareWithEngine } from "./core/engine-user.ts";
+import {
+  engineHome,
+  engineWrapper,
+  engineWrapperDir,
+  guardPluginDir,
+  opencodeConfigDir,
+  plainRunDir,
+  shareWithEngine,
+} from "./core/engine-user.ts";
+import { PlainRuns } from "./vault/plain-run.ts";
 import { FileSecretStore, KeychainSecretStore, secretKey, type SecretStore } from "./secrets/secret-store.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings/settings.ts";
@@ -338,8 +347,11 @@ export interface AppOptions {
   standby?: boolean;
   /** A Tailscale auth key for joining the tailnet without a login link (the container's TS_AUTHKEY). */
   tailscaleAuthKey?: string;
-  /** The container: run the engines as this user, sharing the folders they use through this group id. */
-  engineUser?: { name: string; gid: number };
+  /**
+   * The container: run the engines as this user, sharing the folders they use through this group id. `curl`: the
+   * image's copy of curl for plain vault sends, which that user can run but not read (container/Dockerfile).
+   */
+  engineUser?: { name: string; gid: number; curl?: string };
   ports?: { internal?: number; lan?: number | null; tailnet?: number | null };
   /** Model provider base URL (tests point this at a scripted fake). */
   modelUpstream?: string;
@@ -362,10 +374,10 @@ export interface AppOptions {
   eraseStopMs?: number;
   opencode?: { executable?: string; extraEnv?: Record<string, string>; guardReadyMs?: number };
   /**
-   * Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux), llama-server's and lamq's binaries, and the
+   * Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux), llama-server's binary, and the
    * key the model manifest is signed with (tests sign their own).
    */
-  localModel?: { hardware?: Hardware; binary?: string; lamqBinary?: string; manifestKey?: string };
+  localModel?: { hardware?: Hardware; binary?: string; ds4Binary?: string; manifestKey?: string };
   /** Extra environment for a chat's turns on top of the browser-harness gate's (tests stand in for the gate). */
   turnEnv?: (chatId: string) => Record<string, string>;
   /** Override the home folder used by the permission policy (tests). */
@@ -672,7 +684,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const ner = opts.nameFinder ?? (onMac ? undefined : nerFinder());
   const telemetry = new Telemetry({
     names: knownNames,
-    finder: () => (relayLate.mac?.hostHas(NAMES_TOOL) ? findNames : ner),
+    finder: () => (relayLate.mac?.hostHas(NAMES_TOOL) ? findNames : settings.nameModel ? ner : undefined),
     // Names wait while a chat turn runs: redaction never slows the assistant (decision of 2026-12-05).
     busy: () => (late.turns?.busyCount() ?? 0) > 0,
     identity,
@@ -724,7 +736,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     if (!edited || !settings.setupDone) return;
     for (const c of criticalChanges(prev, next)) notify(`settings.json was edited on the server: ${c}.`, "info");
   });
-  const vault = new Vault(db, secrets, events, opts.clock);
+  // The agent's `~` (below): a plain send's ~/ is its home, not the server's.
+  const vault = new Vault(db, secrets, events, opts.clock, opts.home ?? (opts.engineUser ? engineHome(paths) : homedir()));
   const devices = new DeviceRegistry(db, events);
   // A new device is a security signal (design §4): said in the main chat, with Remove in case it wasn't the user.
   // Not during first-run setup, when the user is pairing their own devices.
@@ -1153,7 +1166,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     context: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
     changed: () => publishInfo(),
     binary: opts.localModel?.binary ?? findLlamaServer(),
-    lamqBinary: opts.localModel?.lamqBinary ?? findLamq(),
+    ds4Binary: opts.localModel?.ds4Binary ?? findDs4Server(),
     ...(opts.localModel?.hardware ? { hardware: opts.localModel.hardware } : {}),
     // The Mac app passes its update channel: the Macs on it read that channel's model manifest.
     ...(process.env.KREWBOT_UPDATE_CHANNEL ? { channel: process.env.KREWBOT_UPDATE_CHANNEL } : {}),
@@ -1220,7 +1233,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // The whole private data folder is off-limits to the agent's tools. In the container the user folder
   // (workspace, wiki, skills) sits inside it, so there each private entry is protected by name instead.
   const userInsideData = paths.userDir.startsWith(`${paths.dataDir}/`);
-  const privateEntries = [...protectedPaths, paths.engineState, paths.run, engineWrapperDir(paths), guardPluginDir(paths)];
+  const privateEntries = [
+    ...protectedPaths,
+    paths.engineState,
+    paths.run,
+    engineWrapperDir(paths),
+    guardPluginDir(paths),
+    plainRunDir(paths),
+    opencodeConfigDir(paths),
+  ];
   const policy: CompiledPolicy = buildPolicy({
     home,
     protectedDirs: userInsideData
@@ -1235,6 +1256,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const engineUser = opts.engineUser;
   const claudeExecutable = engineUser ? engineWrapper(paths, engineBinaries.claude, engineUser.name) : engineBinaries.claude;
   const opencodeExecutable = engineUser ? engineWrapper(paths, engineBinaries.opencode, engineUser.name) : engineBinaries.opencode;
+  // Where commands approved on run_outside_sandbox's card run (a folder each): emptied at every start, closed to the
+  // agent's own writes, and with no space in its path (some builds break on a temp folder with one).
+  const crossings = join(home, "Library/Caches/krewbot-crossings");
+  if (onMac) {
+    rmSync(crossings, { recursive: true, force: true });
+    mkdirSync(crossings, { recursive: true, mode: 0o700 });
+  }
   const sandboxPaths: SandboxPaths = {
     home: real(home),
     writable: [real(paths.workspace), real(paths.memory), real(paths.skills), ...storage.map(real)],
@@ -1245,16 +1273,24 @@ export async function startApp(opts: AppOptions): Promise<App> {
       // browser-harness and its Python (uv), for the gate (proof of concept).
       ...(harnessGate.available ? [real(join(home, ".local/share/uv")), real(join(home, ".local/bin"))] : []),
       real(guardPluginDir(paths)),
+      real(plainRunDir(paths)),
+      real(opencodeConfigDir(paths)),
     ],
     protectedPaths,
-    // The sandbox wrappers and the guard plugin: read, never written, in every mode (security audit #8, #65).
-    readOnly: [real(paths.run), real(guardPluginDir(paths))],
+    // The sandbox wrappers, the guard plugin, the plain sends' results and OpenCode's config: read, never written,
+    // in every mode (security audit #8, #65).
+    readOnly: [real(paths.run), real(guardPluginDir(paths)), real(plainRunDir(paths)), real(opencodeConfigDir(paths))],
+    runFolder: real(crossings),
     closedPorts,
   };
   const useSandbox = opts.sandbox ?? process.platform === "darwin";
 
   // ---- engine ----
-  const skills = new Skills(settingsFile, paths.skills, join(paths.engineState, "skills-plugin"));
+  // A skill linked from elsewhere: in the user folder, or the home folder on a Mac.
+  const skills = new Skills(settingsFile, paths.skills, join(paths.engineState, "skills-plugin"), [
+    real(paths.userDir),
+    ...(onMac ? [real(home)] : []),
+  ]);
   const searchLog = new SearchLog(opts.clock);
   // Items' own links from each run's app reads: what a Feed post may link to.
   const appLinks = new AppLinkLog();
@@ -1270,8 +1306,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
       log.warn("couldn't read Claude Code's default model from its logs", { error: String(err) });
     }
   }
+  // Plain vault sends run on the server's side (vault/plain-run.ts), as the engine user where there is one.
+  const plainRuns = new PlainRuns(
+    plainRunDir(paths),
+    engineUser ? { user: engineUser.name, curl: engineUser.curl ?? "/opt/krewbot/bin/vault-curl" } : undefined,
+  );
   const claude = new ClaudeEngine({
+    plainRuns,
     skillsPlugin: skills.exposedDir,
+    skillText: (name) => skills.text(name),
     configDir: join(paths.engineState, "claude"),
     runDir: paths.run,
     executable: claudeExecutable,
@@ -1283,9 +1326,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
   });
   const opencode = new OpenCodeEngine({
+    plainRuns,
     stateDir: join(paths.engineState, "opencode"),
     runDir: paths.run,
     pluginDir: guardPluginDir(paths),
+    configDir: opencodeConfigDir(paths),
     executable: opencodeExecutable,
     skillsPath: skills.exposedSkillsDir,
     provider: () => settings.model.provider,
@@ -1953,6 +1998,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...(opts.exaUrl ? { exaUrl: opts.exaUrl } : {}),
     chatgptSignIn: async () => (await opencode.signIns())[0]?.value,
   });
+  // The tools that answer with a picture aren't offered to a model on this Mac that reads text only.
+  const pictureTools = new Set(["browser_screenshot", "mac_window_screenshot"]);
+  const readsImages = () => settings.model.provider !== "mac-local" || !!localModel.current()?.vision;
+  const forModel = (tools: McpTool[]) =>
+    tools.map((t) => (pictureTools.has(t.name) ? { ...t, available: () => readsImages() && (t.available?.() ?? true) } : t));
   mcp.register(
     ...chatSearchTools(chats),
     ...memoryTools(facts, wiki, chats, approvals, () => {
@@ -1997,25 +2047,27 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...skillTools(skills, new SkillSource({ githubApi: opts.githubApi }), approvals),
     ...vaultTools(vault, chats),
     ...connectorTools(connectors, chats, logos, composio),
-    ...browserTools(
-      browsers,
-      approvals,
-      chats,
-      vault,
-      events,
-      profileChoice,
-      siteLogins,
-      // A server's own browser takes the user's logins from their Mac's Chrome, site by site.
-      (url, chatId) =>
-        !onMac && settingsFile.value.browser?.syncFromMac !== false && browserEngine() !== "your-chrome"
-          ? loginsFromMac(mac, browsers, url, chats.askerOf(chatId))
-          : Promise.resolve(0),
-      chromeSetup,
-      () => (browserEngine() === "your-chrome" ? chromePicker : undefined),
-      harnessGate,
-      macAround,
+    ...forModel(
+      browserTools(
+        browsers,
+        approvals,
+        chats,
+        vault,
+        events,
+        profileChoice,
+        siteLogins,
+        // A server's own browser takes the user's logins from their Mac's Chrome, site by site.
+        (url, chatId) =>
+          !onMac && settingsFile.value.browser?.syncFromMac !== false && browserEngine() !== "your-chrome"
+            ? loginsFromMac(mac, browsers, url, chats.askerOf(chatId))
+            : Promise.resolve(0),
+        chromeSetup,
+        () => (browserEngine() === "your-chrome" ? chromePicker : undefined),
+        harnessGate,
+        macAround,
+      ),
     ),
-    ...macTools(mac, approvals, chats, services.connections, macAccess, macAround, () => settings.assistantName),
+    ...forModel(macTools(mac, approvals, chats, services.connections, macAccess, macAround, () => settings.assistantName)),
     ...setupTools(chats, () => setupDone(services), services),
     ...configureTools(services, { restart: opts.restart }),
     // Only a sandboxed Mac has anything to step outside of.
@@ -2025,6 +2077,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
           sandboxed: () => !fullAccess(),
           guard: () => ({ policy, cwd: paths.workspace }),
           cwd: paths.workspace,
+          runDir: crossings,
           tell: (chatId, text, asker) => void services.turns.sendSystem(chatId, text, { hidden: true, asker }),
           askerOf: (chatId) => chats.askerOf(chatId),
           // Allow once crosses the boundary, not the forbidden list: credential stores stay closed.

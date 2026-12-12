@@ -615,6 +615,8 @@ public final class KrewBotAccount {
             if saved?.oh == s.oh { askRefusal = e }
             throw e
         }
+        // Approved: the status read while waiting was a waiting device's (no assistants' details): read it again.
+        if saved?.chain != nil { try? await refresh() }
     }
 
     /// Check again / Ask again (the waiting screen): the ask under way is dropped and made again, so an approval given

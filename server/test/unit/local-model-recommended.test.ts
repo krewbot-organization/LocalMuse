@@ -101,10 +101,11 @@ interface Mac {
   defer?: boolean;
 }
 let clock = Date.now();
-function mac(dataDir: string, s: Mac, o: { memoryGB?: number; gpuLimitBytes?: number; channel?: string } = {}) {
+function mac(dataDir: string, s: Mac, o: { memoryGB?: number; gpuLimitBytes?: number; channel?: string; noList?: boolean } = {}) {
   const memoryGB = o.memoryGB ?? 64;
   return new LocalModel({
-    builtIn: LIST,
+    // noList: the app as shipped, with no list built in (one is read from the channel's manifest).
+    builtIn: o.noList ? { models: [], tiers: [] } : LIST,
     dataDir,
     runsOn: () => "mac",
     active: () => s.active ?? true,
@@ -191,6 +192,27 @@ describe("Recommended", () => {
     await again.refreshList();
     expect([again.current()?.id, again.info().upgrade, downloads]).toEqual(["a", undefined, ["a.gguf"]]);
     again.stop();
+  });
+
+  test("chosen before any list was read (a fresh install): the first list's pick is followed at once, with its context", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "lm-rec-first-"));
+    // settings.json says Run on this Mac, Recommended; no list yet: consent recorded, nothing to follow.
+    const s: Mac = { model: "", contexts: [] };
+    const lm = mac(dataDir, s, { noList: true });
+    expect([saved(dataDir).mode, saved(dataDir).following]).toEqual(["recommended", undefined]);
+    publish(list("a", [model("a"), model("b")], 131_072));
+    await lm.refreshList();
+    // Followed, not a background "next" pick waiting for 10 quiet minutes; its context set first.
+    expect([lm.current()?.id, saved(dataDir).following?.id, lm.info().upgrade, s.contexts, s.context]).toEqual([
+      "a",
+      "a",
+      undefined,
+      [131_072],
+      131_072,
+    ]);
+    expect(await call(lm)).toContain("Hello from the Mac.");
+    expect(downloads).toEqual(["a.gguf"]);
+    lm.stop();
   });
 
   test("catalog.json unreadable: a pick already on this Mac is kept, not the list's", () => {

@@ -24,6 +24,7 @@ function failTurn(error: object): TurnOutcome | undefined {
     stateDir: join(dir, "state"),
     runDir: join(dir, "run"),
     pluginDir: join(dir, "plugin"),
+    configDir: join(dir, "opencode-config"),
     executable: "/usr/bin/false",
     provider: () => "opencode-free",
     fastModel: () => undefined,

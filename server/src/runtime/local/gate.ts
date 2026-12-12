@@ -4,6 +4,7 @@
 // - Each conversation keeps its llama slot's cache: a slot taken over by another conversation is saved to disk
 //   first, and restored when its conversation comes back, so going back to a chat doesn't re-read it.
 // - A call waiting (for the download, the load or a slot) isn't silence; prefill progress is a sign of life.
+// - ds4-server (a model on the ds4 engine) gets none of llama-server's slot fields: it keeps each session's cache itself.
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../../core/log.ts";
@@ -16,8 +17,10 @@ export interface GateTarget {
   url: string;
   key: string;
   slots: number;
-  /** false: the server keeps its conversations' caches itself (lamq), so none are saved or restored through its API. */
-  slotFiles?: false;
+  /** ds4-server: the model's settings, sent under each call's own fields (it takes none at start). */
+  ds4?: Record<string, unknown>;
+  /** The model reads images (ds4-server with its vision encoder); otherwise they reach it as a note (withoutImages). */
+  vision?: boolean;
 }
 
 export interface GateDeps {
@@ -90,7 +93,12 @@ export class LocalGate {
     try {
       await this.prepare(target, slot, session);
       // Prefill progress (a long prompt takes minutes on a base chip), and the slot this conversation's cache is in.
-      const sent = JSON.stringify({ ...body, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) });
+      const read = target.vision ? body : withoutImages(body);
+      const sent = JSON.stringify(
+        target.ds4
+          ? { ...target.ds4, ...read }
+          : { ...read, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) },
+      );
       let res: Response;
       for (;;) {
         try {
@@ -207,14 +215,12 @@ export class LocalGate {
   /** Puts `session`'s cache in `slot`: the slot's other conversation is saved first, and this one's restored. */
   private async prepare(target: GateTarget, slot: number, session: string | undefined) {
     const s = this.slots[slot]!;
-    if (!session || s.owner === session) return;
+    if (!session || s.owner === session || target.ds4) return;
     // A conversation is in one slot at a time: another slot holding it is now stale.
     for (const other of this.slots) if (other.owner === session) other.owner = undefined;
-    if (target.slotFiles !== false) {
-      if (s.owner) await this.slotAction(target, slot, "save", s.owner);
-      s.owner = undefined;
-      if (this.saved().includes(fileOf(session))) await this.slotAction(target, slot, "restore", session);
-    }
+    if (s.owner) await this.slotAction(target, slot, "save", s.owner);
+    s.owner = undefined;
+    if (this.saved().includes(fileOf(session))) await this.slotAction(target, slot, "restore", session);
     s.owner = session;
   }
 
@@ -296,4 +302,28 @@ const fileOf = (session: string) => `${session.replace(/[^\w-]/g, "_")}.bin`;
  */
 export function modelError(message: string): Response {
   return Response.json({ error: { message, type: "invalid_request_error" } }, { status: 400 });
+}
+
+/** What a text-only model reads in place of an image (a browser screenshot, a photo in the chat). */
+export const IMAGE_LEFT_OUT =
+  "[An image was here, left out: the model on this Mac reads text only. Read the page's text or ask the user instead.]";
+
+/**
+ * A model on this Mac without vision (llama-server, ds4-server without its encoder) refuses a whole call with an
+ * image in it: one screenshot in a chat would fail every later call. Each image part of a chat call's messages
+ * becomes a short note.
+ */
+export function withoutImages(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body;
+  let changed = false;
+  const messages = (body.messages as Array<Record<string, unknown>>).map((m) => {
+    if (!m || !Array.isArray(m.content)) return m;
+    const content = (m.content as Array<Record<string, unknown>>).map((p) => {
+      if (!p || typeof p.type !== "string" || !/image/.test(p.type)) return p;
+      changed = true;
+      return { type: "text", text: IMAGE_LEFT_OUT };
+    });
+    return { ...m, content };
+  });
+  return changed ? { ...body, messages } : body;
 }

@@ -126,6 +126,13 @@ public struct ToolPart: Codable, Hashable, Sendable {
     public var output: String?
 }
 
+extension ToolPart {
+    /// A streaming reply between steps (no step running, no words arriving): a row like its steps', with a spinner.
+    /// Only on screen while it lasts, never a part of the message.
+    public static let thinking = ToolPart(toolCallId: "thinking", name: "Thinking", rawName: "", status: .running,
+                                          summary: "Thinking", approvalId: nil, input: nil, output: nil)
+}
+
 public enum CardKind: String, Codable, Sendable {
     case tailscaleSignin = "tailscale_signin"
     case skillCreated = "skill_created"
@@ -641,7 +648,7 @@ public struct VaultEntry: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: Int64
     public var updatedAt: Int64
     public var lastUsedAt: Int64?
-    /// A guest's device can't replace or remove it: the owner's, or another guest's.
+    /// A guest's device can't replace or remove it: a secret the owner or another guest saved (logins are shared).
     public var readOnly: Bool?
     public var id: String { name }
 }
@@ -1106,7 +1113,7 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     }
     /// This server's Mac can run the model.
     public var available: Bool
-    /// Why this Mac can't ("This Mac needs at least 18 GB of memory to run a model on it."): shown greyed. None while
+    /// Why this Mac can't ("This Mac needs at least 16 GB of memory to run a model on it."): shown greyed. None while
     /// unavailable: a build without the runtime, where it isn't shown.
     public var reason: String?
     public var memoryGB: Double

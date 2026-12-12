@@ -137,7 +137,13 @@ switch (command) {
       // Tests only: send model calls to a fake provider (container/smoke.ts).
       ...(process.env.KREWBOT_MODEL_UPSTREAM ? { modelUpstream: process.env.KREWBOT_MODEL_UPSTREAM } : {}),
       ...(process.env.KREWBOT_ENGINE_USER
-        ? { engineUser: { name: process.env.KREWBOT_ENGINE_USER, gid: Number(process.env.KREWBOT_SHARED_GID) } }
+        ? {
+            engineUser: {
+              name: process.env.KREWBOT_ENGINE_USER,
+              gid: Number(process.env.KREWBOT_SHARED_GID),
+              ...(process.env.KREWBOT_VAULT_CURL ? { curl: process.env.KREWBOT_VAULT_CURL } : {}),
+            },
+          }
         : {}),
       // A migration target checking its copy: no device listeners besides the internal one.
       ...(standby

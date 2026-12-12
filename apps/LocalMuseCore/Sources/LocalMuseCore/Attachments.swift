@@ -2,6 +2,27 @@
 // the relay, on file channels instead (Relay/ChannelFiles.swift).
 import Foundation
 
+/// Where a file the server named is written in a folder of the app's: the name's last path component only, its
+/// leading dots dropped (".zshrc" is saved as "zshrc"; nothing left: "file"), never `.` or `..`, and never outside the
+/// folder (a server's "../../Library/LaunchAgents/x.plist" can't land there). The same rule as the server's own names
+/// (attachment-store's sanitizeName).
+public enum ServerFileName {
+    public struct Refused: LocalizedError {
+        public var errorDescription: String? { "That file's name can't be saved on this device." }
+    }
+
+    public static func url(_ name: String, in folder: URL) throws -> URL {
+        let last = (name as NSString).lastPathComponent
+        guard last != ".", last != "..", !last.contains("/") else { throw Refused() }
+        let stripped = String(last.drop { $0 == "." })
+        let saved = stripped.isEmpty ? "file" : stripped
+        let url = folder.appendingPathComponent(saved, isDirectory: false).standardizedFileURL
+        // Standardized on both sides (not symlink-resolved): the temp folder is /var/…, which is /private/var/….
+        guard url.deletingLastPathComponent().path == folder.standardizedFileURL.path else { throw Refused() }
+        return url
+    }
+}
+
 public enum AttachmentUploader {
     public static let maxBytes = 25 * 1024 * 1024
 

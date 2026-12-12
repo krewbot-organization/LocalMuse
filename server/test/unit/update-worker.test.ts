@@ -5,7 +5,12 @@ import { join } from "node:path";
 
 type Worker = { fetch(request: Request, env: unknown): Promise<Response> };
 const worker = ((await import(join(import.meta.dir, "../../../updates/worker.js"))) as { default: Worker }).default;
-const bucket = new Map<string, string>([["models/llm/dev/manifest.json", "{}"]]);
+const DS4 = "ds4/68112aaa8-0123abcde/ds4-server-macos-arm64.tar.gz";
+const bucket = new Map<string, string>([
+  ["models/llm/dev/manifest.json", "{}"],
+  [DS4, "tgz"],
+  ["ds4/latest/ds4-server-macos-arm64.tar.gz", "tgz"],
+]);
 const object = (key: string) => {
   const body = bucket.get(key);
   if (body === undefined) return null;
@@ -29,4 +34,14 @@ test("a channel's model manifest is served briefly cached; an unknown key isn't 
   expect([res.status, res.headers.get("cache-control"), await res.text()]).toEqual([200, "public, max-age=300", "{}"]);
   expect((await get("/models/llm/nightly/manifest.json")).status).toBe(404);
   expect((await get("/uploads/llm/1-1/a.gguf")).status).toBe(404);
+});
+
+test("a ds4-server build is served as a fixed gzip; any other ds4 key isn't", async () => {
+  const res = await get(`/${DS4}`);
+  expect([res.status, res.headers.get("content-type"), res.headers.get("cache-control")]).toEqual([
+    200,
+    "application/gzip",
+    "public, max-age=31536000, immutable",
+  ]);
+  expect((await get("/ds4/latest/ds4-server-macos-arm64.tar.gz")).status).toBe(404);
 });

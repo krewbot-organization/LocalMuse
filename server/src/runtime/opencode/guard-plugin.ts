@@ -33,6 +33,20 @@ const ask = async (path, body) => {
 // shell hook has no call id: it finds them by the command KrewBot rewrote, first come first served.
 const pending = new Map();
 const masks = new Map();
+// A plain vault send runs on KrewBot's side: the shell runs the command that prints its result in place of the
+// agent's curl, which stays the call's own (what the model and the app see). Found by the agent's command, first come
+// first served; a call that never reached the shell takes its own back.
+const runs = new Map();
+const queued = new Map();
+const unqueue = (id) => {
+  const q = queued.get(id);
+  if (!q) return;
+  queued.delete(id);
+  const list = runs.get(q.command) || [];
+  const i = list.indexOf(q.run);
+  if (i !== -1) list.splice(i, 1);
+  if (!list.length) runs.delete(q.command);
+};
 const hide = (v, mask) => {
   if (typeof v === "string") {
     for (const m of [...mask].sort((a, b) => b.length - a.length)) v = v.split(m).join("••••");
@@ -67,6 +81,12 @@ export default {
       }
       if (!verdict.allow) throw new Error(verdict.reason || "Blocked by KrewBot");
       const input = e.input && typeof e.input === "object" ? e.input : {};
+      if (typeof verdict.run === "string" && typeof input.command === "string") {
+        const list = runs.get(input.command) || [];
+        list.push(verdict.run);
+        runs.set(input.command, list);
+        queued.set(e.id, { command: input.command, run: verdict.run });
+      }
       if (typeof verdict.command === "string") input.command = verdict.command;
       if (verdict.env) {
         const queue = pending.get(input.command) || [];
@@ -77,12 +97,21 @@ export default {
       e.input = input;
     });
     await ctx.shell.hook("create.before", (e) => {
+      const list = runs.get(e.command);
+      if (list) {
+        const run = list.shift();
+        if (!list.length) runs.delete(e.command);
+        for (const [id, q] of queued) if (q.run === run) queued.delete(id);
+        e.command = run;
+        return;
+      }
       const queue = pending.get(e.command);
       if (!queue) return;
       Object.assign(e.env, queue.shift());
       if (!queue.length) pending.delete(e.command);
     });
     await ctx.tool.hook("execute.after", async (e) => {
+      unqueue(e.id);
       if (e.status !== "completed") return;
       const mask = masks.get(e.id);
       if (mask) {

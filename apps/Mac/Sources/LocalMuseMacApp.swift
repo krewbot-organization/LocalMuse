@@ -74,6 +74,7 @@ final class AppModel {
         }
         keepAwake.start()
         quickAsk.install()
+        watchAppLock()
         observeServer()
         // The assistants this Mac is paired with, whichever the mode; the built-in Tailscale only for one on a
         // tailnet (decisions of 2026-11-12: the relay reaches the rest from anywhere).
@@ -84,6 +85,23 @@ final class AppModel {
         // A first launch runs the assistant on this Mac (decisions of 2026-11-14): the Host / Connect choice
         // isn't shown for now. Connect mode stays reachable from Settings and from a pairing link.
         if let mode { begin(mode) } else { choose(.host) }
+    }
+
+    /// The app lock's time on the Mac runs also with no window open (Quick Ask still opens): from the window closing
+    /// (the window's own onDisappear), or another app coming in front while no window shows, until KrewBot is in
+    /// front again. With the window showing, its scene phase times it, as before.
+    private func watchAppLock() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                // The main window (not Quick Ask's panel or the menu bar's), on screen.
+                let windowShows = NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized && $0.canBecomeMain && !($0 is NSPanel) }
+                if !windowShows { self?.session?.appLockLeft() }
+            }
+        }
+        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.session?.appLockReturned() }
+        }
     }
 
     /// The KrewBot account, as on the iPhone: joins put assistants in the rail, leaving
@@ -477,6 +495,8 @@ struct LocalMuseMacApp: App {
             }
             // The launch animation, once each time the app starts.
             .launchSplash()
+            // The window closed: the app lock's time starts (Quick Ask locks again after it).
+            .onDisappear { model.session?.appLockLeft() }
             .onOpenURL { url in
                 // A friend invite (friends.md): the main screen asks, then adds the friend, once connected.
                 if url.scheme == "krewbot", url.host == "friend-ask" {

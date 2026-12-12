@@ -55,13 +55,11 @@ describe("reading a manifest", () => {
         schema: 1,
         comment: "ignored",
         models: [
-          { ...model("a"), flags: "--n-gpu-layers 0" },
+          { ...model("a"), flags: "--n-gpu-layers 0", backend: "other" },
           model("b", { minApp: "9.0.0" }),
           model("c", { file: "../evil.gguf" }),
           model("d", { reasoning: "on" as "off" }),
           model("a"),
-          // An engine this app doesn't know is never run on another one.
-          model("e", { engine: "other" as "lamq" }),
         ],
         tiers: [
           { minMemoryGB: 64, model: "b" },
@@ -77,7 +75,6 @@ describe("reading a manifest", () => {
       "models[2] (c): file: one plain .gguf file name",
       'models[3] (d): reasoning: "off" or left out',
       "models[4] (a): id listed twice",
-      'models[5] (e): engine: "lamq" or left out',
       "tiers[2]: c isn't a listed model",
     ]);
     // b's tier stays: a Mac on it falls back to a smaller tier's pick (recommended() only uses listed models).
@@ -165,6 +162,38 @@ describe("reading a manifest", () => {
     ]);
   });
 
+  test("a model's engine: llama (the default) or ds4, with ds4's MTP setting; another engine leaves the model out", () => {
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { engine: "ds4", settings: { mtp: true, temperature: 1 } }),
+          model("b", { engine: "llama" as never }),
+          model("c", { engine: "vllm" as never }),
+          model("d", { engine: "ds4", settings: { mtp: "yes" as never } }),
+        ],
+        tiers: [],
+      },
+      "1.2.0",
+    );
+    expect(list!.models.map((m) => [m.id, m.engine, m.settings])).toEqual([
+      ["a", "ds4", { mtp: true, temperature: 1 }],
+      ["b", undefined, undefined],
+    ]);
+    expect(problems).toEqual(['models[2] (c): engine: "llama" or "ds4"', "models[3] (d): settings.mtp: true or false"]);
+  });
+
+  test("gpuBytes: the weights in GPU memory when less than the file (ds4's on-disk tables), in the fit check", () => {
+    const { list, problems } = parseManifest(
+      { schema: 1, models: [model("a", { engine: "ds4", gpuBytes: 400 }), model("b", { gpuBytes: -1 })], tiers: [] },
+      "1.2.0",
+    );
+    const a = list!.models[0]!;
+    const hw = { appleSilicon: true, memoryGB: 96, gpuLimitBytes: 400 + 2 * (a.bytesPerToken ?? BYTES_PER_TOKEN) };
+    expect([a.gpuBytes, a.sizeBytes > 400, fits(a, hw, 1), fits({ ...a, gpuBytes: undefined }, hw, 1)]).toEqual([400, true, true, false]);
+    expect(problems).toEqual(["models[1] (b): gpuBytes: a whole number of bytes"]);
+  });
+
   test("a split model: its parts in order, named as llama-server finds them, each file once across the list", () => {
     const part = (file: string, more = {}) => ({ file, sha256: "b".repeat(64), sizeBytes: 500, ...more });
     const { list, problems } = parseManifest(
@@ -205,37 +234,159 @@ describe("reading a manifest", () => {
     for (const m of BUILT_IN.models.filter((x) => x.parts)) expect(compareVersions(m.minApp!, "1.2.6")).toBe(1);
   });
 
-  test("a lamq model: tar files named freely, unpacked into one folder; its table can stay off the GPU", () => {
-    const part = (file: string, more = {}) => ({ file, sha256: "b".repeat(64), sizeBytes: 500, ...more });
+  test("an MTP draft model and llama-server's tuning: known keys only, each in range; a draft counts on disk and in the fit", () => {
+    const draft = (more = {}) => ({ file: "mtp-a.gguf", sha256: "c".repeat(64), sizeBytes: 200, bytesPerToken: 64, ...more });
+    const tuning = { draftMax: 6, draftPMin: 0.7, draftCacheType: "q4_0", ubatch: 64 } as const;
     const { list, problems } = parseManifest(
       {
         schema: 1,
         models: [
-          model("q", { engine: "lamq", file: "q.tar", parts: [part("q-table.tar", { gpu: false })] }),
-          model("r", { engine: "lamq", file: "r.tar" }),
-          model("s", { engine: "lamq", file: "s.gguf" }),
-          model("t", { file: "t.tar" }),
-          model("u", { engine: "mlx" as "lamq", file: "u.tar" }),
-          model("v", { engine: "lamq", file: "v.tar", parts: [part("v.tar")] }),
-          model("w", { engine: "lamq", file: "w.tar", parts: [part("../w.tar")] }),
+          model("a", { draft: { ...draft(), source: "ignored" } as never, settings: tuning }),
+          model("b", { draft: draft({ file: "../x.gguf" }) }),
+          model("c", { draft: draft({ bytesPerToken: 0 }) }),
+          model("d", { draft: draft() }),
+          model("e", { engine: "ds4", draft: draft({ file: "mtp-e.gguf" }) }),
+          model("f", { settings: { draftMax: 17 } }),
+          model("g", { settings: { draftPMin: 1.5 } }),
+          model("h", { settings: { draftCacheType: "q5_1" as never } }),
+          model("i", { settings: { ubatch: 96 } }),
+          model("j", { settings: { ubatch: 8192 } }),
+          model("k", { draft: draft({ file: "k.gguf" }) }),
         ],
         tiers: [],
       },
-      "1.3.0",
+      "1.2.0",
     );
-    expect(list!.models.map((m) => [m.id, m.engine, m.parts?.map((p) => p.file)])).toEqual([
-      ["q", "lamq", ["q-table.tar"]],
-      ["r", "lamq", undefined],
-    ]);
-    const [q] = list!.models;
-    const hw = { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 1000 + 2 * (q!.bytesPerToken ?? BYTES_PER_TOKEN) };
-    expect([totalBytes(q!), fits(q!, hw, 1)]).toEqual([1500, true]);
+    expect(list!.models.map((m) => [m.id, m.draft, m.settings])).toEqual([["a", draft(), tuning]]);
     expect(problems).toEqual([
-      "models[2] (s): file: one plain .tar file name",
-      "models[3] (t): file: one plain .gguf file name",
-      'models[4] (u): engine: "lamq" or left out',
-      "models[5] (v): parts[0].file: another plain .tar file name",
-      "models[6] (w): parts[0].file: another plain .tar file name",
+      "models[1] (b): draft.file: one plain .gguf file name",
+      "models[2] (c): draft.bytesPerToken: a whole number from 1 to 10000000",
+      "models[3] (d): file: another entry has it",
+      "models[4] (e): draft: llama-server models only (ds4 has settings.mtp)",
+      "models[5] (f): settings.draftMax: a whole number from 1 to 16",
+      "models[6] (g): settings.draftPMin: a number from 0 to 1",
+      'models[7] (h): settings.draftCacheType: "f16", "q8_0" or "q4_0"',
+      "models[8] (i): settings.ubatch: a power of two from 32 to 4096",
+      "models[9] (j): settings.ubatch: a power of two from 32 to 4096",
+      "models[10] (k): draft.file: the model's own file",
+    ]);
+    // The draft's weights, and its KV for each slot's tokens at q4_0 (18 bytes per 32 values, f16's 64): 64 x 18/64 = 18.
+    const a = list!.models[0]!;
+    const room = 1000 + 200 + 2 * (BYTES_PER_TOKEN + 18);
+    expect([totalBytes(a), fits(a, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room }, 1)]).toEqual([1200, true]);
+    expect(fits(a, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room - 1 }, 1)).toBe(false);
+    // At f16 its KV is whole: the same room no longer fits.
+    expect(fits({ ...a, settings: {} }, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room }, 1)).toBe(false);
+  });
+
+  test("a ds4 model's vision encoder: one plain file, ds4 models only, not its own file; it counts on disk", () => {
+    const vision = (more = {}) => ({ file: "mmproj-a.gguf", sha256: "d".repeat(64), sizeBytes: 300, ...more });
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { engine: "ds4", vision: { ...vision(), source: "ignored" } as never }),
+          model("b", { engine: "ds4", vision: vision({ file: "../x.gguf" }) }),
+          model("c", { engine: "ds4", vision: vision({ file: "mmproj-c.gguf", sha256: "D".repeat(64) }) }),
+          model("d", { vision: vision({ file: "mmproj-d.gguf" }) }),
+          model("e", { engine: "ds4", vision: vision({ file: "e.gguf" }) }),
+        ],
+        tiers: [],
+      },
+      "1.2.0",
+    );
+    expect(list!.models.map((m) => [m.id, m.vision])).toEqual([["a", vision()]]);
+    expect(problems).toEqual([
+      "models[1] (b): vision.file: one plain .gguf file name",
+      "models[2] (c): vision.sha256: 64 lowercase hex digits",
+      "models[3] (d): vision: ds4-server models only",
+      "models[4] (e): vision.file: the model's own file",
+    ]);
+    expect(totalBytes(list!.models[0]!)).toBe(1300);
+  });
+
+  test("an entry with a draft and tuning, shaped for older apps: its minApp skips it there, cleanly; its tier falls back", () => {
+    // Apps up to 1.2.12 read only the fields they know: without minApp they'd run it with no draft and their own ubatch.
+    const qwen = model("qwen4-mtp", {
+      file: "q-00001-of-00002.gguf",
+      parts: [{ file: "q-00002-of-00002.gguf", sha256: "b".repeat(64), sizeBytes: 500, gpu: false }],
+      draft: { file: "mtp-q.gguf", sha256: "c".repeat(64), sizeBytes: 200, bytesPerToken: 64 },
+      settings: { reasoning: "on", draftMax: 6, draftPMin: 0.7, draftCacheType: "q4_0", ubatch: 64 },
+      minApp: "1.2.13",
+    });
+    const raw = {
+      schema: 1,
+      models: [model("old"), qwen],
+      tiers: [
+        { minMemoryGB: 32, model: "old" },
+        { minMemoryGB: 48, model: "qwen4-mtp" },
+      ],
+      recommended: [{ minMemoryGB: 48, model: "qwen4-mtp", context: 131_072 }],
+    };
+    const older = parseManifest(raw, "1.2.12");
+    expect([older.problems, older.skipped, older.list!.models.map((m) => m.id)]).toEqual([[], ["qwen4-mtp"], ["old"]]);
+    expect(parseManifest(raw, "1.2.13-dev.1").skipped).toEqual(["qwen4-mtp"]);
+    const now = parseManifest(raw, "1.2.13");
+    expect([now.problems, now.skipped, now.list!.models[1]!.draft?.file]).toEqual([[], [], "mtp-q.gguf"]);
+  });
+
+  test("cpuMoeLayers: a whole number from 1 to 128; an entry with it needs a minApp of 1.2.16, which older apps skip", () => {
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { settings: { cpuMoeLayers: 12 } }),
+          model("b", { settings: { cpuMoeLayers: 0 } }),
+          model("c", { settings: { cpuMoeLayers: 129 } }),
+          model("d", { settings: { cpuMoeLayers: 2.5 } }),
+          model("e", { settings: { cpuMoeLayers: "4" as never } }),
+          model("f", { settings: { cpuMoeLayers: 1 } }),
+          model("g", { settings: { cpuMoeLayers: 128 } }),
+        ],
+        tiers: [],
+      },
+      "1.2.16",
+    );
+    expect(list!.models.map((m) => [m.id, m.settings])).toEqual([
+      ["a", { cpuMoeLayers: 12 }],
+      ["f", { cpuMoeLayers: 1 }],
+      ["g", { cpuMoeLayers: 128 }],
+    ]);
+    const why = "settings.cpuMoeLayers: a whole number from 1 to 128";
+    expect(problems).toEqual([`models[1] (b): ${why}`, `models[2] (c): ${why}`, `models[3] (d): ${why}`, `models[4] (e): ${why}`]);
+    // Apps up to 1.2.15 ignore it and would put every layer on the GPU: its minApp leaves it out there.
+    const raw = { schema: 1, models: [model("old"), model("moe", { settings: { cpuMoeLayers: 12 }, minApp: "1.2.16" })], tiers: [] };
+    expect(parseManifest(raw, "1.2.15").skipped).toEqual(["moe"]);
+    expect(parseManifest(raw, "1.2.16").skipped).toEqual([]);
+  });
+
+  test("byMemory: placements above the model's own minimum, llama-server only; older apps ignore it", () => {
+    const placements = [
+      { minMemoryGB: 18, cpuMoeLayers: 14, gpuBytes: 9_600_000_000 },
+      { minMemoryGB: 24, cpuMoeLayers: 0 },
+    ];
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { minMemoryGB: 16, settings: { cpuMoeLayers: 20 }, byMemory: placements }),
+          model("b", { minMemoryGB: 16, byMemory: [{ minMemoryGB: 16, cpuMoeLayers: 0 }] }),
+          model("c", { minMemoryGB: 16, byMemory: [{ minMemoryGB: 24, cpuMoeLayers: 129 }] }),
+          model("d", { minMemoryGB: 16, byMemory: [placements[1]!, placements[1]!] }),
+          model("e", { minMemoryGB: 16, byMemory: [] }),
+          model("f", { minMemoryGB: 16, engine: "ds4", byMemory: [placements[1]!] }),
+        ],
+        tiers: [],
+      },
+      "1.2.17",
+    );
+    expect(list!.models.map((m) => [m.id, m.byMemory])).toEqual([["a", placements]]);
+    expect(problems).toEqual([
+      "models[1] (b): byMemory: each minMemoryGB a whole number of GB above the model's",
+      "models[2] (c): byMemory: each cpuMoeLayers a whole number from 0 to 128",
+      "models[3] (d): byMemory: 24 GB listed twice",
+      "models[4] (e): byMemory: a list of 1 to 8 placements",
+      "models[5] (f): byMemory: llama-server models only",
     ]);
   });
 
@@ -367,7 +518,7 @@ describe("the list on a Mac", () => {
   function mac(
     dataDir: string,
     settings: { model?: string; active?: boolean; context?: number },
-    o: { version?: string; channel?: string; memoryGB?: number; appleSilicon?: boolean; lamq?: boolean } = {},
+    o: { version?: string; channel?: string; memoryGB?: number; appleSilicon?: boolean } = {},
   ) {
     const memoryGB = o.memoryGB ?? 64;
     return new LocalModel({
@@ -381,7 +532,6 @@ describe("the list on a Mac", () => {
       context: () => settings.context ?? 65_536,
       changed() {},
       binary: "/bin/true",
-      ...(o.lamq ? { lamqBinary: "/bin/true" } : {}),
       hardware: { appleSilicon: o.appleSilicon ?? true, memoryGB, gpuLimitBytes: gpuLimit(memoryGB * GB) },
       first: () => false,
       activity() {},
@@ -394,27 +544,6 @@ describe("the list on a Mac", () => {
     mkdirSync(join(dataDir, "models"), { recursive: true });
     writeFileSync(join(dataDir, "models", `${id}.gguf`), "w");
   };
-
-  test("a lamq model is offered and picked only by a build that has lamq; one without falls back to the next pick", async () => {
-    const list = {
-      schema: 1,
-      models: [model("small"), model("big", { engine: "lamq", file: "big.tar" })],
-      tiers: [
-        { minMemoryGB: 32, model: "small" },
-        { minMemoryGB: 48, model: "big" },
-      ],
-    };
-    const ids = async (lamq: boolean) => {
-      publish(list);
-      const lm = mac(mkdtempSync(join(tmpdir(), "lm-lamq-")), { active: false }, { lamq });
-      await lm.refreshList();
-      const r = [lm.info().models.map((m) => m.id), lm.info().recommended];
-      lm.stop();
-      return r;
-    };
-    expect(await ids(true)).toEqual([["small", "big"], "big"]);
-    expect(await ids(false)).toEqual([["small"], "small"]);
-  });
 
   test("unread or unsigned: the list it started with; a signed one replaces it and is kept for the next launch offline", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-manifest-"));
@@ -679,7 +808,7 @@ describe("a published list can't be replayed, swapped or used to download unaske
     lm.stop();
   });
 
-  test("a split model: every part downloads (the first last), each is checked before a load, Delete removes them all", async () => {
+  test("a split model: every part and its draft download (the first last), each is checked before a load, Delete removes them all", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-split-"));
     const dir = join(dataDir, "models");
     const hash = (name: string) => createHash("sha256").update(name).digest("hex");
@@ -689,6 +818,7 @@ describe("a published list can't be replayed, swapped or used to download unaske
       sha256: hash(one),
       sizeBytes: one.length,
       parts: [two, three].map((file) => ({ file, sha256: hash(file), sizeBytes: file.length })),
+      draft: { file: "mtp-s.gguf", sha256: hash("mtp-s.gguf"), sizeBytes: "mtp-s.gguf".length, bytesPerToken: 64 },
     });
     publish(list("s", split), { channel: "dev", serial: 1 });
     const settings = { model: "s", active: false };
@@ -697,19 +827,20 @@ describe("a published list can't be replayed, swapped or used to download unaske
     before.stop();
     settings.active = true;
     const lm = mac(dataDir, settings);
-    // Sizes and the fit check count every part.
-    expect(lm.info().models.find((m) => m.id === "s")?.sizeBytes).toBe(one.length + two.length + three.length);
+    const draft = "mtp-s.gguf";
+    // Sizes and the fit check count every part and the draft.
+    expect(lm.info().models.find((m) => m.id === "s")?.sizeBytes).toBe(one.length + two.length + three.length + draft.length);
     await error(lm.ready());
-    expect([weights, [one, two, three].map((f) => existsSync(join(dir, f)))]).toEqual([3, [true, true, true]]);
+    expect([weights, [one, two, three, draft].map((f) => existsSync(join(dir, f)))]).toEqual([4, [true, true, true, true]]);
     // A damaged part: it and the first file go (so the model counts as not downloaded); it never loads.
     writeFileSync(join(dir, three), "changed");
     expect(await error(lm.ready())).toContain("damaged");
-    expect([one, two, three].map((f) => existsSync(join(dir, f)))).toEqual([false, true, false]);
+    expect([one, two, three, draft].map((f) => existsSync(join(dir, f)))).toEqual([false, true, false, true]);
     // Delete removes every part and part file.
     writeFileSync(join(dir, `${three}.part`), "x");
     settings.active = false;
     await lm.delete("s");
-    expect(readdirSync(dir).filter((f) => f.startsWith("s-"))).toEqual([]);
+    expect(readdirSync(dir).filter((f) => f.startsWith("s-") || f === draft)).toEqual([]);
     lm.stop();
   });
 

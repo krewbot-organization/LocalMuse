@@ -128,15 +128,20 @@ export class RelayGate implements Gate {
     return sign("lm-pass", { aid: this.d.identity.id, did, iat: now, exp: now + PASS_SECONDS }, this.d.identity);
   }
 
-  async admit(did: string, credential: Credential, nowSeconds: number): Promise<Admission> {
+  /**
+   * `peer`: a friend's assistant dialing: only a friend's pass or a friend invite's
+   * ticket lets it in, never a device's pass, QR ticket or join. Without it (a relay that doesn't say), as before.
+   */
+  async admit(did: string, credential: Credential, nowSeconds: number, peer?: "assistant"): Promise<Admission> {
     const aid = this.d.identity.id;
+    if (peer && "join" in credential) return { ok: false, code: "rejected" };
     if ("pass" in credential) {
       const { claims } = await verify("lm-pass", credential.pass, { now: nowSeconds, id: aid, expiredGraceSeconds: PASS_GRACE_SECONDS });
       if (claims.aid !== aid || claims.did !== did || typeof claims.exp !== "number") return { ok: false, code: "bad_pass" };
       const device = this.d.devices.byDid(did);
       // Signed by us but the device is gone (removed, or this server's data was reset): it must pair again.
       // A friend's assistant holds a pass the same way, until it's unfriended or blocked.
-      if ((!device || device.removed) && !this.d.isFriend?.(did)) return { ok: false, code: "unknown_device" };
+      if ((!device || device.removed || peer) && !this.d.isFriend?.(did)) return { ok: false, code: "unknown_device" };
       // Expired, within the grace: let in to renew it, and nothing else (sessions.ts). We decide this
       // ourselves; the relay's passExpired only says why it let the pass through.
       return claims.exp <= nowSeconds ? { ok: true, renew: true } : { ok: true };
@@ -157,6 +162,7 @@ export class RelayGate implements Gate {
     const { claims } = await verify("lm-ticket", credential.ticket, { now: nowSeconds, id: aid });
     if (claims.aid !== aid || typeof claims.jti !== "string") return { ok: false, code: "bad_pass" };
     const jti = claims.jti;
+    if (peer && !jti.startsWith(FRIEND_TICKET_PREFIX)) return { ok: false, code: "rejected" };
     // Counts a try; the ticket is spent only by a hello with the right secret (redeemTicket).
     const tried = this.d.db
       .query(

@@ -14,6 +14,10 @@ public enum VoiceModelSet {
     /// Where the copy is served (the update server's `models/` folder, docs/releasing.md).
     public static let base = URL(string: "https://krewbot-updates.threenineosevenllc.workers.dev/models/")!
 
+    /// The SHA-256 of this set's manifest as served (its copy: updates/models/<version>/manifest.json). A manifest
+    /// that hashes otherwise isn't used: a new set ships with an app release that pins it.
+    public static let manifestSHA256 = "0fbb23ed1c7b36e0874dbe9d4e4adfeeb68ca47000c8112c0a83b769fe0225f6"
+
     /// The manifest of this set: every file's path, size and SHA-256.
     public static var manifestURL: URL { base.appendingPathComponent(version).appendingPathComponent("manifest.json") }
 

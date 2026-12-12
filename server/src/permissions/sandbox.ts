@@ -16,6 +16,8 @@ export interface SandboxPaths {
    * the sandbox wrappers and profiles are, and the OpenCode guard plugin's folder.
    */
   readOnly?: string[];
+  /** Where commands approved on run_outside_sandbox's card run: only those commands write there. */
+  runFolder?: string;
   /**
    * Ports the agent may not connect to, on any address: Chrome's DevTools (KrewBot's, and the user's Chrome on
    * 9222), where a connection drives the browser with no card (security review 2026-11-25).
@@ -51,7 +53,7 @@ ${PERSISTENCE}
 (deny file-read* file-write*
   ${FULL_ACCESS_CLOSED.map((rel) => `(${FILES.has(rel) ? "literal" : "subpath"} ${q(`${p.home}/${rel}`)})`).join(" ")})
 (deny file-write*
-  ${INSTALL_FOLDERS.map((d) => `(subpath ${q(d)})`).join(" ")})
+  ${[...INSTALL_FOLDERS, ...(p.runFolder ? [p.runFolder] : [])].map((d) => `(subpath ${q(d)})`).join(" ")})
 ${protectedRules(p)}
 `;
 }
@@ -182,11 +184,10 @@ ${protectedRules(p)}
  * cache. shortcut: the GPU rules are from Metal's documented needs, not yet watched on an Apple Silicon Mac; if
  * llama-server can't reach the GPU there, its log names the denied operation to add.
  */
-export function modelServerProfile(p: { bins: string[]; models: string; slots: string }): string {
-  const bins = p.bins.map((b) => `(subpath ${q(b)})`).join(" ");
+export function modelServerProfile(p: { binDir: string; models: string; slots: string }): string {
   return `(version 1)
 (deny default)
-(allow process-exec ${bins})
+(allow process-exec (subpath ${q(p.binDir)}))
 (allow signal (target self))
 (allow sysctl-read)
 (allow file-read-metadata)
@@ -194,7 +195,7 @@ export function modelServerProfile(p: { bins: string[]; models: string; slots: s
 (allow file-read*
   (subpath "/usr/lib") (subpath "/System") (subpath "/private/var/db/dyld") (subpath "/Library/Preferences/Logging")
   (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/dtracehelper")
-  ${bins} (subpath ${q(p.models)}))
+  (subpath ${q(p.binDir)}) (subpath ${q(p.models)}))
 (allow file-read* file-write*
   (subpath ${q(p.slots)}) (subpath "/private/var/folders") (subpath "/private/tmp")
   (literal "/dev/null"))
@@ -228,7 +229,7 @@ export function fullAccessProfile(p: SandboxPaths, opts: { card?: boolean } = {}
     : FULL_ACCESS_READ_ONLY;
   const keep = opts.card
     ? ""
-    : `(deny appleevent-send)
+    : `${p.runFolder ? `(deny file-write* (subpath ${q(p.runFolder)}))\n` : ""}(deny appleevent-send)
 (deny file-write-unlink
   (literal ${home}) ${HOME_FOLDERS.map((f) => `(literal ${q(`${p.home}/${f}`)})`).join(" ")}
   ${FULL_ACCESS_KEEP.map(at).join(" ")})`;

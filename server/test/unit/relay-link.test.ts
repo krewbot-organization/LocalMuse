@@ -84,6 +84,7 @@ describe("the relay link", () => {
   let gate: RelayGate;
   let removed: Set<string>;
   let known: Set<string>;
+  let friends: Set<string>;
   let gatewayKey: Identity;
   let link: RelayLink;
   let db: ReturnType<typeof openDatabase>;
@@ -95,12 +96,14 @@ describe("the relay link", () => {
     assistant = await generateIdentity();
     removed = new Set();
     known = new Set();
+    friends = new Set();
     gatewayKey = await generateIdentity();
     db = openDatabase(":memory:");
     gate = new RelayGate({
       identity: assistant,
       db,
       devices: { byDid: (did) => (known.has(did) ? { id: did, removed: removed.has(did) } : undefined) },
+      isFriend: (did) => friends.has(did),
       onAccount: (oh) => oh === TRUSTED,
     });
     link = new RelayLink({ identity: assistant, url: () => `ws://127.0.0.1:${relay.server.port}`, gate, backoffMs: [50] });
@@ -185,6 +188,31 @@ describe("the relay link", () => {
     ).toMatchObject({ code: "bad_pass" }); // not the device's key
     expect(await connect(assistant, device, { join: await lmJoin({ jti: "j6" }), pass: "p" })).toMatchObject({ code: "bad_pass" }); // two credentials
   });
+
+  test("a friend's dial (peer) is let in only as a friend: never with a device's pass, QR ticket or join", async () => {
+    const phone = await generateIdentity();
+    known.add(phone.id);
+    const pass = await gate.issuePass(phone.id);
+    expect(await connect(assistant, phone, { pass, peer: "assistant" })).toMatchObject({ t: "reject", code: "unknown_device" });
+    expect(await connect(assistant, phone, { pass: await gate.issuePass(phone.id) })).toMatchObject({ t: "accept" }); // as a device
+    const device = await gateTicket();
+    expect(await connect(assistant, await generateIdentity(), { ticket: device, peer: "assistant" })).toMatchObject({ code: "rejected" });
+    const join = await sign(
+      "lm-join",
+      { aid: assistant.id, did: phone.id, oh: TRUSTED, iat: Math.floor(Date.now() / 1000), jti: "peer-j" },
+      phone,
+    );
+    expect(await connect(assistant, phone, { join, peer: "assistant" })).toMatchObject({ code: "rejected" });
+    // A friend: its pass and a friend invite's ticket, with or without peer (one-way: a relay may not say).
+    const friend = await generateIdentity();
+    friends.add(friend.id);
+    expect(await connect(assistant, friend, { pass: await gate.issuePass(friend.id), peer: "assistant" })).toMatchObject({ t: "accept" });
+    expect(await connect(assistant, friend, { pass: await gate.issuePass(friend.id) })).toMatchObject({ t: "accept" });
+    const invite = (await gate.issueTicket(undefined, { friend: true })).ticket;
+    expect(await connect(assistant, await generateIdentity(), { ticket: invite, peer: "assistant" })).toMatchObject({ t: "accept" });
+  });
+
+  const gateTicket = async () => (await gate.issueTicket()).ticket;
 
   test("an invite (lm-intro) admits no one any more: hosted devices sign in with Apple", async () => {
     const claims = {

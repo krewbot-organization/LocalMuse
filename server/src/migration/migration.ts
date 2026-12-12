@@ -55,8 +55,8 @@ const CLOUD_SECRET = "cloud-move";
 /** What the move screen and the agent call the cloud as a target. */
 export const CLOUD_TARGET = "KrewBot cloud";
 /**
- * No move key ID (settings.json cloud.moveKeyIds, else DEFAULT_MOVE_KEY_IDS, pinned to the production cloud's key
- * ID): a move can't check the cloud's ticket, so it doesn't start.
+ * No move key ID (settings.json cloud.moveKeyIds, else DEFAULT_MOVE_KEY_IDS, which is empty: moves to the cloud are
+ * off unless settings.json names the key): a move can't check the cloud's ticket, so it doesn't start.
  */
 export const NO_MOVE_KEY =
   "This KrewBot doesn't know the KrewBot cloud's move key (cloud.moveKeyIds in settings.json), so it can't move to the cloud";
@@ -609,10 +609,10 @@ export class Migration {
     };
   }
 
-  /** The steps the approval card lists. */
-  plan(target: string, facts: TargetFacts): string[] {
+  /** The steps the approval card lists; without a check's facts, Docker is installed only if missing. */
+  plan(target: string, facts?: TargetFacts): string[] {
     return [
-      ...(facts.docker ? [] : [`Install Docker on ${target} (get.docker.com)`]),
+      ...(facts?.docker ? [] : [`Install Docker on ${target}${facts ? "" : " if it isn't there"} (get.docker.com)`]),
       `Download the KrewBot image (${this.image}) there and start it as a transfer target`,
       "Copy everything: chats, memory and wiki history, workspace, skills, schedules, tracking, feed, settings, accounts and the vault",
       "Check the copy on the new server (records, files, the model, Google, the browser)",

@@ -56,7 +56,9 @@ Irreversible, privilege-escalating, persistence and credential actions are denie
   own card, "Change your git settings", with its Always. Deleting inside one of those folders asks "Delete files in <folder>", with "Always allow
   deleting in <folder>" per folder; deleting a whole one, a wildcard over one, files in several, or the home
   folder asks "Delete a whole folder of yours", never Always. On a hosted assistant each vault entry records who
-  saved it: a guest replaces or removes only its own (entries saved before count as the owner's).
+  saved it: a guest replaces or removes only the secrets it saved (entries saved before count as the owner's).
+  Logins are shared: anyone replaces or removes one, but only with a login (a login never replaces a secret of
+  the same name).
 - **Not KrewBot.app's macOS permissions (security review 2026-12-06):** on a Mac the engines and the commands
   allowed outside the sandbox start through `krewbot-disclaim`, which makes each responsible for itself, so they
   don't use the Accessibility, Automation, Screen Recording or Files and Folders permissions granted to KrewBot for

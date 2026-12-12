@@ -55,6 +55,31 @@ final class SystemFileActionsTests: XCTestCase {
         XCTAssertFalse(exists(root))
     }
 
+    /// A name the server sent is written in the copy's own folder only: its last part, never ".", "..", empty or a
+    /// dotfile, never outside the folder.
+    func testServerNamesStayInTheirFolder() throws {
+        let copies = SystemFileCopies(root: root)
+        let a = try copies.place("../../../escaped.txt")
+        XCTAssertEqual(a.lastPathComponent, "escaped.txt")
+        XCTAssertEqual(a.deletingLastPathComponent().deletingLastPathComponent().path, root.standardizedFileURL.path)
+        XCTAssertEqual(try copies.place("/etc/hosts").lastPathComponent, "hosts")
+        for bad in [".", "..", "../..", "/"] {
+            XCTAssertThrowsError(try copies.place(bad), bad)
+        }
+        // Leading dots are dropped, as the server does: a dotfile name is saved as a plain one, inside the folder.
+        for (name, saved) in [(".zshrc", "zshrc"), ("a/.ssh", "ssh"), ("..hidden.txt", "hidden.txt"), ("...", "file"), ("", "file")] {
+            let url = try copies.place(name)
+            XCTAssertEqual(url.lastPathComponent, saved, name)
+            XCTAssertEqual(url.deletingLastPathComponent().deletingLastPathComponent().path, root.standardizedFileURL.path, name)
+        }
+        // The temp folder is /var/…, a link to /private/var/…: either spelling of the folder takes a plain name.
+        let tmp = FileManager.default.temporaryDirectory
+        for folder in [tmp, tmp.resolvingSymlinksInPath()] {
+            let url = try ServerFileName.url("report.pdf", in: folder.appendingPathComponent("x"))
+            XCTAssertEqual(url.path, folder.appendingPathComponent("x/report.pdf").standardizedFileURL.path)
+        }
+    }
+
     /// A downloaded copy stays until it's closed; the sheet closing takes whatever's left; a failed download leaves
     /// nothing behind and says why; progress shows only while downloading.
     @MainActor

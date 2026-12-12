@@ -3,13 +3,22 @@
 // once per update channel; the app has none built in. The server reads its Mac's channel's copy at
 // launch and once a day, keeps the last good one, and ignores one whose signature fails, that was signed for another
 // channel, or that is older (a lower serial) than the one it has. A manifest can change the list, each memory tier's
-// pick and the fields below; never an engine's flags. A model may name its engine (lamq); that's its own field, and an
-// app older than the entry's minApp skips it.
+// pick and the fields below; never an engine's flags, and the engine only among the bundled ones (llama, ds4).
 import { createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../../core/log.ts";
-import { modelFiles, type Chip, type LocalModelSpec, type ModelPart, type ModelSettings } from "./models.ts";
+import {
+  CACHE_TYPES,
+  modelFiles,
+  type CacheType,
+  type Chip,
+  type DraftModel,
+  type LocalModelSpec,
+  type ModelPart,
+  type ModelPlacement,
+  type ModelSettings,
+} from "./models.ts";
 
 const log = logger("local-models");
 
@@ -60,8 +69,6 @@ export interface Manifest extends ModelList {
 
 /** A GGUF file name: one plain name, never a path. */
 const FILE = /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.gguf$/;
-/** lamq's model is a folder, shipped as one or more tar files unpacked into it. */
-const TAR = /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.tar$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A release (1.2.0) or a pre-release (1.2.0-dev.3). */
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
@@ -108,7 +115,7 @@ const SPLIT = /^(.+)-00001-of-(\d{5})\.gguf$/;
 function parseSettings(v: unknown): { settings: ModelSettings } | { problem: string } {
   const o = v as Record<string, unknown> | null;
   if (!o || typeof o !== "object" || Array.isArray(o)) return { problem: "settings: an object" };
-  const ranges = { temperature: [0, 2], topP: [0, 1], minP: [0, 1], presencePenalty: [-2, 2] } as const;
+  const ranges = { temperature: [0, 2], topP: [0, 1], minP: [0, 1], presencePenalty: [-2, 2], draftPMin: [0, 1] } as const;
   const settings: ModelSettings = {};
   for (const [k, [min, max]] of Object.entries(ranges) as Array<[keyof typeof ranges, readonly [number, number]]>) {
     if (o[k] === undefined) continue;
@@ -128,23 +135,59 @@ function parseSettings(v: unknown): { settings: ModelSettings } | { problem: str
       return { problem: 'settings.reasoningEffort: "low", "medium" or "high"' };
     settings.reasoningEffort = o.reasoningEffort;
   }
+  if (o.mtp !== undefined) {
+    if (typeof o.mtp !== "boolean") return { problem: "settings.mtp: true or false" };
+    settings.mtp = o.mtp;
+  }
+  if (o.draftMax !== undefined) {
+    if (!int(o.draftMax, 1, 16)) return { problem: "settings.draftMax: a whole number from 1 to 16" };
+    settings.draftMax = o.draftMax as number;
+  }
+  if (o.draftCacheType !== undefined) {
+    if (!Object.hasOwn(CACHE_TYPES, o.draftCacheType as string)) return { problem: 'settings.draftCacheType: "f16", "q8_0" or "q4_0"' };
+    settings.draftCacheType = o.draftCacheType as CacheType;
+  }
+  if (o.ubatch !== undefined) {
+    const n = o.ubatch as number;
+    if (!int(n, 32, 4096) || (n & (n - 1)) !== 0) return { problem: "settings.ubatch: a power of two from 32 to 4096" };
+    settings.ubatch = n;
+  }
+  if (o.cpuMoeLayers !== undefined) {
+    if (!int(o.cpuMoeLayers, 1, 128)) return { problem: "settings.cpuMoeLayers: a whole number from 1 to 128" };
+    settings.cpuMoeLayers = o.cpuMoeLayers as number;
+  }
   return { settings };
 }
 
+/** A model's placements by memory (models.ts ModelPlacement), above its own minimum; or why not. */
+function parseByMemory(v: unknown, minMemoryGB: number): { byMemory: ModelPlacement[] } | { problem: string } {
+  if (!Array.isArray(v) || v.length < 1 || v.length > 8) return { problem: "byMemory: a list of 1 to 8 placements" };
+  const byMemory: ModelPlacement[] = [];
+  for (const e of v as Array<Record<string, unknown>>) {
+    if (!e || typeof e !== "object" || !int(e.minMemoryGB, minMemoryGB + 1, 4096))
+      return { problem: "byMemory: each minMemoryGB a whole number of GB above the model's" };
+    if (byMemory.some((p) => p.minMemoryGB === e.minMemoryGB)) return { problem: `byMemory: ${String(e.minMemoryGB)} GB listed twice` };
+    if (!int(e.cpuMoeLayers, 0, 128)) return { problem: "byMemory: each cpuMoeLayers a whole number from 0 to 128" };
+    if (e.gpuBytes !== undefined && !int(e.gpuBytes, 1, Number.MAX_SAFE_INTEGER))
+      return { problem: "byMemory: gpuBytes a whole number of bytes" };
+    byMemory.push({
+      minMemoryGB: e.minMemoryGB as number,
+      cpuMoeLayers: e.cpuMoeLayers as number,
+      ...(e.gpuBytes !== undefined ? { gpuBytes: e.gpuBytes as number } : {}),
+    });
+  }
+  return { byMemory };
+}
+
 /** A split model's files after its first, in order, named as llama-server looks for them; or why not. */
-function parseParts(v: unknown, file: string, lamq: boolean): { parts: ModelPart[] } | { problem: string } {
+function parseParts(v: unknown, file: string): { parts: ModelPart[] } | { problem: string } {
   if (!Array.isArray(v) || v.length < 1 || v.length > 63) return { problem: "parts: a list of 1 to 63 files" };
   const split = file.match(SPLIT);
-  if (!lamq && (!split || Number(split[2]) !== v.length + 1))
+  if (!split || Number(split[2]) !== v.length + 1)
     return { problem: `file: a split model's first file, ...-00001-of-${String(v.length + 1).padStart(5, "0")}.gguf` };
   const parts: ModelPart[] = [];
   for (const [i, p] of (v as Array<Record<string, unknown> | null>).entries()) {
-    // lamq's tars are named freely (each unpacks into the model's folder); a split GGUF's by llama-server's rule.
-    if (lamq) {
-      if (!p || typeof p !== "object" || typeof p.file !== "string" || !TAR.test(p.file) || p.file === file)
-        return { problem: `parts[${i}].file: another plain .tar file name` };
-    }
-    const name = lamq ? (p!.file as string) : `${split![1]}-${String(i + 2).padStart(5, "0")}-of-${split![2]}.gguf`;
+    const name = `${split[1]}-${String(i + 2).padStart(5, "0")}-of-${split[2]}.gguf`;
     if (!p || typeof p !== "object" || p.file !== name) return { problem: `parts[${i}].file: ${name}` };
     if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: `parts[${i}].sha256: 64 lowercase hex digits` };
     if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: `parts[${i}].sizeBytes: a whole number of bytes` };
@@ -152,6 +195,27 @@ function parseParts(v: unknown, file: string, lamq: boolean): { parts: ModelPart
     parts.push({ file: name, sha256: p.sha256, sizeBytes: p.sizeBytes as number, ...(p.gpu === false ? { gpu: false as const } : {}) });
   }
   return { parts };
+}
+
+/** An MTP draft model's file, or why not. */
+function parseDraft(v: unknown): { draft: DraftModel } | { problem: string } {
+  const p = v as Record<string, unknown> | null;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return { problem: "draft: an object" };
+  if (typeof p.file !== "string" || !FILE.test(p.file)) return { problem: "draft.file: one plain .gguf file name" };
+  if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: "draft.sha256: 64 lowercase hex digits" };
+  if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: "draft.sizeBytes: a whole number of bytes" };
+  if (!int(p.bytesPerToken, 1, 10_000_000)) return { problem: "draft.bytesPerToken: a whole number from 1 to 10000000" };
+  return { draft: { file: p.file, sha256: p.sha256, sizeBytes: p.sizeBytes as number, bytesPerToken: p.bytesPerToken as number } };
+}
+
+/** A ds4 model's vision encoder file, or why not. */
+function parseVision(v: unknown): { vision: ModelPart } | { problem: string } {
+  const p = v as Record<string, unknown> | null;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return { problem: "vision: an object" };
+  if (typeof p.file !== "string" || !FILE.test(p.file)) return { problem: "vision.file: one plain .gguf file name" };
+  if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: "vision.sha256: 64 lowercase hex digits" };
+  if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: "vision.sizeBytes: a whole number of bytes" };
+  return { vision: { file: p.file, sha256: p.sha256, sizeBytes: p.sizeBytes as number } };
 }
 
 /**
@@ -163,10 +227,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (!o || typeof o !== "object" || Array.isArray(o)) return { problem: "not an object" };
   if (typeof o.id !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(o.id)) return { problem: "id: lowercase letters, digits, . _ -" };
   if (typeof o.name !== "string" || !o.name.trim()) return { problem: "name: missing" };
-  if (o.engine !== undefined && o.engine !== "lamq") return { problem: 'engine: "lamq" or left out' };
-  const lamq = o.engine === "lamq";
-  if (typeof o.file !== "string" || !(lamq ? TAR : FILE).test(o.file))
-    return { problem: lamq ? "file: one plain .tar file name" : "file: one plain .gguf file name" };
+  if (typeof o.file !== "string" || !FILE.test(o.file)) return { problem: "file: one plain .gguf file name" };
   if (typeof o.sha256 !== "string" || !SHA256.test(o.sha256)) return { problem: "sha256: 64 lowercase hex digits" };
   if (!int(o.sizeBytes, 1, 2 ** 45)) return { problem: "sizeBytes: a whole number of bytes" };
   if (!int(o.minMemoryGB, 8, 4096)) return { problem: "minMemoryGB: a whole number of GB" };
@@ -176,16 +237,30 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (o.note !== undefined && typeof o.note !== "string") return { problem: "note: text" };
   if (o.reasoning !== undefined && o.reasoning !== "off") return { problem: 'reasoning: "off" or left out' };
   if (typeof o.minApp !== "string" || !MIN_APP.test(o.minApp)) return { problem: "minApp: a version like 1.2.0" };
-  const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file, lamq);
+  if (o.engine !== undefined && o.engine !== "llama" && o.engine !== "ds4") return { problem: 'engine: "llama" or "ds4"' };
+  if (o.gpuBytes !== undefined && !int(o.gpuBytes, 1, Number.MAX_SAFE_INTEGER)) return { problem: "gpuBytes: a whole number of bytes" };
+  const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file);
   if (parts && "problem" in parts) return parts;
   const settings = o.settings === undefined ? undefined : parseSettings(o.settings);
   if (settings && "problem" in settings) return settings;
+  if (o.draft !== undefined && o.engine === "ds4") return { problem: "draft: llama-server models only (ds4 has settings.mtp)" };
+  const draft = o.draft === undefined ? undefined : parseDraft(o.draft);
+  if (draft && "problem" in draft) return draft;
+  if (draft && [o.file, ...(parts?.parts ?? []).map((p) => p.file)].includes(draft.draft.file))
+    return { problem: "draft.file: the model's own file" };
+  if (o.byMemory !== undefined && o.engine === "ds4") return { problem: "byMemory: llama-server models only" };
+  const byMemory = o.byMemory === undefined ? undefined : parseByMemory(o.byMemory, o.minMemoryGB as number);
+  if (byMemory && "problem" in byMemory) return byMemory;
+  if (o.vision !== undefined && o.engine !== "ds4") return { problem: "vision: ds4-server models only" };
+  const vision = o.vision === undefined ? undefined : parseVision(o.vision);
+  if (vision && "problem" in vision) return vision;
+  if (vision && [o.file, ...(parts?.parts ?? []).map((p) => p.file)].includes(vision.vision.file))
+    return { problem: "vision.file: the model's own file" };
   return {
     model: {
       id: o.id,
       name: o.name,
       file: o.file,
-      ...(lamq ? { engine: "lamq" as const } : {}),
       sha256: o.sha256,
       sizeBytes: o.sizeBytes as number,
       minMemoryGB: o.minMemoryGB as number,
@@ -196,6 +271,11 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       minApp: o.minApp,
       ...(parts ? { parts: parts.parts } : {}),
       ...(settings && Object.keys(settings.settings).length ? { settings: settings.settings } : {}),
+      ...(o.engine === "ds4" ? { engine: "ds4" as const } : {}),
+      ...(o.gpuBytes !== undefined ? { gpuBytes: o.gpuBytes as number } : {}),
+      ...(draft ? { draft: draft.draft } : {}),
+      ...(byMemory ? { byMemory: byMemory.byMemory } : {}),
+      ...(vision ? { vision: vision.vision } : {}),
     },
   };
 }

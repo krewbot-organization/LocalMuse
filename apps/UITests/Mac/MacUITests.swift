@@ -168,6 +168,25 @@ final class MacUITests: XCTestCase {
         XCTAssertTrue(NSPasteboard.general.string(forType: .string)?.contains("You said: hello from the Mac") == true)
     }
 
+    /// A message to paste, in a quote, is one block with its own Copy button (shown with the pointer over it): it
+    /// copies just the quote, as plain text.
+    func testAQuotedDraftCopiesOnItsOwn() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText("quotedraft:\r")
+        let quote = app.waitFor("Hi Ahmed, thanks for the offer.", timeout: 60)
+        XCTAssertTrue("\(quote.value ?? "")".contains("See the job"), "the quote's lines are one text, selected together")
+        quote.hover()
+        let copy = app.buttons.matching(NSPredicate(format: "label == %@", "Copy quote")).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "no Copy on the quote")
+        attachSettled(app.windows.firstMatch, "Mac, a quoted draft with its Copy")
+        NSPasteboard.general.clearContents()
+        copy.click()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string),
+                       "Hi Ahmed, thanks for the offer.\n\nScope: 10 posts and 10 comments.\nSee the job (https://upwork.com/j/1).")
+    }
+
     /// The Mac slept mid-reply (the test server's "sleepmac:"): on waking it says what happened and offers keep
     /// awake; Keep it awake turns it on and says so (decisions of 2026-11-15).
     func testAfterASleepTheMacExplainsAndOffersKeepAwake() {

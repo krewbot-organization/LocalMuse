@@ -82,6 +82,8 @@ final class QuickAskController {
     @ObservationIgnored private var panel: QuickAskPanel?
     @ObservationIgnored private var hotKey: HotKey?
     @ObservationIgnored private var resignObserver: NSObjectProtocol?
+    /// Touch ID's dialog is up (the app lock): it takes focus, and the panel stays open under it.
+    @ObservationIgnored private var checkingBiometrics = false
     /// The app that was in front when Quick Ask opened (for "Front window").
     @ObservationIgnored private var previousApp: NSRunningApplication?
     @ObservationIgnored var session: () -> Session?
@@ -120,6 +122,12 @@ final class QuickAskController {
             } else {
                 self?.close()
             }
+        } checkingBiometrics: { [weak self] checking in
+            self?.checkingBiometrics = checking
+            if !checking {
+                NSApp.activate(ignoringOtherApps: true)
+                self?.panel?.makeKeyAndOrderFront(nil)
+            }
         }
         let panel = QuickAskPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 120),
                                   styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
@@ -152,7 +160,7 @@ final class QuickAskController {
         NSApp.activate(ignoringOtherApps: true)
         // Clicking anywhere else puts it away.
         resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.close(returnFocus: false) }
+            Task { @MainActor in if self?.checkingBiometrics == false { self?.close(returnFocus: false) } }
         }
     }
 

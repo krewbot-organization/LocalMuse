@@ -3,7 +3,8 @@ import type { EventHub } from "../core/events.ts";
 import type { Db } from "../db/database.ts";
 import type { VaultEntry, VaultKind } from "../protocol/models.ts";
 import type { SecretStore } from "../secrets/secret-store.ts";
-import { plainCommand, plainSendHosts, readPlainSend, shellWords, unencryptedSites } from "./plain-send.ts";
+import { homedir } from "node:os";
+import { plainConfig, plainSendHosts, readPlainSend, shellWords, unencryptedSites } from "./plain-send.ts";
 import { GUEST_OWNER_ONLY } from "../devices/device-registry.ts";
 
 export const VAULT_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
@@ -30,15 +31,21 @@ interface Row {
   saved_by: string | null;
 }
 
-/** What the guard runs instead of a command with vault placeholders, and the values to hide in its output. */
-export interface VaultRewrite {
-  /** The values written into the command, shell-quoted (for engines that don't keep the run command). */
-  command: string;
-  /** The same command reading the values from environment variables instead, and those variables. */
-  envCommand: string;
-  env: Record<string, string>;
-  mask: string[];
-}
+/**
+ * What the guard runs instead of a command with vault placeholders, and the values to hide in its output. A plain
+ * send (plain-send.ts) is curl's config, which the server runs itself (plain-run.ts): its values never reach the
+ * agent's processes. Any other command (one the user approved with a card) gets them as written below.
+ */
+export type VaultRewrite = { mask: string[] } & (
+  | { config: string }
+  | {
+      /** The values written into the command, shell-quoted (for engines that don't keep the run command). */
+      command: string;
+      /** The same command reading the values from environment variables instead, and those variables. */
+      envCommand: string;
+      env: Record<string, string>;
+    }
+);
 
 /**
  * The secrets vault (design §15). The agent never sees a value: the guard swaps `{{vault:…}}` placeholders
@@ -52,6 +59,8 @@ export class Vault {
     private readonly secrets: SecretStore,
     private readonly events: EventHub,
     private readonly now: () => number = Date.now,
+    /** The agent's home: what a plain send's leading ~/ is. */
+    private readonly home = homedir(),
   ) {}
 
   list(): VaultEntry[] {
@@ -60,50 +69,68 @@ export class Vault {
 
   /**
    * Saves an entry for `by`: "" the owner (or anyone on a self-hosted assistant), else a guest's account
-   * (security review 2026-12-06). A guest replaces only an entry it saved; a new one is recorded as its own.
+   * (security review 2026-12-06). A guest replaces only a secret it saved, or a login (logins are shared); a new one
+   * is recorded as its own.
    */
-  async set(input: VaultInput, by = ""): Promise<VaultEntry[]> {
+  set(input: VaultInput, by = ""): Promise<VaultEntry[]> {
     input = { ...input, name: input.name.trim().toLowerCase() };
-    this.mayChange(input.name, by);
-    if (!VAULT_NAME.test(input.name)) throw RpcError.conflict("Names use letters, digits, - and _ (up to 64)");
-    const values: Values =
-      input.kind === "secret"
-        ? { kind: "secret", value: input.value }
-        : { kind: "login", username: input.username, password: input.password };
-    if (values.kind === "secret" ? !values.value : !values.password) throw RpcError.conflict("The value is empty");
-    await this.secrets.set(key(input.name), Buffer.from(JSON.stringify(values)).toString("base64"));
-    const now = this.now();
-    this.db
-      .query(
-        `INSERT INTO vault_entries (name, kind, site, created_at, updated_at, saved_by) VALUES (?, ?, ?, ?, ?, ?)
+    // Checked and saved in turn (one save at a time): a save racing this one can't slip in between.
+    return this.serially(async () => {
+      this.mayChange(input.name, by, input.kind);
+      if (!VAULT_NAME.test(input.name)) throw RpcError.conflict("Names use letters, digits, - and _ (up to 64)");
+      const values: Values =
+        input.kind === "secret"
+          ? { kind: "secret", value: input.value }
+          : { kind: "login", username: input.username, password: input.password };
+      if (values.kind === "secret" ? !values.value : !values.password) throw RpcError.conflict("The value is empty");
+      await this.secrets.set(key(input.name), Buffer.from(JSON.stringify(values)).toString("base64"));
+      const now = this.now();
+      this.db
+        .query(
+          `INSERT INTO vault_entries (name, kind, site, created_at, updated_at, saved_by) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(name) DO UPDATE SET kind = excluded.kind, site = excluded.site, hosts = NULL, updated_at = excluded.updated_at`,
-      )
-      .run(input.name, input.kind, input.site?.trim() || null, now, now, by || null);
-    this.events.publish({ type: "vault.changed" });
-    return this.list();
+        )
+        .run(input.name, input.kind, input.site?.trim() || null, now, now, by || null);
+      this.events.publish({ type: "vault.changed" });
+      return this.list();
+    });
   }
 
-  async remove(name: string, by = ""): Promise<VaultEntry[]> {
+  remove(name: string, by = ""): Promise<VaultEntry[]> {
     name = name.toLowerCase();
-    if (!this.get(name)) throw RpcError.notFound("Vault entry");
-    this.mayChange(name, by);
-    await this.secrets.delete(key(name));
-    this.db.query("DELETE FROM vault_entries WHERE name = ?").run(name);
-    this.events.publish({ type: "vault.changed" });
-    return this.list();
+    return this.serially(async () => {
+      if (!this.get(name)) throw RpcError.notFound("Vault entry");
+      this.mayChange(name, by);
+      await this.secrets.delete(key(name));
+      this.db.query("DELETE FROM vault_entries WHERE name = ?").run(name);
+      this.events.publish({ type: "vault.changed" });
+      return this.list();
+    });
   }
 
-  /** Whether `by` ("" the owner, else a guest's account) may replace or remove the entry named `name`. */
-  canChange(name: string, by: string): boolean {
+  /**
+   * Whether `by` ("" the owner, else a guest's account) may replace or remove the entry named `name`: any login
+   * (`kind`: what replaces it, a login too), else only what it saved. Decided by the kind stored, so a guest can't
+   * take an owner's secret over by saving a login under its name.
+   */
+  canChange(name: string, by: string, kind: VaultKind = "login"): boolean {
     if (!by) return true;
-    const row = this.db.query("SELECT saved_by FROM vault_entries WHERE name = ?").get(name.toLowerCase()) as {
+    const row = this.db.query("SELECT kind, saved_by FROM vault_entries WHERE name = ?").get(name.toLowerCase()) as {
+      kind: VaultKind;
       saved_by: string | null;
     } | null;
-    return !row || row.saved_by === by;
+    return !row || (row.kind === "login" && kind === "login") || row.saved_by === by;
   }
 
-  private mayChange(name: string, by: string): void {
-    if (!this.canChange(name, by)) throw RpcError.forbidden(GUEST_OWNER_ONLY);
+  private mayChange(name: string, by: string, kind?: VaultKind): void {
+    if (!this.canChange(name, by, kind)) throw RpcError.forbidden(GUEST_OWNER_ONLY);
+  }
+
+  private writing: Promise<unknown> = Promise.resolve();
+  private serially<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.writing.then(fn, fn);
+    this.writing = run.catch(() => undefined);
+    return run;
   }
 
   get(name: string): VaultEntry | undefined {
@@ -255,7 +282,7 @@ export class Vault {
       return '"$' + name + '"';
     };
     // A plain send runs as it was checked: rebuilt from its words, with the system's program (plain-send.ts).
-    const send = readPlainSend(command);
+    const send = readPlainSend(command, undefined, this.home);
     // -v shows -u's value as Basic base64: masked as curl sends it (security audit 2026-12-03, #12), the value
     // attached (-uX:…, -svuX:…) or the next word, and with the ":" curl adds when it has none.
     const fill = (w: string) => w.replace(PLACEHOLDER, (_m, n: string, f?: string) => value(n, f));
@@ -263,10 +290,11 @@ export class Vault {
       if (new RegExp(PLACEHOLDER.source, "i").test(user))
         for (const cred of user.includes(":") ? [fill(user)] : [fill(user), `${fill(user)}:`])
           mask.add(Buffer.from(cred).toString("base64"));
-    const out = send ? plainCommand(send, inline) : command.replace(PLACEHOLDER, (_m, n: string, f?: string) => inline(n, f));
-    const envCommand = send ? plainCommand(send, variable) : command.replace(PLACEHOLDER, (_m, n: string, f?: string) => variable(n, f));
     const now = this.now();
     for (const name of cache.keys()) this.db.query("UPDATE vault_entries SET last_used_at = ? WHERE name = ?").run(now, name);
+    if (send) return { config: plainConfig(send, value), mask: [...mask] };
+    const out = command.replace(PLACEHOLDER, (_m, n: string, f?: string) => inline(n, f));
+    const envCommand = command.replace(PLACEHOLDER, (_m, n: string, f?: string) => variable(n, f));
     return { command: out, envCommand, env, mask: [...mask] };
   }
 
@@ -413,7 +441,8 @@ export function maskDeep<T>(value: T, mask: string[]): T {
 /**
  * A value as itself, percent-encoded (upper and lower case hex, a space as %20 or +), in hex, and in base64
  * wherever it sits in what's encoded (security audit 2026-12-03, #18): at each of the 3 byte alignments, the
- * characters that come from the value alone (`printf %s … | base64`, a Basic header, `xxd -p`).
+ * characters that come from the value alone (`printf %s … | base64`, a Basic header, `xxd -p`). Also as a site
+ * may write it back: in a JSON string (`\/`, `\u` escapes), in base64url, and with HTML entities.
  */
 export function encodings(v: string): string[] {
   const enc = encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -427,7 +456,36 @@ export function encodings(v: string): string[] {
         .slice(Math.ceil((8 * k) / 6), Math.floor((8 * (k + bytes.length)) / 6)),
     )
     .filter((b) => b.length >= 4);
-  return [...new Set([v, enc, lower, enc.replace(/%20/g, "+"), lower.replace(/%20/g, "+"), hex, hex.toUpperCase(), ...base64])];
+  const json = JSON.stringify(v).slice(1, -1);
+  // Every character but printable ASCII as \uXXXX (as Go and some JSON writers do, also <, > and &), and with / as \/.
+  const jsonAscii = [...v]
+    .map((c) => (/[\x20-\x7e]/.test(c) && !/[<>&]/.test(c) ? JSON.stringify(c).slice(1, -1) : escapeUnicode(c)))
+    .join("");
+  const html = v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+  const url64 = base64.map((b) => b.replace(/\+/g, "-").replace(/\//g, "_"));
+  return [
+    ...new Set(
+      [
+        v,
+        enc,
+        lower,
+        enc.replace(/%20/g, "+"),
+        lower.replace(/%20/g, "+"),
+        encodeURIComponent(v),
+        hex,
+        hex.toUpperCase(),
+        ...base64,
+        ...url64,
+      ]
+        .concat([json, json.replace(/\//g, "\\/"), jsonAscii, jsonAscii.replace(/\//g, "\\/"), html, html.replace(/&#39;/g, "&#x27;")])
+        .filter((f) => f.length >= 4),
+    ),
+  ];
+}
+
+/** A character as JSON's \uXXXX escape (a pair of them outside the basic plane), lower case as most writers use. */
+function escapeUnicode(c: string): string {
+  return [...Array(c.length).keys()].map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join("");
 }
 
 function shellQuote(s: string): string {

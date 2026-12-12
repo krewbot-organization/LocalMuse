@@ -81,6 +81,48 @@ describe("an MCP server with two accounts", () => {
     expect(calls[0]!.token).not.toBe(calls[1]!.token); // two sign-ins, two accounts
   }, 60_000);
 
+  test("an approval for a call on one account never runs the same call on the other", async () => {
+    await t.host.call("connectors.setPermission", { id: appId, tool: "create_issue", permission: "ask" });
+    const pending = async () =>
+      (await t.host.call("approvals.list", { status: "pending" })).approvals.filter((a) => a.tool.endsWith("create_issue"));
+    t.fake.enqueue({ tools: [tool("tracker__create_issue", { title: "x", account: "Tracker" })] }, { text: "asked" });
+    await t.ask(t.mainChatId, "file it in my scratch account");
+    const [card] = await pending();
+    expect(card!.action).toContain("Tracker (Tracker)");
+    const before = remote.calls.length;
+    // Approved for Tracker; the agent then makes the same call on Tracker 2.
+    t.fake.enqueue({ tools: [tool("tracker__create_issue", { title: "x", account: "Tracker 2" })] }, { text: "done" });
+    await t.host.call("approvals.decide", { id: card!.id, decision: "approve" });
+    await until("the turn after the approval", () => t.fake.mainRequests.length >= 2, 30_000);
+    await t.app.services.turns.idle(t.mainChatId);
+    expect(remote.calls.slice(before)).toEqual([]);
+    expect((await pending()).map((a) => a.action)).toEqual([expect.stringContaining("Tracker (Tracker 2)")]);
+  }, 60_000);
+
+  test("an approved call still runs on its own account, whatever case the account is typed in", async () => {
+    const pending = async () =>
+      (await t.host.call("approvals.list", { status: "pending" })).approvals.filter((a) => a.tool.endsWith("create_issue"));
+    // Tracker's own sign-in, from a read on it.
+    t.fake.enqueue({ tools: [tool("tracker__list_issues", { query: "open", account: "Tracker" })] }, { text: "read" });
+    const start = remote.calls.length;
+    await t.ask(t.mainChatId, "my open issues on Tracker");
+    const token = remote.calls[start]!.token;
+    for (const typed of ["Tracker", "tracker"]) {
+      const known = new Set((await pending()).map((a) => a.id));
+      t.fake.enqueue({ tools: [tool("tracker__create_issue", { title: typed, account: "Tracker" })] }, { text: "asked" });
+      await t.ask(t.mainChatId, "file it in Tracker");
+      const card = (await pending()).find((a) => !known.has(a.id))!;
+      expect(card.action).toContain("Tracker (Tracker)");
+      const before = remote.calls.length;
+      const requests = t.fake.mainRequests.length;
+      t.fake.enqueue({ tools: [tool("tracker__create_issue", { title: typed, account: typed })] }, { text: "done" });
+      await t.host.call("approvals.decide", { id: card.id, decision: "approve" });
+      await until("the turn after the approval", () => t.fake.mainRequests.length >= requests + 2, 30_000);
+      await t.app.services.turns.idle(t.mainChatId);
+      expect(remote.calls.slice(before)).toEqual([{ tool: "create_issue", args: { title: typed }, token }]);
+    }
+  }, 60_000);
+
   test("removing the app's own account keeps the app (same tools, same settings) on the other one", async () => {
     await t.host.call("connectors.setPermission", { id: appId, tool: "create_issue", permission: "deny" });
     const first = (await apps())[0]!;

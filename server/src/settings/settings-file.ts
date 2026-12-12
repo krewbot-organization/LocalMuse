@@ -207,6 +207,12 @@ export const SettingsSchema = Type.Object(
                 "The assistant may offer to send a bug report to the KrewBot team when something goes wrong; each report is sent only once the user says yes (default true; Settings → Privacy & Security). Off, you never offer, but a report the user asks for still opens",
             }),
           ),
+          nameModel: Type.Optional(
+            Type.Boolean({
+              description:
+                "Where no Mac app runs the server (a container), people's names in what's shared are also found by a small on-device model before it's sent (design §21, \"Redaction\"). Off: only the patterns and the names KrewBot knows mask them (default true)",
+            }),
+          ),
           url: Type.Optional(
             Type.String({
               pattern: "^(|https://[^\\s]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/[^\\s]*)?)$",
@@ -439,7 +445,7 @@ export const SettingsSchema = Type.Object(
               maxItems: 8,
               uniqueItems: true,
               description:
-                "The key IDs of the cloud's move-ticket signing key: a move to the cloud goes ahead only on a ticket one of them signed (the cloud's protocol). More than one while the key rotates: the new one is shipped before the old one retires. Absent: KrewBot's (DEFAULT_MOVE_KEY_IDS)",
+                "The key IDs of the cloud's move-ticket signing key: a move to the cloud goes ahead only on a ticket one of them signed (the cloud's protocol). More than one while the key rotates: the new one is shipped before the old one retires. Absent: none, so moves to the cloud are off",
             }),
           ),
         },
@@ -737,9 +743,8 @@ export const DEFAULT_CLOUD_URL = "https://krewbot-accounts.fly.dev";
 /**
  * The key IDs of the cloud's move-ticket signing key. A ticket signed by any of them is accepted, so a rotation ships
  * the new ID here beside the old one, and drops the old one once the cloud signs with the new key and the old app
- * versions are gone. Pinned before a release to the production cloud's key ID; until then a move to the cloud needs
- * settings.json's cloud.moveKeyIds (a staging server sets its cloud's key ID there) and, without it, is refused
- * before the cloud is asked (migration.ts NO_MOVE_KEY).
+ * versions are gone. Empty: moves to the cloud are off, so a move needs settings.json's cloud.moveKeyIds (a staging
+ * server sets its cloud's key ID there) and, without it, is refused before the cloud is asked (migration.ts NO_MOVE_KEY).
  */
 export const DEFAULT_MOVE_KEY_IDS: readonly string[] = [];
 

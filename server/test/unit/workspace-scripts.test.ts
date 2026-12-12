@@ -48,3 +48,33 @@ test("commands that run nothing from the workspace aren't", () => {
   ])
     expect([command, runsWorkspaceScripts(command, ws)]).toEqual([command, false]);
 });
+
+// Crossings run in their own empty folder, not the workspace: a command reaches the workspace only by naming it,
+// in any of these forms, `~` included (round-the-houses forms the tool's description itself suggests).
+test("from the crossing's own folder: only commands that go into the workspace are flagged", () => {
+  const home = root;
+  const run = join(root, "crossing");
+  const flagged = (command: string) => runsWorkspaceScripts(command, ws, home, run);
+  for (const command of [
+    `cd ${ws} && make`,
+    "cd ~/workspace/app && npm install",
+    "cd $HOME/workspace/app && npm install",
+    `npm --prefix ${ws}/app install`,
+    "npm --prefix=~/workspace/app install",
+    `git -C ${ws}/app status`,
+    "cd ~/workspace && git status",
+    "cd ~/workspace/app && git pull",
+    "pushd ~/workspace/app && npm install",
+    "sh ~/workspace/build.sh",
+  ])
+    expect([command, flagged(command)]).toEqual([command, true]);
+  for (const command of [
+    "make",
+    "npm install",
+    "git status",
+    "python3 -m pip install requests",
+    "git clone https://x.example/r.git",
+    "cd ~/Documents && ls",
+  ])
+    expect([command, flagged(command)]).toEqual([command, false]);
+});

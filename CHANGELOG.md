@@ -1,5 +1,89 @@
 # Changelog
 
+## [1.2.20](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.19...v1.2.20) (2026-12-12)
+
+
+### Bug Fixes
+
+* calls when locked, browser dropdowns, name model, tailscale bump ([#134](https://github.com/krewbot-organization/LocalMuse/issues/134)) ([692000d](https://github.com/krewbot-organization/LocalMuse/commit/692000d203b95e5276ae414110931c2238586b52))
+
+## [1.2.19](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.18...v1.2.19) (2026-12-11)
+
+
+### Features
+
+* **local-model:** DS4 reads images with its vision encoder ([#131](https://github.com/krewbot-organization/LocalMuse/issues/131)) ([49015b2](https://github.com/krewbot-organization/LocalMuse/commit/49015b2347dbf4c73acce1e15c0609a0fbe27b31))
+
+
+### Bug Fixes
+
+* **apps:** every failed reply shows its error, and a reply between steps shows it's thinking ([#129](https://github.com/krewbot-organization/LocalMuse/issues/129)) ([46e5f80](https://github.com/krewbot-organization/LocalMuse/commit/46e5f8013b820143e31c8f9a17854ea260eb0e1f))
+* **local-model:** no background summary beside a step on a model the person runs ([#130](https://github.com/krewbot-organization/LocalMuse/issues/130)) ([692de9d](https://github.com/krewbot-organization/LocalMuse/commit/692de9d7b5f968c47ebf9692048ccf35de986022))
+
+## [1.2.18](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.17...v1.2.18) (2026-12-11)
+
+
+### Bug Fixes
+
+* **local-model:** a screenshot in a chat no longer stops the model on this Mac ([#127](https://github.com/krewbot-organization/LocalMuse/issues/127)) ([f76b4ee](https://github.com/krewbot-organization/LocalMuse/commit/f76b4eed242e9873a1f4ea78bfc2a2c3566dcc01))
+* **local-model:** KrewBot's status names the model this Mac runs ([#126](https://github.com/krewbot-organization/LocalMuse/issues/126)) ([b33fc17](https://github.com/krewbot-organization/LocalMuse/commit/b33fc17897393bd1a96b3dde6b8b9ca6a758f9e2))
+
+## [1.2.17](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.16...v1.2.17) (2026-12-11)
+
+
+### Features
+
+* **local-model:** place a model by the Mac's memory ([#124](https://github.com/krewbot-organization/LocalMuse/issues/124)) ([e055fb9](https://github.com/krewbot-organization/LocalMuse/commit/e055fb9a41ea4a422ad9fcd6dfc4e36836f90c75))
+
+## [1.2.16](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.15...v1.2.16) (2026-12-11)
+
+
+### Features
+
+* **local-model:** run a model on 16 GB Macs with MoE experts on the CPU ([#121](https://github.com/krewbot-organization/LocalMuse/issues/121)) ([259644a](https://github.com/krewbot-organization/LocalMuse/commit/259644a49904477d96910908252d91a4ca4a357c))
+
+## [1.2.15](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.14...v1.2.15) (2026-12-11)
+
+
+### Features
+
+* **local-model:** llama-server models can draft with their own MTP head ([#117](https://github.com/krewbot-organization/LocalMuse/issues/117)) ([ff9dcb2](https://github.com/krewbot-organization/LocalMuse/commit/ff9dcb2fc38fb8919fbe889991259a6e8a999b40))
+
+## [1.2.14](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.13...v1.2.14) (2026-12-11)
+
+
+### Bug Fixes
+
+* follow the first model pick at once, and run the Tailscale app binary as its CLI ([#115](https://github.com/krewbot-organization/LocalMuse/issues/115)) ([299a981](https://github.com/krewbot-organization/LocalMuse/commit/299a981f0416492a51e8feb0c385da4efa2732a4))
+
+## [1.2.13](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.12...v1.2.13) (2026-12-11)
+
+
+### Features
+
+* speculative decoding (MTP draft) and llama-server tuning in the model list ([#112](https://github.com/krewbot-organization/LocalMuse/issues/112)) ([d62c620](https://github.com/krewbot-organization/LocalMuse/commit/d62c620faf1fbe52da7679dba1c0ba32bc2bd20f))
+
+## [1.2.12](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.11...v1.2.12) (2026-12-11)
+
+
+### Features
+
+* DwarfStar engine for large Macs (dormant until a model uses it) ([#109](https://github.com/krewbot-organization/LocalMuse/issues/109)) ([ef8cc64](https://github.com/krewbot-organization/LocalMuse/commit/ef8cc6471f7553241b93de2581e5c16da328c722))
+
+## [1.2.11](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.10...v1.2.11) (2026-12-10)
+
+
+### Bug Fixes
+
+* **server:** start a plain send's curl as work where the spawn reads it ([#106](https://github.com/krewbot-organization/LocalMuse/issues/106)) ([22fd6c7](https://github.com/krewbot-organization/LocalMuse/commit/22fd6c7c16051ef6961ec429b1715d145d58da8e))
+
+## [1.2.10](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.9...v1.2.10) (2026-12-10)
+
+
+### Bug Fixes
+
+* server and app updates ([#104](https://github.com/krewbot-organization/LocalMuse/issues/104)) ([218da46](https://github.com/krewbot-organization/LocalMuse/commit/218da46e017a0ea6f95ef47e76b7b731247f3b97))
+
 ## [1.2.9](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.8...v1.2.9) (2026-12-10)
 
 

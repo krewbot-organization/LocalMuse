@@ -17,11 +17,12 @@
 // "banned" the relay banned this Mac, "moved" moved off the Mac that joined (a route: codes are made), "real" the
 // real status (no relay, so pairing.localOnly makes the code). ":<seconds>" goes back to the real status after
 // that long (a later state cancels it).
+// "passcodeset:<4 digits>" sets the passcode (the app locking every time it opens); "passcodereset" forgets it.
 // "sleepmac:<text>" streams <text> slowly while the Mac running it goes to sleep and, 45 s later, wakes
 // (system.willSleep / system.didWake). --phone pairs an iPhone too (`phoneToken`), for tests that run as one.
 // --first-run leaves setup undone (the apps show the first run); --container runs it as a server with no Mac
 // (a hosted assistant's layout and behaviour). --mac-model offers Run on this Mac as a 32 GB Apple Silicon Mac would
-// (--mac-memory=<GB> another size, e.g. 16 for the "needs at least 18 GB" message, 24 for Qwen 3.5 9B);
+// (--mac-memory=<GB> another size, e.g. 16 for the "needs at least 18 GB" message (the tests' list starts at 18 GB), 24 for Qwen 3.5 9B);
 // with --new-pick too, it runs a model a later signed manifest replaced as this Mac's pick (Settings → Model's Switch).
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -214,6 +215,19 @@ t.fake.fallback = (req) => {
     if (seconds) relayTimer = setTimeout(() => (relayOverride = undefined), Number(seconds) * 1000);
     return { text: `Relay state: ${state}.` };
   }
+  // "passcodeset:<4 digits>" sets the passcode, the app locking every time it opens; "passcodereset" forgets it, as
+  // `krewbot passcode reset` on the host does (the app lock UI test's setup and cleanup).
+  const passcode = lastText.match(/passcodeset:(\d{4})/);
+  if (passcode) {
+    t.app.services.settings.file.update((d) => void (d.appLock = { afterMinutes: 0 }));
+    void t.host.call("passcode.set", { code: passcode[1]! });
+    return { text: "The passcode is set." };
+  }
+  if (lastText.includes("passcodereset")) {
+    t.app.services.settings.file.update((d) => void delete d.appLock);
+    void t.host.call("passcode.reset", {});
+    return { text: "The passcode is forgotten." };
+  }
   // A worker: the chat's agent starts one; its brief streams back slowly, so it runs a while.
   // "workerpush:" too, whose worker runs `git push`, which asks first (its card shows in this chat).
   const worker = lastText.match(/^worker(push)?:(.+)$/m);
@@ -232,6 +246,11 @@ t.fake.fallback = (req) => {
       .join("");
     return { text: earlier.includes(recall[1]!) ? `I remember ${recall[1]}.` : `I don't know anything about ${recall[1]}.` };
   }
+  // A message to paste, in a quote between notes: its own Copy button copies just it.
+  if (lastText.includes("quotedraft:"))
+    return {
+      text: "Here's the message to send.\n\nIt's short, as you asked.\n\n> Hi Ahmed, thanks for the offer.\n>\n> **Scope:** 10 posts and 10 comments.\n> See [the job](https://upwork.com/j/1).\n\nI haven't sent it.",
+    };
   const slow = lastText.match(/slow:(.+)$/m);
   if (slow) return { text: slow[1]!.trim(), chunkDelayMs: 25 };
   const sleep = lastText.match(/sleepmac:(.+)$/m);

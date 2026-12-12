@@ -81,9 +81,10 @@ The update server (`updates/`, the `krewbot-updates` Worker and R2 bucket) serve
 | `/beta/KrewBot.dmg`, `/prod/KrewBot.dmg` | the channel's download link (dev's is the GitHub pre-release) |
 | `/dmg/KrewBot-vX.Y.Z.dmg` | each released version, uploaded once, never changed |
 | `/models/llm/dev/`, `/models/llm/beta/`, `/models/llm/prod/` | each channel's list of models to run on a Mac: `manifest.json` and its signature `manifest.json.sig` (below) |
-| `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent) |
+| `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent); the apps use only the manifest whose SHA-256 they pin (`VoiceModelSet.manifestSHA256`, its copy in `updates/models/<set>/`), so a new set ships with the app release that pins it |
 | `/models/llm/<file>.gguf` | "Run on this Mac"'s model weights, uploaded once and never changed (published separately with the list, below) |
 | `/llama/<build>/llama-server-macos-arm64.tar.gz` | the llama-server the Mac app bundles, built once by the `llama-build` workflow and never changed ("llama-server", below) |
+| `/ds4/<build>/ds4-server-macos-arm64.tar.gz` | the ds4-server the Mac app bundles, built once by the `ds4-build` workflow and never changed ("ds4-server", below) |
 
 A Mac reads its channel's feed (`KrewBot.updateChannel`: `dev`, `beta` or `prod`). On its first launch it compares
 its own version with each feed's current one: at most prod's → prod, else at most beta's → beta, else dev (a GitHub
@@ -110,15 +111,40 @@ app release. The app has no list built in: this repository holds only its format
   it fits counted whole); older apps read only `file`, so a split model needs a `minApp` of 1.2.7 or later), an optional `settings` (its tested sampling and reasoning,
   given to llama-server when it starts: `temperature` 0–2, `topP` 0–1, `topK` 0–1000, `minP` 0–1,
   `presencePenalty` -2–2, `reasoning` `on` or `off`, `reasoningEffort` `low`, `medium` or `high`; known keys only,
-  each range-checked, never raw flags; older apps ignore it and run llama-server's defaults),
+  each range-checked, never raw flags; older apps ignore it and run llama-server's defaults; `mtp`, true or false,
+  speculative decoding with the MTP head built into the model's file (ds4's `--mtp`; for llama-server `--spec-type
+  draft-mtp` with no draft file, from 1.2.15, so such an entry needs that `minApp`; a `draft` takes its place); for a
+  llama-server model also `ubatch`, a power of two from 32 to 4096 (its `-ub`, 2048 when absent), and with a `draft`
+  or `mtp`: `draftMax` 1–16, `draftPMin` 0–1 and `draftCacheType`
+  `f16`, `q8_0` or `q4_0` (its K/V cache type, f16 when absent); and `cpuMoeLayers` 1–128, the MoE expert weights of
+  the first this many layers kept in CPU memory (`--n-cpu-moe`), so a model fits a smaller Mac's GPU: give the
+  GPU-resident bytes as `gpuBytes` for the fit check; apps up to 1.2.15 ignore it and would load the whole model on
+  the GPU, so such an entry needs a `minApp` of 1.2.16; with it llama-server also gets `--fit off`, so it doesn't
+  move more layers off the GPU on its own (other models keep its default fitting); ds4 ignores these), an optional
+  `byMemory` (llama-server models only, from 1.2.17: a list of `{minMemoryGB, cpuMoeLayers, gpuBytes}` placements for
+  Macs with more memory than the entry's `minMemoryGB`; the one with the biggest `minMemoryGB` a Mac reaches replaces
+  `settings.cpuMoeLayers` and `gpuBytes` there, `cpuMoeLayers` 0 meaning all on the GPU; older apps ignore it and use
+  the entry's own placement everywhere, so it needs no `minApp`), an optional `draft` (llama-server
+  models only: an MTP draft model, a separate GGUF, with its `file`, `sha256`, `sizeBytes`, `bytesPerToken` (its KV
+  cache per token of context at f16) and `source`; downloaded and checked like a part, before `file`; the fit check
+  counts its weights and its KV for the whole context at `draftCacheType`; llama-server gets it as
+  `--spec-type draft-mtp --spec-draft-model <file>`; apps up to 1.2.12 ignore it and these settings and would run the
+  model without it, so an entry with either needs a `minApp` of 1.2.13 or later), an optional `engine` (`llama`, the default, or `ds4`:
+  DwarfStar's ds4-server runs it; older apps don't know it, so a ds4 model needs a `minApp` of the first release that
+  bundles ds4-server), an optional `vision` (ds4 models only, from 1.2.19: the model's vision encoder, a separate
+  GGUF, with its `file`, `sha256`, `sizeBytes` and `source`; downloaded and checked like a part, also by a Mac that
+  already has the model; the fit check counts it on top of `gpuBytes`; ds4-server gets `--vision <file>` and the model
+  reads images and is offered the screenshot tools; a model without one gets each image as a short note instead and
+  isn't offered them; older apps ignore it and run the model text-only, so it needs no `minApp`),
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a
   pre-release counts as older than its release), and `source`, where the file was copied from (ignored by
   the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the
-  smallest tier is also the least memory "Run on this Mac" runs on (never under 18 GB, whatever it says);
+  smallest tier is also the least memory "Run on this Mac" runs on (never under 16 GB, whatever it says; apps up
+  to 1.2.15 never under 18 GB);
   `recommended`, what Recommended runs: per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
   `ultra`, from the Mac's `machdep.cpu.brand_string`; an entry with one comes before one without), a `model` and its
   `context` (`65536` or `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for
-  `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context); and `revoked`, SHA-256s of files that must never run again. Never an engine's flags. An optional `engine`, `"lamq"`, runs the model on lamq instead of llama-server ("lamq", below): its `file` and `parts` are plain `.tar` files with free names, unpacked into one folder (a part marked `"gpu": false` is one lamq streams from the SSD); its `settings` use `temperature`, `topP` and `reasoning`/`reasoningEffort` only. Any other engine leaves the entry out, and apps before it skip it (their parser wants a `.gguf`; give it a `minApp` of the first app with lamq too). Fields the app doesn't know (like `comment`) are ignored; an
+  `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context); and `revoked`, SHA-256s of files that must never run again. Never an engine's flags, and the engine only among the bundled ones. Fields the app doesn't know (like `comment`) are ignored; an
   entry with a bad field, or for a newer app than the one reading it, is left out. A model's `file` and `sha256`
   never change once published: new weights get a new `id`.
 - **Reading it:** each Mac that can run a model (Apple Silicon with the memory for it), or has chosen one, reads its
@@ -167,16 +193,20 @@ only system libraries), checks it, and uploads it once to `/llama/b13132-inkling
 `llama_sha256` it prints (the run's summary) in `bundle-server.sh`. **Once a llama.cpp release includes PR #32808:**
 drop the patch and the workflow, and point `bundle-server.sh` at that official release again.
 
-### lamq
+### ds4-server
 
-A model whose `engine` is `"lamq"` runs on LookAtMyQuant's MLX runtime (`lamq serve`), pinned at a commit with our
-patches (`apps/scripts/patches/lamq-*.patch`; `LAMQ_SINGLE_CLIENT` keeps its prompt cache on with KrewBot's key).
-`apps/scripts/build-lamq-env.sh OUT` builds it as one self-contained folder (a standalone CPython with lamq and MLX,
-~470 MB), and `apps/scripts/pack-lamq-model.sh MODEL_DIR OUT ID` packs a model folder into its reproducible tars and
-prints their list fields. **For now local builds only:** `KREWBOT_LAMQ_ENV=<that folder>` makes `bundle-server.sh`
-put it in `lamq/` beside the server, unsigned (or `KREWBOT_LAMQ_BIN` points the server at its `bin/lamq`). A release
-needs it signed, notarized and hosted, and downloaded when a lamq model is chosen; until then, a
-lamq model says "This version of KrewBot can't run …".
+The Mac app also bundles DwarfStar's `ds4-server` ([antirez/ds4](https://github.com/antirez/ds4); `ds4/` in the
+server's folder, with its Metal shaders, which it compiles at load, and licences) for the models whose list entry says
+`"engine": "ds4"`, meant for Macs with 96 GB or more. Same path as llama-server: the `ds4-build` workflow builds it
+at the commit it pins (arm64, any Apple Silicon Mac from macOS 14, only system libraries), checks it, and uploads it
+once to `/ds4/<ds4 commit>-<commit>/ds4-server-macos-arm64.tar.gz`; `bundle-server.sh` pins `ds4_build` and
+`ds4_sha256` (a build without them bundles nothing, and a ds4 model then says the runtime isn't in the build). A ds4 model's optional `gpuBytes` gives its weights' bytes in GPU memory, for the fit check, when that is
+less than its file (ds4 keeps n-gram tables on disk). KrewBot starts it with the context per conversation (`--ctx`), the model's `slots` as batched sessions
+(`--batched-session`) and `--mtp` when its settings say so; its sampling and reasoning settings go in each request
+(ds4-server takes no flags for them), under the call's own fields. Its one-instance lock is in KrewBot's own folder (`DS4_LOCK_FILE`), not
+`/tmp/ds4.lock`, which another user's ds4 may hold. It keeps each session's cache itself, so the
+queue sends it none of llama-server's slot fields. **Rebuilding:** `gh workflow run ds4-build.yml --ref <branch>`,
+then pin what it prints.
 
 ## Hosted assistants (decided 2026-11-29)
 

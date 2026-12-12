@@ -2,6 +2,7 @@
 // streams, each said once; tool work gets one short status line, never on top of speech; approvals are read aloud
 // once and Ask-only ones say they need a tap; a short yes or no answers, anything longer is a new message.
 import AVFoundation
+import CryptoKit
 import XCTest
 @testable import LocalMuseCore
 @testable import LocalMuseUI
@@ -384,6 +385,34 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertNil(VoiceModelDownloader.safePath("", in: root))
     }
 
+    /// The manifest is used only as pinned: today's served copy (checked in) hashes to the pin; another manifest, one
+    /// for another set, or a version that's a path needs a newer app; a page that isn't a manifest is a network error.
+    func testOnlyThePinnedManifestIsUsed() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let copy = try Data(contentsOf: repo.appendingPathComponent("updates/models/\(VoiceModelSet.version)/manifest.json"))
+        let manifest = try VoiceModelDownloader.pinned(copy)
+        XCTAssertEqual(manifest.version, VoiceModelSet.version)
+        XCTAssertFalse(manifest.files.isEmpty)
+
+        func error(_ data: Data, sha256: String? = nil, version: String = VoiceModelSet.version) -> String? {
+            let pin = sha256 ?? SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            do { _ = try VoiceModelDownloader.pinned(data, sha256: pin, version: version); return nil } catch {
+                return VoiceModelDownloader.describe(error)
+            }
+        }
+        let update = "Voice calls need a newer KrewBot. Update the app."
+        var changed = manifest
+        changed.files[0].sha256 = String(repeating: "0", count: 64)
+        XCTAssertEqual(error(try JSONEncoder().encode(changed), sha256: VoiceModelSet.manifestSHA256), update)
+        let escape = try JSONEncoder().encode(VoiceModelManifest(version: "../../../LaunchAgents", files: manifest.files))
+        XCTAssertEqual(error(escape, version: "../../../LaunchAgents"), update, "a version that's a path, even pinned")
+        XCTAssertEqual(error(try JSONEncoder().encode(VoiceModelManifest(version: "fluidaudio-9", files: []))), update, "another set")
+        XCTAssertEqual(error(Data("<html>Sign in to the Wi-Fi</html>".utf8)), "The voice download couldn't reach KrewBot. It'll try again.")
+        for bad in ["", ".hidden", "a..b", "a/b", "a b", "é"] { XCTAssertFalse(VoiceModelDownloader.plainVersion(bad), bad) }
+        XCTAssertTrue(VoiceModelDownloader.plainVersion(VoiceModelSet.version))
+    }
+
     func testAFileIsKeptOnlyWithTheRightSizeAndHash() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -444,11 +473,19 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(Double(frames), 16_000, accuracy: 400, "one second in, about one second out")
     }
 
+    func testWhatsHeardJustAfterTheAssistantSpeaksIsItsOwnEcho() {
+        let done = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(EchoTail.hears(at: done, doneSpeakingAt: nil), "before it ever spoke")
+        XCTAssertFalse(EchoTail.hears(at: done, doneSpeakingAt: done), "the moment it stops")
+        XCTAssertFalse(EchoTail.hears(at: done.addingTimeInterval(0.59), doneSpeakingAt: done), "its voice's tail")
+        XCTAssertTrue(EchoTail.hears(at: done.addingTimeInterval(0.6), doneSpeakingAt: done), "the user answering")
+    }
+
     func testASilentMicrophoneIsRetriedThenTheCallEnds() {
         var health = MicHealth()
-        XCTAssertEqual(MicCheck.decide(health, retried: false), .retryWithoutVoiceProcessing, "nothing at all")
+        XCTAssertEqual(MicCheck.decide(health, retried: false), .retry, "nothing at all")
         health.buffers = 90
-        XCTAssertEqual(MicCheck.decide(health, retried: false), .retryWithoutVoiceProcessing, "digital zeros")
+        XCTAssertEqual(MicCheck.decide(health, retried: false), .retry, "digital zeros")
         XCTAssertEqual(MicCheck.decide(health, retried: true), .giveUp)
         health.peak = 0.002
         XCTAssertEqual(MicCheck.decide(health, retried: false), .fine, "a quiet room is fine")

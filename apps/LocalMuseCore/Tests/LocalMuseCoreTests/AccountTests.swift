@@ -361,6 +361,28 @@ final class AccountTests: XCTestCase {
         XCTAssertTrue(account.signedOutElsewhere)
     }
 
+    /// Approved: the status read while it waited was a waiting device's (no assistants, no code), so it's read again
+    /// at once, not only at the next refresh.
+    @MainActor
+    func testApprovedTheStatusIsReadAgain() async throws {
+        let cloud = Cloud()
+        cloud.root = "rootDid"
+        cloud.approved = false
+        cloud.hidden = true
+        cloud.assistants = [("kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc", "Ada", 1)]
+        cloud.approverChain = ["link-a"]
+        cloud.approval = "link-b"
+        let account = Self.account(cloud, identity: try DeviceIdentity.ephemeral())
+        try await account.signIn()
+        try await account.refresh()
+        XCTAssertEqual(account.status?.assistants.count, 0)
+        cloud.hidden = false
+        try await account.askForApproval()
+        XCTAssertTrue(account.approved)
+        XCTAssertEqual(account.status?.assistants.map(\.name), ["Ada"])
+        XCTAssertEqual(account.accountCode, "7Q4M-2XRT")
+    }
+
     /// With automatic join on, a second device asks by itself after signing in and keeps the chain it's answered
     /// (the cloud approves it at once). Seen 2026-12-07: a Mac signed in after the iPhone stayed unapproved and couldn't buy.
     @MainActor

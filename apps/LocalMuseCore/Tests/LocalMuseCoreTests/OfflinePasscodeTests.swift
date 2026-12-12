@@ -4,6 +4,7 @@
 // or the device is unpaired. Against the real test server.
 import XCTest
 @testable import LocalMuseCore
+@testable import LocalMuseUI
 
 @MainActor
 final class OfflinePasscodeTests: XCTestCase {
@@ -87,6 +88,71 @@ final class OfflinePasscodeTests: XCTestCase {
         }
         try await s.unlock(with: "2468") // and the right one resets the count
         XCTAssertEqual(store.copies[server.info.serverId]?.failures, 0)
+        s.stop()
+    }
+
+    /// The app lock as what's handed over from outside (Siri, Shortcuts, a notification) sees it: locked while not
+    /// unlocked, and also when back from the background past `appLock.afterMinutes` before the lock has shown, so an
+    /// action can't run in that moment; every action waits while locked.
+    func testLockedOrDueHoldsEveryPendingAction() async throws {
+        let s = try session(Gate())
+        s.start()
+        try await eventually(15, "connected") { s.state == .connected }
+        XCTAssertFalse(s.isAppLocked, "no passcode, no lock")
+        try await s.setPasscode("2468")
+        try await eventually(10, "passcode set") { s.info?.passcode?.set == true }
+        XCTAssertTrue(s.isAppLocked, "it starts locked")
+        s.appLockEngaged = false
+        XCTAssertFalse(s.isAppLocked)
+        let afterMinutes = s.info?.appLock?.afterMinutes ?? 5
+        s.appLockBackgroundedAt = Date().addingTimeInterval(-Double(afterMinutes * 60) - 1)
+        XCTAssertTrue(s.isAppLocked, "back past the time: due, before the lock shows")
+        s.appLockBackgroundedAt = Date()
+        XCTAssertEqual(s.isAppLocked, afterMinutes == 0)
+        XCTAssertTrue(s.appLockDue(now: Date().addingTimeInterval(Double(afterMinutes * 60))))
+
+        let actions: [AppAction] = [.ask("forward my bank email"), .newChat, .camera, .openChat("c1"), .sendUnsent("c1"),
+                                    .openBrowser("b1"), .addFriend("krewbot://friend?x"), .openFriend("f1"),
+                                    .askFriend("krewbot://friend-ask?x"), .call]
+        for action in actions {
+            XCTAssertEqual(PendingStep.next(action, mainChat: "main", state: .connected, browsers: [], locked: true), .wait, "\(action)")
+        }
+        XCTAssertEqual(PendingStep.next(.ask("hi"), mainChat: "main", state: .connected, browsers: [], locked: false),
+                       .ask("hi", mainChat: "main", offline: false))
+        s.stop()
+    }
+
+    /// A lock that's only due (left past `appLock.afterMinutes`, not yet back: Mac Quick Ask with the window closed,
+    /// an assistant switched to on the iPhone) goes with the unlock, not stays up after the passcode; the time starts
+    /// again only when the app is left again.
+    func testUnlockingClearsADueLock() async throws {
+        let s = try session(Gate())
+        s.start()
+        try await eventually(15, "connected") { s.state == .connected }
+        try await s.setPasscode("2468")
+        try await eventually(10, "passcode set") { s.info?.passcode?.set == true }
+        let afterMinutes = Double((s.info?.appLock?.afterMinutes ?? 5) * 60)
+        s.appUnlocked()
+        XCTAssertFalse(s.isAppLocked)
+        s.appLockLeft(now: Date().addingTimeInterval(-afterMinutes - 1))
+        XCTAssertTrue(s.isAppLocked, "due")
+        try await s.unlock(with: "2468")
+        s.appUnlocked()
+        XCTAssertFalse(s.isAppLocked, "unlocked: not due any more")
+        XCTAssertFalse(s.appLockDue(now: Date().addingTimeInterval(afterMinutes + 60)), "and not later either")
+
+        // Left again: due after the time; coming back then engages it, and the unlock clears both.
+        s.appLockLeft()
+        s.appLockLeft(now: Date().addingTimeInterval(60)) // left again before coming back: the first time counts
+        s.appLockReturned(now: Date().addingTimeInterval(afterMinutes))
+        XCTAssertTrue(s.appLockEngaged)
+        XCTAssertNil(s.appLockBackgroundedAt)
+        s.appUnlocked()
+        XCTAssertFalse(s.isAppLocked)
+        // Back before the time: still unlocked.
+        s.appLockLeft()
+        s.appLockReturned()
+        XCTAssertEqual(s.isAppLocked, afterMinutes == 0)
         s.stop()
     }
 

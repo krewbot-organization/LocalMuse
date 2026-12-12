@@ -55,7 +55,7 @@ struct VaultCard: View {
             .disabled(!session.isConnected)
         // A guest adds its own; replacing or removing what's saved is the owner's (security review 2026-12-06).
         if session.isGuestHere {
-            Text("This assistant is shared with you: you replace or remove only what you saved.").font(.caption).foregroundStyle(.secondary)
+            Text("This assistant is shared with you: you can replace or remove any login, but only the secrets you saved yourself.").font(.caption).foregroundStyle(.secondary)
         }
         if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
     }

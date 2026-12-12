@@ -177,7 +177,7 @@ _Ask:_ "Which model provider should the assistant use?"
 | `openrouter`          | An OpenRouter key; also set `model`         | openrouter.ai → Keys                                                                                                                                                                                           |
 | `google`              | A Gemini API key; also set `model`          | aistudio.google.com → API keys                                                                                                                                                                                 |
 | `opencode-free`       | Nothing: OpenCode's free models, no account | No token: skip step 2. Default model `deepseek-v4.1-flash-free`, whose provider keeps no data; OpenCode's other free models may keep or train on prompts (opencode.ai/docs/zen), and each is free for a limited time |
-| `mac-local`           | A Mac with Apple Silicon and 18 GB or more  | No token: skip step 2. KrewBot reads its list of tested models from its update server (so the Mac needs the internet the first time), downloads the model this Mac can run and runs it with llama.cpp on the Mac; conversations never leave it. `model` empty is **Recommended** (the default): KrewBot picks the model, its context length and thinking for this Mac and keeps them up to date, downloading a newer pick in the background and deleting the one it replaced. A model id (Settings → Model's list) is **Advanced**: that model and `localModel.context` as set, nothing downloaded on its own. Mac app only, not in a container |
+| `mac-local`           | A Mac with Apple Silicon and 16 GB or more (the model list's smallest tier) | No token: skip step 2. KrewBot reads its list of tested models from its update server (so the Mac needs the internet the first time), downloads the model this Mac can run and runs it with llama.cpp on the Mac; conversations never leave it. `model` empty is **Recommended** (the default): KrewBot picks the model, its context length and thinking for this Mac and keeps them up to date, downloading a newer pick in the background and deleting the one it replaced. A model id (Settings → Model's list) is **Advanced**: that model and `localModel.context` as set, nothing downloaded on its own. Mac app only, not in a container |
 | `model-server`        | Their own OpenAI-compatible model server    | Set `"localModel": {"url": "http://host:port"}` and `model` (its model id). A key, if it needs one: `krewbot secret set model-server-key`. Not on hosted machines |
 
 1. Write the provider (and, if needed, the model) into `settings.json`. You can skip this:
@@ -269,6 +269,8 @@ Offer these, one at a time. Skip any the person doesn't want.
 - **Gmail, Google Calendar, Google Drive, Outlook and other apps** come through Composio. In the Mac or
   iPhone app: Settings → Connections → See all → More apps. The first time, the person signs in to their
   own Composio account (connect.composio.dev); then to each app on Composio's page. No key is needed.
+  On a hosted assistant only its owner signs in to Composio (or sets its key, below); guests then connect
+  their own apps through it, and a guest who asks before then is told to ask the owner.
   What the assistant may do in each app (Allow / Ask / Deny) is on its page, or in
   `"connectors.permissions"` in `settings.json`.
 - **Web search fallback (Tavily).** Not needed with a Claude subscription (it searches with Claude Code's
@@ -403,6 +405,7 @@ full JSON Schema with each key's description.
 | `connections.permissions` | reading, drafts and new events allowed; sending asks | Per connection (`imap`, `apple_calendar`…) and permission (`send`, `create_events`…), e.g. `{"imap": {"drafts": "ask"}}` |
 | `apps.askEveryChange` | `false` | Apps ask before every change, not only the consequential ones above |
 | `telemetry.shareConversations` | `false` | Share conversations with the KrewBot team to improve it (masked; an anonymous ID per install). `false`: nothing is sent |
+| `telemetry.nameModel` | `true` | Without a Mac app (a container), also find people's names in what's shared with a small on-device model before it's sent. `false`: only the patterns and the names KrewBot knows mask them |
 | `telemetry.bugReports` | `true` | The assistant may offer to send a bug report when something goes wrong; each is sent only once the person says yes |
 | `logs.mask` | `true` | Mask secrets and personal data (emails, phone numbers, IBANs, addresses, ID numbers, the names KrewBot knows) in the server's printed log. `false`: full lines, for debugging your own server |
 | `telemetry.url` | KrewBot's telemetry ingestor | Where conversations go when shared (`https://…`); `""`: nowhere |
@@ -428,7 +431,7 @@ full JSON Schema with each key's description.
 | `voice.voice` / `voice.cellularDownload` | `michael` / `false` | Voice calls (alpha `voiceCalls`): the voice (`michael`, `alba`, `george`, `mary`, `vera`), and whether the speech models (about 620 MB) may download over mobile data |
 | `friends.sharing` | nothing shared | Per friend (the id in `krewbot friends list`): what their assistant may learn |
 | `friends.maxTurns` / `maxInboundPerHour` / `maxConcurrentAnswers` / `maxAnswersPerHour` / `maxOutboundPerHour` | `20` / `30` / `2` / `60` / `20` | Friends' limits: exchanges per request, questions one friend may ask per hour, answered at once, answered per hour, conversations started per hour |
-| `cloud.moveKeyIds` | KrewBot's | The key IDs a move to the cloud must be signed by |
+| `cloud.moveKeyIds` | none (moves to the cloud off) | The key IDs a move to the cloud must be signed by |
 | `gateway.url` | none | Hosted only: the gateway's private address, set by its policy file (`/run/krewbot/policy.json`); enforced settings can't be changed here |
 | `gateway.keyId` / `gateway.publicUrl` | none | Hosted only: the gateway's key ID and public address, set by its policy file |
 | `gateway.idleMinutes` | 15 | Hosted only: minutes with nothing running before the machine asks the gateway to suspend it; 1 minute after a scheduled run (task, check-in, news pass) when nobody used a device within the window (an app reconnecting by itself doesn't count) |

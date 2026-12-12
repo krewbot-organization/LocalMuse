@@ -586,6 +586,9 @@ export class Connectors {
     const accounts = this.accountsOf(connector);
     let account = connector;
     let label: string | undefined;
+    // What an approval is for: the call, and with several accounts the one it runs on (an approval for one account
+    // never runs the same call on another).
+    let approved = args;
     if (accounts.length > 1) {
       const key = accountKey(this.schemaOf(connector.id, tool.name));
       const labels = accounts.map((a) => this.labelOf(connector, a));
@@ -601,6 +604,7 @@ export class Connectors {
       label = labels[i]!;
       const { [key]: _, ...rest } = args;
       args = rest;
+      approved = { ...rest, [key]: account.id };
       if (account.status !== "ok")
         return { text: `${label} needs the user to sign in again (Settings → Connections → ${connector.name}).`, isError: true };
     }
@@ -639,7 +643,7 @@ export class Connectors {
       this.approvals,
       ctx,
       name,
-      args,
+      approved,
       `${app}: ${describeCall(tool.title ?? tool.name, args)}`,
       run,
       exposes

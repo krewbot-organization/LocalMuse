@@ -75,10 +75,11 @@ public enum PendingStep: Equatable, Sendable {
     /// A call asked for while voice calls (alpha) are off: say how to turn them on. No call starts.
     case callOff
 
-    /// `friendsOn`: Friends (an alpha feature) is on for this assistant (Session.friendsGate).
+    /// `friendsOn`: Friends (an alpha feature) is on for this assistant (Session.friendsGate). `locked`: behind the
+    /// app lock, or about to be (Session.isAppLocked): every action waits for the unlock, then runs.
     public static func next(_ action: AppAction, mainChat: String?, state: Session.State, browsers: [BrowserInfo],
-                            friendsOn: Bool = true, voiceCallsOn: Bool = true) -> PendingStep {
-        guard let main = mainChat else { return .wait }
+                            friendsOn: Bool = true, voiceCallsOn: Bool = true, locked: Bool = false) -> PendingStep {
+        guard let main = mainChat, !locked else { return .wait }
         let connected = state == .connected || state == .dozing
         switch action {
         case .ask(let text):

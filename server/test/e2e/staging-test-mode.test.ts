@@ -38,7 +38,7 @@ afterAll(async () => {
 describe("test mode on a staging machine", () => {
   test("allowed only when the gateway's host names staging or is this machine", () => {
     for (const ok of [
-      "http://krewbot-staging-gateway.flycast:8080",
+      "http://example-staging-gateway.internal:8080",
       "https://staging.krewbot.example",
       "http://127.0.0.1:9",
       "http://[::1]:9",

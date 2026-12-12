@@ -36,7 +36,9 @@ export function tailscaleCli(dirs = CLI_DIRS, app = MAC_APP_CLI): string | undef
 /** `tailscale status` for this machine's name, then `tailscale cert` for it. */
 export function systemCertSource(cli: string): CertSource {
   const run = async (args: string[]) => {
-    const p = Bun.spawn([cli, ...args], { stdout: "pipe", stderr: "pipe" });
+    // The Mac app's binary is the CLI only when it looks run from a terminal (TERM, SHLVL…), which a server started by
+    // launchd isn't: it would start as a second app instead. TAILSCALE_BE_CLI is Tailscale's switch for scripts.
+    const p = Bun.spawn([cli, ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, TAILSCALE_BE_CLI: "1" } });
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     if (code !== 0) throw new Error(err.trim() || `tailscale ${args[0]} exited ${code}`);
     return out;

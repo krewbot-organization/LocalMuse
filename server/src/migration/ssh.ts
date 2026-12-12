@@ -1,5 +1,6 @@
 // The migration target is reached with this Mac's own ssh and keys (decisions of 2026-11-08): commands,
-// and a tunnel the data goes through. BatchMode: never a password prompt the server can't answer.
+// and a tunnel the data goes through. BatchMode: never a password prompt the server can't answer. Never the
+// user's ssh-agent or a LocalCommand from their ssh config: the target only gets this one login.
 import { createServer } from "node:net";
 import type { Subprocess } from "bun";
 import { systemBin } from "../core/system-bin.ts";
@@ -36,6 +37,10 @@ export class Ssh {
       "ConnectTimeout=15",
       "-o",
       "ServerAliveInterval=15",
+      "-o",
+      "ForwardAgent=no",
+      "-o",
+      "PermitLocalCommand=no",
       ...(port ? ["-p", port] : []),
       hostPart!,
     ];
@@ -43,7 +48,9 @@ export class Ssh {
 
   /** Run a shell command on the target; `input` goes to its stdin. */
   async run(command: string, input?: string): Promise<SshResult> {
-    const p = Bun.spawn([...this.base(), command], {
+    // No forwardings from the user's ssh config on commands (not on the tunnel: it would drop its own -L).
+    const base = this.base();
+    const p = Bun.spawn([...base.slice(0, -1), "-o", "ClearAllForwardings=yes", base.at(-1)!, command], {
       stdin: input === undefined ? "ignore" : "pipe",
       stdout: "pipe",
       stderr: "pipe",

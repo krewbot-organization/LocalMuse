@@ -127,6 +127,38 @@ const CRITICAL: SettingsRule[] = [
     what: "appLock.afterMinutes made longer",
     changes: (p, n) => when(lockAfter(n) > lockAfter(p), () => `the app lock now waits ${lockAfter(n)} minutes`),
   },
+  // Whose APNs key alerts go out with: set by the host (`krewbot push set-key`), never the agent's to change.
+  { what: "push (the APNs key's IDs)", changes: (p, n) => when(!same(p.push, n.push), () => "the push key's IDs changed") },
+];
+
+/**
+ * On a hosted assistant, what only its owner changes, the same as in Settings: the
+ * assistant's name, the model's provider, full access and sharing conversations turned on, what friends are
+ * shared, the app lock and the push key. settings_update refuses them in a guest's chat, and a guest's device
+ * can't allow a card that changes them, in any chat.
+ */
+const OWNER_ONLY: SettingsRule[] = [
+  {
+    what: "assistantName",
+    changes: (p, n) => when(n.assistantName !== p.assistantName, () => `the assistant renamed ${JSON.stringify(n.assistantName ?? "")}`),
+  },
+  {
+    what: "model.provider",
+    changes: (p, n) =>
+      when(n.model?.provider !== p.model?.provider, () => `the model's provider changed to ${n.model?.provider ?? "none"}`),
+  },
+  { what: "fullAccess turned on", changes: (p, n) => when(!!n.fullAccess && !p.fullAccess, () => "full access turned on") },
+  {
+    what: "telemetry.shareConversations turned on",
+    changes: (p, n) =>
+      when(n.telemetry?.shareConversations === true && p.telemetry?.shareConversations !== true, () => "sharing conversations turned on"),
+  },
+  {
+    what: "friends.sharing",
+    changes: (p, n) => when(!same(p.friends?.sharing, n.friends?.sharing), () => "what friends are shared changed"),
+  },
+  { what: "appLock", changes: (p, n) => when(!same(p.appLock, n.appLock), () => "the app lock changed") },
+  { what: "push", changes: (p, n) => when(!same(p.push, n.push), () => "the push key's IDs changed") },
 ];
 
 /**
@@ -224,6 +256,8 @@ const LOOSENING: SettingsRule[] = [
 export const REFUSED_SETTINGS: readonly string[] = FORBIDDEN.map((r) => r.what);
 /** What settings_update asks the user first for (an Ask-only card), by name. */
 export const ASK_FIRST_SETTINGS: readonly string[] = [...CRITICAL, ...LOOSENING].map((r) => r.what);
+/** What only a hosted assistant's owner changes, by name. */
+export const OWNER_ONLY_SETTINGS: readonly string[] = OWNER_ONLY.map((r) => r.what);
 
 const run = (rules: SettingsRule[], prev: SettingsData, next: SettingsData) => rules.flatMap((r) => r.changes(prev, next));
 
@@ -235,6 +269,11 @@ export function forbiddenChanges(prev: SettingsData, next: SettingsData): string
 /** The critical parts of a settings change, described for a notice or an approval card ([] = none). */
 export function criticalChanges(prev: SettingsData, next: SettingsData): string[] {
   return [...forbiddenChanges(prev, next), ...run(CRITICAL, prev, next), ...looseningChanges(prev, next)];
+}
+
+/** The parts of a settings change only a hosted assistant's owner makes, described ([] = none). */
+export function ownerOnlyChanges(prev: SettingsData, next: SettingsData): string[] {
+  return run(OWNER_ONLY, prev, next);
 }
 
 /** The parts of a settings change that loosen a permission, described ([] = none). */

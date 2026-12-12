@@ -1,7 +1,10 @@
 // The machine's Tailscale certificate (design §4): asked for only while that Tailscale carries KrewBot,
 // kept when asking fails, and dropped when the machine's Tailscale stops carrying it.
 import { describe, expect, test } from "bun:test";
-import { splitPem, SystemCert, type NamedCert } from "../../src/tailscale/system-cert.ts";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { splitPem, SystemCert, systemCertSource, type NamedCert } from "../../src/tailscale/system-cert.ts";
 
 const block = (kind: string, body: string) => `-----BEGIN ${kind}-----\n${body}\n-----END ${kind}-----`;
 
@@ -13,6 +16,36 @@ describe("splitPem", () => {
     // `tailscale cert` with both files on stdout can print the chain twice.
     expect(splitPem(`${leaf}\n${ca}\n${key}\n${leaf}\n${ca}\n`)).toEqual({ cert: `${leaf}\n${ca}\n`, key: `${key}\n` });
     expect(() => splitPem(leaf)).toThrow();
+  });
+});
+
+describe("systemCertSource", () => {
+  test("runs the Mac app's binary as the CLI, even from a server with no terminal (no TERM)", async () => {
+    // Like /Applications/Tailscale.app/Contents/MacOS/Tailscale: without a terminal's environment, or Tailscale's
+    // TAILSCALE_BE_CLI, it starts as the app and prints that on stdout.
+    const cli = join(mkdtempSync(join(tmpdir(), "ts-cli-")), "Tailscale");
+    writeFileSync(
+      cli,
+      `#!/bin/sh
+if [ "$TAILSCALE_BE_CLI" != "1" ]; then echo "The Tailscale GUI failed to start: Another instance is already running"; exit 0; fi
+case "$1" in
+  status) echo '{"Self":{"DNSName":"mac.tail.ts.net."},"CertDomains":["mac.tail.ts.net"]}' ;;
+  cert) printf '%s\n%s\n' "${block("CERTIFICATE", "leaf")}" "${block("EC PRIVATE KEY", "key")}" ;;
+esac
+`,
+    );
+    chmodSync(cli, 0o755);
+    const term = process.env.TERM;
+    delete process.env.TERM;
+    try {
+      expect(await systemCertSource(cli)()).toEqual({
+        name: "mac.tail.ts.net",
+        cert: `${block("CERTIFICATE", "leaf")}\n`,
+        key: `${block("EC PRIVATE KEY", "key")}\n`,
+      });
+    } finally {
+      if (term !== undefined) process.env.TERM = term;
+    }
   });
 });
 

@@ -2,6 +2,7 @@
 // that fits). The list is published separately, as a signed manifest per update channel (manifest.ts): the app has
 // none built in. Weights come from KrewBot's own copy, SHA-256 pinned in the list and checked on every load.
 import { totalmem } from "node:os";
+import { join } from "node:path";
 import { systemBin } from "../../core/system-bin.ts";
 import type { ModelList } from "./manifest.ts";
 
@@ -10,19 +11,14 @@ export type { ModelList } from "./manifest.ts";
 export interface LocalModelSpec {
   id: string;
   name: string;
-  /** The GGUF file (a tar for lamq), under MODEL_BASE_URL and in the models folder. */
+  /** The GGUF file, under MODEL_BASE_URL and in the models folder. */
   file: string;
-  /**
-   * What runs it: llama.cpp's llama-server when absent; "lamq" is LookAtMyQuant's MLX runtime, whose model is a folder
-   * shipped as tar files (`file` and its parts), unpacked into one folder before it loads. Older apps skip it by minApp.
-   */
-  engine?: "lamq";
   /** Hex; checked when the download ends and before every load. */
   sha256: string;
   sizeBytes: number;
   /** The smallest Mac (GB of memory) it's advised for: on a smaller one, picking it gets a warning. */
   minMemoryGB: number;
-  /** Conversations llama-server keeps at once (its slots). */
+  /** Conversations the engine keeps at once (llama-server's slots, ds4-server's batched sessions). */
   slots: number;
   /** Memory per token of context (KV cache and compute buffers); BYTES_PER_TOKEN when not given. */
   bytesPerToken?: number;
@@ -38,6 +34,30 @@ export interface LocalModelSpec {
   parts?: ModelPart[];
   /** Its tested sampling and reasoning, given to llama-server when it starts; llama-server's defaults when absent. */
   settings?: ModelSettings;
+  /** The bundled engine that runs it: "ds4" is DwarfStar's ds4-server; llama-server when absent. */
+  engine?: "ds4";
+  /** The weights' bytes in GPU memory when that's less than the files (ds4 keeps n-gram tables on disk; llama-server MoE experts kept on the CPU, settings.cpuMoeLayers); the files' when absent. */
+  gpuBytes?: number;
+  /** llama-server only: its MTP draft model (a separate GGUF), for speculative decoding; downloaded and checked like a part. */
+  draft?: DraftModel;
+  /**
+   * llama-server only: how it's placed on Macs with more memory than the smallest it's for: the entry with the biggest
+   * `minMemoryGB` this Mac reaches replaces `settings.cpuMoeLayers` and `gpuBytes` (`placed`).
+   */
+  byMemory?: ModelPlacement[];
+  /**
+   * ds4-server only: its vision encoder (a separate GGUF), loaded with --vision so the model reads images; downloaded
+   * and checked like a part, and counted on the GPU on top of `gpuBytes`. Without one the model reads text only.
+   */
+  vision?: ModelPart;
+}
+
+/** A model's placement from some memory up: fewer expert layers on the CPU (0: all on the GPU), and what that puts on the GPU. */
+export interface ModelPlacement {
+  minMemoryGB: number;
+  cpuMoeLayers: number;
+  /** The weights' bytes in GPU memory at this placement; the files' when absent. */
+  gpuBytes?: number;
 }
 
 /** One more file of a model split in parts. */
@@ -45,8 +65,14 @@ export interface ModelPart {
   file: string;
   sha256: string;
   sizeBytes: number;
-  /** false: the engine keeps it off the GPU (e.g. an n-gram table in CPU memory or on the SSD), so the fit check leaves it out. */
+  /** false: llama-server keeps it in CPU memory (e.g. an n-gram table), so the fit check leaves it out. */
   gpu?: false;
+}
+
+/** An MTP draft model's file. */
+export interface DraftModel extends ModelPart {
+  /** Its KV cache per token of context at f16; the fit check scales it to `settings.draftCacheType`. */
+  bytesPerToken: number;
 }
 
 /** Sampling and reasoning for llama-server: known keys only, each range-checked (manifest.ts), never raw flags. */
@@ -60,29 +86,65 @@ export interface ModelSettings {
   reasoning?: "on" | "off";
   /** How hard it thinks, for templates that take a level. */
   reasoningEffort?: "low" | "medium" | "high";
+  /**
+   * Speculative decoding with the model's own MTP head, built into its file: ds4-server's --mtp, llama-server's
+   * draft-mtp with no draft file (a `draft` takes its place when there is one).
+   */
+  mtp?: boolean;
+  /** llama-server only, with a `draft` or `mtp`: the most tokens drafted at a time. */
+  draftMax?: number;
+  /** llama-server only, with a `draft` or `mtp`: the least probability a drafted token needs. */
+  draftPMin?: number;
+  /** llama-server only, with a `draft` or `mtp`: the type of the drafting KV cache (K and V); f16 when absent. */
+  draftCacheType?: CacheType;
+  /** llama-server only: its physical batch (-ub); 2048 when absent. */
+  ubatch?: number;
+  /**
+   * llama-server only: the MoE expert weights of the first this many layers stay in CPU memory (--n-cpu-moe), so a
+   * model fits a smaller Mac's GPU; the list's `gpuBytes` then gives what's left on the GPU, for the fit check.
+   */
+  cpuMoeLayers?: number;
 }
 
-/** Every file of a model, in order: `file`, then its parts. */
+/** llama.cpp KV cache types a draft may use, with their bytes per value relative to f16 (a q block: 32 values plus a scale). */
+export const CACHE_TYPES = { f16: 1, q8_0: 34 / 64, q4_0: 18 / 64 } as const;
+export type CacheType = keyof typeof CACHE_TYPES;
+
+/** The model as this Mac runs it: its `byMemory` placement for this Mac's memory, if any, in place of the default one. */
+export function placed(m: LocalModelSpec, hw: Pick<Hardware, "memoryGB">): LocalModelSpec {
+  const p = (m.byMemory ?? []).filter((e) => e.minMemoryGB <= hw.memoryGB).sort((a, b) => b.minMemoryGB - a.minMemoryGB)[0];
+  if (!p) return m;
+  const { cpuMoeLayers: _, ...settings } = m.settings ?? {};
+  const { gpuBytes: __, ...rest } = m;
+  return {
+    ...rest,
+    settings: { ...settings, ...(p.cpuMoeLayers > 0 ? { cpuMoeLayers: p.cpuMoeLayers } : {}) },
+    ...(p.gpuBytes !== undefined ? { gpuBytes: p.gpuBytes } : {}),
+  };
+}
+
+/** Every file of a model, in order: `file`, then its parts, then its draft, then its vision encoder. */
 export const modelFiles = (m: LocalModelSpec): ModelPart[] => [
   { file: m.file, sha256: m.sha256, sizeBytes: m.sizeBytes },
   ...(m.parts ?? []),
+  ...(m.draft ? [m.draft] : []),
+  ...(m.vision ? [m.vision] : []),
 ];
 /** All its files' bytes: what a download takes on disk. */
 export const totalBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => n + f.sizeBytes, 0);
 /** The bytes of its files that go on the GPU: what the fit check counts. */
-const gpuBytes = (m: LocalModelSpec) => modelFiles(m).reduce((n, f) => n + (f.gpu === false ? 0 : f.sizeBytes), 0);
+const gpuBytes = (m: LocalModelSpec) =>
+  m.gpuBytes !== undefined
+    ? m.gpuBytes + (m.vision?.sizeBytes ?? 0)
+    : modelFiles(m).reduce((n, f) => n + (f.gpu === false ? 0 : f.sizeBytes), 0);
 
-/** llama-server's flags for a model's settings (and the older `reasoning`); lamq's own, for its engine. */
-export function settingsArgs(m: LocalModelSpec): string[] {
+/**
+ * llama-server's flags for a model's settings (and the older `reasoning`), and its MTP draft (`dir` is where its files
+ * are).
+ */
+export function settingsArgs(m: LocalModelSpec, dir = "."): string[] {
   const s = m.settings ?? {};
   const reasoning = s.reasoning ?? m.reasoning;
-  // lamq takes temperature, top-p and a reasoning effort (none for off); the rest are llama.cpp's samplers.
-  if (m.engine === "lamq")
-    return [
-      ...(reasoning === "off" ? ["--reasoning-effort", "none"] : s.reasoningEffort ? ["--reasoning-effort", s.reasoningEffort] : []),
-      ...(s.temperature !== undefined ? ["--temp", String(s.temperature)] : []),
-      ...(s.topP !== undefined ? ["--top-p", String(s.topP)] : []),
-    ];
   return [
     ...(reasoning ? ["--reasoning", reasoning] : []),
     ...(s.reasoningEffort ? ["--reasoning-effort", s.reasoningEffort] : []),
@@ -91,16 +153,58 @@ export function settingsArgs(m: LocalModelSpec): string[] {
     ...(s.topK !== undefined ? ["--top-k", String(s.topK)] : []),
     ...(s.minP !== undefined ? ["--min-p", String(s.minP)] : []),
     ...(s.presencePenalty !== undefined ? ["--presence-penalty", String(s.presencePenalty)] : []),
+    // With experts on the CPU the list says what stays there: llama-server's own fitting (on by default) is turned off.
+    ...(s.cpuMoeLayers !== undefined ? ["--n-cpu-moe", String(s.cpuMoeLayers), "--fit", "off"] : []),
+    ...(m.draft || s.mtp
+      ? [
+          "--spec-type",
+          "draft-mtp",
+          ...(m.draft ? ["--spec-draft-model", join(dir, m.draft.file)] : []),
+          ...(s.draftMax !== undefined ? ["--spec-draft-n-max", String(s.draftMax)] : []),
+          ...(s.draftPMin !== undefined ? ["--spec-draft-p-min", String(s.draftPMin)] : []),
+          ...(s.draftCacheType ? ["-ctkd", s.draftCacheType, "-ctvd", s.draftCacheType] : []),
+        ]
+      : []),
   ];
+}
+
+/**
+ * ds4-server's flags for a model: its context per conversation (each of its batched sessions), MTP and its vision
+ * encoder (`dir` is where its files are). ds4-server takes no sampling flags: those go in each request (ds4Fields).
+ */
+export function ds4Args(m: LocalModelSpec, context: number, dir = "."): string[] {
+  return [
+    "--ctx",
+    String(context),
+    "--batched-session",
+    String(m.slots),
+    ...(m.settings?.mtp ? ["--mtp"] : []),
+    ...(m.vision ? ["--vision", join(dir, m.vision.file)] : []),
+  ];
+}
+
+/** A model's settings as ds4-server's request fields, sent under each call's own (which come first). */
+export function ds4Fields(m: LocalModelSpec): Record<string, unknown> {
+  const s = m.settings ?? {};
+  const reasoning = s.reasoning ?? m.reasoning;
+  return {
+    ...(reasoning ? { think: reasoning === "on" } : {}),
+    ...(s.reasoningEffort ? { reasoning_effort: s.reasoningEffort } : {}),
+    ...(s.temperature !== undefined ? { temperature: s.temperature } : {}),
+    ...(s.topP !== undefined ? { top_p: s.topP } : {}),
+    ...(s.topK !== undefined ? { top_k: s.topK } : {}),
+    ...(s.minP !== undefined ? { min_p: s.minP } : {}),
+    ...(s.presencePenalty !== undefined ? { presence_penalty: s.presencePenalty } : {}),
+  };
 }
 
 /** Where the weights are downloaded from; KREWBOT_LOCAL_MODEL_BASE_URL overrides it (testing, e.g. a Hugging Face resolve URL). */
 export const MODEL_BASE_URL = "https://krewbot-updates.threenineosevenllc.workers.dev/models/llm/";
 /**
- * The least memory "Run on this Mac" ever runs on: a 16 GB Mac doesn't, whatever an older list's tiers say (macOS,
- * Chrome and KrewBot leave a model no room to work there).
+ * The least memory "Run on this Mac" ever runs on: a smaller Mac doesn't, whatever the list's tiers say (macOS,
+ * Chrome and KrewBot leave a model no room to work there). A 16 GB Mac runs one only when the list has a tier for it.
  */
-export const MIN_MEMORY_GB = 18;
+export const MIN_MEMORY_GB = 16;
 /** The memory a Mac needs to run a model: the list's smallest tier, never under MIN_MEMORY_GB. */
 export function minMemoryGB(list: Pick<ModelList, "tiers">): number {
   const smallest = Math.min(...list.tiers.map((t) => t.minMemoryGB));
@@ -236,6 +340,9 @@ export function recommended(list: ModelList, hw: Hardware): Recommendation | und
  * bigger one swaps and freezes the Mac.
  */
 export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
-  gpuBytes(m) + context * m.slots * (m.bytesPerToken ?? BYTES_PER_TOKEN) <= hw.gpuLimitBytes;
+  gpuBytes(m) + context * m.slots * ((m.bytesPerToken ?? BYTES_PER_TOKEN) + draftBytesPerToken(m)) <= hw.gpuLimitBytes;
+/** The draft's KV cache per token, at its cache type: it holds as many tokens as the model's context. */
+const draftBytesPerToken = (m: LocalModelSpec) =>
+  m.draft ? Math.ceil(m.draft.bytesPerToken * CACHE_TYPES[m.settings?.draftCacheType ?? "f16"]) : 0;
 /** The tier's pick or a smaller one; a bigger one that fits gets a warning. */
 export const advised = (m: LocalModelSpec, hw: Hardware) => m.minMemoryGB <= hw.memoryGB;

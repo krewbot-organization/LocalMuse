@@ -23,6 +23,8 @@ public struct QuickAskView: View {
     let session: Session
     let context: QuickAskContext
     let onContinue: (String?) -> Void
+    /// Told when a Touch ID check for the app lock starts (true) and ends (false): the panel stays open meanwhile.
+    let checkingBiometrics: (Bool) -> Void
 
     @State private var text = ""
     @State private var sideChat = false
@@ -36,15 +38,39 @@ public struct QuickAskView: View {
     @State private var dictation = Dictation()
     @FocusState private var focused: Bool
 
-    public init(session: Session, context: QuickAskContext, onContinue: @escaping (String?) -> Void) {
+    public init(session: Session, context: QuickAskContext, onContinue: @escaping (String?) -> Void,
+                checkingBiometrics: @escaping (Bool) -> Void = { _ in }) {
         self.session = session
         self.context = context
         self.onContinue = onContinue
+        self.checkingBiometrics = checkingBiometrics
     }
 
     @State private var pointer = MusePointer()
 
     public var body: some View {
+        Group {
+            // Behind the app lock: the passcode first; unlocking here unlocks the app too.
+            if session.isAppLocked {
+                AppLockScreen(session: session, biometricsAtOnce: false, checkingBiometrics: checkingBiometrics)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+            } else {
+                ask
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 520, idealWidth: 640, maxWidth: 900)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(MuseTheme.line.opacity(0.6)))
+        .tint(MuseTheme.accent)
+        .museIdentity(palette: MusePalette.named(session.avatarColor), offline: session.offlineShown != nil, pointer: pointer)
+        .preferredColorScheme(session.info?.appearance?.theme == .dark ? .dark : session.info?.appearance?.theme == .light ? .light : nil)
+        .onChange(of: dictation.transcript) { _, t in if !t.isEmpty { text = t } }
+        .onExitCommand { onContinue(nil) }
+    }
+
+    private var ask: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
                 MuseAvatar(size: 34, mood: busy || streaming ? .thinking : error != nil ? .oops : .idle)
@@ -98,16 +124,7 @@ public struct QuickAskView: View {
                 }
             }
         }
-        .padding(20)
-        .frame(minWidth: 520, idealWidth: 640, maxWidth: 900)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(MuseTheme.line.opacity(0.6)))
-        .tint(MuseTheme.accent)
-        .museIdentity(palette: MusePalette.named(session.avatarColor), offline: session.offlineShown != nil, pointer: pointer)
-        .preferredColorScheme(session.info?.appearance?.theme == .dark ? .dark : session.info?.appearance?.theme == .light ? .light : nil)
         .onAppear { focused = true }
-        .onChange(of: dictation.transcript) { _, t in if !t.isEmpty { text = t } }
-        .onExitCommand { onContinue(nil) }
     }
 
     private var streaming: Bool { reply?.contains { $0.status == .streaming } ?? false }
