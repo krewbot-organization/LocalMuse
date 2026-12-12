@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.20](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.19...v1.2.20) (2026-12-12)
+
+
+### Bug Fixes
+
+* calls when locked, browser dropdowns, name model, tailscale bump ([#134](https://github.com/krewbot-organization/LocalMuse/issues/134)) ([692000d](https://github.com/krewbot-organization/LocalMuse/commit/692000d203b95e5276ae414110931c2238586b52))
+
 ## [1.2.19](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.18...v1.2.19) (2026-12-11)
 
 
