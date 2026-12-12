@@ -330,8 +330,20 @@ KrewBot is early and moving fast: we ship often ([CHANGELOG](CHANGELOG.md)).
 
 - **Chat with us:** [Discord](https://discord.gg/TnPRqu6EmV)
 - **Bugs and feature requests:** [Issues](https://github.com/krewbot-organization/LocalMuse/issues)
+- **Want to help?** Start with an issue labelled
+  [good first issue](https://github.com/krewbot-organization/LocalMuse/labels/good%20first%20issue) or
+  [help wanted](https://github.com/krewbot-organization/LocalMuse/labels/help%20wanted), and comment on it to
+  claim it. Not all of them need code: translations, self-host guides and benchmarks are welcome too.
 - **Code:** read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [AGENTS.md](AGENTS.md) if an AI agent is writing it.
 - **Security problems:** see [SECURITY.md](SECURITY.md).
+
+### Contributors
+
+Thanks to everyone who has helped build KrewBot:
+
+<a href="https://github.com/krewbot-organization/LocalMuse/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=krewbot-organization/LocalMuse" alt="KrewBot contributors">
+</a>
 
 If KrewBot is useful to you, **[⭐ star the repo](https://github.com/krewbot-organization/LocalMuse/stargazers)**:
 it's free, takes one click, and it's the main way other people find KrewBot. Stars also tell us what to build next. Watch → Custom → Releases tells
