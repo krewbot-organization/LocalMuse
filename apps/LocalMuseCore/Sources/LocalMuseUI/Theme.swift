@@ -487,6 +487,33 @@ struct BubbleShape: Shape {
 
 // MARK: - Markdown
 
+/// A quote or code block with its own Copy button in the top corner: on the Mac while the pointer is over it, on
+/// the iPhone always.
+struct CopyableBlock<Content: View>: View {
+    let text: String
+    /// "quote" or "code", for the button's label.
+    let kind: String
+    @ViewBuilder let content: Content
+    @State private var hovering = false
+
+    var body: some View {
+        content
+            .padding(.trailing, 26)
+            .overlay(alignment: .topTrailing) {
+                CopyMessageButton(text: text, label: "Copy \(kind)")
+                    #if os(iOS)
+                    .padding(-11)
+                    #else
+                    .opacity(hovering ? 1 : 0)
+                    #endif
+                    .accessibilityIdentifier("markdown.copy")
+            }
+            #if os(macOS)
+            .onHover { hovering = $0 }
+            #endif
+    }
+}
+
 /// Renders the Markdown the assistant writes: headings, bullet and numbered lists, quotes, code blocks,
 /// tables and rules as blocks, with inline emphasis, code and links from Foundation.
 struct MuseMarkdown: View {
@@ -522,7 +549,7 @@ struct MuseMarkdown: View {
     @ViewBuilder private func view(_ block: Block, fade: Int) -> some View {
         switch block {
         case .paragraph(let s):
-            inline(s, fade: fade).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            paragraphs(s.components(separatedBy: "\n\n"), fade: fade).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let s):
             inline(s, fade: fade).font(level <= 1 ? MuseTheme.title : level == 2 ? MuseTheme.headline : .callout.weight(.semibold))
                 .padding(.top, 4)
@@ -538,14 +565,20 @@ struct MuseMarkdown: View {
                 inline(s, fade: fade).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             }
         case .quote(let s):
-            inline(s).foregroundStyle(.secondary).padding(.leading, 12)
-                .overlay(alignment: .leading) { Capsule().fill(MuseTheme.accent.opacity(0.4)).frame(width: 3) }
-        case .code(let s):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(s).font(.system(.callout, design: .monospaced)).fixedSize()
+            CopyableBlock(text: Self.plain(s), kind: "quote") {
+                inline(s).lineSpacing(3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 12)
+            .overlay(alignment: .leading) { Capsule().fill(MuseTheme.accent.opacity(0.4)).frame(width: 3) }
+        case .code(let s):
+            CopyableBlock(text: s, kind: "code") {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(s).font(.system(.callout, design: .monospaced)).fixedSize()
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             .background(MuseTheme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: MuseTheme.radiusSmall, style: .continuous))
         case .table(let header, let alignments, let rows):
             // Cells keep their natural width: a table that fits hugs its content, a wide one scrolls sideways,
@@ -611,19 +644,44 @@ struct MuseMarkdown: View {
         return Text(a)
     }
 
+    /// Paragraphs as one Text, so a selection runs across them; a short line between keeps the blocks' spacing.
+    private func paragraphs(_ ps: [String], fade: Int) -> Text {
+        ps.indices.dropFirst().reduce(inline(ps[0], fade: ps.count == 1 ? fade : 0)) { text, k in
+            Text("\(text)\n\(Text("\n").font(.system(size: 5)))\(inline(ps[k], fade: k == ps.count - 1 ? fade : 0))")
+        }
+    }
+
+    /// A quote as the user would paste it: the words without the Markdown marks, a link's address kept.
+    static func plain(_ s: String) -> String {
+        guard let a = try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else { return s }
+        let text = a.runs.map { run -> String in
+            let words = String(a[run.range].characters)
+            guard let url = run.link?.absoluteString, url != words, !url.hasPrefix("mailto:") else { return words }
+            return "\(words) (\(url))"
+        }.joined()
+        return text.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func blocks(_ text: String) -> [Block] {
         var result: [Block] = []
         var paragraph: [String] = []
         var code: [String]?
+        // Paragraphs a blank line apart are one block, and so are a quote's lines, so each selects as a whole.
         func flush() {
-            if !paragraph.isEmpty { result.append(.paragraph(paragraph.joined(separator: "\n"))); paragraph = [] }
+            guard !paragraph.isEmpty else { return }
+            let p = paragraph.joined(separator: "\n")
+            if case .paragraph(let before) = result.last { result[result.count - 1] = .paragraph(before + "\n\n" + p) } else { result.append(.paragraph(p)) }
+            paragraph = []
         }
+        var inQuote = false
         let lines = text.components(separatedBy: "\n")
         var i = 0
         while i < lines.count {
             let raw = lines[i]
             i += 1
             let line = raw.trimmingCharacters(in: .whitespaces)
+            let quoteGoesOn = inQuote
+            inQuote = false
             if line.hasPrefix("```") {
                 if let c = code { result.append(.code(c.joined(separator: "\n"))); code = nil } else { flush(); code = [] }
                 continue
@@ -662,7 +720,9 @@ struct MuseMarkdown: View {
                 result.append(.numbered(String(line[..<dot]), String(line[line.index(dot, offsetBy: 2)...])))
             } else if line.hasPrefix(">") {
                 flush()
-                result.append(.quote(String(line.dropFirst()).trimmingCharacters(in: .whitespaces)))
+                let q = String(line.dropFirst()).trimmingCharacters(in: .whitespaces)
+                if quoteGoesOn, case .quote(let before) = result.last { result[result.count - 1] = .quote(before + "\n" + q) } else { result.append(.quote(q)) }
+                inQuote = true
             } else if line == "---" || line == "***" {
                 flush()
                 result.append(.rule)

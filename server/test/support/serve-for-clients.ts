@@ -246,6 +246,11 @@ t.fake.fallback = (req) => {
       .join("");
     return { text: earlier.includes(recall[1]!) ? `I remember ${recall[1]}.` : `I don't know anything about ${recall[1]}.` };
   }
+  // A message to paste, in a quote between notes: its own Copy button copies just it.
+  if (lastText.includes("quotedraft:"))
+    return {
+      text: "Here's the message to send.\n\nIt's short, as you asked.\n\n> Hi Ahmed, thanks for the offer.\n>\n> **Scope:** 10 posts and 10 comments.\n> See [the job](https://upwork.com/j/1).\n\nI haven't sent it.",
+    };
   const slow = lastText.match(/slow:(.+)$/m);
   if (slow) return { text: slow[1]!.trim(), chunkDelayMs: 25 };
   const sleep = lastText.match(/sleepmac:(.+)$/m);

@@ -943,7 +943,7 @@ struct MessageView: View {
                     #if os(macOS)
                     // The iPhone copies with a long press (the message's menu).
                     if message.status != .streaming, !message.copyText.isEmpty {
-                        CopyMessageButton(text: message.copyText)
+                        CopyMessageButton(text: message.copyText).padding(.leading, 6)
                     }
                     #endif
                 }
@@ -1187,10 +1187,10 @@ func copyToClipboard(_ text: String) {
     #endif
 }
 
-#if os(macOS)
-/// A small copy icon under a finished reply; it shows a check for a moment once copied.
+/// A small copy icon (under a finished reply, on a quote or code block); it shows a check for a moment once copied.
 struct CopyMessageButton: View {
     let text: String
+    var label = "Copy message"
     @State private var copied = false
 
     var body: some View {
@@ -1206,15 +1206,16 @@ struct CopyMessageButton: View {
                 .font(.caption)
                 .foregroundStyle(copied ? MuseTheme.sage : .secondary)
                 .frame(width: 22, height: 22)
+                #if os(iOS)
+                .frame(width: 44, height: 44)
+                #endif
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(copied ? "Copied" : "Copy")
-        .accessibilityLabel(copied ? "Copied" : "Copy message")
-        .padding(.leading, 6)
+        .accessibilityLabel(copied ? "Copied" : label)
     }
 }
-#endif
 
 /// Muse's text while it streams in: revealed at a steady pace that catches up when far behind, with the
 /// newest words fading in. Finished messages show at once. The fade is for words still arriving: once the
