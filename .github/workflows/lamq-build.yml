@@ -51,12 +51,12 @@ jobs:
             file -b "$f" | grep -q '^Mach-O' || continue
             echo "${f#pack/}" >> machos.txt
             lipo -archs "$f" | tr ' ' '\n' | grep -qx arm64 || { echo "${f#pack/}: no arm64 ($(lipo -archs "$f"))" >&2; exit 1; }
-            minos="$(otool -l "$f" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+            minos="$(otool -arch arm64 -l "$f" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
             [ -z "$minos" ] || [ "$(printf '%s\n%s\n' "$minos" "$MACOS_MIN" | sort -V | tail -1)" = "$MACOS_MIN" ] \
               || { echo "${f#pack/}: minimum macOS $minos, newer than $MACOS_MIN" >&2; exit 1; }
-            # (A library's own install name, its first line, isn't a dependency.)
-            own="$(otool -D "$f" | tail -n +2)"
-            if otool -L "$f" | tail -n +2 | awk '{print $1}' | grep -vxF "${own:-/}" \
+            # Only the arm64 slice: universal files print a header line per architecture. (A library's own install name, its first line, isn't a dependency.)
+            own="$(otool -arch arm64 -D "$f" | tail -n +2)"
+            if otool -arch arm64 -L "$f" | tail -n +2 | awk '{print $1}' | grep -vxF "${own:-/}" \
               | grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@loader_path/|@executable_path/)'; then
               echo "${f#pack/} links a library outside the system and the runtime (above)" >&2; exit 1
             fi
