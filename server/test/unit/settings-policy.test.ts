@@ -63,3 +63,12 @@ test("relay.url: absent is the KrewBot relay, a URL overrides it, an empty strin
   const { path } = setup(undefined, { relay: { url: "" } });
   expect(new SettingsFile(path, join(path, "..", "none.json")).value.relay?.url).toBe("");
 });
+
+test("a policy can turn the name model off (telemetry.nameModel); on unless turned off", () => {
+  const off = setup({ enforced: { telemetry: { nameModel: false } } });
+  const f = new SettingsFile(off.path, off.policyPath);
+  expect(f.value.telemetry?.nameModel).toBe(false);
+  expect(f.enforcedPaths).toEqual(["telemetry.nameModel"]);
+  const none = setup(undefined);
+  expect(new SettingsFile(none.path, none.policyPath).value.telemetry?.nameModel).toBeUndefined();
+});

@@ -207,6 +207,12 @@ export const SettingsSchema = Type.Object(
                 "The assistant may offer to send a bug report to the KrewBot team when something goes wrong; each report is sent only once the user says yes (default true; Settings → Privacy & Security). Off, you never offer, but a report the user asks for still opens",
             }),
           ),
+          nameModel: Type.Optional(
+            Type.Boolean({
+              description:
+                "Where no Mac app runs the server (a container), people's names in what's shared are also found by a small on-device model before it's sent (design §21, \"Redaction\"). Off: only the patterns and the names KrewBot knows mask them (default true)",
+            }),
+          ),
           url: Type.Optional(
             Type.String({
               pattern: "^(|https://[^\\s]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/[^\\s]*)?)$",

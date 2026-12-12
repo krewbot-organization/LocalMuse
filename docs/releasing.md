@@ -135,8 +135,7 @@ app release. The app has no list built in: this repository holds only its format
   GGUF, with its `file`, `sha256`, `sizeBytes` and `source`; downloaded and checked like a part, also by a Mac that
   already has the model; the fit check counts it on top of `gpuBytes`; ds4-server gets `--vision <file>` and the model
   reads images and is offered the screenshot tools; a model without one gets each image as a short note instead and
-  isn't offered them; older apps ignore it and run the model text-only, still offering those tools, so such an
-  entry takes a `minApp` of 1.2.19),
+  isn't offered them; older apps ignore it and run the model text-only, so it needs no `minApp`),
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a
   pre-release counts as older than its release), and `source`, where the file was copied from (ignored by
   the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the

@@ -86,6 +86,13 @@ public final class VoiceCallController {
     public var muted = false { didSet { audio?.muted = muted } }
 
     public var inCall: Bool { phase != .idle }
+    /// A call is going on (not over, not just ended): the connection has to stay while the app is in the background.
+    public var callGoingOn: Bool {
+        switch phase {
+        case .idle, .ended: false
+        default: true
+        }
+    }
 
     private weak var session: Session?
     private var audio: CallAudio?
@@ -273,8 +280,8 @@ public final class VoiceCallController {
         tasks.append(Task { [weak self] in await self?.checkMicrophone(audio) })
     }
 
-    /// A microphone that sends nothing (not even room noise) gets one restart without echo cancellation, then the
-    /// call ends saying so, instead of sitting on "Listening" (TestFlight 2026-12-01).
+    /// A microphone that sends nothing (not even room noise) gets one restart, then the call ends saying so, instead
+    /// of sitting on "Listening" (TestFlight 2026-12-01). Never without echo cancellation: the assistant would hear itself.
     private func checkMicrophone(_ audio: CallAudio) async {
         var retried = false
         while !Task.isCancelled {
@@ -283,14 +290,14 @@ public final class VoiceCallController {
             switch MicCheck.decide(audio.health, retried: retried) {
             case .fine:
                 return
-            case .retryWithoutVoiceProcessing:
-                Logger(subsystem: "com.krewbot", category: "voice").error("mic silent with voice processing (\(audio.health.buffers, privacy: .public) buffers); restarting without")
+            case .retry:
+                Logger(subsystem: "com.krewbot", category: "voice").error("mic silent (\(audio.health.buffers, privacy: .public) buffers); restarting it")
                 retried = true
-                do { try audio.restartWithoutVoiceProcessing() } catch {
+                do { try audio.restart() } catch {
                     return finishCall("The microphone couldn't start: \(error.localizedDescription)")
                 }
             case .giveUp:
-                Logger(subsystem: "com.krewbot", category: "voice").error("mic silent without voice processing (\(audio.health.buffers, privacy: .public) buffers)")
+                Logger(subsystem: "com.krewbot", category: "voice").error("mic still silent after a restart (\(audio.health.buffers, privacy: .public) buffers)")
                 return finishCall(MicCheck.noSound)
             }
         }

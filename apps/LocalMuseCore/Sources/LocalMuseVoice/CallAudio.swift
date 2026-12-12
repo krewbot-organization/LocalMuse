@@ -47,17 +47,31 @@ public struct MicHealth: Sendable, Equatable {
 /// What a call does about a microphone that's been on for a few seconds.
 public enum MicCheck: Equatable, Sendable {
     case fine
-    /// Nothing heard with echo cancellation: start the microphone again without it.
-    case retryWithoutVoiceProcessing
-    /// Nothing heard either way: end the call and say so.
+    /// Nothing heard: start the microphone again, still with echo cancellation (a call never runs without it: the
+    /// assistant would hear itself).
+    case retry
+    /// Nothing heard after the retry either: end the call and say so.
     case giveUp
 
     public static func decide(_ health: MicHealth, retried: Bool) -> MicCheck {
         if health.heardSound { return .fine }
-        return retried ? .giveUp : .retryWithoutVoiceProcessing
+        return retried ? .giveUp : .retry
     }
 
     public static let noSound = "The microphone isn't sending any sound. Check that no other app is using it, then call again."
+}
+
+public enum EchoTail {
+    /// What the microphone hears this long after the assistant finished speaking is dropped: the end of its own
+    /// voice and the room's echo, which echo cancellation lets through (TestFlight 2026-12-11: its last words sent
+    /// as the user's). Someone answering at once is heard from 0.6 s on.
+    public static let ignore: TimeInterval = 0.6
+
+    /// Whether what's heard at `at` is listened to.
+    public static func hears(at: Date, doneSpeakingAt: Date?) -> Bool {
+        guard let doneSpeakingAt else { return true }
+        return at.timeIntervalSince(doneSpeakingAt) >= ignore
+    }
 }
 
 /// Every microphone buffer becomes this before anything reads it (16 kHz mono floats, what Parakeet hears), whatever
@@ -113,6 +127,8 @@ public final class CallAudio: @unchecked Sendable {
     private var generation = 0
     private var _muted = false
     private var _speaking = false
+    /// When the assistant last finished saying everything: what's heard just after is its own voice's tail (EchoTail).
+    private var _doneSpeakingAt: Date?
     private let playFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
 
     public init(listener: CallListener, speaker: CallSpeaker) {
@@ -135,20 +151,18 @@ public final class CallAudio: @unchecked Sendable {
     /// What the microphone has sent since it (re)started.
     public var health: MicHealth { lock.withLock { _health } }
 
-    /// Starts the microphone and the player. On the iPhone the audio session is CallKit's, already active.
-    /// `voiceProcessing` off is the fallback when the echo-cancelled input sends nothing.
-    public func start(voiceProcessing: Bool = true) throws {
+    /// Starts the microphone and the player, with Apple's voice processing (echo cancellation). On the iPhone the
+    /// audio session is CallKit's, already active.
+    public func start() throws {
         let input = engine.inputNode
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: playFormat)
         // Voice processing after the playback path exists, on both ends: enabled first, the microphone sent nothing
         // (0 buffers on the iPhone and the Simulator, 2026-12-01) and calls fell back to no echo cancellation.
-        if voiceProcessing {
-            try input.setVoiceProcessingEnabled(true)
-            if !engine.outputNode.isVoiceProcessingEnabled { try engine.outputNode.setVoiceProcessingEnabled(true) }
-        }
+        try input.setVoiceProcessingEnabled(true)
+        if !engine.outputNode.isVoiceProcessingEnabled { try engine.outputNode.setVoiceProcessingEnabled(true) }
         let format = input.outputFormat(forBus: 0)
-        voiceLog.notice("mic start: vp=\(voiceProcessing, privacy: .public) format=\(format.description, privacy: .public) \(Self.sessionDescription(), privacy: .public)")
+        voiceLog.notice("mic start: format=\(format.description, privacy: .public) \(Self.sessionDescription(), privacy: .public)")
         guard format.sampleRate > 0, format.channelCount > 0 else { throw MicError.noInput }
         lock.withLock { _health = MicHealth() }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
@@ -158,7 +172,7 @@ public final class CallAudio: @unchecked Sendable {
                 self._health.buffers += 1
                 self._health.peak = max(self._health.peak, Self.peak(heard))
             }
-            guard !self.muted else { return }
+            guard !self.muted, EchoTail.hears(at: Date(), doneSpeakingAt: self.lock.withLock({ self._doneSpeakingAt })) else { return }
             self.listener.feed(heard)
             self.continuation.yield(.level(level))
         }
@@ -167,13 +181,13 @@ public final class CallAudio: @unchecked Sendable {
         player.play()
     }
 
-    /// Starts the microphone again on a new engine, without echo cancellation (the input sent nothing with it).
-    public func restartWithoutVoiceProcessing() throws {
+    /// Starts the microphone again on a new engine (it sent nothing).
+    public func restart() throws {
         stopSpeaking()
         teardown()
         engine = AVAudioEngine()
         player = AVAudioPlayerNode()
-        try start(voiceProcessing: false)
+        try start()
     }
 
     public func stop() {
@@ -265,6 +279,7 @@ public final class CallAudio: @unchecked Sendable {
             let done = self.lock.withLock { () -> Bool in
                 guard self.generation == gen else { return false }
                 self._speaking = false
+                self._doneSpeakingAt = Date()
                 return true
             }
             self.speakingTask = nil
