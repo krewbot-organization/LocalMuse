@@ -334,7 +334,7 @@ describe("Run on this Mac with the shared start (model.stableContext)", () => {
       log()
         .filter((e) => e.action === "restore")
         .map((e) => e.filename),
-    ).toEqual([expect.stringMatching(/^start-[0-9a-f]{16}\.bin$/)]);
+    ).toEqual([expect.stringMatching(/^start-[0-9a-f]{16}-0\.bin$/)]);
     // The bytes read ahead are the start of what the chat's call renders: its instructions and tools.
     const body = log().findLast((e) => e.body).body;
     const system = body.messages.filter((m: { role: string }) => m.role === "system");

@@ -1,6 +1,6 @@
 // Run on this Mac's pieces: the tiers and GPU limit, the model server's address rule, the download (resume,
 // checksum, disk), the queue's order, the memory notes, and OpenCode's provider entry.
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1117,9 +1117,9 @@ describe("the shared start", () => {
       const slots = lines().filter((e) => e.action);
       expect(slots.map((e) => `${e.action} ${e.filename}`)).toEqual([
         "save start-s1.bin",
-        "restore start-s1.bin",
+        "restore start-s1-0.bin",
         "save c1.bin",
-        "restore start-s1.bin",
+        "restore start-s1-0.bin",
       ]);
       expect(readdirSync(join(dir, "slots"))).toEqual(["c1.bin"]);
       // forget() (another model or context) leaves it.
@@ -1150,7 +1150,109 @@ describe("the shared start", () => {
           .filter((e) => e.action)
           .slice(-2)
           .map((e) => `${e.action} ${e.filename}`),
-      ).toEqual(["restore start-s1.bin", "save c1.bin"]);
+      ).toEqual(["restore start-s1-0.bin", "save c1.bin"]);
+    } finally {
+      l.stop();
+    }
+  }, 30_000);
+
+  /** A gate on a fake llama-server with `slots` slots, its shared start read (as setup does); `first`: a person's call. */
+  const startGate = async (slots: number, first: (session: string | undefined) => boolean) => {
+    dir = mkdtempSync(join(tmpdir(), "lm-start-"));
+    writeFileSync(join(dir, "m.gguf"), "x");
+    const l = await startLlama({
+      binary: fake,
+      model: { ...LOCAL_MODELS[0]!, slots },
+      context: 65_536,
+      file: join(dir, "m.gguf"),
+      slotsDir: join(dir, "slots"),
+    });
+    const target = { url: l.url, key: l.key, slots, start: "s1" };
+    const gate = new LocalGate({
+      ready: async () => target,
+      current: () => target,
+      crashed: async () => {},
+      first,
+      activity() {},
+      slotsDir: join(dir, "slots"),
+      sharedDir: join(dir, "start"),
+      mayRead: () => true,
+      stable: () => true,
+      disk: () => ({ free: 100e9, total: 1000e9 }),
+      used() {},
+    });
+    const hidden = (system: typeof sys) => async (marker: string) =>
+      expect(await call(gate, "hidden", [system, { role: "user", content: marker }])).toContain("[DONE]");
+    expect(await gate.readStart(hidden(sys), false)).toBe(true);
+    return { l, gate, hidden };
+  };
+  const timed = async <T>(p: Promise<T>) => {
+    const t0 = Date.now();
+    const v = await p;
+    return { v, ms: Date.now() - t0 };
+  };
+
+  test("a person's turn stops a background read at once: the shared start's re-read and another chat's read-ahead; a chat's own read-ahead it waits for", async () => {
+    // Background work (the hidden turn, workers) isn't a person's: only "p…" chats are.
+    const { l, gate, hidden } = await startGate(1, (s) => !!s?.startsWith("p"));
+    try {
+      // The start changed (an update): its re-read in the background gives way to a person's turn, and is due again.
+      const reread = gate.readStart(hidden({ role: "system", content: "You are KrewBot, updated. slow-read" }), true);
+      await Bun.sleep(300);
+      const person = await timed(call(gate, "p1", [sys, { role: "user", content: "hi" }]));
+      expect(person.ms).toBeLessThan(1000);
+      expect(await reread).toBe(false);
+      expect(gate.stale).toBe(true);
+
+      // Another chat's start after its summary, read ahead: a person's turn in this chat stops it too.
+      const ahead = gate.prefill("c1", { model: "m", tools, messages: [sys, { role: "user", content: "Summary. slow-read" }] });
+      await Bun.sleep(300);
+      const other = await timed(call(gate, "p2", [sys, { role: "user", content: "hello" }]));
+      expect(other.ms).toBeLessThan(1000);
+      expect(await ahead).toBe(false);
+
+      // The person's own chat: its next call waits for its read-ahead, which isn't stopped, and goes on from it.
+      const own = gate.prefill("p3", { model: "m", tools, messages: [sys, { role: "user", content: "Summary 3. slow-read" }] });
+      await Bun.sleep(300);
+      const mine = await timed(
+        call(gate, "p3", [sys, { role: "user", content: "Summary 3. slow-read" }, { role: "user", content: "next" }]),
+      );
+      expect(await own).toBe(true);
+      expect(mine.ms).toBeGreaterThan(900);
+      const done = lines()
+        .filter((e) => e.completionDone)
+        .map((e) => e.completionDone.stopped);
+      expect(done).toEqual([true, true, false]);
+    } finally {
+      l.stop();
+    }
+  }, 30_000);
+
+  test("two slots: two new chats at once each start from the shared start in their own slot, then keep it", async () => {
+    const { l, gate } = await startGate(2, () => true);
+    try {
+      // Each slot restores the start through a link of its own: one shared name, removed when the first is done,
+      // was gone for the other (seen with a real llama-server: "couldn't restore the shared start").
+      const warned: string[] = [];
+      const spy = spyOn(console, "error").mockImplementation((...a: unknown[]) => void warned.push(a.join(" ")));
+      // Both slots hold other chats: each new chat's start waits behind saving the chat it takes the slot of.
+      await Promise.all(["o1", "o2"].map((s) => call(gate, s, [sys, { role: "user", content: `${s} slow-reply` }])));
+      const first = await Promise.all(["c1", "c2"].map((s) => call(gate, s, [sys, { role: "user", content: `${s} slow-reply` }])));
+      for (const r of first) expect(r).toContain("[DONE]");
+      const restores = lines().filter((e) => e.action === "restore" && /^start-/.test(e.filename) && !e.failed);
+      expect(new Set(restores.map((e) => e.filename)).size).toBe(2);
+      expect(restores.length).toBe(4);
+      // Each read its start from the saved file: none failed and fell back to reading it all.
+      expect(lines().filter((e) => e.action === "restore" && e.failed)).toEqual([]);
+      expect(readdirSync(join(dir, "slots")).filter((f) => f.startsWith("start-"))).toEqual([]);
+      // Their next calls stay in their slots: nothing saved or restored.
+      const before = lines().filter((e) => e.action).length;
+      await Promise.all(
+        ["c1", "c2"].map((s) => call(gate, s, [sys, { role: "user", content: `${s} slow-reply` }, { role: "user", content: "more" }])),
+      );
+      expect(lines().filter((e) => e.action).length).toBe(before);
+      spy.mockRestore();
+      expect(warned.filter((w) => w.includes("shared start"))).toEqual([]);
     } finally {
       l.stop();
     }
@@ -1241,7 +1343,7 @@ describe("the shared start", () => {
       const order = lines()
         .filter((e) => e.completion || e.action || e.body)
         .map((e) => (e.completion ? "read" : e.action ? `${e.action} ${e.filename.replace(/[0-9a-f]{16}/, "*")}` : "chat"));
-      expect(order).toEqual(["read", "save start-*.bin", "restore start-*.bin", "chat"]);
+      expect(order).toEqual(["read", "save start-*.bin", "restore start-*-0.bin", "chat"]);
       // A failed read at the next load (another start): chats aren't stopped, they read it themselves.
       lm.unload();
       rmSync(join(dataDir, "models", "start"), { recursive: true });

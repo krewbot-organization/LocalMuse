@@ -330,7 +330,8 @@ export class LocalGate {
   private async restoreShared(target: GateTarget, slot: number): Promise<boolean> {
     const file = this.sharedFile(target);
     if (!file || !existsSync(file)) return false;
-    const link = `start-${target.start}.bin`;
+    // A link per slot: two slots restoring at once would each remove the other's.
+    const link = `start-${target.start}-${slot}.bin`;
     try {
       rmSync(join(this.d.slotsDir, link), { force: true });
       linkSync(file, join(this.d.slotsDir, link));

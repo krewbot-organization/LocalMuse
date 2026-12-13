@@ -4,7 +4,8 @@
 // (return_progress), and /slots/<id>?action=save|restore into --slot-save-path; for reading a start ahead, /props,
 // /apply-template (a made-up template: each message in role tags, the tools after the system messages), /tokenize (one
 // token per character) and /completion (logged). It logs each request it gets to
-// fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does ("crash-once": the first time); "slow-reply" takes 1.5 s.
+// fake-llama.jsonl next to the model file. A message containing "crash-now" makes it exit, as running out of memory does ("crash-once": the first time); "slow-reply" takes 1.5 s; a read ahead
+// with "slow-read" takes 1.5 s unless stopped; a restore takes 50 ms.
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -17,6 +18,7 @@ const logFile = join(dirname(model), "fake-llama.jsonl");
 const log = (entry: unknown) => appendFileSync(logFile, JSON.stringify(entry) + "\n");
 log({ started: process.argv.slice(2), ...(process.env.DS4_LOCK_FILE ? { lock: process.env.DS4_LOCK_FILE } : {}) });
 
+let slotTasks = Promise.resolve();
 const enc = new TextEncoder();
 const chunk = (o: unknown) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);
 const base = { id: "chatcmpl-fake", object: "chat.completion.chunk", created: 1, model };
@@ -46,7 +48,16 @@ Bun.serve({
     }
     if (url.pathname === "/completion") {
       const { prompt, n_predict, id_slot } = (await req.json()) as { prompt: number[]; n_predict: number; id_slot: number };
-      log({ completion: { text: String.fromCodePoint(...prompt), n_predict, id_slot } });
+      const text = String.fromCodePoint(...prompt);
+      log({ completion: { text, n_predict, id_slot } });
+      // "slow-read": a long prompt read ahead (1.5 s); its caller going away stops it, as llama-server does.
+      if (text.includes("slow-read")) {
+        const stopped = await new Promise<boolean>((done) => {
+          const t = setTimeout(() => done(false), 1500);
+          req.signal.addEventListener("abort", () => (clearTimeout(t), done(true)));
+        });
+        log({ completionDone: { id_slot, stopped } });
+      }
       return Response.json({ content: "", tokens_evaluated: prompt.length });
     }
     const slot = url.pathname.match(/^\/slots\/(\d+)$/);
@@ -55,8 +66,19 @@ Bun.serve({
       const action = url.searchParams.get("action");
       log({ slot: Number(slot[1]), action, filename });
       const file = join(slotsDir, filename);
+      // llama-server runs slot tasks one at a time: a restore opens its file when its turn comes; each takes 50 ms.
+      const turn = slotTasks;
+      let finished = () => {};
+      slotTasks = new Promise<void>((r) => (finished = r));
+      await turn;
+      const missing = action === "restore" && !existsSync(file);
       if (action === "save") writeFileSync(file, "kv");
-      else if (!existsSync(file)) return Response.json({ error: { code: 400, message: "failed to restore" } }, { status: 400 });
+      await Bun.sleep(50);
+      finished();
+      if (missing) {
+        log({ slot: Number(slot[1]), action, filename, failed: true });
+        return Response.json({ error: { code: 400, message: "failed to restore" } }, { status: 400 });
+      }
       return Response.json({ id_slot: Number(slot[1]), filename });
     }
     if (url.pathname === "/v1/chat/completions") {
