@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg"><b>Download for Mac</b></a> ·
+  <a href="https://github.com/krewbot-organization/LocalMuse/releases/latest/download/KrewBot.dmg"><b>Download for Mac</b></a> ·
   <a href="https://apps.apple.com/app/id6840450461"><b>iPhone app</b></a> ·
   <a href="https://discord.gg/zyvj3G8THZ">Discord</a> ·
   <a href="https://www.krewbot.com">krewbot.com</a> ·
@@ -21,6 +21,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/krewbot-organization/LocalMuse/stargazers"><img src="https://img.shields.io/github/stars/krewbot-organization/LocalMuse?style=flat" alt="GitHub stars"></a>
+  <a href="https://github.com/krewbot-organization/LocalMuse/releases/latest"><img src="https://img.shields.io/github/v/release/krewbot-organization/LocalMuse" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/iOS-17%2B-black?logo=apple" alt="iOS 17+">
@@ -32,14 +34,9 @@
   <sub>Get help, share what your KrewBot does, and tell us which models to bring next.</sub>
 </p>
 
-> [!NOTE]
-> **🆕 New: Qwen4-35B-A3B-Ora-3.5bpw now runs on 24 GB Macs, fully local.** A 35B model, compressed to 3.5 bits per
-> weight, that fits a 24 GB Mac: about 60 tokens a second on an M5 Pro, with a 64K context, and smart enough to drive
-> the browser on its own. Pick it in **Settings → Model → Run on this Mac → Advanced** (KrewBot 1.2.12 or later).
-> Below, it searches Reddit for posts about KrewBot and sums them up in a table, with nothing leaving the Mac.
+> **Fully local, for real:** a 35B model (Qwen4-35B-A3B, 3.5 bits per weight) runs on a 24 GB Mac at about 60 tokens a second on an M5 Pro, with a 64K context. Nothing leaves the Mac. Pick it in **Settings → Model → Run on this Mac → Advanced** (KrewBot 1.2.12+).
 >
-> ⭐ **Like it? [Star the repo](https://github.com/krewbot-organization/LocalMuse/stargazers)**: every star helps
-> other people find a private assistant that runs on their own Mac, and tells us which models to bring next.
+> ⭐ If this is the private assistant you wanted, **[star the repo](https://github.com/krewbot-organization/LocalMuse/stargazers)** so others find it.
 
 <p align="center">
   <img src="docs/screenshots/qwen4-ora-reddit-demo.gif" width="100%" alt="KrewBot running Qwen4-35B-A3B-Ora-3.5bpw on a 24 GB Mac: it says hello, then searches Reddit in its browser for posts about KrewBot and sums them up in a table">
@@ -51,6 +48,8 @@
     <img src="docs/screenshots/mac-chat-light.png" width="100%" alt="KrewBot on the Mac booking dinner in the browser and waiting for your approval">
   </picture>
 </p>
+
+**Why not OpenClaw or Hermes?** They're great if you like to tinker: install from the terminal and talk to the agent through chat apps. KrewBot is for everyone else: a native Mac and iPhone app from one signed download, approval cards before anything that sends, pays or deletes, and a tested local model picked for your Mac's chip and memory.
 
 ## KrewBot vs Meta Muse
 
