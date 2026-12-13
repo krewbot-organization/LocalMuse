@@ -76,7 +76,8 @@ export async function serverWelcome(
   // When Tailscale is turned on (tailscale.enabled, or TS_AUTHKEY), say where it stands; its sign-in never holds up
   // the QR.
   let ts = s.info().tailscale;
-  for (let i = 0; i < 10 && ts.enabled && ts.state === "starting"; i++) {
+  // Its sign-in link comes a moment after it first says needs_login: wait for that too (up to 15 s in all).
+  for (let i = 0; i < 30 && ts.enabled && (ts.state === "starting" || (ts.state === "needs_login" && !ts.loginUrl)); i++) {
     await sleep(500);
     ts = s.info().tailscale;
   }

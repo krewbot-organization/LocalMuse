@@ -167,3 +167,52 @@ test("relay off and Tailscale waiting: its sign-in isn't called optional (it's t
   expect(out.join("")).toContain("To add devices, sign in to Tailscale");
   expect(out.join("")).not.toContain("(optional)");
 });
+
+// A fake built-in Tailscale whose sign-in link comes only after it first says needs_login, as tsnet's does.
+function linkComesLate(after: number) {
+  let asked = 0;
+  const tailscale = {
+    state: () =>
+      ++asked > after
+        ? { enabled: true, state: "needs_login", loginUrl: "https://login.tailscale.com/a/late" }
+        : { enabled: true, state: "needs_login" },
+    login: async () => tailscale.state(),
+    onChange: () => () => {},
+    stop: async () => {},
+  };
+  return (d: DirectReachDeps) => Object.defineProperty(new DirectReach(d), "tailscale", { value: tailscale }) as unknown as Reachability;
+}
+
+test("a container's first start waits for Tailscale's sign-in link when it comes after needs_login, and prints it", async () => {
+  t = await startTestServer({
+    onMac: false,
+    configureModel: false,
+    pairingLocalOnly: false,
+    relayUrl: "",
+    interfaces: { reachability: linkComesLate(3) },
+  });
+  const out: string[] = [];
+  const spy = spyOn(process.stdout, "write").mockImplementation((s: string | Uint8Array) => (out.push(String(s)), true));
+  try {
+    await serverWelcome(t.app.services, { dataDir: t.dirs.dataDir, sleep: async () => {} });
+  } finally {
+    spy.mockRestore();
+  }
+  expect(out.join("")).toContain("https://login.tailscale.com/a/late");
+  expect(out.join("")).toContain("Once Tailscale is signed in (the link above)");
+});
+
+test("krewbot status: Tailscale's sign-in link, and no ok for addresses no device can pair through yet", async () => {
+  t = await startTestServer({
+    onMac: false,
+    configureModel: false,
+    pairingLocalOnly: false,
+    relayUrl: "wss://relay.invalid",
+    interfaces: { reachability: linkComesLate(0) },
+  });
+  const { out } = await cli(t, ["status"]);
+  expect(out).toContain("tailscale: needs_login, sign in at https://login.tailscale.com/a/late");
+  expect(out).not.toMatch(/ok\s+reachable at/);
+  expect(out).toContain("devices pair and connect over Tailscale");
+  expect(out).not.toContain("at home or over Tailscale");
+});

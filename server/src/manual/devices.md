@@ -87,8 +87,8 @@
   office addresses only, so a server with a public address never listens on the internet.
 - **Away from home: the relay.** The user's devices reach KrewBot from anywhere through the KrewBot
   relay (`relay.url`). Only the KrewBot Mac app's assistant (it joins by itself) and hosted assistants use it.
-  A server that isn't the Mac app (Docker, a VPS, the CLI) isn't on the relay: its devices reach it at home or
-  over Tailscale. Until the Mac has joined, no device can pair (except over Tailscale); devices paired earlier
+  A server that isn't the Mac app (Docker, a VPS, the CLI) isn't on the relay: its devices pair and connect over
+  Tailscale (a container's own addresses reach only its host). Until the Mac has joined, no device can pair (except over Tailscale); devices paired earlier
   work at home.
   Devices paired before it joined get the relay route by themselves the next time they connect at home;
   list_devices shows which have it.

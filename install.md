@@ -145,12 +145,25 @@ _Ask_ the person to save the `KREWBOT_SECRET_KEY` value in their password manage
 again in this chat. The encrypted secrets can't be read without it. Better still, generate the key into a
 file only they can read, and pass it with `--env-file` rather than in the command line.
 
-Data lives in the `krewbot` volume at `/data`, so `settings.json` is at `/data/settings.json`. Edit it
-with `docker exec -it krewbot vi /data/settings.json`, or copy it out and back with `docker cp`.
+Data lives in the `krewbot` volume at `/data`, so `settings.json` is at `/data/settings.json`. The image has
+no text editor: copy it out, edit it, and write it back as the server's user, so the file stays its own:
+
+```sh
+docker cp krewbot:/data/settings.json ./settings.json     # then edit ./settings.json
+docker exec -i -u krewbot krewbot sh -c 'umask 077; cat > /data/.settings.json.new && mv /data/.settings.json.new /data/settings.json' < settings.json
+```
+
+Don't copy it back with `docker cp`: the copy belongs to another user, and the server can't read it and
+won't start.
+
+To keep `/data` in a folder on the host instead of a volume (`-v /opt/krewbot/data:/data`), make the folder
+above it root's alone (`sudo chmod 700 /opt/krewbot`): the files belong to the container's user number,
+which may be some other account's on the host. Back up with `umask 077` (`sudo sh -c 'umask 077; tar czf …'`)
+so the archive is readable by root only.
 
 **Away from home.** A server in Docker isn't on the KrewBot relay (only the Mac app's assistant and hosted
-ones are). A phone reaches it on the same network, or from anywhere over Tailscale (below). Without a
-tailnet, no pairing code is made: a code that works on the home network only isn't offered (except with
+ones are). A phone reaches it over Tailscale (below), at home too: the container's own addresses reach only
+its host. Without a tailnet, no pairing code is made: a code that works on the home network only isn't offered (except with
 `pairing.localOnly` for development). Once it's on a tailnet, `docker exec -it krewbot krewbot pair` shows the
 QR (step 4).
 
@@ -158,10 +171,10 @@ QR (step 4).
 container built before it must be rebuilt from the current source (`git pull`, `docker rm -f krewbot`, then the `docker build` and
 `docker run` above, with the same volume and `KREWBOT_SECRET_KEY`) to keep reaching the relay.
 
-**Tailscale.** For a phone away from home, put the server on the person's own tailnet: set
-`"tailscale": {"enabled": true}` in `settings.json` (or pass `-e TS_AUTHKEY=…`, an auth key from the
-Tailscale admin console, on the first `docker run`). The log then shows a login link: _ask_ the person to
-open it and sign in. Their phone needs the Tailscale app on the same account. Once signed in, `docker exec
+**Tailscale.** To pair a phone, put the server on the person's own tailnet: pass `-e TS_AUTHKEY=…`, an auth
+key from the Tailscale admin console, on the first `docker run` (or set `"tailscale": {"enabled": true}` in
+`settings.json`; the log, and `krewbot status`, then show a login link: _ask_ the person to open it and sign
+in). MagicDNS and HTTPS certificates must be on in the admin console (DNS page). Their phone needs the Tailscale app on the same account. Once signed in, `docker exec
 -it krewbot krewbot pair` shows the QR.
 
 ## 3. Connect a model
@@ -323,7 +336,7 @@ krewbot status
 ```
 
 Every line should say `ok`, except the relay line on a server that isn't the KrewBot Mac app (its
-devices reach it at home or over Tailscale). Show the person the output.
+devices pair and connect over Tailscale). Show the person the output.
 
 EXECUTE NOW: complete the TODO list above until `krewbot status` shows `ok` on every line except the extras
 I skipped, and the assistant has written its greeting.

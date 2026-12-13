@@ -419,7 +419,7 @@ switch (command) {
             ? "Registered by the Mac running it (DeviceCheck)"
             : s.byDevice
               ? "Joining by the Mac running it (DeviceCheck), by itself"
-              : "Not on the relay: only assistants in the KrewBot Mac app (and hosted ones) are. Devices reach it at home or over Tailscale.",
+              : "Not on the relay: only assistants in the KrewBot Mac app (and hosted ones) are. Devices pair and connect over Tailscale.",
       );
       if (s.attest) console.log(`Attestation: ${s.attest.kind}, until ${new Date(s.attest.exp * 1000).toISOString()}`);
       if (s.retry?.error === "device_banned")
@@ -477,15 +477,22 @@ switch (command) {
         ? 'relay: off (relay.url is "" in settings.json)'
         : relay.hosted || relay.registeredBy
           ? `relay: registered${relay.registeredBy ? " by this Mac" : " by the hosting gateway"}, ${linkWord}`
-          : "relay: off (only the KrewBot Mac app's assistants use it), so devices reach it at home or over Tailscale",
+          : "relay: off (only the KrewBot Mac app's assistants use it), so devices pair and connect over Tailscale",
     );
     // Optional (decisions of 2026-11-12): shown only when the built-in node is on, or the Mac's own carries it.
     if (info.tailscale.enabled || info.tailscale.via === "system")
       line(
         info.tailscale.state === "running",
-        `tailscale: ${info.tailscale.state}${info.tailscale.via === "system" ? ` via the Tailscale app (${info.tailscale.address})` : info.tailscale.dnsName ? ` as ${info.tailscale.dnsName}` : ""}`,
+        `tailscale: ${info.tailscale.state}${info.tailscale.via === "system" ? ` via the Tailscale app (${info.tailscale.address})` : info.tailscale.dnsName ? ` as ${info.tailscale.dnsName}` : info.tailscale.loginUrl ? `, sign in at ${info.tailscale.loginUrl}` : ""}`,
       );
-    line(info.addresses.length > 0, `reachable at: ${info.addresses.join(", ") || "nowhere yet"}`);
+    // The pairing rule (no code that works on the home network only): a device gets in through the relay or a tailnet
+    // name. Until then the addresses are no way in (in Docker, the container's own, which only its host reaches).
+    const way =
+      (!!relay.url && (relay.hosted || !!relay.registeredBy)) || info.addresses.some((a) => URL.parse(a)?.hostname.endsWith(".ts.net"));
+    line(
+      info.addresses.length > 0 && way,
+      `reachable at: ${info.addresses.join(", ") || "nowhere yet"}${info.addresses.length && !way ? " (no device can pair through these yet: krewbot pair says what's missing)" : ""}`,
+    );
     const phones = devices.filter((d) => !d.isHost);
     const addOne = info.hosted ? "add one from your KrewBot account" : "krewbot pair";
     line(phones.length > 0, `paired devices: ${phones.map((d) => d.name).join(", ") || `none (${addOne})`}`);

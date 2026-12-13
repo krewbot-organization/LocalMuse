@@ -87,7 +87,9 @@ no root, so system packages (`apt`) aren't possible. Only `agent`'s own commands
 ## Data and backups
 
 Everything is in the `/data` volume. Backing it up is up to you: stop the container (or use SQLite's
-backup) and copy the volume. The server warns at start if `/data` isn't a mounted volume.
+backup) and copy the volume, into an archive only root can read (`umask 077`). The server warns at start if
+`/data` isn't a mounted volume. A host folder used as `/data` goes in a folder only root can open
+(`chmod 700`): its files belong to the container's user number, which may be another account's on the host.
 
 ## Checking an image
 
