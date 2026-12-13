@@ -612,6 +612,9 @@ public struct RootView: View {
                         .accessibilityLabel(sideChatOpen ? "Close side-by-side chat" : "Open side-by-side chat")
                         .accessibilityIdentifier("toolbar.sideChat")
                     }
+                } else {
+                    // An empty toolbar goes away and the title bar shrinks, moving the traffic lights (#162): keep one.
+                    ToolbarItem(placement: .navigation) { Color.clear.frame(width: 0, height: 0).accessibilityHidden(true) }
                 }
             }
         }

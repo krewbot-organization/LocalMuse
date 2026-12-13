@@ -485,6 +485,20 @@ final class MacUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "private-server-ready")
     }
 
+    /// The traffic lights stay put from page to page (#162): a chat's title bar was shorter than a page's.
+    func testTrafficLightsStayPutAcrossTheRail() {
+        let window = app.windows.firstMatch
+        let close = window.buttons[XCUIIdentifierCloseWindow]
+        var seen: [(String, CGRect)] = []
+        for section in ["Chat", "Search", "Feed", "To-do", "Library", "Settings", "Chat"] {
+            open(section)
+            RunLoop.current.run(until: Date().addingTimeInterval(1)) // the title bar settles after the page
+            XCTAssertTrue(close.exists, "no close button on \(section)")
+            seen.append((section, close.frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)))
+        }
+        for (section, frame) in seen { XCTAssertEqual(frame, seen[0].1, "the traffic lights moved on \(section): \(seen)") }
+    }
+
     func testSearchGroupsResults() {
         open("Search")
         let field = app.textFields["search.field"].firstMatch
