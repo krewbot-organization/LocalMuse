@@ -307,7 +307,8 @@ test("the queue: one slot; the person's chat goes before background calls; waiti
       }),
       "/v1/chat/completions",
     );
-  const first = call("first");
+  // The person's earlier call holds the slot (a background one there would give way: D87, tested below).
+  const first = call("first", "person");
   await Bun.sleep(50);
   const background = call("background", "bg");
   const person = call("person", "person");

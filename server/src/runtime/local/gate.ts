@@ -80,14 +80,33 @@ export interface GateDeps {
 
 interface Waiter {
   first: boolean;
+  /** A background call a person's turn stopped: back ahead of the other background calls. */
+  resumed?: boolean;
   session?: string;
   go(slot: number): void;
+}
+
+/** After a resume, how long a call that reports no reading progress runs before it may be stopped again. */
+export const RESTOP_AFTER_MS = 10_000;
+
+/** A background call running now, which a person's turn may stop while it's still reading its prompt (D87). */
+interface Running {
+  session?: string;
+  /** Nothing but prompt progress forwarded yet. */
+  reading: boolean;
+  /** It may be stopped (never twice without having read further in between: it always gets on). */
+  stoppable(): boolean;
+  stop(): void;
 }
 
 export class LocalGate {
   /** The OpenCode session whose cache each slot holds, and whether a call runs there now. */
   private slots: Array<{ owner?: string; busy: boolean; usedAt: number }> = [];
   private queue: Waiter[] = [];
+  /** Background calls running now (D87). */
+  private background = new Set<Running>();
+  /** People's calls holding or waiting for a slot: no background call starts reading meanwhile (D87). */
+  private people = 0;
   /** The llama-server these slots belong to: a new one starts empty. */
   private target?: GateTarget;
   /** Calls waiting for the download or the load. */
@@ -123,34 +142,94 @@ export class LocalGate {
     }
     if (body && session && Array.isArray(body.messages) && this.d.stable?.()) this.remember(session, body);
     if (this.d.first(session)) for (const [abort, owner] of this.yielding) if (owner !== session) abort.abort();
+    // Its own conversation read ahead first (it goes on from there): counted as the person's only after, or that
+    // read would wait for it.
     if (session) await this.prefilling.get(session);
-    let target: GateTarget;
-    let slot: number;
-    for (;;) {
+    if (!body) {
       this.waiting++;
       try {
-        target = await this.d.ready();
+        return this.forward(await this.d.ready(), path, req.method, undefined);
       } catch (err) {
         this.d.activity(session, false);
         return modelError(err instanceof Error ? err.message : String(err));
       } finally {
         this.waiting--;
       }
-      if (!body) return this.forward(target, path, req.method, undefined);
-      this.use(target);
-      slot = await this.acquire(this.d.first(session), session);
-      // Another model or context loaded while it waited: that one's ready() instead of a stopped llama-server.
-      if (this.d.current() === target) break;
-      this.release(slot);
     }
-    this.d.activity(session, false);
-    let released = false;
+    const first = this.d.first(session);
+    // A person's call holding or waiting for a slot (or for the model): background calls don't start reading
+    // meanwhile, and one still reading its prompt is stopped, as it would hold the person up even on another slot
+    // (the engine reads one prompt at a time); it goes on from where it was once the person's calls are done (D87).
+    let person = first;
+    if (first) {
+      this.people++;
+      for (const r of this.background) if (r.session !== session && r.reading && r.stoppable()) r.stop();
+    }
+    const personDone = () => {
+      if (!person) return;
+      person = false;
+      this.people--;
+      this.next();
+    };
+    let target!: GateTarget;
+    let slot = -1;
+    let released = true;
     const release = () => {
       if (released) return;
       released = true;
       this.release(slot);
     };
-    try {
+    // The engine request now: dropped when the caller goes away, or when a person's turn stops this call (D87).
+    let upstream = new AbortController();
+    const callerGone = () => upstream.abort();
+    req.signal.addEventListener("abort", callerGone, { once: true });
+    let stopped = false;
+    let progress = -1;
+    let progressAtStop = -1;
+    let stoppedAt: number | undefined;
+    const run: Running = {
+      session,
+      reading: true,
+      // Only while it holds a slot; stopped before, only once it has read further since (its progress), or ran a
+      // while on an engine that reports none: stopped again and again, it would never get on.
+      stoppable: () =>
+        !released && !stopped && (stoppedAt === undefined || progress > progressAtStop || Date.now() - stoppedAt >= RESTOP_AFTER_MS),
+      // Its slot goes at once (the person may be waiting for it), its request is dropped: the engine stops within a
+      // batch, keeping what it read in the slot's cache (saved, if the person's conversation takes the slot).
+      stop: () => {
+        stopped = true;
+        progressAtStop = progress;
+        stoppedAt = Date.now();
+        upstream.abort();
+        release();
+      },
+    };
+    if (!first) this.background.add(run);
+    const end = () => {
+      this.background.delete(run);
+      req.signal.removeEventListener("abort", callerGone);
+      release();
+      personDone();
+    };
+    const gone = () => new DOMException("The caller went away", "AbortError");
+    // One run of the call: a slot, the conversation's cache in it, and the engine's response.
+    const open = async (resumed: boolean): Promise<Response> => {
+      for (;;) {
+        this.waiting++;
+        try {
+          target = await this.d.ready();
+        } finally {
+          this.waiting--;
+        }
+        this.use(target);
+        slot = await this.acquire(first, session, resumed);
+        released = false;
+        // Another model or context loaded while it waited: that one's ready() instead of a stopped llama-server.
+        if (this.d.current() === target) break;
+        release();
+      }
+      if (req.signal.aborted) throw gone();
+      this.d.activity(session, false);
       await this.prepare(target, slot, session);
       // Prefill progress (a long prompt takes minutes on a base chip), and the slot this conversation's cache is in.
       const read = target.vision ? body : withoutImages(body);
@@ -161,13 +240,13 @@ export class LocalGate {
             ? read
             : { ...read, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) },
       );
-      let res: Response;
       for (;;) {
+        if (stopped || req.signal.aborted) throw gone();
+        upstream = new AbortController();
         try {
-          res = await this.forward(target, path, "POST", sent, req.signal);
-          break;
+          return await this.forward(target, path, "POST", sent, upstream.signal);
         } catch (err) {
-          if (req.signal.aborted) throw err;
+          if (upstream.signal.aborted) throw err;
           // Crashed (out of memory, most likely): restarted once, silently, and the call tried again; crashed()
           // throws our words the second time. The restart is waiting, not silence.
           this.d.activity(session, true);
@@ -177,60 +256,122 @@ export class LocalGate {
           this.use(target);
         }
       }
-      if (!res.body) {
+    };
+    // Stopped by a person's turn before it wrote anything: it waits again (ahead of the other background calls,
+    // after the person's) and sends the same request; the engine kept what it had read.
+    const again = async (): Promise<Response> => {
+      for (;;) {
         release();
-        return res;
+        stopped = false;
+        this.d.activity(session, true);
+        log.info("a background call gave way to a person's turn", { session });
+        try {
+          return await open(true);
+        } catch (err) {
+          if (!stopped || req.signal.aborted) throw err;
+        }
       }
-      const reader = res.body.getReader();
-      // The call after a read ahead: how much of its prompt the cache had (llama-server's timings, at the end).
-      const check = session ? this.checkReuse.get(session) : undefined;
-      if (session) this.checkReuse.delete(session);
-      let tail = "";
-      const decoder = new TextDecoder();
-      const logReuse = () => {
-        if (!check) return;
-        const n = (k: string) => Number(tail.match(new RegExp(`"${k}":(\\d+)`))?.[1] ?? NaN);
-        log.info("prompt cache reuse", { why: check.why, matched: n("cache_n"), read: n("prompt_n"), expected: check.expected });
-      };
-      // The caller went away (its turn stopped, OpenCode exited) without reading to the end: the slot is free at
-      // once (else the idle unload never runs), and llama-server stops writing the answer.
-      req.signal.addEventListener(
-        "abort",
-        () => {
-          release();
-          reader.cancel().catch(() => {});
-        },
-        { once: true },
-      );
-      const stream = new ReadableStream<Uint8Array>({
-        pull: async (c) => {
+    };
+    let res: Response;
+    try {
+      try {
+        res = await open(false);
+      } catch (err) {
+        if (!stopped || req.signal.aborted) throw err;
+        res = await again();
+      }
+    } catch (err) {
+      end();
+      this.d.activity(session, false);
+      if (req.signal.aborted) return new Response(null, { status: 499 });
+      return modelError(err instanceof Error ? err.message : String(err));
+    }
+    if (!res.body) {
+      end();
+      return res;
+    }
+    let reader = res.body.getReader();
+    // The call after a read ahead: how much of its prompt the cache had (llama-server's timings, at the end).
+    const check = session ? this.checkReuse.get(session) : undefined;
+    if (session) this.checkReuse.delete(session);
+    let tail = "";
+    const tailDecoder = new TextDecoder();
+    const logReuse = () => {
+      if (!check) return;
+      const n = (k: string) => Number(tail.match(new RegExp(`"${k}":(\\d+)`))?.[1] ?? NaN);
+      log.info("prompt cache reuse", { why: check.why, matched: n("cache_n"), read: n("prompt_n"), expected: check.expected });
+    };
+    // What it has sent so far, while nothing but prompt progress: an event cut between two reads waits for the next.
+    const decoder = new TextDecoder();
+    let pending = "";
+    const watch = (value: Uint8Array) => {
+      if (!run.reading) return;
+      pending += decoder.decode(value, { stream: true });
+      const events = pending.split("\n\n");
+      pending = events.pop() ?? "";
+      for (const e of events) {
+        const seen = readingProgress(e);
+        if (seen === undefined) run.reading = false;
+        else if (seen >= 0) progress = seen;
+      }
+      if (!run.reading) this.background.delete(run);
+    };
+    // The caller went away (its turn stopped, OpenCode exited) without reading to the end: the slot is free at
+    // once (else the idle unload never runs), and llama-server stops writing the answer.
+    req.signal.addEventListener(
+      "abort",
+      () => {
+        end();
+        reader.cancel().catch(() => {});
+      },
+      { once: true },
+    );
+    const stream = new ReadableStream<Uint8Array>({
+      pull: async (c) => {
+        for (;;) {
           try {
+            if (stopped) throw gone();
             const { done, value } = await reader.read();
+            // Stopped while this was on its way: not passed on (only progress was, so the caller can't tell).
+            if (stopped) throw gone();
             if (done) {
-              release();
+              end();
               logReuse();
               c.close();
               return;
             }
-            if (check) tail = (tail + decoder.decode(value, { stream: true })).slice(-4096);
+            if (check) tail = (tail + tailDecoder.decode(value, { stream: true })).slice(-4096);
+            watch(value);
             this.d.activity(session, false);
             c.enqueue(value);
+            return;
           } catch (err) {
-            release();
+            if (stopped && run.reading && !req.signal.aborted) {
+              reader.cancel().catch(() => {});
+              try {
+                const next = await again();
+                if (!next.ok || !next.body) throw new Error(`the model answered ${next.status} after giving way`, { cause: err });
+                reader = next.body.getReader();
+                pending = "";
+                continue;
+              } catch (e) {
+                end();
+                c.error(e);
+                return;
+              }
+            }
+            end();
             c.error(err);
+            return;
           }
-        },
-        cancel: (reason) => {
-          release();
-          return reader.cancel(reason);
-        },
-      });
-      return new Response(stream, { status: res.status, headers: res.headers });
-    } catch (err) {
-      release();
-      if (req.signal.aborted) return new Response(null, { status: 499 });
-      return modelError(err instanceof Error ? err.message : String(err));
-    }
+        }
+      },
+      cancel: (reason) => {
+        end();
+        return reader.cancel(reason);
+      },
+    });
+    return new Response(stream, { status: res.status, headers: res.headers });
   }
 
   private use(target: GateTarget) {
@@ -240,16 +381,16 @@ export class LocalGate {
     this.slots = Array.from({ length: target.slots }, (_, i) => ({ busy: waiting[i]?.busy ?? false, usedAt: 0 }));
   }
 
-  private acquire(first: boolean, session: string | undefined): Promise<number> {
+  private acquire(first: boolean, session: string | undefined, resumed = false): Promise<number> {
     const free = this.freeSlot(session);
-    if (free !== undefined && !this.queue.length && !this.held) {
+    if (free !== undefined && !this.queue.length && !this.held && (first || this.people === 0)) {
       this.slots[free]!.busy = true;
       return Promise.resolve(free);
     }
     return new Promise((go) => {
-      const w = { first, session, go };
-      // After the other first ones, before every background call.
-      const at = first ? this.queue.findIndex((q) => !q.first) : -1;
+      const w = { first, resumed, session, go };
+      // After the other first ones, before every background call; a stopped one before the other background ones.
+      const at = first ? this.queue.findIndex((q) => !q.first) : resumed ? this.queue.findIndex((q) => !q.first && !q.resumed) : -1;
       if (at === -1) this.queue.push(w);
       else this.queue.splice(at, 0, w);
       this.next();
@@ -280,6 +421,8 @@ export class LocalGate {
 
   private next() {
     if (this.held) return;
+    // The engine reads one prompt at a time: a background call reading now would hold a person's call up (D87).
+    if (this.queue[0] && !this.queue[0].first && this.people > 0) return;
     const free = this.freeSlot(this.queue[0]?.session);
     if (free === undefined || !this.queue.length) return;
     this.slots[free]!.busy = true;
@@ -405,7 +548,8 @@ export class LocalGate {
       return false;
     }
     this.use(target);
-    const slot = await this.acquire(false, undefined);
+    // At setup chats wait for it: it goes as theirs. A re-read in the background gives way (D87).
+    const slot = await this.acquire(!r.background, undefined);
     try {
       r.abort.signal.throwIfAborted();
       await this.evict(target, slot);
@@ -675,4 +819,34 @@ export function withoutImages(body: Record<string, unknown>): Record<string, unk
     return { ...m, content };
   });
   return changed ? { ...body, messages } : body;
+}
+
+/**
+ * One server-sent event of a streamed answer: the tokens of its prompt read so far (-1 when it doesn't say) while it
+ * only reports reading, undefined once it carries anything else (text, reasoning, a tool call, the end, usage).
+ */
+export function readingProgress(event: string): number | undefined {
+  const data = event
+    .split("\n")
+    .filter((l) => l.startsWith("data:"))
+    .map((l) => l.slice(5).trim())
+    .join("");
+  if (!data) return -1;
+  if (data === "[DONE]") return undefined;
+  let o: {
+    choices?: Array<{ finish_reason?: unknown; delta?: { content?: unknown; reasoning_content?: unknown; tool_calls?: unknown[] } }>;
+    usage?: unknown;
+    prompt_progress?: { processed?: number };
+  };
+  try {
+    o = JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+  if (o.usage) return undefined;
+  for (const c of o.choices ?? []) {
+    const d = c.delta ?? {};
+    if (c.finish_reason || d.content || d.reasoning_content || d.tool_calls?.length) return undefined;
+  }
+  return typeof o.prompt_progress?.processed === "number" ? o.prompt_progress.processed : -1;
 }
