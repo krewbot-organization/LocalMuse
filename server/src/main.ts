@@ -487,8 +487,9 @@ switch (command) {
       );
     // The pairing rule (no code that works on the home network only): a device gets in through the relay or a tailnet
     // name. Until then the addresses are no way in (in Docker, the container's own, which only its host reaches).
+    // Hosted: its devices join from the KrewBot account, never by these addresses.
     const way =
-      (!!relay.url && (relay.hosted || !!relay.registeredBy)) || info.addresses.some((a) => URL.parse(a)?.hostname.endsWith(".ts.net"));
+      info.hosted || (!!relay.url && !!relay.registeredBy) || info.addresses.some((a) => URL.parse(a)?.hostname.endsWith(".ts.net"));
     line(
       info.addresses.length > 0 && way,
       `reachable at: ${info.addresses.join(", ") || "nowhere yet"}${info.addresses.length && !way ? " (no device can pair through these yet: krewbot pair says what's missing)" : ""}`,
