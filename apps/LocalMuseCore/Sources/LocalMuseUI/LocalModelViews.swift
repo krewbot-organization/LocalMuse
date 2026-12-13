@@ -28,8 +28,9 @@ extension LocalModelInfo {
     static func size(_ bytes: Int64) -> String { String(format: "%.1f GB", Double(bytes) / 1e9) }
 }
 
-/// The tested models, the one in use ticked. One too big for the Mac's memory can't be picked; a bigger one than
-/// advised is warned about. `delete`: downloaded ones not in use can be deleted (Settings).
+/// The tested models that fit this Mac's memory, the one in use ticked; a bigger one than advised is warned about.
+/// One too big shows only while downloaded or in use (a longer context or a new model list can make it too big),
+/// greyed, so it can still be deleted. `delete`: downloaded ones not in use can be deleted (Settings).
 struct LocalModelList: View {
     let info: LocalModelInfo
     /// The model chosen; nil or empty: the recommended one.
@@ -39,7 +40,7 @@ struct LocalModelList: View {
 
     var body: some View {
         let current = info.model(selected)?.id
-        ForEach(info.models) { m in
+        ForEach(info.models.filter { $0.fits || $0.downloaded || $0.id == current }) { m in
             HStack(alignment: .top, spacing: 10) {
                 Button { if m.id != current { pick(m.id) } } label: {
                     HStack(alignment: .top, spacing: 10) {
