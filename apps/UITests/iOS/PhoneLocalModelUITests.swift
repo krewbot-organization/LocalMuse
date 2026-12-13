@@ -24,6 +24,30 @@ final class PhoneLocalModelUITests: XCTestCase {
         add(s)
     }
 
+    /// Picking Run on this Mac from the iPhone lists only the models that fit the Mac's memory. Needs
+    /// SERVER_ARGS="--seed --mac-model --mac-memory=24 --phone" TEST_RUNNER_KREWBOT_MAC_MEMORY=24.
+    func testTheProviderSheetListsOnlyWhatFitsTheMac() throws {
+        guard ProcessInfo.processInfo.environment["KREWBOT_MAC_MEMORY"] != nil else {
+            throw XCTSkip("Run with SERVER_ARGS=\"--seed --mac-model --mac-memory=<GB> --phone\" TEST_RUNNER_KREWBOT_MAC_MEMORY=<GB>")
+        }
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
+        app.phoneSettings()
+        let row = app.descendants(matching: .any)["settings.model"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no Model in Settings")
+        row.tap()
+        app.descendants(matching: .any)["model.change"].tap()
+        app.waitFor("How KrewBot reaches a model")
+        let tile = app.buttons["Run on this Mac"].firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["localModel.qwen3.5-9b"].firstMatch.waitForExistence(timeout: 5), "no model list")
+        shot("provider-sheet-fits")
+        app.swipeUp()
+        app.checkTheModelsListed()
+        shot("provider-sheet-fits-scrolled")
+        app.buttons["Cancel"].tap()
+    }
+
     func testRecommendedAndAdvanced() throws {
         XCTAssertTrue(app.composer.waitForExistence(timeout: 15))
         app.phoneSettings()

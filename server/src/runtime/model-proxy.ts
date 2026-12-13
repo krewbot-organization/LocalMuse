@@ -70,6 +70,7 @@ export class ModelProxy implements ModelAccess {
     headers.delete("content-length");
     for (const h of CREDENTIAL_HEADERS) headers.delete(h);
     if (token) headers.set(...spec.authHeader(token));
+    for (const [name, value] of Object.entries(spec.extraHeaders ?? {})) headers.set(name, value);
     const upstream = server
       ? (this.settings.file.value.localModel?.url ?? "").replace(/\/+$/, "")
       : (this.upstreamOverride ?? spec.upstream);

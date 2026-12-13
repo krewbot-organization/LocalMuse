@@ -335,6 +335,56 @@ final class UILogicTests: XCTestCase {
     }
     #endif
 
+    /// A draft to paste is one quote block (its `>` blank lines included), so it selects and copies whole; a line
+    /// without `>` ends it. Paragraphs a blank line apart are one block too.
+    func testAQuotedDraftAndAParagraphRunAreOneBlockEach() {
+        let blocks = MuseMarkdown.blocks("""
+        Here's the message.
+
+        Ready to paste.
+
+        > Hi Ahmed, thanks.
+        >
+        > **Scope**
+        > - 10 posts
+
+        > Another quote.
+        Notes after.
+        """)
+        XCTAssertEqual(blocks.count, 4, "\(blocks)")
+        guard case .paragraph("Here's the message.\n\nReady to paste.") = blocks[0] else { return XCTFail("expected one paragraph run, got \(blocks[0])") }
+        guard case .quote("Hi Ahmed, thanks.\n\n**Scope**\n- 10 posts") = blocks[1] else { return XCTFail("expected one quote, got \(blocks[1])") }
+        guard case .quote("Another quote.") = blocks[2] else { return XCTFail("a blank line ends a quote, got \(blocks[2])") }
+        guard case .paragraph("Notes after.") = blocks[3] else { return XCTFail("expected the notes, got \(blocks[3])") }
+    }
+
+    /// A quote's Copy gives the words as they'd be pasted: no Markdown marks, a link's address kept.
+    func testAQuoteCopiesAsPlainText() {
+        XCTAssertEqual(MuseMarkdown.plain("Hi **Ahmed**,\n\n\n\nsee [the job](https://upwork.com/j/1) or https://krewbot.com.\n"),
+                       "Hi Ahmed,\n\nsee the job (https://upwork.com/j/1) or https://krewbot.com.")
+    }
+
+    /// The models on this Mac: one too big at any context isn't listed unless downloaded or in use; one that fits
+    /// only the shorter context is listed, greyed with why; a server before `fitsShortest` hides by `fits`.
+    func testTheModelListShowsWhatFitsThisMac() throws {
+        let info = try JSONDecoder().decode(ServerInfo.self, from: Data(contentsOf: FixtureTests.dir.appendingPathComponent("server-info.json")))
+        var local = try XCTUnwrap(info.localModel)
+        XCTAssertEqual(local.listed(current: nil).map(\.id), ["qwen-3.5-9b", "gemma-4-26b-a4b", "muse-glimmer-30b"])
+        let big = try XCTUnwrap(local.models.firstIndex { $0.id == "qwen-3.8-72b" })
+        XCTAssertTrue(local.listed(current: "qwen-3.8-72b").contains { $0.id == "qwen-3.8-72b" }, "in use: listed")
+        local.models[big].downloaded = true
+        XCTAssertTrue(local.listed(current: nil).contains { $0.id == "qwen-3.8-72b" }, "downloaded: listed, to delete it")
+        XCTAssertEqual(local.whyNot(local.models[big]), "Too big for this Mac's memory")
+        // At 128K: fits only at 64K, listed and greyed with why.
+        local.models[big].downloaded = false
+        local.models[big].fitsShortest = true
+        XCTAssertTrue(local.listed(current: nil).contains { $0.id == "qwen-3.8-72b" })
+        XCTAssertEqual(local.whyNot(local.models[big]), "Needs the 64K context")
+        // A server before fitsShortest: hidden by fits, as it says.
+        local.models[big].fitsShortest = nil
+        XCTAssertFalse(local.listed(current: nil).contains { $0.id == "qwen-3.8-72b" })
+    }
+
     func testPipesWithoutADelimiterRowStayText() {
         let blocks = MuseMarkdown.blocks("Choose red | green | blue\nthen tell me.\n\n---")
         guard case .paragraph("Choose red | green | blue\nthen tell me.") = blocks[0] else { return XCTFail("expected a paragraph, got \(blocks[0])") }

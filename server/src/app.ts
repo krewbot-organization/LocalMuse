@@ -95,6 +95,7 @@ import { LocalModel } from "./runtime/local/local-model.ts";
 import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts";
 import { startAfterSummary } from "./runtime/local/gate.ts";
 import { isClaudeSummary, memoryText, systemOf } from "./runtime/stable-request.ts";
+import { localLamq, pinnedRuntime, type LamqRuntime } from "./runtime/local/lamq.ts";
 import { DEFAULT_CONTEXT, type Hardware } from "./runtime/local/models.ts";
 import type { ModelAccess } from "./runtime/model-access.ts";
 import { findOpenCodeBinary, OpenCodeEngine } from "./runtime/opencode/opencode-engine.ts";
@@ -380,10 +381,20 @@ export interface AppOptions {
   eraseStopMs?: number;
   opencode?: { executable?: string; extraEnv?: Record<string, string>; guardReadyMs?: number };
   /**
-   * Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux), llama-server's binary, and the
+   * Run on this Mac: the machine as it would be seen (tests run a Mac's tier on Linux), the engines' binaries, and the
    * key the model manifest is signed with (tests sign their own).
    */
-  localModel?: { hardware?: Hardware; binary?: string; ds4Binary?: string; manifestKey?: string };
+  localModel?: {
+    hardware?: Hardware;
+    binary?: string;
+    ds4Binary?: string;
+    /** lamq: a local one's bin/lamq, or the runtime it downloads. */
+    lamqBinary?: string;
+    lamqRuntime?: LamqRuntime;
+    manifestKey?: string;
+    /** The disk its caches are saved to, free and total bytes; default: the real one's. */
+    disk?: () => { free: number; total: number };
+  };
   /** Extra environment for a chat's turns on top of the browser-harness gate's (tests stand in for the gate). */
   turnEnv?: (chatId: string) => Record<string, string>;
   /** Override the home folder used by the permission policy (tests). */
@@ -692,7 +703,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const ner = opts.nameFinder ?? (onMac ? undefined : nerFinder());
   const telemetry = new Telemetry({
     names: knownNames,
-    finder: () => (relayLate.mac?.hostHas(NAMES_TOOL) ? findNames : ner),
+    finder: () => (relayLate.mac?.hostHas(NAMES_TOOL) ? findNames : settings.nameModel ? ner : undefined),
     // Names wait while a chat turn runs: redaction never slows the assistant (decision of 2026-12-05).
     busy: () => (late.turns?.busyCount() ?? 0) > 0,
     identity,
@@ -1176,10 +1187,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     changed: () => publishInfo(),
     binary: opts.localModel?.binary ?? findLlamaServer(),
     ds4Binary: opts.localModel?.ds4Binary ?? findDs4Server(),
+    lamqBinary: opts.localModel?.lamqBinary ?? localLamq(),
+    lamqRuntime: opts.localModel?.lamqRuntime ?? pinnedRuntime(),
     ...(opts.localModel?.hardware ? { hardware: opts.localModel.hardware } : {}),
     // The Mac app passes its update channel: the Macs on it read that channel's model manifest.
     ...(process.env.KREWBOT_UPDATE_CHANNEL ? { channel: process.env.KREWBOT_UPDATE_CHANNEL } : {}),
     ...(opts.localModel?.manifestKey ? { manifestKey: opts.localModel.manifestKey } : {}),
+    ...(opts.localModel?.disk ? { disk: opts.localModel.disk } : {}),
     first: (session) => services.turns?.personWaits(session) ?? false,
     activity: (session, waiting) => services.turns?.modelCall(session, waiting),
     stableStart: () => settings.stableContext,

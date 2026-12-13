@@ -311,6 +311,8 @@ describe("Run on this Mac with the shared start (model.stableContext)", () => {
       localModel: {
         hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
         binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+        // Not this machine's disk: below 20 GB free, no cache is saved.
+        disk: () => ({ free: 100e9, total: 1000e9 }),
       },
     });
   }, 30_000);

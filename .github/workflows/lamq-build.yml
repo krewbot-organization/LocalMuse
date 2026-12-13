@@ -1,0 +1,161 @@
+# Builds "Run on this Mac"'s lamq runtime (LookAtMyQuant's MLX runtime: a standalone CPython with lamq at a pinned
+# commit, our patches and its pinned dependencies; apps/scripts/build-lamq-env.sh) once, signs every Mach-O in it with
+# KrewBot's Developer ID, notarizes it, and hosts it on the update server, where the app downloads it with the first
+# lamq model chosen (docs/releasing.md, "lamq"). Run by hand on main (its release environment runs only there):
+# gh workflow run lamq-build.yml --ref main. Each run uploads a new file (named by lamq's commit and this repo's), never
+# replacing one; then pin the build, SHA-256 and size it prints in server/src/runtime/local/lamq.ts (LAMQ_RUNTIME).
+name: lamq-build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LAMQ_COMMIT: c7052976b2e339d11df8c60a36a0f61f44385819
+  # uv, which builds it, at a pinned release and SHA-256 (it in turn pins the CPython it downloads).
+  UV_VERSION: 0.13.15
+  UV_SHA256: fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21
+  # The app's own minimum macOS (apps/project.yml deploymentTarget).
+  MACOS_MIN: "14.0"
+  BASE_URL: https://krewbot-updates.threenineosevenllc.workers.dev
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: apps/scripts
+          persist-credentials: false
+      - name: uv at the pinned release
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o uv.tar.gz "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz"
+          [ "$(shasum -a 256 uv.tar.gz | cut -d' ' -f1)" = "$UV_SHA256" ] || { echo "uv $UV_VERSION doesn't match its pinned SHA-256" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/uv" && tar -xzf uv.tar.gz -C "$RUNNER_TEMP/uv" --strip-components 1
+          echo "$RUNNER_TEMP/uv" >> "$GITHUB_PATH"
+      - name: Build the runtime
+        run: |
+          set -euo pipefail
+          grep -q "^lamq_commit=$LAMQ_COMMIT " apps/scripts/build-lamq-env.sh || { echo "build-lamq-env.sh pins another lamq commit" >&2; exit 1; }
+          apps/scripts/build-lamq-env.sh pack/lamq
+      - name: Check its binaries
+        run: |
+          set -euo pipefail
+          # Every Mach-O: Apple silicon, for the app's minimum macOS or older, linking only the system's libraries or its own.
+          find pack/lamq -type f -print0 | while IFS= read -r -d '' f; do
+            file -b "$f" | grep -q '^Mach-O' || continue
+            echo "${f#pack/}" >> machos.txt
+            lipo -archs "$f" | tr ' ' '\n' | grep -qx arm64 || { echo "${f#pack/}: no arm64 ($(lipo -archs "$f"))" >&2; exit 1; }
+            minos="$(otool -arch arm64 -l "$f" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+            [ -z "$minos" ] || [ "$(printf '%s\n%s\n' "$minos" "$MACOS_MIN" | sort -V | tail -1)" = "$MACOS_MIN" ] \
+              || { echo "${f#pack/}: minimum macOS $minos, newer than $MACOS_MIN" >&2; exit 1; }
+            # Only the arm64 slice: universal files print a header line per architecture. (A library's own install name, its first line, isn't a dependency.)
+            own="$(otool -arch arm64 -D "$f" | tail -n +2)"
+            if otool -arch arm64 -L "$f" | tail -n +2 | awk '{print $1}' | grep -vxF "${own:-/}" \
+              | grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@loader_path/|@executable_path/)'; then
+              echo "${f#pack/} links a library outside the system and the runtime (above)" >&2; exit 1
+            fi
+          done
+          echo "$(wc -l < machos.txt) Mach-O files"
+      - name: Import the Developer ID certificate
+        env:
+          P12: ${{ secrets.MAC_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.MAC_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/signing.keychain-db"; kc_pw="$(openssl rand -hex 16)"
+          security create-keychain -p "$kc_pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kc_pw" "$kc"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kc_pw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$kc" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')"
+          test -n "$identity" || { echo "no Developer ID Application identity in MAC_DEVELOPER_ID_P12" >&2; exit 1; }
+          echo "::add-mask::$identity"
+          echo "MAC_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Sign every Mach-O (hardened runtime, KrewBot's team)
+        env:
+          KREWBOT_TEAM_ID: 6AQ67LPTC4
+          KREWBOT_SIGNER: "Developer ID Application: THREE NINE O SEVEN LLC (6AQ67LPTC4)"
+        run: |
+          set -euo pipefail
+          # Libraries and extension modules first, the interpreter last: all with the team, which the hardened runtime's
+          # library validation requires of what python3 loads.
+          grep -v '^lamq/bin/' machos.txt > order.txt || true
+          grep '^lamq/bin/' machos.txt >> order.txt || true
+          while IFS= read -r f; do codesign --force --options runtime --timestamp --sign "$MAC_SIGN_IDENTITY" "pack/$f"; done < order.txt
+          while IFS= read -r f; do
+            codesign --verify --strict "pack/$f"
+            info="$(codesign -dv --verbose=2 "pack/$f" 2>&1)"
+            [ "$(sed -n 's/^TeamIdentifier=//p' <<<"$info")" = "$KREWBOT_TEAM_ID" ] || { echo "$f: not signed by $KREWBOT_TEAM_ID" >&2; exit 1; }
+            [ "$(sed -n 's/^Authority=//p' <<<"$info" | head -1)" = "$KREWBOT_SIGNER" ] || { echo "$f: not signed by $KREWBOT_SIGNER" >&2; exit 1; }
+          done < order.txt
+          echo "signed $(wc -l < order.txt) files"
+      - name: It runs, signed (lamq, MLX on the CPU, the server module)
+        run: |
+          set -euo pipefail
+          py=pack/lamq/bin/python3
+          "$py" -I pack/lamq/bin/lamq --help >/dev/null
+          "$py" -I -c 'import mlx.core as mx; mx.set_default_device(mx.cpu); assert (mx.array([1, 2]) + 1).tolist() == [2, 3]'
+          "$py" -I -c 'import runtime_mlx.server, runtime_mlx.qwen4'
+          # Our patch is in.
+          grep -q LAMQ_SINGLE_CLIENT "$("$py" -I -c 'import runtime_mlx.server as s; print(s.__file__)')"
+      - name: Notarize
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          # Apple's notary takes a zip; a folder of loose binaries has nothing to staple to, so Gatekeeper looks its
+          # ticket up online.
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc.p8"
+          ditto -c -k --keepParent pack/lamq lamq.zip
+          result="$(xcrun notarytool submit lamq.zip --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+            --wait --timeout 30m --output-format json)"
+          echo "$result"
+          id="$(plutil -extract id raw - <<<"$result")"
+          status="$(plutil -extract status raw - <<<"$result")"
+          if [ "$status" != "Accepted" ]; then
+            xcrun notarytool log "$id" --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true
+            echo "notarization: $status" >&2
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/asc.p8" lamq.zip
+      - name: Pack
+        run: |
+          set -euo pipefail
+          tar -czf lamq-runtime-macos-arm64.tar.gz -C pack lamq
+          echo "KEY=lamq/${LAMQ_COMMIT::9}-${GITHUB_SHA::9}/lamq-runtime-macos-arm64.tar.gz" >> "$GITHUB_ENV"
+          echo "SHA256=$(shasum -a 256 lamq-runtime-macos-arm64.tar.gz | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "SIZE=$(stat -f %z lamq-runtime-macos-arm64.tar.gz)" >> "$GITHUB_ENV"
+      - name: Upload (once per commit, never replaced)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          s3() { aws s3 --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors "$@"; }
+          dest="s3://krewbot-updates/$KEY"
+          if [ -n "$(s3 ls "$dest" | awk '{print $3}')" ]; then echo "$KEY is already there: it's never replaced." >&2; exit 1; fi
+          s3 cp lamq-runtime-macos-arm64.tar.gz "$dest" --content-type application/gzip
+          # The bytes R2 holds, read back.
+          got="$(s3 cp "$dest" - | shasum -a 256 | cut -d' ' -f1)"
+          [ "$got" = "$SHA256" ] || { echo "R2's copy has SHA-256 $got, not $SHA256." >&2; exit 1; }
+          build="${KEY#lamq/}"
+          {
+            echo "### lamq runtime for server/src/runtime/local/lamq.ts (LAMQ_RUNTIME)"
+            echo
+            echo "build: \"${build%/lamq-runtime-macos-arm64.tar.gz}\", sha256: \"$SHA256\", sizeBytes: $SIZE"
+            echo
+            echo "$BASE_URL/$KEY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

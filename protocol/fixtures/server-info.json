@@ -101,6 +101,7 @@
     "minMemoryGB": 64,
     "downloaded": false,
     "fits": false,
+    "fitsShortest": false,
     "advised": false
    }
   ],

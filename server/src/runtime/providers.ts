@@ -18,6 +18,8 @@ export interface ProviderSpec {
   basePath: string;
   /** How the real credential is sent upstream. */
   authHeader(token: string): [name: string, value: string];
+  /** The app's own headers the provider wants on every request (OpenRouter's app attribution). */
+  extraHeaders?: Record<string, string>;
   /** OpenCode's provider id (its bundled AI SDK provider). */
   opencodeProvider?: string;
   /**
@@ -99,6 +101,8 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     upstream: "https://openrouter.ai/api",
     basePath: "/v1",
     authHeader: bearer,
+    // Names the app and its website (no user data), so KrewBot has an OpenRouter app page and a place in its rankings.
+    extraHeaders: { "HTTP-Referer": "https://www.krewbot.com", "X-OpenRouter-Title": "KrewBot" },
     opencodeProvider: "openrouter",
   },
   google: {

@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg"><b>Download for Mac</b></a> ·
   <a href="https://apps.apple.com/app/id6840450461"><b>iPhone app</b></a> ·
-  <a href="https://discord.gg/TnPRqu6EmV">Discord</a> ·
+  <a href="https://discord.gg/zyvj3G8THZ">Discord</a> ·
   <a href="https://www.krewbot.com">krewbot.com</a> ·
   <a href="install.md">Self-host</a>
 </p>
@@ -24,7 +24,12 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/iOS-17%2B-black?logo=apple" alt="iOS 17+">
-  <a href="https://discord.gg/TnPRqu6EmV"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Discord"></a>
+</p>
+
+<p align="center">
+  <a href="https://discord.gg/zyvj3G8THZ"><img src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="56" alt="Join our Discord"></a>
+  <br>
+  <sub>Get help, share what your KrewBot does, and tell us which models to bring next.</sub>
 </p>
 
 > [!NOTE]
@@ -167,7 +172,7 @@ Then get **[KrewBot for iPhone](https://apps.apple.com/app/id6840450461)** and s
 **Devices → Add iPhone** on your Mac. Away from home, the iPhone reaches your Mac through an end-to-end
 encrypted relay, with nothing else to install.
 
-Stuck, or want to show what yours does? Come say hi on **[Discord](https://discord.gg/TnPRqu6EmV)**.
+Stuck, or want to show what yours does? Come say hi on **[Discord](https://discord.gg/zyvj3G8THZ)**.
 
 ## Private by design
 
@@ -328,10 +333,22 @@ choose to share) are run privately and aren't in this repository.
 
 KrewBot is early and moving fast: we ship often ([CHANGELOG](CHANGELOG.md)).
 
-- **Chat with us:** [Discord](https://discord.gg/TnPRqu6EmV)
+- **Chat with us:** [Discord](https://discord.gg/zyvj3G8THZ)
 - **Bugs and feature requests:** [Issues](https://github.com/krewbot-organization/LocalMuse/issues)
+- **Want to help?** Start with an issue labelled
+  [good first issue](https://github.com/krewbot-organization/LocalMuse/labels/good%20first%20issue) or
+  [help wanted](https://github.com/krewbot-organization/LocalMuse/labels/help%20wanted), and comment on it to
+  claim it. Not all of them need code: translations, self-host guides and benchmarks are welcome too.
 - **Code:** read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [AGENTS.md](AGENTS.md) if an AI agent is writing it.
 - **Security problems:** see [SECURITY.md](SECURITY.md).
+
+### Contributors
+
+Thanks to everyone who has helped build KrewBot:
+
+<a href="https://github.com/krewbot-organization/LocalMuse/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=krewbot-organization/LocalMuse" alt="KrewBot contributors">
+</a>
 
 If KrewBot is useful to you, **[⭐ star the repo](https://github.com/krewbot-organization/LocalMuse/stargazers)**:
 it's free, takes one click, and it's the main way other people find KrewBot. Stars also tell us what to build next. Watch → Custom → Releases tells

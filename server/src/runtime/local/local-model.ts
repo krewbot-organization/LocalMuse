@@ -11,6 +11,7 @@ import { VERSION } from "../../core/version.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
 import { downloadModel, LowDiskError, sha256File, WordsError } from "./download.ts";
 import { LocalGate, type GateTarget } from "./gate.ts";
+import { installRuntime, lamqFolder, runtimeFile, unpackModel, type LamqRuntime } from "./lamq.ts";
 import { startLlama, stopLeftover, type Loaded } from "./llama-server.ts";
 import { LocalModelCatalog, manifestUrl, RETRY_MAX_MS, RETRY_MS, sameFile, type Followed } from "./manifest.ts";
 import {
@@ -68,6 +69,8 @@ export const UPGRADE_NO_ROOM = "Not enough free disk space for the newer model. 
 export const UPGRADE_FAILED = "The newer model didn't download correctly. KrewBot tries again with the next update.";
 
 export interface LocalModelDeps {
+  /** The disk the gate saves caches to, free and total bytes (tests): the real one when left out. */
+  disk?: () => { free: number; total: number };
   dataDir: string;
   /** Where llama-server's sandbox profile goes; undefined runs it unsandboxed (not macOS, tests). */
   runDir?: string;
@@ -97,6 +100,12 @@ export interface LocalModelDeps {
   binary?: string;
   /** The bundled ds4-server (for models whose entry names the ds4 engine), if this build has one. */
   ds4Binary?: string;
+  /**
+   * lamq, for models whose entry names the lamq engine: the runtime this build downloads with such a model (lamq.ts),
+   * or a local one's bin/lamq (a build from source). Neither: lamq models are left out of the list.
+   */
+  lamqRuntime?: LamqRuntime;
+  lamqBinary?: string;
   hardware?: Hardware;
   first(session: string | undefined): boolean;
   activity(session: string | undefined, waiting: boolean): void;
@@ -185,6 +194,7 @@ export class LocalModel {
       sharedDir: join(this.dir, "start"),
       stable: () => d.stableStart?.() ?? false,
       mayRead: () => (d.mayWork ?? onPowerOrHalf)(),
+      ...(d.disk ? { disk: d.disk } : {}),
       used: () => {
         this.lastUsed = this.now();
         if (this.loaded && this.state === "loading") this.set("ready");
@@ -226,10 +236,14 @@ export class LocalModel {
     return this.models().length ? NO_PICK : NO_LIST;
   }
 
-  /** The list in use, each model placed for this Mac's memory (models.ts placed). */
+  /**
+   * The list in use, each model placed for this Mac's memory (models.ts placed). Without lamq a lamq model is left
+   * out, as an older app leaves it out, so Recommended falls back to the next pick.
+   */
   private list(): ModelList {
     const list = localModels(this.catalog.list());
-    return { ...list, models: list.models.map((m) => placed(m, this.hw)) };
+    const lamq = !!(this.d.lamqBinary || this.d.lamqRuntime);
+    return { ...list, models: list.models.filter((m) => lamq || m.engine !== "lamq").map((m) => placed(m, this.hw)) };
   }
 
   private models() {
@@ -438,8 +452,9 @@ export class LocalModel {
     this.notify();
     try {
       mkdirSync(this.dir, { recursive: true });
-      await downloadModel(modelFiles(m), this.dir, {
-        url: (file) => modelUrl(m, process.env, file),
+      await downloadModel(this.downloads(m), this.dir, {
+        url: (file) => this.url(m, file),
+        reserve: this.unpacked(m),
         signal: abort.signal,
         onProgress: (received) => {
           bg.received = received;
@@ -490,10 +505,7 @@ export class LocalModel {
     if (origins?.[r.sha256] !== "auto") return;
     if ([following, next, this.loaded?.spec].some((x) => x && sameFile(x, r))) return;
     const m = this.models().find((x) => sameFile(x, r));
-    for (const file of m ? modelFiles(m).map((x) => x.file) : [r.file]) {
-      rmSync(join(this.dir, file), { force: true });
-      rmSync(join(this.dir, `${file}.part`), { force: true });
-    }
+    this.deleteFiles(m ? modelFiles(m).map((x) => x.file) : [r.file]);
     this.catalog.unapprove(r.sha256);
     log.info("Recommended: deleted a model it no longer runs", { file: r.file });
     this.notify();
@@ -526,6 +538,42 @@ export class LocalModel {
   /** The model's file (a split model's first): there only once the whole model is (downloadModel writes it last). */
   private file(m: LocalModelSpec) {
     return join(this.dir, m.file);
+  }
+
+  /** What a model's download fetches: its files, and for a lamq model the runtime when it isn't here yet (or local). */
+  private downloads(m: LocalModelSpec) {
+    const rt = m.engine === "lamq" && !this.d.lamqBinary && this.d.lamqRuntime;
+    return [...modelFiles(m), ...(rt ? [runtimeFile(rt)] : [])];
+  }
+
+  /** Where a model's file (or the lamq runtime) comes from. */
+  private url(m: LocalModelSpec, file: string) {
+    const rt = this.d.lamqRuntime && runtimeFile(this.d.lamqRuntime);
+    return rt && file === rt.file ? rt.url : modelUrl(m, process.env, file);
+  }
+
+  /** The disk a lamq model takes on top of its download: its folder, unpacked from its tars before it loads (once). */
+  private unpacked(m: LocalModelSpec) {
+    return m.engine === "lamq" && !existsSync(lamqFolder(this.dir, m)) ? totalBytes(m) : 0;
+  }
+
+  /**
+   * A model's files and their part files; a lamq model's (its first file a tar) also its unpacked folder, and the
+   * runtime once no lamq model is left here.
+   */
+  private deleteFiles(files: string[]) {
+    for (const file of files) {
+      rmSync(join(this.dir, file), { force: true });
+      rmSync(join(this.dir, `${file}.part`), { force: true });
+    }
+    if (!files[0]?.endsWith(".tar")) return;
+    const folder = lamqFolder(this.dir, { file: files[0] });
+    for (const d of [folder, `${folder}.part`]) rmSync(d, { recursive: true, force: true });
+    const rt = this.d.lamqRuntime && runtimeFile(this.d.lamqRuntime);
+    if (rt && !this.models().some((x) => x.engine === "lamq" && this.anyHere(x))) {
+      for (const f of [rt.file, `${rt.file}.part`]) rmSync(join(this.dir, f), { force: true });
+      rmSync(join(this.dir, "lamq-runtime"), { recursive: true, force: true });
+    }
   }
 
   /** Any of the model's files, or a download of one, is on this Mac. */
@@ -564,6 +612,7 @@ export class LocalModel {
         minMemoryGB: m.minMemoryGB,
         downloaded: existsSync(this.file(m)),
         fits: fits(m, this.hw, this.d.context()),
+        fitsShortest: fits(m, this.hw, CONTEXT_CHOICES[0]),
         advised: advised(m, this.hw),
         ...(m.note ? { note: m.note } : {}),
       })),
@@ -718,35 +767,45 @@ export class LocalModel {
     let downloading = false;
     try {
       // Before the download: a build without the model's engine never fetches it.
-      const binary = m.engine === "ds4" ? this.d.ds4Binary : this.d.binary;
-      if (!binary) throw new WordsError("This build of KrewBot doesn't include the local model runtime.");
+      const lamq = m.engine === "lamq";
+      const engine = m.engine === "ds4" ? this.d.ds4Binary : lamq ? (this.d.lamqBinary ?? this.d.lamqRuntime) : this.d.binary;
+      if (!engine) throw new WordsError("This build of KrewBot doesn't include the local model runtime.");
       mkdirSync(this.dir, { recursive: true });
       // Its first file is written last, so with it the model is here; a file the list added since (a vision
-      // encoder) is fetched then.
-      downloading = modelFiles(m).some((f) => !existsSync(join(this.dir, f.file)));
+      // encoder), or the lamq runtime it doesn't have yet, is fetched then.
+      downloading = this.downloads(m).some((f) => !existsSync(join(this.dir, f.file)));
       if (downloading) await this.download(m, signal);
       downloading = false;
       this.set("loading");
-      // Checked before every load (each part of a split model): a changed file never runs.
-      for (const f of modelFiles(m)) {
+      // Checked before every load (each part of a split model, the lamq runtime's download): a changed file never runs.
+      const files = this.downloads(m);
+      for (const f of files) {
         const sum = await sha256File(join(this.dir, f.file));
         signal.throwIfAborted();
         if (sum !== f.sha256) {
           rmSync(join(this.dir, f.file), { force: true });
-          // Without its first file the model counts as not downloaded: the next try fetches what's missing.
-          rmSync(this.file(m), { force: true });
-          this.catalog.unapprove(m.sha256);
+          // The runtime alone downloads again with the next try.
+          if (modelFiles(m).some((x) => x.file === f.file)) {
+            // Without its first file the model counts as not downloaded: the next try fetches what's missing.
+            rmSync(this.file(m), { force: true });
+            this.catalog.unapprove(m.sha256);
+          }
           throw new WordsError("The model file was damaged, so it was deleted. Choose the model again to download it.");
         }
       }
       const stable = this.d.stableStart?.() ?? false;
-      const shared = stable && this.d.readStart && m.engine !== "ds4";
+      const shared = stable && this.d.readStart && m.engine !== "ds4" && !lamq;
       const template = shared && m.chatTemplate ? this.templateFile(m.chatTemplate) : undefined;
+      // lamq: its runtime unpacked once, and the model's tars into its folder (again only when one changed).
+      const binary = typeof engine === "string" ? engine : await installRuntime(this.dir, engine);
+      signal.throwIfAborted();
+      const file = lamq ? await unpackModel(this.dir, m) : this.file(m);
+      signal.throwIfAborted();
       const llama = await startLlama({
         binary,
         model: m,
         context,
-        file: this.file(m),
+        file,
         slotsDir: join(this.dir, "slots"),
         runDir: this.d.runDir,
         pidFile: join(this.dir, "llama-server.pid"),
@@ -763,6 +822,7 @@ export class LocalModel {
         slots: m.slots,
         ...(m.engine === "ds4" ? { ds4: ds4Fields(m) } : {}),
         ...(shared ? { start: startName(m, context, template) } : {}),
+        ...(lamq ? { lamq: true as const } : {}),
         ...(m.vision ? { vision: true } : {}),
       };
       this.loaded = { spec: m, context, stable, llama, target };
@@ -847,13 +907,15 @@ export class LocalModel {
 
   private async download(m: LocalModelSpec, signal: AbortSignal) {
     const startedAt = this.now();
-    this.progress = { modelId: m.id, received: 0, total: totalBytes(m), startedAt, startedFrom: 0 };
+    const files = this.downloads(m);
+    this.progress = { modelId: m.id, received: 0, total: files.reduce((n, f) => n + f.sizeBytes, 0), startedAt, startedFrom: 0 };
     this.set("downloading");
     // On any network: the card's size and time say what it takes. Without room it ends in NO_ROOM, tried again
     // with the next message.
     try {
-      await downloadModel(modelFiles(m), this.dir, {
-        url: (file) => modelUrl(m, process.env, file),
+      await downloadModel(files, this.dir, {
+        url: (file) => this.url(m, file),
+        reserve: this.unpacked(m),
         signal,
         onProgress: (received, total) => {
           const p = this.progress!;
@@ -900,10 +962,7 @@ export class LocalModel {
       p.abort.abort();
       await p.promise.catch(() => {});
     }
-    for (const f of modelFiles(m)) {
-      rmSync(join(this.dir, f.file), { force: true });
-      rmSync(join(this.dir, `${f.file}.part`), { force: true });
-    }
+    this.deleteFiles(modelFiles(m).map((f) => f.file));
     this.catalog.unapprove(m.sha256);
     this.d.changed();
   }

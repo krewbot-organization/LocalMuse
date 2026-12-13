@@ -1080,6 +1080,8 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
         public var downloaded: Bool
         /// Its weights fit the Mac's GPU memory: one that doesn't can't be picked (it would freeze the Mac).
         public var fits: Bool
+        /// It fits at the shortest context length; false: too big for this Mac at any. Nil from servers before it.
+        public var fitsShortest: Bool?
         /// The Mac's own pick or smaller: a bigger one that fits gets a warning.
         public var advised: Bool
         public var note: String?

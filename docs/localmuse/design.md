@@ -880,6 +880,9 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
     else its home country (`/providers`); a host it doesn't place adds no flag. The apps ask only for the
     models on screen; the server keeps each answer 6 hours. A picked OpenRouter model with more than one
     host lists them ("Through DeepInfra (United States), …").
+  - Requests to OpenRouter carry its app-attribution headers (`HTTP-Referer: https://www.krewbot.com`,
+    `X-OpenRouter-Title: KrewBot`): the app's name and website only, no user data. They give KrewBot an
+    OpenRouter app page and a place in its public rankings. No other provider's requests carry them.
 - **Key protection:**
   - A local model-call proxy in the server injects the real key or token, and engines run with a dummy. Keys
     are stored in the Keychain on the Mac or in the container's encrypted secrets file. In the container,
@@ -1272,7 +1275,8 @@ Full detail is in [permissions.md](permissions.md).
   `--url-query`, `-K`; wget's `--post-*`, `--body-*`, `--method`, `-e`): a speed bump, not a boundary (a GET
   with data in its URL and inline code still send). Except after content from outside in a turn (an email, a web
   page, an app's result…), until the person's next message: a web fetch, curl or wget whose link carries data (a
-  query, a path over 100 characters) to a site they didn't name or set to Always asks, "Always allow <site>"
+  query value bigger than a flag like `rules=1`, a path over 100 characters) to a site they didn't name or set to
+  Always, and that no result this turn showed (a page's own link), asks, "Always allow <site>"
   (permissions.md). gh's read allows and git's push ask are matched on the
   subcommand (git's global options dropped).
 
@@ -3095,7 +3099,8 @@ ingestor. The cloud and relay parts are in their own design records.
     the image; the English-only one missed Italian names) run in its own process at the lowest CPU priority (nice
     19) on one thread, one run at a time; the process exits after, so all its memory comes back. It starts only
     with 512 MB free (`MemAvailable`): its peak is ~290 MB, plus a 200 MB margin. Measured 2026-12-05: 99% of
-    hosted Base samples over 7 days had that much; on the worst evening the upload waits instead.
+    hosted Base samples over 7 days had that much; on the worst evening the upload waits instead. It's
+    configurable: `telemetry.nameModel` (default true); off, the patterns and the names KrewBot knows mask them.
 - **Never slower, never unredacted** (2026-12-05): names aren't looked for while a chat turn is running, nor with
   too little memory. Then the upload waits and is tried again 30 s later and with each new batch (up to 500 spans
   held, the oldest dropped unsent; all dropped if sharing is turned off). A bug report says to try again in a

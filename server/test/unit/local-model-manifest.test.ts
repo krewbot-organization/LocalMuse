@@ -162,7 +162,7 @@ describe("reading a manifest", () => {
     ]);
   });
 
-  test("a model's engine: llama (the default) or ds4, with ds4's MTP setting; another engine leaves the model out", () => {
+  test("a model's engine: llama (the default), ds4 or lamq, with ds4's MTP setting; another engine leaves the model out", () => {
     const { list, problems } = parseManifest(
       {
         schema: 1,
@@ -180,7 +180,48 @@ describe("reading a manifest", () => {
       ["a", "ds4", { mtp: true, temperature: 1 }],
       ["b", undefined, undefined],
     ]);
-    expect(problems).toEqual(['models[2] (c): engine: "llama" or "ds4"', "models[3] (d): settings.mtp: true or false"]);
+    expect(problems).toEqual(['models[2] (c): engine: "llama", "ds4" or "lamq"', "models[3] (d): settings.mtp: true or false"]);
+  });
+
+  test("a lamq model: tar files named freely, unpacked into one folder; its table can stay off the GPU; no draft or placements", () => {
+    const part = (file: string, more = {}) => ({ file, sha256: "b".repeat(64), sizeBytes: 500, ...more });
+    const draft = { file: "d.gguf", sha256: "c".repeat(64), sizeBytes: 5, bytesPerToken: 5 };
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("q", { engine: "lamq", file: "q.tar", parts: [part("q-table.tar", { gpu: false })] }),
+          model("r", { engine: "lamq", file: "r.tar" }),
+          model("s", { engine: "lamq", file: "s.gguf" }),
+          model("t", { file: "t.tar" }),
+          model("u", { engine: "mlx" as never, file: "u.tar" }),
+          model("v", { engine: "lamq", file: "v.tar", parts: [part("v.tar")] }),
+          model("w", { engine: "lamq", file: "w.tar", parts: [part("../w.tar")] }),
+          model("x", { engine: "lamq", file: "x.tar", parts: [part("x1.tar"), part("x1.tar")] }),
+          model("y", { engine: "lamq", file: "y.tar", draft }),
+          model("z", { engine: "lamq", file: "z.tar", byMemory: [{ minMemoryGB: 48, cpuMoeLayers: 0 }] }),
+        ],
+        tiers: [],
+      },
+      "1.3.0",
+    );
+    expect(list!.models.map((m) => [m.id, m.engine, m.parts?.map((p) => p.file)])).toEqual([
+      ["q", "lamq", ["q-table.tar"]],
+      ["r", "lamq", undefined],
+    ]);
+    const [q] = list!.models;
+    const hw = { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 1000 + 2 * (q!.bytesPerToken ?? BYTES_PER_TOKEN) };
+    expect([totalBytes(q!), fits(q!, hw, 1)]).toEqual([1500, true]);
+    expect(problems).toEqual([
+      "models[2] (s): file: one plain .tar file name",
+      "models[3] (t): file: one plain .gguf file name",
+      'models[4] (u): engine: "llama", "ds4" or "lamq"',
+      "models[5] (v): parts[0].file: another plain .tar file name",
+      "models[6] (w): parts[0].file: another plain .tar file name",
+      "models[7] (x): parts[1].file: another plain .tar file name",
+      "models[8] (y): draft: llama-server models only",
+      "models[9] (z): byMemory: llama-server models only",
+    ]);
   });
 
   test("gpuBytes: the weights in GPU memory when less than the file (ds4's on-disk tables), in the fit check", () => {
@@ -526,7 +567,7 @@ describe("the list on a Mac", () => {
   function mac(
     dataDir: string,
     settings: { model?: string; active?: boolean; context?: number },
-    o: { version?: string; channel?: string; memoryGB?: number; appleSilicon?: boolean } = {},
+    o: { version?: string; channel?: string; memoryGB?: number; appleSilicon?: boolean; lamq?: boolean } = {},
   ) {
     const memoryGB = o.memoryGB ?? 64;
     return new LocalModel({
@@ -540,6 +581,7 @@ describe("the list on a Mac", () => {
       context: () => settings.context ?? 65_536,
       changed() {},
       binary: "/bin/true",
+      ...(o.lamq ? { lamqRuntime: { build: "test", sha256: "c".repeat(64), sizeBytes: 10 } } : {}),
       hardware: { appleSilicon: o.appleSilicon ?? true, memoryGB, gpuLimitBytes: gpuLimit(memoryGB * GB) },
       first: () => false,
       activity() {},
@@ -552,6 +594,27 @@ describe("the list on a Mac", () => {
     mkdirSync(join(dataDir, "models"), { recursive: true });
     writeFileSync(join(dataDir, "models", `${id}.gguf`), "w");
   };
+
+  test("a lamq model is offered and picked only by a build that has lamq; one without falls back to the next pick", async () => {
+    const list = {
+      schema: 1,
+      models: [model("small"), model("big", { engine: "lamq", file: "big.tar" })],
+      tiers: [
+        { minMemoryGB: 32, model: "small" },
+        { minMemoryGB: 48, model: "big" },
+      ],
+    };
+    const ids = async (lamq: boolean) => {
+      publish(list);
+      const lm = mac(mkdtempSync(join(tmpdir(), "lm-lamq-")), { active: false }, { lamq });
+      await lm.refreshList();
+      const r = [lm.info().models.map((m) => m.id), lm.info().recommended];
+      lm.stop();
+      return r;
+    };
+    expect(await ids(true)).toEqual([["small", "big"], "big"]);
+    expect(await ids(false)).toEqual([["small"], "small"]);
+  });
 
   test("unread or unsigned: the list it started with; a signed one replaces it and is kept for the next launch offline", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-manifest-"));

@@ -6,7 +6,8 @@
 // - A call waiting (for the download, the load or a slot) isn't silence; prefill progress is a sign of life.
 // - Every chat starts with the same instructions and tools: that start is read once (readStart) and saved apart, and a
 //   chat with no cache of its own starts from it, so it reads only its own messages.
-// - ds4-server (a model on the ds4 engine) gets none of llama-server's slot fields: it keeps each session's cache itself.
+// - ds4-server and lamq (models on those engines) get none of llama-server's slot fields: they keep each
+//   conversation's cache themselves.
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -43,6 +44,8 @@ export interface GateTarget {
   ds4?: Record<string, unknown>;
   /** The shared start's name for this model and its settings: none, it isn't read ahead. */
   start?: string;
+  /** lamq: it keeps its prompt snapshots itself, so no slot fields are sent and no slot files saved or restored. */
+  lamq?: true;
   /** The model reads images (ds4-server with its vision encoder); otherwise they reach it as a note (withoutImages). */
   vision?: boolean;
 }
@@ -154,7 +157,9 @@ export class LocalGate {
       const sent = JSON.stringify(
         target.ds4
           ? { ...target.ds4, ...read }
-          : { ...read, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) },
+          : target.lamq
+            ? read
+            : { ...read, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) },
       );
       let res: Response;
       for (;;) {
@@ -284,7 +289,7 @@ export class LocalGate {
   /** Puts `session`'s cache in `slot`: the slot's other conversation is saved first, and this one's restored. */
   private async prepare(target: GateTarget, slot: number, session: string | undefined) {
     const s = this.slots[slot]!;
-    if (!session || s.owner === session || target.ds4) return;
+    if (!session || s.owner === session || target.ds4 || target.lamq) return;
     // A conversation is in one slot at a time: another slot holding it is now stale.
     for (const other of this.slots) if (other.owner === session) other.owner = undefined;
     await this.evict(target, slot);

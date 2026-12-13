@@ -52,6 +52,8 @@ export async function startTestServer(
     browserLaunch?: AppOptions["browserLaunch"];
     /** Use the real Anthropic API with this token. */
     liveToken?: string;
+    /** The model provider's API origin (a fake); default: the scripted model. */
+    modelUpstream?: string;
     /** The model provider set up in Settings → Model (default: the Claude subscription). */
     provider?: "claude-subscription" | "anthropic";
     /** Run on this Mac: the machine as seen, and llama-server (test/support/fake-llama-server.ts). */
@@ -167,7 +169,7 @@ export async function startTestServer(
     secrets: "file",
     home,
     ports: { internal: 0, lan: 0, tailnet: opts.tailscaleHelper || opts.tailnet ? 0 : null },
-    modelUpstream: opts.liveToken ? undefined : fake.url,
+    modelUpstream: opts.liveToken ? undefined : (opts.modelUpstream ?? fake.url),
     tailscaleHelper: opts.tailscaleHelper ?? null,
     systemTailnet: () => opts.systemTailnet ?? [],
     systemCert: opts.systemCert ?? null,

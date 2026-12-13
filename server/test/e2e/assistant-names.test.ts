@@ -124,8 +124,10 @@ describe("on a server", () => {
   test("it has a generated name; Another name suggests one the device doesn't have, without saving it", async () => {
     const { assistantName } = await t.host.call("server.info", {});
     expect(ASSISTANT_NAMES).toContain(assistantName);
-    const avoid = [assistantName, ...ASSISTANT_NAMES.filter((n) => n !== "Remy" && n !== assistantName)];
-    expect(await t.host.call("settings.suggestAssistantName", { avoid })).toEqual({ name: "Remy" });
+    // The one name left: never the drawn one (a draw of the first name used to leave none).
+    const left = ASSISTANT_NAMES.find((n) => n !== assistantName)!;
+    const avoid = [assistantName, ...ASSISTANT_NAMES.filter((n) => n !== left && n !== assistantName)];
+    expect(await t.host.call("settings.suggestAssistantName", { avoid })).toEqual({ name: left });
     expect((await t.host.call("server.info", {})).assistantName).toBe(assistantName);
   });
 

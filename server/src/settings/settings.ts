@@ -134,6 +134,11 @@ export class Settings {
     return this.file.value.logs?.mask ?? true;
   }
 
+  /** Names in what's shared are also found by the on-device model, where it's installed (design §21): on unless turned off. */
+  get nameModel(): boolean {
+    return this.file.value.telemetry?.nameModel ?? true;
+  }
+
   /** The assistant may offer bug reports (design §21): on unless turned off. */
   get bugReports(): boolean {
     return this.file.value.telemetry?.bugReports ?? true;

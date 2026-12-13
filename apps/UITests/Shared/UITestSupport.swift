@@ -183,3 +183,21 @@ extension XCUIApplication {
     }
 }
 #endif
+
+extension XCUIApplication {
+    /// The models on a 24 GB Mac (the test server's --mac-memory=24): too big at any context, listed only when
+    /// downloaded (--downloaded=<id>, TEST_RUNNER_KREWBOT_DOWNLOADED), greyed with why; at 128K (--context=131072,
+    /// TEST_RUNNER_KREWBOT_MAC_CONTEXT) gpt-oss 20B fits only the 64K context: listed, greyed with why.
+    func checkTheModelsListed(file: StaticString = #filePath, line: UInt = #line) {
+        let env = ProcessInfo.processInfo.environment
+        let downloaded = env["KREWBOT_DOWNLOADED"]
+        XCTAssertEqual(element(containing: "Too big for this Mac's memory").exists, downloaded != nil,
+                       "too big at any context: listed only when downloaded", file: file, line: line)
+        if let downloaded {
+            XCTAssertTrue(descendants(matching: .any)["localModel.\(downloaded)"].exists, "the downloaded one listed", file: file, line: line)
+        }
+        XCTAssertEqual(element(containing: "Needs the 64K context").exists, env["KREWBOT_MAC_CONTEXT"] == "131072",
+                       "at 128K, gpt-oss 20B is listed greyed with why", file: file, line: line)
+        XCTAssertFalse(descendants(matching: .any)["localModel.qwen4-35b-a3b"].exists, "too big at any context: not listed", file: file, line: line)
+    }
+}

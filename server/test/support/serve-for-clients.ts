@@ -24,8 +24,9 @@
 // (a hosted assistant's layout and behaviour). --mac-model offers Run on this Mac as a 32 GB Apple Silicon Mac would
 // (--mac-memory=<GB> another size, e.g. 16 for the "needs at least 18 GB" message (the tests' list starts at 18 GB), 24 for Qwen 3.5 9B);
 // with --new-pick too, it runs a model a later signed manifest replaced as this Mac's pick (Settings → Model's Switch).
+// --context=131072 sets the context length chosen; --downloaded=<id> puts that listed model's file on this Mac.
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { InProcessClock } from "../../src/core/wake-clock.ts";
 import { gpuLimit } from "../../src/runtime/local/models.ts";
@@ -133,6 +134,14 @@ if (!process.argv.includes("--first-run")) t.app.services.settings.finishSetup()
 const showcase = process.argv.includes("--showcase");
 if (process.argv.includes("--seed") || showcase) await seedForUi(t, { browser: seedBrowser });
 if (macModel) await t.app.services.localModel.refreshList();
+const context = Number(process.argv.find((a) => a.startsWith("--context="))?.split("=")[1]);
+if (context === 131_072) t.app.services.settings.file.update((d) => void (d.localModel = { ...d.localModel, context }));
+const downloadedId = process.argv.find((a) => a.startsWith("--downloaded="))?.split("=")[1];
+const downloaded = LIST_JSON.models.find((m) => m.id === downloadedId);
+if (downloaded) {
+  mkdirSync(join(t.dirs.dataDir, "models"), { recursive: true });
+  writeFileSync(join(t.dirs.dataDir, "models", downloaded.file), weights);
+}
 if (newPick) {
   // Run on this Mac, Recommended, on its pick (downloaded and loaded), then a manifest with a new pick: it downloads
   // in the background.
@@ -246,6 +255,11 @@ t.fake.fallback = (req) => {
       .join("");
     return { text: earlier.includes(recall[1]!) ? `I remember ${recall[1]}.` : `I don't know anything about ${recall[1]}.` };
   }
+  // A message to paste, in a quote between notes: its own Copy button copies just it.
+  if (lastText.includes("quotedraft:"))
+    return {
+      text: "Here's the message to send.\n\nIt's short, as you asked.\n\n> Hi Ahmed, thanks for the offer.\n>\n> **Scope:** 10 posts and 10 comments.\n> See [the job](https://upwork.com/j/1).\n\nI haven't sent it.",
+    };
   const slow = lastText.match(/slow:(.+)$/m);
   if (slow) return { text: slow[1]!.trim(), chunkDelayMs: 25 };
   const sleep = lastText.match(/sleepmac:(.+)$/m);

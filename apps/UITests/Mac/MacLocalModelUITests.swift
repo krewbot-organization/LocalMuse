@@ -85,6 +85,7 @@ final class MacLocalModelUITests: XCTestCase {
             XCTAssertTrue(qwen.waitForExistence(timeout: 5))
             let badge = qwen.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Recommended' OR value CONTAINS 'Recommended'"))
             XCTAssertGreaterThan(badge.count, 0, "Qwen 3.5 9B is this Mac's Recommended")
+            app.checkTheModelsListed()
         }
         let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         shot.name = "provider-sheet-\(gb)gb"

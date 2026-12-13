@@ -3,7 +3,7 @@
 // once per update channel; the app has none built in. The server reads its Mac's channel's copy at
 // launch and once a day, keeps the last good one, and ignores one whose signature fails, that was signed for another
 // channel, or that is older (a lower serial) than the one it has. A manifest can change the list, each memory tier's
-// pick and the fields below; never an engine's flags, and the engine only among the bundled ones (llama, ds4).
+// pick and the fields below; never an engine's flags, and the engine only among the ones this app has (llama, ds4, lamq).
 import { createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -69,6 +69,8 @@ export interface Manifest extends ModelList {
 
 /** A GGUF file name: one plain name, never a path. */
 const FILE = /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.gguf$/;
+/** A lamq model's file: a tar, unpacked with the model's others into its folder; one plain name, never a path. */
+const TAR = /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.tar$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A release (1.2.0) or a pre-release (1.2.0-dev.3). */
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
@@ -179,15 +181,29 @@ function parseByMemory(v: unknown, minMemoryGB: number): { byMemory: ModelPlacem
   return { byMemory };
 }
 
-/** A split model's files after its first, in order, named as llama-server looks for them; or why not. */
-function parseParts(v: unknown, file: string): { parts: ModelPart[] } | { problem: string } {
+/**
+ * A split model's files after its first, in order, named as llama-server looks for them (a lamq model's: other tars,
+ * named freely); or why not.
+ */
+function parseParts(v: unknown, file: string, lamq: boolean): { parts: ModelPart[] } | { problem: string } {
   if (!Array.isArray(v) || v.length < 1 || v.length > 63) return { problem: "parts: a list of 1 to 63 files" };
   const split = file.match(SPLIT);
-  if (!split || Number(split[2]) !== v.length + 1)
+  if (!lamq && (!split || Number(split[2]) !== v.length + 1))
     return { problem: `file: a split model's first file, ...-00001-of-${String(v.length + 1).padStart(5, "0")}.gguf` };
   const parts: ModelPart[] = [];
   for (const [i, p] of (v as Array<Record<string, unknown> | null>).entries()) {
-    const name = `${split[1]}-${String(i + 2).padStart(5, "0")}-of-${split[2]}.gguf`;
+    if (lamq) {
+      if (
+        !p ||
+        typeof p !== "object" ||
+        typeof p.file !== "string" ||
+        !TAR.test(p.file) ||
+        p.file === file ||
+        parts.some((x) => x.file === p.file)
+      )
+        return { problem: `parts[${i}].file: another plain .tar file name` };
+    }
+    const name = lamq ? (p!.file as string) : `${split![1]}-${String(i + 2).padStart(5, "0")}-of-${split![2]}.gguf`;
     if (!p || typeof p !== "object" || p.file !== name) return { problem: `parts[${i}].file: ${name}` };
     if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: `parts[${i}].sha256: 64 lowercase hex digits` };
     if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: `parts[${i}].sizeBytes: a whole number of bytes` };
@@ -227,7 +243,11 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (!o || typeof o !== "object" || Array.isArray(o)) return { problem: "not an object" };
   if (typeof o.id !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(o.id)) return { problem: "id: lowercase letters, digits, . _ -" };
   if (typeof o.name !== "string" || !o.name.trim()) return { problem: "name: missing" };
-  if (typeof o.file !== "string" || !FILE.test(o.file)) return { problem: "file: one plain .gguf file name" };
+  if (o.engine !== undefined && o.engine !== "llama" && o.engine !== "ds4" && o.engine !== "lamq")
+    return { problem: 'engine: "llama", "ds4" or "lamq"' };
+  const lamq = o.engine === "lamq";
+  if (typeof o.file !== "string" || !(lamq ? TAR : FILE).test(o.file))
+    return { problem: lamq ? "file: one plain .tar file name" : "file: one plain .gguf file name" };
   if (typeof o.sha256 !== "string" || !SHA256.test(o.sha256)) return { problem: "sha256: 64 lowercase hex digits" };
   if (!int(o.sizeBytes, 1, 2 ** 45)) return { problem: "sizeBytes: a whole number of bytes" };
   if (!int(o.minMemoryGB, 8, 4096)) return { problem: "minMemoryGB: a whole number of GB" };
@@ -237,23 +257,23 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (o.note !== undefined && typeof o.note !== "string") return { problem: "note: text" };
   if (o.reasoning !== undefined && o.reasoning !== "off") return { problem: 'reasoning: "off" or left out' };
   if (typeof o.minApp !== "string" || !MIN_APP.test(o.minApp)) return { problem: "minApp: a version like 1.2.0" };
-  if (o.engine !== undefined && o.engine !== "llama" && o.engine !== "ds4") return { problem: 'engine: "llama" or "ds4"' };
   if (o.gpuBytes !== undefined && !int(o.gpuBytes, 1, Number.MAX_SAFE_INTEGER)) return { problem: "gpuBytes: a whole number of bytes" };
-  const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file);
+  const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file, lamq);
   if (parts && "problem" in parts) return parts;
   const settings = o.settings === undefined ? undefined : parseSettings(o.settings);
   if (settings && "problem" in settings) return settings;
   if (o.draft !== undefined && o.engine === "ds4") return { problem: "draft: llama-server models only (ds4 has settings.mtp)" };
+  if (o.draft !== undefined && lamq) return { problem: "draft: llama-server models only" };
   const draft = o.draft === undefined ? undefined : parseDraft(o.draft);
   if (draft && "problem" in draft) return draft;
   if (draft && [o.file, ...(parts?.parts ?? []).map((p) => p.file)].includes(draft.draft.file))
     return { problem: "draft.file: the model's own file" };
   if (
     o.chatTemplate !== undefined &&
-    (o.engine === "ds4" || typeof o.chatTemplate !== "string" || !o.chatTemplate || o.chatTemplate.length > 65_536)
+    (o.engine === "ds4" || lamq || typeof o.chatTemplate !== "string" || !o.chatTemplate || o.chatTemplate.length > 65_536)
   )
     return { problem: "chatTemplate: a llama-server model's template, up to 64 KiB of text" };
-  if (o.byMemory !== undefined && o.engine === "ds4") return { problem: "byMemory: llama-server models only" };
+  if (o.byMemory !== undefined && (o.engine === "ds4" || lamq)) return { problem: "byMemory: llama-server models only" };
   const byMemory = o.byMemory === undefined ? undefined : parseByMemory(o.byMemory, o.minMemoryGB as number);
   if (byMemory && "problem" in byMemory) return byMemory;
   if (o.vision !== undefined && o.engine !== "ds4") return { problem: "vision: ds4-server models only" };
@@ -276,7 +296,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       minApp: o.minApp,
       ...(parts ? { parts: parts.parts } : {}),
       ...(settings && Object.keys(settings.settings).length ? { settings: settings.settings } : {}),
-      ...(o.engine === "ds4" ? { engine: "ds4" as const } : {}),
+      ...(o.engine === "ds4" || lamq ? { engine: o.engine as "ds4" | "lamq" } : {}),
       ...(o.gpuBytes !== undefined ? { gpuBytes: o.gpuBytes as number } : {}),
       ...(draft ? { draft: draft.draft } : {}),
       ...(o.chatTemplate ? { chatTemplate: o.chatTemplate as string } : {}),

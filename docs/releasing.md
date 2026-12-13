@@ -82,9 +82,10 @@ The update server (`updates/`, the `krewbot-updates` Worker and R2 bucket) serve
 | `/dmg/KrewBot-vX.Y.Z.dmg` | each released version, uploaded once, never changed |
 | `/models/llm/dev/`, `/models/llm/beta/`, `/models/llm/prod/` | each channel's list of models to run on a Mac: `manifest.json` and its signature `manifest.json.sig` (below) |
 | `/models/<set>/` | voice calls' speech models (design §16): `manifest.json` and its files, one folder per set, never changed. `apps/scripts/voice-models.sh` uploads a new set (idempotent); the apps use only the manifest whose SHA-256 they pin (`VoiceModelSet.manifestSHA256`, its copy in `updates/models/<set>/`), so a new set ships with the app release that pins it |
-| `/models/llm/<file>.gguf` | "Run on this Mac"'s model weights, uploaded once and never changed (published separately with the list, below) |
+| `/models/llm/<file>.gguf` (`.tar` for a lamq model) | "Run on this Mac"'s model weights, uploaded once and never changed (published separately with the list, below) |
 | `/llama/<build>/llama-server-macos-arm64.tar.gz` | the llama-server the Mac app bundles, built once by the `llama-build` workflow and never changed ("llama-server", below) |
 | `/ds4/<build>/ds4-server-macos-arm64.tar.gz` | the ds4-server the Mac app bundles, built once by the `ds4-build` workflow and never changed ("ds4-server", below) |
+| `/lamq/<build>/lamq-runtime-macos-arm64.tar.gz` | the lamq runtime the Mac app downloads with a lamq model, built, signed and notarized once by the `lamq-build` workflow and never changed ("lamq", below) |
 
 A Mac reads its channel's feed (`KrewBot.updateChannel`: `dev`, `beta` or `prod`). On its first launch it compares
 its own version with each feed's current one: at most prod's → prod, else at most beta's → beta, else dev (a GitHub
@@ -129,14 +130,17 @@ app release. The app has no list built in: this repository holds only its format
   cache per token of context at f16) and `source`; downloaded and checked like a part, before `file`; the fit check
   counts its weights and its KV for the whole context at `draftCacheType`; llama-server gets it as
   `--spec-type draft-mtp --spec-draft-model <file>`; apps up to 1.2.12 ignore it and these settings and would run the
-  model without it, so an entry with either needs a `minApp` of 1.2.13 or later), an optional `engine` (`llama`, the default, or `ds4`:
+  model without it, so an entry with either needs a `minApp` of 1.2.13 or later), an optional `engine` (`llama`, the default, `ds4`:
   DwarfStar's ds4-server runs it; older apps don't know it, so a ds4 model needs a `minApp` of the first release that
-  bundles ds4-server), an optional `vision` (ds4 models only, from 1.2.19: the model's vision encoder, a separate
+  bundles ds4-server; or `lamq`: LookAtMyQuant's runtime runs it, "lamq" below; its `file` and `parts` are plain `.tar`
+  files with free names, unpacked into one folder, a part marked `"gpu": false` being one lamq reads from the disk; its
+  settings are `temperature`, `topP` and `reasoning`/`reasoningEffort` only, and it takes no `draft` or `byMemory`;
+  apps before it skip it (their parser wants a `.gguf`), and it needs a `minApp` of the first release that downloads
+  lamq too), an optional `vision` (ds4 models only, from 1.2.19: the model's vision encoder, a separate
   GGUF, with its `file`, `sha256`, `sizeBytes` and `source`; downloaded and checked like a part, also by a Mac that
   already has the model; the fit check counts it on top of `gpuBytes`; ds4-server gets `--vision <file>` and the model
   reads images and is offered the screenshot tools; a model without one gets each image as a short note instead and
-  isn't offered them; older apps ignore it and run the model text-only, still offering those tools, so such an
-  entry takes a `minApp` of 1.2.19),
+  isn't offered them; older apps ignore it and run the model text-only, so it needs no `minApp`),
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a
   pre-release counts as older than its release), and `source`, where the file was copied from (ignored by
   the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the
@@ -208,6 +212,31 @@ less than its file (ds4 keeps n-gram tables on disk). KrewBot starts it with the
 `/tmp/ds4.lock`, which another user's ds4 may hold. It keeps each session's cache itself, so the
 queue sends it none of llama-server's slot fields. **Rebuilding:** `gh workflow run ds4-build.yml --ref <branch>`,
 then pin what it prints.
+
+### lamq
+
+A model whose `engine` is `"lamq"` runs on LookAtMyQuant's MLX runtime (`lamq serve`;
+[lookatmyquant](https://github.com/ShinMegamiBoson/lookatmyquant), MIT): a standalone CPython with lamq at a pinned
+commit, our patches (`apps/scripts/patches/lamq-*.patch`: `LAMQ_SINGLE_CLIENT` keeps its prompt cache on with
+KrewBot's key) and its dependencies at the versions and SHA-256s in `apps/scripts/lamq-requirements.txt`, about 470 MB,
+made by `apps/scripts/build-lamq-env.sh`. It isn't in the app: the `lamq-build` workflow builds it once (arm64, wheels
+for macOS 14), signs every Mach-O in it with the Developer ID (hardened runtime, the team checked), checks it runs
+signed, notarizes it and uploads it once to `/lamq/<lamq commit>-<commit>/lamq-runtime-macos-arm64.tar.gz`; the server
+pins its build, SHA-256 and size (`LAMQ_RUNTIME` in `server/src/runtime/local/lamq.ts`). A Mac downloads it with the
+first lamq model chosen, as one more file of that model's download (the same progress, disk check, resume and SHA-256
+check, also before every load), unpacks it once into `models/lamq-runtime/<build>/`, and deletes it with the last lamq
+model. A model's tars are unpacked into `models/lamq/<name>/` (plain files only; again only when a SHA-256 changed), and
+the download's disk check counts that copy too. KrewBot starts it with its runtime's own Python (`python3 -I bin/lamq
+serve <folder>`), on 127.0.0.1 with a random port and a key (`LAMQ_API_KEY`, needed on `/health` too), offline, in its
+own sandbox profile (it runs and reads only its runtime's folder), the q8_0 cache and two prompt snapshots; it keeps
+each conversation's cache itself, so the queue sends it none of llama-server's slot fields. Until `LAMQ_RUNTIME` is
+pinned, and in a build that has none, lamq models are left out of the list (Recommended falls back to the next pick).
+**Rebuilding:** `gh workflow run lamq-build.yml --ref main` (its `release` environment runs only on main), then pin the `build`, `sha256` and `sizeBytes` it
+prints; an Intel Mac never runs it ("Run on this Mac" needs Apple silicon). **A build from source:**
+`apps/scripts/build-lamq-env.sh <folder>` on an Apple silicon Mac, then `KREWBOT_LAMQ_BIN=<folder>/bin/lamq` runs lamq
+models on it (unsigned, nothing downloaded). **A model:** `apps/scripts/pack-lamq-model.sh <model folder> <out> <id>`
+packs a LookAtMyQuant model folder into its reproducible tars (`<id>.tar`, and `<id>-table.tar` for Qwen4's n-gram
+table, `"gpu": false`) and prints their list fields.
 
 ## Hosted assistants (decided 2026-11-29)
 
