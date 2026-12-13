@@ -3,13 +3,13 @@
 # Run (the data volume is required; TS_AUTHKEY and KREWBOT_SECRET_KEY are optional):
 #   docker run -d --name krewbot -v krewbot:/data krewbot && docker logs -f krewbot
 
-FROM golang:1.27.4-bookworm AS helper
+FROM golang:1.27.5-bookworm AS helper
 WORKDIR /src
 COPY tailscale-helper/ .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /krewbot-tailscale .
 
 # The firewall's helper (container/netd): sets the one browser-machine address the server's user may reach.
-FROM golang:1.27.4-bookworm AS netd
+FROM golang:1.27.5-bookworm AS netd
 WORKDIR /src
 COPY container/netd/ .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /krewbot-netd .
@@ -17,7 +17,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /krewbot-netd .
 # JuiceFS for the hosted storage folder (container/storage.sh): v1.4.2 (pinned by commit), with only what it uses
 # (S3 and SQLite; the release's lite build tags but SQLite). 43 MB instead of the release's 120: a cold boot reads it
 # from disk, at ~17 MB/s on Base (measured 2026-12-04: the storage step 5.9 s with the release's binary).
-FROM golang:1.27.4-bookworm AS juicefs
+FROM golang:1.27.5-bookworm AS juicefs
 RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/juicedata/juicefs 46af7afa9f819b8c9ddafd475fb828d22fe9dd17 \
  && git checkout -q FETCH_HEAD
 WORKDIR /src
