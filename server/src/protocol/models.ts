@@ -1326,6 +1326,9 @@ export const LocalModelEntry = Type.Object({
   minMemoryGB: Type.Integer({ description: "The smallest Mac (memory) it's picked for" }),
   downloaded: Type.Boolean(),
   fits: Type.Boolean({ description: "Its weights fit this Mac's GPU memory limit; false: it can't be picked" }),
+  fitsShortest: Type.Optional(
+    Type.Boolean({ description: "It fits at the shortest context length; false: too big for this Mac at any (not listed)" }),
+  ),
   advised: Type.Boolean({ description: "This Mac's tier's pick or a smaller one; false: picking it gets a warning" }),
   note: Type.Optional(Type.String()),
 });

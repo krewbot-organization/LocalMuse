@@ -41,10 +41,9 @@ final class PhoneLocalModelUITests: XCTestCase {
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
         tile.tap()
         XCTAssertTrue(app.descendants(matching: .any)["localModel.qwen3.5-9b"].firstMatch.waitForExistence(timeout: 5), "no model list")
-        XCTAssertFalse(app.element(containing: "Too big for this Mac's memory").exists, "a model too big for the Mac isn't listed")
         shot("provider-sheet-fits")
         app.swipeUp()
-        XCTAssertFalse(app.element(containing: "Too big for this Mac's memory").exists, "a model too big for the Mac isn't listed")
+        app.checkTheModelsListed()
         shot("provider-sheet-fits-scrolled")
         app.buttons["Cancel"].tap()
     }
@@ -77,7 +76,6 @@ final class PhoneLocalModelUITests: XCTestCase {
         let inUse = app.descendants(matching: .any)["localModel.old-pick"]
         XCTAssertTrue(inUse.waitForExistence(timeout: 10), "no list in Advanced")
         XCTAssertTrue(inUse.isSelected, "Advanced starts from Recommended's model")
-        XCTAssertFalse(app.element(containing: "Too big for this Mac's memory").exists, "a model too big for this Mac isn't listed")
         XCTAssertFalse(app.descendants(matching: .any)["localModel.upgrade"].exists, "Advanced downloads nothing on its own")
         XCTAssertTrue(app.staticTexts["Context length"].waitForExistence(timeout: 5), "the context control has its title")
         shot("advanced")

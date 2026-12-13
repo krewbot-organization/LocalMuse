@@ -24,13 +24,26 @@ extension LocalModelInfo {
         return "Private and free. Needs a \(Self.size(m.sizeBytes)) download."
     }
 
+    /// The models listed: the ones that fit this Mac at some context length. One too big at any shows only while
+    /// downloaded (so it can be deleted) or in use (a new model list can make it too big).
+    func listed(current: String?) -> [Model] {
+        models.filter { ($0.fitsShortest ?? $0.fits) || $0.downloaded || $0.id == current }
+    }
+
+    /// Why a listed model can't be picked: it needs the shorter context, or it's too big for this Mac at any.
+    func whyNot(_ m: Model) -> String {
+        guard m.fitsShortest == true, let shortest = contextChoices(onThisMac: true).min(by: { $0.tokens < $1.tokens })
+        else { return "Too big for this Mac's memory" }
+        return "Needs the \(shortest.label) context"
+    }
+
     /// "12.1 GB": one decimal, like the download line (the file formatter says "12.11 GB").
     static func size(_ bytes: Int64) -> String { String(format: "%.1f GB", Double(bytes) / 1e9) }
 }
 
-/// The tested models that fit this Mac's memory, the one in use ticked; a bigger one than advised is warned about.
-/// One too big shows only while downloaded or in use (a longer context or a new model list can make it too big),
-/// greyed, so it can still be deleted. `delete`: downloaded ones not in use can be deleted (Settings).
+/// The tested models that fit this Mac (`listed`), the one in use ticked; one that doesn't fit the context chosen is
+/// greyed with why, a bigger one than advised is warned about. `delete`: downloaded ones not in use can be deleted
+/// (Settings).
 struct LocalModelList: View {
     let info: LocalModelInfo
     /// The model chosen; nil or empty: the recommended one.
@@ -40,7 +53,7 @@ struct LocalModelList: View {
 
     var body: some View {
         let current = info.model(selected)?.id
-        ForEach(info.models.filter { $0.fits || $0.downloaded || $0.id == current }) { m in
+        ForEach(info.listed(current: current)) { m in
             HStack(alignment: .top, spacing: 10) {
                 Button { if m.id != current { pick(m.id) } } label: {
                     HStack(alignment: .top, spacing: 10) {
@@ -58,7 +71,7 @@ struct LocalModelList: View {
                             Text(LocalModelInfo.size(m.sizeBytes) + (m.downloaded ? " · Downloaded" : ""))
                                 .font(.caption).foregroundStyle(.secondary)
                             if !m.fits {
-                                Text("Too big for this Mac's memory").font(.caption).foregroundStyle(.secondary)
+                                Text(info.whyNot(m)).font(.caption).foregroundStyle(.secondary)
                             } else if !m.advised {
                                 Label("Bigger than advised for this Mac: replies may be slow, and other apps may slow down.",
                                       systemImage: "exclamationmark.triangle.fill")

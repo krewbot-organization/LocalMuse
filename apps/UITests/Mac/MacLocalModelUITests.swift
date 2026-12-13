@@ -85,7 +85,7 @@ final class MacLocalModelUITests: XCTestCase {
             XCTAssertTrue(qwen.waitForExistence(timeout: 5))
             let badge = qwen.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Recommended' OR value CONTAINS 'Recommended'"))
             XCTAssertGreaterThan(badge.count, 0, "Qwen 3.5 9B is this Mac's Recommended")
-            XCTAssertFalse(app.element(containing: "Too big for this Mac's memory").exists, "a model too big for this Mac isn't listed")
+            app.checkTheModelsListed()
         }
         let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         shot.name = "provider-sheet-\(gb)gb"
@@ -120,7 +120,6 @@ final class MacLocalModelUITests: XCTestCase {
 
         mode.radioButtons["Advanced"].firstMatch.click()
         XCTAssertTrue(app.descendants(matching: .any)["localModel.old-pick"].waitForExistence(timeout: 10), "no list in Advanced")
-        XCTAssertFalse(app.element(containing: "Too big for this Mac's memory").exists, "a model too big for this Mac isn't listed")
         XCTAssertFalse(app.descendants(matching: .any)["localModel.upgrade"].exists)
         shot("advanced")
 

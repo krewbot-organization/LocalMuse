@@ -1082,6 +1082,9 @@ test("the context setting: offered where the model in use fits it, refused where
   lm.checkContext(65_536);
   context = 131_072;
   expect(lm.info().context).toBe(131_072);
+  // At 128k Gemma no longer fits this Mac, but still does at the shortest context: listed greyed, not hidden.
+  const entry = lm.info().models.find((m) => m.id === "gemma-4-26b-a4b")!;
+  expect([entry.fits, entry.fitsShortest]).toEqual([false, true]);
   lm.stop();
 });
 

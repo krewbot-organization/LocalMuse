@@ -596,6 +596,7 @@ export class LocalModel {
         minMemoryGB: m.minMemoryGB,
         downloaded: existsSync(this.file(m)),
         fits: fits(m, this.hw, this.d.context()),
+        fitsShortest: fits(m, this.hw, CONTEXT_CHOICES[0]),
         advised: advised(m, this.hw),
         ...(m.note ? { note: m.note } : {}),
       })),
