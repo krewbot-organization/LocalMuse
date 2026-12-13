@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg"><b>Download for Mac</b></a> ·
   <a href="https://apps.apple.com/app/id6840450461"><b>iPhone app</b></a> ·
-  <a href="https://discord.gg/bQUUbJTpS">Discord</a> ·
+  <a href="https://discord.gg/zyvj3G8THZ">Discord</a> ·
   <a href="https://www.krewbot.com">krewbot.com</a> ·
   <a href="install.md">Self-host</a>
 </p>
@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <a href="https://discord.gg/bQUUbJTpS"><img src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="56" alt="Join our Discord"></a>
+  <a href="https://discord.gg/zyvj3G8THZ"><img src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="56" alt="Join our Discord"></a>
   <br>
   <sub>Get help, share what your KrewBot does, and tell us which models to bring next.</sub>
 </p>
@@ -172,7 +172,7 @@ Then get **[KrewBot for iPhone](https://apps.apple.com/app/id6840450461)** and s
 **Devices → Add iPhone** on your Mac. Away from home, the iPhone reaches your Mac through an end-to-end
 encrypted relay, with nothing else to install.
 
-Stuck, or want to show what yours does? Come say hi on **[Discord](https://discord.gg/bQUUbJTpS)**.
+Stuck, or want to show what yours does? Come say hi on **[Discord](https://discord.gg/zyvj3G8THZ)**.
 
 ## Private by design
 
@@ -333,7 +333,7 @@ choose to share) are run privately and aren't in this repository.
 
 KrewBot is early and moving fast: we ship often ([CHANGELOG](CHANGELOG.md)).
 
-- **Chat with us:** [Discord](https://discord.gg/bQUUbJTpS)
+- **Chat with us:** [Discord](https://discord.gg/zyvj3G8THZ)
 - **Bugs and feature requests:** [Issues](https://github.com/krewbot-organization/LocalMuse/issues)
 - **Want to help?** Start with an issue labelled
   [good first issue](https://github.com/krewbot-organization/LocalMuse/labels/good%20first%20issue) or
