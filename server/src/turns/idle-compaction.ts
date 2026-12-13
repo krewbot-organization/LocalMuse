@@ -1,4 +1,5 @@
 import { logger } from "../core/log.ts";
+import { lowPriority } from "../core/low-priority.ts";
 import type { EngineId } from "../runtime/types.ts";
 import type { ChatContext } from "../telemetry/usage.ts";
 
@@ -96,7 +97,9 @@ export class IdleCompaction {
 /** On a Mac: on AC power or above 50% battery (pmset); true when it can't tell (a desktop Mac has no battery). */
 export async function macPowerOk(): Promise<boolean> {
   try {
-    const out = await new Response(Bun.spawn(["/usr/bin/pmset", "-g", "batt"], { stdout: "pipe", stderr: "ignore" }).stdout).text();
+    const out = await new Response(
+      Bun.spawn(lowPriority(["/usr/bin/pmset", "-g", "batt"]), { stdout: "pipe", stderr: "ignore" }).stdout,
+    ).text();
     if (/'AC Power'/.test(out)) return true;
     const pct = out.match(/(\d+)%/);
     return !pct || Number(pct[1]) > 50;
