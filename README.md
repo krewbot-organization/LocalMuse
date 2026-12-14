@@ -147,7 +147,6 @@ llama-server, vLLM) with the `model-server` provider, from a Mac or a Linux serv
 | **Skills, connectors and a vault** | Add skills and remote MCP servers. Logins go in a vault the assistant can use without seeing them. |
 | **A model on your Mac** | **Run on this Mac**: a tested open model, picked for your chip and memory and kept up to date, so your conversations stay on the Mac. Apple silicon, 16 GB or more ([details](#fully-local-the-model-runs-on-your-mac)). |
 | **It configures itself** | Ask it to change a setting, connect an account or fix a problem. It knows its own manual; security-relevant changes always ask you first. |
-| **Alpha features, if you want them** | Turn them on in Settings → Alpha features: **Friends** (your assistant plans with friends' assistants, sharing only what you choose), **Voice calls** and **Ideas** (things it offers to build or do for you). |
 
 <table>
   <tr>
