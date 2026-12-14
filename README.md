@@ -35,7 +35,7 @@
 > [!NOTE]
 > **🆕 New: Qwen4-35B-A3B-Ora-3.5bpw now runs on 24 GB Macs, fully local.** A 35B model, compressed to 3.5 bits per
 > weight, that fits a 24 GB Mac: about 60 tokens a second on an M5 Pro, with a 64K context, and smart enough to drive
-> the browser on its own. Pick it in **Settings → Model → Run on this Mac → Advanced** (KrewBot 1.2.12 or later).
+> the browser on its own. Pick it in **Settings → Model → Run on this Mac → Advanced** (KrewBot 1.2.13 or later).
 > Below, it searches Reddit for posts about KrewBot and sums them up in a table, with nothing leaving the Mac.
 >
 > ⭐ **Like it? [Star the repo](https://github.com/krewbot-organization/LocalMuse/stargazers)**: every star helps
@@ -98,7 +98,8 @@ when the model runs on your Mac.
 
 ## Fully local: the model runs on your Mac
 
-Pick **Run on this Mac** and KrewBot runs an open-weights model on your Mac with llama.cpp. The model, your
+Pick **Run on this Mac** and KrewBot runs an open-weights model on your Mac with llama.cpp, or with
+[DwarfStar](https://github.com/antirez/ds4) on Macs with 96 GB or more. The model, your
 conversations and your memory all stay on your machine. There is no AI account, no API key, no monthly bill, and no
 model provider reading your chats.
 
@@ -112,15 +113,18 @@ model provider reading your chats.
 
 | Your Mac (Apple silicon) | What Recommended runs | Download | Context |
 |---|---|---|---|
-| 18 to 31 GB | Qwen 3.5 9B (a lighter model, best for shorter tasks) | 5.7 GB | 64K |
-| 32 GB and up | gpt-oss 20B | 12.1 GB | 64K |
-| 32 GB, Max chip | Inkling 2 Mini (3-bit) | 13.6 GB | 64K |
-| 36 GB and up, Max chip | Inkling 2 Mini (4-bit) | 16.6 GB | 64K |
-| 48 GB and up | Qwen4 35B | 36.2 GB | 128K |
-| 48 GB and up, Max or Ultra chip | Inkling 2 Mini (4-bit) | 16.6 GB | 128K |
+| 16 to 31 GB | Qwen4-35B-A3B-Ora-2.6bpw (one conversation at a time) | 23.4 GB | 64K |
+| 32 to 35 GB | Qwen4-35B-A3B-Ora-2.6bpw (one conversation at a time) | 23.4 GB | 128K |
+| 32 to 35 GB, Max chip | Inkling 2 Mini (3-bit) | 13.6 GB | 64K |
+| 36 to 95 GB | Qwen4 35B (3-bit, with MTP for faster replies) | 28.7 GB | 128K |
+| 36 to 47 GB, Max chip | Inkling 2 Mini (4-bit) | 16.6 GB | 64K |
+| 48 to 95 GB, Max or Ultra chip | Inkling 2 Mini (4-bit) | 16.6 GB | 128K |
+| 96 GB and up | Qwen3.8 Flash-Next (2-bit) on DwarfStar, which also reads images | 147.8 GB | 128K |
 
-<sub>The list as of v1.2.11. KrewBot reads the current one from its update server, so picks improve without an app
-update. Intel Macs and Macs with less than 18 GB can't run a model yet.</sub>
+<sub>The list as of v1.2.21. KrewBot reads the current one from its update server, so picks improve without an app
+update. Inkling only answers fast enough on Max and Ultra chips, so other chips get Qwen4. Part of each Qwen4
+download stays in regular memory instead of the GPU's share; on 16 GB Macs, so does part of the model itself.
+Intel Macs and Macs with less than 16 GB can't run a model yet.</sub>
 
 **What still leaves your Mac**, and only when you use it: syncing mail and calendar with your own accounts, apps
 you connect through Composio, web searches (Exa or Tavily), the sites its browser visits, and the model download
@@ -141,7 +145,7 @@ llama-server, vLLM) with the `model-server` provider, from a Mac or a Linux serv
 | **Chats and schedules** | A main chat that is always there, plus a chat per topic, with search across all of them. Schedules and reminders in your time zone. |
 | **Spaces** | Small pages and apps the assistant builds for you, which keep their state. |
 | **Skills, connectors and a vault** | Add skills and remote MCP servers. Logins go in a vault the assistant can use without seeing them. |
-| **A model on your Mac** | **Run on this Mac**: a tested open model, picked for your chip and memory and kept up to date, so your conversations stay on the Mac. Apple silicon, 18 GB or more ([details](#fully-local-the-model-runs-on-your-mac)). |
+| **A model on your Mac** | **Run on this Mac**: a tested open model, picked for your chip and memory and kept up to date, so your conversations stay on the Mac. Apple silicon, 16 GB or more ([details](#fully-local-the-model-runs-on-your-mac)). |
 | **It configures itself** | Ask it to change a setting, connect an account or fix a problem. It knows its own manual; security-relevant changes need your passcode. |
 
 <table>
@@ -202,7 +206,7 @@ flowchart LR
     mac["Mac app"] --> server
     others["Other Macs"] --> server
     server["KrewBot server<br/>(Bun + SQLite)"] --> model["Model provider<br/>(your account)"]
-    server --> localmodel["Or a model on your Mac<br/>(llama.cpp)"]
+    server --> localmodel["Or a model on your Mac<br/>(llama.cpp or DwarfStar)"]
     server --> mail["Mail / calendar"]
     server --> web["Web, browser, connectors"]
     linkStyle 0,1,2 stroke-dasharray: 4
@@ -250,7 +254,7 @@ reach it, or connect KrewBot to your own server and it keeps running when your M
 <summary><b>Can I use it without any AI subscription or cloud model?</b></summary>
 
 Yes. Choose **Run on this Mac** under Settings → Model and KrewBot runs an open model on your Mac, so your
-conversations never leave it. You need Apple silicon with 18 GB of memory or more; see
+conversations never leave it. You need Apple silicon with 16 GB of memory or more; see
 [Fully local](#fully-local-the-model-runs-on-your-mac) for which model your Mac gets.
 </details>
 
