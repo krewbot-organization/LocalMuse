@@ -253,7 +253,7 @@ public struct FirstRunView: View {
             case .plan:
                 VStack(spacing: 10) {
                     // One button for the picked provider: Connect (its sign-in or key, under its row), then Next.
-                    Button { planAction() } label: { Text(planReady ? "Next" : "Connect").frame(maxWidth: .infinity) }
+                    Button { planAction() } label: { Text(open.map(holds) == true ? "Next" : "Connect").frame(maxWidth: .infinity) }
                         .buttonStyle(MusePrimaryButtonStyle())
                         .keyboardShortcut(.defaultAction)
                         .disabled(open == nil || busy || (connecting && !planReady))

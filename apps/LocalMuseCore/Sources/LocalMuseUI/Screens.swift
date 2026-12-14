@@ -513,7 +513,8 @@ struct ModelChoice {
     mutating func pick(_ p: ModelProvider) {
         guard p != provider else { return }
         parked[provider] = (model, fastModel)
-        (model, fastModel) = parked[p] ?? ("", "")
+        // A key's models are picked for it (ModelProvider.recommendedModels), here and in the first run alike.
+        (model, fastModel) = parked[p] ?? p.recommendedModels(from: []).map { ($0.chats, $0.fast) } ?? ("", "")
         provider = p
     }
 
