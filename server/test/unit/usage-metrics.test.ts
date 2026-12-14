@@ -60,6 +60,30 @@ test("a chat no longer recent drops out of the pushes (gauges report only this p
   await metrics.shutdown();
 });
 
+test("onboarding steps are pushed by step, result and what (names only)", async () => {
+  const { usage, now } = setup([]);
+  const bodies: string[] = [];
+  const fetchFn = (async (_u: string, init: RequestInit) => {
+    bodies.push(Buffer.from(await (init.body as Blob).arrayBuffer()).toString("latin1"));
+    return new Response("{}");
+  }) as unknown as typeof fetch;
+  const metrics = new Metrics(usage, {
+    assistant: "a1",
+    release: "t",
+    url: () => "http://127.0.0.1:9/m",
+    token: async () => undefined,
+    fetch: fetchFn,
+    intervalMs: 3_600_000,
+    now,
+  });
+  metrics.onboarding("sign_in", "started", "claude-subscription");
+  metrics.onboarding("permission", "granted", "screen-recording");
+  await metrics.flush();
+  for (const s of ["krewbot.onboarding", "sign_in", "started", "claude-subscription", "permission", "screen-recording"])
+    expect(bodies.at(-1)).toContain(s);
+  await metrics.shutdown();
+});
+
 test("OpenCode's reasoning tokens count as output", () => {
   expect(tokensOf(gen({ input: 100, output: 20, reasoning: 800 }))).toEqual({ input: 100, output: 820, cacheRead: 0, cacheWrite: 0 });
 });

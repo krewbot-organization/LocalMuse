@@ -466,6 +466,8 @@ export interface Services {
   turns: TurnRunner;
   /** Token usage and each chat's context (Settings → Usage). */
   usage: Usage;
+  /** Usage metrics (off while no metrics URL is set). */
+  metrics: Metrics;
   schedules: Schedules;
   tracking: Tracking;
   feed: Feed;
@@ -1494,6 +1496,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     localModel,
     turns: undefined as unknown as TurnRunner,
     usage: undefined as unknown as Usage,
+    metrics: undefined as unknown as Metrics,
     friends: undefined as unknown as Friends,
     schedules: undefined as unknown as Schedules,
     checkIn: undefined as unknown as CheckIn,
@@ -1685,6 +1688,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     browserMachineFailures: () => browserMachines.failures,
     ...opts.metrics,
   });
+  services.metrics = metrics;
   // Friends' answers and side chats' results: posted as quoted notes that start no turn, and handed to the
   // agent on its next turn in that chat as untrusted information. Made before the turns: a worker the last run cut
   // off is rerun while the server starts, and that turn reads them (a TDZ crash on a hosted boot, 2026-12-04).

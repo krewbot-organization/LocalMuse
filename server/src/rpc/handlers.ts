@@ -577,9 +577,11 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("settings.signIn.start", async ({ provider, here }, { device }) => {
     ownerOnly(device);
     const started = await s.signIn.start(provider, here);
+    s.metrics?.onboarding("sign_in", "started", provider);
     // Announced when the sign-in changes the model, once: not on each start (a retry, or a start given up, used
     // to post one apiece, 2026-11-24).
     void s.signIn.ended(started.id).then((end) => {
+      s.metrics?.onboarding("sign_in", end.phase, provider);
       if (end.phase === "done") s.critical.announce(device, "Changing the model");
     });
     return started;
@@ -646,7 +648,13 @@ export function buildRouter(s: Services): RpcRouter {
     return hosting ? { hosting } : {};
   });
   r.on("setup.finish", async () => {
-    await finishSetup(s);
+    const provider = s.settings.model.provider;
+    const was = s.settings.setupDone;
+    await finishSetup(s).catch((err: unknown) => {
+      s.metrics?.onboarding("setup", "failed", provider);
+      throw err;
+    });
+    if (!was && s.settings.setupDone) s.metrics?.onboarding("setup", "done", provider);
     return { info: s.info() };
   });
   r.on("settings.setAssistantName", ({ name }, { device }) => {
