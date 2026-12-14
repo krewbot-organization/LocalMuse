@@ -127,8 +127,8 @@ download stays in regular memory instead of the GPU's share; on 16 GB Macs, so d
 Intel Macs and Macs with less than 16 GB can't run a model yet.</sub>
 
 **What still leaves your Mac**, and only when you use it: syncing mail and calendar with your own accounts, apps
-you connect through Composio, web searches (Exa or Tavily), the sites its browser visits, and the model download
-itself.
+you connect through Composio, web searches (Exa or Tavily), the sites its browser visits, and the model list and
+download themselves.
 
 **Already run your own model server?** Point KrewBot at any OpenAI-compatible server (Ollama, LM Studio,
 llama-server, vLLM) with the `model-server` provider, from a Mac or a Linux server. See [install.md](install.md).
@@ -137,16 +137,17 @@ llama-server, vLLM) with the `model-server` provider, from a Mac or a Linux serv
 
 | | |
 |---|---|
-| **Mail and calendar** | Google, Outlook / Microsoft 365, iCloud, Yahoo or any IMAP/CalDAV server. It reads, searches and drafts freely; sending an email or inviting someone always waits for your OK. |
+| **Mail and calendar** | Gmail and Outlook / Microsoft 365 (through your Composio account), iCloud, Yahoo or any IMAP/CalDAV server. It reads, searches and drafts freely; sending an email or inviting someone always waits for your OK. |
 | **Memory you can read** | A wiki of plain Markdown files about you, your people and your projects, kept up to date by the assistant, yours to edit, and committed to git after each reply. |
 | **Tracking and the Feed** | A background check-in reads new mail and calendar changes, keeps a list of what's waiting on you, and posts what's worth knowing. |
-| **A browser it drives** | It does errands on the web while you watch live, and you can take over at any time. On a Mac it can use your own signed-in Chrome. |
+| **A browser it drives** | It does errands on the web while you watch live, and you can take over at any time. On a Mac it can use your own signed-in Chrome, and the browser opens beside the chat. |
 | **Your Mac, too** | Calendar, Reminders, Contacts, Notes, Messages (sending asks first), files and Shortcuts. **Quick Ask** with ⌥Space from anywhere. |
-| **Chats and schedules** | A main chat that is always there, plus a chat per topic, with search across all of them. Schedules and reminders in your time zone. |
-| **Spaces** | Small pages and apps the assistant builds for you, which keep their state. |
+| **Chats and schedules** | A main chat that is always there, plus a chat per topic, with search across all of them. Longer jobs run as background workers you can watch and stop. Schedules and reminders in your time zone. |
+| **Spaces and the Library** | Small pages and apps the assistant builds for you, which keep their state. The Library keeps the files and images from your chats. |
 | **Skills, connectors and a vault** | Add skills and remote MCP servers. Logins go in a vault the assistant can use without seeing them. |
 | **A model on your Mac** | **Run on this Mac**: a tested open model, picked for your chip and memory and kept up to date, so your conversations stay on the Mac. Apple silicon, 16 GB or more ([details](#fully-local-the-model-runs-on-your-mac)). |
-| **It configures itself** | Ask it to change a setting, connect an account or fix a problem. It knows its own manual; security-relevant changes need your passcode. |
+| **It configures itself** | Ask it to change a setting, connect an account or fix a problem. It knows its own manual; security-relevant changes always ask you first. |
+| **Alpha features, if you want them** | Turn them on in Settings → Alpha features: **Friends** (your assistant plans with friends' assistants, sharing only what you choose), **Voice calls** and **Ideas** (things it offers to build or do for you). |
 
 <table>
   <tr>
@@ -169,12 +170,13 @@ You need a Mac with macOS 14 or later; the iPhone app needs iOS 17 or later.
 1. **[Download KrewBot for Mac](https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg)**, open the
    DMG and drag KrewBot to Applications. It's signed and notarized, keeps itself up to date and carries its own
    server, so there's nothing else to run.
-2. **Connect a model:** your Claude or ChatGPT plan, an API key, free models with no key, or **Run on this Mac**.
-3. **Choose a passcode and name your assistant.**
+2. **Name your assistant:** keep the name it suggests or pick your own.
+3. **Connect a model:** your Claude or ChatGPT plan, an API key, free models with no key, or **Run on this Mac**.
 
 Then get **[KrewBot for iPhone](https://apps.apple.com/app/id6840450461)** and scan the code from
-**Devices → Add iPhone** on your Mac. Away from home, the iPhone reaches your Mac through an end-to-end
-encrypted relay, with nothing else to install.
+**Devices → Add device** on your Mac, or sign in with the same Apple ID on both and approve the iPhone from the
+Mac. Away from home, the iPhone reaches your Mac through an end-to-end encrypted relay, with nothing else to
+install. A passcode that locks the apps is optional (Settings → Privacy & Security).
 
 Stuck, or want to show what yours does? Come say hi on **[Discord](https://discord.gg/zyvj3G8THZ)**.
 
@@ -183,17 +185,20 @@ Stuck, or want to show what yours does? Come say hi on **[Discord](https://disco
 - **What stays on your machine:** chats, memory, accounts and settings. Secrets (model tokens, passwords) go to
   the Keychain or an encrypted store, never to the model.
 - **What leaves it:** what a reply needs goes to the model provider you chose. With **Run on this Mac** there is no
-  provider: your conversations never leave the Mac. Apps you connect, like Gmail or
-  Outlook, are reached through your own Composio account, and web searches go through Exa or Tavily. Away from home the apps connect
-  through the KrewBot relay, an end-to-end encrypted WebRTC channel whose keys both sides pin, so the relay
-  passes along bytes it can't read. Your own tailnet (Tailscale) is optional. On your Wi-Fi the apps reach the
+  provider: your conversations never leave the Mac. Apps you connect, like Gmail or Outlook, are reached through
+  your own Composio account, and web searches go through your model provider's own search, or Exa or Tavily.
+  Away from home the apps connect through the KrewBot relay, an end-to-end encrypted WebRTC channel whose keys
+  both sides pin, so the relay passes along bytes it can't read. Your own tailnet (Tailscale) is optional. On your Wi-Fi the apps reach the
   server directly, over TLS with a pinned certificate.
 - **Sharing conversations is off by default.** You can opt in under Settings → Privacy & Security → "Share
   conversations with the KrewBot team" to help improve KrewBot; off, nothing is sent. Keys, tokens and card
-  numbers are masked before anything leaves even when it's on.
+  numbers, and personal details like names, emails and phone numbers, are masked before anything leaves even
+  when it's on.
 - **Approvals:** anything that leaves your machine or can't be undone (sending, paying, pushing, deleting)
   asks with one card: Allow once, Always allow (listed in Settings, with Back to Ask) or Don't allow. Critical
   changes (full access, network, the model, devices, removals, buying) are Ask-only: one tap, never Always.
+  Once it has read something from outside (a web page, an email), a link that would carry data to a site you
+  didn't name asks first.
 - **Sandbox and passcode:** on a Mac the agent is sandboxed by the kernel to its workspace and memory unless
   you turn full access on. An optional 4-digit passcode locks the apps; approvals never ask for it.
 
@@ -241,6 +246,7 @@ sharing in Settings, or a bug report you choose to send.
 
 Yes. Build KrewBot from source and it never touches the KrewBot relay: reach it away from home over your own
 Tailscale network instead. A KrewBot account is optional, and you can run it on your own server in Docker.
+Only **Run on this Mac** still reads its list of tested models, and the models, from KrewBot's update server.
 </details>
 
 <details>
@@ -291,10 +297,11 @@ docker run -d --name krewbot --restart unless-stopped -v krewbot:/data \
 Keep that secret key somewhere safe; [container/README.md](container/README.md) has the details.
 
 <details>
-<summary><b>Build the Mac app</b> (macOS 14+, Xcode 16, <a href="https://bun.sh">Bun</a> 1.3+, Go 1.24+, <a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a>)</summary>
+<summary><b>Build the Mac app</b> (macOS 15+, Xcode 16.4+, <a href="https://bun.sh">Bun</a> 1.4.4+, Go 1.27+, <a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a>, cmake and ninja)</summary>
 
 ```sh
 git clone https://github.com/krewbot-organization/localmuse.git && cd localmuse/apps
+scripts/build-libdatachannel.sh   # once: the WebRTC library the app links
 xcodegen
 xcodebuild -project LocalMuse.xcodeproj -scheme LocalMuseMac -configuration Release -derivedDataPath build build
 cp -R build/Build/Products/Release/KrewBot.app /Applications/
@@ -315,8 +322,9 @@ bun install --frozen-lockfile
 bun src/main.ts serve
 ```
 
-Then connect a model (`krewbot secret set model-token`, see install.md), set a passcode, and pair a
-device with `krewbot pair`.
+Then, with `bun src/main.ts` in place of `krewbot`, connect a model (`krewbot secret set model-token`, see
+install.md) and pair a device with `krewbot pair`. A server run this way isn't on the KrewBot relay, so it pairs
+only once it's on your tailnet ([install.md, "Self-built apps"](install.md#self-built-apps)).
 </details>
 
 ## Repository
@@ -327,7 +335,8 @@ device with `krewbot pair`.
 | [`apps/`](apps/) | The Mac and iPhone apps: SwiftUI |
 | [`tailscale-helper/`](tailscale-helper/) | The embedded Tailscale node: Go, tsnet |
 | [`container/`](container/) | The Docker image |
-| [`protocol/`](protocol/) | Shared fixtures for the app ↔ server protocol |
+| [`protocol/`](protocol/) | The app ↔ server protocol and its shared fixtures |
+| [`updates/`](updates/) | The update server: Mac app updates and the downloads for **Run on this Mac** |
 | [`docs/localmuse/`](docs/localmuse/) | The design |
 
 The relay (for reaching your assistant away from home) and the telemetry ingestor (for conversations you
