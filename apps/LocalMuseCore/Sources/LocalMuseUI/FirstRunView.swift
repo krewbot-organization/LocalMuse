@@ -140,7 +140,8 @@ public struct FirstRunView: View {
                 case .choose:
                     // One card of choices, the share switch in it (read when a choice is made).
                     VStack(spacing: 0) {
-                        choiceRow("Use free models", "No account or subscription needed.", id: "firstrun.opencode-free") {
+                        choiceRow("Use free models", "No account or subscription needed.", id: "firstrun.opencode-free",
+                                  note: ModelProvider.freeModelsNote) {
                             pickAndFinish(.opencodeFree)
                         }
                         Divider()
@@ -330,13 +331,14 @@ public struct FirstRunView: View {
 
     /// A row of the first card: icon or logos, title and line, a chevron.
     private func choiceRow(_ title: String, _ line: String, symbol: String? = nil, logos: [String] = [], id: String,
-                           caution: String? = nil, action: @escaping () -> Void) -> some View {
+                           note: String? = nil, caution: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
                 if let symbol { choiceIcon(symbol: symbol, size: 32) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(MuseTheme.headline)
                     Text(line).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let note { Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 2) }
                     if let caution { LocalModelCaution(text: caution).padding(.top, 2) }
                 }
                 Spacer(minLength: 0)
