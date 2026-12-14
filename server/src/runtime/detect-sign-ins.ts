@@ -3,6 +3,7 @@
 // KrewBot's own sign-in (runtime/sign-in.ts). Read with the tools' own status commands, never from their Keychain
 // items or credential files; the email is shown to the person and never logged.
 import type { SignInProvider } from "./sign-in.ts";
+import { lowPriority } from "../core/low-priority.ts";
 
 export interface DetectedSignIns {
   /** Claude Code on this Mac is signed in with a Claude plan. */
@@ -58,7 +59,7 @@ function findCodex(): string | null {
 
 const runCommand: RunCommand = async (argv, env) => {
   try {
-    const proc = Bun.spawn(argv, { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn(lowPriority(argv), { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const timer = setTimeout(() => proc.kill(), TIMEOUT_MS);
     const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     clearTimeout(timer);
