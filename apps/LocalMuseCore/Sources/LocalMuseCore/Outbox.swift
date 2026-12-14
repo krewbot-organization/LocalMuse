@@ -151,6 +151,7 @@ extension Session {
                 setInFlight(item.id, chatId, true)
                 do {
                     let m = try await c.send(chatId, text: item.text, attachmentIds: item.attachments.map(\.id), clientMsgId: item.id)
+                    usageSent(m)
                     discard(item.id, in: chatId) // delivered, even if it failed at its deadline meanwhile
                     upsert(m)
                 } catch ConnectionError.rpc(_, let message) {
@@ -225,6 +226,7 @@ extension Session {
         guard m.author == .user, let items = outbox[m.chatId] else { return }
         let mine = m.clientMsgId.flatMap { id in items.firstIndex { $0.id == id } }
         guard let i = mine ?? items.firstIndex(where: { $0.inFlight && $0.text == m.text }) else { return }
+        usageSent(m)
         let id = outbox[m.chatId]![i].id
         discard(id, in: m.chatId)
     }

@@ -381,6 +381,7 @@ struct ChatView: View {
                     }
                 }
                 .onAppear { settleAtBottom(proxy) }
+                .onChange(of: chat.id, initial: true) { _, id in if !readOnly { session.usageChat(id) } }
                 // Back in the foreground, iOS lays the text out again (it changes the traits for the app
                 // switcher's snapshot): rows get new heights while the scroll view keeps its offset from the top,
                 // so a chat left at the end of a long reply reopened in its middle (seen on the iPhone).

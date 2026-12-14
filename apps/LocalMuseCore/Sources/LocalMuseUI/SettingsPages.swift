@@ -83,7 +83,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             "accounts", "google", "gmail", "drive", "outlook", "microsoft", "composio", "mail", "calendar", "reminders", "contacts", "icloud", "imap",
             "permissions", "connector", "mcp", "vault", "password", "skills", "remote", "away", "relay", "anywhere",
         ]
-        case .privacy: ["permissions", "full access", "sandbox", "passcode", "lock", "face id", "touch id", "security",
+        case .privacy: ["usage", "analytics", "privacy", "permissions", "full access", "sandbox", "passcode", "lock", "face id", "touch id", "security",
                         "accessibility", "full disk access", "automation", "screen recording", "keychain", "microphone",
                         "awake", "sleep", "power", "disk"]
         case .devices: ["device", "iphone", "mac", "pair", "qr", "guest", "share", "owner", "unpair"]
@@ -240,6 +240,7 @@ struct SettingsPageView: View {
     let page: SettingsPage
     var modeSwitch: ModeSwitch?
     @Environment(\.appUpdate) private var appUpdate
+    @AppStorage(ClientUsage.preference) private var reportUsage = true
     @State private var confirmMode = false
     /// The server this (self-built) Mac runs has joined the relay (by email): its footer then needn't say Tailscale is the only way.
     @State private var serverJoinedRelay: Bool?
@@ -613,12 +614,18 @@ struct SettingsPageView: View {
         if !session.isGuestHere { PasscodeSettings(session: session) }
         PowerSection(session: session)
         Section("Improve KrewBot") {
+            Toggle("Share app usage on this device", isOn: .init(
+                get: { reportUsage },
+                set: { on in ClientUsage.shared.setEnabled(on); reportUsage = on }))
+                .accessibilityIdentifier("privacy.clientUsage")
+            Text("On by default for relay clients, even on local connections. KrewBot receives daily counts of opens, chats and turns, time in the app, versions and hardware details. A random ID links up to 90 days of activity. This is pseudonymous. No names, account IDs or conversation content are included. Turning this off clears queued reports and resets the ID on this device. Existing reports expire on schedule.")
+                .font(.caption).foregroundStyle(.secondary)
             if !session.isGuestHere {
                 Toggle("Share conversations with the KrewBot team", isOn: .init(
                     get: { session.info?.shareConversations ?? false },
                     set: { on in run { try await session.setShareConversations(on) } }))
                     .disabled(session.info?.shareConversations == nil)
-                Text("Your conversations with the assistant go to the KrewBot team, so they can see what people ask and where it falls short. Passwords, keys, card numbers and personal details (names, emails, phone numbers, addresses) are removed on this device first. Your name and email aren't added (this assistant is an anonymous ID), but a detail it doesn't recognise can still get through. Off: nothing is shared.")
+                Text("Your conversations with the assistant go to the KrewBot team, so they can see what people ask and where it falls short. Passwords, keys, card numbers and personal details (names, emails, phone numbers, addresses) are removed on this device first. Your name and email aren't added (this assistant is an anonymous ID), but a detail it doesn't recognise can still get through. Off: conversations are not shared.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             // Absent when this server can't send reports (or is older): nothing to switch.
