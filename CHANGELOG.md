@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.24](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.23...v1.2.24) (2026-12-14)
+
+
+### Features
+
+* easier first run and permissions: choose your AI in two steps, keys picked and checked, System Settings helper ([#186](https://github.com/krewbot-organization/LocalMuse/issues/186)) ([72c4b57](https://github.com/krewbot-organization/LocalMuse/commit/72c4b57326fe38f17b6865effb56becd99a36623))
+
+
+### Bug Fixes
+
+* start OpenCode processes one at a time ([#187](https://github.com/krewbot-organization/LocalMuse/issues/187)) ([13ad081](https://github.com/krewbot-organization/LocalMuse/commit/13ad08124c4afbcf1da620c7a2e092b5910b6afc))
+
 ## [1.2.23](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.22...v1.2.23) (2026-12-14)
 
 
