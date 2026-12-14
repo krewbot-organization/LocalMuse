@@ -375,7 +375,10 @@ public struct FirstRunView: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(picked ? .isSelected : [])
                 .accessibilityIdentifier("firstrun.provider.\(p.rawValue)")
-                if connected {
+            }
+            // Under the name, so a narrow screen (an iPhone) keeps the name whole.
+            if connected {
+                HStack(spacing: 10) {
                     Text("Connected").font(.caption.weight(.semibold)).foregroundStyle(MuseTheme.sage)
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(MuseTheme.sage.opacity(0.15), in: Capsule())
@@ -387,6 +390,7 @@ public struct FirstRunView: View {
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("firstrun.reconnect.\(p.rawValue)")
                 }
+                .padding(.leading, 64)
             }
             if picked, connecting, !holds(p) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -600,6 +604,7 @@ private struct ShareCheckbox: View {
                     .foregroundStyle(on ? MuseTheme.accent : Color.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Share my conversations to help improve KrewBot").font(.callout.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("Sent to the KrewBot team with secrets and personal details like names, emails and phone numbers hidden. You can change this any time in Settings.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
