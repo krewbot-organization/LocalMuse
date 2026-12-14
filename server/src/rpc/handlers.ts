@@ -592,6 +592,11 @@ export function buildRouter(s: Services): RpcRouter {
     s.signIn.submitCode(id, code);
     return { state: s.signIn.status(id) };
   });
+  // Owner only: it can name the email Claude Code on the Mac is signed in with.
+  r.on("settings.signIn.detect", (_p, { device }) => {
+    ownerOnly(device);
+    return s.signInDetector.detect();
+  });
   r.on("settings.signIn.cancel", ({ id }) => {
     s.signIn.cancel(id);
     return { ok: true as const };

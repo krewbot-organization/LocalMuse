@@ -76,6 +76,7 @@ import { ModelCatalog } from "./runtime/model-catalog.ts";
 import { Metrics } from "./telemetry/metrics.ts";
 import { Usage } from "./telemetry/usage.ts";
 import { SubscriptionSignIn } from "./runtime/sign-in.ts";
+import { SignInDetector } from "./runtime/detect-sign-ins.ts";
 import {
   friendSessionProfile,
   fullAccessClosedEdits,
@@ -427,6 +428,8 @@ export interface Services {
   localModel: LocalModel;
   /** "Sign in with Claude" / "Sign in with ChatGPT" (runtime/sign-in.ts). */
   signIn: SubscriptionSignIn;
+  /** The sign-ins KrewBot holds, and Claude Code's and Codex's on this Mac (runtime/detect-sign-ins.ts). */
+  signInDetector: SignInDetector;
   forgetChatGPTSignIn(): void;
   /** When the server next has work, and what's running. */
   clock: WakeClock;
@@ -1568,6 +1571,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
       save: (provider, token, model) => settings.setModel(provider, token, model ? { model } : {}),
       open: (url) => void Bun.spawn(["/usr/bin/open", url], { stdout: "ignore", stderr: "ignore" }),
       hold: (reason) => clock.hold(reason),
+    }),
+    signInDetector: new SignInDetector({
+      claudeExecutable: engineBinaries.claude,
+      onPersonsMac: onMac && !settingsFile.value.gateway?.url,
+      connected: async () => {
+        const { provider, status } = settings.model;
+        if (provider === "claude-subscription") return status !== "needs_replacing" && (await settings.modelToken()) ? [provider] : [];
+        if (provider === "chatgpt-subscription") return (await opencode.signIns()).length ? [provider] : [];
+        return [];
+      },
     }),
     forgetChatGPTSignIn: () => opencode.forgetSignIn("openai"),
     info: () => serverInfo(),

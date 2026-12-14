@@ -1016,6 +1016,14 @@
   "settings.signIn.cancel": {
     "ok": true
   },
+  "settings.signIn.detect": {
+    "claudeCode": {
+      "email": "me@icloud.com",
+      "plan": "Max"
+    },
+    "codex": true,
+    "connected": ["chatgpt-subscription"]
+  },
   "settings.listModels": {
     "models": [
       {
