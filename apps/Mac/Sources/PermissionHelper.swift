@@ -65,7 +65,11 @@ private struct PermissionHelperView: View {
                     .font(.title2).foregroundStyle(granted ? MuseTheme.sage : MuseTheme.accent)
                 Text(granted ? "\(name) is on" : "Turn on \(name)").font(.headline)
             }
-            Text("System Settings is open at \(pane).").font(.callout).foregroundStyle(.secondary)
+            // These two ask macOS first, whose prompt keeps System Settings where it was until it's answered.
+            Text(id == "accessibility" || id == "screen-recording"
+                 ? "System Settings opens at \(pane). If macOS asks first, choose Open System Settings."
+                 : "System Settings is open at \(pane).")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
