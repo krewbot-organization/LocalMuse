@@ -140,7 +140,7 @@ public struct FirstRunView: View {
                 case .choose:
                     // One card of choices, the share switch in it (read when a choice is made).
                     VStack(spacing: 0) {
-                        choiceRow("Use free models", "No account or subscription needed.", symbol: "gift", id: "firstrun.opencode-free") {
+                        choiceRow("Use free models", "No account or subscription needed.", id: "firstrun.opencode-free") {
                             pickAndFinish(.opencodeFree)
                         }
                         Divider()
@@ -149,7 +149,7 @@ public struct FirstRunView: View {
                         }
                         if let local {
                             Divider()
-                            choiceRow("Run on this Mac", local.pitch, symbol: "laptopcomputer", id: "firstrun.mac-local", caution: local.cautionNote) {
+                            choiceRow("Run on this Mac", local.pitch, id: "firstrun.mac-local", caution: local.cautionNote) {
                                 pickAndFinish(.macLocal)
                             }
                             .disabled(!local.available)
@@ -250,13 +250,13 @@ public struct FirstRunView: View {
             case .plan:
                 VStack(spacing: 10) {
                     // One button for the picked provider: Connect (its sign-in or key, under its row), then Next.
-                    Button(planReady ? "Next" : "Connect") { planAction() }
+                    Button { planAction() } label: { Text(planReady ? "Next" : "Connect").frame(maxWidth: .infinity) }
                         .buttonStyle(MusePrimaryButtonStyle())
                         .keyboardShortcut(.defaultAction)
                         .disabled(open == nil || busy || (connecting && !planReady))
                         .frame(maxWidth: 280)
                         .accessibilityIdentifier("firstrun.continue")
-                    Button("Back") { withAnimation { step = .choose } }
+                    Button { withAnimation { step = .choose } } label: { Text("Back").frame(maxWidth: .infinity) }
                         .buttonStyle(MuseSecondaryButtonStyle())
                         .frame(maxWidth: 280)
                     Button("Use free models instead") { pickAndFinish(.opencodeFree) }
@@ -322,7 +322,7 @@ public struct FirstRunView: View {
     private func detail(_ p: ModelProvider) -> String {
         switch p {
         case .claudeSubscription, .chatgptSubscription: return Self.planLine(p, found: found, here: session.thisDeviceIsHost)
-        case .google: return "Google Gemini API key"
+        case .google: return "API key · free tier from Google AI Studio"
         case .modelServer: return "A server you run, OpenAI-compatible"
         default: return "API key"
         }
@@ -390,6 +390,9 @@ public struct FirstRunView: View {
             }
             if picked, connecting, !holds(p) {
                 VStack(alignment: .leading, spacing: 10) {
+                    if let url = Self.keyURL[p].flatMap(URL.init(string:)) {
+                        Link(destination: url) { Label("Get a \(title(p)) key", systemImage: "arrow.up.right.square") }.font(.callout)
+                    }
                     ModelFields(choice: $choice, storage: session.keyStorageNote, session: session, onSignedIn: { finish(signedIn: true) }, simple: true)
                 }
                 .textFieldStyle(MuseFieldStyle())
@@ -400,6 +403,12 @@ public struct FirstRunView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(picked ? MuseTheme.wash : .clear)
     }
+
+    /// Where to get each key provider's key.
+    static let keyURL: [ModelProvider: String] = [
+        .google: "https://aistudio.google.com/apikey", .anthropic: "https://console.anthropic.com/settings/keys",
+        .openai: "https://platform.openai.com/api-keys", .openrouter: "https://openrouter.ai/keys",
+    ]
 
     /// A choice's icon: a symbol (a gift for the free models, a Mac).
     private func choiceIcon(symbol: String, size: CGFloat) -> some View {
