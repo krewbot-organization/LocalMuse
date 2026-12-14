@@ -1,0 +1,149 @@
+KrewBot's patch to lamq c7052976 (v0.6.2), applied by apps/scripts/build-lamq-env.sh after the single-client one: a
+single-stream request whose client went away stops reading its prompt between two chunks (lamq checked only while it
+wrote), and what it read is kept as a prompt snapshot, so the same request sent again goes on from there. KrewBot drops
+a background call that's still reading when a person's turn comes, then sends it again; without this, lamq read on to
+the end of the dropped prompt and answered "busy" meanwhile. Drop it once lamq stops a prefill on its own.
+
+diff --git a/runtime_mlx/inkling/generate.py b/runtime_mlx/inkling/generate.py
+index 8fba446..a07431a 100644
+--- a/runtime_mlx/inkling/generate.py
++++ b/runtime_mlx/inkling/generate.py
+@@ -21,6 +21,7 @@ from ..inkling_codec import (
+ from .drafter import TREE_TOPOLOGIES, DSparkDrafterMLX
+ from .fast_kernels import make_tree_spec
+ from .model import Inkling2LoopPackedMLX, Inkling2MLXModel, logits_to_probs, softcap
++from .. import stopping
+ 
+ 
+ def _unwrap_model(model: Inkling2LoopPackedMLX | Inkling2MLXModel) -> Inkling2LoopPackedMLX:
+@@ -166,6 +167,7 @@ def _prefill(
+             drafter.push_context(taps, start_pos=pos0 + start)
+             pending.extend(x for x in (*drafter.ctx_k, *drafter.ctx_v, drafter.f_rnn) if x is not None)
+         mx.eval(*pending)
++        stopping.check(end, cache)
+         start = end
+ 
+ 
+@@ -274,10 +276,15 @@ class PromptCache:
+                 drafter.reset()
+             start = 0
+         if start < n - 1:  # prefill up to the snapshot point, then snapshot
+-            _, cache, taps, taps_start = _prefill(
+-                m, ids[start : n - 1], cache, ordered=False, prefill_chunk=prefill_chunk,
+-                tap_visits=tap_visits, drafter=drafter, pos0=start, output_head=False,
+-            )
++            try:
++                _, cache, taps, taps_start = _prefill(
++                    m, ids[start : n - 1], cache, ordered=False, prefill_chunk=prefill_chunk,
++                    tap_visits=tap_visits, drafter=drafter, pos0=start, output_head=False,
++                )
++            except stopping.PrefillStopped as e:
++                # What it read is kept: sent again, the request goes on from there.
++                self._store(ids[: start + e.done], e.cache, drafter)
++                raise
+             if drafting:
+                 drafter.push_context(taps, start_pos=taps_start)
+             self._store(ids[: n - 1], cache, drafter)
+diff --git a/runtime_mlx/qwen4/model.py b/runtime_mlx/qwen4/model.py
+index ad7a6a0..35fab0a 100644
+--- a/runtime_mlx/qwen4/model.py
++++ b/runtime_mlx/qwen4/model.py
+@@ -19,6 +19,8 @@ from functools import lru_cache
+ from contextlib import ExitStack
+ from pathlib import Path
+ from typing import Any, Iterator
++
++from .. import stopping
+ from uuid import uuid4
+ 
+ import mlx.core as mx
+@@ -1957,6 +1959,8 @@ class Qwen4MLXModel:
+                     d_kv.last_hidden = h_cur
+             pending = (d_kv.k, d_kv.v) if d_kv is not None else ()
+             cache.materialize(logits, h_cur, *pending)
++            if not last:
++                stopping.check(i + part.shape[1], cache)
+         return logits, h_cur
+ 
+ 
+@@ -2236,8 +2240,16 @@ def stream_qwen4(
+                 d_kv.restore_from_snapshot(snap["drafter"])
+             reused = len(tokens)
+         if reused < n - 1:
+-            model.prefill(prompt_ids[reused:-1], cache, chunk=prefill_chunk, drafter=drafter, d_kv=d_kv,
+-                          output_head=False)
++            try:
++                model.prefill(prompt_ids[reused:-1], cache, chunk=prefill_chunk, drafter=drafter, d_kv=d_kv,
++                              output_head=False)
++            except stopping.PrefillStopped as e:
++                # What it read is kept: sent again, the request goes on from there (not with a drafter, whose
++                # cache may be a chunk behind).
++                if d_kv is None:
++                    prompt_cache.store(prompt_ids[: reused + e.done], {"target": cache.snapshot_cpu(), "drafter": None},
++                                       model_key=key)
++                raise
+             snap = {"target": cache.snapshot_cpu(), "drafter": d_kv.snapshot_cpu() if d_kv is not None else None}
+             prompt_cache.store(prompt_ids[:-1], snap, model_key=key)
+     logits, h_cur = model.prefill(prompt_ids[cache.seen_tokens:], cache, chunk=prefill_chunk,
+diff --git a/runtime_mlx/server.py b/runtime_mlx/server.py
+index 20cdb31..e713c85 100644
+--- a/runtime_mlx/server.py
++++ b/runtime_mlx/server.py
+@@ -1265,6 +1265,9 @@ class Engine:
+         ids = job["ids"]
+         if gone():
+             raise ClientGone()
++        from . import stopping
++
++        stopping.watching(gone)
+         stats: dict[str, Any] = {}
+         mx.reset_peak_memory()
+         t0 = time.perf_counter()
+@@ -1319,7 +1322,10 @@ class Engine:
+             for ev in parser.close():
+                 emit(*ev)
+             finish = parser.finish if parser.done else "length"
++        except stopping.PrefillStopped:
++            raise ClientGone()
+         finally:
++            stopping.watching(None)
+             gen.close()
+             elapsed = time.perf_counter() - t0
+             reused = int(stats.get("prompt_cached_tokens", 0) or 0)
+diff --git a/runtime_mlx/stopping.py b/runtime_mlx/stopping.py
+new file mode 100644
+index 0000000..414d87e
+--- /dev/null
++++ b/runtime_mlx/stopping.py
+@@ -0,0 +1,31 @@
++"""KrewBot's patch: a single-stream request stops reading its prompt, between two chunks, once its client went away.
++
++The server sets the request's check for the thread that runs it; the prefill loops call `check` after each chunk but
++the last. What was read is kept as a prompt snapshot, so the same request sent again goes on from there.
++"""
++from __future__ import annotations
++
++import threading
++from typing import Any, Callable
++
++_local = threading.local()
++
++
++class PrefillStopped(Exception):
++    """The client went away while its prompt was being read: `done` tokens of this prefill are in `cache`."""
++
++    def __init__(self, done: int, cache: Any):
++        super().__init__(f"stopped after {done} prompt tokens")
++        self.done = done
++        self.cache = cache
++
++
++def watching(gone: Callable[[], bool] | None) -> None:
++    """The check of the request this thread runs now (None when it's done)."""
++    _local.gone = gone
++
++
++def check(done: int, cache: Any) -> None:
++    gone = getattr(_local, "gone", None)
++    if gone is not None and gone():
++        raise PrefillStopped(done, cache)

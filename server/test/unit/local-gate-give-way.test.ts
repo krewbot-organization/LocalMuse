@@ -17,21 +17,29 @@ interface Seen {
 /**
  * An engine shaped as llama-server: it reads a prompt (`total` tokens) in batches of `batch` every `batchMs`, with a
  * prompt_progress event after each, stops when its request is dropped and keeps the batches it finished, then writes
- * three tokens and the end. Non-streamed calls answer once read.
+ * three tokens and the end. Non-streamed calls answer once read. `single`: shaped as lamq instead, it serves one request
+ * at a time (503 while busy, a dropped one included until its batch ends) and says nothing while it reads.
  */
-function engine(o: { batch?: number; batchMs?: number } = {}) {
+function engine(o: { batch?: number; batchMs?: number; single?: boolean } = {}) {
   const batch = o.batch ?? 100;
   const batchMs = o.batchMs ?? 30;
   const kept = new Map<string, number>();
   const seen: Seen[] = [];
   const enc = new TextEncoder();
   const ev = (x: unknown) => enc.encode(`data: ${JSON.stringify(x)}\n\n`);
+  let busy = false;
+  let refused = 0;
   const server = Bun.serve({
     port: 0,
     idleTimeout: 60,
     async fetch(req) {
       if (new URL(req.url).pathname.startsWith("/slots/")) return Response.json({});
       const body = (await req.json()) as { tag: string; total: number; stream?: boolean; writeMs?: number };
+      if (o.single && busy) {
+        refused++;
+        return Response.json({ error: { message: "model is busy", type: "server_overloaded" } }, { status: 503 });
+      }
+      busy = true;
       const entry: Seen = { tag: body.tag, from: kept.get(body.tag) ?? 0 };
       seen.push(entry);
       const readAll = async (step: (processed: number) => void): Promise<boolean> => {
@@ -41,6 +49,7 @@ function engine(o: { batch?: number; batchMs?: number } = {}) {
           if (req.signal.aborted) {
             kept.set(body.tag, processed);
             entry.stopped = processed;
+            busy = false;
             return false;
           }
           processed = Math.min(body.total, processed + batch);
@@ -52,6 +61,7 @@ function engine(o: { batch?: number; batchMs?: number } = {}) {
       if (!body.stream) {
         if (!(await readAll(() => {}))) return new Response(null, { status: 499 });
         entry.done = true;
+        busy = false;
         return Response.json({ choices: [{ message: { role: "assistant", content: `${body.tag}!` }, finish_reason: "stop" }] });
       }
       return new Response(
@@ -64,14 +74,16 @@ function engine(o: { batch?: number; batchMs?: number } = {}) {
                 // The caller went away: nothing to write to.
               }
             };
-            safe(ev({ choices: [{ index: 0, delta: { role: "assistant", content: null } }] }));
-            const read = await readAll((processed) =>
-              safe(
-                ev({
-                  choices: [{ index: 0, delta: { role: "assistant", content: null } }],
-                  prompt_progress: { total: body.total, processed },
-                }),
-              ),
+            if (!o.single) safe(ev({ choices: [{ index: 0, delta: { role: "assistant", content: null } }] }));
+            const read = await readAll(
+              (processed) =>
+                o.single ||
+                safe(
+                  ev({
+                    choices: [{ index: 0, delta: { role: "assistant", content: null } }],
+                    prompt_progress: { total: body.total, processed },
+                  }),
+                ),
             );
             if (!read) {
               try {
@@ -88,6 +100,7 @@ function engine(o: { batch?: number; batchMs?: number } = {}) {
             safe(ev({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
             safe(enc.encode("data: [DONE]\n\n"));
             entry.done = true;
+            busy = false;
             try {
               c.close();
             } catch {
@@ -99,7 +112,7 @@ function engine(o: { batch?: number; batchMs?: number } = {}) {
       );
     },
   });
-  return { server, seen, url: `http://127.0.0.1:${server.port}` };
+  return { server, seen, refused: () => refused, url: `http://127.0.0.1:${server.port}` };
 }
 
 function gateOn(url: string, slots: number) {
@@ -320,3 +333,29 @@ for (const slots of [1, 2])
       e.server.stop(true);
     }
   }, 40_000);
+
+test("an engine that serves one request at a time (lamq): the person waits out its stopping, never sees busy", async () => {
+  const e = engine({ single: true, batch: 100, batchMs: 40 });
+  try {
+    const { gate, call } = gateOn(e.url, 1);
+    const bg = answer(call("worker", "bg", 2000));
+    await Bun.sleep(170);
+    const t0 = Date.now();
+    const person = await answer(call("person", "p", 100));
+    const personMs = Date.now() - t0;
+    const worker = await bg;
+    expect(person).toMatchObject({ content: "p-0 p-1 p-2 ", ended: true });
+    expect(worker).toMatchObject({ content: "bg-0 bg-1 bg-2 ", ended: true });
+    // The worker's batch under way, then the person's read (40 ms) and writing.
+    expect(personMs).toBeLessThan(400);
+    const runs = e.seen.filter((x) => x.tag === "bg");
+    expect(runs.length).toBe(2);
+    expect(runs[1]!.from).toBe(runs[0]!.stopped!);
+    expect(runs[1]!.from).toBeGreaterThan(0);
+    // The engine was still ending the worker's batch when the person's call came: waited out, not passed on.
+    expect(e.refused()).toBeGreaterThanOrEqual(1);
+    expect(gate.busy).toBe(false);
+  } finally {
+    e.server.stop(true);
+  }
+});

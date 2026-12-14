@@ -88,6 +88,9 @@ interface Waiter {
 
 /** After a resume, how long a call that reports no reading progress runs before it may be stopped again. */
 export const RESTOP_AFTER_MS = 10_000;
+/** How long a call waits for an engine that answers it's busy (one still ending a stopped request), and how often it asks. */
+export const BUSY_WAIT_MS = 30_000;
+const BUSY_RETRY_MS = 200;
 
 /** A background call running now, which a person's turn may stop while it's still reading its prompt (D87). */
 interface Running {
@@ -240,11 +243,20 @@ export class LocalGate {
             ? read
             : { ...read, id_slot: slot, cache_prompt: true, ...(body.stream ? { return_progress: true } : {}) },
       );
+      const busySince = Date.now();
       for (;;) {
         if (stopped || req.signal.aborted) throw gone();
         upstream = new AbortController();
         try {
-          return await this.forward(target, path, "POST", sent, upstream.signal);
+          const res = await this.forward(target, path, "POST", sent, upstream.signal);
+          // An engine that serves one request at a time (lamq) may still be ending one a person's turn just stopped
+          // (it stops within a chunk): busy for a moment, so the call waits and is sent again (D87).
+          if (res.status === 503 && Date.now() - busySince < BUSY_WAIT_MS) {
+            await res.body?.cancel().catch(() => {});
+            await Bun.sleep(BUSY_RETRY_MS);
+            continue;
+          }
+          return res;
         } catch (err) {
           if (upstream.signal.aborted) throw err;
           // Crashed (out of memory, most likely): restarted once, silently, and the call tried again; crashed()
