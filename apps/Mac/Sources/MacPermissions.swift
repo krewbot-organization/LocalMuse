@@ -198,7 +198,12 @@ enum MacPermissions {
                 return
             }
         }
-        if let url = current?.settingsUrl.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
+        if let url = current?.settingsUrl.flatMap(URL.init(string:)) {
+            // Opening the URL alone can leave System Settings behind KrewBot's window: bring it forward.
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            _ = try? await NSWorkspace.shared.open(url, configuration: config)
+        }
         if current?.state != .on { PermissionHelper.show(id) }
     }
 
