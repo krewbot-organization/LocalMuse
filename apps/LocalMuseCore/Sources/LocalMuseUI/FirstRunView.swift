@@ -51,6 +51,8 @@ public struct FirstRunView: View {
     /// More providers is open; what it picked joins the list.
     @State private var more = false
     @State private var extra: ModelProvider?
+    /// Picked under More options but not wired to the server yet (shown, can't be saved).
+    @State private var pending: MoreEntry?
     /// Sharing conversations with the KrewBot team: opt in, unticked (decisions of 2026-11-19). Saved with the choice.
     @State private var share = false
     /// "Run on this Mac": not on a hosted assistant or a container, nor with a server from before it.
@@ -140,7 +142,7 @@ public struct FirstRunView: View {
                 case .choose:
                     // One card of choices, the share switch in it (read when a choice is made).
                     VStack(spacing: 0) {
-                        choiceRow("Use free models", "No account or subscription needed.", symbol: "gift", id: "firstrun.opencode-free") {
+                        choiceRow("Use free models", "No account or subscription needed.", id: "firstrun.opencode-free") {
                             pickAndFinish(.opencodeFree)
                         }
                         Divider()
@@ -149,7 +151,7 @@ public struct FirstRunView: View {
                         }
                         if let local {
                             Divider()
-                            choiceRow("Run on this Mac", local.pitch, symbol: "laptopcomputer", id: "firstrun.mac-local", caution: local.cautionNote) {
+                            choiceRow("Run on this Mac", local.pitch, id: "firstrun.mac-local", caution: local.cautionNote) {
                                 pickAndFinish(.macLocal)
                             }
                             .disabled(!local.available)
@@ -168,6 +170,10 @@ public struct FirstRunView: View {
                                 ForEach(Array(plans.enumerated()), id: \.element) { i, p in
                                     if i > 0 { Divider() }
                                     planRow(p).id(p)
+                                }
+                                if let pending {
+                                    Divider()
+                                    pendingRow(pending)
                                 }
                             }
                             .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
@@ -189,10 +195,17 @@ public struct FirstRunView: View {
                             .buttonStyle(.plain).font(.callout).foregroundStyle(MuseTheme.accent)
                             .accessibilityIdentifier("firstrun.moreOptions")
                             .sheet(isPresented: $more) {
-                                MoreOptions(providers: others) { p in
+                                MoreOptions(entries: MoreEntry.all(keys: others)) { e in
                                     more = false
-                                    extra = p
-                                    select(p)
+                                    if let p = e.provider {
+                                        pending = nil
+                                        extra = p
+                                        select(p)
+                                    } else {
+                                        pending = e
+                                        open = nil
+                                        connecting = false
+                                    }
                                 }
                                 .museAppearance()
                             }
@@ -250,13 +263,13 @@ public struct FirstRunView: View {
             case .plan:
                 VStack(spacing: 10) {
                     // One button for the picked provider: Connect (its sign-in or key, under its row), then Next.
-                    Button(planReady ? "Next" : "Connect") { planAction() }
+                    Button { planAction() } label: { Text(planReady ? "Next" : "Connect").frame(maxWidth: .infinity) }
                         .buttonStyle(MusePrimaryButtonStyle())
                         .keyboardShortcut(.defaultAction)
                         .disabled(open == nil || busy || (connecting && !planReady))
                         .frame(maxWidth: 280)
                         .accessibilityIdentifier("firstrun.continue")
-                    Button("Back") { withAnimation { step = .choose } }
+                    Button { withAnimation { step = .choose } } label: { Text("Back").frame(maxWidth: .infinity) }
                         .buttonStyle(MuseSecondaryButtonStyle())
                         .frame(maxWidth: 280)
                     Button("Use free models instead") { pickAndFinish(.opencodeFree) }
@@ -277,6 +290,7 @@ public struct FirstRunView: View {
 
     /// A provider picked on "Connect your plan": its radio; Connect opens its sign-in or fields.
     private func select(_ p: ModelProvider) {
+        if pending != nil, extra != p { pending = nil }
         guard open != p else { return }
         error = nil
         reconnecting = false
@@ -322,7 +336,7 @@ public struct FirstRunView: View {
     private func detail(_ p: ModelProvider) -> String {
         switch p {
         case .claudeSubscription, .chatgptSubscription: return Self.planLine(p, found: found, here: session.thisDeviceIsHost)
-        case .google: return "Google Gemini API key"
+        case .google: return "API key · free tier from Google AI Studio"
         case .modelServer: return "A server you run, OpenAI-compatible"
         default: return "API key"
         }
@@ -399,6 +413,32 @@ public struct FirstRunView: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(picked ? MuseTheme.wash : .clear)
+    }
+
+    /// A More options entry the server can't use yet: its row, picked, with its sign-in or key field to show the flow.
+    private func pendingRow(_ e: MoreEntry) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: "largecircle.fill.circle").font(.title3).foregroundStyle(MuseTheme.accent)
+                ConnectionIcon(id: e.logo, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(e.name).font(MuseTheme.headline)
+                    Text(e.line).font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            if e.group == .plans {
+                Button("Sign in with \(e.name)") {}.buttonStyle(MusePrimaryButtonStyle()).disabled(true)
+            } else if e.group == .local {
+                TextField("Address, e.g. http://localhost:11434", text: .constant(e.address ?? "")).textFieldStyle(MuseFieldStyle())
+            } else {
+                SecureField("Paste an API key", text: .constant("")).textFieldStyle(MuseFieldStyle())
+            }
+            Text("Not wired to the server in this preview build yet.").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(MuseTheme.wash)
     }
 
     /// A choice's icon: a symbol (a gift for the free models, a Mac).
@@ -529,16 +569,44 @@ public struct FirstRunView: View {
     }
 }
 
-/// More options: the other providers, found by name.
+/// One entry of More options: a provider KrewBot runs (`provider`) or one shown ahead of its wiring.
+struct MoreEntry: Hashable, Identifiable {
+    enum Group: String, CaseIterable { case plans = "Other plans", coding = "Coding plans", keys = "API keys", local = "On this Mac or your network" }
+    var id: String
+    var name: String
+    var line: String
+    var group: Group
+    var logo: String
+    var provider: ModelProvider?
+    var address: String?
+
+    static func all(keys: [ModelProvider]) -> [MoreEntry] {
+        let plans = [("xai", "SuperGrok", "Grok plan"), ("github-copilot", "GitHub Copilot", "Copilot plan"), ("poe", "Poe", "Poe subscription")]
+            .map { MoreEntry(id: $0.0, name: $0.1, line: $0.2, group: .plans, logo: $0.0) }
+        let coding = [("kimi-code", "Kimi Code"), ("minimax", "MiniMax Coding Plan"), ("zai", "Z.ai GLM Coding Plan"), ("alibaba", "Alibaba Coding Plan")]
+            .map { MoreEntry(id: $0.0, name: $0.1, line: "Plan key", group: .coding, logo: $0.0) }
+        let ours = keys.filter { $0 != .modelServer }.map { MoreEntry(id: $0.rawValue, name: $0.label, line: "API key", group: .keys, logo: $0.logo, provider: $0) }
+        let more = [("deepseek", "DeepSeek"), ("xai-api", "xAI"), ("groq", "Groq"), ("mistral", "Mistral"), ("togetherai", "Together AI"), ("fireworks-ai", "Fireworks"), ("perplexity", "Perplexity"), ("cerebras", "Cerebras")]
+            .map { MoreEntry(id: $0.0, name: $0.1, line: "API key", group: .keys, logo: $0.0) }
+        var local = [MoreEntry(id: "ollama", name: "Ollama", line: "On this Mac · localhost:11434", group: .local, logo: "ollama", address: "http://localhost:11434"),
+                     MoreEntry(id: "lmstudio", name: "LM Studio", line: "On this Mac · localhost:1234", group: .local, logo: "lmstudio", address: "http://localhost:1234")]
+        if keys.contains(.modelServer) {
+            local.append(MoreEntry(id: "model-server", name: "Your model server", line: "Any OpenAI-compatible address", group: .local, logo: "model-server", provider: .modelServer))
+        }
+        return plans + coding + ours + more + local
+    }
+}
+
+/// More options: every other way to a model, by kind, found by name.
 private struct MoreOptions: View {
-    let providers: [ModelProvider]
-    let pick: (ModelProvider) -> Void
+    let entries: [MoreEntry]
+    let pick: (MoreEntry) -> Void
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
 
-    private var shown: [ModelProvider] {
+    private func shown(_ g: MoreEntry.Group) -> [MoreEntry] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        return q.isEmpty ? providers : providers.filter { $0.label.localizedCaseInsensitiveContains(q) }
+        return entries.filter { $0.group == g && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q)) }
     }
 
     var body: some View {
@@ -548,33 +616,52 @@ private struct MoreOptions: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.buttonStyle(.borderless)
             }
-            TextField("Search", text: $query)
+            TextField("Search providers", text: $query)
                 .textFieldStyle(MuseFieldStyle())
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("firstrun.moreOptions.search")
-            ForEach(shown, id: \.self) { p in
-                Button { pick(p) } label: {
-                    HStack(spacing: 12) {
-                        ConnectionIcon(id: p.logo, size: 28)
-                        Text(p.label).font(.body.weight(.semibold))
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(MoreEntry.Group.allCases, id: \.self) { g in
+                        let list = shown(g)
+                        if !list.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(g.rawValue).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                VStack(spacing: 0) {
+                                    ForEach(Array(list.enumerated()), id: \.element) { i, e in
+                                        if i > 0 { Divider() }
+                                        Button { pick(e) } label: {
+                                            HStack(spacing: 12) {
+                                                ConnectionIcon(id: e.logo, size: 26)
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    Text(e.name).font(.body.weight(.semibold))
+                                                    Text(e.line).font(.caption).foregroundStyle(.secondary)
+                                                }
+                                                Spacer(minLength: 0)
+                                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                            }
+                                            .padding(.horizontal, 12).padding(.vertical, 9)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityIdentifier("firstrun.provider.\(e.id)")
+                                    }
+                                }
+                                .museCard(padding: 0)
+                            }
+                        }
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    if MoreEntry.Group.allCases.allSatisfy({ shown($0).isEmpty }) {
+                        Text("Nothing matches.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Text("And about 300 more providers by API key, found by name.").font(.caption).foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .museCard(padding: 0)
-                .accessibilityIdentifier("firstrun.provider.\(p.rawValue)")
             }
-            if shown.isEmpty { Text("Nothing matches.").font(.callout).foregroundStyle(.secondary) }
-            Spacer(minLength: 0)
         }
         .padding(20)
-        .frame(minWidth: 360, minHeight: 320)
+        .frame(minWidth: 420, minHeight: 520)
         #if os(iOS)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         #endif
     }
 }
