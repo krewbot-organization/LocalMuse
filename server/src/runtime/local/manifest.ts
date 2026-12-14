@@ -252,6 +252,8 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (!int(o.sizeBytes, 1, 2 ** 45)) return { problem: "sizeBytes: a whole number of bytes" };
   if (!int(o.minMemoryGB, 8, 4096)) return { problem: "minMemoryGB: a whole number of GB" };
   if (!int(o.slots, 1, 8)) return { problem: "slots: 1 to 8" };
+  // lamq serves one request at a time with our flags (its prompt snapshots and q8_0 cache turn its batching off).
+  if (lamq && o.slots !== 1) return { problem: "slots: 1 for a lamq model (it serves one request at a time)" };
   if (o.bytesPerToken !== undefined && !int(o.bytesPerToken, 1000, 10_000_000))
     return { problem: "bytesPerToken: a whole number from 1000 to 10000000" };
   if (o.note !== undefined && typeof o.note !== "string") return { problem: "note: text" };

@@ -183,23 +183,24 @@ describe("reading a manifest", () => {
     expect(problems).toEqual(['models[2] (c): engine: "llama", "ds4" or "lamq"', "models[3] (d): settings.mtp: true or false"]);
   });
 
-  test("a lamq model: tar files named freely, unpacked into one folder; its table can stay off the GPU; no draft or placements", () => {
+  test("a lamq model: tar files named freely, unpacked into one folder; its table can stay off the GPU; one slot; no draft or placements", () => {
     const part = (file: string, more = {}) => ({ file, sha256: "b".repeat(64), sizeBytes: 500, ...more });
     const draft = { file: "d.gguf", sha256: "c".repeat(64), sizeBytes: 5, bytesPerToken: 5 };
     const { list, problems } = parseManifest(
       {
         schema: 1,
         models: [
-          model("q", { engine: "lamq", file: "q.tar", parts: [part("q-table.tar", { gpu: false })] }),
-          model("r", { engine: "lamq", file: "r.tar" }),
+          model("q", { engine: "lamq", file: "q.tar", slots: 1, parts: [part("q-table.tar", { gpu: false })] }),
+          model("r", { engine: "lamq", file: "r.tar", slots: 1 }),
           model("s", { engine: "lamq", file: "s.gguf" }),
           model("t", { file: "t.tar" }),
           model("u", { engine: "mlx" as never, file: "u.tar" }),
-          model("v", { engine: "lamq", file: "v.tar", parts: [part("v.tar")] }),
-          model("w", { engine: "lamq", file: "w.tar", parts: [part("../w.tar")] }),
-          model("x", { engine: "lamq", file: "x.tar", parts: [part("x1.tar"), part("x1.tar")] }),
-          model("y", { engine: "lamq", file: "y.tar", draft }),
-          model("z", { engine: "lamq", file: "z.tar", byMemory: [{ minMemoryGB: 48, cpuMoeLayers: 0 }] }),
+          model("v", { engine: "lamq", file: "v.tar", slots: 1, parts: [part("v.tar")] }),
+          model("w", { engine: "lamq", file: "w.tar", slots: 1, parts: [part("../w.tar")] }),
+          model("x", { engine: "lamq", file: "x.tar", slots: 1, parts: [part("x1.tar"), part("x1.tar")] }),
+          model("y", { engine: "lamq", file: "y.tar", slots: 1, draft }),
+          model("z", { engine: "lamq", file: "z.tar", slots: 1, byMemory: [{ minMemoryGB: 48, cpuMoeLayers: 0 }] }),
+          model("zz", { engine: "lamq", file: "zz.tar", slots: 2 }),
         ],
         tiers: [],
       },
@@ -221,6 +222,7 @@ describe("reading a manifest", () => {
       "models[7] (x): parts[1].file: another plain .tar file name",
       "models[8] (y): draft: llama-server models only",
       "models[9] (z): byMemory: llama-server models only",
+      "models[10] (zz): slots: 1 for a lamq model (it serves one request at a time)",
     ]);
   });
 
@@ -598,7 +600,7 @@ describe("the list on a Mac", () => {
   test("a lamq model is offered and picked only by a build that has lamq; one without falls back to the next pick", async () => {
     const list = {
       schema: 1,
-      models: [model("small"), model("big", { engine: "lamq", file: "big.tar" })],
+      models: [model("small"), model("big", { engine: "lamq", file: "big.tar", slots: 1 })],
       tiers: [
         { minMemoryGB: 32, model: "small" },
         { minMemoryGB: 48, model: "big" },

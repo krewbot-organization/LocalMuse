@@ -228,7 +228,8 @@ check, also before every load), unpacks it once into `models/lamq-runtime/<build
 model. A model's tars are unpacked into `models/lamq/<name>/` (plain files only; again only when a SHA-256 changed), and
 the download's disk check counts that copy too. KrewBot starts it with its runtime's own Python (`python3 -I bin/lamq
 serve <folder>`), on 127.0.0.1 with a random port and a key (`LAMQ_API_KEY`, needed on `/health` too), offline, in its
-own sandbox profile (it runs and reads only its runtime's folder), the q8_0 cache and two prompt snapshots; it keeps
+own sandbox profile (it runs and reads only its runtime's folder), the q8_0 cache and two prompt snapshots (with these, lamq serves
+one request at a time, so a lamq entry's `slots` must be 1); it keeps
 each conversation's cache itself, so the queue sends it none of llama-server's slot fields. Until `LAMQ_RUNTIME` is
 pinned, and in a build that has none, lamq models are left out of the list (Recommended falls back to the next pick).
 **Rebuilding:** `gh workflow run lamq-build.yml --ref main` (its `release` environment runs only on main), then pin the `build`, `sha256` and `sizeBytes` it

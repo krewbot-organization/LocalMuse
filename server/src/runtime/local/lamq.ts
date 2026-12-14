@@ -20,13 +20,13 @@ export interface LamqRuntime {
 }
 
 /**
- * The runtime this app downloads, as the lamq-build workflow printed it (lamq c7052976 + our patch, mlx 0.32.5). Left
+ * The runtime this app downloads, as the lamq-build workflow printed it (lamq c7052976 + our patches, mlx 0.32.5). Left
  * empty, lamq models are left out of the list (a build from source runs one with KREWBOT_LAMQ_BIN).
  */
 export const LAMQ_RUNTIME: LamqRuntime = {
-  build: "c7052976b-a75d81959",
-  sha256: "ccba22ad1cd5ac9333d674a0fb138739a174ac296b82a2e17e3a93d44f04578a",
-  sizeBytes: 147066660,
+  build: "c7052976b-3579c2714",
+  sha256: "4805d9cd74eefe02a42c1d89efb4dc56659346628f62e2683568fc15b09f6993",
+  sizeBytes: 147066203,
 };
 
 const UPDATES = "https://krewbot-updates.threenineosevenllc.workers.dev";
