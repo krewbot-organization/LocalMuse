@@ -95,11 +95,11 @@ private struct PermissionHelperView: View {
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 Spacer()
+                // The drag is the step; Finder is only the fallback when dragging doesn't work, so it never leads.
+                Button("Show in Finder") { reveal() }.buttonStyle(MuseSecondaryButtonStyle())
                 if granted {
-                    Button("Show in Finder") { reveal() }.buttonStyle(MuseSecondaryButtonStyle())
                     Button("Done") { PermissionHelper.close() }.buttonStyle(MusePrimaryButtonStyle())
                 } else {
-                    Button("Show in Finder") { reveal() }.buttonStyle(MusePrimaryButtonStyle())
                     Button("Done") { PermissionHelper.close() }.buttonStyle(MuseSecondaryButtonStyle())
                 }
             }
