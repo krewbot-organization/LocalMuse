@@ -547,6 +547,8 @@ export function buildRouter(s: Services): RpcRouter {
     const keepsToken = !token?.trim() && s.settings.file.value.model?.provider === provider && !!(await s.settings.modelToken());
     if (!PROVIDERS[provider].keyless && !local && !token?.trim() && !keepsToken)
       throw new RpcError(-32602, `Paste the token or key for ${PROVIDERS[provider].label}`);
+    if (token?.trim() && (await s.keyRefused?.(provider, token.trim())))
+      throw new RpcError(-32602, `${PROVIDERS[provider].label} refused this key. Check it and paste it again.`);
     // The OpenAI API key and the ChatGPT plan are both OpenCode's `openai`: a saved ChatGPT sign-in would win.
     if (provider === "openai") s.forgetChatGPTSignIn();
     // A local provider takes no token: the cloud one saved stays for switching back.
@@ -577,9 +579,11 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("settings.signIn.start", async ({ provider, here }, { device }) => {
     ownerOnly(device);
     const started = await s.signIn.start(provider, here);
+    s.metrics?.onboarding("sign_in", "started", provider);
     // Announced when the sign-in changes the model, once: not on each start (a retry, or a start given up, used
     // to post one apiece, 2026-11-24).
     void s.signIn.ended(started.id).then((end) => {
+      s.metrics?.onboarding("sign_in", end.phase, provider);
       if (end.phase === "done") s.critical.announce(device, "Changing the model");
     });
     return started;
@@ -589,6 +593,11 @@ export function buildRouter(s: Services): RpcRouter {
     ownerOnly(device);
     s.signIn.submitCode(id, code);
     return { state: s.signIn.status(id) };
+  });
+  // Owner only: it can name the email Claude Code on the Mac is signed in with.
+  r.on("settings.signIn.detect", (_p, { device }) => {
+    ownerOnly(device);
+    return s.signInDetector.detect();
   });
   r.on("settings.signIn.cancel", ({ id }) => {
     s.signIn.cancel(id);
@@ -646,7 +655,13 @@ export function buildRouter(s: Services): RpcRouter {
     return hosting ? { hosting } : {};
   });
   r.on("setup.finish", async () => {
-    await finishSetup(s);
+    const provider = s.settings.model.provider;
+    const was = s.settings.setupDone;
+    await finishSetup(s).catch((err: unknown) => {
+      s.metrics?.onboarding("setup", "failed", provider);
+      throw err;
+    });
+    if (!was && s.settings.setupDone) s.metrics?.onboarding("setup", "done", provider);
     return { info: s.info() };
   });
   r.on("settings.setAssistantName", ({ name }, { device }) => {

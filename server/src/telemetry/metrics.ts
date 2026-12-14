@@ -2,6 +2,7 @@
 // endpoint in settings.json's telemetry.metrics.url (Prometheus's OTLP receiver, or any OTLP backend), with the
 // `metrics-token` secret as a bearer token when set. Off while there's no URL. Pushed, not scraped: a server on a
 // Mac at home can't be reached. Numbers, engines, models and chat ids only.
+import type { Counter } from "@opentelemetry/api";
 import { ExportResultCode, type ExportResult } from "@opentelemetry/core";
 import { ProtobufMetricsSerializer } from "@opentelemetry/otlp-transformer";
 import { resourceFromAttributes } from "@opentelemetry/resources";
@@ -43,6 +44,8 @@ export interface MetricsOptions {
 export class Metrics {
   private readonly provider: MeterProvider;
   private readonly pusher: Pusher;
+  private readonly funnel: Counter;
+  private readonly attrs: { assistant: string };
 
   constructor(usage: Usage, o: MetricsOptions) {
     const now = o.now ?? Date.now;
@@ -60,6 +63,8 @@ export class Metrics {
       description: "A chat's context just before it was compacted",
       advice: { explicitBucketBoundaries: [25_000, 50_000, 100_000, 150_000, 175_000, 200_000, 250_000] },
     });
+    this.funnel = meter.createCounter("krewbot.onboarding", { description: "First-run and permission steps, by how they ended" });
+    this.attrs = a;
     const turns = meter.createCounter("krewbot.turns", { description: "Turns, by how they ended" });
     const duration = meter.createHistogram("krewbot.turn.duration", {
       unit: "s",
@@ -112,6 +117,14 @@ export class Metrics {
         duration.record(seconds, by);
       },
     });
+  }
+
+  /**
+   * One onboarding step: a sign-in (`sign_in`, by provider: started, done, failed), setup's model check (`setup`), a
+   * macOS permission card (`permission`, by kind: asked, granted). Names and results only.
+   */
+  onboarding(step: "sign_in" | "setup" | "permission", result: string, what?: string): void {
+    this.funnel.add(1, { ...this.attrs, step, result, ...(what ? { what } : {}) });
   }
 
   /** Pushes what's left, waiting at most LAST_PUSH_MS. */

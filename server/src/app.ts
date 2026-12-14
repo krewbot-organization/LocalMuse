@@ -73,9 +73,12 @@ import {
 } from "./settings/settings-file.ts";
 import { buildPolicy, type CompiledPolicy } from "./permissions/policy.ts";
 import { ModelCatalog } from "./runtime/model-catalog.ts";
+import { keyRefused } from "./runtime/key-check.ts";
+import type { ProviderId } from "./protocol/models.ts";
 import { Metrics } from "./telemetry/metrics.ts";
 import { Usage } from "./telemetry/usage.ts";
 import { SubscriptionSignIn } from "./runtime/sign-in.ts";
+import { SignInDetector } from "./runtime/detect-sign-ins.ts";
 import {
   friendSessionProfile,
   fullAccessClosedEdits,
@@ -423,10 +426,14 @@ export interface Services {
   auth: Authenticator;
   /** The models a provider lists, for the model picker. */
   modelCatalog: ModelCatalog;
+  /** Whether the provider refuses a pasted key (runtime/key-check.ts); none when tests stand in for the provider. */
+  keyRefused?: (provider: ProviderId, key: string) => Promise<boolean>;
   /** Run on this Mac (provider mac-local): its download, llama-server and queue. */
   localModel: LocalModel;
   /** "Sign in with Claude" / "Sign in with ChatGPT" (runtime/sign-in.ts). */
   signIn: SubscriptionSignIn;
+  /** The sign-ins KrewBot holds, and Claude Code's and Codex's on this Mac (runtime/detect-sign-ins.ts). */
+  signInDetector: SignInDetector;
   forgetChatGPTSignIn(): void;
   /** When the server next has work, and what's running. */
   clock: WakeClock;
@@ -466,6 +473,8 @@ export interface Services {
   turns: TurnRunner;
   /** Token usage and each chat's context (Settings → Usage). */
   usage: Usage;
+  /** Usage metrics (off while no metrics URL is set). */
+  metrics: Metrics;
   schedules: Schedules;
   tracking: Tracking;
   feed: Feed;
@@ -1127,6 +1136,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     db,
     tellAgent: (chatId, text, asker) =>
       void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    counted: (result, kind) => services.metrics?.onboarding("permission", result, kind),
   });
   const siteLogins = new SiteLogins({
     chats,
@@ -1494,6 +1504,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     localModel,
     turns: undefined as unknown as TurnRunner,
     usage: undefined as unknown as Usage,
+    metrics: undefined as unknown as Metrics,
     friends: undefined as unknown as Friends,
     schedules: undefined as unknown as Schedules,
     checkIn: undefined as unknown as CheckIn,
@@ -1545,6 +1556,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     get tailscale() {
       return reach.tailscale;
     },
+    keyRefused: scriptedModel || opts.modelUpstream ? undefined : (provider: ProviderId, key: string) => keyRefused(provider, key),
     modelCatalog:
       opts.modelCatalog ??
       // Anthropic's own list needs the key: only while the Anthropic API is the provider in use.
@@ -1564,6 +1576,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
       save: (provider, token, model) => settings.setModel(provider, token, model ? { model } : {}),
       open: (url) => void Bun.spawn(["/usr/bin/open", url], { stdout: "ignore", stderr: "ignore" }),
       hold: (reason) => clock.hold(reason),
+    }),
+    signInDetector: new SignInDetector({
+      claudeExecutable: engineBinaries.claude,
+      onPersonsMac: onMac && !settingsFile.value.gateway?.url,
+      connected: async () => {
+        const { provider, status } = settings.model;
+        if (provider === "claude-subscription") return status !== "needs_replacing" && (await settings.modelToken()) ? [provider] : [];
+        if (provider === "chatgpt-subscription") return (await opencode.signIns()).length ? [provider] : [];
+        return [];
+      },
     }),
     forgetChatGPTSignIn: () => opencode.forgetSignIn("openai"),
     info: () => serverInfo(),
@@ -1685,6 +1707,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     browserMachineFailures: () => browserMachines.failures,
     ...opts.metrics,
   });
+  services.metrics = metrics;
   // Friends' answers and side chats' results: posted as quoted notes that start no turn, and handed to the
   // agent on its next turn in that chat as untrusted information. Made before the turns: a worker the last run cut
   // off is rerun while the server starts, and that turn reads them (a TDZ crash on a hosted boot, 2026-12-04).
@@ -2568,8 +2591,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // The Mac's screen locked or unlocked; what waited for someone at the Mac carries on once it's unlocked.
   mac.onLockChanged((locked) => {
     publishInfo();
-    if (!locked) macAccess.unlocked();
+    if (!locked) macAccess.resume();
   });
+  mac.onRegistered(() => macAccess.resume());
   function relayRoute(opts?: { orHosted?: boolean }) {
     const s = relay.status();
     return s.url && (s.registeredBy || (opts?.orHosted && s.hosted))

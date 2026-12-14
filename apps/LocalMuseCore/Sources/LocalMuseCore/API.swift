@@ -268,12 +268,40 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
         let chats = chats.trimmingCharacters(in: .whitespaces)
         return defaultFastModel ?? (chats.isEmpty ? defaultModel : chats)
     }
-    /// Its models are a short list (Anthropic's; a ChatGPT plan's, as OpenCode offers them once signed in),
-    /// chosen from a menu rather than typed.
-    public var picksFromList: Bool { self == .claudeSubscription || self == .anthropic || self == .chatgptSubscription }
+    /// Its models are a short list (Anthropic's, OpenAI's, Google's; a ChatGPT plan's, as OpenCode offers them once
+    /// signed in), chosen from a menu rather than typed. OpenRouter's hundreds are searched.
+    public var picksFromList: Bool { [.claudeSubscription, .anthropic, .chatgptSubscription, .openai, .google].contains(self) }
     /// Leaving the chats' model at Default is a choice: the engine or the provider picks. Not on a ChatGPT plan,
-    /// which always names one (the sign-in picks it).
-    public var offersDefaultModel: Bool { self != .chatgptSubscription }
+    /// which always names one (the sign-in picks it), nor with a key the server has no default for.
+    public var offersDefaultModel: Bool { self != .chatgptSubscription && !needsModel }
+
+    /// The models picked for a key, so nobody types one (owner, 2026-12-14): the newest of the provider's middle tier
+    /// for chats (Anthropic's Opus, under Fable and Mythos; OpenAI's Sol, under Astra) and of its cheapest for
+    /// check-ins, from its live list; known ones while the list can't be had. Gemini is offered with its free tier, so
+    /// its pick is the best the free tier has (Hydrogen; Neon, Carbon and Argon aren't in it: ai.google.dev pricing,
+    /// checked 2026-12-14).
+    /// Changed in Settings → Model.
+    public func recommendedModels(from list: [CatalogModel]) -> (chats: String, fast: String)? {
+        let tiers: (chats: String, fast: String, fallback: (String, String))
+        switch self {
+        case .anthropic: tiers = (#"^claude-opus-\d+(-\d{1,2})?$"#, #"^claude-haiku-\d+(-\d{1,2})?$"#, ("claude-opus-5-5", "claude-haiku-5-5"))
+        case .openai: tiers = (#"^gpt-[\d.]+-sol$"#, #"^gpt-[\d.]+-luna$"#, ("gpt-6.2-sol", "gpt-6-luna"))
+        case .google: tiers = (#"^gemini-[\d.]+-hydrogen$"#, #"^gemini-[\d.]+-flash-lite$"#, ("gemini-4-hydrogen", "gemini-3.5-flash-lite"))
+        case .openrouter:
+            tiers = (#"^anthropic/claude-opus-[\d.]+$"#, #"^anthropic/claude-haiku-[\d.]+$"#, ("anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"))
+        default: return nil
+        }
+        return (Self.newest(tiers.chats, in: list) ?? tiers.fallback.0, Self.newest(tiers.fast, in: list) ?? tiers.fallback.1)
+    }
+
+    /// The listed model matching `pattern` with the highest version ("gpt-6.2-sol" over "gpt-6-sol").
+    static func newest(_ pattern: String, in list: [CatalogModel]) -> String? {
+        func version(_ id: String) -> [Int] {
+            id.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        }
+        return list.map(\.id).filter { $0.range(of: pattern, options: .regularExpression) != nil }
+            .max { version($0).lexicographicallyPrecedes(version($1)) }
+    }
     /// OpenCode's free models and a local model take no token or key (a model server's optional key is set with its
     /// address); a ChatGPT plan is connected by signing in.
     public var needsToken: Bool { ![.opencodeFree, .chatgptSubscription, .macLocal, .modelServer].contains(self) }
@@ -581,6 +609,9 @@ public extension Connection {
     func signInCancel(_ id: String) async throws {
         _ = try await call("settings.signIn.cancel", ["id": id], as: OkResult.self)
     }
+    func signInDetect() async throws -> SignInsFound {
+        try await call("settings.signIn.detect", EmptyParams(), as: SignInsFound.self)
+    }
     /// The models a provider lists for the model picker (OpenRouter); none: the model is typed by its ID.
     func listModels(_ provider: ModelProvider) async throws -> [CatalogModel] {
         try await call("settings.listModels", ["provider": provider.rawValue], as: ModelsResult.self).models
@@ -762,6 +793,16 @@ public struct AlwaysResult: Decodable, Sendable { public let always: [AlwaysChoi
 struct SignInStartParams: Encodable { let provider: String; let here: Bool; let passcode: String? }
 struct SignInStateResult: Decodable { let state: SignInState }
 public struct SignInStarted: Decodable, Sendable { public let id: String; public let state: SignInState }
+
+/// The plans KrewBot already holds, and on the Mac running it, Claude Code's and Codex's own sign-ins (settings.signIn.detect).
+public struct SignInsFound: Decodable, Sendable, Equatable {
+    public struct ClaudeCode: Decodable, Sendable, Equatable { public var email: String?; public var plan: String? }
+    public var claudeCode: ClaudeCode?
+    public var codex: Bool?
+    /// Provider ids; one this app doesn't know is ignored.
+    public var connected: [String] = []
+    public init() {}
+}
 
 /// Where "Sign in with Claude" / "Sign in with ChatGPT" is (settings.signIn.*). The token never reaches the app.
 public enum SignInState: Decodable, Sendable, Equatable {

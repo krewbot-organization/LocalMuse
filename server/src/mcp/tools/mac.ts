@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Approvals } from "../../approvals/approvals.ts";
+import { describeCall } from "../../apps/describe-call.ts";
 import type { ChatStore } from "../../chats/chat-store.ts";
 import type { Connections } from "../../connections/connections.ts";
 import type { MacAccess } from "../../mac/mac-access.ts";
@@ -45,6 +46,7 @@ const NEEDS: Record<string, MacAccessKind> = {
   mac_reminder_create: "reminders",
   mac_reminder_complete: "reminders",
   mac_contacts_search: "contacts",
+  mac_window_screenshot: "screen-recording",
   mac_message_send: "automation-messages",
 };
 
@@ -118,20 +120,12 @@ export function macTools(
     const missing = await first(ctx, tool, title);
     if (missing) return missing;
     const apple = APPLE[tool];
-    const shown = JSON.stringify(args);
+    // The card reads "Screenshot a window" then "App: Finder", not the arguments' JSON.
+    const action = describeCall(title, args);
     const kind = ASKS[tool];
-    if (kind) {
-      const action = shown === "{}" ? title : `${title} ${shown.length > 400 ? `${shown.slice(0, 400)}…` : shown}`;
-      return withApproval(approvals, ctx, tool, args, action, () => call(ctx, tool, title, args), { kind });
-    }
+    if (kind) return withApproval(approvals, ctx, tool, args, action, () => call(ctx, tool, title, args), { kind });
     if (!apple) return call(ctx, tool, title, args);
-    return connections.gate(
-      ctx,
-      apple[0],
-      apple[1],
-      { tool, args, action: `${title} ${shown.length > 400 ? `${shown.slice(0, 400)}…` : shown}` },
-      () => call(ctx, tool, title, args),
-    );
+    return connections.gate(ctx, apple[0], apple[1], { tool, args, action }, () => call(ctx, tool, title, args));
   };
   const mac = <S extends z.ZodRawShape>(t: Omit<McpTool<S>, "handler">) => {
     const apple = APPLE[t.name];

@@ -873,6 +873,18 @@ export const Methods = {
   },
   "settings.signIn.cancel": { params: Type.Object({ id: Type.String({ maxLength: 64 }) }), result: Ok },
   /**
+   * What the first run says under Claude and ChatGPT (runtime/detect-sign-ins.ts): the plans KrewBot is already signed
+   * in to, and on the Mac running KrewBot, whether Claude Code or Codex is signed in there. Read-only.
+   */
+  "settings.signIn.detect": {
+    params: Empty,
+    result: Type.Object({
+      claudeCode: Type.Optional(Type.Object({ email: Type.Optional(Type.String()), plan: Type.Optional(Type.String()) })),
+      codex: Type.Optional(Type.Boolean()),
+      connected: Type.Array(SignInProvider),
+    }),
+  },
+  /**
    * The models a provider lists, for the model picker: OpenRouter's, OpenCode's free ones, Anthropic's, and a ChatGPT
    * plan's once signed in. None: type the model's ID.
    */

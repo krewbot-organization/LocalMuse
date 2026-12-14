@@ -457,7 +457,8 @@ struct SettingsPageView: View {
                 }
             } footer: {
                 Text(p == .chatgptSubscription ? "Used in your chats."
-                     : p.picksFromList ? "Used in your chats. Opus is the most capable and uses your plan faster; Haiku is the quickest."
+                     : p == .claudeSubscription || p == .anthropic ? "Used in your chats. Opus is the most capable and uses your plan faster; Haiku is the quickest."
+                     : p.picksFromList ? "Used in your chats."
                      : modelMenusAbove ? "Used in your chats. Search by name and pick one, or type a model's ID and press Return."
                      : "Used in your chats. Change it with Change… above.")
             }

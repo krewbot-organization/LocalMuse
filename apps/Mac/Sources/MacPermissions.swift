@@ -162,15 +162,25 @@ enum MacPermissions {
     }
 
     /// Tapping a row (or Allow / Open Mac Settings on a card): macOS's own prompt when it never asked,
-    /// otherwise the place where it's changed.
+    /// otherwise the place where it's changed, with the helper beside it saying what to do there.
     static func open(_ id: String, requestApple: (String) async -> Bool) async {
         let current = await read(ids: [id]).first
         let request = current?.canRequest == true
+        let url = current?.settingsUrl.flatMap(URL.init(string:))
+        let helper = { if current?.state != .on { PermissionHelper.show(id, name: current?.name ?? id, url: url) } }
         switch id {
-        case "accessibility":
-            // macOS adds KrewBot to the list (switched off) and shows its prompt; the pane opens too.
-            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        case "accessibility", "screen-recording":
+            // The pane first, then macOS's ask: its prompt comes up over System Settings (asked before, Settings covered it).
+            // The ask also adds KrewBot to the list, switched off; Screen Recording's state stays CGPreflight's.
+            await PermissionHelper.openSettings(url)
+            helper()
+            if id == "accessibility" {
+                let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+            } else if current?.state != .on {
+                _ = CGRequestScreenCaptureAccess()
+            }
+            return
         case "chrome-debugging":
             // As the server does it (design §14): the page can't be opened as a plain URL.
             _ = try? await Process.output("/usr/bin/osascript", [
@@ -186,6 +196,7 @@ enum MacPermissions {
             return
         case "login-item":
             SMAppService.openSystemSettingsLoginItems()
+            helper()
             return
         default:
             if request, let a = automation.first(where: { $0.id == id }) {
@@ -195,8 +206,8 @@ enum MacPermissions {
                 return
             }
         }
-        if let url = current?.settingsUrl.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
-        if id == "full-disk-access" { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+        await PermissionHelper.openSettings(url)
+        helper()
     }
 
     /// The ones KrewBot switches itself: Start at login.

@@ -1,7 +1,6 @@
 // The first run on the iPhone: the assistant's name first (its generated name, Another name, Skip), then the
-// AI choice (simplified 2026-11-30): the first question stays "Use free models" or "Use
-// my AI subscription"; the subscription step offers Claude and ChatGPT plans as two rows that sign in at once, the API
-// keys under "Other options", and no free models again. Needs a server whose setup isn't done:
+// AI choice as one list: Claude and ChatGPT plans that sign in at once in their row, a Gemini key, the free models
+// (and this Mac where it can run), the other keys under More options. Needs a server whose setup isn't done:
 //   SERVER_ARGS="--seed --first-run" apps/scripts/ui-tests.sh ios
 // (skipped against the usual seeded server, which is set up).
 import XCTest
@@ -32,47 +31,67 @@ final class FirstRunUITests: XCTestCase {
         field.doubleTap() // a generated name is one word: selected, then replaced
         field.typeText("Pixel Test")
         app.buttons["firstrun.keepName"].tap()
-        XCTAssertTrue(app.staticTexts["Use free models"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["firstrun.opencode-free"].waitForExistence(timeout: 10))
         // Back shows the name it now has; Skip keeps it.
         app.buttons["Back"].tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, "Pixel Test")
         app.buttons["firstrun.skipName"].tap()
-        XCTAssertTrue(app.staticTexts["Use free models"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["firstrun.opencode-free"].waitForExistence(timeout: 10))
     }
 
     override func tearDown() {
         app?.terminate()
     }
 
-    func testTheSubscriptionStepOffersTwoPlansAndHidesTheRest() {
+    func testTheChoiceThenConnectYourPlanWithTheRestUnderMoreProviders() {
         // Skip keeps the generated name.
         app.buttons["firstrun.skipName"].tap()
-        XCTAssertTrue(app.staticTexts["Use free models"].waitForExistence(timeout: 10))
+        // How it thinks: the free models (they finish at once), a plan, the share switch in the same card.
+        XCTAssertTrue(app.buttons["firstrun.subscription"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["firstrun.opencode-free"].exists)
+        XCTAssertTrue(app.buttons["firstrun.share"].exists)
         attachSettled(app, "first-run-choose")
-        app.staticTexts["Use my subscription"].tap()
-        let claude = app.buttons["model.plan.claude-subscription"]
-        XCTAssertTrue(claude.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["model.plan.chatgpt-subscription"].exists)
-        // No tiles: the keys and the free models aren't on this screen.
-        for hidden in ["Anthropic API", "OpenAI", "OpenRouter", "Google Gemini", "Free models (OpenCode)"] {
-            XCTAssertFalse(app.buttons[hidden].exists, "\(hidden) shown before Other options")
+
+        // Connect your plan: Claude, ChatGPT and Gemini as radio rows, one picked; the other keys only under More providers.
+        app.buttons["firstrun.subscription"].tap()
+        let claude = app.buttons["firstrun.provider.claude-subscription"]
+        XCTAssertTrue(claude.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["firstrun.provider.chatgpt-subscription"].exists)
+        XCTAssertTrue(app.buttons["firstrun.provider.google"].exists)
+        XCTAssertTrue(app.buttons["firstrun.freeInstead"].exists)
+        for hidden in ["anthropic", "openai", "openrouter"] {
+            XCTAssertFalse(app.buttons["firstrun.provider.\(hidden)"].exists, "\(hidden) shown before More providers")
         }
-        attachSettled(app, "first-run-plans")
+        attachSettled(app, "first-run-plan")
 
-        // Other options: the API keys, still no free models (they're the first question's).
-        app.buttons["model.otherOptions"].tap()
-        XCTAssertTrue(app.buttons["Anthropic API"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Google Gemini"].exists)
-        XCTAssertFalse(app.buttons["Free models (OpenCode)"].exists)
-        XCTAssertFalse(app.buttons["Claude subscription"].exists)
-        attachSettled(app, "first-run-others")
+        // More providers: found by name; picked, it joins the list, picked; Connect opens its key field under it.
+        app.buttons["firstrun.moreOptions"].tap()
+        let search = app.textFields["firstrun.moreOptions.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["firstrun.provider.anthropic"].exists)
+        search.tap()
+        search.typeText("router")
+        XCTAssertFalse(app.buttons["firstrun.provider.anthropic"].waitForExistence(timeout: 1))
+        attachSettled(app, "first-run-more-options")
+        app.buttons["firstrun.provider.openrouter"].tap()
+        XCTAssertTrue(app.buttons["firstrun.provider.openrouter"].waitForExistence(timeout: 5))
+        app.buttons["firstrun.continue"].tap() // Connect
+        XCTAssertTrue(app.secureTextFields["Paste an API key"].waitForExistence(timeout: 5))
+        attachSettled(app, "first-run-openrouter")
 
-        // Back to the plans; a plan starts its sign-in at once (no second "Sign in with" button to find).
-        app.buttons["Back to Claude or ChatGPT"].tap()
-        XCTAssertTrue(claude.waitForExistence(timeout: 5))
+        // A plan: Connect starts its sign-in in its row. The seeded server already holds the Claude plan: Connected,
+        // the button says Next, and Reconnect signs in again.
         claude.tap()
-        XCTAssertTrue(app.buttons["Choose another"].waitForExistence(timeout: 5))
+        let reconnect = app.buttons["firstrun.reconnect.claude-subscription"]
+        if reconnect.exists {
+            XCTAssertEqual(app.buttons["firstrun.continue"].label, "Next", "a plan KrewBot holds goes on as it is")
+            reconnect.tap()
+        } else {
+            app.buttons["firstrun.continue"].tap() // Connect
+        }
+        let paste = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Or paste a token'")).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
         attachSettled(app, "first-run-claude")
     }
 }

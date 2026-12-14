@@ -89,7 +89,7 @@ final class CloudSetupUITests: XCTestCase {
         let kept = field.value as? String ?? ""
         // Skip keeps the suggestion shown: the AI choice comes next, and the assistant has that name.
         app.buttons["firstrun.skipName"].tap()
-        XCTAssertTrue(app.staticTexts["Use free models"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["firstrun.opencode-free"].waitForExistence(timeout: 10))
         app.buttons["Back"].tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, kept)

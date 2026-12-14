@@ -1663,7 +1663,16 @@ Messages and container behaviour:
   cards (`browser_access`) and the cookie import card, which also has Not now on both devices (2026-11-16);
   their other buttons act on the Mac and show only there.
 - While the card is open the server asks the Mac every 2 s (for 10 minutes after it opened or was checked):
-  once it's on, the card is done and the agent is told to carry on, with no button pressed.
+  once it's on, the card is done and the agent is told to carry on, with no button pressed. Open cards are
+  checked again whenever a Mac registers (and on unlock), so a grant that needed macOS's Quit & Reopen still
+  finishes its card and resumes the agent once (cards older than a day are left to Check again).
+- On the Mac, every permission that sends the person to System Settings (2026-12-14) brings it to the front at
+  the pane and shows a small floating helper beside it: that permission's steps there, Open System Settings to
+  bring the pane back, and Done, checking every second. Where KrewBot must be added to a list first
+  (Accessibility, Screen Recording, Full Disk Access) it also holds KrewBot.app to drag in; for Screen Recording
+  and Full Disk Access it says macOS may ask to quit and reopen. Accessibility and Screen Recording open the pane
+  first and then ask macOS (`AXIsProcessTrustedWithOptions`, `CGRequestScreenCaptureAccess`), so its prompt comes
+  up over System Settings and KrewBot is in the list.
 - `messages` keeps its own flow (Full Disk Access, then Messages turned on, answered by `mac.register`).
   The browser keeps `browser_access` (ChromeSetup, §14); its Accessibility and Chrome switch are the same
   rows in Privacy & Security, read the same way.
@@ -2169,6 +2178,18 @@ Messages and container behaviour:
   up." to the main chat and the assistant writes a greeting; that reply is the model check, so a key that
   doesn't work returns to the model screen with the reason. Servers that already had a model count as
   set up.
+  The AI is chosen in two steps (2026-12-14). "Choose your AI": Use free models, Use my AI subscription and Run on
+  this Mac (where it can run), with the share box. "Connect your plan": Claude and ChatGPT (plans) and Gemini (a key,
+  with its free tier), one Connect button (Next once KrewBot holds it), and More providers (searchable) for the other
+  keys and your model server. A plan's row says when KrewBot already holds it (Connected, with Reconnect), or, on
+  the Mac that runs the server, what's signed in there already (`settings.signIn.detect`: Claude Code's
+  `claude auth status` and `codex login status`, asked of the programs themselves, never their files or the
+  Keychain). Signing in is still KrewBot's own.
+  A key asks for nothing but the key: its models are picked from the provider's live list, the newest of its middle
+  tier for chats (Anthropic's Opus, OpenAI's Sol; Gemini's best in its free tier, Hydrogen) and of its cheapest for
+  check-ins, and changed in Settings → Model from a menu (OpenRouter's hundreds are searched). Before a key is
+  saved the provider is asked once with it (its model list; OpenRouter's key page): a clear refusal (401, 403,
+  Google's 400) stops it with "<provider> refused this key"; no answer saves it as before.
 - **Guided setup (approved 2026-11-08):** after the greeting the assistant walks through the optional
   setup as a conversation, one step at a time: mail and calendar, the iPhone, Messages on the Mac, web
   search. It asks, waits, and shows that step's card only on a yes (`offer_setup`, whose
@@ -3045,7 +3066,8 @@ the assistant. Apart from sharing conversations: numbers only, and on whatever t
   (by engine, model and kind), `krewbot.chat.context` (by chat id, for at most 100 chats used in the last hour; reported fresh each push, so
   a chat no longer used drops out),
   `krewbot.chat.compact_at` (per chat, as above), `krewbot.compactions` and the context before each, `krewbot.turns` and
-  `krewbot.turn.duration` (by engine and result). Every series carries the assistant id; never a chat's title
+  `krewbot.turn.duration` (by engine and result), and `krewbot.onboarding` (by step, result and provider or
+  permission: sign-ins started and how they ended, setup's model check, macOS permission cards asked and granted). Every series carries the assistant id; never a chat's title
   or content. Only the user sets the URL: the assistant can't (`forbiddenChanges`). Without a URL nothing is
   read for it; a failing endpoint is logged when it starts failing and when it works again, and stopping waits
   at most 2 s for the last push.

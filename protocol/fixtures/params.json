@@ -409,6 +409,7 @@
   "settings.signIn.cancel": {
     "id": "k3J9xQ2mPz7a"
   },
+  "settings.signIn.detect": {},
   "settings.listModels": {
     "provider": "opencode-free"
   },
