@@ -51,20 +51,8 @@ public struct FirstRunView: View {
     /// More providers is open; what it picked joins the list.
     @State private var more = false
     @State private var extra: ModelProvider?
-    /// Picked under More options and not a built-in provider: another of OpenCode's, or a model server on this Mac.
-    /// Selected while `open` is nil.
+    /// Picked under More options but not wired to the server yet (shown, can't be saved).
     @State private var pending: MoreEntry?
-    /// More options: OpenCode's providers (nil until read, or from a server from before them), model servers found here.
-    @State private var catalog: [OpenCodeIntegration]?
-    @State private var servers: [LocalModelServer] = []
-    /// The added row's key check, and the model picked from what it offers.
-    @State private var keyText = ""
-    @State private var checking = false
-    @State private var keyResult: IntegrationKeyResult?
-    @State private var keyError: String?
-    @State private var models: [String] = []
-    @State private var model: String?
-    @State private var fastModel: String?
     /// Sharing conversations with the KrewBot team: opt in, unticked (decisions of 2026-11-19). Saved with the choice.
     @State private var share = false
     /// "Run on this Mac": not on a hosted assistant or a container, nor with a server from before it.
@@ -207,7 +195,7 @@ public struct FirstRunView: View {
                             .buttonStyle(.plain).font(.callout).foregroundStyle(MuseTheme.accent)
                             .accessibilityIdentifier("firstrun.moreOptions")
                             .sheet(isPresented: $more) {
-                                MoreOptions(entries: MoreEntry.all(catalog: catalog, servers: servers, keys: others)) { e in
+                                MoreOptions(entries: MoreEntry.all(keys: others)) { e in
                                     more = false
                                     if let p = e.provider {
                                         pending = nil
@@ -215,7 +203,8 @@ public struct FirstRunView: View {
                                         select(p)
                                     } else {
                                         pending = e
-                                        selectPending()
+                                        open = nil
+                                        connecting = false
                                     }
                                 }
                                 .museAppearance()
@@ -228,10 +217,7 @@ public struct FirstRunView: View {
                 guard step == .plan else { return }
                 let now = await session.signInsFound()
                 if now != SignInsFound() { found = now } // no answer: the plain lines
-                if open == nil, pending == nil { select(plans.first { found.connected.contains($0.rawValue) } ?? .claudeSubscription) }
-                async let list = try? session.integrations()
-                async let local = session.detectLocalServers()
-                (catalog, servers) = await (list, local)
+                if open == nil { select(plans.first { found.connected.contains($0.rawValue) } ?? .claudeSubscription) }
             }
             .disabled(busy)
             .frame(maxWidth: 520)
@@ -277,10 +263,10 @@ public struct FirstRunView: View {
             case .plan:
                 VStack(spacing: 10) {
                     // One button for the picked provider: Connect (its sign-in or key, under its row), then Next.
-                    Button { planAction() } label: { Text(planLabel).frame(maxWidth: .infinity) }
+                    Button { planAction() } label: { Text(planReady ? "Next" : "Connect").frame(maxWidth: .infinity) }
                         .buttonStyle(MusePrimaryButtonStyle())
                         .keyboardShortcut(.defaultAction)
-                        .disabled((open == nil && pending == nil) || busy || (connecting && !planReady))
+                        .disabled(open == nil || busy || (connecting && !planReady))
                         .frame(maxWidth: 280)
                         .accessibilityIdentifier("firstrun.continue")
                     Button { withAnimation { step = .choose } } label: { Text("Back").frame(maxWidth: .infinity) }
@@ -304,6 +290,7 @@ public struct FirstRunView: View {
 
     /// A provider picked on "Connect your plan": its radio; Connect opens its sign-in or fields.
     private func select(_ p: ModelProvider) {
+        if pending != nil, extra != p { pending = nil }
         guard open != p else { return }
         error = nil
         reconnecting = false
@@ -317,22 +304,11 @@ public struct FirstRunView: View {
 
     /// The picked provider is ready: held already, or its key filled in.
     private var planReady: Bool {
-        if open == nil, let pending {
-            return connecting && model != nil && (pending.server != nil || keyResult?.ok == true)
-        }
         guard let open else { return false }
         return holds(open) || (connecting && open != .claudeSubscription && open != .chatgptSubscription && choice.isComplete)
     }
 
     private func planAction() {
-        if open == nil, let pending {
-            if planReady { return finishPending(pending) }
-            // A server that isn't running: look again (started meanwhile).
-            if pending.server == nil, pending.integration == nil { return recheck(pending) }
-            if let s = pending.server, models.isEmpty { models = s.models; model = s.models.first }
-            connecting = true
-            return
-        }
         guard let open else { return }
         if planReady { return finish(signedIn: holds(open)) }
         connecting = true // a plan's sign-in starts at once in its row; a key's fields open there
@@ -428,9 +404,6 @@ public struct FirstRunView: View {
             }
             if picked, connecting, !holds(p) {
                 VStack(alignment: .leading, spacing: 10) {
-                    if p != .claudeSubscription, p != .chatgptSubscription, p != .modelServer, let url = keyURL(p) {
-                        Link(destination: url) { Label("Get a \(title(p)) key", systemImage: "arrow.up.right.square") }.font(.callout)
-                    }
                     ModelFields(choice: $choice, storage: session.keyStorageNote, session: session, onSignedIn: { finish(signedIn: true) }, simple: true)
                 }
                 .textFieldStyle(MuseFieldStyle())
@@ -442,156 +415,30 @@ public struct FirstRunView: View {
         .background(picked ? MuseTheme.wash : .clear)
     }
 
-    private var planLabel: String {
-        if planReady { return "Next" }
-        if open == nil, let pending, pending.server == nil, pending.integration == nil { return "Check again" }
-        return "Connect"
-    }
-
-    /// The row added from More options, picked (its radio): its flow resets.
-    private func selectPending() {
-        open = nil
-        connecting = false
-        error = nil
-        keyText = ""
-        keyResult = nil
-        keyError = nil
-        models = []
-        model = nil
-        fastModel = nil
-    }
-
-    /// Ollama or LM Studio wasn't running: look again, and use it if it is now.
-    private func recheck(_ e: MoreEntry) {
-        Task {
-            servers = await session.detectLocalServers()
-            if let s = servers.first(where: { $0.kind == e.id }) {
-                pending = MoreEntry.server(s)
-                selectPending()
-            } else {
-                error = "\(e.name) isn't running on this Mac yet."
-            }
-        }
-    }
-
-    /// The key typed for an integration: checked by the server (a tiny request), kept by OpenCode when it works.
-    private func checkKey(_ i: OpenCodeIntegration) {
-        checking = true
-        keyResult = nil
-        keyError = nil
-        Task {
-            defer { checking = false }
-            do {
-                let r = try await session.setIntegrationKey(i.id, key: keyText.trimmingCharacters(in: .whitespacesAndNewlines))
-                keyResult = r
-                if !r.ok { keyError = r.error ?? "That key didn't work." }
-                if r.ok {
-                    models = r.models.map(\.id)
-                    model = r.model ?? models.first
-                    fastModel = r.fastModel
-                }
-            } catch {
-                keyError = error.localizedDescription
-            }
-        }
-    }
-
-    /// Next on the added row: its model set (a model server's address first), then the greeting.
-    private func finishPending(_ e: MoreEntry) {
-        Task {
-            do {
-                if let s = e.server {
-                    try await session.setLocalModelServer(url: s.url, key: nil)
-                    try await session.setModel(.modelServer, token: nil, model: model)
-                } else if let i = e.integration {
-                    try await session.setModel(.opencodeIntegration, token: nil, model: model, fastModel: fastModel, integration: i.id)
-                }
-                finish(signedIn: true)
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-
-    /// Where to get a key for a built-in provider (the catalog's, else the best-known console).
-    private func keyURL(_ p: ModelProvider) -> URL? {
-        let fromCatalog = catalog?.first { $0.builtIn == p.rawValue }?.keyUrl
-        let known: [ModelProvider: String] = [.google: "https://aistudio.google.com/apikey", .anthropic: "https://console.anthropic.com/settings/keys",
-                                              .openai: "https://platform.openai.com/api-keys", .openrouter: "https://openrouter.ai/keys"]
-        return (fromCatalog ?? known[p]).flatMap(URL.init(string:))
-    }
-
-    private func modelPicker() -> some View {
-        Picker("Model", selection: $model) {
-            ForEach(models, id: \.self) { Text($0).tag(Optional($0)) }
-        }
-        .pickerStyle(.menu)
-        .accessibilityIdentifier("firstrun.model")
-    }
-
-    /// The row added from More options: its radio, then (picked and connecting) a plan's sign-in, a key's check, or a
-    /// server's model.
+    /// A More options entry the server can't use yet: its row, picked, with its sign-in or key field to show the flow.
     private func pendingRow(_ e: MoreEntry) -> some View {
-        let picked = open == nil
-        return VStack(alignment: .leading, spacing: 10) {
-            Button { if !picked { selectPending() } } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: picked ? "largecircle.fill.circle" : "circle")
-                        .font(.title3).foregroundStyle(picked ? AnyShapeStyle(MuseTheme.accent) : AnyShapeStyle(.tertiary))
-                    ProviderLogo(id: e.logo, name: e.name, size: 28)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(e.name).font(MuseTheme.headline)
-                        Text(e.line).font(.callout).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: "largecircle.fill.circle").font(.title3).foregroundStyle(MuseTheme.accent)
+                ConnectionIcon(id: e.logo, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(e.name).font(MuseTheme.headline)
+                    Text(e.line).font(.callout).foregroundStyle(.secondary)
                 }
-                .contentShape(Rectangle())
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("firstrun.provider.\(e.id)")
-            if picked, connecting {
-                if let i = e.integration, i.kind == .plan {
-                    SignInPanel(session: session, provider: .opencodeIntegration, onSignedIn: { finish(signedIn: true) }, startsAtOnce: true,
-                                integration: i.id, method: i.methods.first { $0.kind == .plan }?.id, name: i.name)
-                } else if let i = e.integration {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let url = i.keyUrl.flatMap(URL.init(string:)) {
-                            Link(destination: url) { Label("Get a \(i.name) key", systemImage: "arrow.up.right.square") }.font(.callout)
-                        }
-                        HStack(spacing: 8) {
-                            SecureField("Paste an API key", text: $keyText)
-                                .textFieldStyle(MuseFieldStyle())
-                                .onSubmit { if keyText.count >= 8 { checkKey(i) } }
-                                .accessibilityIdentifier("firstrun.key")
-                            PasteButton(payloadType: String.self) { keyText = $0.first ?? "" }
-                                .labelStyle(.iconOnly)
-                            Button(checking ? "Checking…" : "Check") { checkKey(i) }
-                                .buttonStyle(MuseSecondaryButtonStyle())
-                                .disabled(keyText.trimmingCharacters(in: .whitespaces).count < 8 || checking)
-                                .accessibilityIdentifier("firstrun.checkKey")
-                        }
-                        if let r = keyResult, r.ok {
-                            Label("The key works: \(r.models.count) models", systemImage: "checkmark.circle.fill")
-                                .font(.callout).foregroundStyle(MuseTheme.sage)
-                            modelPicker()
-                        }
-                        if let keyError {
-                            Text(keyError).font(.callout).foregroundStyle(MuseTheme.danger).fixedSize(horizontal: false, vertical: true)
-                        }
-                        Text("The key stays on this Mac, with KrewBot's model engine, and is never given to the assistant.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                } else if e.server != nil {
-                    modelPicker()
-                }
+            if e.group == .plans {
+                Button("Sign in with \(e.name)") {}.buttonStyle(MusePrimaryButtonStyle()).disabled(true)
+            } else if e.group == .local {
+                TextField("Address, e.g. http://localhost:11434", text: .constant(e.address ?? "")).textFieldStyle(MuseFieldStyle())
+            } else {
+                SecureField("Paste an API key", text: .constant("")).textFieldStyle(MuseFieldStyle())
             }
-            if picked, e.server == nil, e.integration == nil {
-                Text("Start \(e.name) on this Mac, then press Check again.").font(.caption).foregroundStyle(.secondary)
-            }
+            Text("Not wired to the server in this preview build yet.").font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(picked ? MuseTheme.wash : .clear)
+        .background(MuseTheme.wash)
     }
 
     /// A choice's icon: a symbol (a gift for the free models, a Mac).
@@ -722,8 +569,7 @@ public struct FirstRunView: View {
     }
 }
 
-/// One entry of More options: a built-in provider (`provider`), another of OpenCode's (`integration`), or a model
-/// server on this Mac (`server` when it's running).
+/// One entry of More options: a provider KrewBot runs (`provider`) or one shown ahead of its wiring.
 struct MoreEntry: Hashable, Identifiable {
     enum Group: String, CaseIterable { case plans = "Other plans", coding = "Coding plans", keys = "API keys", local = "On this Mac or your network" }
     var id: String
@@ -732,37 +578,22 @@ struct MoreEntry: Hashable, Identifiable {
     var group: Group
     var logo: String
     var provider: ModelProvider?
-    var integration: OpenCodeIntegration?
-    var server: LocalModelServer?
+    var address: String?
 
-    static func server(_ s: LocalModelServer) -> MoreEntry {
-        MoreEntry(id: s.kind, name: s.name, line: "Running on this Mac · \(s.models.count) model\(s.models.count == 1 ? "" : "s")",
-                  group: .local, logo: s.kind, server: s)
-    }
-
-    static func all(catalog: [OpenCodeIntegration]?, servers: [LocalModelServer], keys: [ModelProvider]) -> [MoreEntry] {
-        let builtIn = keys.filter { $0 != .modelServer }.map {
-            MoreEntry(id: $0.rawValue, name: $0.label, line: "API key", group: .keys, logo: $0.logo, provider: $0)
-        }
-        let others = (catalog ?? []).filter { $0.builtIn == nil }
-        let plans = others.filter { $0.kind == .plan }.map {
-            MoreEntry(id: $0.id, name: $0.name, line: $0.methods.first { $0.kind == .plan }?.label ?? "Sign in with your account",
-                      group: .plans, logo: $0.id, integration: $0)
-        }
-        let coding = others.filter { $0.kind == .key && $0.subscription }.map {
-            MoreEntry(id: $0.id, name: $0.name, line: "Plan key", group: .coding, logo: $0.id, integration: $0)
-        }
-        let more = others.filter { $0.kind == .key && !$0.subscription }.map {
-            MoreEntry(id: $0.id, name: $0.name, line: "API key", group: .keys, logo: $0.id, integration: $0)
-        }
-        var local = [("ollama", "Ollama"), ("lmstudio", "LM Studio")].map { kind, name in
-            servers.first { $0.kind == kind }.map(server) ?? MoreEntry(id: kind, name: name, line: "Not running on this Mac", group: .local, logo: kind)
-        }
+    static func all(keys: [ModelProvider]) -> [MoreEntry] {
+        let plans = [("xai", "SuperGrok", "Grok plan"), ("github-copilot", "GitHub Copilot", "Copilot plan"), ("poe", "Poe", "Poe subscription")]
+            .map { MoreEntry(id: $0.0, name: $0.1, line: $0.2, group: .plans, logo: $0.0) }
+        let coding = [("kimi-code", "Kimi Code"), ("minimax", "MiniMax Coding Plan"), ("zai", "Z.ai GLM Coding Plan"), ("alibaba", "Alibaba Coding Plan")]
+            .map { MoreEntry(id: $0.0, name: $0.1, line: "Plan key", group: .coding, logo: $0.0) }
+        let ours = keys.filter { $0 != .modelServer }.map { MoreEntry(id: $0.rawValue, name: $0.label, line: "API key", group: .keys, logo: $0.logo, provider: $0) }
+        let more = [("deepseek", "DeepSeek"), ("xai-api", "xAI"), ("groq", "Groq"), ("mistral", "Mistral"), ("togetherai", "Together AI"), ("fireworks-ai", "Fireworks"), ("perplexity", "Perplexity"), ("cerebras", "Cerebras")]
+            .map { MoreEntry(id: $0.0, name: $0.1, line: "API key", group: .keys, logo: $0.0) }
+        var local = [MoreEntry(id: "ollama", name: "Ollama", line: "On this Mac · localhost:11434", group: .local, logo: "ollama", address: "http://localhost:11434"),
+                     MoreEntry(id: "lmstudio", name: "LM Studio", line: "On this Mac · localhost:1234", group: .local, logo: "lmstudio", address: "http://localhost:1234")]
         if keys.contains(.modelServer) {
-            local.append(MoreEntry(id: "model-server", name: "Your model server", line: "Any OpenAI-compatible address", group: .local,
-                                   logo: "model-server", provider: .modelServer))
+            local.append(MoreEntry(id: "model-server", name: "Your model server", line: "Any OpenAI-compatible address", group: .local, logo: "model-server", provider: .modelServer))
         }
-        return plans + coding + builtIn + more + local
+        return plans + coding + ours + more + local
     }
 }
 
@@ -772,18 +603,10 @@ private struct MoreOptions: View {
     let pick: (MoreEntry) -> Void
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
-    /// Shown before searching: the best known of the long lists (OpenCode lists about 300 keys and 20 coding plans).
-    private static let first: [MoreEntry.Group: Int] = [.keys: 12, .coding: 6]
 
     private func shown(_ g: MoreEntry.Group) -> [MoreEntry] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let all = entries.filter { $0.group == g && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q)) }
-        guard q.isEmpty, let n = Self.first[g] else { return all }
-        return Array(all.prefix(n))
-    }
-
-    private func hidden(_ g: MoreEntry.Group) -> Int {
-        query.isEmpty ? max(0, entries.filter { $0.group == g }.count - shown(g).count) : 0
+        return entries.filter { $0.group == g && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q)) }
     }
 
     var body: some View {
@@ -805,11 +628,11 @@ private struct MoreOptions: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(g.rawValue).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                 VStack(spacing: 0) {
-                                    ForEach(Array(list.enumerated()), id: \.element.id) { i, e in
+                                    ForEach(Array(list.enumerated()), id: \.element) { i, e in
                                         if i > 0 { Divider() }
                                         Button { pick(e) } label: {
                                             HStack(spacing: 12) {
-                                                ProviderLogo(id: e.logo, name: e.name, size: 26)
+                                                ConnectionIcon(id: e.logo, size: 26)
                                                 VStack(alignment: .leading, spacing: 1) {
                                                     Text(e.name).font(.body.weight(.semibold))
                                                     Text(e.line).font(.caption).foregroundStyle(.secondary)
@@ -825,15 +648,13 @@ private struct MoreOptions: View {
                                     }
                                 }
                                 .museCard(padding: 0)
-                                if hidden(g) > 0 {
-                                    Text("\(hidden(g)) more: search by name.").font(.caption).foregroundStyle(.secondary)
-                                }
                             }
                         }
                     }
                     if MoreEntry.Group.allCases.allSatisfy({ shown($0).isEmpty }) {
                         Text("Nothing matches.").font(.callout).foregroundStyle(.secondary)
                     }
+                    Text("And about 300 more providers by API key, found by name.").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -842,27 +663,6 @@ private struct MoreOptions: View {
         #if os(iOS)
         .presentationDetents([.large])
         #endif
-    }
-}
-
-/// A provider's logo: its own when the app has one (or a tile it draws), else its initial on a quiet tile.
-private struct ProviderLogo: View {
-    let id: String
-    let name: String
-    var size: CGFloat = 28
-    private static let drawn: Set = ["gemini", "openrouter", "opencode", "mac-local", "model-server"]
-
-    var body: some View {
-        if ConnectionIcon.logo(id) != nil || Self.drawn.contains(id) {
-            ConnectionIcon(id: id, size: size)
-        } else {
-            RoundedRectangle(cornerRadius: size * 0.23, style: .continuous)
-                .fill(MuseTheme.wash)
-                .overlay(Text(name.prefix(1).uppercased()).font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.secondary))
-                .overlay(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).strokeBorder(MuseTheme.line))
-                .frame(width: size, height: size)
-                .accessibilityHidden(true)
-        }
     }
 }
 
