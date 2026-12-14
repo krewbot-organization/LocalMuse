@@ -49,8 +49,9 @@ function summarizeThen(s: Services, tokens: number, apply: () => void | Promise<
   void (async () => {
     try {
       for (const chatId of long) await s.turns.compact(chatId);
-      s.localModel.setContextChange({});
+      // Still "summarizing" while it saves: a model or context change meanwhile is refused, not overwritten.
       await apply();
+      s.localModel.setContextChange({});
     } catch (err) {
       log.warn("couldn't summarize a long chat; nothing changes", { error: String(err) });
       s.localModel.setContextChange({ error: failed });
@@ -524,6 +525,8 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("settings.setModel", async ({ provider, token, model, fastModel, voiceModel }, { device }) => {
     // A guest picks models, the owner the provider and its key.
     if (provider !== s.settings.file.value.model?.provider || token?.trim()) ownerOnly(device);
+    // A switch still summarizing long chats (below) would save its model once done, over this one: one at a time.
+    if (s.localModel.contextChange.summarizing) throw RpcError.conflict("Still summarizing long chats for the last change.");
     s.critical.announce(device, "Changing the model");
     const before = s.settings.file.value.model?.provider;
     const local = PROVIDERS[provider].local;
@@ -554,7 +557,6 @@ export function buildRouter(s: Services): RpcRouter {
     const context = local === "mac" ? s.localModel.contextFor(model) : undefined;
     const now = s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT;
     if (context !== undefined && context < now) {
-      if (s.localModel.contextChange.summarizing) throw RpcError.conflict("Still summarizing long chats for the last change.");
       await summarizeThen(
         s,
         context,
