@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { plainText, SubscriptionSignIn, type SignInState } from "../../src/runtime/sign-in.ts";
 
 const TOKEN = `sk-ant-oat01-${"a".repeat(90)}`;
+const m = (id: string, released = 0) => ({ id, name: id, released });
 
 /**
  * A stand-in for `claude setup-token`: colors and cursor moves around the link, waits for a code, prints a token.
@@ -51,7 +52,7 @@ test("Claude: the link shows, a pasted code goes in, and the token is saved (nev
   const saved: Array<[string, string | undefined]> = [];
   const s = new SubscriptionSignIn({
     claudeExecutable: fakeClaude(),
-    chatgpt: { start: async () => Promise.reject(new Error("unused")), reload: async () => {} },
+    opencode: { start: async () => Promise.reject(new Error("unused")), reload: async () => {} },
     save: async (p, t) => void saved.push([p, t]),
     open: () => {},
   });
@@ -71,7 +72,7 @@ test("Claude: the link shows, a pasted code goes in, and the token is saved (nev
 test("Claude: Claude Code stopping without a token is a failure that says why", async () => {
   const s = new SubscriptionSignIn({
     claudeExecutable: fakeClaude(),
-    chatgpt: { start: async () => Promise.reject(new Error("unused")), reload: async () => {} },
+    opencode: { start: async () => Promise.reject(new Error("unused")), reload: async () => {} },
     save: async () => {},
     open: () => {},
   });
@@ -85,7 +86,7 @@ test("Claude: Claude Code stopping without a token is a failure that says why", 
 test("Claude: a code Claude Code refuses (it waits for Enter to retry) fails the sign-in with its reason", async () => {
   const s = new SubscriptionSignIn({
     claudeExecutable: fakeClaude(),
-    chatgpt: { start: async () => Promise.reject(new Error("unused")), reload: async () => {} },
+    opencode: { start: async () => Promise.reject(new Error("unused")), reload: async () => {} },
     save: async () => {},
     open: () => {},
   });
@@ -98,15 +99,15 @@ test("Claude: a code Claude Code refuses (it waits for Enter to retry) fails the
 });
 
 test("ChatGPT: from another device, the page and the code to type; when done, the plan and its model are saved", async () => {
-  let finish!: (v: { models: string[]; defaultModel?: string }) => void;
+  let finish!: (v: { models: Array<{ id: string; name: string; released: number }> }) => void;
   const saved: unknown[] = [];
-  let method: RegExp | undefined;
+  let methods: RegExp[] = [];
   let reloaded = 0;
   const s = new SubscriptionSignIn({
     claudeExecutable: "/usr/bin/false",
-    chatgpt: {
-      start: async (m) => {
-        method = m;
+    opencode: {
+      start: async (_i, m) => {
+        methods = m;
         return {
           url: "https://auth.openai.com/codex/device",
           instructions: "Enter code: ABCD-1234",
@@ -122,11 +123,11 @@ test("ChatGPT: from another device, the page and the code to type; when done, th
     },
   });
   const { id, state } = await s.start("chatgpt-subscription", false);
-  expect(method?.test("ChatGPT Pro/Plus (headless)")).toBe(true);
+  expect(methods.some((m) => m.test("Codex device code (legacy)"))).toBe(true);
   expect(state).toEqual({ phase: "waiting", url: "https://auth.openai.com/codex/device", userCode: "ABCD-1234", canPasteCode: false });
-  finish({ models: ["gpt-a", "gpt-b"], defaultModel: "gpt-b" });
+  finish({ models: [m("gpt-b"), m("gpt-a")] });
   expect(await until(() => s.status(id), "done")).toEqual({ phase: "done", provider: "chatgpt-subscription", model: "gpt-b" });
-  expect(saved).toEqual([["chatgpt-subscription", undefined, "gpt-b"]]);
+  expect(saved).toEqual([["chatgpt-subscription", undefined, "gpt-b", undefined]]);
   expect(reloaded).toBe(1);
 });
 
@@ -137,10 +138,10 @@ test("terminal output becomes plain text", () => {
 test("a waiting sign-in keeps a hosted machine awake (the person is away on the sign-in page) until it ends", async () => {
   const holds: string[] = [];
   let released = 0;
-  let finish!: (v: { models: string[]; defaultModel?: string }) => void;
+  let finish!: (v: { models: Array<{ id: string; name: string; released: number }> }) => void;
   const s = new SubscriptionSignIn({
     claudeExecutable: fakeClaude(),
-    chatgpt: {
+    opencode: {
       start: async () => ({
         url: "https://auth.openai.com/codex/device",
         instructions: "Enter code: ABCD-1234",
@@ -171,8 +172,76 @@ test("a waiting sign-in keeps a hosted machine awake (the person is away on the 
   await Bun.sleep(10);
   expect(released).toBe(2);
   expect(() => s.status(first.id)).toThrow("No such sign-in");
-  finish({ models: ["gpt-a"] });
+  finish({ models: [m("gpt-a")] });
   await Bun.sleep(50);
   expect(released).toBe(3);
   expect(holds.length).toBe(3);
+});
+
+test("ChatGPT on this Mac: OpenCode's own Sign in with ChatGPT first, its older browser one as the fallback; the browser opens", async () => {
+  let methods: RegExp[] = [];
+  const opened: string[] = [];
+  const s = new SubscriptionSignIn({
+    claudeExecutable: "/usr/bin/false",
+    opencode: {
+      start: async (integration, m) => {
+        expect(integration).toBe("openai");
+        methods = m;
+        return {
+          url: "https://auth.openai.com/authorize?x=1",
+          instructions: "",
+          canPaste: true,
+          paste: async () => {},
+          finished: new Promise(() => {}),
+          stop() {},
+        };
+      },
+      reload: async () => {},
+    },
+    save: async () => {},
+    open: (url) => void opened.push(url),
+  });
+  const { state } = await s.start("chatgpt-subscription", true);
+  expect(methods.map((re) => ["Sign in with ChatGPT", "Codex browser (legacy)"].findIndex((l) => re.test(l)))).toEqual([0, 1]);
+  // As before: no code field for a ChatGPT plan.
+  expect(state).toEqual({ phase: "waiting", url: "https://auth.openai.com/authorize?x=1", canPasteCode: false });
+  expect(opened).toEqual(["https://auth.openai.com/authorize?x=1"]);
+});
+
+test("another OpenCode plan: the method asked for, a code pasted back to OpenCode, then its newest full model saved with it", async () => {
+  let finish!: (v: { models: Array<{ id: string; name: string; released: number }> }) => void;
+  const asked: unknown[] = [];
+  const pasted: string[] = [];
+  const saved: unknown[] = [];
+  const s = new SubscriptionSignIn({
+    claudeExecutable: "/usr/bin/false",
+    opencode: {
+      start: async (integration, methods) => {
+        asked.push(
+          integration,
+          methods.map((re) => ["device", "browser", "xdevice"].filter((l) => re.test(l))),
+        );
+        return {
+          url: "https://accounts.x.ai/device",
+          instructions: "Enter code: WXYZ-9876",
+          canPaste: true,
+          paste: async (code) => void pasted.push(code),
+          finished: new Promise((r) => (finish = r)),
+          stop() {},
+        };
+      },
+      reload: async () => {},
+    },
+    save: async (...a) => void saved.push(a),
+    open: () => {},
+  });
+  await expect(s.start("opencode-integration", false)).rejects.toThrow("Name the provider");
+  const { id, state } = await s.start("opencode-integration", false, "xai", "device");
+  expect(asked).toEqual(["xai", [["device"]]]);
+  expect(state).toEqual({ phase: "waiting", url: "https://accounts.x.ai/device", userCode: "WXYZ-9876", canPasteCode: true });
+  s.submitCode(id, " abc 123 ");
+  expect(pasted).toEqual(["abc123"]);
+  finish({ models: [m("grok-5-mini", 3), m("grok-5", 2), m("grok-4", 1)] });
+  expect(await until(() => s.status(id), "done")).toEqual({ phase: "done", provider: "opencode-integration", model: "grok-5" });
+  expect(saved).toEqual([["opencode-integration", undefined, "grok-5", "xai"]]);
 });

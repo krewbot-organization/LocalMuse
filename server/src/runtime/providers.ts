@@ -29,9 +29,10 @@ export interface ProviderSpec {
   keyless?: boolean;
   /**
    * Connected by signing in rather than by pasting a key (Settings → Model, "Sign in with …"): `claude` runs the
-   * bundled Claude Code's `setup-token`, `chatgpt` the bundled OpenCode's ChatGPT sign-in (runtime/sign-in.ts).
+   * bundled Claude Code's `setup-token`, `chatgpt` the bundled OpenCode's ChatGPT sign-in (runtime/sign-in.ts);
+   * `opencode`: any OpenCode integration, connected with its sign-in or a key OpenCode keeps.
    */
-  signIn?: "claude" | "chatgpt";
+  signIn?: "claude" | "chatgpt" | "opencode";
   /** Used when Settings doesn't name a model. Undefined means one must be given. */
   defaultModel?: string;
   defaultFastModel?: string;
@@ -152,7 +153,24 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     opencodeProvider: "model-server",
     local: "server",
   },
+  // Any other provider OpenCode offers (settings.json model.integration: its integration id, which is also OpenCode's
+  // provider id): a plan signed in through OpenCode (SuperGrok, GitHub Copilot…) or an API key OpenCode keeps (DeepSeek,
+  // a coding plan's key…). OpenCode holds the credential and talks to the provider itself, as for a ChatGPT plan.
+  "opencode-integration": {
+    id: "opencode-integration",
+    label: "Other provider",
+    engine: "opencode",
+    upstream: "",
+    basePath: "",
+    authHeader: bearer,
+    keyless: true,
+    signIn: "opencode",
+  },
 };
+
+/** OpenCode's id for the provider in use: an integration's own, or the built-in provider's. */
+export const opencodeProviderOf = (provider: ProviderId, integration: string | undefined): string | undefined =>
+  provider === "opencode-integration" ? integration : PROVIDERS[provider].opencodeProvider;
 
 /** A provider whose model the person runs: a cache-friendly prompt, no key to pick it. */
 export const isLocal = (provider: ProviderId | undefined): boolean => !!provider && !!PROVIDERS[provider]?.local;

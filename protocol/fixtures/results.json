@@ -958,9 +958,10 @@
       "headless": false,
       "hosted": false,
       "model": {
-        "provider": "anthropic",
-        "model": "claude-opus-5-5",
-        "fastModel": "claude-haiku-5-5",
+        "provider": "opencode-integration",
+        "integration": "deepseek",
+        "model": "deepseek-v4-pro",
+        "fastModel": "deepseek-flash",
         "status": "ok"
       },
       "tailscale": {
@@ -1002,8 +1003,8 @@
   "settings.signIn.status": {
     "state": {
       "phase": "done",
-      "provider": "chatgpt-subscription",
-      "model": "gpt-6.1-terra"
+      "provider": "opencode-integration",
+      "model": "grok-5"
     }
   },
   "settings.signIn.code": {
@@ -1040,6 +1041,73 @@
         "id": "some-new-model",
         "name": "Some New Model",
         "free": true
+      }
+    ]
+  },
+  "settings.integrations.list": {
+    "integrations": [
+      {
+        "id": "openai",
+        "name": "OpenAI",
+        "kind": "plan",
+        "subscription": true,
+        "methods": [
+          { "kind": "key", "label": "API key" },
+          { "kind": "plan", "id": "chatgpt-token-sharing", "label": "Sign in with ChatGPT" }
+        ],
+        "keyUrl": "https://platform.openai.com/api-keys",
+        "builtIn": "openai",
+        "connected": false
+      },
+      {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "kind": "key",
+        "subscription": false,
+        "methods": [{ "kind": "key", "label": "API key" }],
+        "keyUrl": "https://platform.deepseek.com/api_keys",
+        "docUrl": "https://api-docs.deepseek.com/quick_start/pricing",
+        "connected": true
+      },
+      {
+        "id": "xai",
+        "name": "xAI",
+        "kind": "plan",
+        "subscription": true,
+        "methods": [
+          { "kind": "key", "label": "Manually enter API Key" },
+          { "kind": "plan", "id": "device", "label": "SuperGrok Subscription" }
+        ],
+        "keyUrl": "https://console.x.ai",
+        "connected": false
+      },
+      {
+        "id": "zai-coding-plan",
+        "name": "Z.AI Coding Plan",
+        "kind": "key",
+        "subscription": true,
+        "methods": [{ "kind": "key", "label": "API key" }],
+        "keyUrl": "https://z.ai/manage-apikey/apikey-list",
+        "connected": false
+      }
+    ]
+  },
+  "settings.integrations.setKey": {
+    "ok": true,
+    "models": [
+      { "id": "deepseek-flash", "name": "DeepSeek V4.1 Flash" },
+      { "id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro" }
+    ],
+    "model": "deepseek-v4-pro",
+    "fastModel": "deepseek-flash"
+  },
+  "settings.localServers.detect": {
+    "servers": [
+      {
+        "kind": "ollama",
+        "name": "Ollama",
+        "url": "http://127.0.0.1:11434",
+        "models": ["qwen3.5:9b", "gemma4:12b"]
       }
     ]
   },

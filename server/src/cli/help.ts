@@ -76,17 +76,29 @@ export const COMMANDS: Record<string, CommandHelp> = {
       "krewbot secret set composio      (your Composio project's API key: apps via Composio in Connections)",
       "krewbot secret set metrics-token (the bearer token for telemetry.metrics.url, if it needs one)",
       "krewbot secret set model-server-key (the key for localModel.url, if your model server needs one)",
+      "krewbot secret set provider-key --provider <id> [--model <model>]",
+      "                                 (another provider OpenCode offers, from krewbot providers: the key is",
+      "                                 checked with a tiny request, OpenCode keeps it, and it becomes the model)",
       "It asks for the value (hidden); piped, it reads it from stdin. Secrets never go in settings.json.",
       "model-token uses the provider in settings.json; without one, give --provider (claude-subscription,",
       "anthropic, openai, openrouter, google), or it's told from the token's form where that's clear.",
     ],
   },
   "sign-in": {
-    summary: "connect a ChatGPT Plus or Pro plan as the model (it has no token to paste)",
+    summary: "connect a ChatGPT plan, or another plan OpenCode signs in to, as the model (no token to paste)",
     usage: [
       "krewbot sign-in chatgpt",
-      "Prints a link and a code: open the link on any device, sign in to ChatGPT and enter the code. It waits until",
-      "that's done (up to 15 minutes), then the plan is the model.",
+      "krewbot sign-in <provider> [--method <id>]   a plan from krewbot providers (xai, github-copilot, poe…)",
+      "Prints a link (and a code to enter there, or asks for the code the page shows): open the link on any device",
+      "and sign in. It waits until that's done (up to 15 minutes), then the plan is the model.",
+    ],
+  },
+  providers: {
+    summary: "the other providers OpenCode can connect (plans to sign in to, API keys)",
+    usage: [
+      "krewbot providers [<text>]",
+      "Each provider's id, name, how it connects (plan: krewbot sign-in <id>; key: krewbot secret set provider-key",
+      "--provider <id>) and where to get a key. <text> keeps those whose id or name has it.",
     ],
   },
   passcode: {

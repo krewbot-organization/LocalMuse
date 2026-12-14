@@ -77,6 +77,7 @@ import { Metrics } from "./telemetry/metrics.ts";
 import { Usage } from "./telemetry/usage.ts";
 import { SubscriptionSignIn } from "./runtime/sign-in.ts";
 import { SignInDetector } from "./runtime/detect-sign-ins.ts";
+import { detectLocalServers, Integrations, type LocalServer } from "./runtime/integrations.ts";
 import {
   friendSessionProfile,
   fullAccessClosedEdits,
@@ -430,6 +431,10 @@ export interface Services {
   signIn: SubscriptionSignIn;
   /** The sign-ins KrewBot holds, and Claude Code's and Codex's on this Mac (runtime/detect-sign-ins.ts). */
   signInDetector: SignInDetector;
+  /** "More options": OpenCode's other providers (runtime/integrations.ts). */
+  integrations: Integrations;
+  /** Ollama and LM Studio running on this machine (runtime/integrations.ts). */
+  detectLocalServers(): Promise<LocalServer[]>;
   forgetChatGPTSignIn(): void;
   /** When the server next has work, and what's running. */
   clock: WakeClock;
@@ -1412,6 +1417,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     executable: opencodeExecutable,
     skillsPath: skills.exposedSkillsDir,
     provider: () => settings.model.provider,
+    integration: () => settings.model.integration,
     fastModel: () => settings.model.fastModel,
     localContext: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
     coreOnly,
@@ -1567,8 +1573,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ),
     signIn: new SubscriptionSignIn({
       claudeExecutable: engineBinaries.claude,
-      chatgpt: { start: (method) => opencode.startSignIn("openai", method), reload: () => opencode.reloadWhenIdle() },
-      save: (provider, token, model) => settings.setModel(provider, token, model ? { model } : {}),
+      opencode: { start: (integration, methods) => opencode.startSignIn(integration, methods), reload: () => opencode.reloadWhenIdle() },
+      save: (provider, token, model, integration) => settings.setModel(provider, token, { ...(model ? { model } : {}), integration }),
       open: (url) => void Bun.spawn(["/usr/bin/open", url], { stdout: "ignore", stderr: "ignore" }),
       hold: (reason) => clock.hold(reason),
     }),
@@ -1583,6 +1589,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
       },
     }),
     forgetChatGPTSignIn: () => opencode.forgetSignIn("openai"),
+    integrations: new Integrations({
+      integrations: () => opencode.integrations(),
+      connectKey: (id, key, probe) => opencode.connectKey(id, key, probe),
+      signedInModels: (id) => opencode.signedInModels(id),
+      docs: () => services.modelCatalog.providerDocs(),
+    }),
+    detectLocalServers: () => detectLocalServers(),
     info: () => serverInfo(),
     pairingLink: (code, expiresAt) => pairingLink(code, expiresAt),
     relayRoute: (opts) => relayRoute(opts),
@@ -2229,7 +2242,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     hasTavilyKey: () => settings.hasTavilyKey,
     tavilyUrl: opts.tavilyUrl,
     ...(opts.exaUrl ? { exaUrl: opts.exaUrl } : {}),
-    chatgptSignIn: async () => (await opencode.signIns())[0]?.value,
+    chatgptSignIn: async () => {
+      const v = (await opencode.signIns())[0]?.value;
+      return v?.type === "oauth" ? v : undefined;
+    },
   });
   // The tools that answer with a picture aren't offered to a model on this Mac that reads text only.
   const pictureTools = new Set(["browser_screenshot", "mac_window_screenshot"]);
@@ -2553,6 +2569,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ...(settingsFile.value.gateway?.publicUrl ? { gatewayUrl: settingsFile.value.gateway.publicUrl } : {}),
       model: {
         ...(model.provider ? { provider: model.provider } : {}),
+        ...(model.integration ? { integration: model.integration } : {}),
         ...(model.model ? { model: model.model } : {}),
         ...(model.fastModel ? { fastModel: model.fastModel } : {}),
         ...(model.voiceModel ? { voiceModel: model.voiceModel } : {}),

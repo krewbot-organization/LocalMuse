@@ -413,6 +413,12 @@
   "settings.listModels": {
     "provider": "opencode-free"
   },
+  "settings.integrations.list": {},
+  "settings.integrations.setKey": {
+    "integration": "deepseek",
+    "key": "sk-example-deepseek-key"
+  },
+  "settings.localServers.detect": {},
   "settings.modelHosting": {
     "provider": "openrouter",
     "model": "deepseek/deepseek-chat-v3.1"

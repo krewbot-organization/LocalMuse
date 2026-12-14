@@ -194,6 +194,9 @@ export const PROVIDER_IDS = [
   "mac-local",
   // "Your model server": an OpenAI-compatible server the person runs (Ollama, llama.cpp…), not on a hosted assistant.
   "model-server",
+  // Any other provider OpenCode offers (settings.json model.integration names it): a plan signed in through OpenCode, or
+  // an API key OpenCode keeps.
+  "opencode-integration",
 ] as const;
 export const ProviderId = Type.Union(PROVIDER_IDS.map((p) => Type.Literal(p)));
 export type ProviderId = (typeof PROVIDER_IDS)[number];
@@ -1466,6 +1469,9 @@ export const ServerInfo = Type.Object({
   ),
   model: Type.Object({
     provider: Type.Optional(ProviderId),
+    integration: Type.Optional(
+      Type.String({ description: "opencode-integration: the OpenCode integration in use (its id in settings.integrations.list)" }),
+    ),
     model: Type.Optional(Type.String()),
     fastModel: Type.Optional(Type.String()),
     voiceModel: Type.Optional(Type.String({ description: "What answers on a voice call (alpha voiceCalls); none: the chats' model" })),

@@ -1,4 +1,4 @@
-import { readdirSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { readdirSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { epochMs, LIMIT_WAIT_MS, limitFromOpenCode, limitMessage, type OpenCodeError } from "../model-limit.ts";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -8,7 +8,7 @@ import { readInside, writeInside } from "../../core/no-links.ts";
 import { logger } from "../../core/log.ts";
 import { lowPriority } from "../../core/low-priority.ts";
 import { krewbotCall, type NeutralCall } from "../../permissions/guard.ts";
-import { PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
+import { opencodeProviderOf, PROVIDERS, type ProviderId, type ProviderSpec } from "../providers.ts";
 import { WORKER_ARG } from "../../mcp/worker-arg.ts";
 import { DEFAULT_CONTEXT, localModelLimits } from "../local/models.ts";
 import { heldSink } from "../held-sink.ts";
@@ -101,6 +101,8 @@ export interface OpenCodeEngineOptions {
   executable?: string;
   /** The provider in Settings → Model (an API-key provider). */
   provider(): ProviderId | undefined;
+  /** opencode-integration: the OpenCode integration (and provider) in use. */
+  integration?(): string | undefined;
   /** Fast model for OpenCode's own small tasks (titles); falls back to the main model. */
   fastModel(): string | undefined;
   /** A model the person runs: tokens per chat (settings.json localModel.context). */
@@ -126,8 +128,8 @@ export interface OpenCodeEngineOptions {
 }
 
 type Credential = Awaited<ReturnType<OpenCodeClient["credential"]["list"]>>[number];
-/** A sign-in OpenCode keeps for an integration (the ChatGPT plan's), as the owner's process has it. */
-export type OwnerSignIn = Credential & { value: { type: "oauth" } };
+/** A sign-in or key OpenCode keeps for an integration (a ChatGPT plan's, another provider's), as the owner's process has it. */
+export type OwnerSignIn = Credential & { value: { type: "oauth" | "key" } };
 
 /**
  * Gives a process the owner's sign-ins with their current access token and no refresh token: only the owner's
@@ -138,15 +140,23 @@ export async function handOverSignIns(owner: OwnerSignIn[], to: OpenCodeClient):
   const have = await to.credential.list();
   for (const c of owner) {
     const had = have.find((h) => h.id === c.id);
-    if (had?.value.type === "oauth" && had.value.access === c.value.access && had.value.refresh === "") continue;
+    if (had?.value.type === "oauth" && c.value.type === "oauth" && had.value.access === c.value.access && had.value.refresh === "")
+      continue;
+    if (had?.value.type === "key" && c.value.type === "key" && had.value.key === c.value.key) continue;
     if (had) await to.credential.remove({ credentialID: c.id });
-    const { methodID, access, expires, metadata } = c.value;
-    await to.credential.create({
-      id: c.id,
-      integrationID: c.integrationID,
-      label: c.label,
-      value: { type: "oauth", methodID, access, expires, refresh: "", ...(metadata ? { metadata } : {}) },
-    });
+    // A key has nothing to renew: it goes over as it is.
+    const value: OwnerSignIn["value"] =
+      c.value.type === "key"
+        ? c.value
+        : (({ methodID, access, expires, metadata }) => ({
+            type: "oauth" as const,
+            methodID,
+            access,
+            expires,
+            refresh: "",
+            ...(metadata ? { metadata } : {}),
+          }))(c.value);
+    await to.credential.create({ id: c.id, integrationID: c.integrationID, label: c.label, value });
   }
   // Signed out (or switched) on the owner's side: gone here too.
   for (const h of have) if (!owner.some((c) => c.id === h.id)) await to.credential.remove({ credentialID: h.id });
@@ -418,7 +428,7 @@ export class OpenCodeEngine implements ModelRuntime {
   private async turnOn(first: Running, req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
     let oc = first;
     const provider = PROVIDERS[this.opts.provider()!];
-    const model = { providerID: provider.opencodeProvider!, id: req.model ?? provider.defaultModel! };
+    const model = { providerID: this.providerId()!, id: req.model ?? provider.defaultModel! };
 
     // A chat's session from before (OpenCode 2 copies OpenCode 1's sessions on its first start). One that isn't
     // there starts afresh; the turn runner then seeds it with the chat's history.
@@ -800,6 +810,12 @@ export class OpenCodeEngine implements ModelRuntime {
     this.bridge = undefined;
   }
 
+  /** OpenCode's id for the provider in use (an integration's own for opencode-integration). */
+  private providerId(): string | undefined {
+    const p = this.opts.provider();
+    return p ? opencodeProviderOf(p, this.opts.integration?.()) : undefined;
+  }
+
   // ---- process ----
 
   private async ensureRunning(req: TurnRequest, sink?: TurnSink): Promise<Running> {
@@ -841,7 +857,7 @@ export class OpenCodeEngine implements ModelRuntime {
 
   private config(req: TurnRequest) {
     const provider = PROVIDERS[this.opts.provider()!];
-    const id = provider.opencodeProvider!;
+    const id = this.providerId()!;
     const model = req.model ?? provider.defaultModel!;
     // The turn's model isn't the fallback: the small model is the process's, the same for every turn.
     const fast = this.opts.fastModel() ?? provider.defaultFastModel ?? provider.defaultModel!;
@@ -885,8 +901,7 @@ export class OpenCodeEngine implements ModelRuntime {
   }
 
   /** OpenCode's environment: its state in KrewBot's folders, and nothing of the user's own OpenCode setup. */
-  private env(config: object, password: string): Record<string, string> {
-    const s = this.opts.stateDir;
+  private env(config: object, password: string, s = this.opts.stateDir): Record<string, string> {
     return {
       ...pick("PATH", "HOME", "LANG", "TMPDIR", "USER", "SHELL"),
       XDG_CONFIG_HOME: join(s, "config"),
@@ -954,7 +969,7 @@ export class OpenCodeEngine implements ModelRuntime {
       KREWBOT_BRIDGE: this.bridgeUrl(),
       KREWBOT_BRIDGE_SECRET: this.bridgeSecret,
       KREWBOT_GUARD_TOKEN: guardToken,
-      KREWBOT_OPENCODE_PROVIDER: PROVIDERS[this.opts.provider()!]?.opencodeProvider ?? "",
+      KREWBOT_OPENCODE_PROVIDER: this.providerId() ?? "",
     };
     const { proc, port, client } = await this.serve(cmd, cwd, env, password, true);
     // On its first start, OpenCode 2 copies OpenCode 1's sessions in the background: wait for it, so a chat's
@@ -980,12 +995,15 @@ export class OpenCodeEngine implements ModelRuntime {
 
   // ---- sign-ins (ChatGPT plans) ----
 
-  /** A short-lived OpenCode with the engine's own state folders (so a sign-in it saves is the one the engine reads). */
-  private async helper<T>(use: (client: OpenCodeClient, stop: () => void) => Promise<T>): Promise<T> {
+  /**
+   * A short-lived OpenCode with the engine's own state folders (so a sign-in it saves is the one the engine reads), or
+   * with `stateDir`'s.
+   */
+  private async helper<T>(use: (client: OpenCodeClient, stop: () => void) => Promise<T>, stateDir?: string): Promise<T> {
     const password = randomToken(24);
     const config = { $schema: "https://opencode.ai/config.json", autoupdate: false, share: "disabled" };
     // OpenCode doesn't open a browser: the person's device does (the app opens the link we return).
-    const env = { ...this.env(config, password), BROWSER: "/usr/bin/true" };
+    const env = { ...this.env(config, password, stateDir), BROWSER: "/usr/bin/true" };
     const { proc, client } = await this.serve([this.executable], this.opts.runDir, env, password, false);
     const stop = () => proc.kill();
     try {
@@ -997,18 +1015,21 @@ export class OpenCodeEngine implements ModelRuntime {
   }
 
   /**
-   * OpenCode's own sign-in for one of its integrations (`openai`: ChatGPT Plus/Pro). Runs in a short-lived
-   * OpenCode with no workspace, MCP or guard (it runs no turn). `method` picks OpenCode's sign-in by its label
-   * (/browser/ or /headless/). `finished` settles when the person has signed in, with the models OpenCode then
-   * offers; `stop` gives up.
+   * OpenCode's own sign-in for one of its integrations (`openai`: ChatGPT Plus/Pro; `xai`: SuperGrok…). Runs in a
+   * short-lived OpenCode with no workspace, MCP or guard (it runs no turn). `methods` pick OpenCode's sign-in, the first
+   * that matches one's label or id (/^Sign in with ChatGPT$/, then /browser/…); none: its first. `finished` settles
+   * when the person has signed in, with the models OpenCode then offers; `paste` gives the code its page showed, when
+   * it shows one (`canPaste`); `stop` gives up.
    */
   async startSignIn(
     providerId: string,
-    method: RegExp,
+    methods: RegExp[] = [],
   ): Promise<{
     url: string;
     instructions: string;
-    finished: Promise<{ models: string[]; defaultModel?: string }>;
+    canPaste: boolean;
+    paste(code: string): Promise<void>;
+    finished: Promise<{ models: IntegrationModel[] }>;
     stop(): void;
   }> {
     return this.helper(async (client, stop) => {
@@ -1016,14 +1037,21 @@ export class OpenCodeEngine implements ModelRuntime {
       const location = { directory: this.opts.runDir };
       await client.plugin.list({ location });
       // Its sign-in methods register a moment after the workspace loads.
-      let chosen: Awaited<ReturnType<typeof client.integration.list>>["data"][number]["methods"][number] | undefined;
+      type OAuth = Extract<Awaited<ReturnType<typeof client.integration.list>>["data"][number]["methods"][number], { type: "oauth" }>;
+      let chosen: OAuth | undefined;
       for (const deadline = Date.now() + 15_000; !chosen && Date.now() < deadline;) {
-        const integration = (await client.integration.list({ location })).data.find((i) => i.id === providerId);
-        chosen = integration?.methods.find((m) => m.type === "oauth" && method.test(m.label));
+        const all = (await client.integration.list({ location })).data;
+        const integration = all.find((i) => i.id === providerId);
+        // Its catalog is there from the start (only plugins' sign-ins come later): one it doesn't have, it never will.
+        if (!integration && all.length) throw new Error(`OpenCode has no provider "${providerId}".`);
+        const oauth = (integration?.methods ?? []).filter((m): m is OAuth => m.type === "oauth");
+        chosen = methods.length ? methods.map((re) => oauth.find((m) => re.test(m.label) || re.test(m.id))).find(Boolean) : oauth[0];
         if (!chosen) await Bun.sleep(250);
       }
-      if (!chosen || chosen.type !== "oauth") throw new Error(`this OpenCode has no ${method} sign-in for ${providerId}`);
+      if (!chosen) throw new Error(`this OpenCode has no ${methods.join(" or ") || "sign-in"} for ${providerId}`);
       const attempt = (await client.integration.oauth.connect({ integrationID: providerId, methodID: chosen.id, location })).data;
+      const paste = async (code: string) =>
+        void (await client.integration.oauth.complete({ integrationID: providerId, attemptID: attempt.attemptID, location, code }));
       const finished = (async () => {
         // OpenCode finishes the sign-in itself (its callback, or polling with the device code); we watch for it.
         for (;;) {
@@ -1035,10 +1063,10 @@ export class OpenCodeEngine implements ModelRuntime {
         }
         const models = (await client.model.list({ location })).data
           .filter((m) => m.providerID === providerId && m.enabled)
-          .map((m) => m.id);
+          .map((m) => ({ id: m.id, name: m.name || m.id, released: m.time.released }));
         return { models };
       })().finally(stop);
-      return { url: attempt.url, instructions: attempt.instructions, finished, stop };
+      return { url: attempt.url, instructions: attempt.instructions, canPaste: !!attempt.paste, paste, finished, stop };
     });
   }
 
@@ -1050,9 +1078,12 @@ export class OpenCodeEngine implements ModelRuntime {
     const id = this.opts.provider();
     const provider = id ? PROVIDERS[id] : undefined;
     if (!provider?.signIn || provider.engine !== "opencode") return [];
+    const integration = this.providerId();
+    // A ChatGPT plan's sign-in; any other integration's sign-in or key.
+    const kinds = provider.signIn === "opencode" ? ["oauth", "key"] : ["oauth"];
     const read = async (client: OpenCodeClient) =>
       (await client.credential.list()).filter(
-        (c): c is OwnerSignIn => c.integrationID === provider.opencodeProvider && c.active && c.value.type === "oauth",
+        (c): c is OwnerSignIn => c.integrationID === integration && c.active && kinds.includes(c.value.type),
       );
     const oc = this.running;
     if (oc && oc.proc.exitCode === null) return read(oc.client);
@@ -1080,8 +1111,7 @@ export class OpenCodeEngine implements ModelRuntime {
     const location = { directory: this.opts.runDir };
     const oc = this.running;
     const current = this.opts.provider();
-    if (oc && oc.proc.exitCode === null && current && PROVIDERS[current]?.opencodeProvider === providerId)
-      return pick((await oc.client.model.list()).data);
+    if (oc && oc.proc.exitCode === null && current && this.providerId() === providerId) return pick((await oc.client.model.list()).data);
     return this.helper(async (client, stop) => {
       try {
         // Integrations come with a workspace's plugins (as in startSignIn).
@@ -1108,6 +1138,68 @@ export class OpenCodeEngine implements ModelRuntime {
     } catch (err) {
       log.warn("couldn't forget OpenCode's sign-in", { provider: providerId, error: String(err) });
     }
+  }
+
+  /**
+   * OpenCode's integrations (every provider it can connect, with their sign-ins and key methods) and the ones it holds
+   * a key or sign-in for, from a short-lived OpenCode (the running one's workspace isn't touched).
+   */
+  async integrations(): Promise<{ list: OpenCodeIntegration[]; connected: string[] }> {
+    const location = { directory: this.opts.runDir };
+    return this.helper(async (client, stop) => {
+      try {
+        // Integrations come with a workspace's plugins (as in startSignIn); their sign-ins register a moment later.
+        await client.plugin.list({ location });
+        let list = (await client.integration.list({ location })).data;
+        for (let i = 0; i < 20 && !list.some((x) => x.methods.some((m) => m.type === "oauth")); i++) {
+          await Bun.sleep(250);
+          list = (await client.integration.list({ location })).data;
+        }
+        return { list, connected: [...new Set((await client.credential.list()).map((c) => c.integrationID))] };
+      } finally {
+        stop();
+      }
+    });
+  }
+
+  /**
+   * An API key for an integration: tried first in a throwaway OpenCode of its own (so a refused key is never kept)
+   * with a tiny request on the model `probe` picks, then kept by the engine's, in place of any key or sign-in it held
+   * for that integration. The models it offers with it, or why the key didn't work.
+   */
+  async connectKey(
+    integration: string,
+    key: string,
+    probe: (models: IntegrationModel[]) => string,
+  ): Promise<{ ok: true; models: IntegrationModel[] } | { ok: false; error: string }> {
+    const location = { directory: this.opts.runDir };
+    const scratch = mkdtempSync(join(this.opts.runDir, "opencode-key-"));
+    const tried = await this.helper(async (client, stop) => {
+      try {
+        await client.plugin.list({ location });
+        await client.integration.connect.key({ integrationID: integration, key, location });
+        const models = toolModels((await client.model.list({ location })).data, integration);
+        if (!models.length) return { ok: false as const, error: "OpenCode offers no model of this provider that can use tools." };
+        await client.experimental.generate.text({ prompt: "Reply with OK.", model: { id: probe(models), providerID: integration } });
+        return { ok: true as const, models };
+      } catch (err) {
+        return { ok: false as const, error: keyError(err) };
+      } finally {
+        stop();
+      }
+    }, scratch).finally(() => rmSync(scratch, { recursive: true, force: true }));
+    if (!tried.ok) return tried;
+    await this.helper(async (client, stop) => {
+      try {
+        for (const c of await client.credential.list())
+          if (c.integrationID === integration) await client.credential.remove({ credentialID: c.id });
+        await client.integration.connect.key({ integrationID: integration, key, location });
+      } finally {
+        stop();
+      }
+    });
+    await this.reloadWhenIdle();
+    return tried;
   }
 
   /** Restarts OpenCode before its next turn, so it reads a new sign-in (not while a turn runs). */
@@ -1647,6 +1739,30 @@ export function distinctNames(models: Array<{ id: string; name: string }>): Arra
 }
 
 /** Find the platform opencode binary installed by the @opencode/cli package. */
+/** One of an integration's models, as the model picker shows it. */
+export interface IntegrationModel {
+  id: string;
+  name: string;
+  /** When it came out (ms), for picking a default. */
+  released: number;
+}
+export type OpenCodeIntegration = Awaited<ReturnType<OpenCodeClient["integration"]["list"]>>["data"][number];
+
+/** A provider's models that take tools and aren't deprecated (KrewBot's agent needs tools), as signedInModels. */
+function toolModels(data: Awaited<ReturnType<OpenCodeClient["model"]["list"]>>["data"], providerId: string): IntegrationModel[] {
+  return data
+    .filter((m) => m.providerID === providerId && m.enabled && m.capabilities.tools && m.status !== "deprecated")
+    .map((m) => ({ id: m.id, name: m.name || m.id, released: m.time.released }));
+}
+
+/** Why a key didn't work, in plain words: OpenCode's provider error ("Authentication Fails, Your api key: ****3456 is invalid"). */
+export function keyError(err: unknown): string {
+  const e = err as { reason?: string; status?: number; message?: string } | undefined;
+  if (e?.reason === "authentication" || e?.status === 401 || e?.status === 403)
+    return `The provider refused the key${e.message ? `: ${e.message.slice(0, 300)}` : "."}`;
+  return `The provider didn't answer: ${describeError(err).slice(0, 300)}`;
+}
+
 export function findOpenCodeBinary(): string {
   if (process.env.KREWBOT_OPENCODE_BIN) return process.env.KREWBOT_OPENCODE_BIN;
   const require = createRequire(import.meta.url);

@@ -1006,6 +1006,8 @@ public struct ServerInfo: Codable, Hashable, Sendable {
     public struct Model: Codable, Hashable, Sendable {
         /// A `ProviderId` ("claude-subscription", "anthropic", …); kept as a string so newer providers decode.
         public var provider: String?
+        /// opencode-integration: the OpenCode provider in use (an `OpenCodeIntegration` id).
+        public var integration: String?
         public var model: String?
         public var fastModel: String?
         /// What answers on a voice call (alpha voiceCalls); nil: the chats' model.

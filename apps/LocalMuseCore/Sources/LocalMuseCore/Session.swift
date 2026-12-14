@@ -2080,16 +2080,27 @@ public final class Session {
         onErased?()
     }
     public func setModel(_ provider: ModelProvider = .claudeSubscription, token: String?, model: String? = nil, fastModel: String? = nil,
-                         voiceModel: String? = nil) async throws {
-        info = try await conn().setModel(provider, token: token, model: model, fastModel: fastModel, voiceModel: voiceModel, passcode: nil)
+                         voiceModel: String? = nil, integration: String? = nil) async throws {
+        info = try await conn().setModel(provider, token: token, model: model, fastModel: fastModel, voiceModel: voiceModel,
+                                         integration: integration, passcode: nil)
     }
+    /// "More options": the other providers OpenCode can connect. Throws on a server from before them.
+    public func integrations() async throws -> [OpenCodeIntegration] { try await conn().integrations() }
+    /// Checks a key for an integration; when `ok`, OpenCode keeps it and `setModel(.opencodeIntegration, …)` uses it.
+    public func setIntegrationKey(_ integration: String, key: String) async throws -> IntegrationKeyResult {
+        try await conn().setIntegrationKey(integration, key: key)
+    }
+    /// A connected integration's models for the picker; none when it can't be reached.
+    public func listModels(integration: String) async -> [CatalogModel] { (try? await conn().listModels(integration: integration)) ?? [] }
+    /// Ollama and LM Studio running on the server's machine; none on a server from before it or on no answer.
+    public func detectLocalServers() async -> [LocalModelServer] { (try? await conn().detectLocalServers()) ?? [] }
 
     // MARK: - The passcode (design §17)
 
     // "Sign in with Claude" / "Sign in with ChatGPT" (settings.signIn.*). On the Mac running KrewBot its browser
     // opens; elsewhere the person finishes on this device with the link and a code.
-    public func signInStart(_ provider: ModelProvider) async throws -> SignInStarted {
-        try await conn().signInStart(provider, here: thisDeviceIsHost, passcode: nil)
+    public func signInStart(_ provider: ModelProvider, integration: String? = nil, method: String? = nil) async throws -> SignInStarted {
+        try await conn().signInStart(provider, here: thisDeviceIsHost, integration: integration, method: method, passcode: nil)
     }
     /// What the first run says under Claude and ChatGPT; nothing from a server from before it (or on no answer).
     public func signInsFound() async -> SignInsFound { (try? await conn().signInDetect()) ?? SignInsFound() }

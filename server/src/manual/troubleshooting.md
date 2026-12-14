@@ -4,6 +4,9 @@ Start with **krewbot_status**.
 
 - **The model's status is "needs_replacing":** the provider refused the token. Ask for a new one with
   request_secret (kind `model-token`, same provider).
+- **The provider refuses on `opencode-integration`** (another provider OpenCode connects: `model.integration`): its
+  key or sign-in is OpenCode's, not a model token. The user adds a new key or signs in again in Settings → Model →
+  More options (or `krewbot secret set provider-key --provider <id>`, `krewbot sign-in <id>`).
 - **The model's status is "unknown":** it's set up, but no call has gone through since it changed. Try
   something small.
 - **"KrewBot on this Mac is missing a file it needs":** usually LocalMuse (KrewBot's old name) is still on

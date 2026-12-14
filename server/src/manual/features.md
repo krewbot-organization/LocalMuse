@@ -219,6 +219,7 @@ Connections**:
 
 With a Claude subscription it's Claude Code's built-in WebSearch (Anthropic takes that token only from Claude
 Code). Otherwise it's KrewBot's web_search, through the model provider's own search (Anthropic, OpenAI and
-Google API keys). OpenRouter, a ChatGPT plan and OpenCode's free models search with Exa, which needs no key.
+Google API keys). OpenRouter, a ChatGPT plan, OpenCode's free models and the other providers OpenCode connects
+(Settings → Model → More options) search with Exa, which needs no key.
 Tavily is the fallback when its key is set; don't ask for one unless search keeps failing. A Feed post about a page must use a URL from that turn's own search
 results, with either tool.

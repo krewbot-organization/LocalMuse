@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli, spawnCli } from "../support/cli.ts";
 import { SubscriptionSignIn } from "../../src/runtime/sign-in.ts";
+import { Integrations } from "../../src/runtime/integrations.ts";
 import { REAL_TOKEN, readSecrets, startTestServer, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
@@ -113,12 +114,12 @@ test("push set-key checks its flags before reading stdin", async () => {
 });
 
 test("sign-in chatgpt prints the page and the code, waits, and says when the plan is the model", async () => {
-  let finish!: (v: { models: string[]; defaultModel?: string }) => void;
+  let finish!: (v: { models: Array<{ id: string; name: string; released: number }> }) => void;
   const saved: unknown[] = [];
   const real = t.app.services.signIn;
   t.app.services.signIn = new SubscriptionSignIn({
     claudeExecutable: "/usr/bin/false",
-    chatgpt: {
+    opencode: {
       start: async () => ({
         url: "https://auth.openai.com/codex/device",
         instructions: "Enter code: ABCD-1234",
@@ -127,7 +128,7 @@ test("sign-in chatgpt prints the page and the code, waits, and says when the pla
       }),
       reload: async () => {},
     },
-    save: async (p, tok, model) => void saved.push([p, tok, model]),
+    save: async (p, tok, model, integration) => void saved.push([p, tok, model, integration]),
     open: () => {},
   });
   try {
@@ -141,14 +142,54 @@ test("sign-in chatgpt prints the page and the code, waits, and says when the pla
     }
     expect(out).toContain("https://auth.openai.com/codex/device");
     expect(out).toContain("ABCD-1234");
-    finish({ models: ["gpt-5.5"], defaultModel: "gpt-5.5" });
+    finish({ models: [{ id: "gpt-5.5", name: "GPT-5.5", released: 0 }] });
     for (let r = await reader.read(); !r.done; r = await reader.read()) out += new TextDecoder().decode(r.value);
     expect(await p.exited).toBe(0);
     expect(out).toContain("Signed in: the model is your ChatGPT plan (gpt-5.5).");
-    expect(saved).toEqual([["chatgpt-subscription", undefined, "gpt-5.5"]]);
+    expect(saved).toEqual([["chatgpt-subscription", undefined, "gpt-5.5", undefined]]);
     expect((await cli(t, ["sign-in", "claude"])).code).toBe(2);
   } finally {
     t.app.services.signIn = real;
+  }
+});
+
+test("providers lists OpenCode's others; secret set provider-key checks the key, and that provider is the model", async () => {
+  const kept = new Set<string>();
+  const real = t.app.services.integrations;
+  t.app.services.integrations = new Integrations({
+    integrations: async () => ({
+      list: [
+        { id: "deepseek", name: "DeepSeek", methods: [{ type: "key" }], connections: [] },
+        { id: "xai", name: "xAI", methods: [{ id: "device", type: "oauth", label: "SuperGrok Subscription" }], connections: [] },
+      ] as never,
+      connected: [...kept],
+    }),
+    connectKey: async (id, key) => {
+      if (key !== "sk-good-cli-key") return { ok: false, error: "The provider refused the key." };
+      kept.add(id);
+      return { ok: true, models: [{ id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", released: 1 }] };
+    },
+    signedInModels: async () => [],
+  });
+  try {
+    const list = await cli(t, ["providers"]);
+    expect(list.out).toMatch(/^deepseek\s+DeepSeek\s+key {2}https:\/\/platform\.deepseek\.com\/api_keys$/m);
+    expect(list.out).toMatch(/^xai\s+xAI\s+plan: krewbot sign-in xai/m);
+    expect((await cli(t, ["providers", "grok"])).out.trim()).toBe("None.");
+    expect((await cli(t, ["secret", "set", "provider-key"], "sk-good-cli-key\n")).code).toBe(2);
+    const bad = await cli(t, ["secret", "set", "provider-key", "--provider", "deepseek"], "sk-bad-cli-key\n");
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain("The provider refused the key.");
+    const good = await cli(t, ["secret", "set", "provider-key", "--provider", "deepseek"], "sk-good-cli-key\n");
+    expect(good.code).toBe(0);
+    expect(good.out).toContain("The key works. Model: deepseek deepseek-v4-pro");
+    expect(t.app.services.settings.file.value.model).toMatchObject({
+      provider: "opencode-integration",
+      integration: "deepseek",
+      model: "deepseek-v4-pro",
+    });
+  } finally {
+    t.app.services.integrations = real;
   }
 });
 

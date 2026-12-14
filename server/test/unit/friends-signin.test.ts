@@ -40,7 +40,7 @@ test("a separate OpenCode gets the owner's ChatGPT sign-in without its refresh t
   });
   const friend = owner.apartFor(join(root, "friends"));
   const signIns = await owner.signIns();
-  expect(signIns.map((c) => c.value.access)).toEqual(["access-1"]);
+  expect(signIns.map((c) => c.value.type === "oauth" && c.value.access)).toEqual(["access-1"]);
 
   await inside(friend, (client) => handOverSignIns(signIns, client));
   const there: any[] = await inside(friend, (client) => client.credential.list());
@@ -69,3 +69,27 @@ test("API keys and the free models have nothing to hand over", async () => {
     expect(await e.signIns()).toEqual([]);
   }
 });
+
+test("another OpenCode provider's key goes over as it is; only that provider's", async () => {
+  const owner = new OpenCodeEngine({
+    stateDir: join(root, "integration"),
+    runDir: join(root, "integration-run"),
+    pluginDir: join(root, "plugin"),
+    configDir: join(root, "opencode-config"),
+    provider: () => "opencode-integration",
+    integration: () => "deepseek",
+    fastModel: () => undefined,
+    mcpCatalogToken: "x",
+  });
+  await inside(owner, async (client) => {
+    // As OpenCode stores a key it was given.
+    await client.credential.create({ integrationID: "deepseek", label: "DeepSeek", value: { type: "key", key: "sk-test-deepseek-1" } });
+    await client.credential.create({ integrationID: "groq", label: "Groq", value: { type: "key", key: "gsk-test-groq-1" } });
+  });
+  const signIns = await owner.signIns();
+  expect(signIns.map((c) => [c.integrationID, c.value])).toEqual([["deepseek", { type: "key", key: "sk-test-deepseek-1" }]]);
+  const friend = owner.apartFor(join(root, "integration-friends"));
+  await inside(friend, (client) => handOverSignIns(signIns, client));
+  const there: any[] = await inside(friend, (client) => client.credential.list());
+  expect(there.map((c) => [c.integrationID, c.value.key])).toEqual([["deepseek", "sk-test-deepseek-1"]]);
+}, 60_000);

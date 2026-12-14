@@ -331,7 +331,7 @@ switch (command) {
     break;
   }
   case "secret": {
-    const names = ["model-token", "tavily-key", "composio", "metrics-token", "model-server-key"];
+    const names = ["model-token", "tavily-key", "composio", "metrics-token", "model-server-key", "provider-key"];
     if (args[0] !== "set" || !names.includes(args[1] ?? ""))
       fail(`Usage: krewbot secret set <${names.join("|")}>\n(krewbot secret --help says more)`, 2);
     const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
@@ -340,7 +340,10 @@ switch (command) {
       composio: "Composio API key (hidden): ",
       "metrics-token": "Metrics endpoint token (hidden): ",
       "model-server-key": "Model server key (hidden): ",
+      "provider-key": "API key (hidden): ",
     };
+    if (args[1] === "provider-key" && !flag("--provider"))
+      fail("Name the provider: krewbot secret set provider-key --provider <id> (krewbot providers lists them)", 2);
     const value = await readSecret(prompts[args[1]!] ?? "Token or API key (hidden): ");
     if (!value) fail(interactive() ? "Nothing typed; nothing saved." : "Nothing on stdin; nothing saved.", 2);
     const c = await localClient();
@@ -350,6 +353,21 @@ switch (command) {
       await c.call("settings.setMetricsToken", { token: value });
     } else if (args[1] === "composio") {
       await c.call("apps.setComposioKey", { key: value });
+    } else if (args[1] === "provider-key") {
+      const integration = flag("--provider")!;
+      const r = await c.call("settings.integrations.setKey", { integration, key: value });
+      if (!r.ok) fail(r.error ?? "The key didn't work.");
+      const model = flag("--model") ?? r.model;
+      await c.call("settings.setModel", {
+        provider: "opencode-integration",
+        integration,
+        ...(model ? { model } : {}),
+        ...(r.fastModel && !flag("--model") ? { fastModel: r.fastModel } : {}),
+      });
+      console.log(`The key works. Model: ${integration} ${model ?? ""} (of ${r.models.length}: ${r.models.map((m) => m.id).join(", ")}).`);
+      console.log("OpenCode keeps the key; it never goes in settings.json.");
+      c.close();
+      break;
     } else if (args[1] === "model-server-key") {
       const file = join(dirs.dataDir, "settings.json");
       const url = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as SettingsData).localModel?.url : undefined;
@@ -582,15 +600,29 @@ switch (command) {
     break;
   }
   case "sign-in": {
-    // A ChatGPT plan has no token to paste: OpenCode's device-code sign-in, finished on any device's browser.
-    if (args[0] !== "chatgpt") fail("Usage: krewbot sign-in chatgpt", 2);
+    // A plan has no token to paste: OpenCode's sign-in (ChatGPT's device code), finished on any device's browser.
+    // A Claude plan's token is pasted: krewbot secret set model-token.
+    if (!args[0] || args[0] === "claude")
+      fail("Usage: krewbot sign-in chatgpt|<provider> [--method <id>] (krewbot providers lists them)", 2);
+    const chatgpt = args[0] === "chatgpt";
+    const method = args.includes("--method") ? args[args.indexOf("--method") + 1] : undefined;
     const c = await localClient();
-    const started = await c.call("settings.signIn.start", { provider: "chatgpt-subscription", here: false });
+    const started = await c.call(
+      "settings.signIn.start",
+      chatgpt
+        ? { provider: "chatgpt-subscription", here: false }
+        : { provider: "opencode-integration", integration: args[0], here: false, ...(method ? { method } : {}) },
+    );
     let state = started.state;
+    const name = chatgpt ? "ChatGPT" : args[0];
     if (state.phase === "waiting") {
       console.log(
-        `Open ${state.url} on any device and sign in to ChatGPT${state.userCode ? `, then enter the code ${state.userCode}` : ""}.`,
+        `Open ${state.url} on any device and sign in to ${name}${state.userCode ? `, then enter the code ${state.userCode}` : ""}.`,
       );
+      if (state.canPasteCode && interactive()) {
+        const code = await readSecret("If the page shows a code, paste it here (or just wait): ");
+        if (code) state = (await c.call("settings.signIn.code", { id: started.id, code })).state;
+      }
       console.log("Waiting (up to 15 minutes)…");
     }
     while (state.phase === "waiting") {
@@ -599,7 +631,22 @@ switch (command) {
     }
     c.close();
     if (state.phase === "failed") fail(state.error);
-    console.log(`Signed in: the model is your ChatGPT plan${state.model ? ` (${state.model})` : ""}.`);
+    console.log(`Signed in: the model is your ${chatgpt ? "ChatGPT plan" : `${name} plan`}${state.model ? ` (${state.model})` : ""}.`);
+    break;
+  }
+  case "providers": {
+    const c = await localClient();
+    const { integrations } = await c.call("settings.integrations.list", {});
+    c.close();
+    const text = args[0]?.toLowerCase();
+    const shown = integrations.filter((i) => !text || i.id.includes(text) || i.name.toLowerCase().includes(text));
+    for (const i of shown) {
+      const how = i.builtIn ? `built in: ${i.builtIn}` : i.kind === "plan" ? `plan: krewbot sign-in ${i.id}` : "key";
+      console.log(
+        `${i.id.padEnd(28)} ${i.name.slice(0, 36).padEnd(36)} ${how}${i.connected ? " (connected)" : ""}${i.keyUrl ? `  ${i.keyUrl}` : ""}`,
+      );
+    }
+    if (!shown.length) console.log("None.");
     break;
   }
   case "finish-setup": {
