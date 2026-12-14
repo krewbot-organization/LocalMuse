@@ -3045,7 +3045,8 @@ the assistant. Apart from sharing conversations: numbers only, and on whatever t
   (by engine, model and kind), `krewbot.chat.context` (by chat id, for at most 100 chats used in the last hour; reported fresh each push, so
   a chat no longer used drops out),
   `krewbot.chat.compact_at` (per chat, as above), `krewbot.compactions` and the context before each, `krewbot.turns` and
-  `krewbot.turn.duration` (by engine and result). Every series carries the assistant id; never a chat's title
+  `krewbot.turn.duration` (by engine and result), and `krewbot.onboarding` (by step, result and provider or
+  permission: sign-ins started and how they ended, setup's model check, macOS permission cards asked and granted). Every series carries the assistant id; never a chat's title
   or content. Only the user sets the URL: the assistant can't (`forbiddenChanges`). Without a URL nothing is
   read for it; a failing endpoint is logged when it starts failing and when it works again, and stopping waits
   at most 2 s for the last push.
