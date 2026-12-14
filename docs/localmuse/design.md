@@ -2178,13 +2178,18 @@ Messages and container behaviour:
   up." to the main chat and the assistant writes a greeting; that reply is the model check, so a key that
   doesn't work returns to the model screen with the reason. Servers that already had a model count as
   set up.
-  The AI is chosen from one list (2026-12-14): Claude and ChatGPT (plans), Gemini (a key), the free models and
-  Run on this Mac where it can run, with the other keys and your model server under More options (searchable).
-  Picking a row opens its sign-in or fields in it; Continue finishes, so the share box under the list counts on
-  every row. A plan's row says when KrewBot already holds it (Connected, with Reconnect), or, on the Mac that
-  runs the server, what's signed in there already (`settings.signIn.detect`: Claude Code's `claude auth status`
-  and `codex login status`, asked of the programs themselves, never their files or the Keychain). Signing in is
-  still KrewBot's own.
+  The AI is chosen in two steps (2026-12-14). "Choose your AI": Use free models, Use my AI subscription and Run on
+  this Mac (where it can run), with the share box. "Connect your plan": Claude and ChatGPT (plans) and Gemini (a key,
+  with its free tier), one Connect button (Next once KrewBot holds it), and More providers (searchable) for the other
+  keys and your model server. A plan's row says when KrewBot already holds it (Connected, with Reconnect), or, on
+  the Mac that runs the server, what's signed in there already (`settings.signIn.detect`: Claude Code's
+  `claude auth status` and `codex login status`, asked of the programs themselves, never their files or the
+  Keychain). Signing in is still KrewBot's own.
+  A key asks for nothing but the key: its models are picked from the provider's live list, the newest of its middle
+  tier for chats (Anthropic's Opus, OpenAI's Sol; Gemini's best in its free tier, Hydrogen) and of its cheapest for
+  check-ins, and changed in Settings → Model from a menu (OpenRouter's hundreds are searched). Before a key is
+  saved the provider is asked once with it (its model list; OpenRouter's key page): a clear refusal (401, 403,
+  Google's 400) stops it with "<provider> refused this key"; no answer saves it as before.
 - **Guided setup (approved 2026-11-08):** after the greeting the assistant walks through the optional
   setup as a conversation, one step at a time: mail and calendar, the iPhone, Messages on the Mac, web
   search. It asks, waits, and shows that step's card only on a yes (`offer_setup`, whose
