@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.23](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.22...v1.2.23) (2026-12-14)
+
+
+### Bug Fixes
+
+* release the open-chat hold when OpenCode never takes the chat ([#184](https://github.com/krewbot-organization/LocalMuse/issues/184)) ([ae4dcd3](https://github.com/krewbot-organization/LocalMuse/commit/ae4dcd3833e81eea27110059059348f4af0ef923))
+
 ## [1.2.22](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.21...v1.2.22) (2026-12-14)
 
 
