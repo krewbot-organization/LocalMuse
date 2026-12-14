@@ -74,7 +74,17 @@ private final class NoUsageRedirects: NSObject, URLSessionTaskDelegate {
 
 @MainActor
 public final class ClientUsage {
-    public static let shared = ClientUsage()
+    // A seeded UI test must never change the real device's sharing preference or identity.
+    nonisolated public static var preferences: UserDefaults {
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        if env["KREWBOT_UI_TEST_SERVER"] != nil, let id = env["KREWBOT_UI_TEST_USAGE"], UUID(uuidString: id) != nil {
+            return UserDefaults(suiteName: "UsageTest." + id)!
+        }
+        #endif
+        return .standard
+    }
+    public static let shared = ClientUsage(defaults: preferences)
     nonisolated public static let preference = "clientUsageEnabled"
     private let storage = "clientUsageLocalV1"
     private let defaults: UserDefaults

@@ -57,6 +57,13 @@ extension ClientUsage {
         guard !Task.isCancelled else { return }
         guard let session else { select(nil); return }
         let owner = ObjectIdentifier(session)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_SERVER"] != nil,
+           ProcessInfo.processInfo.environment["KREWBOT_UI_TEST_USAGE"] != nil {
+            select(owner)
+            return
+        }
+        #endif
         if session.credentials.relay != nil { select(owner); return }
         select(nil)
         guard session.thisDeviceIsHost, session.isConnected else { return }

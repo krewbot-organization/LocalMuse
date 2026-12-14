@@ -7,7 +7,31 @@ final class PhoneUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app = try launchApp()
+        app = try launchApp(asPhone: name.contains("testUsagePrivacy"))
+    }
+
+    func testUsagePrivacy() {
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_USAGE"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.staticTexts["App usage privacy"].waitForExistence(timeout: 20))
+        attachSettled(app, "usage-notice")
+        app.buttons["Turn off"].firstMatch.tap()
+        app.waitUntilGone("App usage privacy")
+        app.phoneSettings()
+        settingsCategory("privacy")
+        let toggle = app.descendants(matching: .any)["privacy.clientUsage"].firstMatch
+        for _ in 0..<8 {
+            if toggle.exists && toggle.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        attachSettled(app, "usage-off")
+        let before = String(describing: toggle.value)
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertNotEqual(String(describing: toggle.value), before)
+        attachSettled(app, "usage-on")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
     }
 
     override func tearDown() {

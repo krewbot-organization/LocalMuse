@@ -240,7 +240,7 @@ struct SettingsPageView: View {
     let page: SettingsPage
     var modeSwitch: ModeSwitch?
     @Environment(\.appUpdate) private var appUpdate
-    @AppStorage(ClientUsage.preference) private var reportUsage = true
+    @AppStorage(ClientUsage.preference, store: ClientUsage.preferences) private var reportUsage = true
     @State private var confirmMode = false
     /// The server this (self-built) Mac runs has joined the relay (by email): its footer then needn't say Tailscale is the only way.
     @State private var serverJoinedRelay: Bool?

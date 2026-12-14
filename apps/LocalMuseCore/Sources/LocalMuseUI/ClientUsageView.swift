@@ -11,8 +11,8 @@ import UIKit
 private struct UsageLifecycle: ViewModifier {
     @Environment(\.scenePhase) private var phase
     let session: Session?
-    @AppStorage("clientUsageNoticeSeen") private var noticeSeen = false
-    @AppStorage(ClientUsage.preference) private var reporting = true
+    @AppStorage("clientUsageNoticeSeen", store: ClientUsage.preferences) private var noticeSeen = false
+    @AppStorage(ClientUsage.preference, store: ClientUsage.preferences) private var reporting = true
     @State private var eligible = false
     #if os(macOS)
     @State private var monitor: Any?

@@ -19,7 +19,7 @@ Eligibility comes from local relay credentials, including local connections, or 
 status for the Mac running its own assistant. No user messages, names, email, account, relay, server,
 device, chat or message identifiers go into the JSON. No feature events, individual action times, model
 names, token counts, screen dimensions or disk sizes are reported. Networking necessarily exposes the
-source address to the provider. The Worker uses it transiently for rate limiting and omits it from D1.
+source address to the provider. The service uses it transiently for rate limiting and excludes it from usage reports.
 
 ## Measurement
 
@@ -43,7 +43,7 @@ source address to the provider. The Worker uses it transiently for rate limiting
 
 The XcodeGen build setting `KREWBOT_CLIENT_USAGE_URL` supplies the full HTTPS endpoint ending in
 `/v1/daily`. Leaving it unset keeps uploads off. Local counters can still be inspected with synthetic
-data. Use the separate usage Worker in the telemetry repository. Never point it at trace ingestion.
+data. Use only a test endpoint for the daily usage protocol.
 The user defaults queue retains today and six previous UTC dates. A running eligible app attempts
 changed snapshots after six hours and retries failures after an hour. No background wake is requested.
 
