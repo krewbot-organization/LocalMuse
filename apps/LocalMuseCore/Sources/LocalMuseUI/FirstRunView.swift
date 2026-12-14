@@ -38,15 +38,17 @@ public struct FirstRunView: View {
     private var compact: Bool { false }
     #endif
 
-    enum Step { case name, choose }
+    /// The name, then how it thinks (free, a plan, this Mac), then, for a plan, which one ("Connect your plan").
+    enum Step { case name, choose, plan }
 
-    /// The row picked in the list: a plan's sign-in or a key's fields open in it.
+    /// The provider picked on "Connect your plan" (its radio), and whether its sign-in or key fields are open under it.
     @State private var open: ModelProvider?
+    @State private var connecting = false
     /// Reconnect on a plan KrewBot already holds: its sign-in runs again.
     @State private var reconnecting = false
     /// The plans KrewBot holds, and Claude Code's and Codex's sign-ins on this Mac (empty from an older server).
     @State private var found = SignInsFound()
-    /// More options is open; what it picked shows as a row of the list.
+    /// More providers is open; what it picked joins the list.
     @State private var more = false
     @State private var extra: ModelProvider?
     /// Sharing conversations with the KrewBot team: opt in, unticked (decisions of 2026-11-19). Saved with the choice.
@@ -55,11 +57,11 @@ public struct FirstRunView: View {
     private var local: LocalModelInfo? {
         LocalModelInfo.offers(.macLocal, in: session.info) && !session.isHosted ? session.info?.localModel : nil
     }
-    /// The list, in order; what More options picked last.
-    private var rows: [ModelProvider] {
-        [.claudeSubscription, .chatgptSubscription, .google, .opencodeFree] + (local == nil ? [] : [.macLocal]) + (extra.map { [$0] } ?? [])
+    /// "Connect your plan": the plans and Gemini, and what More providers added.
+    private var plans: [ModelProvider] {
+        [.claudeSubscription, .chatgptSubscription, .google] + (extra.map { [$0] } ?? [])
     }
-    /// More options: the other API keys, and a model server where one can be used.
+    /// More providers: the other API keys, and a model server where one can be used.
     private var others: [ModelProvider] {
         [.anthropic, .openai, .openrouter] + (LocalModelInfo.offers(.modelServer, in: session.info) ? [.modelServer] : [])
     }
@@ -71,6 +73,7 @@ public struct FirstRunView: View {
         _step = State(initialValue: step)
         _found = State(initialValue: found)
         _open = State(initialValue: open)
+        _connecting = State(initialValue: open != nil)
         var choice = ModelChoice()
         if let open { choice.pick(open) }
         _choice = State(initialValue: choice)
@@ -135,38 +138,78 @@ public struct FirstRunView: View {
                     }
                     .frame(maxWidth: 360)
                 case .choose:
-                    // A row opened (one added from More options lands last): scrolled into view with its fields.
-                    ScrollViewReader { proxy in
-                        VStack(spacing: 10) {
-                            ForEach(rows, id: \.self) { row($0).id($0) }
+                    // One card of choices, the share switch in it (read when a choice is made).
+                    VStack(spacing: 0) {
+                        choiceRow("Use free models", "No account or subscription needed.", symbol: "gift", id: "firstrun.opencode-free") {
+                            pickAndFinish(.opencodeFree)
                         }
-                        .onChange(of: open) { _, p in
-                            guard let p else { return }
-                            withAnimation { proxy.scrollTo(p, anchor: .center) }
+                        Divider()
+                        choiceRow("Use my AI subscription", "Claude, ChatGPT or Gemini", logos: ["claude", "openai", "gemini"], id: "firstrun.subscription") {
+                            withAnimation { step = .plan }
+                        }
+                        if let local {
+                            Divider()
+                            choiceRow("Run on this Mac", local.pitch, symbol: "laptopcomputer", id: "firstrun.mac-local", caution: local.cautionNote) {
+                                pickAndFinish(.macLocal)
+                            }
+                            .disabled(!local.available)
+                            .opacity(local.available ? 1 : 0.5)
+                        }
+                        Divider()
+                        ShareCheckbox(on: $share).padding(14)
+                    }
+                    .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.line))
+                case .plan:
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Choose your AI provider").font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                        ScrollViewReader { proxy in
+                            VStack(spacing: 0) {
+                                ForEach(Array(plans.enumerated()), id: \.element) { i, p in
+                                    if i > 0 { Divider() }
+                                    planRow(p).id(p)
+                                }
+                            }
+                            .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.line))
+                            .onChange(of: open) { _, p in
+                                guard let p else { return }
+                                withAnimation { proxy.scrollTo(p, anchor: .center) }
+                            }
+                        }
+                        HStack {
+                            Text("You can change this any time in Settings.").font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button { more = true } label: {
+                                HStack(spacing: 6) {
+                                    HStack(spacing: -4) { ForEach(["claude", "openrouter"], id: \.self) { ConnectionIcon(id: $0, size: 16) } }
+                                    Text("More providers")
+                                }
+                            }
+                            .buttonStyle(.plain).font(.callout).foregroundStyle(MuseTheme.accent)
+                            .accessibilityIdentifier("firstrun.moreOptions")
+                            .sheet(isPresented: $more) {
+                                MoreOptions(providers: others) { p in
+                                    more = false
+                                    extra = p
+                                    select(p)
+                                }
+                                .museAppearance()
+                            }
                         }
                     }
-                    Button("More options") { more = true }
-                        .buttonStyle(.plain).font(.callout).foregroundStyle(MuseTheme.accent).frame(maxWidth: .infinity).frame(minHeight: 44)
-                        .accessibilityIdentifier("firstrun.moreOptions")
-                        .sheet(isPresented: $more) {
-                            MoreOptions(providers: others) { p in
-                                more = false
-                                extra = p
-                                select(p)
-                            }
-                            .museAppearance()
-                        }
-                    ShareCheckbox(on: $share).padding(.top, 4)
                 }
             }
             .task(id: step) {
-                guard step == .choose else { return }
+                guard step == .plan else { return }
                 let now = await session.signInsFound()
                 if now != SignInsFound() { found = now } // no answer: the plain lines
+                if open == nil { select(plans.first { found.connected.contains($0.rawValue) } ?? .claudeSubscription) }
             }
             .disabled(busy)
             .frame(maxWidth: 520)
-            if step == .name {
+            switch step {
+            case .name:
                 HStack(spacing: 12) {
                     Button("Skip") { skipName() }
                         .buttonStyle(MuseSecondaryButtonStyle())
@@ -198,38 +241,63 @@ public struct FirstRunView: View {
                     }
                 }
                 #endif
-            } else {
-                HStack(spacing: 12) {
-                    Button("Back") { withAnimation { step = .name } }
-                        .buttonStyle(MuseSecondaryButtonStyle())
-                        .disabled(busy)
+            case .choose:
+                HStack {
+                    Button("Back") { withAnimation { step = .name } }.buttonStyle(MuseSecondaryButtonStyle())
                     Spacer()
-                    // Read when it's pressed, so the share box under the list counts on every row.
-                    Button("Continue") { if let open { finish(signedIn: holds(open)) } }
+                }
+                .frame(maxWidth: 520)
+            case .plan:
+                VStack(spacing: 10) {
+                    // One button for the picked provider: Connect (its sign-in or key, under its row), then Next.
+                    Button(planReady ? "Next" : "Connect") { planAction() }
                         .buttonStyle(MusePrimaryButtonStyle())
                         .keyboardShortcut(.defaultAction)
-                        .disabled(!canContinue || busy)
+                        .disabled(open == nil || busy || (connecting && !planReady))
+                        .frame(maxWidth: 280)
                         .accessibilityIdentifier("firstrun.continue")
+                    Button("Back") { withAnimation { step = .choose } }
+                        .buttonStyle(MuseSecondaryButtonStyle())
+                        .frame(maxWidth: 280)
+                    Button("Use free models instead") { pickAndFinish(.opencodeFree) }
+                        .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("firstrun.freeInstead")
                 }
                 .frame(maxWidth: 520)
             }
         }
     }
 
-    /// A row picked: its sign-in or fields open in it (a plan's sign-in starts at once); Continue finishes.
+    /// A choice on the first card: free or this Mac finish at once (with the share switch as it is), a plan goes on.
+    private func pickAndFinish(_ p: ModelProvider) {
+        choice.pick(p)
+        open = p
+        finish()
+    }
+
+    /// A provider picked on "Connect your plan": its radio; Connect opens its sign-in or fields.
     private func select(_ p: ModelProvider) {
+        guard open != p else { return }
         error = nil
         reconnecting = false
+        connecting = false
         choice.pick(p)
         open = p
     }
 
-    /// KrewBot already holds this plan's sign-in (it's the one in use): Continue keeps it, Reconnect signs in again.
+    /// KrewBot already holds this plan's sign-in (it's the one in use): Next keeps it, Reconnect signs in again.
     private func holds(_ p: ModelProvider) -> Bool { found.connected.contains(p.rawValue) && !(open == p && reconnecting) }
 
-    private var canContinue: Bool {
+    /// The picked provider is ready: held already, or its key filled in.
+    private var planReady: Bool {
         guard let open else { return false }
-        return holds(open) || choice.isComplete
+        return holds(open) || (connecting && open != .claudeSubscription && open != .chatgptSubscription && choice.isComplete)
+    }
+
+    private func planAction() {
+        guard let open else { return }
+        if planReady { return finish(signedIn: holds(open)) }
+        connecting = true // a plan's sign-in starts at once in its row; a key's fields open there
     }
 
     private func title(_ p: ModelProvider) -> String {
@@ -237,17 +305,16 @@ public struct FirstRunView: View {
         case .claudeSubscription: "Claude"
         case .chatgptSubscription: "ChatGPT"
         case .google: "Gemini"
-        case .opencodeFree: "Free models"
         default: p.label
         }
     }
 
-    /// A plan row's second line: on the Mac running KrewBot (`here`), what's already signed in there; else what tapping does.
+    /// A plan row's second line: on the Mac running KrewBot (`here`), what's already signed in there; else what it needs.
     static func planLine(_ p: ModelProvider, found: SignInsFound, here: Bool) -> String {
         if p == .chatgptSubscription {
-            return here && found.codex == true ? "Codex on this Mac is signed in with ChatGPT" : "Sign in with your ChatGPT Plus or Pro plan"
+            return here && found.codex == true ? "Codex on this Mac is signed in with ChatGPT" : "ChatGPT Plus or Pro plan"
         }
-        guard here, let c = found.claudeCode else { return "Sign in with your Claude plan" }
+        guard here, let c = found.claudeCode else { return "Claude Pro or Max plan" }
         let plan = c.plan.map { " (\($0) plan)" } ?? ""
         return c.email.map { "Claude Code on this Mac: \($0)\(plan)" } ?? "Claude Code on this Mac is signed in\(plan)"
     }
@@ -255,65 +322,73 @@ public struct FirstRunView: View {
     private func detail(_ p: ModelProvider) -> String {
         switch p {
         case .claudeSubscription, .chatgptSubscription: return Self.planLine(p, found: found, here: session.thisDeviceIsHost)
-        case .google: return "Use a Google Gemini API key"
-        case .opencodeFree: return "No account needed."
-        case .macLocal: return local?.pitch ?? ""
+        case .google: return "Google Gemini API key"
         case .modelServer: return "A server you run, OpenAI-compatible"
-        default: return "Use an API key"
+        default: return "API key"
         }
     }
 
-    /// One row of the list: picked, it opens its sign-in or fields. `firstrun.<id>` for the rows the first run had before.
-    private func row(_ p: ModelProvider) -> some View {
+    /// A row of the first card: icon or logos, title and line, a chevron.
+    private func choiceRow(_ title: String, _ line: String, symbol: String? = nil, logos: [String] = [], id: String,
+                           caution: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                if let symbol { choiceIcon(symbol: symbol, size: 32) }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(MuseTheme.headline)
+                    Text(line).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let caution { LocalModelCaution(text: caution).padding(.top, 2) }
+                }
+                Spacer(minLength: 0)
+                if !logos.isEmpty {
+                    HStack(spacing: -6) { ForEach(logos, id: \.self) { ConnectionIcon(id: $0, size: 22) } }
+                }
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+
+    /// A row of "Connect your plan": a radio, the logo, name and line; Connected and Reconnect when KrewBot holds it.
+    /// Picked and connecting, its sign-in (starting at once) or key fields open under it.
+    private func planRow(_ p: ModelProvider) -> some View {
         let picked = open == p, connected = found.connected.contains(p.rawValue)
-        let off = p == .macLocal && local?.available == false
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Button { select(p) } label: {
-                    HStack(spacing: 14) {
-                        if p == .opencodeFree || p == .macLocal {
-                            choiceIcon(symbol: p == .macLocal ? "laptopcomputer" : "gift", size: 32)
-                        } else {
-                            ConnectionIcon(id: p.logo, size: 32)
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(title(p)).font(MuseTheme.headline).fixedSize(horizontal: false, vertical: true)
-                            if connected {
-                                Label("Connected", systemImage: "checkmark.circle.fill").font(.callout).foregroundStyle(MuseTheme.sage)
-                            } else {
-                                Text(detail(p)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            }
-                            // The long privacy note once it's picked, so the closed list stays short.
-                            if p == .opencodeFree, picked {
-                                Text(ModelProvider.freeModelsNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            }
-                            if p == .macLocal, let caution = local?.cautionNote { LocalModelCaution(text: caution).padding(.top, 2) }
+                    HStack(spacing: 12) {
+                        Image(systemName: picked ? "largecircle.fill.circle" : "circle")
+                            .font(.title3).foregroundStyle(picked ? AnyShapeStyle(MuseTheme.accent) : AnyShapeStyle(.tertiary))
+                        ConnectionIcon(id: p.logo, size: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title(p)).font(MuseTheme.headline)
+                            Text(detail(p)).font(.callout).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
                         .layoutPriority(1)
                         Spacer(minLength: 0)
-                        if !connected {
-                            Image(systemName: picked ? "checkmark.circle.fill" : "chevron.right")
-                                .font(picked ? .title3 : .footnote.weight(.semibold))
-                                .foregroundStyle(picked ? AnyShapeStyle(MuseTheme.accent) : AnyShapeStyle(.tertiary))
-                        }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(off)
                 .accessibilityAddTraits(picked ? .isSelected : [])
-                .accessibilityIdentifier(p == .opencodeFree || p == .macLocal ? "firstrun.\(p.rawValue)" : "firstrun.provider.\(p.rawValue)")
+                .accessibilityIdentifier("firstrun.provider.\(p.rawValue)")
                 if connected {
+                    Text("Connected").font(.caption.weight(.semibold)).foregroundStyle(MuseTheme.sage)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(MuseTheme.sage.opacity(0.15), in: Capsule())
                     Button("Reconnect") {
                         select(p)
                         reconnecting = true
+                        connecting = true
                     }
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("firstrun.reconnect.\(p.rawValue)")
                 }
             }
-            // A plan's sign-in (starting at once) or a key's fields; the free models and this Mac need nothing more.
-            if picked, !holds(p), p != .opencodeFree, p != .macLocal {
+            if picked, connecting, !holds(p) {
                 VStack(alignment: .leading, spacing: 10) {
                     ModelFields(choice: $choice, storage: session.keyStorageNote, session: session, onSignedIn: { finish(signedIn: true) }, simple: true)
                 }
@@ -323,10 +398,7 @@ public struct FirstRunView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous)
-            .strokeBorder(picked ? MuseTheme.accent : MuseTheme.line, lineWidth: picked ? 1.5 : 1))
-        .opacity(off ? 0.5 : 1)
+        .background(picked ? MuseTheme.wash : .clear)
     }
 
     /// A choice's icon: a symbol (a gift for the free models, a Mac).
@@ -340,6 +412,7 @@ public struct FirstRunView: View {
         // On the Mac running the assistant this is the first screen of all (no Host / Connect choice for now).
         case .name: session.thisDeviceIsHost ? "Welcome to KrewBot" : "Meet your assistant"
         case .choose: "Choose your AI"
+        case .plan: "Connect your plan"
         }
     }
 
@@ -351,6 +424,7 @@ public struct FirstRunView: View {
         case .choose: session.thisDeviceIsHost
             ? "Choose the AI it thinks with. You can change it any time in Settings."
             : "Your assistant thinks with the AI you choose. You can change it any time in Settings."
+        case .plan: "Sign in once. Your assistant uses your plan."
         }
     }
 
@@ -449,7 +523,7 @@ public struct FirstRunView: View {
                 try await session.finishSetup()
             } catch {
                 self.error = error.localizedDescription
-                step = .choose
+                step = choice.provider == .opencodeFree || choice.provider == .macLocal ? .choose : .plan
             }
         }
     }

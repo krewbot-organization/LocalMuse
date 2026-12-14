@@ -1,5 +1,5 @@
-// The first run's "Choose your AI" list: what the Claude and ChatGPT rows say under their names, from what the
-// server found (settings.signIn.detect), and the list laid out in its states.
+// The first run's AI choice: what the Claude and ChatGPT rows of "Connect your plan" say under their names, from
+// what the server found (settings.signIn.detect), and both screens laid out in their states.
 import SwiftUI
 import XCTest
 @testable import LocalMuseCore
@@ -14,16 +14,16 @@ final class FirstRunListTests: XCTestCase {
         XCTAssertEqual(FirstRunView.planLine(.claudeSubscription, found: found, here: true), "Claude Code on this Mac: me@icloud.com (Max plan)")
         XCTAssertEqual(FirstRunView.planLine(.chatgptSubscription, found: found, here: true), "Codex on this Mac is signed in with ChatGPT")
         // Another device (an iPhone): the Mac's sign-ins aren't this device's.
-        XCTAssertEqual(FirstRunView.planLine(.claudeSubscription, found: found, here: false), "Sign in with your Claude plan")
-        XCTAssertEqual(FirstRunView.planLine(.chatgptSubscription, found: found, here: false), "Sign in with your ChatGPT Plus or Pro plan")
+        XCTAssertEqual(FirstRunView.planLine(.claudeSubscription, found: found, here: false), "Claude Pro or Max plan")
+        XCTAssertEqual(FirstRunView.planLine(.chatgptSubscription, found: found, here: false), "ChatGPT Plus or Pro plan")
         found.claudeCode = .init(email: nil, plan: nil)
         XCTAssertEqual(FirstRunView.planLine(.claudeSubscription, found: found, here: true), "Claude Code on this Mac is signed in")
         // Nothing found, or a server from before it.
-        XCTAssertEqual(FirstRunView.planLine(.claudeSubscription, found: SignInsFound(), here: true), "Sign in with your Claude plan")
-        XCTAssertEqual(FirstRunView.planLine(.chatgptSubscription, found: SignInsFound(), here: true), "Sign in with your ChatGPT Plus or Pro plan")
+        XCTAssertEqual(FirstRunView.planLine(.claudeSubscription, found: SignInsFound(), here: true), "Claude Pro or Max plan")
+        XCTAssertEqual(FirstRunView.planLine(.chatgptSubscription, found: SignInsFound(), here: true), "ChatGPT Plus or Pro plan")
     }
 
-    /// The list with Claude Code's hint, ChatGPT connected, and Gemini open on its key; and with nothing found.
+    /// "Choose your AI"; "Connect your plan" with Claude Code's hint, ChatGPT connected, and Gemini open on its key; and with nothing found.
     func testTheListLaysOut() throws {
         // The Mac running KrewBot (a local address), told the fixture's server info.
         let info = try JSONSerialization.jsonObject(with: Data(contentsOf: FixtureTests.dir.appendingPathComponent("server-info.json")))
@@ -33,8 +33,9 @@ final class FirstRunListTests: XCTestCase {
         var found = SignInsFound()
         found.claudeCode = .init(email: "me@icloud.com", plan: "Max")
         found.connected = ["chatgpt-subscription"]
-        try render(FirstRunView(session: s, step: .choose, found: found, open: .google), named: "firstrun-list-found")
-        try render(FirstRunView(session: s, step: .choose), named: "firstrun-list")
+        try render(FirstRunView(session: s, step: .choose), named: "firstrun-choose")
+        try render(FirstRunView(session: s, step: .plan, found: found, open: .google), named: "firstrun-plan-found")
+        try render(FirstRunView(session: s, step: .plan), named: "firstrun-plan")
     }
 
     private func render(_ view: some View, named name: String) throws {

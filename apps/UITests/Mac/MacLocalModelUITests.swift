@@ -34,8 +34,7 @@ final class MacLocalModelUITests: XCTestCase {
         let card = app.descendants(matching: .any)["firstrun.mac-local"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10), "no Run on this Mac card: run with --mac-model")
         XCTAssertTrue(card.isEnabled, "the card is greyed")
-        card.click()
-        app.buttons["firstrun.continue"].click()
+        card.click() // finishes at once, as the free models do
         app.waitUntilGone("Choose your AI", timeout: 20)
     }
 
