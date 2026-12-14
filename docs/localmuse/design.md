@@ -1666,11 +1666,13 @@ Messages and container behaviour:
   once it's on, the card is done and the agent is told to carry on, with no button pressed. Open cards are
   checked again whenever a Mac registers (and on unlock), so a grant that needed macOS's Quit & Reopen still
   finishes its card and resumes the agent once (cards older than a day are left to Check again).
-- On the Mac, opening the settings for a permission KrewBot must be added to or switched on in a list
-  (Accessibility, Screen Recording, Full Disk Access) also shows a small floating helper beside System
-  Settings (2026-12-14): KrewBot.app as a tile to drag into the list, the two steps, Show in Finder and Done,
-  checking every second; for Screen Recording and Full Disk Access it says macOS may ask to quit and reopen.
-  Screen Recording is requested first (`CGRequestScreenCaptureAccess`) so KrewBot is in its list.
+- On the Mac, every permission that sends the person to System Settings (2026-12-14) brings it to the front at
+  the pane and shows a small floating helper beside it: that permission's steps there, Open System Settings to
+  bring the pane back, and Done, checking every second. Where KrewBot must be added to a list first
+  (Accessibility, Screen Recording, Full Disk Access) it also holds KrewBot.app to drag in; for Screen Recording
+  and Full Disk Access it says macOS may ask to quit and reopen. Accessibility and Screen Recording open the pane
+  first and then ask macOS (`AXIsProcessTrustedWithOptions`, `CGRequestScreenCaptureAccess`), so its prompt comes
+  up over System Settings and KrewBot is in the list.
 - `messages` keeps its own flow (Full Disk Access, then Messages turned on, answered by `mac.register`).
   The browser keeps `browser_access` (ChromeSetup, §14); its Accessibility and Chrome switch are the same
   rows in Privacy & Security, read the same way.
