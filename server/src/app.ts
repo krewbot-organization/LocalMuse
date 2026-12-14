@@ -2572,8 +2572,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // The Mac's screen locked or unlocked; what waited for someone at the Mac carries on once it's unlocked.
   mac.onLockChanged((locked) => {
     publishInfo();
-    if (!locked) macAccess.unlocked();
+    if (!locked) macAccess.resume();
   });
+  mac.onRegistered(() => macAccess.resume());
   function relayRoute(opts?: { orHosted?: boolean }) {
     const s = relay.status();
     return s.url && (s.registeredBy || (opts?.orHosted && s.hosted))

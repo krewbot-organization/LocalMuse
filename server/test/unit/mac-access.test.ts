@@ -36,3 +36,34 @@ test("Allow resumes the agent once when the check and the watch both see it on",
   access.close();
   expect(told).toEqual(["The user allowed access to Calendar (to read and add events). Carry on with their request."]);
 });
+
+test("a card left open through a restart carries on once when the Mac comes back with it allowed", async () => {
+  const db = openDatabase(":memory:");
+  const chats = new ChatStore(db, new EventHub(db));
+  const chatId = chats.create("cards").id;
+  let state = "off";
+  const bridge = {
+    has: () => true,
+    connectedFor: () => true,
+    call: async () => ({ text: JSON.stringify([{ id: "screen-recording", name: "Screen Recording", purpose: "p", state, howTo: "h" }]) }),
+  } as unknown as MacBridge;
+  const told: string[] = [];
+  const deps = { chats, events: new EventHub(db), bridge, db, tellAgent: (_: string, text: string) => told.push(text) };
+  // Asked before macOS's "Quit & Reopen" restarted the app and its server; one from two days ago is left alone.
+  const before = new MacAccess({ ...deps, pollMs: 60_000 });
+  before.ask(chatId, "screen-recording", "Screenshot a window");
+  before.close();
+  const old = chats.create("old").id;
+  before.ask(old, "contacts", "Search Contacts");
+  before.close();
+  db.query("UPDATE messages SET created_at = ? WHERE chat_id = ?").run(Date.now() - 2 * 24 * 60 * 60_000, old);
+  state = "on";
+  const after = new MacAccess({ ...deps, pollMs: 60_000 });
+  // The Mac registers and unlocks at about the same time.
+  after.resume();
+  after.resume();
+  await Bun.sleep(50);
+  after.close();
+  expect(told).toEqual(["The user allowed Screen Recording (to take a screenshot of a window). Carry on with their request."]);
+  expect(chats.openCards("mac_access").map((c) => c.message.chatId)).toEqual([old]);
+});

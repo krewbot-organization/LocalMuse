@@ -20,6 +20,8 @@ export const NOTIFY_TOOL = "mac_notify";
 /** Start at login is offered once, after this many of the user's own messages. */
 export const LOGIN_ITEM_AFTER = 15;
 const OFFERED = "mac.loginItemOffered";
+/** Open cards older than this aren't picked up again by themselves: the person has moved on (Check again still works). */
+const RESUME_WITHIN_MS = 24 * 60 * 60_000;
 
 /** Cards only the Mac can finish, and the notification "Remind me on my Mac" sends there. */
 const REMIND: Partial<Record<CardKind, (c: CardPart) => { title: string; body: string }>> = {
@@ -66,8 +68,6 @@ export interface MacAccessDeps {
 export class MacAccess {
   /** Open cards being watched: card message id → stop. */
   private watching = new Map<string, () => void>();
-  /** Cards asked since start that may still be open: watched again when the Mac is unlocked. */
-  private asked = new Set<string>();
 
   constructor(private readonly d: MacAccessDeps) {}
 
@@ -79,10 +79,7 @@ export class MacAccess {
     const open = this.openCard(chatId, kind);
     const id = open?.message.id ?? this.post(chatId, kind, reason).id;
     // Messages and this Mac are done by the Mac's own register (mac.register), not by polling.
-    if (kind !== "messages" && kind !== "this-mac") {
-      this.asked.add(id);
-      this.watch(id);
-    }
+    if (kind !== "messages" && kind !== "this-mac") this.watch(id);
     return (
       `Stopped: this needs ${ACCESS[kind].what} on the user's Mac, which macOS hasn't granted yet. A card asks the user for it. ` +
       "Don't retry and don't work around it: say in one short line that you'll carry on once it's allowed, then stop. You'll be told when it's on."
@@ -146,27 +143,19 @@ export class MacAccess {
 
   /** The user said Don't allow (cards.decline). */
   declined(messageId: string): void {
-    this.asked.delete(messageId);
     this.stopWatching(messageId);
   }
 
   /**
-   * The Mac was unlocked: each card still open is checked again, and watched afresh, so one that waited
-   * through the lock (past its watch) carries on as soon as it's allowed at the Mac.
+   * The Mac was unlocked, or a Mac registered (the server just started, or the app is back after macOS's "Quit &
+   * Reopen" for Screen Recording or Full Disk Access): each card still open is checked again and watched afresh,
+   * so one allowed meanwhile carries on, once. Found in the store, since a restart forgets what was watched.
    */
-  unlocked(): void {
-    for (const id of [...this.asked]) {
-      let open: boolean;
-      try {
-        open = !!findCard(this.d.chats, id, "mac_access", { open: true });
-      } catch {
-        open = false;
-      }
-      if (!open) {
-        this.asked.delete(id);
-        continue;
-      }
-      void this.check(id).catch((err: unknown) => log.warn("checking a Mac permission after unlock failed", { error: String(err) }));
+  resume(): void {
+    for (const { message, card } of this.d.chats.openCards("mac_access")) {
+      const kind = card.access?.kind;
+      if (!kind || kind === "messages" || kind === "this-mac" || Date.now() - message.createdAt > RESUME_WITHIN_MS) continue;
+      void this.check(message.id).catch((err: unknown) => log.warn("checking a Mac permission again failed", { error: String(err) }));
     }
   }
 
@@ -216,7 +205,6 @@ export class MacAccess {
     // The Mac's check after Allow and the watch can both see it on: the first one resumes the agent.
     const now = this.d.chats.getMessage(found.message.id);
     if (now.parts.some((p) => p.type === "card" && p.card === "mac_access" && p.done)) return now;
-    this.asked.delete(found.message.id);
     this.stopWatching(found.message.id);
     const kind = found.card.access!.kind;
     const message = completeCard(this.d.chats, found, (c) => void (c.access = { ...c.access!, state: "on" }));
