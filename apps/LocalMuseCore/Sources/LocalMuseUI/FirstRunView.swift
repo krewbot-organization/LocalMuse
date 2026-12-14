@@ -178,7 +178,7 @@ public struct FirstRunView: View {
                             }
                         }
                         HStack {
-                            Text("You can change this any time in Settings.").font(.caption).foregroundStyle(.secondary)
+                            Text("You can change this any time in Settings.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             Spacer()
                             Button { more = true } label: {
                                 HStack(spacing: 6) {
@@ -321,7 +321,7 @@ public struct FirstRunView: View {
 
     private func detail(_ p: ModelProvider) -> String {
         switch p {
-        case .claudeSubscription, .chatgptSubscription: return Self.planLine(p, found: found, here: session.thisDeviceIsHost)
+        case .claudeSubscription, .chatgptSubscription: return Self.planLine(p, found: found, here: Self.onAMac && session.thisDeviceIsHost)
         case .google: return "API key · free tier from Google AI Studio"
         case .modelServer: return "A server you run, OpenAI-compatible"
         default: return "API key"
@@ -395,7 +395,7 @@ public struct FirstRunView: View {
             if picked, connecting, !holds(p) {
                 VStack(alignment: .leading, spacing: 10) {
                     if let url = Self.keyURL[p].flatMap(URL.init(string:)) {
-                        Link(destination: url) { Label("Get a \(title(p)) key", systemImage: "arrow.up.right.square") }.font(.callout)
+                        Link(destination: url) { Label("Get \(Self.article(title(p))) \(title(p)) key", systemImage: "arrow.up.right.square") }.font(.callout)
                     }
                     ModelFields(choice: $choice, storage: session.keyStorageNote, session: session, onSignedIn: { finish(signedIn: true) }, simple: true)
                 }
@@ -407,6 +407,14 @@ public struct FirstRunView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(picked ? MuseTheme.wash : .clear)
     }
+
+    /// What's found on this Mac is only said on a Mac (an iPhone's Simulator reaches a test server at 127.0.0.1 too).
+    #if os(macOS)
+    static let onAMac = true
+    #else
+    static let onAMac = false
+    #endif
+    static func article(_ word: String) -> String { "AEIOU".contains(word.prefix(1)) ? "an" : "a" }
 
     /// Where to get each key provider's key.
     static let keyURL: [ModelProvider: String] = [
