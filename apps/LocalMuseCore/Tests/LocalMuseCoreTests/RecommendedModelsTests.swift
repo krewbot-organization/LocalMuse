@@ -14,7 +14,7 @@ final class RecommendedModelsTests: XCTestCase {
         XCTAssertEqual(ModelProvider.openai.recommendedModels(from: openai)?.chats, "gpt-6.2-sol")
         XCTAssertEqual(ModelProvider.openai.recommendedModels(from: openai)?.fast, "gpt-6-luna")
         let google = try list(["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.8-flash"])
-        XCTAssertEqual(ModelProvider.google.recommendedModels(from: google)?.chats, "gemini-4-neon")
+        XCTAssertEqual(ModelProvider.google.recommendedModels(from: google)?.chats, "gemini-4-hydrogen", "the best of the free tier")
         XCTAssertEqual(ModelProvider.google.recommendedModels(from: google)?.fast, "gemini-3.5-flash-lite")
         // A dated ID doesn't win on its date.
         let anthropic = try list(["claude-opus-4-1-20250805", "claude-opus-5-5", "claude-opus-5", "claude-haiku-5-5", "claude-mythos-5-2"])
@@ -24,7 +24,7 @@ final class RecommendedModelsTests: XCTestCase {
     }
 
     func testKnownOnesWithoutAListAndNoneForPlansOrFreeModels() {
-        XCTAssertEqual(ModelProvider.google.recommendedModels(from: [])?.chats, "gemini-4-neon")
+        XCTAssertEqual(ModelProvider.google.recommendedModels(from: [])?.chats, "gemini-4-hydrogen")
         XCTAssertNil(ModelProvider.claudeSubscription.recommendedModels(from: []))
         XCTAssertNil(ModelProvider.opencodeFree.recommendedModels(from: []))
         XCTAssertFalse(ModelProvider.google.offersDefaultModel, "a key with no server default always names its model")

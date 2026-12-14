@@ -276,15 +276,17 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
     public var offersDefaultModel: Bool { self != .chatgptSubscription && !needsModel }
 
     /// The models picked for a key, so nobody types one (owner, 2026-12-14): the newest of the provider's middle tier
-    /// for chats (Anthropic's Opus, under Fable and Mythos; OpenAI's Sol, under Astra; Google's Neon, under Argon
-    /// and Carbon) and of its cheapest for check-ins, from its live list; known ones while the list can't be had.
+    /// for chats (Anthropic's Opus, under Fable and Mythos; OpenAI's Sol, under Astra) and of its cheapest for
+    /// check-ins, from its live list; known ones while the list can't be had. Gemini is offered with its free tier, so
+    /// its pick is the best the free tier has (Hydrogen; Neon, Carbon and Argon aren't in it: ai.google.dev pricing,
+    /// checked 2026-12-14).
     /// Changed in Settings → Model.
     public func recommendedModels(from list: [CatalogModel]) -> (chats: String, fast: String)? {
         let tiers: (chats: String, fast: String, fallback: (String, String))
         switch self {
         case .anthropic: tiers = (#"^claude-opus-\d+(-\d{1,2})?$"#, #"^claude-haiku-\d+(-\d{1,2})?$"#, ("claude-opus-5-5", "claude-haiku-5-5"))
         case .openai: tiers = (#"^gpt-[\d.]+-sol$"#, #"^gpt-[\d.]+-luna$"#, ("gpt-6.2-sol", "gpt-6-luna"))
-        case .google: tiers = (#"^gemini-[\d.]+-neon$"#, #"^gemini-[\d.]+-flash-lite$"#, ("gemini-4-neon", "gemini-3.5-flash-lite"))
+        case .google: tiers = (#"^gemini-[\d.]+-hydrogen$"#, #"^gemini-[\d.]+-flash-lite$"#, ("gemini-4-hydrogen", "gemini-3.5-flash-lite"))
         case .openrouter:
             tiers = (#"^anthropic/claude-opus-[\d.]+$"#, #"^anthropic/claude-haiku-[\d.]+$"#, ("anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"))
         default: return nil
