@@ -443,11 +443,12 @@ export class McpEndpoint {
     if (stable) return [...this.stableTools().map((t) => t.name), "find_tools", "run_tool"].join("\n");
     const { tools, anyHidden } = this.offeredExternal(chatId);
     const own = this.onDemandOwn();
-    const shown = own.length ? (chatId ? this.reveals!.revealed(chatId) : this.reveals!.revealedAnywhere()) : new Set<string>();
+    // The catalog (chatId "") lists all of ours behind find_tools too; a chat, those it found.
+    const shown = own.length && chatId ? this.reveals!.revealed(chatId) : undefined;
     return [
       // While only the core is listed, a core tool can come and go (inUse): our listed ones count too.
       ...(own.length ? this.tools.filter((t) => !own.includes(t) && !t.passOnly && (t.available?.() ?? true)).map((t) => t.name) : []),
-      ...own.filter((t) => shown.has(t.name)).map((t) => t.name),
+      ...own.filter((t) => !shown || shown.has(t.name)).map((t) => t.name),
       ...tools.map((t) => t.name),
       ...(anyHidden || own.length ? ["find_tools", "run_tool"] : []),
     ].join("\n");
@@ -509,8 +510,9 @@ export class McpEndpoint {
       ...this.external()
         .filter((t) => t.hidden && anywhere.has(t.name) && !mine.has(t.name))
         .map((t) => t.name),
+      // Ours behind find_tools: the catalog lists them all, so a chat switches off those it hasn't found.
       ...this.onDemandOwn()
-        .filter((t) => anywhere.has(t.name) && !mine.has(t.name))
+        .filter((t) => !mine.has(t.name))
         .map((t) => t.name),
       ...passOnly,
       ...stableExtra,
@@ -609,11 +611,14 @@ export class McpEndpoint {
           (!t.passOnly || !ctx.chatId || passGrants(ctx, t.name)),
       );
       const { tools: external, anyHidden } = only ? { tools: [], anyHidden: false } : this.offeredExternal(ctx.chatId);
-      // A small context lists only our core tools, and those found in this chat (the catalog: found in any).
-      const waiting = only || ctx.krewbotTools ? [] : this.onDemandOwn();
-      const found = waiting.length ? (ctx.chatId ? this.reveals!.revealed(ctx.chatId) : this.reveals!.revealedAnywhere()) : undefined;
+      // A small context lists only our core tools, and those found in this chat. The catalog (chatId "") lists them all:
+      // each turn switches off what its chat doesn't list (hiddenFor), and a friend's turn keeps only its own.
+      const waiting = only || ctx.krewbotTools || !ctx.chatId ? [] : this.onDemandOwn();
+      const found = waiting.length ? this.reveals!.revealed(ctx.chatId) : undefined;
       const listed = found ? tools.filter((t) => !waiting.includes(t) || found.has(t.name)) : tools;
-      const ours = anyHidden || catalogStable || waiting.length ? [...listed, ...this.revealTools()] : listed;
+      // find_tools and run_tool: for apps' hidden tools, and ours behind them (the catalog: in any chat).
+      const behind = waiting.length || (!ctx.chatId && !only && !ctx.krewbotTools && this.onDemandOwn().length);
+      const ours = anyHidden || catalogStable || behind ? [...listed, ...this.revealTools()] : listed;
       return {
         tools: [
           ...ours.map((t) => listing(t)),

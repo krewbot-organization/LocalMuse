@@ -30,11 +30,10 @@ extension LocalModelInfo {
         models.filter { ($0.fitsShortest ?? $0.fits) || $0.downloaded || $0.id == current }
     }
 
-    /// Why a listed model can't be picked: it needs the shorter context, or it's too big for this Mac at any.
+    /// Why a listed model can't be picked: it needs a shorter context (fitsShortest says only that it fits the
+    /// shortest: a shorter one than now may already do), or it's too big for this Mac at any.
     func whyNot(_ m: Model) -> String {
-        guard m.fitsShortest == true, let shortest = contextChoices(onThisMac: true).min(by: { $0.tokens < $1.tokens })
-        else { return "Too big for this Mac's memory" }
-        return "Needs the \(shortest.label) context"
+        m.fitsShortest == true ? "Needs a shorter context" : "Too big for this Mac's memory"
     }
 
     /// The caution for a Mac with little memory for a model, shown only where it can run one.

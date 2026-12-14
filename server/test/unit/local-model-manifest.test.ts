@@ -974,22 +974,26 @@ describe("a published list can't be replayed, swapped or used to download unaske
     lm.stop();
   });
 
-  test("only a Mac that can run a model, or has it chosen, reads the list", async () => {
+  test("only a Mac that could run a model (Apple silicon, 8 GB), or has it chosen, reads the list", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-who-"));
     publish(list("a", model("a")), { channel: "dev", serial: 1 });
-    for (const o of [{ appleSilicon: false }, { memoryGB: 16 }]) {
+    for (const o of [{ appleSilicon: false }, { memoryGB: 4 }]) {
       const lm = mac(dataDir, { active: false }, o);
       await lm.refreshList();
       lm.stop();
     }
     expect(reads).toBe(0);
-    const chosen = mac(dataDir, { active: true }, { memoryGB: 16 });
+    const chosen = mac(dataDir, { active: true }, { memoryGB: 4 });
     await chosen.refreshList();
     chosen.stop();
     const can = mac(mkdtempSync(join(tmpdir(), "lm-who-")), { active: false });
     await can.refreshList();
     can.stop();
-    expect(reads).toBe(2);
+    // Under the list's smallest tier (32 GB here) but at the hardware floor: it reads, as a newer list may fit it.
+    const small = mac(mkdtempSync(join(tmpdir(), "lm-who-")), { active: false }, { memoryGB: 16 });
+    await small.refreshList();
+    small.stop();
+    expect(reads).toBe(3);
   });
 
   test("catalog.json is read with the manifest's rules: null or a bad kept entry is dropped", () => {

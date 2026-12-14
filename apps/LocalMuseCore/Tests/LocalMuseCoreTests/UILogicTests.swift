@@ -378,11 +378,11 @@ final class UILogicTests: XCTestCase {
         local.models[big].downloaded = true
         XCTAssertTrue(local.listed(current: nil).contains { $0.id == "qwen-3.8-72b" }, "downloaded: listed, to delete it")
         XCTAssertEqual(local.whyNot(local.models[big]), "Too big for this Mac's memory")
-        // At 128K: fits only at the shortest context (32K, the server's fitsShortest), listed and greyed with why.
+        // At 128K: fits a shorter context (the server's fitsShortest), listed and greyed with why: maybe 64K, maybe 32K.
         local.models[big].downloaded = false
         local.models[big].fitsShortest = true
         XCTAssertTrue(local.listed(current: nil).contains { $0.id == "qwen-3.8-72b" })
-        XCTAssertEqual(local.whyNot(local.models[big]), "Needs the 32K context")
+        XCTAssertEqual(local.whyNot(local.models[big]), "Needs a shorter context")
         // A server before fitsShortest: hidden by fits, as it says.
         local.models[big].fitsShortest = nil
         XCTAssertFalse(local.listed(current: nil).contains { $0.id == "qwen-3.8-72b" })

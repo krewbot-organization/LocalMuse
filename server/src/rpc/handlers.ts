@@ -37,9 +37,30 @@ const log = logger("rpc");
 import type { VaultEntry } from "../protocol/models.ts";
 
 /**
+ * Before a shorter context (`tokens`): the chats already past its summary point are summarized on the model as it is
+ * now (archived ones too), then `apply` runs. The change waits for them, shown in Settings; when one fails, nothing
+ * changes and Settings says `failed`. Returns `apply`'s promise when nothing had to be summarized.
+ */
+function summarizeThen(s: Services, tokens: number, apply: () => void | Promise<void>, failed: string): void | Promise<void> {
+  s.localModel.setContextChange({});
+  const long = s.usage.longerThan("opencode", opencodeCompactPoint(localModelLimits(tokens)) ?? tokens);
+  if (!long.length) return apply();
+  s.localModel.setContextChange({ summarizing: true });
+  void (async () => {
+    try {
+      for (const chatId of long) await s.turns.compact(chatId);
+      s.localModel.setContextChange({});
+      await apply();
+    } catch (err) {
+      log.warn("couldn't summarize a long chat; nothing changes", { error: String(err) });
+      s.localModel.setContextChange({ error: failed });
+    }
+  })();
+}
+
+/**
  * Sets the context length of the model the person runs (settings.json localModel.context), then runs `then` and gets
- * this Mac's model ready with it. Chats already past a shorter one's summary point are summarized first, on the model
- * as it is now, so they fit (archived ones too); the change waits for them, shown in Settings.
+ * this Mac's model ready with it. Chats already past a shorter one's summary point are summarized first (summarizeThen).
  */
 export function changeLocalContext(s: Services, tokens: number, then: () => void = () => {}) {
   const before = s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT;
@@ -50,20 +71,7 @@ export function changeLocalContext(s: Services, tokens: number, then: () => void
     // This Mac's llama-server starts again with it (about 30 s); OpenCode is told it on its next turn.
     s.localModel.prepare();
   };
-  s.localModel.setContextChange({});
-  const long = s.usage.longerThan("opencode", opencodeCompactPoint(localModelLimits(tokens)) ?? tokens);
-  if (!long.length) return apply();
-  s.localModel.setContextChange({ summarizing: true });
-  void (async () => {
-    try {
-      for (const chatId of long) await s.turns.compact(chatId);
-      s.localModel.setContextChange({});
-      apply();
-    } catch (err) {
-      log.warn("couldn't summarize a long chat; the context length stays", { error: String(err) });
-      s.localModel.setContextChange({ error: `Couldn't summarize a long chat, so the context length stays at ${before / 1024}K.` });
-    }
-  })();
+  void summarizeThen(s, tokens, apply, `Couldn't summarize a long chat, so the context length stays at ${before / 1024}K.`);
 }
 
 export function buildRouter(s: Services): RpcRouter {
@@ -539,7 +547,27 @@ export function buildRouter(s: Services): RpcRouter {
     // The OpenAI API key and the ChatGPT plan are both OpenCode's `openai`: a saved ChatGPT sign-in would win.
     if (provider === "openai") s.forgetChatGPTSignIn();
     // A local provider takes no token: the cloud one saved stays for switching back.
-    await s.settings.setModel(provider, local ? undefined : token, { model, fastModel, ...(local === "mac" ? {} : { voiceModel }) });
+    const save = () =>
+      s.settings.setModel(provider, local ? undefined : token, { model, fastModel, ...(local === "mac" ? {} : { voiceModel }) });
+    // Run on this Mac at a shorter context than now (a small Mac's pick): the long chats are summarized first, on the
+    // model in use now (the new one may not fit at the old context), then the model and its context change together.
+    const context = local === "mac" ? s.localModel.contextFor(model) : undefined;
+    const now = s.settings.file.value.localModel?.context ?? DEFAULT_CONTEXT;
+    if (context !== undefined && context < now) {
+      if (s.localModel.contextChange.summarizing) throw RpcError.conflict("Still summarizing long chats for the last change.");
+      await summarizeThen(
+        s,
+        context,
+        async () => {
+          await save();
+          s.settings.file.update((d) => void (d.localModel = { ...d.localModel, context: context as (typeof CONTEXT_CHOICES)[number] }));
+          s.localModel.prepare();
+        },
+        "Couldn't summarize a long chat, so the model stays as it was.",
+      );
+      return { info: s.info() };
+    }
+    await save();
     if (local === "mac") s.localModel.prepare();
     if (local === "server" && before !== provider) modelServerNotice();
     return { info: s.info() };

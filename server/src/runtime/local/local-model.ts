@@ -24,6 +24,7 @@ import {
   fits,
   hardware,
   localModels,
+  MIN_MEMORY_GB,
   minMemoryGB,
   modelFiles,
   modelUrl,
@@ -172,8 +173,9 @@ export class LocalModel {
       builtIn: d.builtIn ?? { models: [], tiers: [] },
       appVersion: d.appVersion ?? VERSION,
       channel: d.channel,
-      // Only a Mac that can run the model (or has it chosen) reads the list: elsewhere there's none to show.
-      url: () => (d.active() || !this.macReason() ? manifestUrl(d.channel) : undefined),
+      // Only a Mac that could run a model (or has it chosen) reads the list: elsewhere there's none to show. The
+      // hardware floor decides, not the cached list's smallest tier: a newer list may have a tier for this Mac.
+      url: () => (d.active() || this.couldRun() ? manifestUrl(d.channel) : undefined),
       ...(d.manifestKey ? { publicKeys: [d.manifestKey] } : {}),
       downloaded: (m) => this.anyHere(m),
       inUse: () => (d.active() ? this.chosenId() : undefined),
@@ -219,6 +221,11 @@ export class LocalModel {
   /** ServerInfo changed; not while starting up (no gate yet), when the server's info can't be read yet. */
   private notify() {
     if (this.gate) this.d.changed();
+  }
+
+  /** Apple silicon with at least MIN_MEMORY_GB: some list could have a tier for this Mac. */
+  private couldRun(): boolean {
+    return this.d.runsOn() === "mac" && this.hw.appleSilicon && this.hw.memoryGB >= MIN_MEMORY_GB;
   }
 
   /** Why this Mac can't run a model (not Apple Silicon, or less memory than the list's smallest tier), or undefined. */
@@ -668,6 +675,11 @@ export class LocalModel {
         ...(this.upgradeProblem ? { problem: this.upgradeProblem } : {}),
       },
     };
+  }
+
+  /** The context length a choice (choose) runs at: Recommended's pick's, or for a model named the one set now. */
+  contextFor(id: string | undefined): number {
+    return (id ? undefined : this.pick()?.context) ?? this.d.context();
   }
 
   /** A context length for the model in use on this Mac: refused when it doesn't leave room in memory. */

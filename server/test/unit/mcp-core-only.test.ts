@@ -85,7 +85,7 @@ test("only the core is listed on a small context; find_tools finds the rest, per
   expect(found).not.toContain("ideas_post");
   expect(await names(one)).toEqual(["create_schedule", "find_tools", "memory_search", "run_tool"]);
   expect(await names(two)).toEqual(["find_tools", "memory_search", "run_tool"]);
-  expect(mcp.hiddenFor("two")).toEqual(["create_schedule", "ideas_post"]);
+  expect(mcp.hiddenFor("two")).toEqual(["create_schedule", "mail_search", "ideas_post"]);
 
   // Chat two runs it without finding it first: its input is checked, it runs as chat two, and is listed there too.
   expect(text(await two.callTool({ name: "run_tool", arguments: { name: "create_schedule", input: {} } }))).toContain("Invalid arguments");
@@ -146,4 +146,26 @@ test("a background run limited to some of our tools runs no other through run_to
   );
   small = false;
   await client.close();
+});
+
+test("the catalog connection lists our tools behind find_tools too: a friend's turn keeps its own, a chat what it found", async () => {
+  small = true;
+  const catalog = new Client({ name: "engine", version: "1" });
+  await catalog.connect(
+    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${mcp.issueCatalogToken()}` } },
+    }),
+  );
+  const listed = await names(catalog);
+  expect(listed).toEqual(expect.arrayContaining(["create_schedule", "memory_search", "find_tools", "run_tool"]));
+  // A friend's turn (OpenCode: the catalog's list, all but its own switched off) keeps create_schedule.
+  const off = new Set(mcp.catalogExcept(["create_schedule"]));
+  expect(listed.filter((n) => !off.has(n))).toEqual(["create_schedule"]);
+  // A chat that hasn't found it switches it off.
+  const fresh = "three";
+  db.query("INSERT INTO chats (id, kind, title, created_at, last_activity_at) VALUES (?, 'side', ?, 0, 0)").run(fresh, fresh);
+  expect(mcp.hiddenFor(fresh)).toContain("create_schedule");
+  expect(mcp.hiddenFor(fresh)).not.toContain("memory_search");
+  small = false;
+  await catalog.close();
 });

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { logger } from "../../core/log.ts";
 import {
   CACHE_TYPES,
+  CONTEXT_CHOICES,
   modelFiles,
   type CacheType,
   type Chip,
@@ -76,8 +77,8 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
 const MIN_APP = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const CHIPS: readonly string[] = ["base", "pro", "max", "ultra"];
-/** The context lengths a pick may give (models.ts CONTEXT_CHOICES). */
-const CONTEXTS: readonly unknown[] = [32_768, 65_536, 131_072];
+/** The context lengths a pick may give: the picker's own. */
+const CONTEXTS: readonly unknown[] = CONTEXT_CHOICES;
 
 /**
  * -1, 0 or 1, like semver: a pre-release comes before its release (1.2.0-dev.3 < 1.2.0, so it doesn't get what needs
