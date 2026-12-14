@@ -15,6 +15,10 @@ struct SignInPanel: View {
     /// In a chat (the free-limit card): the message it's in, which the chat scrolls into view once when the code
     /// field takes the keyboard, and holds still meanwhile (ChatFieldFocusKey).
     var chatMessageId: String?
+    /// Another provider OpenCode signs in to (opencode-integration): which, its sign-in method, and its name.
+    var integration: String?
+    var method: String?
+    var name: String?
 
     @State private var id: String?
     @State private var state: SignInState?
@@ -25,7 +29,7 @@ struct SignInPanel: View {
     @FocusState private var codeFocused: Bool
     @Environment(\.openURL) private var openURL
 
-    private var company: String { provider == .chatgptSubscription ? "ChatGPT" : "Claude" }
+    private var company: String { name ?? (provider == .chatgptSubscription ? "ChatGPT" : "Claude") }
     private var here: Bool { session.thisDeviceIsHost }
 
     var body: some View {
@@ -116,7 +120,7 @@ struct SignInPanel: View {
         Task {
             defer { busy = false }
             do {
-                let started = try await session.signInStart(provider)
+                let started = try await session.signInStart(provider, integration: integration, method: method)
                 state = started.state
                 id = started.id
             } catch {
