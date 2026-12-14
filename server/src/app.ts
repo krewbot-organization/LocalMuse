@@ -1129,6 +1129,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     db,
     tellAgent: (chatId, text, asker) =>
       void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    counted: (result, kind) => services.metrics?.onboarding("permission", result, kind),
   });
   const siteLogins = new SiteLogins({
     chats,

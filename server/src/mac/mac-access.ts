@@ -60,6 +60,8 @@ export interface MacAccessDeps {
   bridge: MacBridge;
   db: Db;
   tellAgent: (chatId: string, text: string, asker?: string) => void;
+  /** A card was posted (`asked`) or granted (`granted`): the onboarding metrics. */
+  counted?: (result: "asked" | "granted", kind: MacAccessKind) => void;
   /** How often to ask the Mac while a card is open, and for how long after it opened or was checked. */
   pollMs?: number;
   watchMs?: number;
@@ -88,6 +90,7 @@ export class MacAccess {
 
   private post(chatId: string, kind: MacAccessKind, reason: string): Message {
     const m = this.d.chats.addMessage(chatId, "system", [{ type: "card", card: "mac_access", access: { kind, reason } }]);
+    this.d.counted?.("asked", kind);
     this.d.events.publish({ type: "alert", chatId, messageId: m.id, title: ACCESS[kind].title, body: reason });
     return m;
   }
@@ -209,6 +212,7 @@ export class MacAccess {
     const kind = found.card.access!.kind;
     const message = completeCard(this.d.chats, found, (c) => void (c.access = { ...c.access!, state: "on" }));
     log.info("a Mac permission was granted", { kind });
+    this.d.counted?.("granted", kind);
     if (kind !== "login-item")
       this.d.tellAgent(
         message.chatId,
