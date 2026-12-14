@@ -25,8 +25,6 @@ const NAME_CHOSEN = "assistant.nameChosen";
 
 export interface ModelSettings {
   provider?: ProviderId;
-  /** opencode-integration: the OpenCode integration in use. */
-  integration?: string;
   /** The main model; unset means the provider's default. */
   model?: string;
   fastModel?: string;
@@ -155,12 +153,11 @@ export class Settings {
   }
 
   get model(): ModelSettings {
-    const { provider, integration, model, fastModel, voiceModel } = this.file.value.model ?? {};
+    const { provider, model, fastModel, voiceModel } = this.file.value.model ?? {};
     const m: ModelSettings = {
       status: provider ? ((kvGet(this.db, "model.status") as ModelStatus) ?? "unknown") : "not_configured",
     };
     if (provider) m.provider = provider;
-    if (provider === "opencode-integration" && integration) m.integration = integration;
     if (model) m.model = model;
     if (fastModel) m.fastModel = fastModel;
     if (voiceModel) m.voiceModel = voiceModel;
@@ -179,16 +176,11 @@ export class Settings {
   }
 
   /** A keyless provider (OpenCode's free models) takes no token; any stored one is kept for switching back. */
-  async setModel(
-    provider: ProviderId,
-    token: string | undefined,
-    opts: { model?: string; fastModel?: string; voiceModel?: string; integration?: string } = {},
-  ) {
+  async setModel(provider: ProviderId, token: string | undefined, opts: { model?: string; fastModel?: string; voiceModel?: string } = {}) {
     if (token?.trim()) await this.secrets.set(MODEL_TOKEN, token.trim());
     kvSet(this.db, "model.status", "unknown");
     const model = {
       provider,
-      ...(provider === "opencode-integration" && opts.integration ? { integration: opts.integration } : {}),
       model: opts.model?.trim() ?? "",
       fastModel: opts.fastModel?.trim() ?? "",
       // Kept only when given, like the other two: a model of another provider wouldn't run on this one.

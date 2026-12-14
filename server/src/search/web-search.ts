@@ -264,7 +264,6 @@ const NATIVE_LABEL: Record<ProviderId, string> = {
   "opencode-free": "Exa",
   "mac-local": "Exa",
   "model-server": "Exa",
-  "opencode-integration": "Exa",
 };
 
 /** Exa's results: blocks split by "---", each with "Title:", "URL:" and "Highlights:" (or "Text:") lines. */

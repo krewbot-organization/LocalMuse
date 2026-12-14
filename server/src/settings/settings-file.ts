@@ -76,15 +76,9 @@ export const SettingsSchema = Type.Object(
               PROVIDER_IDS.map((p) => Type.Literal(p)),
               {
                 description:
-                  "A Claude or ChatGPT plan connects with its Sign in in Settings → Model (a ChatGPT plan has no token); an API key is a secret: request_secret (kind model-token); opencode-free (OpenCode's free models) needs no account or token; opencode-integration is any other provider OpenCode offers (model.integration), connected in Settings → Model → More options",
+                  "A Claude or ChatGPT plan connects with its Sign in in Settings → Model (a ChatGPT plan has no token); an API key is a secret: request_secret (kind model-token); opencode-free (OpenCode's free models) needs no account or token",
               },
             ),
-          ),
-          integration: Type.Optional(
-            Type.String({
-              description:
-                "opencode-integration: which provider, by its OpenCode id (e.g. deepseek, xai, zai-coding-plan; `krewbot providers` lists them). OpenCode keeps its key or sign-in, never settings.json: connect it with `krewbot secret set provider-key --provider <id>` or `krewbot sign-in <id>`. Only the user changes this",
-            }),
           ),
           model: Type.Optional(
             Type.String({

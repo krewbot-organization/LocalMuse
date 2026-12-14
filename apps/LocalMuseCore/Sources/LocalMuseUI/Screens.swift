@@ -571,10 +571,7 @@ struct ModelFields: View {
 
     /// The providers this view offers (the local ones only where they can run); none in the first run's list.
     private var providers: [ModelProvider] {
-        // Another OpenCode provider is picked from its list ("More options"), not a tile here.
-        simple ? [] : ModelProvider.allCases.filter {
-            $0 != .opencodeIntegration && (!$0.isLocal || LocalModelInfo.offers($0, in: session?.info))
-        }
+        simple ? [] : ModelProvider.allCases.filter { !$0.isLocal || LocalModelInfo.offers($0, in: session?.info) }
     }
 
     /// This Mac can't run a model: its tile is greyed, with the reason.
@@ -1404,7 +1401,6 @@ extension ModelProvider {
         case .opencodeFree: "opencode"
         case .macLocal: "mac-local"
         case .modelServer: "model-server"
-        case .opencodeIntegration: "opencode"
         }
     }
 }

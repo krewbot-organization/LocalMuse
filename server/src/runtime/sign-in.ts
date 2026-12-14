@@ -5,11 +5,9 @@
 //   of the Mac it runs on; the person approves, and Claude Code prints a long-lived token, which we read from its
 //   screen and save as the model token (never logged). Started from another device (an iPhone), the browser can't
 //   come back to this Mac: the person opens the link there and pastes the code the page shows, which we type in.
-// - ChatGPT: the bundled OpenCode's own ChatGPT Plus/Pro sign-in (OpenCodeEngine.startSignIn). On this Mac, its
-//   "Sign in with ChatGPT" (the browser; its older browser one if that's missing); from another device, the device
-//   code one (a code to enter on OpenAI's page). OpenCode keeps the sign-in; we save the provider and the model it offers.
-// - Any other OpenCode integration with a sign-in (SuperGrok, GitHub Copilot, Poe…): the same, with the method asked
-//   for (its first by default); a page that shows a code to paste back takes it (settings.signIn.code).
+// - ChatGPT: the bundled OpenCode's own ChatGPT Plus/Pro sign-in (OpenCodeEngine.startSignIn). On this Mac, the
+//   browser one; from another device, the device code one (a code to enter on OpenAI's page). OpenCode keeps the
+//   sign-in; we save the provider and the model it offers.
 //
 // One sign-in at a time. The client polls `status` until it's done or failed.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -19,12 +17,10 @@ import { randomToken } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
 import { lowPriority } from "../core/low-priority.ts";
 import type { ProviderId } from "./providers.ts";
-import { pickModels } from "./integrations.ts";
-import type { IntegrationModel } from "./opencode/opencode-engine.ts";
 
 const log = logger("sign-in");
 
-export type SignInProvider = "claude-subscription" | "chatgpt-subscription" | "opencode-integration";
+export type SignInProvider = "claude-subscription" | "chatgpt-subscription";
 
 export type SignInState =
   | {
@@ -41,24 +37,14 @@ export type SignInState =
 
 export interface SignInDeps {
   claudeExecutable: string;
-  /** OpenCode's sign-in for an integration (`openai`: a ChatGPT plan), by the first method that matches (none: its first). */
-  opencode: {
+  chatgpt: {
     start(
-      integration: string,
-      methods: RegExp[],
-    ): Promise<{
-      url: string;
-      instructions: string;
-      /** Its page shows a code to paste back (`paste`). */
-      canPaste?: boolean;
-      paste?(code: string): Promise<void>;
-      finished: Promise<{ models: IntegrationModel[] }>;
-      stop(): void;
-    }>;
+      method: RegExp,
+    ): Promise<{ url: string; instructions: string; finished: Promise<{ models: string[]; defaultModel?: string }>; stop(): void }>;
     reload(): Promise<void>;
   };
   /** Saves the subscription as the model (the Claude token goes to the secrets store). */
-  save(provider: ProviderId, token: string | undefined, model?: string, integration?: string): Promise<void>;
+  save(provider: ProviderId, token: string | undefined, model?: string): Promise<void>;
   /** Opens a link in this Mac's browser. */
   open(url: string): void;
   /** How long a sign-in may wait for the person. */
@@ -111,16 +97,9 @@ export class SubscriptionSignIn {
    * Starts signing in; any sign-in still running is stopped. `here`: the person is at this Mac (its browser opens);
    * otherwise they finish on their own device with the link and a code.
    */
-  async start(provider: SignInProvider, here: boolean, integration?: string, method?: string): Promise<{ id: string; state: SignInState }> {
-    if (provider === "opencode-integration" && !integration) throw new Error("Name the provider to sign in to.");
+  async start(provider: SignInProvider, here: boolean): Promise<{ id: string; state: SignInState }> {
     this.current?.stop();
-    const run =
-      provider === "claude-subscription"
-        ? await this.claude(here)
-        : provider === "chatgpt-subscription"
-          ? // On this Mac, OpenCode's own ChatGPT sign-in; its older browser one where that's missing.
-            await this.opencode(provider, "openai", here ? [/^Sign in with ChatGPT$/i, /browser/i] : [/headless|device/i], here)
-          : await this.opencode(provider, integration!, method ? [new RegExp(`^${RegExp.escape(method)}$`)] : [], here);
+    const run = provider === "claude-subscription" ? await this.claude(here) : await this.chatgpt(here);
     this.current = run;
     if (run.state.phase === "waiting" && this.d.hold) void run.ended.then(this.d.hold(`signing in (${provider})`));
     return { id: run.id, state: run.state };
@@ -270,25 +249,20 @@ export class SubscriptionSignIn {
     return run;
   }
 
-  // ---- OpenCode: a ChatGPT plan, any other integration ----
+  // ---- ChatGPT ----
 
-  private async opencode(provider: SignInProvider, integration: string, methods: RegExp[], here: boolean): Promise<Running> {
+  private async chatgpt(here: boolean): Promise<Running> {
     const id = randomToken(12);
-    const s = await this.d.opencode.start(integration, methods);
+    const s = await this.d.chatgpt.start(here ? /browser/i : /headless|device/i);
     const userCode = s.instructions.match(/code:?\s*([A-Z0-9]{4,}-[A-Z0-9]{4,})/i)?.[1];
-    // A ChatGPT plan's page always comes back (its browser one here, a device code elsewhere): no code field, as before.
-    const canPasteCode = provider !== "chatgpt-subscription" && !!s.canPaste && !!s.paste;
     let resolveEnded!: () => void;
     const ended = new Promise<void>((r) => (resolveEnded = r));
     const run: Running = {
       id,
-      provider,
-      state: { phase: "waiting", url: s.url, ...(userCode ? { userCode } : {}), canPasteCode },
+      provider: "chatgpt-subscription",
+      state: { phase: "waiting", url: s.url, ...(userCode ? { userCode } : {}), canPasteCode: false },
       ended,
-      submitCode: (code) =>
-        void s.paste?.(code).catch((err: unknown) => {
-          if (run.state.phase === "waiting") run.state = { phase: "failed", error: String(err instanceof Error ? err.message : err) };
-        }),
+      submitCode: () => {},
       stop: () => {
         s.stop();
         resolveEnded();
@@ -304,13 +278,12 @@ export class SubscriptionSignIn {
     );
     void s.finished
       .then(
-        async ({ models }) => {
+        async ({ models, defaultModel }) => {
           clearTimeout(timer);
-          // A ChatGPT plan: the model OpenCode offers first; another provider: its newest that isn't a small one.
-          const model = provider === "chatgpt-subscription" ? models[0]?.id : pickModels(models).model;
-          await this.d.save(provider, undefined, model, provider === "opencode-integration" ? integration : undefined);
-          await this.d.opencode.reload();
-          run.state = { phase: "done", provider, ...(model ? { model } : {}) };
+          const model = defaultModel ?? models[0];
+          await this.d.save("chatgpt-subscription", undefined, model);
+          await this.d.chatgpt.reload();
+          run.state = { phase: "done", provider: "chatgpt-subscription", ...(model ? { model } : {}) };
         },
         (err) => {
           clearTimeout(timer);

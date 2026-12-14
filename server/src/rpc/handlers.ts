@@ -15,7 +15,6 @@ import type { PublicJwk } from "../protocol/http.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import { logger } from "../core/log.ts";
 import { PROVIDERS } from "../runtime/providers.ts";
-import { builtInError, builtInFor } from "../runtime/integrations.ts";
 import { modelServerUrlProblem, serverModels } from "../runtime/local/local-model.ts";
 import { CONTEXT_CHOICES, DEFAULT_CONTEXT, localModelLimits } from "../runtime/local/models.ts";
 import { opencodeCompactPoint } from "../runtime/opencode/opencode-engine.ts";
@@ -523,21 +522,9 @@ export function buildRouter(s: Services): RpcRouter {
     return { code, expiresAt, link: await s.pairingLink(code) };
   });
 
-  r.on("settings.setModel", async ({ provider, integration, token, model, fastModel, voiceModel }, { device }) => {
-    const saved = s.settings.file.value.model;
-    // Another of OpenCode's providers: the one named, else the one in use.
-    if (provider === "opencode-integration") integration ??= saved?.provider === provider ? saved.integration : undefined;
+  r.on("settings.setModel", async ({ provider, token, model, fastModel, voiceModel }, { device }) => {
     // A guest picks models, the owner the provider and its key.
-    if (provider !== saved?.provider || token?.trim() || (integration && integration !== saved?.integration)) ownerOnly(device);
-    if (provider === "opencode-integration") {
-      if (!integration) throw new RpcError(-32602, "Name the provider (settings.integrations.list).");
-      const builtIn = builtInFor(integration);
-      if (builtIn) throw new RpcError(-32602, builtInError(integration, builtIn));
-      // Switching to it (not another of its models): OpenCode must hold its key or sign-in.
-      const switching = saved?.provider !== provider || saved.integration !== integration;
-      if (switching && !(await s.integrations.connected(integration)))
-        throw RpcError.conflict(`Connect ${integration} first: add its key or sign in (Settings → Model → More options).`);
-    }
+    if (provider !== s.settings.file.value.model?.provider || token?.trim()) ownerOnly(device);
     // A switch still summarizing long chats (below) would save its model once done, over this one: one at a time.
     if (s.localModel.contextChange.summarizing) throw RpcError.conflict("Still summarizing long chats for the last change.");
     s.critical.announce(device, "Changing the model");
@@ -564,12 +551,7 @@ export function buildRouter(s: Services): RpcRouter {
     if (provider === "openai") s.forgetChatGPTSignIn();
     // A local provider takes no token: the cloud one saved stays for switching back.
     const save = () =>
-      s.settings.setModel(provider, local ? undefined : token, {
-        model,
-        fastModel,
-        integration,
-        ...(local === "mac" ? {} : { voiceModel }),
-      });
+      s.settings.setModel(provider, local ? undefined : token, { model, fastModel, ...(local === "mac" ? {} : { voiceModel }) });
     // Run on this Mac at a shorter context than now (a small Mac's pick): the long chats are summarized first, on the
     // model in use now (the new one may not fit at the old context), then the model and its context change together.
     const context = local === "mac" ? s.localModel.contextFor(model) : undefined;
@@ -592,17 +574,9 @@ export function buildRouter(s: Services): RpcRouter {
     if (local === "server" && before !== provider) modelServerNotice();
     return { info: s.info() };
   });
-  r.on("settings.signIn.start", async ({ provider, here, integration, method }, { device }) => {
+  r.on("settings.signIn.start", async ({ provider, here }, { device }) => {
     ownerOnly(device);
-    if (provider === "opencode-integration") {
-      if (!integration) throw new RpcError(-32602, "Name the provider to sign in to.");
-      const builtIn = builtInFor(integration);
-      if (builtIn) throw new RpcError(-32602, builtInError(integration, builtIn));
-    }
-    const started = await s.signIn.start(provider, here, integration, method).catch((err: unknown) => {
-      // No such provider or sign-in in OpenCode: said plainly.
-      throw RpcError.conflict(err instanceof Error ? err.message : String(err));
-    });
+    const started = await s.signIn.start(provider, here);
     s.metrics?.onboarding("sign_in", "started", provider);
     // Announced when the sign-in changes the model, once: not on each start (a retry, or a start given up, used
     // to post one apiece, 2026-11-24).
@@ -627,11 +601,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.signIn.cancel(id);
     return { ok: true as const };
   });
-  r.on("settings.listModels", async ({ provider, integration, url: asked, key }) => {
-    if (provider === "opencode-integration") {
-      const id = integration ?? s.settings.model.integration;
-      return { models: id ? (await s.integrations.models(id)).map((m) => ({ ...m, free: false })) : [] };
-    }
+  r.on("settings.listModels", async ({ provider, url: asked, key }) => {
     if (provider === "mac-local") return { models: s.localModel.info().models.map((m) => ({ id: m.id, name: m.name, free: true })) };
     if (provider === "model-server") {
       const saved = s.settings.file.value.localModel?.url;
@@ -640,21 +610,6 @@ export function buildRouter(s: Services): RpcRouter {
       return { models: url ? await serverModels(url, key?.trim() || (await s.settings.modelServerKey())) : [] };
     }
     return { models: await s.modelCatalog.list(provider) };
-  });
-  // "More options": OpenCode's other providers. Owner only, as the provider and its key are.
-  r.on("settings.integrations.list", async (_p, { device }) => {
-    ownerOnly(device);
-    return { integrations: await s.integrations.list() };
-  });
-  r.on("settings.integrations.setKey", async ({ integration, key }, { device }) => {
-    ownerOnly(device);
-    return s.integrations.setKey(integration, key);
-  });
-  r.on("settings.localServers.detect", async (_p, { device }) => {
-    ownerOnly(device);
-    // A hosted assistant can't use a model server of its own (localModel.setServer refuses it).
-    if (s.settings.file.value.gateway?.url) return { servers: [] };
-    return { servers: await s.detectLocalServers() };
   });
   // This Mac's model and your model server are the owner's to manage, as the provider and its key are.
   r.on("localModel.delete", async ({ id }, { device }) => {

@@ -883,25 +883,6 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   - Requests to OpenRouter carry its app-attribution headers (`HTTP-Referer: https://www.krewbot.com`,
     `X-OpenRouter-Title: KrewBot`): the app's name and website only, no user data. They give KrewBot an
     OpenRouter app page and a place in its public rankings. No other provider's requests carry them.
-  - **A ChatGPT plan's sign-in (2026-12-14):** on the Mac running KrewBot, OpenCode's own "Sign in with ChatGPT"
-    (its older Codex browser sign-in where a build lacks it); from another device, its device-code sign-in.
-  - **Any other OpenCode provider (`opencode-integration`, 2026-12-14):** "More options" lists every integration the
-    bundled OpenCode offers (`settings.integrations.list`: id, name, plan or key, its sign-ins, where to get a key, a
-    curated link for the best known and models.dev's docs page), the best known first. Anthropic, OpenAI, Google and
-    OpenRouter are named as built-in (their own providers, whose keys go through the proxy); OpenCode's own console
-    and keys that need more fields than the key aren't listed. `settings.json` keeps `model.integration` (its id);
-    OpenCode keeps the credential and talks to the provider itself, as for a ChatGPT plan, so it never passes the
-    proxy, and a separate OpenCode (a friend session) is handed it as the plan's sign-in is. A plan (SuperGrok,
-    GitHub Copilot, Poe…) signs in through the same flow as a ChatGPT plan (`settings.signIn.start` with the
-    integration and its method); a page that shows a code to paste back takes it with `settings.signIn.code`. A key
-    (`settings.integrations.setKey`) is first tried in a throwaway OpenCode with a one-line request on the
-    provider's smallest model, so a refused key is never kept; when it works, OpenCode keeps it in place of any it
-    held for that provider. The model to start with is the provider's newest that isn't named as a small one
-    (flash, mini, lite…), the fast model its newest small one. `settings.setModel` refuses an integration OpenCode
-    holds nothing for. Older apps show such a provider by its id and pick its models with Change…
-  - **Model servers already running (2026-12-14):** `settings.localServers.detect` asks Ollama (port 11434) and LM
-    Studio (port 1234) on the server's machine for their models (1.5 s each), so "Your model server" is one tap.
-    None on a hosted assistant.
 - **Key protection:**
   - A local model-call proxy in the server injects the real key or token, and engines run with a dummy. Keys
     are stored in the Keychain on the Mac or in the container's encrypted secrets file. In the container,

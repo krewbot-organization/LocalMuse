@@ -159,26 +159,14 @@ const RelayStatus = Type.Object({
 });
 const Info = Type.Object({ info: ServerInfo });
 
-const SignInProvider = Type.Union([
-  Type.Literal("claude-subscription"),
-  Type.Literal("chatgpt-subscription"),
-  Type.Literal("opencode-integration"),
-]);
-/** An OpenCode integration id (settings.integrations.list). */
-const IntegrationId = Type.String({ minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$" });
-/** How an integration connects: `plan`, signing in to an account (OAuth); `key`, an API key. */
-const IntegrationKind = Type.Union([Type.Literal("plan"), Type.Literal("key")]);
+const SignInProvider = Type.Union([Type.Literal("claude-subscription"), Type.Literal("chatgpt-subscription")]);
 /** Where a subscription sign-in is (runtime/sign-in.ts). The token itself never leaves the server. */
 const SignInState = Type.Union([
   Type.Object({
     phase: Type.Literal("waiting"),
     url: Type.String({ description: "The page to sign in on (already open in the browser on the server's Mac)" }),
-    userCode: Type.Optional(
-      Type.String({ description: "A code to type on that page (a device-code sign-in: ChatGPT from another device, GitHub Copilot…)" }),
-    ),
-    canPasteCode: Type.Boolean({
-      description: "The page shows a code to paste back (settings.signIn.code): Claude's, or an integration's that may not return here",
-    }),
+    userCode: Type.Optional(Type.String({ description: "A code to type on that page (ChatGPT, from another device)" })),
+    canPasteCode: Type.Boolean({ description: "The page shows a code to paste back (settings.signIn.code)" }),
   }),
   Type.Object({ phase: Type.Literal("done"), provider: SignInProvider, model: Type.Optional(Type.String()) }),
   Type.Object({ phase: Type.Literal("failed"), error: Type.String() }),
@@ -854,8 +842,6 @@ export const Methods = {
   "settings.setModel": {
     params: Type.Object({
       provider: ProviderId,
-      /** opencode-integration: which one (connected first with settings.integrations.setKey or a sign-in); none: the saved one. */
-      integration: Type.Optional(IntegrationId),
       // Not for a keyless provider (OpenCode's free models).
       token: Type.Optional(Type.String({ minLength: 10, maxLength: 2000 })),
       model: Type.Optional(Type.String({ maxLength: 200 })),
@@ -873,15 +859,7 @@ export const Methods = {
    * settings.signIn.status until `done` (the model is then set) or `failed`.
    */
   "settings.signIn.start": {
-    params: Type.Object({
-      provider: SignInProvider,
-      here: Type.Boolean(),
-      /** opencode-integration: the integration to sign in to (one of kind `plan`). */
-      integration: Type.Optional(IntegrationId),
-      /** opencode-integration: which of its sign-ins (a `plan` method's id); none: its first. */
-      method: Type.Optional(Type.String({ maxLength: 100 })),
-      passcode: Pass,
-    }),
+    params: Type.Object({ provider: SignInProvider, here: Type.Boolean(), passcode: Pass }),
     result: Type.Object({ id: Type.String(), state: SignInState }),
   },
   "settings.signIn.status": {
@@ -913,8 +891,6 @@ export const Methods = {
   "settings.listModels": {
     params: Type.Object({
       provider: ProviderId,
-      /** opencode-integration: whose models (once connected); none: the saved one. */
-      integration: Type.Optional(IntegrationId),
       // Your model server: these instead of the saved ones (Connect tests them before Save); the saved key goes
       // only to the saved address.
       url: Type.Optional(Type.String({ maxLength: 500 })),
@@ -929,71 +905,6 @@ export const Methods = {
           privacy: Type.Optional(Type.Object({ keepsData: Type.Boolean(), note: Type.Optional(Type.String()) })),
           /** Where it runs, when the list says: ISO 3166 country codes, or "EU". */
           hostedIn: Type.Optional(Type.Array(Type.String())),
-        }),
-      ),
-    }),
-  },
-  /**
-   * "More options" in the model picker: every provider the bundled OpenCode can connect, besides the built-in ones. The
-   * best known first (those with a `keyUrl`), then by name. Owner only.
-   */
-  "settings.integrations.list": {
-    params: Empty,
-    result: Type.Object({
-      integrations: Type.Array(
-        Type.Object({
-          id: IntegrationId,
-          name: Type.String(),
-          /** plan: it has a sign-in (settings.signIn.start); key: an API key only. */
-          kind: IntegrationKind,
-          /** A subscription: an account sign-in, or a coding or token plan's key. */
-          subscription: Type.Boolean(),
-          methods: Type.Array(
-            Type.Object({
-              kind: IntegrationKind,
-              /** plan: the `method` for settings.signIn.start. */
-              id: Type.Optional(Type.String()),
-              label: Type.String(),
-            }),
-          ),
-          keyUrl: Type.Optional(Type.String({ description: "Where to get a key" })),
-          docUrl: Type.Optional(Type.String({ description: "Its documentation (models.dev's)" })),
-          /** Connect it as this built-in provider instead (settings.setModel with its key; OpenAI's plan is chatgpt-subscription). */
-          builtIn: Type.Optional(ProviderId),
-          connected: Type.Boolean({ description: "OpenCode holds a key or sign-in for it" }),
-        }),
-      ),
-    }),
-  },
-  /**
-   * Checks an API key for an integration with a tiny request and, when it works, has OpenCode keep it (replacing any
-   * it held for that integration; never in settings.json). The model isn't changed: settings.setModel with
-   * opencode-integration does that, with one of `models` (`model` and `fastModel` are the suggested ones). Owner only.
-   */
-  "settings.integrations.setKey": {
-    params: Type.Object({ integration: IntegrationId, key: Type.String({ minLength: 8, maxLength: 4000 }), passcode: Pass }),
-    result: Type.Object({
-      ok: Type.Boolean(),
-      error: Type.Optional(Type.String({ description: "Not ok: why, in plain words (the key was refused, the provider didn't answer)" })),
-      models: Type.Array(Type.Object({ id: Type.String(), name: Type.String() })),
-      model: Type.Optional(Type.String()),
-      fastModel: Type.Optional(Type.String()),
-    }),
-  },
-  /**
-   * Model servers already running on the server's machine (Ollama on port 11434, LM Studio on 1234), each with its
-   * models: localModel.setServer with its `url`, then settings.setModel with model-server, uses one. None on a hosted
-   * assistant. Owner only.
-   */
-  "settings.localServers.detect": {
-    params: Empty,
-    result: Type.Object({
-      servers: Type.Array(
-        Type.Object({
-          kind: Type.Union([Type.Literal("ollama"), Type.Literal("lmstudio")]),
-          name: Type.String(),
-          url: Type.String(),
-          models: Type.Array(Type.String()),
         }),
       ),
     }),

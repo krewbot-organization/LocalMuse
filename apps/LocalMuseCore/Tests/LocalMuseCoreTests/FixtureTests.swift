@@ -275,9 +275,6 @@ final class FixtureTests: XCTestCase {
             ("settings.signIn.cancel", ["id": "k3J9xQ2mPz7a"]),
             ("settings.signIn.detect", EmptyParams()),
             ("settings.listModels", ["provider": "opencode-free"]),
-            ("settings.integrations.list", EmptyParams()),
-            ("settings.integrations.setKey", IntegrationKeyParams(integration: "deepseek", key: "sk-example-deepseek-key", passcode: nil)),
-            ("settings.localServers.detect", EmptyParams()),
             ("settings.modelHosting", ["provider": "openrouter", "model": "deepseek/deepseek-chat-v3.1"]),
             ("settings.setFullAccess", FullAccessParams(enabled: true, passcode: "2468")),
             ("settings.setPower", PowerParams(keepAwake: true, keepDiskAwake: nil)),
@@ -394,9 +391,6 @@ final class FixtureTests: XCTestCase {
             "settings.signIn.cancel": decode(OkResult.self),
             "settings.signIn.detect": decode(SignInsFound.self),
             "settings.listModels": decode(ModelsResult.self),
-            "settings.integrations.list": decode(IntegrationsResult.self),
-            "settings.integrations.setKey": decode(IntegrationKeyResult.self),
-            "settings.localServers.detect": decode(LocalServersResult.self),
             "usage.get": decode(UsageInfo.self),
             "settings.modelHosting": decode(ModelHostingResult.self),
             "settings.setAssistantName": decode(InfoResult.self),
@@ -505,34 +499,6 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(found.connected, ["chatgpt-subscription"])
         let hosted = try JSONDecoder().decode(SignInsFound.self, from: Data(#"{"connected":[]}"#.utf8))
         XCTAssertEqual(hosted, SignInsFound())
-    }
-
-    /// "More options": OpenCode's providers, a key checked, model servers found; the server in use on one of them.
-    func testOpenCodeIntegrations() throws {
-        let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
-        func value<T: Decodable>(_ method: String, _: T.Type) throws -> T {
-            try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: raw[method]!))
-        }
-        let list = try value("settings.integrations.list", IntegrationsResult.self).integrations
-        XCTAssertEqual(list.map(\.id), ["openai", "deepseek", "xai", "zai-coding-plan"])
-        let xai = try XCTUnwrap(list.first { $0.id == "xai" })
-        XCTAssertEqual(xai.kind, .plan)
-        XCTAssertEqual(xai.methods.first { $0.kind == .plan }?.id, "device")
-        XCTAssertEqual(list.first?.builtIn, ModelProvider.openai.rawValue)
-        // A kind this app doesn't know yet still decodes.
-        let newer = try JSONDecoder().decode(OpenCodeIntegration.Kind.self, from: Data(#""command""#.utf8))
-        XCTAssertEqual(newer.rawValue, "command")
-        let key = try value("settings.integrations.setKey", IntegrationKeyResult.self)
-        XCTAssertEqual(key.ok, true)
-        XCTAssertEqual(key.model, "deepseek-v4-pro")
-        XCTAssertEqual(key.models.count, 2)
-        let failed = try JSONDecoder().decode(IntegrationKeyResult.self, from: Data(#"{"ok":false,"error":"The provider refused the key.","models":[]}"#.utf8))
-        XCTAssertEqual(failed.error, "The provider refused the key.")
-        let servers = try value("settings.localServers.detect", LocalServersResult.self).servers
-        XCTAssertEqual(servers.first?.url, "http://127.0.0.1:11434")
-        let info = try value("settings.setModel", InfoResult.self).info
-        XCTAssertEqual(info.model.provider, ModelProvider.opencodeIntegration.rawValue)
-        XCTAssertEqual(info.model.integration, "deepseek")
     }
 
     /// A guest's device sees which vault entries it can't replace or remove (security review 2026-12-06).

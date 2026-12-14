@@ -207,9 +207,6 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
     case opencodeFree = "opencode-free"
     /// A model on the Mac running KrewBot (llama.cpp), and the person's own OpenAI-compatible model server.
     case macLocal = "mac-local", modelServer = "model-server"
-    /// Any other provider OpenCode offers ("More options": settings.integrations.list); `ServerInfo.Model.integration`
-    /// says which. Not in the provider tiles: it's picked from the integrations.
-    case opencodeIntegration = "opencode-integration"
 
     /// Mirrors the labels and defaults in server/src/runtime/providers.ts.
     public var label: String {
@@ -223,7 +220,6 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
         case .opencodeFree: "Free models (OpenCode)"
         case .macLocal: "Run on this Mac"
         case .modelServer: "Your model server"
-        case .opencodeIntegration: "Other provider"
         }
     }
 
@@ -232,7 +228,7 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
     public var hostedIn: [String]? {
         switch self {
         case .claudeSubscription, .chatgptSubscription, .anthropic, .openai, .google: ["US"]
-        case .openrouter, .opencodeFree, .opencodeIntegration: nil
+        case .openrouter, .opencodeFree: nil
         case .macLocal, .modelServer: nil // local: nowhere else
         }
     }
@@ -247,7 +243,6 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
         case .opencodeFree: "deepseek-v4.1-flash-free"
         case .macLocal: nil // the one picked for the Mac (`localModel.recommended`)
         case .modelServer: nil
-        case .opencodeIntegration: nil // picked when it's connected (settings.integrations.setKey's `model`, or the sign-in's)
         }
     }
 
@@ -281,7 +276,7 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
     public var offersDefaultModel: Bool { self != .chatgptSubscription }
     /// OpenCode's free models and a local model take no token or key (a model server's optional key is set with its
     /// address); a ChatGPT plan is connected by signing in.
-    public var needsToken: Bool { ![.opencodeFree, .chatgptSubscription, .macLocal, .modelServer, .opencodeIntegration].contains(self) }
+    public var needsToken: Bool { ![.opencodeFree, .chatgptSubscription, .macLocal, .modelServer].contains(self) }
     /// Runs on the person's own hardware: never offered on a hosted assistant.
     public var isLocal: Bool { self == .macLocal || self == .modelServer }
     /// Connected with "Sign in with …" (settings.signIn.*): a Claude or ChatGPT subscription.
@@ -569,18 +564,13 @@ public extension Connection {
     /// `confirm`: the word the user typed; the server accepts only "erase" (decision 12).
     func eraseServer(confirm: String) async throws { _ = try await call("server.erase", EraseParams(confirm: confirm), as: OkResult.self) }
 
-    /// `integration`: opencode-integration's provider (nil: the one in use).
     func setModel(_ provider: ModelProvider = .claudeSubscription, token: String?, model: String? = nil, fastModel: String? = nil,
-                  voiceModel: String? = nil, integration: String? = nil, passcode: String? = nil) async throws -> ServerInfo {
-        let params = ModelParams(provider: provider.rawValue, token: token, model: model, fastModel: fastModel, voiceModel: voiceModel,
-                                 passcode: passcode, integration: integration)
+                  voiceModel: String? = nil, passcode: String? = nil) async throws -> ServerInfo {
+        let params = ModelParams(provider: provider.rawValue, token: token, model: model, fastModel: fastModel, voiceModel: voiceModel, passcode: passcode)
         return try await call("settings.setModel", params, as: InfoResult.self).info
     }
-    /// `integration` and `method`: opencode-integration's provider and which of its sign-ins (a plan method's id; nil: its first).
-    func signInStart(_ provider: ModelProvider, here: Bool, integration: String? = nil, method: String? = nil,
-                     passcode: String? = nil) async throws -> SignInStarted {
-        try await call("settings.signIn.start", SignInStartParams(provider: provider.rawValue, here: here, passcode: passcode,
-                                                                  integration: integration, method: method), as: SignInStarted.self)
+    func signInStart(_ provider: ModelProvider, here: Bool, passcode: String? = nil) async throws -> SignInStarted {
+        try await call("settings.signIn.start", SignInStartParams(provider: provider.rawValue, here: here, passcode: passcode), as: SignInStarted.self)
     }
     func signInStatus(_ id: String) async throws -> SignInState {
         try await call("settings.signIn.status", ["id": id], as: SignInStateResult.self).state
@@ -597,24 +587,6 @@ public extension Connection {
     /// The models a provider lists for the model picker (OpenRouter); none: the model is typed by its ID.
     func listModels(_ provider: ModelProvider) async throws -> [CatalogModel] {
         try await call("settings.listModels", ["provider": provider.rawValue], as: ModelsResult.self).models
-    }
-    /// A connected OpenCode provider's models (opencode-integration).
-    func listModels(integration: String) async throws -> [CatalogModel] {
-        try await call("settings.listModels", ["provider": ModelProvider.opencodeIntegration.rawValue, "integration": integration],
-                       as: ModelsResult.self).models
-    }
-    /// "More options": every other provider OpenCode can connect (owner only).
-    func integrations() async throws -> [OpenCodeIntegration] {
-        try await call("settings.integrations.list", EmptyParams(), as: IntegrationsResult.self).integrations
-    }
-    /// Checks `key` for an integration and, when it works, has OpenCode keep it; then setModel(.opencodeIntegration, …).
-    func setIntegrationKey(_ integration: String, key: String, passcode: String? = nil) async throws -> IntegrationKeyResult {
-        try await call("settings.integrations.setKey", IntegrationKeyParams(integration: integration, key: key, passcode: passcode),
-                       as: IntegrationKeyResult.self)
-    }
-    /// Ollama and LM Studio running on the server's machine, with their models (owner only).
-    func detectLocalServers() async throws -> [LocalModelServer] {
-        try await call("settings.localServers.detect", EmptyParams(), as: LocalServersResult.self).servers
     }
     /// Your model server's models at an address not saved yet (Connect); `key` nil: none.
     func listServerModels(url: String, key: String?) async throws -> [CatalogModel] {
@@ -790,64 +762,7 @@ struct WithdrawParams: Encodable { let id: Int; let answerId: String }
 struct EraseParams: Encodable { let confirm: String }
 struct BackToAskParams: Encodable { let kind: String; let scope: String }
 public struct AlwaysResult: Decodable, Sendable { public let always: [AlwaysChoice] }
-struct SignInStartParams: Encodable {
-    let provider: String; let here: Bool; let passcode: String?
-    var integration: String? = nil; var method: String? = nil
-}
-
-/// A provider the bundled OpenCode can connect ("More options", settings.integrations.list).
-public struct OpenCodeIntegration: Decodable, Sendable, Hashable, Identifiable {
-    /// How it connects; a kind this app doesn't know decodes as itself.
-    public struct Kind: RawRepresentable, Codable, Hashable, Sendable {
-        public let rawValue: String
-        public init(rawValue: String) { self.rawValue = rawValue }
-        /// Signing in to an account (settings.signIn.start with .opencodeIntegration).
-        public static let plan = Kind(rawValue: "plan")
-        /// An API key (setIntegrationKey).
-        public static let key = Kind(rawValue: "key")
-    }
-    public struct Method: Decodable, Sendable, Hashable {
-        public let kind: Kind
-        /// A plan's: the `method` for signInStart.
-        public let id: String?
-        public let label: String
-    }
-    public let id: String
-    public let name: String
-    public let kind: Kind
-    /// A subscription: an account sign-in, or a coding or token plan's key.
-    public let subscription: Bool
-    public let methods: [Method]
-    /// Where to get a key.
-    public let keyUrl: String?
-    /// Its documentation (models.dev's).
-    public let docUrl: String?
-    /// A `ModelProvider` to use instead (its key goes through KrewBot); OpenAI's plan is .chatgptSubscription.
-    public let builtIn: String?
-    /// OpenCode holds a key or sign-in for it.
-    public let connected: Bool
-}
-struct IntegrationsResult: Decodable { let integrations: [OpenCodeIntegration] }
-struct IntegrationKeyParams: Encodable { let integration: String; let key: String; let passcode: String? }
-/// settings.integrations.setKey: `ok` with the models it offers (`model`, `fastModel`: the suggested ones), or `error`.
-public struct IntegrationKeyResult: Decodable, Sendable, Equatable {
-    public struct Model: Decodable, Sendable, Equatable { public let id: String; public let name: String }
-    public let ok: Bool
-    public let error: String?
-    public let models: [Model]
-    public let model: String?
-    public let fastModel: String?
-}
-/// A model server running on the server's machine (settings.localServers.detect).
-public struct LocalModelServer: Decodable, Sendable, Hashable {
-    /// "ollama" or "lmstudio"; kept as a string so newer kinds decode.
-    public let kind: String
-    public let name: String
-    /// For localModel.setServer.
-    public let url: String
-    public let models: [String]
-}
-struct LocalServersResult: Decodable { let servers: [LocalModelServer] }
+struct SignInStartParams: Encodable { let provider: String; let here: Bool; let passcode: String? }
 struct SignInStateResult: Decodable { let state: SignInState }
 public struct SignInStarted: Decodable, Sendable { public let id: String; public let state: SignInState }
 
@@ -912,10 +827,7 @@ public enum SignInCode {
     }
 }
 
-struct ModelParams: Encodable {
-    let provider: String; let token: String?; let model: String?; let fastModel: String?; let voiceModel: String?; let passcode: String?
-    var integration: String? = nil
-}
+struct ModelParams: Encodable { let provider: String; let token: String?; let model: String?; let fastModel: String?; let voiceModel: String?; let passcode: String? }
 struct PasscodeSetParams: Encodable { let code: String; let current: String? }
 struct SecretParams: Encodable { let messageId: String; let value: String; let confirmServers: Bool?; let passcode: String? }
 struct IdPass: Encodable { let id: String; let passcode: String? }

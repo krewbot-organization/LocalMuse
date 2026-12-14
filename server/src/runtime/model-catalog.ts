@@ -172,17 +172,6 @@ export class ModelCatalog {
     }
   }
 
-  /** Each provider's documentation page, as models.dev says (`doc`), by provider id; none when it can't be fetched. */
-  async providerDocs(): Promise<Record<string, string>> {
-    try {
-      const body = (await this.getJson(MODELS_DEV)) as Record<string, { doc?: unknown }>;
-      return Object.fromEntries(Object.entries(body).flatMap(([id, p]) => (typeof p?.doc === "string" ? [[id, p.doc]] : [])));
-    } catch (err) {
-      log.warn("couldn't fetch models.dev's providers", { error: String(err) });
-      return {};
-    }
-  }
-
   /** A model's name from the lists already fetched (no request); undefined when none lists it. */
   cachedName(model: string): string | undefined {
     for (const { models } of this.cached.values()) {
