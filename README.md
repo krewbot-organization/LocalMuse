@@ -5,154 +5,94 @@
   </picture>
 </p>
 
-<h3 align="center">The open-source Meta Muse alternative that lives on your Mac.</h3>
+<h1 align="center">Ask from anywhere. Your Mac gets to work.</h1>
 
 <p align="center">
-  From your own Mac, KrewBot handles your email, calendar, flights and errands. Everything it learns stays with you.<br>
-  Free and MIT-licensed. Run it <b>fully local</b>, with an open model on your own Mac, or on the Claude or ChatGPT plan you already have.
+  KrewBot is a free, open-source personal AI assistant for Mac and iPhone.<br>
+  It checks your calendar, uses your signed-in browser and asks before it books.<br>
+  Run a model on your Mac or use your Claude or ChatGPT plan.
 </p>
 
 <p align="center">
-  <a href="https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg"><b>Download for Mac</b></a> ·
-  <a href="https://apps.apple.com/app/id6840450461"><b>iPhone app</b></a> ·
-  <a href="https://discord.gg/zyvj3G8THZ">Discord</a> ·
-  <a href="https://www.krewbot.com">krewbot.com</a> ·
+  <a href="https://www.krewbot.com/download/mac"><strong>Download for Mac</strong></a>
+  &nbsp; · &nbsp;
+  <a href="https://www.krewbot.com/#phone"><strong>Try the demo</strong></a>
+  &nbsp; · &nbsp;
+  <a href="https://apps.apple.com/app/id6840450461">iPhone app</a>
+  &nbsp; · &nbsp;
   <a href="install.md">Self-host</a>
 </p>
 
 <p align="center">
+  <a href="https://github.com/krewbot-organization/LocalMuse/releases/latest"><img src="https://img.shields.io/github/v/release/krewbot-organization/LocalMuse?label=release" alt="Latest release"></a>
+  <a href="https://github.com/krewbot-organization/LocalMuse/stargazers"><img src="https://img.shields.io/github/stars/krewbot-organization/LocalMuse?style=flat" alt="GitHub stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/iOS-17%2B-black?logo=apple" alt="iOS 17+">
 </p>
 
 <p align="center">
-  <a href="https://discord.gg/zyvj3G8THZ"><img src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="56" alt="Join our Discord"></a>
-  <br>
-  <sub>Get help, share what your KrewBot does, and tell us which models to bring next.</sub>
+  <a href="https://www.krewbot.com/#phone">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mac-chat-dark.png">
+      <img src="docs/screenshots/mac-chat-light.png" width="100%" alt="KrewBot on the Mac booking dinner in the browser and waiting for your approval">
+    </picture>
+  </a>
 </p>
 
-> [!NOTE]
-> **🆕 New: Qwen4-35B-A3B-Ora-3.5bpw now runs on 24 GB Macs, fully local.** A 35B model, compressed to 3.5 bits per
-> weight, that fits a 24 GB Mac: about 60 tokens a second on an M5 Pro, with a 64K context, and smart enough to drive
-> the browser on its own. Pick it in **Settings → Model → Run on this Mac → Advanced** (KrewBot 1.2.13 or later).
-> Below, it searches Reddit for posts about KrewBot and sums them up in a table, with nothing leaving the Mac.
->
-> ⭐ **Like it? [Star the repo](https://github.com/krewbot-organization/LocalMuse/stargazers)**: every star helps
-> other people find a private assistant that runs on their own Mac, and tells us which models to bring next.
-
-<p align="center">
-  <img src="docs/screenshots/qwen4-ora-reddit-demo.gif" width="100%" alt="KrewBot running Qwen4-35B-A3B-Ora-3.5bpw on a 24 GB Mac: it says hello, then searches Reddit in its browser for posts about KrewBot and sums them up in a table">
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mac-chat-dark.png">
-    <img src="docs/screenshots/mac-chat-light.png" width="100%" alt="KrewBot on the Mac booking dinner in the browser and waiting for your approval">
-  </picture>
-</p>
-
-## KrewBot vs Meta Muse
-
-**Keep the assistant, take back your data.** Muse runs in Meta's cloud, and so does everything it learns about
-you. KrewBot does the same kind of work from your own Mac.
-
-| | Meta Muse | **KrewBot** |
-|---|---|---|
-| Where it runs | A cloud computer Meta runs for you | **Your Mac, or your own server** |
-| Where your memory and chats live | Meta's cloud | **Your Mac, as files you can read and edit** |
-| The model it runs on | Muse Spark, Meta's model | **Your choice: your Claude or ChatGPT plan, an Anthropic, OpenAI, Google or OpenRouter key, or an open model running on your Mac** |
-| Can it run with no cloud model? | No | **Yes: an open model running on your Mac, chats never leave it** |
-| Training on your chats | On by default | **KrewBot trains no models** |
-| Price | Free tier, then $20 or $100 a month | **Free. You pay only your AI provider, or nothing with a model on your Mac** |
-| Where you use it | iPhone, Android, the web and WhatsApp | **Mac and iPhone** |
-| Source code | Closed | **Open source (MIT)** |
-
-<sub>Muse facts from [Meta](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/), the
-[Meta Help Center](https://www.meta.com/help/artificial-intelligence/2225571704857152/) and
-[TechCrunch](https://techcrunch.com/2026/09/08/meta-debuts-its-muse-ai-agent-will-consumers-trust-it/), checked
-November 2026. The full comparison: [KrewBot vs Meta Muse](https://www.krewbot.com/compare/krewbot-vs-meta-muse).
-KrewBot is independent and not affiliated with Meta.</sub>
-
-## Why KrewBot
-
-**Fully local, if you want it.** The model can run on your Mac too, so your chats never reach an AI company.
-[More below](#fully-local-the-model-runs-on-your-mac).
-
-**A proactive companion that knows its boundaries.** It reads new mail and calendar changes in the background
-and flags the deadline before it slips. Sending, paying, booking and deleting wait for your OK, on your Mac or
-your iPhone.
-
-**Runs on the plan you have.** Sign in with your Claude or ChatGPT plan, or paste a key for Anthropic, OpenAI,
-Gemini or OpenRouter. Hit a limit? Switch providers and keep your memory. You can also start on OpenCode's free
-models (some may keep or train on your prompts, so check before using them for anything private).
-
-**Works in your own Chrome.** Already signed in where you are. Watch it book, compare and fill forms, and take
-over any time.
-
-**Source code you can read.** Every line that touches your data is public, under the MIT license. Read it, run
-it and change it.
-
-**$0, with every feature.** You pay only your model provider, on the plan you already have, or nothing at all
-when the model runs on your Mac.
-
-## Fully local: the model runs on your Mac
-
-Pick **Run on this Mac** and KrewBot runs an open-weights model on your Mac with llama.cpp, or with
-[DwarfStar](https://github.com/antirez/ds4) on Macs with 96 GB or more. The model, your
-conversations and your memory all stay on your machine. There is no AI account, no API key, no monthly bill, and no
-model provider reading your chats.
-
-- **Tested, not just listed.** We run each model on KrewBot's own work (tool calls, multi-step errands, two chats
-  at once) and pick, for each Mac's memory and chip, the strongest one that stays responsive and still leaves room
-  for macOS and Chrome.
-- **Recommended keeps it current.** KrewBot downloads the pick for your Mac, checks it against a signed list, and
-  swaps in a better one in the background when we publish it.
-- **Advanced** lets you choose any listed model and its context length yourself. New there: **Qwen4-35B-A3B-Ora-3.5bpw**
-  (27.0 GB download, 64K context), Qwen4 35B compressed to fit a **24 GB Mac**, one conversation at a time.
-
-| Your Mac (Apple silicon) | What Recommended runs | Download | Context |
-|---|---|---|---|
-| 16 to 31 GB | Qwen4-35B-A3B-Ora-2.6bpw (one conversation at a time) | 23.4 GB | 64K |
-| 32 to 35 GB | Qwen4-35B-A3B-Ora-2.6bpw (one conversation at a time) | 23.4 GB | 128K |
-| 32 to 35 GB, Max chip | Inkling 2 Mini (3-bit) | 13.6 GB | 64K |
-| 36 to 95 GB | Qwen4 35B (3-bit, with MTP for faster replies) | 28.7 GB | 128K |
-| 36 to 47 GB, Max chip | Inkling 2 Mini (4-bit) | 16.6 GB | 64K |
-| 48 to 95 GB, Max or Ultra chip | Inkling 2 Mini (4-bit) | 16.6 GB | 128K |
-| 96 GB and up | Qwen3.8 Flash-Next (2-bit) on DwarfStar, which also reads images | 147.8 GB | 128K |
-
-<sub>The list as of v1.2.21. KrewBot reads the current one from its update server, so picks improve without an app
-update. Inkling only answers fast enough on Max and Ultra chips, so other chips get Qwen4. Part of each Qwen4
-download stays in regular memory instead of the GPU's share; on 16 GB Macs, so does part of the model itself.
-Intel Macs and Macs with less than 8 GB can't run a model; under 24 GB it's a smaller model, and replies are slower.</sub>
-
-**What still leaves your Mac**, and only when you use it: syncing mail and calendar with your own accounts, apps
-you connect through Composio, web searches (Exa or Tavily), the sites its browser visits, and the model list and
-download themselves.
-
-**Already run your own model server?** Point KrewBot at any OpenAI-compatible server (Ollama, LM Studio,
-llama-server, vLLM) with the `model-server` provider, from a Mac or a Linux server. See [install.md](install.md).
+<p align="center"><em>“Book dinner for two on Friday at 7:30, somewhere Italian near the office.” KrewBot finds a table,
+then pauses at <b>Reserve</b> until you tap <b>Allow once</b> on your phone.</em></p>
 
 ## What it does
 
-| | |
-|---|---|
-| **Mail and calendar** | Gmail and Outlook / Microsoft 365 (through your Composio account), iCloud, Yahoo or any IMAP/CalDAV server. It reads, searches and drafts freely; sending an email or inviting someone always waits for your OK. |
-| **Memory you can read** | A wiki of plain Markdown files about you, your people and your projects, kept up to date by the assistant, yours to edit, and committed to git after each reply. |
-| **Tracking and the Feed** | A background check-in reads new mail and calendar changes, keeps a list of what's waiting on you, and posts what's worth knowing. |
-| **A browser it drives** | It does errands on the web while you watch live, and you can take over at any time. On a Mac it can use your own signed-in Chrome, and the browser opens beside the chat. |
-| **Your Mac, too** | Calendar, Reminders, Contacts, Notes, Messages (sending asks first), files and Shortcuts. **Quick Ask** with ⌥Space from anywhere. |
-| **Chats and schedules** | A main chat that is always there, plus a chat per topic, with search across all of them. Longer jobs run as background workers you can watch and stop. Schedules and reminders in your time zone. |
-| **Spaces and the Library** | Small pages and apps the assistant builds for you, which keep their state. The Library keeps the files and images from your chats. |
-| **Skills, connectors and a vault** | Add skills and remote MCP servers. Logins go in a vault the assistant can use without seeing them. |
-| **A model on your Mac** | **Run on this Mac**: a tested open model, picked for your chip and memory and kept up to date, so your conversations stay on the Mac. Apple silicon, 8 GB or more ([details](#fully-local-the-model-runs-on-your-mac)). |
-| **It configures itself** | Ask it to change a setting, connect an account or fix a problem. It knows its own manual; security-relevant changes always ask you first. |
+- **Mail and calendar.** Gmail and Outlook / Microsoft 365 (through your Composio account), iCloud, Yahoo or any
+  IMAP/CalDAV server. Ask “What did I promise to send this week?” and the deadlines land in **To-do**.
+  Outgoing mail and invites wait for your OK.
+- **The Feed and To-do.** A background check-in reads new mail and calendar changes, keeps a list of what’s
+  waiting on you and posts what’s worth knowing, like an offsite that moved.
+- **A browser it drives.** It does errands on the web while you watch, and you can take over at any time.
+  On a Mac it can use your own signed-in Chrome.
+- **Your Mac, too.** Calendar, Reminders, Contacts, Notes, Messages (sending asks first), files and Shortcuts.
+  **Quick Ask** with ⌥ Space from anywhere.
+- **Schedules and background work.** “Tell me if the nonstop to Lisbon drops below $600” becomes a scheduled
+  check, and you decide whether to book. Longer jobs run as workers you can watch and stop.
+- **Memory you can read.** Plain Markdown files about you, your people and your projects, committed to git
+  after each reply. Switch models and keep the same memory.
+- **Spaces and the Library.** Small pages and apps the assistant builds for you, which keep their state.
+  The Library keeps the files and images from your chats.
+- **Skills, connectors and a vault.** Add skills and remote MCP servers. Logins go in a vault the assistant
+  can use without seeing them.
+- **It configures itself.** Ask it to change a setting, connect an account or fix a problem. It asks before
+  changing security settings.
+
+KrewBot is [MIT-licensed](LICENSE). Running a local model requires no AI subscription.
+If you choose a hosted model, your provider’s pricing and data policies apply. Some free models on
+OpenCode may retain or use prompts for training. [See what stays on your Mac](#private-by-design).
+
+## Get started in three steps
+
+New versions ship almost every day: [see what changed](CHANGELOG.md).
+
+1. **[Download KrewBot for Mac](https://www.krewbot.com/download/mac)** (macOS 14+). Open the DMG,
+   drag KrewBot to Applications and launch it. The Mac app includes the server. It runs on Apple silicon
+   and Intel, every release is signed and notarized, and it updates itself.
+2. **Name your assistant** or keep the suggested name.
+3. **Choose a model.** Pick **Run on this Mac** on a [compatible Mac](#fully-local-the-model-runs-on-your-mac),
+   sign in with Claude or ChatGPT, or use an API key from Anthropic, OpenAI, Google or OpenRouter.
+
+**Try it right away.** Press **⌥ Space** on your Mac and ask “Find three quiet Italian restaurants near
+Union Square in San Francisco. Compare them by walking time and show me the menus.”
+
+**Taking it with you?** Install [KrewBot for iPhone](https://apps.apple.com/app/id6840450461) (iOS 17+).
+On your Mac, open **Devices → Add device** and scan the code with your phone. You can also use the same
+Apple ID on both devices and approve the iPhone on your Mac. Keep the Mac awake while you’re away,
+or [run KrewBot on your own server](#self-host-or-build-from-source).
 
 <table>
   <tr>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-chat-dark.png"><img src="docs/screenshots/iphone-chat-light.png" width="200" alt="Chat: booking dinner in the browser, waiting for approval"></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-feed-dark.png"><img src="docs/screenshots/iphone-feed-light.png" width="200" alt="The Feed"></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-tracking-dark.png"><img src="docs/screenshots/iphone-tracking-light.png" width="200" alt="To-do: what's waiting on you"></picture></td>
+    <td><a href="https://www.krewbot.com/#phone"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-chat-dark.png"><img src="docs/screenshots/iphone-chat-light.png" width="200" alt="Chat: booking dinner in the browser, waiting for approval"></picture></a></td>
+    <td><a href="https://www.krewbot.com/#phone"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-feed-dark.png"><img src="docs/screenshots/iphone-feed-light.png" width="200" alt="Feed showing a rescheduled offsite, a fare drop and a package delivery"></picture></a></td>
+    <td><a href="https://www.krewbot.com/#phone"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-tracking-dark.png"><img src="docs/screenshots/iphone-tracking-light.png" width="200" alt="To-do: what's waiting on you"></picture></a></td>
     <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-space-dark.png"><img src="docs/screenshots/iphone-space-light.png" width="200" alt="A Space the assistant built"></picture></td>
   </tr>
   <tr>
@@ -162,44 +102,70 @@ llama-server, vLLM) with the `model-server` provider, from a Mac or a Linux serv
 
 <sub>The data in these screenshots is made up (`apps/scripts/screenshots.sh` takes them from a demo server).</sub>
 
-## Get started in three steps
+## Fully local: the model runs on your Mac
 
-You need a Mac with macOS 14 or later; the iPhone app needs iOS 17 or later.
+Open **Settings → Model → Run on this Mac** on Apple silicon. **Recommended** picks a model for your
+chip and memory, checks the signed list and keeps the model up to date. You’ll need internet access
+for the initial download. **Advanced** lets you choose a model and context length yourself.
 
-1. **[Download KrewBot for Mac](https://krewbot-updates.threenineosevenllc.workers.dev/prod/KrewBot.dmg)**, open the
-   DMG and drag KrewBot to Applications. It's signed and notarized, keeps itself up to date and carries its own
-   server, so there's nothing else to run.
-2. **Name your assistant:** keep the name it suggests or pick your own.
-3. **Connect a model:** your Claude or ChatGPT plan, an API key, free models with no key, or **Run on this Mac**.
+**Will it fit?** You need an Apple silicon Mac with 16 GB of memory or more
+([the model list](https://krewbot-updates.threenineosevenllc.workers.dev/models/llm/prod/manifest.json),
+December 14, 2026). We recommend 24 GB or more for faster replies. Support for 8 GB Macs is in testing
+in the [1.2.22 pre-release](https://github.com/krewbot-organization/LocalMuse/releases/tag/v1.2.22).
+Intel Macs can use a hosted model or a model server.
 
-Then get **[KrewBot for iPhone](https://apps.apple.com/app/id6840450461)** and scan the code from
-**Devices → Add device** on your Mac, or sign in with the same Apple ID on both and approve the iPhone from the
-Mac. Away from home, the iPhone reaches your Mac through an end-to-end encrypted relay, with nothing else to
-install. A passcode that locks the apps is optional (Settings → Privacy & Security).
+**See it in action.** In this recording, Qwen4 35B runs on a 24 GB Mac. KrewBot opens Reddit in
+the browser, finds posts about KrewBot and summarizes them in a table. The Mac runs the model.
+The browser still contacts Reddit. [Watch it on krewbot.com](https://www.krewbot.com/#local-demo).
 
-Stuck, or want to show what yours does? Come say hi on **[Discord](https://discord.gg/zyvj3G8THZ)**.
+<p align="center">
+  <img src="docs/screenshots/qwen4-ora-reddit-demo.gif" width="100%" alt="KrewBot running Qwen4-35B-A3B-Ora-3.5bpw on a 24 GB Mac: it says hello, then searches Reddit in its browser for posts about KrewBot and sums them up in a table">
+</p>
+
+<details>
+<summary><b>Which model will my Mac download?</b> See download sizes and context windows</summary>
+
+The table shows the recommended models on December 14, 2026. Use the row for your chip if one is listed.
+Downloads are disk sizes. They can exceed the amount of memory the model needs to run.
+
+| Your Mac (Apple silicon) | What Recommended runs | Download | Context |
+|---|---|---|---|
+| 16 to 31 GB | Qwen4-35B-A3B-Ora-2.6bpw (one conversation at a time) | 23.4 GB | 64K |
+| 32 to 35 GB | Qwen4-35B-A3B-Ora-2.6bpw (one conversation at a time) | 23.4 GB | 128K |
+| 32 to 35 GB, Max chip | Inkling 2 Mini (3-bit) | 13.6 GB | 64K |
+| 36 to 95 GB | Qwen4 35B (3-bit, with MTP for faster replies) | 30.3 GB | 128K |
+| 36 to 47 GB, Max chip | Inkling 2 Mini (4-bit) | 16.6 GB | 64K |
+| 48 to 95 GB, Max or Ultra chip | Inkling 2 Mini (4-bit) | 16.6 GB | 128K |
+| 96 GB and up | Qwen3.8 Flash-Next (2-bit) on DwarfStar, which also reads images | 147.8 GB | 128K |
+
+The local runtime uses llama.cpp or [DwarfStar](https://github.com/antirez/ds4).
+To try the model in the recording, choose **Qwen4-35B-A3B-Ora-3.5bpw** under **Advanced**
+on a compatible Mac with at least 24 GB. It downloads 27 GB and supports one conversation at a time
+with a 64K context window.
+
+</details>
+
+**Already run your own model server?** Point KrewBot at any OpenAI-compatible server (Ollama, LM Studio,
+llama-server, vLLM) with the `model-server` provider, from a Mac or a Linux server. See [install.md](install.md).
 
 ## Private by design
 
-- **What stays on your machine:** chats, memory, accounts and settings. Secrets (model tokens, passwords) go to
-  the Keychain or an encrypted store, never to the model.
-- **What leaves it:** what a reply needs goes to the model provider you chose. With **Run on this Mac** there is no
-  provider: your conversations never leave the Mac. Apps you connect, like Gmail or Outlook, are reached through
-  your own Composio account, and web searches go through your model provider's own search, or Exa or Tavily.
-  Away from home the apps connect through the KrewBot relay, an end-to-end encrypted WebRTC channel whose keys
-  both sides pin, so the relay passes along bytes it can't read. Your own tailnet (Tailscale) is optional. On your Wi-Fi the apps reach the
-  server directly, over TLS with a pinned certificate.
-- **Sharing conversations is off by default.** You can opt in under Settings → Privacy & Security → "Share
-  conversations with the KrewBot team" to help improve KrewBot; off, nothing is sent. Keys, tokens and card
-  numbers, and personal details like names, emails and phone numbers, are masked before anything leaves even
-  when it's on.
-- **Approvals:** anything that leaves your machine or can't be undone (sending, paying, pushing, deleting)
-  asks with one card: Allow once, Always allow (listed in Settings, with Back to Ask) or Don't allow. Critical
-  changes (full access, network, the model, devices, removals, buying) are Ask-only: one tap, never Always.
-  Once it has read something from outside (a web page, an email), a link that would carry data to a site you
-  didn't name asks first.
-- **Sandbox and passcode:** on a Mac the agent is sandboxed by the kernel to its workspace and memory unless
-  you turn full access on. An optional 4-digit passcode locks the apps; approvals never ask for it.
+- **Storage.** Your KrewBot server stores your chats, memory and settings on your Mac or the host you choose:
+  on a Mac, settings and the database in `~/Library/Application Support/KrewBot` and the assistant’s files
+  and memory in `~/KrewBot`. Passwords and tokens go into Keychain or an encrypted store.
+- **Model requests.** With **Run on this Mac**, your Mac processes prompts locally. With a hosted model,
+  KrewBot sends the context needed for a reply to the provider you choose.
+- **Online services.** Even with a local model, the browser visits websites, connected accounts sync
+  with their services and searches can go to Exa or Tavily. Gmail and Outlook use your Composio account.
+- **Remote access.** The published apps can connect through KrewBot’s end-to-end encrypted relay.
+  On your Wi-Fi they can connect directly. You can also use your own Tailscale network.
+- **Sharing.** Conversation sharing is off by default. You can opt in under **Settings → Privacy & Security**
+  and choose whether to send a bug report.
+- **Approvals.** Choose **Allow once** or **Don’t allow**. For eligible actions you can also choose
+  **Always allow** and change it later under Settings. Purchases and other critical actions require
+  a fresh approval.
+- **Mac access.** The sandbox limits the assistant to its workspace and memory unless you enable full
+  access. An optional passcode locks the apps.
 
 <details>
 <summary><b>How it works</b></summary>
@@ -225,6 +191,15 @@ flowchart LR
 The full design is in [docs/localmuse/design.md](docs/localmuse/design.md).
 </details>
 
+## KrewBot vs Meta Muse
+
+KrewBot is an independent, open-source alternative to Meta Muse. You choose where the assistant runs,
+which model answers and where your memory lives. You can inspect the code, edit the memory files
+and move the server to another machine.
+
+[Compare KrewBot and Meta Muse](https://www.krewbot.com/compare/krewbot-vs-meta-muse) for a side-by-side look at
+hosting, model choices, pricing and supported devices.
+
 ## FAQ
 
 <details>
@@ -236,46 +211,45 @@ No. KrewBot is independent, and its source code is public. It isn't affiliated w
 <details>
 <summary><b>Will you see my files or history?</b></summary>
 
-No. Your memory, chats, files and passwords stay on your Mac. We only receive conversations if you turn on
-sharing in Settings, or a bug report you choose to send.
+The KrewBot team doesn’t receive your conversations by default. You can choose to share conversations
+or send a bug report. [See what your model provider and connected services receive](#private-by-design).
 </details>
 
 <details>
 <summary><b>Can I run it without any KrewBot servers?</b></summary>
 
-Yes. Build KrewBot from source and it never touches the KrewBot relay: reach it away from home over your own
-Tailscale network instead. A KrewBot account is optional, and you can run it on your own server in Docker.
-Only **Run on this Mac** still reads its list of tested models, and the models, from KrewBot's update server.
+You can build the apps from source and connect over your own Tailscale network without the KrewBot
+relay. **Run on this Mac** still uses KrewBot’s update server for its model list and downloads.
+For a separate model endpoint, see the [model server setup](install.md).
 </details>
 
 <details>
 <summary><b>Do I need a Mac? Does it have to stay on?</b></summary>
 
-Yes, your Mac runs KrewBot and the iPhone app connects to it from anywhere. It needs to be on while you want to
-reach it, or connect KrewBot to your own server and it keeps running when your Mac sleeps.
+The Mac app hosts the assistant by default, so the Mac needs to be awake to answer your iPhone.
+You can also [self-host on Linux](#self-host-or-build-from-source) and connect to that server instead.
 </details>
 
 <details>
 <summary><b>Can I use it without any AI subscription or cloud model?</b></summary>
 
-Yes. Choose **Run on this Mac** under Settings → Model and KrewBot runs an open model on your Mac, so your
-conversations never leave it. You need Apple silicon with 8 GB of memory or more (24 GB or more for a good experience); see
-[Fully local](#fully-local-the-model-runs-on-your-mac) for which model your Mac gets.
+Yes. Choose [Run on this Mac](#fully-local-the-model-runs-on-your-mac) on a compatible Apple silicon Mac
+or connect a model server you run yourself.
 </details>
 
 <details>
 <summary><b>Is it safe to give it my email and accounts?</b></summary>
 
-You approve each connection and choose what KrewBot may do in each app: allow, ask first, or deny. Passwords
-and keys stay in your Mac's Keychain, and anything that sends, pays or deletes waits for your OK.
+You choose which accounts to connect. Review permissions for each app and leave actions you want
+to review set to **Ask**. [Read about approvals and storage](#private-by-design).
 </details>
 
 More on [krewbot.com](https://www.krewbot.com/#faq).
 
 ## Self-host or build from source
 
-**The easiest way: let your coding agent do it.** Paste this prompt into Claude Code, Codex, Cursor, or
-any coding agent on the Mac or server that should run KrewBot:
+To set up KrewBot with a coding agent, paste this prompt into Claude Code, Codex or Cursor on the Mac
+or server that will host it.
 
 ```text
 Read https://raw.githubusercontent.com/krewbot-organization/LocalMuse/main/install.md and follow it to
@@ -293,7 +267,7 @@ docker run -d --name krewbot --restart unless-stopped -v krewbot:/data \
   -e KREWBOT_SECRET_KEY="$(openssl rand -hex 32)" krewbot
 ```
 
-Keep that secret key somewhere safe; [container/README.md](container/README.md) has the details.
+Keep that secret key somewhere safe. See the [container guide](container/README.md) for details.
 
 <details>
 <summary><b>Build the Mac app</b> (macOS 15+, Xcode 16.4+, <a href="https://bun.sh">Bun</a> 1.4.4+, Go 1.27+, <a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a>, cmake and ninja)</summary>
@@ -343,9 +317,14 @@ choose to share) are run privately and aren't in this repository.
 
 ## Community and contributing
 
-KrewBot is early and moving fast: we ship often ([CHANGELOG](CHANGELOG.md)).
+<p align="center">
+  <a href="https://discord.gg/zyvj3G8THZ"><img src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="56" alt="Join our Discord"></a>
+  <br>
+  <sub>Get help, share what your KrewBot does, and tell us which models to bring next.</sub>
+</p>
 
-- **Chat with us:** [Discord](https://discord.gg/zyvj3G8THZ)
+[See what shipped recently](CHANGELOG.md).
+
 - **Bugs and feature requests:** [Issues](https://github.com/krewbot-organization/LocalMuse/issues)
 - **Want to help?** Start with an issue labelled
   [good first issue](https://github.com/krewbot-organization/LocalMuse/labels/good%20first%20issue) or
@@ -362,9 +341,8 @@ Thanks to everyone who has helped build KrewBot:
   <img src="https://contrib.rocks/image?repo=krewbot-organization/LocalMuse" alt="KrewBot contributors">
 </a>
 
-If KrewBot is useful to you, **[⭐ star the repo](https://github.com/krewbot-organization/LocalMuse/stargazers)**:
-it's free, takes one click, and it's the main way other people find KrewBot. Stars also tell us what to build next. Watch → Custom → Releases tells
-you when a new version ships.
+If KrewBot helps you, [star the repo](https://github.com/krewbot-organization/LocalMuse) so others can find it.
+Choose **Watch → Custom → Releases** for release notifications.
 
 ## License
 
