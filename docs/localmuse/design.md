@@ -1663,7 +1663,14 @@ Messages and container behaviour:
   cards (`browser_access`) and the cookie import card, which also has Not now on both devices (2026-11-16);
   their other buttons act on the Mac and show only there.
 - While the card is open the server asks the Mac every 2 s (for 10 minutes after it opened or was checked):
-  once it's on, the card is done and the agent is told to carry on, with no button pressed.
+  once it's on, the card is done and the agent is told to carry on, with no button pressed. Open cards are
+  checked again whenever a Mac registers (and on unlock), so a grant that needed macOS's Quit & Reopen still
+  finishes its card and resumes the agent once (cards older than a day are left to Check again).
+- On the Mac, opening the settings for a permission KrewBot must be added to or switched on in a list
+  (Accessibility, Screen Recording, Full Disk Access) also shows a small floating helper beside System
+  Settings (2026-12-14): KrewBot.app as a tile to drag into the list, the two steps, Show in Finder and Done,
+  checking every second; for Screen Recording and Full Disk Access it says macOS may ask to quit and reopen.
+  Screen Recording is requested first (`CGRequestScreenCaptureAccess`) so KrewBot is in its list.
 - `messages` keeps its own flow (Full Disk Access, then Messages turned on, answered by `mac.register`).
   The browser keeps `browser_access` (ChromeSetup, §14); its Accessibility and Chrome switch are the same
   rows in Privacy & Security, read the same way.
@@ -2169,6 +2176,13 @@ Messages and container behaviour:
   up." to the main chat and the assistant writes a greeting; that reply is the model check, so a key that
   doesn't work returns to the model screen with the reason. Servers that already had a model count as
   set up.
+  The AI is chosen from one list (2026-12-14): Claude and ChatGPT (plans), Gemini (a key), the free models and
+  Run on this Mac where it can run, with the other keys and your model server under More options (searchable).
+  Picking a row opens its sign-in or fields in it; Continue finishes, so the share box under the list counts on
+  every row. A plan's row says when KrewBot already holds it (Connected, with Reconnect), or, on the Mac that
+  runs the server, what's signed in there already (`settings.signIn.detect`: Claude Code's `claude auth status`
+  and `codex login status`, asked of the programs themselves, never their files or the Keychain). Signing in is
+  still KrewBot's own.
 - **Guided setup (approved 2026-11-08):** after the greeting the assistant walks through the optional
   setup as a conversation, one step at a time: mail and calendar, the iPhone, Messages on the Mac, web
   search. It asks, waits, and shows that step's card only on a yes (`offer_setup`, whose
