@@ -73,6 +73,8 @@ import {
 } from "./settings/settings-file.ts";
 import { buildPolicy, type CompiledPolicy } from "./permissions/policy.ts";
 import { ModelCatalog } from "./runtime/model-catalog.ts";
+import { keyRefused } from "./runtime/key-check.ts";
+import type { ProviderId } from "./protocol/models.ts";
 import { Metrics } from "./telemetry/metrics.ts";
 import { Usage } from "./telemetry/usage.ts";
 import { SubscriptionSignIn } from "./runtime/sign-in.ts";
@@ -424,6 +426,8 @@ export interface Services {
   auth: Authenticator;
   /** The models a provider lists, for the model picker. */
   modelCatalog: ModelCatalog;
+  /** Whether the provider refuses a pasted key (runtime/key-check.ts); none when tests stand in for the provider. */
+  keyRefused?: (provider: ProviderId, key: string) => Promise<boolean>;
   /** Run on this Mac (provider mac-local): its download, llama-server and queue. */
   localModel: LocalModel;
   /** "Sign in with Claude" / "Sign in with ChatGPT" (runtime/sign-in.ts). */
@@ -1552,6 +1556,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     get tailscale() {
       return reach.tailscale;
     },
+    keyRefused: scriptedModel || opts.modelUpstream ? undefined : (provider: ProviderId, key: string) => keyRefused(provider, key),
     modelCatalog:
       opts.modelCatalog ??
       // Anthropic's own list needs the key: only while the Anthropic API is the provider in use.

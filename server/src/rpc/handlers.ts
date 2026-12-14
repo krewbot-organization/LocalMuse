@@ -547,6 +547,8 @@ export function buildRouter(s: Services): RpcRouter {
     const keepsToken = !token?.trim() && s.settings.file.value.model?.provider === provider && !!(await s.settings.modelToken());
     if (!PROVIDERS[provider].keyless && !local && !token?.trim() && !keepsToken)
       throw new RpcError(-32602, `Paste the token or key for ${PROVIDERS[provider].label}`);
+    if (token?.trim() && (await s.keyRefused?.(provider, token.trim())))
+      throw new RpcError(-32602, `${PROVIDERS[provider].label} refused this key. Check it and paste it again.`);
     // The OpenAI API key and the ChatGPT plan are both OpenCode's `openai`: a saved ChatGPT sign-in would win.
     if (provider === "openai") s.forgetChatGPTSignIn();
     // A local provider takes no token: the cloud one saved stays for switching back.

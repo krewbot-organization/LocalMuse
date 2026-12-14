@@ -27,6 +27,8 @@ public struct FirstRunView: View {
     /// The private server page is open over it.
     @State private var buying = false
     @State private var choice = ModelChoice()
+    /// The picked chats model's name, by provider, once its list says it.
+    @State private var modelNames: [ModelProvider: String] = [:]
     @State private var pointer = MusePointer()
     @State private var busy = false
     @State private var error: String?
@@ -284,6 +286,15 @@ public struct FirstRunView: View {
         connecting = false
         choice.pick(p)
         open = p
+        // A key's models are picked for it (changed in Settings → Model): known ones at once, the newest when listed.
+        guard let first = p.recommendedModels(from: []) else { return }
+        (choice.model, choice.fastModel) = first
+        Task {
+            let list = await session.listModels(p)
+            guard open == p, let picked = p.recommendedModels(from: list) else { return }
+            (choice.model, choice.fastModel) = picked
+            modelNames[p] = list.first { $0.id == picked.chats }?.name
+        }
     }
 
     /// KrewBot already holds this plan's sign-in (it's the one in use): Next keeps it, Reconnect signs in again.
@@ -399,7 +410,15 @@ public struct FirstRunView: View {
                     if let url = Self.keyURL[p].flatMap(URL.init(string:)) {
                         Link(destination: url) { Label("Get \(Self.article(title(p))) \(title(p)) key", systemImage: "arrow.up.right.square") }.font(.callout)
                     }
-                    ModelFields(choice: $choice, storage: session.keyStorageNote, session: session, onSignedIn: { finish(signedIn: true) }, simple: true)
+                    if p.recommendedModels(from: []) != nil {
+                        // A key: only the key; the models are picked (owner, 2026-12-14).
+                        museSecureField("Paste an API key", text: $choice.token)
+                        Text("Uses \(modelNames[p] ?? ModelProvider.displayName(choice.model)). You can change it in Settings → Model.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(session.keyStorageNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ModelFields(choice: $choice, storage: session.keyStorageNote, session: session, onSignedIn: { finish(signedIn: true) }, simple: true)
+                    }
                 }
                 .textFieldStyle(MuseFieldStyle())
             }

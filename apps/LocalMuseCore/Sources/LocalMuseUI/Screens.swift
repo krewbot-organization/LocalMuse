@@ -741,7 +741,12 @@ struct ModelMenu: View {
             if !current.isEmpty, !catalog.contains(where: { $0.id == current }) { Text(current).tag(model) }
         }
         .accessibilityIdentifier("model.menu.\(title)")
-        .task(id: provider) { catalog = await session?.listModels(provider) ?? [] }
+        .task(id: provider) {
+            catalog = await session?.listModels(provider) ?? []
+            // No Default to fall back on (a key's chats): the recommended one rather than a blank menu.
+            if !offersDefault, model.trimmingCharacters(in: .whitespaces).isEmpty,
+               let picked = provider.recommendedModels(from: catalog) { model = picked.chats }
+        }
     }
 }
 

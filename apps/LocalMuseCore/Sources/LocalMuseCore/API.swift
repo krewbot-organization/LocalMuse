@@ -268,12 +268,38 @@ public enum ModelProvider: String, Codable, CaseIterable, Sendable {
         let chats = chats.trimmingCharacters(in: .whitespaces)
         return defaultFastModel ?? (chats.isEmpty ? defaultModel : chats)
     }
-    /// Its models are a short list (Anthropic's; a ChatGPT plan's, as OpenCode offers them once signed in),
-    /// chosen from a menu rather than typed.
-    public var picksFromList: Bool { self == .claudeSubscription || self == .anthropic || self == .chatgptSubscription }
+    /// Its models are a short list (Anthropic's, OpenAI's, Google's; a ChatGPT plan's, as OpenCode offers them once
+    /// signed in), chosen from a menu rather than typed. OpenRouter's hundreds are searched.
+    public var picksFromList: Bool { [.claudeSubscription, .anthropic, .chatgptSubscription, .openai, .google].contains(self) }
     /// Leaving the chats' model at Default is a choice: the engine or the provider picks. Not on a ChatGPT plan,
-    /// which always names one (the sign-in picks it).
-    public var offersDefaultModel: Bool { self != .chatgptSubscription }
+    /// which always names one (the sign-in picks it), nor with a key the server has no default for.
+    public var offersDefaultModel: Bool { self != .chatgptSubscription && !needsModel }
+
+    /// The models picked for a key, so nobody types one (owner, 2026-12-14): the newest of the provider's middle tier
+    /// for chats (Anthropic's Opus, under Fable and Mythos; OpenAI's Sol, under Astra; Google's Neon, under Argon
+    /// and Carbon) and of its cheapest for check-ins, from its live list; known ones while the list can't be had.
+    /// Changed in Settings → Model.
+    public func recommendedModels(from list: [CatalogModel]) -> (chats: String, fast: String)? {
+        let tiers: (chats: String, fast: String, fallback: (String, String))
+        switch self {
+        case .anthropic: tiers = (#"^claude-opus-\d+(-\d{1,2})?$"#, #"^claude-haiku-\d+(-\d{1,2})?$"#, ("claude-opus-5-5", "claude-haiku-5-5"))
+        case .openai: tiers = (#"^gpt-[\d.]+-sol$"#, #"^gpt-[\d.]+-luna$"#, ("gpt-6.2-sol", "gpt-6-luna"))
+        case .google: tiers = (#"^gemini-[\d.]+-neon$"#, #"^gemini-[\d.]+-flash-lite$"#, ("gemini-4-neon", "gemini-3.5-flash-lite"))
+        case .openrouter:
+            tiers = (#"^anthropic/claude-opus-[\d.]+$"#, #"^anthropic/claude-haiku-[\d.]+$"#, ("anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5"))
+        default: return nil
+        }
+        return (Self.newest(tiers.chats, in: list) ?? tiers.fallback.0, Self.newest(tiers.fast, in: list) ?? tiers.fallback.1)
+    }
+
+    /// The listed model matching `pattern` with the highest version ("gpt-6.2-sol" over "gpt-6-sol").
+    static func newest(_ pattern: String, in list: [CatalogModel]) -> String? {
+        func version(_ id: String) -> [Int] {
+            id.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        }
+        return list.map(\.id).filter { $0.range(of: pattern, options: .regularExpression) != nil }
+            .max { version($0).lexicographicallyPrecedes(version($1)) }
+    }
     /// OpenCode's free models and a local model take no token or key (a model server's optional key is set with its
     /// address); a ChatGPT plan is connected by signing in.
     public var needsToken: Bool { ![.opencodeFree, .chatgptSubscription, .macLocal, .modelServer].contains(self) }
