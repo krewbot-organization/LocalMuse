@@ -505,6 +505,8 @@ struct ModelChoice {
     /// The models picked for the providers switched away from: one provider's model ids don't run on another.
     var parked: [ModelProvider: (model: String, fastModel: String)] = [:]
 
+    private(set) var recommended = Set<ModelProvider>()
+
     var keepsToken: Bool { saved == provider }
     var serverConnected: Bool { listedServer != nil && listedServer == serverURL.trimmingCharacters(in: .whitespaces) }
 
@@ -512,10 +514,20 @@ struct ModelChoice {
     /// fields), and this one's come back when it's picked again.
     mutating func pick(_ p: ModelProvider) {
         guard p != provider else { return }
+        token = ""
         parked[provider] = (model, fastModel)
         // A key's models are picked for it (ModelProvider.recommendedModels), here and in the first run alike.
         (model, fastModel) = parked[p] ?? p.recommendedModels(from: []).map { ($0.chats, $0.fast) } ?? ("", "")
         provider = p
+    }
+
+    /// Only replace provisional defaults. A saved or previously edited choice belongs to the user.
+    mutating func recommend(_ list: [CatalogModel], for p: ModelProvider) {
+        guard provider == p, !keepsToken, !list.isEmpty, !recommended.contains(p),
+              let fallback = p.recommendedModels(from: []), let live = p.recommendedModels(from: list) else { return }
+        recommended.insert(p)
+        if model == fallback.chats { model = live.chats }
+        if fastModel == fallback.fast { fastModel = live.fast }
     }
 
     var isComplete: Bool {
@@ -640,7 +652,7 @@ struct ModelFields: View {
             ModelMenu(session: session, provider: choice.provider, title: "Chats", model: $choice.model,
                       defaultModel: choice.provider == .claudeSubscription ? session?.info?.model.engineDefault : choice.provider.defaultModel,
                       defaultNote: choice.provider == .claudeSubscription ? "Claude Code picks" : nil,
-                      offersDefault: choice.provider.offersDefaultModel)
+                      offersDefault: choice.provider.offersDefaultModel, onCatalog: { choice.recommend($1, for: $0) })
             ModelMenu(session: session, provider: choice.provider, title: "Check-ins, Feed and titles", model: $choice.fastModel,
                       defaultModel: choice.provider.fastModelDefault(chats: choice.model), defaultNote: nil)
         } else if !choice.provider.signsIn && choice.provider != .macLocal && (choice.provider != .modelServer || choice.serverConnected) {
@@ -648,7 +660,7 @@ struct ModelFields: View {
             Group {
                 ModelSearchField(session: session, provider: choice.provider, model: $choice.model,
                                  placeholder: choice.provider.defaultModel.map { "Model for chats (default \($0))" } ?? "Model for chats, e.g. gpt-5 or vendor/model",
-                                 listed: listedModels)
+                                 listed: listedModels, onCatalog: { choice.recommend($1, for: $0) })
                 ModelSearchField(session: session, provider: choice.provider, model: $choice.fastModel,
                                  placeholder: "Model for check-ins, Feed and titles (optional)", listed: listedModels)
             }
@@ -722,6 +734,7 @@ struct ModelMenu: View {
     var offersDefault = true
     /// What Default is called when it isn't a model of its own ("Same as chats", for voice calls).
     var defaultText: String? = nil
+    var onCatalog: ((ModelProvider, [CatalogModel]) -> Void)?
     @State private var catalog: [CatalogModel] = []
 
     private func name(_ id: String) -> String { catalog.first { $0.id == id }?.name ?? ModelProvider.displayName(id) }
@@ -743,10 +756,10 @@ struct ModelMenu: View {
         }
         .accessibilityIdentifier("model.menu.\(title)")
         .task(id: provider) {
-            catalog = await session?.listModels(provider) ?? []
-            // No Default to fall back on (a key's chats): the recommended one rather than a blank menu.
-            if !offersDefault, model.trimmingCharacters(in: .whitespaces).isEmpty,
-               let picked = provider.recommendedModels(from: catalog) { model = picked.chats }
+            let list = await session?.listModels(provider) ?? []
+            guard !Task.isCancelled else { return }
+            catalog = list
+            onCatalog?(provider, list)
         }
     }
 }
@@ -764,6 +777,7 @@ struct ModelSearchField: View {
     var onPick: ((String) -> Void)? = nil
     /// Models already listed (your model server's, at an address not saved yet) instead of asking the server.
     var listed: [CatalogModel]? = nil
+    var onCatalog: ((ModelProvider, [CatalogModel]) -> Void)?
     @State private var catalog: [CatalogModel] = []
     /// OpenRouter models' hosting, by ID, asked as they come on screen.
     @State private var hosting: [String: ModelHosting] = [:]
@@ -843,7 +857,11 @@ struct ModelSearchField: View {
         }
         .task(id: provider) {
             hosting = [:]
-            if let listed { catalog = listed } else { catalog = await session?.listModels(provider) ?? [] }
+            if let listed { catalog = listed; return }
+            let list = await session?.listModels(provider) ?? []
+            guard !Task.isCancelled else { return }
+            catalog = list
+            onCatalog?(provider, list)
         }
         .task(id: toAsk) {
             guard let session else { return }

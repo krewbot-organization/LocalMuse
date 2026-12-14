@@ -167,6 +167,43 @@ final class UILogicTests: XCTestCase {
         XCTAssertTrue(server.isComplete)
     }
 
+    func testPastedKeyBelongsOnlyToTheSelectedProvider() {
+        var choice = ModelChoice()
+        choice.pick(.google)
+        choice.token = "placeholder-only"
+        choice.pick(.google)
+        XCTAssertTrue(choice.isComplete)
+        choice.pick(.openai)
+        XCTAssertTrue(choice.token.isEmpty)
+        XCTAssertFalse(choice.isComplete)
+        choice.pick(.google)
+        XCTAssertTrue(choice.token.isEmpty)
+    }
+
+    func testLivePicksOnlyReplaceProvisionalModels() throws {
+        let list = try JSONDecoder().decode([CatalogModel].self, from: Data("""
+            [{"id":"gpt-6.3-sol","name":"Sol","free":false},{"id":"gpt-7-luna","name":"Luna","free":false}]
+            """.utf8))
+        var choice = ModelChoice()
+        choice.pick(.openai)
+        let fallback = choice.model
+        choice.pick(.google)
+        choice.pick(.openai) // Returned before the list arrived.
+        choice.recommend(list, for: .openai)
+        XCTAssertEqual([choice.model, choice.fastModel], ["gpt-6.3-sol", "gpt-7-luna"])
+        choice.model = fallback // Picked explicitly after the list loaded.
+        choice.pick(.google)
+        let google = choice.model
+        choice.recommend(list, for: .openai)
+        XCTAssertEqual(choice.model, google)
+        choice.pick(.openai)
+        choice.recommend(list, for: .openai)
+        XCTAssertEqual(choice.model, fallback)
+        var saved = ModelChoice(provider: .openai, model: fallback, saved: .openai)
+        saved.recommend(list, for: .openai)
+        XCTAssertEqual(saved.model, fallback)
+    }
+
     /// Seen on a test Mac: Run on this Mac's model "test" showed in the model server's fields, ready to be saved.
     func testAnotherProviderStartsOnItsOwnModels() {
         var choice = ModelChoice(provider: .macLocal, model: "test", fastModel: "test")

@@ -40,10 +40,10 @@ public struct FirstRunView: View {
     private var compact: Bool { false }
     #endif
 
-    /// The name, then how it thinks (free, a plan, this Mac), then, for a plan, which one ("Connect your plan").
+    /// The name, then how it thinks (free, a plan, this Mac), then, for a plan, which one ("Choose a provider").
     enum Step { case name, choose, plan }
 
-    /// The provider picked on "Connect your plan" (its radio), and whether its sign-in or key fields are open under it.
+    /// The provider picked on "Choose a provider" (its radio), and whether its sign-in or key fields are open under it.
     @State private var open: ModelProvider?
     @State private var connecting = false
     /// Reconnect on a plan KrewBot already holds: its sign-in runs again.
@@ -59,7 +59,7 @@ public struct FirstRunView: View {
     private var local: LocalModelInfo? {
         LocalModelInfo.offers(.macLocal, in: session.info) && !session.isHosted ? session.info?.localModel : nil
     }
-    /// "Connect your plan": the plans and Gemini, and what More providers added.
+    /// "Choose a provider": the plans and Gemini, and what More providers added.
     private var plans: [ModelProvider] {
         [.claudeSubscription, .chatgptSubscription, .google] + (extra.map { [$0] } ?? [])
     }
@@ -92,7 +92,7 @@ public struct FirstRunView: View {
                 choosing
             }
         }
-        .padding(compact ? 20 : 32)
+        .padding(compact ? 12 : 32)
         .modifier(FlowCard(on: !compact))
         .museCentered(width: 600)
         .background(MuseTheme.softGlow.opacity(0.5).ignoresSafeArea())
@@ -105,7 +105,7 @@ public struct FirstRunView: View {
 
     private var choosing: some View {
         // Compact after the first screen, so the card fits a small window without scrolling.
-        VStack(spacing: step == .choose ? 16 : 22) {
+        VStack(spacing: step == .choose || (compact && step == .plan) ? 16 : 22) {
             // The list needs the room: without the avatar, it and Continue fit a 700-point window.
             if step == .name { MuseAvatar(size: 84, mood: .happy).padding(.top, 8) }
             VStack(spacing: 8) {
@@ -147,7 +147,7 @@ public struct FirstRunView: View {
                             pickAndFinish(.opencodeFree)
                         }
                         Divider()
-                        choiceRow("Use my AI subscription", "Claude, ChatGPT or Gemini", logos: ["claude", "openai", "gemini"], id: "firstrun.subscription") {
+                        choiceRow("Connect my AI provider", "Claude, ChatGPT, Gemini and more", logos: ["claude", "openai", "gemini"], id: "firstrun.subscription") {
                             withAnimation { step = .plan }
                         }
                         if let local {
@@ -165,7 +165,6 @@ public struct FirstRunView: View {
                     .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.line))
                 case .plan:
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Choose your AI provider").font(.callout.weight(.medium)).foregroundStyle(.secondary)
                         ScrollViewReader { proxy in
                             VStack(spacing: 0) {
                                 ForEach(Array(plans.enumerated()), id: \.element) { i, p in
@@ -206,7 +205,8 @@ public struct FirstRunView: View {
             .task(id: step) {
                 guard step == .plan else { return }
                 let now = await session.signInsFound()
-                if now != SignInsFound() { found = now } // no answer: the plain lines
+                guard !Task.isCancelled, step == .plan, !busy else { return }
+                if session.isConnected { found = now }
                 if open == nil { select(plans.first { found.connected.contains($0.rawValue) } ?? .claudeSubscription) }
             }
             .disabled(busy)
@@ -274,11 +274,14 @@ public struct FirstRunView: View {
     /// A choice on the first card: free or this Mac finish at once (with the share switch as it is), a plan goes on.
     private func pickAndFinish(_ p: ModelProvider) {
         choice.pick(p)
-        open = p
+        open = nil
+        connecting = false
+        reconnecting = false
+        found = SignInsFound()
         finish()
     }
 
-    /// A provider picked on "Connect your plan": its radio; Connect opens its sign-in or fields.
+    /// A provider picked on "Choose a provider": its radio; Connect opens its sign-in or fields.
     private func select(_ p: ModelProvider) {
         guard open != p else { return }
         error = nil
@@ -287,8 +290,7 @@ public struct FirstRunView: View {
         choice.pick(p)
         open = p
         // A key's models are picked for it (changed in Settings → Model): known ones at once, the newest when listed.
-        guard let first = p.recommendedModels(from: []) else { return }
-        (choice.model, choice.fastModel) = first
+        guard p.recommendedModels(from: []) != nil else { return }
         Task {
             let list = await session.listModels(p)
             guard open == p, let picked = p.recommendedModels(from: list) else { return }
@@ -303,7 +305,7 @@ public struct FirstRunView: View {
     /// The picked provider is ready: held already, or its key filled in.
     private var planReady: Bool {
         guard let open else { return false }
-        return holds(open) || (connecting && open != .claudeSubscription && open != .chatgptSubscription && choice.isComplete)
+        return holds(open) || (connecting && choice.isComplete)
     }
 
     private func planAction() {
@@ -365,7 +367,7 @@ public struct FirstRunView: View {
         .accessibilityIdentifier(id)
     }
 
-    /// A row of "Connect your plan": a radio, the logo, name and line; Connected and Reconnect when KrewBot holds it.
+    /// A row of "Choose a provider": a radio, the logo, name and line; Connected and Reconnect when KrewBot holds it.
     /// Picked and connecting, its sign-in (starting at once) or key fields open under it.
     private func planRow(_ p: ModelProvider) -> some View {
         let picked = open == p, connected = found.connected.contains(p.rawValue)
@@ -454,7 +456,7 @@ public struct FirstRunView: View {
         // On the Mac running the assistant this is the first screen of all (no Host / Connect choice for now).
         case .name: session.thisDeviceIsHost ? "Welcome to KrewBot" : "Meet your assistant"
         case .choose: "Choose your AI"
-        case .plan: "Connect your plan"
+        case .plan: "Choose a provider"
         }
     }
 
@@ -466,7 +468,7 @@ public struct FirstRunView: View {
         case .choose: session.thisDeviceIsHost
             ? "Choose the AI it thinks with. You can change it any time in Settings."
             : "Your assistant thinks with the AI you choose. You can change it any time in Settings."
-        case .plan: "Sign in once. Your assistant uses your plan."
+        case .plan: "Sign in with a plan or enter an API key."
         }
     }
 
