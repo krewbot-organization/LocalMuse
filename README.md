@@ -8,6 +8,10 @@
 <h3 align="center">The open-source Meta Muse alternative that lives on your Mac.</h3>
 
 <p align="center">
+  English · <a href="docs/readme/README.ja.md">日本語</a>
+</p>
+
+<p align="center">
   From your own Mac, KrewBot handles your email, calendar, flights and errands. Everything it learns stays with you.<br>
   Free and MIT-licensed. Run it <b>fully local</b>, with an open model on your own Mac, or on the Claude or ChatGPT plan you already have.
 </p>
