@@ -101,8 +101,8 @@ public struct FirstRunView: View {
     private var choosing: some View {
         // Compact after the first screen, so the card fits a small window without scrolling.
         VStack(spacing: step == .choose ? 16 : 22) {
-            MuseAvatar(size: step == .choose ? 52 : 84, mood: .happy)
-                .padding(.top, step == .choose ? 0 : 8)
+            // The list needs the room: without the avatar, it and Continue fit a 700-point window.
+            if step == .name { MuseAvatar(size: 84, mood: .happy).padding(.top, 8) }
             VStack(spacing: 8) {
                 Text(heading).font(MuseTheme.display).multilineTextAlignment(.center)
                     .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
@@ -135,8 +135,15 @@ public struct FirstRunView: View {
                     }
                     .frame(maxWidth: 360)
                 case .choose:
-                    VStack(spacing: 10) {
-                        ForEach(rows, id: \.self) { row($0) }
+                    // A row opened (one added from More options lands last): scrolled into view with its fields.
+                    ScrollViewReader { proxy in
+                        VStack(spacing: 10) {
+                            ForEach(rows, id: \.self) { row($0).id($0) }
+                        }
+                        .onChange(of: open) { _, p in
+                            guard let p else { return }
+                            withAnimation { proxy.scrollTo(p, anchor: .center) }
+                        }
                     }
                     Button("More options") { more = true }
                         .buttonStyle(.plain).font(.callout).foregroundStyle(MuseTheme.accent).frame(maxWidth: .infinity).frame(minHeight: 44)
@@ -276,7 +283,8 @@ public struct FirstRunView: View {
                             } else {
                                 Text(detail(p)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
-                            if p == .opencodeFree {
+                            // The long privacy note once it's picked, so the closed list stays short.
+                            if p == .opencodeFree, picked {
                                 Text(ModelProvider.freeModelsNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
                             if p == .macLocal, let caution = local?.cautionNote { LocalModelCaution(text: caution).padding(.top, 2) }
