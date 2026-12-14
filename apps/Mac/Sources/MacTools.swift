@@ -70,7 +70,7 @@ final class MacToolsHost: MacHost {
 
     func enableMessages() async throws {
         guard Messages.readable else {
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+            await openPermission("full-disk-access")
             throw ToolError("Turn on Full Disk Access for KrewBot in System Settings (it just opened), then press Turn on again.")
         }
     }
@@ -185,10 +185,8 @@ final class MacToolsHost: MacHost {
             }
         case "mac_accessibility_request":
             // macOS adds KrewBot to the Accessibility list (switched off) and shows its own prompt; the
-            // settings open there so the user only flips the switch.
-            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+            // settings open there, with the helper beside them, so the user only flips the switch.
+            await openPermission("accessibility")
             return MacToolResult(text: "opened")
         case "mac_permissions":
             // All of them (Settings), or some (the server checking an open mac_access card).

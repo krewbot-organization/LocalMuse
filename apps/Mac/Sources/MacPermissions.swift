@@ -162,7 +162,7 @@ enum MacPermissions {
     }
 
     /// Tapping a row (or Allow / Open Mac Settings on a card): macOS's own prompt when it never asked,
-    /// otherwise the place where it's changed.
+    /// otherwise the place where it's changed, with the helper beside it for a list KrewBot must be added to.
     static func open(_ id: String, requestApple: (String) async -> Bool) async {
         let current = await read(ids: [id]).first
         let request = current?.canRequest == true
@@ -171,6 +171,9 @@ enum MacPermissions {
             // macOS adds KrewBot to the list (switched off) and shows its prompt; the pane opens too.
             let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
             _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        case "screen-recording" where current?.state != .on:
+            // Puts KrewBot in the Screen & System Audio Recording list (switched off); the state stays CGPreflight's.
+            _ = CGRequestScreenCaptureAccess()
         case "chrome-debugging":
             // As the server does it (design §14): the page can't be opened as a plain URL.
             _ = try? await Process.output("/usr/bin/osascript", [
@@ -196,7 +199,7 @@ enum MacPermissions {
             }
         }
         if let url = current?.settingsUrl.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
-        if id == "full-disk-access" { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+        if current?.state != .on { PermissionHelper.show(id) }
     }
 
     /// The ones KrewBot switches itself: Start at login.

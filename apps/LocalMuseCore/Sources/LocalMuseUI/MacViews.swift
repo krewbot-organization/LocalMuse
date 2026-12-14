@@ -108,7 +108,8 @@ struct MessagesAccessCard: View {
     private func openSettings() {
         #if os(macOS)
         openedSettings = true
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+        // Full Disk Access's pane, with the helper beside it to drag KrewBot in.
+        Task { await session.macHost?.openPermission("full-disk-access") }
         #endif
     }
 
