@@ -95,6 +95,16 @@ function engine(o: { batch?: number; batchMs?: number; single?: boolean } = {}) 
             }
             for (let i = 0; i < 3; i++) {
               await Bun.sleep(body.writeMs ?? 5);
+              // Dropped after it read everything, before or while it writes: it stops, as engines do.
+              if (req.signal.aborted) {
+                busy = false;
+                try {
+                  c.close();
+                } catch {
+                  // The caller went away: nothing to write to.
+                }
+                return;
+              }
               safe(ev({ choices: [{ index: 0, delta: { content: `${body.tag}-${i} ` } }] }));
             }
             safe(ev({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
