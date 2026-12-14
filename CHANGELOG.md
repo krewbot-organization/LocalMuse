@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.2.22](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.21...v1.2.22) (2026-12-14)
+
+
+### Features
+
+* **local-model:** a person's turn stops background calls still reading their prompt ([#174](https://github.com/krewbot-organization/LocalMuse/issues/174)) ([3579c27](https://github.com/krewbot-organization/LocalMuse/commit/3579c27149a7ee2edb89884e3f9267e266a07558))
+* **local-model:** pin the hosted lamq runtime ([#145](https://github.com/krewbot-organization/LocalMuse/issues/145)) ([e7e379c](https://github.com/krewbot-organization/LocalMuse/commit/e7e379c0f61ae73afdd668c78c5f07a90bf652bb))
+* **local-model:** run a small model on 8 GB Macs ([#179](https://github.com/krewbot-organization/LocalMuse/issues/179)) ([b32c196](https://github.com/krewbot-organization/LocalMuse/commit/b32c1968893bd00d5de2d80d0631ea71a01bf0f9))
+* **models:** list only the models that fit this Mac's memory ([#165](https://github.com/krewbot-organization/LocalMuse/issues/165)) ([2d82170](https://github.com/krewbot-organization/LocalMuse/commit/2d821707e159a6b7c1e926168779b105c2c49dd6))
+* send OpenRouter app-attribution headers ([#164](https://github.com/krewbot-organization/LocalMuse/issues/164)) ([bf60967](https://github.com/krewbot-organization/LocalMuse/commit/bf609676d91db417cf7f610ec3957ffdb607492d))
+* stable model context, with the local shared start, behind a setting ([#119](https://github.com/krewbot-organization/LocalMuse/issues/119)) ([ea5e91b](https://github.com/krewbot-organization/LocalMuse/commit/ea5e91b34b24127f6bf4f79e2e1aceb96021f601))
+
+
+### Bug Fixes
+
+* **local-model:** a lamq model has one slot; pin the lamq runtime with the stop-reading patch ([#175](https://github.com/krewbot-organization/LocalMuse/issues/175)) ([abf369f](https://github.com/krewbot-organization/LocalMuse/commit/abf369f875b60949c78166dfe9fd557e72fb7558))
+* **local-model:** each slot restores the shared start through its own link ([#173](https://github.com/krewbot-organization/LocalMuse/issues/173)) ([1072b25](https://github.com/krewbot-organization/LocalMuse/commit/1072b253c1ac718be928892cd8e9e32031d24db9))
+* **local-model:** pin mlx 0.32.5 in lamq's runtime ([#143](https://github.com/krewbot-organization/LocalMuse/issues/143)) ([a75d819](https://github.com/krewbot-organization/LocalMuse/commit/a75d819592e4302c841ecc2d741480c629071ad4))
+* **mac:** keep the traffic lights in place between a chat and the other pages ([#170](https://github.com/krewbot-organization/LocalMuse/issues/170)) ([439c8ae](https://github.com/krewbot-organization/LocalMuse/commit/439c8aed4d7ff0614e0952f6b170180c14d90cc3))
+* **server:** show Tailscale's sign-in link to a Docker server, and say when its addresses can't pair ([#171](https://github.com/krewbot-organization/LocalMuse/issues/171)) ([45d7e61](https://github.com/krewbot-organization/LocalMuse/commit/45d7e61d0cbcb0ac5700ad50b1710e67104adeab))
+
 ## [1.2.21](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.20...v1.2.21) (2026-12-12)
 
 
