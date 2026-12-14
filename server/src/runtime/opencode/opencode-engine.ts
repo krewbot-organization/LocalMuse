@@ -381,6 +381,15 @@ export class OpenCodeEngine implements ModelRuntime {
       if (!chat || !w) return { ok: true, empty: true };
       return this.take(chat, w, req, sink);
     }
+    try {
+      return await this.startTurn(req, sink);
+    } finally {
+      // A chat it never took (failed before openChat) is closed here, or its open-chat hold keeps the machine awake.
+      if (req.live && ![...this.chats.values()].some((c) => c.chatId === req.chatId)) req.live.closed();
+    }
+  }
+
+  private async startTurn(req: TurnRequest, sink: TurnSink): Promise<TurnOutcome> {
     let oc: Running;
     try {
       oc = await this.ensureRunning(req, sink);
