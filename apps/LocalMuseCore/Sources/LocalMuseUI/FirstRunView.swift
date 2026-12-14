@@ -52,6 +52,11 @@ public struct FirstRunView: View {
     }
 
     public init(session: Session) { self.session = session }
+    /// A later step first (tests render it).
+    init(session: Session, step: Step) {
+        self.session = session
+        _step = State(initialValue: step)
+    }
 
     public var body: some View {
         Group {
@@ -116,13 +121,13 @@ public struct FirstRunView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             aiRow(.opencodeFree, logos: [], "Use free models", "No account needed.", note: ModelProvider.freeModelsNote)
                             aiRow(.claudeSubscription, logos: ["claude", "openai"], "Use my subscription", "Claude or ChatGPT, or an API key.")
-                            if let local { aiRow(.macLocal, logos: [], ModelProvider.macLocal.label, local.pitch, symbol: "laptopcomputer", off: !local.available) }
+                            if let local { aiRow(.macLocal, logos: [], ModelProvider.macLocal.label, local.pitch, caution: local.cautionNote, symbol: "laptopcomputer", off: !local.available) }
                         }
                     } else {
                         HStack(alignment: .top, spacing: 14) {
                             aiChoice(.opencodeFree, logos: [], "Use free models", "No account or subscription needed.", note: ModelProvider.freeModelsNote)
                             aiChoice(.claudeSubscription, logos: ["claude", "openai"], "Use my AI subscription", "Claude or ChatGPT, or an API key.")
-                            if let local { aiChoice(.macLocal, logos: [], ModelProvider.macLocal.label, local.pitch, symbol: "laptopcomputer", off: !local.available) }
+                            if let local { aiChoice(.macLocal, logos: [], ModelProvider.macLocal.label, local.pitch, caution: local.cautionNote, symbol: "laptopcomputer", off: !local.available) }
                         }
                         .fixedSize(horizontal: false, vertical: true)
                     }
@@ -215,7 +220,7 @@ public struct FirstRunView: View {
 
     /// One choice as a full-width row (iPhone); its note sits under the row. `off`: greyed, its detail says why.
     private func aiRow(_ provider: ModelProvider, logos: [String], _ title: String, _ detail: String, note: String? = nil,
-                       symbol: String = "gift", off: Bool = false) -> some View {
+                       caution: String? = nil, symbol: String = "gift", off: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { pick(provider) } label: {
                 HStack(spacing: 14) {
@@ -223,6 +228,7 @@ public struct FirstRunView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).font(MuseTheme.headline).fixedSize(horizontal: false, vertical: true)
                         Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if let caution { LocalModelCaution(text: caution).padding(.top, 2) }
                     }
                     .layoutPriority(1)
                     Spacer(minLength: 0)
@@ -246,7 +252,7 @@ public struct FirstRunView: View {
 
     /// One of the two big choices on the first screen, like the Mac app's Host / Connect choice.
     private func aiChoice(_ provider: ModelProvider, logos: [String], _ title: String, _ detail: String, note: String? = nil,
-                          symbol: String = "gift", off: Bool = false) -> some View {
+                          caution: String? = nil, symbol: String = "gift", off: Bool = false) -> some View {
         Button { pick(provider) } label: {
             VStack(alignment: .leading, spacing: 10) {
                 choiceIcon(logos, symbol: symbol, size: 50)
@@ -254,6 +260,7 @@ public struct FirstRunView: View {
                 Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 // Said under this card only: it's about this choice.
                 if let note { Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                if let caution { LocalModelCaution(text: caution) }
                 Spacer(minLength: 0)
             }
             .padding(16)

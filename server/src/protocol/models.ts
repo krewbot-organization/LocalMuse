@@ -1399,6 +1399,12 @@ export const LocalModelInfo = Type.Object({
   ),
   summarizing: Type.Optional(Type.Boolean({ description: "A shorter context length waits while the chats longer than it are summarized" })),
   contextError: Type.Optional(Type.String({ description: "Why the last context change didn't apply (the context stayed as it was)" })),
+  memoryNote: Type.Optional(
+    Type.String({
+      description:
+        "This Mac can run a model but has less memory than advised (24 GB): one line shown as a caution under Run on this Mac, on the first-run card and in Settings → Model. Absent from older servers and on bigger Macs",
+    }),
+  ),
   error: Type.Optional(Type.String()),
   server: Type.Optional(
     Type.Object(

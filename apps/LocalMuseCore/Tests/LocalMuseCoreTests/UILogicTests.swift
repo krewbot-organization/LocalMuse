@@ -109,10 +109,13 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(local.pitch, "Private and free. Runs on this Mac.")
         // Context length: this Mac greys what its memory has no room for; your model server's are all open.
         XCTAssertEqual(local.context, 65536)
-        XCTAssertEqual(local.contextChoices(onThisMac: true).map { "\($0.label) \($0.open)" }, ["64K true", "128K false"])
-        XCTAssertEqual(local.contextChoices(onThisMac: false).map(\.open), [true, true])
+        XCTAssertEqual(local.contextChoices(onThisMac: true).map { "\($0.label) \($0.open)" }, ["32K true", "64K true", "128K false"])
+        XCTAssertEqual(local.contextChoices(onThisMac: false).map(\.open), [true, true, true])
+        // A Mac with little memory for a model: the caution under Run on this Mac, only where it can run one.
+        XCTAssertEqual(local.cautionNote, "Limited memory: replies may be slow. We recommend 24 GB or more.")
         var small = info
         small.localModel?.available = false
+        XCTAssertNil(small.localModel?.cautionNote, "a Mac that can't run one gets its reason, not the caution")
         small.localModel?.reason = "This Mac needs at least 18 GB of memory to run a model on it."
         XCTAssertTrue(LocalModelInfo.offers(.macLocal, in: small), "an Intel Mac or one under 18 GB: shown greyed")
         XCTAssertEqual(small.localModel?.pitch, "This Mac needs at least 18 GB of memory to run a model on it.")
@@ -375,11 +378,11 @@ final class UILogicTests: XCTestCase {
         local.models[big].downloaded = true
         XCTAssertTrue(local.listed(current: nil).contains { $0.id == "qwen-3.8-72b" }, "downloaded: listed, to delete it")
         XCTAssertEqual(local.whyNot(local.models[big]), "Too big for this Mac's memory")
-        // At 128K: fits only at 64K, listed and greyed with why.
+        // At 128K: fits only at the shortest context (32K, the server's fitsShortest), listed and greyed with why.
         local.models[big].downloaded = false
         local.models[big].fitsShortest = true
         XCTAssertTrue(local.listed(current: nil).contains { $0.id == "qwen-3.8-72b" })
-        XCTAssertEqual(local.whyNot(local.models[big]), "Needs the 64K context")
+        XCTAssertEqual(local.whyNot(local.models[big]), "Needs the 32K context")
         // A server before fitsShortest: hidden by fits, as it says.
         local.models[big].fitsShortest = nil
         XCTAssertFalse(local.listed(current: nil).contains { $0.id == "qwen-3.8-72b" })

@@ -27,6 +27,8 @@ import { randomToken } from "../../core/ids.ts";
 import { logger } from "../../core/log.ts";
 
 const log = logger("local-model");
+/** What llama-server answers once its GPU failed (and every call after). */
+const COMPUTE_ERROR = '"message":"Compute error."';
 /** Saved conversation caches kept on disk, the most recently used, off the stable context. */
 const SAVED_MAX = 24;
 /** On the stable context: conversations' saved caches (about 1 GiB each at 20K tokens): the smaller of this and 5% of the disk, the least recently used deleted first. */
@@ -57,6 +59,9 @@ export interface GateDeps {
   current(): GateTarget | undefined;
   /** The call failed to reach llama-server: it crashed. Resolves once it's back, or throws (the second failure). */
   crashed(target: GateTarget): Promise<void>;
+  /** llama-server answered "Compute error": its GPU failed (out of memory, most likely) and every later call fails
+   *  the same way, so it's stopped and the next call loads it again. */
+  broken?(target: GateTarget): void;
   /** A call of this OpenCode session goes first: its chat's turn was started by the person. */
   first(session: string | undefined): boolean;
   /** A call of `session` waits (`waiting`), or shows a sign of life. */
@@ -313,6 +318,8 @@ export class LocalGate {
       const n = (k: string) => Number(tail.match(new RegExp(`"${k}":(\\d+)`))?.[1] ?? NaN);
       log.info("prompt cache reuse", { why: check.why, matched: n("cache_n"), read: n("prompt_n"), expected: check.expected });
     };
+    const gpuText = new TextDecoder();
+    let gpuTail = "";
     // What it has sent so far, while nothing but prompt progress: an event cut between two reads waits for the next.
     const decoder = new TextDecoder();
     let pending = "";
@@ -354,6 +361,13 @@ export class LocalGate {
             }
             if (check) tail = (tail + tailDecoder.decode(value, { stream: true })).slice(-4096);
             watch(value);
+            // llama-server reports a failed GPU inside the answer (its status already sent): the text is watched for it.
+            const seen = gpuTail + gpuText.decode(value, { stream: true });
+            if (seen.includes(COMPUTE_ERROR)) {
+              log.warn("llama-server's GPU failed (Compute error); it starts again on the next call");
+              this.d.broken?.(target);
+            }
+            gpuTail = seen.slice(-COMPUTE_ERROR.length);
             this.d.activity(session, false);
             c.enqueue(value);
             return;

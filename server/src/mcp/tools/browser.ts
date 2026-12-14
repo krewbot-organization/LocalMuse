@@ -77,6 +77,8 @@ export function browserTools(
    * browser_login or browser_show_user.
    */
   hasMac: () => boolean = () => true,
+  /** The page tools stay even with browser-harness: a small context has no shell to drive it. */
+  pageTools: () => boolean = () => false,
 ) {
   const page = (ctx: McpCallContext, id: string) => browsers.forAgent(id, ctx.chatId);
   /** A card and a notification: the agent needs the user in this browser. */
@@ -326,6 +328,7 @@ export function browserTools(
   return [
     defineTool({
       name: "browser_open",
+      core: true,
       untrusted: true,
       title: "Open a browser",
       description: `Open a web page in a new browser (up to ${browsers.max} at once, shared with the user's other chats; cookies are kept between browsers). Returns the browser id and the page's accessibility snapshot, whose [ref=eN] marks are what browser_click/type/select act on. Only when the task needs a real browser: a site that needs the user's logins, clicking through, filling in, or that blocks a plain fetch (live prices, availability). A question a search answers goes to web search; one public page that serves its text goes to WebFetch.`,
@@ -363,6 +366,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_navigate",
+      core: true,
       untrusted: true,
       title: "Go to a page",
       description: 'Load another URL in an open browser (or go back with url "back").',
@@ -380,6 +384,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_snapshot",
+      core: true,
       untrusted: true,
       title: "Read the page",
       description: "The page's current accessibility snapshot with element refs.",
@@ -409,6 +414,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_click",
+      core: true,
       untrusted: true,
       title: "Click",
       description:
@@ -439,6 +445,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_type",
+      core: true,
       untrusted: true,
       title: "Type into a field",
       description:
@@ -480,6 +487,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_select",
+      core: true,
       untrusted: true,
       title: "Choose an option",
       description: "Choose option(s) in a select element by ref.",
@@ -493,6 +501,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_press",
+      core: true,
       untrusted: true,
       title: "Press a key",
       description:
@@ -522,6 +531,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_scroll",
+      core: true,
       untrusted: true,
       title: "Scroll",
       description: "Scroll the page down (or up) to load or reveal more.",
@@ -577,6 +587,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_close",
+      core: true,
       title: "Close a browser",
       description: "Close a browser you're done with (cookies are kept).",
       input: { browser },
@@ -602,6 +613,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_show_user",
+      core: true,
       title: "Show the browser to the user",
       description:
         "Bring the browser up for the user only for what blocks the next step: a code, a login, paying. Choices go in your reply's final message instead. They can watch and take over; when they hand it back you'll be told in this chat. Then stop and wait.",
@@ -650,6 +662,7 @@ export function browserTools(
     }),
     defineTool({
       name: "browser_login",
+      core: true,
       title: "Log in on the page",
       description:
         "When the page shows a login form, or a form that sets a password (a reset, a change, a sign-up): the user takes it from a card. They pick a saved login or type one, or type the new password; KrewBot fills it into the page, submits it and saves a new password in the vault. A sign-up form is handed to the user to fill in themselves. You never see a username or password. You'll be told in this chat when it's done.",
@@ -693,5 +706,5 @@ export function browserTools(
           };
         }),
     }),
-  ].filter((t) => !gate?.available || HARNESS_KEEPS.has(t.name));
+  ].map((t) => (!gate?.available || HARNESS_KEEPS.has(t.name) ? t : { ...t, available: () => pageTools() && (t.available?.() ?? true) }));
 }

@@ -8,6 +8,7 @@ export function webSearchTools(search: WebSearch, log: SearchLog) {
   return [
     defineTool({
       name: "web_search",
+      core: true,
       untrusted: true,
       title: "Search the web",
       description:

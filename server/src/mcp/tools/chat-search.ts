@@ -8,6 +8,7 @@ export function chatSearchTools(chats: ChatStore) {
   return [
     defineTool({
       name: "search_chats",
+      core: true,
       title: "Search chats",
       description:
         "Full-text search over every past chat (main and side chats). Returns matching messages with their message id; use read_chat to see the conversation around a match.",
@@ -25,6 +26,7 @@ export function chatSearchTools(chats: ChatStore) {
     }),
     defineTool({
       name: "read_chat",
+      core: true,
       title: "Read chat around a message",
       description: "Read the messages around a message id returned by search_chats.",
       input: {

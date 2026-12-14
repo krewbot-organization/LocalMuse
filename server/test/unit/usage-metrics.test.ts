@@ -8,6 +8,7 @@ import { openDatabase } from "../../src/db/database.ts";
 import type { Generation } from "../../src/runtime/types.ts";
 import { Metrics } from "../../src/telemetry/metrics.ts";
 import { opencodeCompactPoint } from "../../src/runtime/opencode/opencode-engine.ts";
+import { localModelLimits } from "../../src/runtime/local/models.ts";
 import { modelName, tokensOf, Usage } from "../../src/telemetry/usage.ts";
 
 function setup(chats: string[]) {
@@ -110,6 +111,11 @@ test("OpenCode's compaction point follows its own rule", () => {
   expect(opencodeCompactPoint({ context: 80_000, output: 8_000 })).toBe(64_000); // at least 16k
   expect(opencodeCompactPoint({ context: 20_000, output: 4_000 })).toBe(17_000); // under 32k: just 15%
   expect(opencodeCompactPoint({ context: 0, output: 0 })).toBeUndefined(); // unknown model: never compacts
+  // A small context (an 8 GB Mac's 32k): told 28k, OpenCode compacts at 23,800, leaving room for a tool's result and a reply.
+  const small = localModelLimits(32_768);
+  expect([small, opencodeCompactPoint(small)]).toEqual([{ context: 28_000, output: 4096 }, 23_800]);
+  expect(opencodeCompactPoint(small)! + small.output).toBeLessThan(32_768 - 4000);
+  expect(localModelLimits(65_536)).toEqual({ context: 65_536, output: 8192 });
 });
 
 test("Anthropic model ids read as names; others don't guess", () => {

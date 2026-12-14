@@ -1115,7 +1115,7 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     }
     /// This server's Mac can run the model.
     public var available: Bool
-    /// Why this Mac can't ("This Mac needs at least 16 GB of memory to run a model on it."): shown greyed. None while
+    /// Why this Mac can't ("This Mac needs at least 8 GB of memory to run a model on it."): shown greyed. None while
     /// unavailable: a build without the runtime, where it isn't shown.
     public var reason: String?
     public var memoryGB: Double
@@ -1140,10 +1140,13 @@ public struct LocalModelInfo: Codable, Hashable, Sendable {
     public var summarizing: Bool?
     /// Why the last context change didn't apply (the context stayed as it was).
     public var contextError: String?
+    /// This Mac can run a model but has less memory than advised (24 GB): one cautionary line, shown under Run on
+    /// this Mac on the first-run card and in Settings → Model. Nil from older servers and on bigger Macs.
+    public var memoryNote: String?
     public var error: String?
     public var server: Server?
 
-    /// Settings → Model's "Context length": "64K" or "128K". On this Mac the ones its memory has no room
+    /// Settings → Model's "Context length": "32K", "64K" or "128K". On this Mac the ones its memory has no room
     /// for are greyed; your model server's are all open (KrewBot can't tell its memory).
     public func contextChoices(onThisMac: Bool) -> [(tokens: Int, label: String, open: Bool)] {
         (contexts ?? []).map { ($0.tokens, "\($0.tokens / 1024)K", !onThisMac || $0.fits) }

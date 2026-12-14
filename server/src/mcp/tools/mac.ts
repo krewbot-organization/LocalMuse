@@ -145,6 +145,7 @@ export function macTools(
   return [
     mac({
       name: "mac_calendar_events",
+      core: true,
       untrusted: true,
       title: "Read Apple Calendar",
       description:
@@ -158,6 +159,7 @@ export function macTools(
     }),
     mac({
       name: "mac_calendar_create",
+      core: true,
       title: "Add to Apple Calendar",
       description: "Add an event with no guests to Apple Calendar (the default calendar unless one is named).",
       input: {
@@ -172,6 +174,7 @@ export function macTools(
     }),
     mac({
       name: "mac_reminders_list",
+      core: true,
       title: "Read Reminders",
       description: "The user's Apple Reminders (incomplete ones unless asked), with ids, lists and due dates.",
       input: { list: z.string().max(200).optional(), includeCompleted: z.boolean().optional() },
@@ -179,6 +182,7 @@ export function macTools(
     }),
     mac({
       name: "mac_reminder_create",
+      core: true,
       title: "Add a reminder",
       description:
         "Add a reminder to Apple Reminders (the default list unless one is named). For KrewBot's own reminders use create_schedule.",
@@ -191,12 +195,14 @@ export function macTools(
     }),
     mac({
       name: "mac_reminder_complete",
+      core: true,
       title: "Complete a reminder",
       description: "Mark an Apple Reminder done (or not done) by its id from mac_reminders_list.",
       input: { id: z.string().min(1).max(200), done: z.boolean().default(true) },
     }),
     mac({
       name: "mac_contacts_search",
+      core: true,
       title: "Search Contacts",
       description: "Look people up in the user's Contacts by name, email, phone or company.",
       input: { query: z.string().min(1).max(200) },
@@ -204,6 +210,7 @@ export function macTools(
     }),
     mac({
       name: "mac_notes_search",
+      core: true,
       title: "Search Notes",
       description: "Search Apple Notes by title and text; returns ids, titles, folders and a snippet.",
       input: { query: z.string().min(1).max(200) },
@@ -211,6 +218,7 @@ export function macTools(
     }),
     mac({
       name: "mac_note_read",
+      core: true,
       title: "Read a note",
       description: "The full text of an Apple Note by its id.",
       input: { id: z.string().min(1).max(500) },
@@ -218,6 +226,7 @@ export function macTools(
     }),
     mac({
       name: "mac_note_create",
+      core: true,
       title: "Create a note",
       description: "Create an Apple Note (in the default folder unless one is named).",
       input: { title: z.string().min(1).max(500), body: z.string().max(100_000), folder: z.string().max(200).optional() },

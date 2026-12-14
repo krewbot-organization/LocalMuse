@@ -77,7 +77,7 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
 const MIN_APP = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const CHIPS: readonly string[] = ["base", "pro", "max", "ultra"];
 /** The context lengths a pick may give (models.ts CONTEXT_CHOICES). */
-const CONTEXTS: readonly unknown[] = [65_536, 131_072];
+const CONTEXTS: readonly unknown[] = [32_768, 65_536, 131_072];
 
 /**
  * -1, 0 or 1, like semver: a pre-release comes before its release (1.2.0-dev.3 < 1.2.0, so it doesn't get what needs
@@ -144,6 +144,10 @@ function parseSettings(v: unknown): { settings: ModelSettings } | { problem: str
   if (o.draftMax !== undefined) {
     if (!int(o.draftMax, 1, 16)) return { problem: "settings.draftMax: a whole number from 1 to 16" };
     settings.draftMax = o.draftMax as number;
+  }
+  if (o.cacheType !== undefined) {
+    if (!Object.hasOwn(CACHE_TYPES, o.cacheType as string)) return { problem: 'settings.cacheType: "f16", "q8_0" or "q4_0"' };
+    settings.cacheType = o.cacheType as CacheType;
   }
   if (o.draftCacheType !== undefined) {
     if (!Object.hasOwn(CACHE_TYPES, o.draftCacheType as string)) return { problem: 'settings.draftCacheType: "f16", "q8_0" or "q4_0"' };
@@ -264,6 +268,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (parts && "problem" in parts) return parts;
   const settings = o.settings === undefined ? undefined : parseSettings(o.settings);
   if (settings && "problem" in settings) return settings;
+  if (settings?.settings.cacheType && (o.engine === "ds4" || lamq)) return { problem: "settings.cacheType: llama-server models only" };
   if (o.draft !== undefined && o.engine === "ds4") return { problem: "draft: llama-server models only (ds4 has settings.mtp)" };
   if (o.draft !== undefined && lamq) return { problem: "draft: llama-server models only" };
   const draft = o.draft === undefined ? undefined : parseDraft(o.draft);
@@ -360,7 +365,7 @@ export function parseManifest(raw: unknown, appVersion: string): { list?: Manife
   for (const [i, e] of (Array.isArray(o.recommended) ? (o.recommended as Array<Record<string, unknown>>) : []).entries()) {
     if (!e || !int(e.minMemoryGB, 8, 4096) || typeof e.model !== "string") problems.push(`recommended[${i}]: minMemoryGB and model`);
     else if (e.chip !== undefined && !CHIPS.includes(e.chip as string)) problems.push(`recommended[${i}]: chip is base, pro, max or ultra`);
-    else if (!CONTEXTS.includes(e.context)) problems.push(`recommended[${i}]: context is 65536 or 131072`);
+    else if (!CONTEXTS.includes(e.context)) problems.push(`recommended[${i}]: context is 32768, 65536 or 131072`);
     else if (recommended.some((x) => x.minMemoryGB === e.minMemoryGB && x.chip === e.chip))
       problems.push(`recommended[${i}]: ${String(e.minMemoryGB)} GB${e.chip ? ` ${String(e.chip)}` : ""} listed twice`);
     else if (!models.some((m) => m.id === e.model) && !skipped.includes(e.model))

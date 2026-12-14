@@ -124,7 +124,7 @@ model provider reading your chats.
 <sub>The list as of v1.2.21. KrewBot reads the current one from its update server, so picks improve without an app
 update. Inkling only answers fast enough on Max and Ultra chips, so other chips get Qwen4. Part of each Qwen4
 download stays in regular memory instead of the GPU's share; on 16 GB Macs, so does part of the model itself.
-Intel Macs and Macs with less than 16 GB can't run a model yet.</sub>
+Intel Macs and Macs with less than 8 GB can't run a model; under 24 GB it's a smaller model, and replies are slower.</sub>
 
 **What still leaves your Mac**, and only when you use it: syncing mail and calendar with your own accounts, apps
 you connect through Composio, web searches (Exa or Tavily), the sites its browser visits, and the model list and
@@ -145,7 +145,7 @@ llama-server, vLLM) with the `model-server` provider, from a Mac or a Linux serv
 | **Chats and schedules** | A main chat that is always there, plus a chat per topic, with search across all of them. Longer jobs run as background workers you can watch and stop. Schedules and reminders in your time zone. |
 | **Spaces and the Library** | Small pages and apps the assistant builds for you, which keep their state. The Library keeps the files and images from your chats. |
 | **Skills, connectors and a vault** | Add skills and remote MCP servers. Logins go in a vault the assistant can use without seeing them. |
-| **A model on your Mac** | **Run on this Mac**: a tested open model, picked for your chip and memory and kept up to date, so your conversations stay on the Mac. Apple silicon, 16 GB or more ([details](#fully-local-the-model-runs-on-your-mac)). |
+| **A model on your Mac** | **Run on this Mac**: a tested open model, picked for your chip and memory and kept up to date, so your conversations stay on the Mac. Apple silicon, 8 GB or more ([details](#fully-local-the-model-runs-on-your-mac)). |
 | **It configures itself** | Ask it to change a setting, connect an account or fix a problem. It knows its own manual; security-relevant changes always ask you first. |
 
 <table>
@@ -259,7 +259,7 @@ reach it, or connect KrewBot to your own server and it keeps running when your M
 <summary><b>Can I use it without any AI subscription or cloud model?</b></summary>
 
 Yes. Choose **Run on this Mac** under Settings → Model and KrewBot runs an open model on your Mac, so your
-conversations never leave it. You need Apple silicon with 16 GB of memory or more; see
+conversations never leave it. You need Apple silicon with 8 GB of memory or more (24 GB or more for a good experience); see
 [Fully local](#fully-local-the-model-runs-on-your-mac) for which model your Mac gets.
 </details>
 

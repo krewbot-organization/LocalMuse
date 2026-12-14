@@ -39,6 +39,9 @@ const SESSION_META = "ai.opencode/sessionID";
 export const BUILTIN_TOOLS = ["read", "write", "edit", "patch", "glob", "grep", "shell", "webfetch", "skill", "todowrite"];
 /** The stable context's: those the agent used in tests (the same on the Claude engine). */
 export const STABLE_BUILTIN_TOOLS = ["read", "write", "edit", "grep", "shell", "webfetch", "skill"];
+/** OpenCode's own tools on a small context (a Mac with little memory): files and memory are written with write
+ *  and edit; no shell, no search or coding tools, no workers. */
+export const CORE_BUILTIN_TOOLS = ["read", "write", "edit", "webfetch", "skill"];
 
 /**
  * OpenCode's own permission prompts are off: our guard plugin is the single gate (design §9). Code Mode's
@@ -64,11 +67,18 @@ const PERMISSIONS = [
 export function contextTools(
   req: Pick<TurnRequest, "bare" | "hiddenTools" | "live" | "stable" | "workersListed">,
   worker = false,
+  coreOnly = false,
 ): { builtin: string[]; hidden: string[] } {
   // The stable context: a worker lists what its chat does (the guard refuses it a worker of its own).
   const builtin = req.stable ? STABLE_BUILTIN_TOOLS : BUILTIN_TOOLS;
   return {
-    builtin: req.bare ? [] : (req.stable || !worker) && (req.live?.workers || req.workersListed) ? [...builtin, "subagent"] : builtin,
+    builtin: req.bare
+      ? []
+      : coreOnly && !req.stable
+        ? CORE_BUILTIN_TOOLS
+        : (req.stable || !worker) && (req.live?.workers || req.workersListed)
+          ? [...builtin, "subagent"]
+          : builtin,
     hidden: (req.hiddenTools ?? []).map((t) => `krewbot_${t.replace(/[^a-zA-Z0-9_-]/g, "_")}`),
   };
 }
@@ -95,6 +105,8 @@ export interface OpenCodeEngineOptions {
   fastModel(): string | undefined;
   /** A model the person runs: tokens per chat (settings.json localModel.context). */
   localContext?(): number;
+  /** Only the core tools (a small context): OpenCode's own coding and shell tools and workers are left out too. */
+  coreOnly?(): boolean;
   /** An MCP token that can list our tools (calls are re-sent with each turn's own token). */
   mcpCatalogToken: string;
   /** How long the guard plugin has to check in (tests); GUARD_READY_MS by default. */
@@ -1385,7 +1397,7 @@ export class OpenCodeEngine implements ModelRuntime {
           // A worker: the usual instructions plus the worker note, and no workers of its own. On the stable context its
           // instructions are the chat's (its note opens its brief).
           system: turn.worker && !turn.req.stable ? `${turn.req.systemPrompt}\n\n${WORKER_NOTE}` : turn.req.systemPrompt,
-          ...contextTools(turn.req, !!turn.worker),
+          ...contextTools(turn.req, !!turn.worker, this.opts.coreOnly?.() ?? false),
           ...(turn.req.stable
             ? {
                 stable: true,

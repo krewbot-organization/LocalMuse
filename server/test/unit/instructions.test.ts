@@ -235,3 +235,12 @@ test("a local model's greeting asks the first setup question itself, with no too
     "If they say yes and name Gmail, Google Calendar or Outlook, call connector_request with that name; then write one short sentence saying the card below connects it. No other tool.",
   );
 });
+
+test("a small context (core tools only): no workers, and the browser through its page tools even with browser-harness (no shell there)", async () => {
+  const { dir, wiki } = await memory();
+  const small = build(wiki, dir, { coreOnly: true, harness: true });
+  expect(small).toContain("Only your core tools are listed");
+  expect(small).not.toContain("start a worker with your subagent tool");
+  expect(small).not.toContain("browser-harness <<'PY'");
+  expect(build(wiki, dir, { harness: true })).toContain("browser-harness <<'PY'");
+});

@@ -117,7 +117,8 @@ app release. The app has no list built in: this repository holds only its format
   draft-mtp` with no draft file, from 1.2.15, so such an entry needs that `minApp`; a `draft` takes its place); for a
   llama-server model also `ubatch`, a power of two from 32 to 4096 (its `-ub`, 2048 when absent), and with a `draft`
   or `mtp`: `draftMax` 1–16, `draftPMin` 0–1 and `draftCacheType`
-  `f16`, `q8_0` or `q4_0` (its K/V cache type, f16 when absent); and `cpuMoeLayers` 1–128, the MoE expert weights of
+  `f16`, `q8_0` or `q4_0` (its K/V cache type, f16 when absent); `cacheType`, the same for the model's own KV cache
+  (`-ctk`/`-ctv`, from 1.2.22, so such an entry needs that `minApp`; `bytesPerToken` is then measured at it); and `cpuMoeLayers` 1–128, the MoE expert weights of
   the first this many layers kept in CPU memory (`--n-cpu-moe`), so a model fits a smaller Mac's GPU: give the
   GPU-resident bytes as `gpuBytes` for the fit check; apps up to 1.2.15 ignore it and would load the whole model on
   the GPU, so such an entry needs a `minApp` of 1.2.16; with it llama-server also gets `--fit off`, so it doesn't
@@ -144,11 +145,12 @@ app release. The app has no list built in: this repository holds only its format
   an optional `note` (shown under it) and `reasoning: "off"` (for older apps; `settings.reasoning` comes first), `minApp`, the oldest app version that runs it (a
   pre-release counts as older than its release), and `source`, where the file was copied from (ignored by
   the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the
-  smallest tier is also the least memory "Run on this Mac" runs on (never under 16 GB, whatever it says; apps up
-  to 1.2.15 never under 18 GB);
+  smallest tier is also the least memory "Run on this Mac" runs on (never under 8 GB, whatever it says; apps up
+  to 1.2.15 never under 18 GB, up to 1.2.21 never under 16 GB);
   `recommended`, what Recommended runs: per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
   `ultra`, from the Mac's `machdep.cpu.brand_string`; an entry with one comes before one without), a `model` and its
-  `context` (`65536` or `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for
+  `context` (`32768`, from 1.2.22, for a Mac with little memory: chats there list only KrewBot's core tools; `65536` or
+  `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for
   `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context); and `revoked`, SHA-256s of files that must never run again. Never an engine's flags, and the engine only among the bundled ones. Fields the app doesn't know (like `comment`) are ignored; an
   entry with a bad field, or for a newer app than the one reading it, is left out. A model's `file` and `sha256`
   never change once published: new weights get a new `id`.

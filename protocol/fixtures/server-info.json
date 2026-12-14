@@ -121,8 +121,10 @@
   "keepLoaded": true,
   "context": 65536,
   "contexts": [
+   { "tokens": 32768, "fits": true },
    { "tokens": 65536, "fits": true },
    { "tokens": 131072, "fits": false }
-  ]
+  ],
+  "memoryNote": "Limited memory: replies may be slow. We recommend 24 GB or more."
  }
 }

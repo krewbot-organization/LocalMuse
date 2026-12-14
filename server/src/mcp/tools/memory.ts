@@ -12,6 +12,7 @@ export function memoryTools(facts: Facts, wiki: Wiki, chats: ChatStore, approval
   return [
     defineTool({
       name: "memory_search",
+      core: true,
       title: "Search memory",
       description:
         "Full-text search over the facts memory keeps, after the index and the pages didn't have it. Each hit shows its page, whether it's still true (active) or was superseded or expired, when, the message it came from (read_chat) and what it replaced. Bullets from before facts were kept aren't here: grep the memory folder.",
@@ -25,6 +26,7 @@ export function memoryTools(facts: Facts, wiki: Wiki, chats: ChatStore, approval
     }),
     defineTool({
       name: "memory_forget",
+      core: true,
       title: "Forget something",
       description:
         "Forget a subject for good, when the user asks you to (matched as whole words, any case): every memory line and fact that mentions it, its pages, the old versions in the memory's history, and the matching chat messages from search (the chats stay readable). Always needs the user's approval: the first call shows them the plan on a card; after approval, call again with the same subject.",

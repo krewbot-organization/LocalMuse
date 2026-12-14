@@ -37,6 +37,9 @@ extension LocalModelInfo {
         return "Needs the \(shortest.label) context"
     }
 
+    /// The caution for a Mac with little memory for a model, shown only where it can run one.
+    var cautionNote: String? { available ? memoryNote : nil }
+
     /// "12.1 GB": one decimal, like the download line (the file formatter says "12.11 GB").
     static func size(_ bytes: Int64) -> String { String(format: "%.1f GB", Double(bytes) / 1e9) }
 }
@@ -118,6 +121,23 @@ struct LocalModelProgress: View {
                 }
             }
         }
+    }
+}
+
+/// A caution under Run on this Mac (a Mac with little memory for a model): small, orange, like the list's "Bigger
+/// than advised" line, and wrapping in a narrow card.
+struct LocalModelCaution: View {
+    let text: String
+
+    var body: some View {
+        // The sign beside the first line, however many lines the text wraps to in a narrow card.
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption).foregroundStyle(.orange)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("localModel.memoryNote")
     }
 }
 

@@ -70,6 +70,16 @@ export interface McpTool<S extends ZodRawShape = ZodRawShape> {
   passOnly?: boolean;
   /** An alpha feature's tool: false while that alpha is off (find_tools doesn't find it then). */
   alpha?: () => boolean;
+  /**
+   * One of KrewBot's core tools (chat, memory, web, browser, mail, calendar, notes, reminders): listed in every chat
+   * even while only the core is (useCoreOnly, a small context); the others then wait behind find_tools.
+   */
+  core?: boolean;
+  /**
+   * A core tool with nothing to act on right now (no mail account for mail_*): while only the core is listed it
+   * waits behind find_tools with the rest, so a small model isn't drawn to it. Listed when absent.
+   */
+  inUse?: () => boolean;
   handler(ctx: McpCallContext, args: z.infer<z.ZodObject<S>>): Promise<ToolResult> | ToolResult;
 }
 
@@ -188,6 +198,8 @@ export class McpEndpoint {
   /** Every app's tools wait behind find_tools (a model the person runs: a shorter start to read). */
   private appsOnDemand?: () => boolean;
   private cachedOnDemand = false;
+  /** Only our core tools are listed; the rest wait behind find_tools (a small context, models.ts SMALL_CONTEXT). */
+  private coreOnly?: () => boolean;
   private notifyTimer?: ReturnType<typeof setTimeout>;
   /**
    * The stable context (settings.json model.stableContext): `on` while new chats get it; `core`, our tools such a chat
@@ -345,6 +357,27 @@ export class McpEndpoint {
     return Object.fromEntries([...this.stableTools(), ...this.revealTools(true)].map((t) => [t.name, this.described(t, true)]));
   }
 
+  /** While this says so, chats list only our core tools (and the ones found there); find_tools finds the rest. */
+  useCoreOnly(on: () => boolean): void {
+    this.coreOnly = on;
+  }
+
+  /** Only the core is listed now (a small context, off the stable context, which has its own core). */
+  private coreOnlyNow(): boolean {
+    return !!this.reveals && (this.coreOnly?.() ?? false) && !this.stable?.on();
+  }
+
+  /** Our tools behind find_tools right now: all but the core while only the core is listed. */
+  private onDemandOwn(): McpTool<any>[] {
+    if (!this.coreOnlyNow()) return [];
+    return this.tools.filter((t) => !(t.core && (t.inUse?.() ?? true)) && !t.passOnly && (t.available?.() ?? true));
+  }
+
+  /** Our tools' list changed (an account added or removed: core tools that wait without one): sessions are told. */
+  toolsChanged(): void {
+    this.notifyChanged();
+  }
+
   useReveals(reveals: Reveals): void {
     this.reveals = reveals;
     reveals.onChange((chatId) => this.notifyChanged(chatId));
@@ -409,7 +442,15 @@ export class McpEndpoint {
   listedNames(chatId: string, stable?: boolean): string {
     if (stable) return [...this.stableTools().map((t) => t.name), "find_tools", "run_tool"].join("\n");
     const { tools, anyHidden } = this.offeredExternal(chatId);
-    return [...tools.map((t) => t.name), ...(anyHidden ? ["find_tools", "run_tool"] : [])].join("\n");
+    const own = this.onDemandOwn();
+    const shown = own.length ? (chatId ? this.reveals!.revealed(chatId) : this.reveals!.revealedAnywhere()) : new Set<string>();
+    return [
+      // While only the core is listed, a core tool can come and go (inUse): our listed ones count too.
+      ...(own.length ? this.tools.filter((t) => !own.includes(t) && !t.passOnly && (t.available?.() ?? true)).map((t) => t.name) : []),
+      ...own.filter((t) => shown.has(t.name)).map((t) => t.name),
+      ...tools.map((t) => t.name),
+      ...(anyHidden || own.length ? ["find_tools", "run_tool"] : []),
+    ].join("\n");
   }
 
   /** The external tools a chat (or, with chatId "", the catalog) is offered. */
@@ -467,6 +508,9 @@ export class McpEndpoint {
     return [
       ...this.external()
         .filter((t) => t.hidden && anywhere.has(t.name) && !mine.has(t.name))
+        .map((t) => t.name),
+      ...this.onDemandOwn()
+        .filter((t) => anywhere.has(t.name) && !mine.has(t.name))
         .map((t) => t.name),
       ...passOnly,
       ...stableExtra,
@@ -565,7 +609,11 @@ export class McpEndpoint {
           (!t.passOnly || !ctx.chatId || passGrants(ctx, t.name)),
       );
       const { tools: external, anyHidden } = only ? { tools: [], anyHidden: false } : this.offeredExternal(ctx.chatId);
-      const ours = anyHidden || catalogStable ? [...tools, ...this.revealTools()] : tools;
+      // A small context lists only our core tools, and those found in this chat (the catalog: found in any).
+      const waiting = only || ctx.krewbotTools ? [] : this.onDemandOwn();
+      const found = waiting.length ? (ctx.chatId ? this.reveals!.revealed(ctx.chatId) : this.reveals!.revealedAnywhere()) : undefined;
+      const listed = found ? tools.filter((t) => !waiting.includes(t) || found.has(t.name)) : tools;
+      const ours = anyHidden || catalogStable || waiting.length ? [...listed, ...this.revealTools()] : listed;
       return {
         tools: [
           ...ours.map((t) => listing(t)),
@@ -584,8 +632,10 @@ export class McpEndpoint {
       // A worker's call: it acts for the worker's chat, which must be one of this token's chat.
       const { [WORKER_ARG]: worker, ...given } = request.params.arguments ?? {};
       let args: Record<string, unknown> = given;
-      // The stable context: run_tool runs our own hidden tools as themselves, so every check below sees that tool.
-      const inner = ctx.stable && name === "run_tool" && typeof args.name === "string" ? bareTool(args.name) : undefined;
+      // The stable context, or only the core listed (a small context): run_tool runs our own hidden tools as themselves,
+      // so every check below sees that tool.
+      const inner =
+        (ctx.stable || this.coreOnlyNow()) && name === "run_tool" && typeof args.name === "string" ? bareTool(args.name) : undefined;
       const viaRun = !!inner && inner !== "run_tool" && inner !== "find_tools" && this.tools.some((t) => t.name === inner);
       const called = inner ?? name;
       if (viaRun) {
@@ -627,6 +677,11 @@ export class McpEndpoint {
             const schema = viaRun ? `\nIts input: ${JSON.stringify(z.toJSONSchema(z.object(tool.input)))}` : "";
             return result({ text: `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}${schema}`, isError: true });
           }
+          // Called while it waits behind find_tools (by name, or through run_tool): listed in this chat from now on.
+          if (this.reveals && this.onDemandOwn().includes(tool)) {
+            if (this.reveals.revealed(callCtx.chatId).has(tool.name)) this.reveals.used(callCtx.chatId, tool.name);
+            else this.reveals.reveal(callCtx.chatId, [tool.name]);
+          }
           const r = await tool.handler(callCtx, parsed.data);
           if (tool.untrusted) this.readUntrusted?.(callCtx.chatId);
           // Ours as apps' are (connectors): one too long comes cut, the whole of it kept for the file tools.
@@ -667,7 +722,7 @@ export class McpEndpoint {
         // The same whatever is connected: the stable list never changes (the apps are named in its results and notes).
         description: stable
           ? `Finds the tools that aren't listed: more of KrewBot's own and every connected app's. Search by what you want to do (e.g. "set a reminder on the Mac", "gmail fetch emails", "create a GitHub issue"); run what it finds with run_tool. If no listed tool fits exactly, call this first.`
-          : `Some connected apps have too many tools to list${this.searchableApps()}. Search them by what you want to do (e.g. "create a GitHub issue", "slack send message"). The matching tools are added to this chat: call them by name from your next step or turn, or right away with run_tool.`,
+          : `${this.onDemandOwn().length ? "Only your core tools are listed; the rest (schedules, tracking, spaces, settings, messages, workers' results, files, the manual and more) are found here, as are connected apps' tools" : "Some connected apps have too many tools to list"}${this.searchableApps()}. Search them by what you want to do (e.g. "create a GitHub issue", "slack send message"). The matching tools are added to this chat: call them by name from your next step or turn, or right away with run_tool.`,
         input: { query: z.string().min(2).max(200).describe("What you want to do, in a few words, with the app's name if you know it") },
         readOnly: true,
         handler: async (ctx, { query }) => {
@@ -773,7 +828,18 @@ export class McpEndpoint {
   }
 
   private findTools(ctx: McpCallContext, query: string): ToolResult {
-    const hidden = this.external().filter((t) => t.hidden);
+    const hidden = [
+      ...this.onDemandOwn()
+        .filter((t) => !ctx.krewbotTools || ctx.krewbotTools.has(t.name))
+        .map((t) => ({
+          name: t.name,
+          title: t.title,
+          description: t.description,
+          inputSchema: z.toJSONSchema(z.object(t.input)),
+          readOnly: t.readOnly ?? false,
+        })),
+      ...this.external().filter((t) => t.hidden),
+    ];
     const words = query
       .toLowerCase()
       .split(/[^a-z0-9]+/)

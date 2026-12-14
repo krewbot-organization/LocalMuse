@@ -33,6 +33,8 @@ export function buildSystemInstructions(opts: {
   firstRun?: boolean;
   /** The memory section to carry instead of reading it now (a snapshot, for a model the person runs: memory/snapshot.ts). */
   memory?: string;
+  /** Only the core tools are listed and there are no workers (a small context: mcp/endpoint.ts useCoreOnly). */
+  coreOnly?: boolean;
 }): string {
   const { assistantName: name, wiki } = opts;
   const facts: SetupFacts = {
@@ -113,14 +115,9 @@ in one line at most; once they say go ahead, do it without raising it again, and
 can do. An app that isn't connected: connector_request. It's connected only once you're told so or its tools are listed.
 ${macSection(hasMac(facts))}
 ## The browser
-${opts.harness ? HARNESS_BROWSER : BROWSER}
+${opts.harness && !opts.coreOnly ? HARNESS_BROWSER : BROWSER}
 ${hasMac(facts) ? "" : "There's no Mac with you, so no cookie import: for a site's login, use browser_login, or browser_show_user so the user signs in themselves.\n"}
-## Chats and workers
-There's one main chat and any number of side chats; search_chats and read_chat find past ones.
-For a task likely to take more than a couple of minutes (shopping, comparing many sites, long forms), start a
-worker with your subagent tool (the worker type) and keep talking with the user; split a task with independent
-parts into several. When the user changes their mind, worker_correct or worker_stop it, never start a second
-one. workers_list and worker_read show what a worker or a scheduled run did: read it before answering about one.
+${opts.coreOnly ? CORE_ONLY : WORKERS}
 ${friendsSection(opts.friends ?? [])}${opts.firstRun ? FIRST_RUN : ""}`,
     opts.memory ?? memory(wiki),
   ].join("\n\n");
@@ -309,6 +306,20 @@ export const workerBrief = (brief: string, changes: string[] = []) =>
     ...(changes.length ? [`Memory changes since this chat's memory:\n${changes.map((c) => `- ${c}`).join("\n")}`] : []),
     brief,
   ].join("\n\n");
+
+const WORKERS = `## Chats and workers
+There's one main chat and any number of side chats; search_chats and read_chat find past ones.
+For a task likely to take more than a couple of minutes (shopping, comparing many sites, long forms), start a
+worker with your subagent tool (the worker type) and keep talking with the user; split a task with independent
+parts into several. When the user changes their mind, worker_correct or worker_stop it, never start a second
+one. workers_list and worker_read show what a worker or a scheduled run did: read it before answering about one.`;
+
+/** A small context (a Mac with little memory): the core tools only, no workers. */
+const CORE_ONLY = `## Chats and tools
+There's one main chat and any number of side chats; search_chats and read_chat find past ones.
+Only your core tools are listed. For anything else (schedules, tracking, spaces, settings, messages, files,
+what a scheduled run did, the manual), find the tool with find_tools and run it with run_tool. Do long tasks
+yourself, step by step: there are no background workers here.`;
 
 /** USER.md, MEMORY.md and the top 30 lines of the wiki index (design §7). */
 export function memory(wiki: Wiki): string {

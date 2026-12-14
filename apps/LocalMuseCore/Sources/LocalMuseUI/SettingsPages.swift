@@ -868,6 +868,7 @@ struct SettingsPageView: View {
                 if !local.available {
                     Label(local.reason ?? "This Mac can't run a model.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.secondary)
                 }
+                if let caution = local.cautionNote { LocalModelCaution(text: caution) }
                 if local.isPreparing { LocalModelProgress(info: local) }
                 if local.state == "error", let e = local.error {
                     Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(MuseTheme.danger)

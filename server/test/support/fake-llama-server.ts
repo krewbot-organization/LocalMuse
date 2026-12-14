@@ -91,6 +91,12 @@ Bun.serve({
         writeFileSync(join(dirname(model), "crashed-once"), "");
         process.exit(1);
       }
+      // "gpu-fail": its GPU failed (out of memory), as llama-server says it: inside a 200 stream.
+      if (last.includes("gpu-fail"))
+        return new Response('data: {"error":{"code":500,"message":"Compute error.","type":"server_error"}}\n\n', {
+          headers: { "content-type": "text/event-stream" },
+        });
+      // "says-compute-error": a reply that quotes the words (no failure).
       // "paste-skill": a reply with a loaded skill pasted into it, as gpt-oss 20B did.
       // OpenCode's compaction asks for its summary template, and checks the headings.
       const summary = [
@@ -111,9 +117,11 @@ Bun.serve({
       const text =
         (last.includes("structured summary") || last.includes("summary template")) && !existsSync(join(dirname(model), "bad-summary"))
           ? summary
-          : last.includes("paste-skill")
-            ? 'Hello.\n\n<skill_content name="krewbot-setup">\n(setup instructions)\n</skill_content>\n\nWant me to watch your mail?'
-            : "Hello from the Mac.";
+          : last.includes("says-compute-error")
+            ? 'The server said "message":"Compute error." there.'
+            : last.includes("paste-skill")
+              ? 'Hello.\n\n<skill_content name="krewbot-setup">\n(setup instructions)\n</skill_content>\n\nWant me to watch your mail?'
+              : "Hello from the Mac.";
       if (!body.stream)
         return Response.json({
           ...base,

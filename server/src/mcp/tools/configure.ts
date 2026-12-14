@@ -220,6 +220,7 @@ export function configureTools(s: Services, opts: { restart?: () => void }) {
     }),
     defineTool({
       name: "krewbot_status",
+      core: true,
       title: "KrewBot's status",
       description:
         "How KrewBot is running right now: version, model and its status, first run, the guided setup's steps, passcode, Tailscale, addresses, paired devices, accounts and their health, connectors, settings.json validity, and the last warnings and errors from the server log (secrets removed). Use it before troubleshooting.",

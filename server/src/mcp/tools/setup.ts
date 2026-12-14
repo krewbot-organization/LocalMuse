@@ -112,6 +112,7 @@ export function setupTools(chats: ChatStore, done: () => (offer: SetupOffer) => 
   return [
     defineTool({
       name: "offer_setup",
+      core: true,
       title: "Offer setup",
       description: `Show the user a card that opens a piece of setup on their device. "connection" connects one built-in service, in \`connections\`: ${CONNECTION_IDS.join(", ")}. Other apps (Gmail, Google Calendar, Google Drive, Outlook and the rest) are connected with connector_request. The others: ${kinds}. Show the card in the same reply as soon as the user's request needs it; don't ask first (asking first is only for the guided setup). Sign-ins happen in the user's browser; secrets are typed on the card's screen, never in the chat. For Messages on the Mac use mac_request_access.`,
       input: {

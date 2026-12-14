@@ -106,6 +106,11 @@ export interface ModelSettings {
   draftPMin?: number;
   /** llama-server only, with a `draft` or `mtp`: the type of the drafting KV cache (K and V); f16 when absent. */
   draftCacheType?: CacheType;
+  /**
+   * llama-server only: the type of the model's own KV cache (K and V, -ctk/-ctv); f16 when absent. A smaller one
+   * fits a longer context in little memory (the list's bytesPerToken is measured at it).
+   */
+  cacheType?: CacheType;
   /** llama-server only: its physical batch (-ub); 2048 when absent. */
   ubatch?: number;
   /**
@@ -162,6 +167,7 @@ export function settingsArgs(m: LocalModelSpec, dir = "."): string[] {
     ...(s.topK !== undefined ? ["--top-k", String(s.topK)] : []),
     ...(s.minP !== undefined ? ["--min-p", String(s.minP)] : []),
     ...(s.presencePenalty !== undefined ? ["--presence-penalty", String(s.presencePenalty)] : []),
+    ...(s.cacheType ? ["-ctk", s.cacheType, "-ctv", s.cacheType] : []),
     // With experts on the CPU the list says what stays there: llama-server's own fitting (on by default) is turned off.
     ...(s.cpuMoeLayers !== undefined ? ["--n-cpu-moe", String(s.cpuMoeLayers), "--fit", "off"] : []),
     ...(m.draft || s.mtp
@@ -225,9 +231,10 @@ export function ds4Fields(m: LocalModelSpec): Record<string, unknown> {
 export const MODEL_BASE_URL = "https://krewbot-updates.threenineosevenllc.workers.dev/models/llm/";
 /**
  * The least memory "Run on this Mac" ever runs on: a smaller Mac doesn't, whatever the list's tiers say (macOS,
- * Chrome and KrewBot leave a model no room to work there). A 16 GB Mac runs one only when the list has a tier for it.
+ * Chrome and KrewBot leave a model no room to work there). An 8 GB Mac runs one only when the list has a tier for it
+ * (a small model at SMALL_CONTEXT, one conversation at a time).
  */
-export const MIN_MEMORY_GB = 16;
+export const MIN_MEMORY_GB = 8;
 /** The memory a Mac needs to run a model: the list's smallest tier, never under MIN_MEMORY_GB. */
 export function minMemoryGB(list: Pick<ModelList, "tiers">): number {
   const smallest = Math.min(...list.tiers.map((t) => t.minMemoryGB));
@@ -267,9 +274,16 @@ export function localModels(list: ModelList, env = process.env): ModelList {
 const OUTPUT_TOKENS = 8192;
 /**
  * Tokens per conversation (each slot) for a model the person runs, on this Mac or their server: settings.json
- * `localModel.context`. KrewBot's own start is ~27k and OpenCode compacts 16k before the end.
+ * `localModel.context`. KrewBot's own start is ~27k and OpenCode compacts 16k before the end; at SMALL_CONTEXT and
+ * below KrewBot lists only its core tools (the rest behind find_tools) to start at ~10k, for Macs with little memory.
  */
-export const CONTEXT_CHOICES = [65_536, 131_072] as const;
+export const CONTEXT_CHOICES = [32_768, 65_536, 131_072] as const;
+/** The context at or below which a chat lists only KrewBot's core tools (mcp/endpoint.ts CORE_TOOLS). */
+export const SMALL_CONTEXT = 32_768;
+/** Under this much memory a Mac runs only a small model, slowly: Run on this Mac says so (LIMITED_MEMORY_NOTE). */
+export const ADVISED_MEMORY_GB = 24;
+/** Shown under Run on this Mac on a Mac with less than ADVISED_MEMORY_GB (the first-run card, Settings → Model). */
+export const LIMITED_MEMORY_NOTE = "Limited memory: replies may be slow. We recommend 24 GB or more.";
 export const DEFAULT_CONTEXT = 65_536;
 /**
  * Memory per token of context, rough (KV cache and compute buffers), for a model whose entry doesn't say: Gemma 4 26B
@@ -277,10 +291,19 @@ export const DEFAULT_CONTEXT = 65_536;
  */
 export const BYTES_PER_TOKEN = 28_000;
 
-/** The limits OpenCode is told for a model the person runs: so it compacts before the context runs out. */
+/**
+ * The limits OpenCode is told for a model the person runs: so it compacts before the context runs out. On a small
+ * context OpenCode would keep 16k back (opencode-engine.ts opencodeCompactPoint) and compact at ~16.8k, soon after
+ * the ~12k start; told SMALL_CONTEXT_LIMIT it keeps 15% back and compacts at ~23.8k, which leaves ~9k of the real
+ * window for a tool's result and a reply of at most SMALL_OUTPUT_TOKENS.
+ */
 export function localModelLimits(context: number): { context: number; output: number } {
-  return { context, output: OUTPUT_TOKENS };
+  return context <= SMALL_CONTEXT ? { context: SMALL_CONTEXT_LIMIT, output: SMALL_OUTPUT_TOKENS } : { context, output: OUTPUT_TOKENS };
 }
+/** The window OpenCode is told for a small context: under 32,000, where it keeps 15% back instead of 16k. */
+export const SMALL_CONTEXT_LIMIT = 28_000;
+/** The most a local model writes in one call on a small context. */
+const SMALL_OUTPUT_TOKENS = 4096;
 
 /** Where a model's file (or one of its parts, `file`) is downloaded from. */
 export function modelUrl(m: LocalModelSpec, env = process.env, file = m.file): string {

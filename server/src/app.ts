@@ -96,7 +96,7 @@ import { findDs4Server, findLlamaServer } from "./runtime/local/llama-server.ts"
 import { startAfterSummary } from "./runtime/local/gate.ts";
 import { isClaudeSummary, memoryText, systemOf } from "./runtime/stable-request.ts";
 import { localLamq, pinnedRuntime, type LamqRuntime } from "./runtime/local/lamq.ts";
-import { DEFAULT_CONTEXT, type Hardware } from "./runtime/local/models.ts";
+import { DEFAULT_CONTEXT, SMALL_CONTEXT, type Hardware } from "./runtime/local/models.ts";
 import type { ModelAccess } from "./runtime/model-access.ts";
 import { findOpenCodeBinary, OpenCodeEngine } from "./runtime/opencode/opencode-engine.ts";
 import { isLocal, PROVIDERS } from "./runtime/providers.ts";
@@ -1168,6 +1168,17 @@ export async function startApp(opts: AppOptions): Promise<App> {
   mcp.useReveals(new Reveals(db));
   // A model the person runs reads connected apps' tools only once it looks for them: its start stays short.
   mcp.useAppsOnDemand(() => isLocal(settings.model.provider));
+  // On a small context (a Mac with little memory) only the core tools are listed: the rest wait behind find_tools.
+  // The stable context has its own core (STABLE_CORE): this applies only while it's off.
+  const coreOnly = () =>
+    !settings.stableContext &&
+    isLocal(settings.model.provider) &&
+    (settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT) <= SMALL_CONTEXT;
+  mcp.useCoreOnly(coreOnly);
+  // A mail or calendar account added or removed: KrewBot's mail and calendar tools come or go there.
+  events.subscribe((e) => {
+    if (e.type === "account.upserted" || e.type === "account.removed") mcp.toolsChanged();
+  });
   mcp.useWorkers((id) => (chats.exists(id) ? chats.parentOf(id) : undefined));
   mcp.useUntrusted((id) => approvals.readUntrusted(id));
   // friend_ask only in a turn the owner started (friends.md): a chat's open process keeps one token across turns.
@@ -1397,6 +1408,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     provider: () => settings.model.provider,
     fastModel: () => settings.model.fastModel,
     localContext: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
+    coreOnly,
     mcpCatalogToken: mcp.issueCatalogToken(),
     extraEnv: opts.opencode?.extraEnv,
     guardReadyMs: opts.opencode?.guardReadyMs,
@@ -1804,6 +1816,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
                   .filter((f) => f.status === "friends")
                   .map((f) => f.name),
             ...(local() ? { memory: memorySnapshot.text() } : {}),
+            coreOnly: coreOnly(),
           }),
     stable: stableChat,
     memoryChanges: (chatId) => chatSnapshots.changes(snapOf(chatId)),
@@ -2271,6 +2284,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         () => (browserEngine() === "your-chrome" ? chromePicker : undefined),
         harnessGate,
         macAround,
+        coreOnly,
       ),
     ),
     ...forModel(macTools(mac, approvals, chats, services.connections, macAccess, macAround, () => settings.assistantName)),

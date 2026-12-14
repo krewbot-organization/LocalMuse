@@ -94,7 +94,7 @@ describe("reading a manifest", () => {
           { minMemoryGB: 32, model: "a", context: 65_536 },
           { minMemoryGB: 64, chip: "max", model: "b", context: 131_072 },
           { minMemoryGB: 64, chip: "turbo", model: "a", context: 65_536 },
-          { minMemoryGB: 64, model: "a", context: 32_768 },
+          { minMemoryGB: 64, model: "a", context: 16_384 },
           { minMemoryGB: 32, model: "a", context: 131_072 },
           { minMemoryGB: 96, model: "z", context: 65_536 },
         ],
@@ -108,7 +108,7 @@ describe("reading a manifest", () => {
     ]);
     expect(problems).toEqual([
       "recommended[2]: chip is base, pro, max or ultra",
-      "recommended[3]: context is 65536 or 131072",
+      "recommended[3]: context is 32768, 65536 or 131072",
       "recommended[4]: 32 GB listed twice",
       "recommended[5]: z isn't a listed model",
     ]);
@@ -320,6 +320,26 @@ describe("reading a manifest", () => {
     expect(fits(a, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room - 1 }, 1)).toBe(false);
     // At f16 its KV is whole: the same room no longer fits.
     expect(fits({ ...a, settings: {} }, { appleSilicon: true, memoryGB: 32, gpuLimitBytes: room }, 1)).toBe(false);
+  });
+
+  test("the model's own KV cache type (settings.cacheType): f16, q8_0 or q4_0, llama-server models only", () => {
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [
+          model("a", { settings: { cacheType: "q4_0" } }),
+          model("b", { settings: { cacheType: "q5_1" as never } }),
+          model("c", { engine: "ds4", settings: { cacheType: "q8_0" } }),
+        ],
+        tiers: [],
+      },
+      "1.2.0",
+    );
+    expect(list!.models.map((m) => [m.id, m.settings])).toEqual([["a", { cacheType: "q4_0" }]]);
+    expect(problems).toEqual([
+      'models[1] (b): settings.cacheType: "f16", "q8_0" or "q4_0"',
+      "models[2] (c): settings.cacheType: llama-server models only",
+    ]);
   });
 
   test("a ds4 model's vision encoder: one plain file, ds4 models only, not its own file; it counts on disk", () => {

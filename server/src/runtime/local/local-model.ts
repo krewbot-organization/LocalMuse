@@ -16,7 +16,9 @@ import { startLlama, stopLeftover, type Loaded } from "./llama-server.ts";
 import { LocalModelCatalog, manifestUrl, RETRY_MAX_MS, RETRY_MS, sameFile, type Followed } from "./manifest.ts";
 import {
   advised,
+  ADVISED_MEMORY_GB,
   CONTEXT_CHOICES,
+  LIMITED_MEMORY_NOTE,
   DEFAULT_CONTEXT,
   ds4Fields,
   fits,
@@ -141,6 +143,8 @@ export class LocalModel {
   private lastCrash = 0;
   /** The shared start is being read at setup: chats wait for it, then start from it. */
   private readingStart = false;
+  /** The GPU failed twice within CRASH_WINDOW_MS (broken): the next call says it ran out of memory. */
+  private outOfMemory = false;
   /** A shorter context length waits for the long chats' summaries (localModel.setContext); or why it didn't apply. */
   contextChange: { summarizing?: boolean; error?: string } = {};
 
@@ -188,6 +192,7 @@ export class LocalModel {
       ready: () => this.ready(),
       current: () => this.loaded?.target,
       crashed: (t) => this.crashed(t),
+      broken: (t) => this.broken(t),
       first: d.first,
       activity: d.activity,
       slotsDir: join(this.dir, "slots"),
@@ -624,6 +629,8 @@ export class LocalModel {
       contexts: CONTEXT_CHOICES.map((tokens) => ({ tokens, fits: !pick || fits(this.current() ?? pick, this.hw, tokens) })),
       ...(this.contextChange.summarizing ? { summarizing: true } : {}),
       ...(this.contextChange.error ? { contextError: this.contextChange.error } : {}),
+      // A Mac that can run a model but has little memory for one: said once, calmly, where the person picks it.
+      ...(!reason && this.hw.memoryGB < ADVISED_MEMORY_GB ? { memoryNote: LIMITED_MEMORY_NOTE } : {}),
       ...(this.error ? { error: this.error } : {}),
     };
   }
@@ -683,6 +690,11 @@ export class LocalModel {
 
   /** llama-server for the current model, once downloaded, checked and loaded. Shared by every waiting call. */
   ready(): Promise<GateTarget> {
+    // Its GPU failed twice in a row: this call says so (the one after tries again).
+    if (this.outOfMemory) {
+      this.outOfMemory = false;
+      return Promise.reject(new Error(OUT_OF_MEMORY));
+    }
     const m = this.current();
     // The stable context turned on or off: the model loads again with its arguments (and its shared start).
     const stable = this.d.stableStart?.() ?? false;
@@ -811,6 +823,7 @@ export class LocalModel {
         pidFile: join(this.dir, "llama-server.pid"),
         ...(template ? { chatTemplateFile: template } : {}),
         ...(stable ? { stable } : {}),
+        memoryGB: this.hw.memoryGB,
       });
       if (signal.aborted) {
         llama.stop();
@@ -928,6 +941,17 @@ export class LocalModel {
     } finally {
       this.progress = undefined;
     }
+  }
+
+  /** llama-server's GPU failed ("Compute error"): it's stopped and the next call loads it again; a second failure
+   *  within CRASH_WINDOW_MS is a crash too, so the next call says the model ran out of memory instead. */
+  private broken(target: GateTarget) {
+    if (this.loaded?.target !== target) return;
+    this.unload();
+    const now = this.now();
+    this.outOfMemory = now - this.lastCrash < CRASH_WINDOW_MS;
+    this.lastCrash = now;
+    log.warn("llama-server's GPU failed; it starts again on the next call", { again: this.outOfMemory });
   }
 
   private async crashed(target: GateTarget): Promise<void> {

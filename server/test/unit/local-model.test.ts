@@ -10,6 +10,7 @@ import {
   CONTEXT_CHOICES,
   fits,
   gpuLimit,
+  LIMITED_MEMORY_NOTE,
   chipClass,
   type Chip,
   type LocalModelSpec,
@@ -487,6 +488,43 @@ test("a call that waited for a slot goes to the llama-server loaded now; a crash
 
 // Seen on a base M2: the card went once llama-server had loaded, and the first reply then read KrewBot's prompt
 // for minutes behind only typing dots.
+test('a llama-server whose GPU failed ("Compute error" in its answer) is reported broken, so the next call loads it again', async () => {
+  // llama-server sends the error inside a 200 stream, split anywhere: here across two chunks.
+  const srv = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(new TextEncoder().encode('data: {"error":{"code":500,"message":"Compute'));
+            c.enqueue(new TextEncoder().encode(' error.","type":"server_error"}}\n\n'));
+            c.close();
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  });
+  const t = { url: `http://127.0.0.1:${srv.port}`, key: "k", slots: 1 };
+  const broken: unknown[] = [];
+  const gate = new LocalGate({
+    ready: async () => t,
+    current: () => t,
+    crashed: async () => {},
+    broken: (x) => void broken.push(x),
+    first: () => true,
+    activity() {},
+    slotsDir: mkdtempSync(join(tmpdir(), "lm-slots-")),
+    used() {},
+  });
+  const res = await gate.handle(
+    new Request("http://x/v1/chat/completions", { method: "POST", body: JSON.stringify({ stream: true }) }),
+    "/v1/chat/completions",
+  );
+  expect(await res.text()).toContain("Compute error.");
+  expect(broken).toEqual([t]);
+  srv.stop(true);
+});
+
 test("a call that waited for the load: the model shows as loading until that call is done", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "lm-load-"));
   const weights = Buffer.from("tiny weights");
@@ -528,6 +566,55 @@ test("a call that waited for the load: the model shows as loading until that cal
     const crashed = (t: unknown) => (lm as unknown as { crashed(t: unknown): Promise<void> }).crashed(t);
     await crashed(old);
     await crashed(old);
+  } finally {
+    lm.stop();
+    for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
+  }
+}, 30_000);
+
+test('a GPU failure ("Compute error") stops llama-server; the next call loads it again; a second one in a row says out of memory', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "lm-gpu-"));
+  const weights = Buffer.from("tiny weights");
+  mkdirSync(join(dataDir, "models"));
+  writeFileSync(join(dataDir, "models", "tiny.gguf"), weights);
+  const env = { URL: "http://127.0.0.1:1/tiny.gguf", SHA256: createHash("sha256").update(weights).digest("hex"), SIZE: "12" };
+  for (const [k, v] of Object.entries(env)) process.env[`KREWBOT_LOCAL_MODEL_${k}`] = v;
+  const lm = new LocalModel({
+    builtIn: BUILT_IN,
+    dataDir,
+    runsOn: () => "mac",
+    active: () => true,
+    modelId: () => undefined,
+    keepLoaded: () => true,
+    context: () => 65_536,
+    changed() {},
+    binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+    hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * GB },
+    first: () => true,
+    activity() {},
+  });
+  const ask = async (content: string) =>
+    (
+      await lm.gate.handle(
+        new Request("http://x/v1/chat/completions", {
+          method: "POST",
+          body: JSON.stringify({ model: "test", stream: true, messages: [{ role: "user", content }] }),
+        }),
+        "/v1/chat/completions",
+      )
+    ).text();
+  try {
+    // The model quoting the words isn't a failure: it stays loaded.
+    expect(await ask("says-compute-error")).toContain("Compute error.");
+    expect(lm.info().state).toBe("ready");
+    expect(await ask("gpu-fail")).toContain("Compute error.");
+    expect(lm.info().state).toBe("idle");
+    // The next call loads it again.
+    expect(await ask("hi")).toContain("Hello from the Mac.");
+    // A second failure within the crash window: the call after says so in our words, and the one after that tries again.
+    await ask("gpu-fail");
+    expect(await ask("hi")).toContain("ran out of memory");
+    expect(await ask("hi")).toContain("Hello from the Mac.");
   } finally {
     lm.stop();
     for (const k of Object.keys(env)) delete process.env[`KREWBOT_LOCAL_MODEL_${k}`];
@@ -629,9 +716,9 @@ test("a 16 GB Mac runs a model when the list has a 16 GB tier that fits it (MoE 
   expect([lm.info().available, lm.info().reason, lm.info().recommended]).toEqual([true, undefined, ora.id]);
   expect(lm.choose(undefined)).toBe("");
   lm.stop();
-  // Still never under 16 GB, whatever the list says.
-  const tiny = on(8, { ...list, tiers: [{ minMemoryGB: 8, model: ora.id }] });
-  expect([tiny.info().available, tiny.info().reason]).toEqual([false, "This Mac needs at least 16 GB of memory to run a model on it."]);
+  // Still never under 8 GB, whatever the list says.
+  const tiny = on(4, { ...list, tiers: [{ minMemoryGB: 4, model: ora.id }] });
+  expect([tiny.info().available, tiny.info().reason]).toEqual([false, "This Mac needs at least 8 GB of memory to run a model on it."]);
   tiny.stop();
   // A 16 GB tier whose model doesn't fit this Mac's GPU: offered, but no model to run.
   const big = { ...ora, gpuBytes: undefined };
@@ -641,15 +728,77 @@ test("a 16 GB Mac runs a model when the list has a 16 GB tier that fits it (MoE 
   none.stop();
 });
 
-test("the threshold is the list's smallest tier, never under 16 GB: a list's 8 or 12 GB tier doesn't open it to smaller Macs", () => {
+test("an 8 GB Mac runs a small model at 32K, not 64K, with a note that its memory is limited; 24 GB and up, no note", () => {
+  const on = (memoryGB: number, list: typeof BUILT_IN, context = 32_768) =>
+    new LocalModel({
+      builtIn: list,
+      dataDir: mkdtempSync(join(tmpdir(), "lm-8-")),
+      runsOn: () => "mac",
+      active: () => false,
+      modelId: () => undefined,
+      keepLoaded: () => true,
+      context: () => context,
+      changed() {},
+      binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
+      hardware: mac(memoryGB),
+      first: () => true,
+      activity() {},
+    });
+  // Nanbeige4.3-3B's shape: 2.8 GB of weights, its KV at q4_0 for one chat (two loops of 22 layers: ~58 KB a token).
+  const small: LocalModelSpec = {
+    id: "nanbeige4.3-3b",
+    name: "Nanbeige4.3 3B",
+    file: "nanbeige.gguf",
+    sha256: "f".repeat(64),
+    sizeBytes: 2_793_675_360,
+    minMemoryGB: 8,
+    slots: 1,
+    bytesPerToken: 64_000,
+    settings: { cacheType: "q4_0" },
+  };
+  const list = {
+    ...BUILT_IN,
+    models: [...BUILT_IN.models, small],
+    tiers: [{ minMemoryGB: 8, model: small.id }, ...BUILT_IN.tiers],
+    recommended: [{ minMemoryGB: 8, model: small.id, context: 32_768 }, ...(BUILT_IN.recommended ?? [])],
+  };
+  // 2.8 GB + 32K x 64 KB = 4.9 GB, under an 8 GB Mac's 5.33 GiB; 64K (7 GB) isn't.
+  expect([fits(small, mac(8), 32_768), fits(small, mac(8), 65_536)]).toEqual([true, false]);
+  const lm = on(8, list);
+  const i = lm.info();
+  expect([i.available, i.reason, i.recommended, i.memoryNote]).toEqual([true, undefined, small.id, LIMITED_MEMORY_NOTE]);
+  expect(i.contexts).toEqual([
+    { tokens: 32_768, fits: true },
+    { tokens: 65_536, fits: false },
+    { tokens: 131_072, fits: false },
+  ]);
+  expect(lm.choose(undefined)).toBe("");
+  lm.stop();
+  // 16 GB: still under the advised 24, so still said; 24 GB: not.
+  for (const [gb, note] of [
+    [16, LIMITED_MEMORY_NOTE],
+    [24, undefined],
+  ] as const) {
+    const m = on(gb, list, 65_536);
+    expect(m.info().memoryNote).toBe(note);
+    m.stop();
+  }
+  // A Mac that can't run one at all gets its reason, never the note too.
+  const tiny = on(4, list);
+  expect([tiny.info().available, tiny.info().memoryNote]).toEqual([false, undefined]);
+  tiny.stop();
+});
+
+test("the threshold is the list's smallest tier, never under 8 GB: a list's 4 GB tier doesn't open it to smaller Macs", () => {
   expect(
     minMemoryGB({
       tiers: [
-        { minMemoryGB: 12, model: "a" },
+        { minMemoryGB: 4, model: "a" },
         { minMemoryGB: 24, model: "b" },
       ],
     }),
-  ).toBe(16);
+  ).toBe(8);
+  expect(minMemoryGB({ tiers: [{ minMemoryGB: 8, model: "a" }] })).toBe(8);
   expect(
     minMemoryGB({
       tiers: [
@@ -659,7 +808,7 @@ test("the threshold is the list's smallest tier, never under 16 GB: a list's 8 o
     }),
   ).toBe(24);
   expect(minMemoryGB({ tiers: [{ minMemoryGB: 16, model: "a" }] })).toBe(16);
-  expect(minMemoryGB({ tiers: [] })).toBe(16);
+  expect(minMemoryGB({ tiers: [] })).toBe(8);
 });
 
 // The download runs on any network; without room on the disk it ends in an error the next message tries again
@@ -941,13 +1090,14 @@ test("a model with an MTP draft starts llama-server drafting with it, at the lis
   writeFileSync(join(dir, "m.gguf"), "x");
   const qwen = LOCAL_MODELS.find((m) => m.id === "qwen4-35b-a3b")!;
   const draft = { file: "mtp.gguf", sha256: "c".repeat(64), sizeBytes: 1, bytesPerToken: 64 };
-  const started = async (model: LocalModelSpec) => {
+  const started = async (model: LocalModelSpec, memoryGB?: number) => {
     const l = await startLlama({
       binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
       model,
       context: 131_072,
       file: join(dir, "m.gguf"),
       slotsDir: join(dir, "slots"),
+      ...(memoryGB !== undefined ? { memoryGB } : {}),
     });
     l.stop();
     await l.exited;
@@ -964,10 +1114,17 @@ test("a model with an MTP draft starts llama-server drafting with it, at the lis
     "--presence-penalty 0 -c 262144 -np 2 -ub 4096 -b 4096 ",
   );
   expect(await started(qwen)).toContain("-ub 2048 -b 2048 --slot-save-path");
+  // Under 24 GB no prompt cache in RAM (llama-server's default is up to 8 GiB): chats come back from their slot files.
+  expect(await started(qwen, 8)).toContain(`--slot-save-path ${join(dir, "slots")} --cache-ram 0 --no-webui`);
+  expect(await started(qwen, 24)).not.toContain("--cache-ram");
   expect(await started(qwen)).not.toContain("--fit");
   // Some MoE expert layers kept on the CPU (a 16 GB Mac): --n-cpu-moe, and only then llama-server's own fitting off.
   expect(await started({ ...qwen, settings: { ...qwen.settings, cpuMoeLayers: 12 } })).toContain(
     "--presence-penalty 0 --n-cpu-moe 12 --fit off -c 262144 -np 2 -ub 2048 -b 2048 --slot-save-path",
+  );
+  // A smaller KV cache for the model itself (a Mac with little memory): -ctk and -ctv, before the context.
+  expect(await started({ ...qwen, settings: { ...qwen.settings, cacheType: "q4_0" } })).toContain(
+    "--presence-penalty 0 -ctk q4_0 -ctv q4_0 -c 262144 -np 2 ",
   );
   // The model's own MTP head (settings.mtp, no draft file): drafting with no draft model; with a draft, the draft wins.
   expect(await started({ ...qwen, settings: { ...tuned, mtp: true } })).toContain(
@@ -1402,9 +1559,9 @@ describe("the shared start", () => {
 test("the context setting: offered where the model in use fits it, refused where it doesn't", () => {
   const gemma = LOCAL_MODELS.find((m) => m.id === "gemma-4-26b-a4b")!;
   // Gemma 4 26B at 2×64k measured 18.1 GB: on a 32 GB Mac (21.3 GB for the GPU) 128k fits; on a smaller limit not.
-  expect(CONTEXT_CHOICES.map((c) => fits(gemma, mac(32), c))).toEqual([true, true]);
+  expect(CONTEXT_CHOICES.map((c) => fits(gemma, mac(32), c))).toEqual([true, true, true]);
   const tight = { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 19 * GB };
-  expect(CONTEXT_CHOICES.map((c) => fits(gemma, tight, c))).toEqual([true, false]);
+  expect(CONTEXT_CHOICES.map((c) => fits(gemma, tight, c))).toEqual([true, true, false]);
   let context = 65_536;
   const lm = new LocalModel({
     builtIn: BUILT_IN,
@@ -1421,6 +1578,7 @@ test("the context setting: offered where the model in use fits it, refused where
     activity() {},
   });
   expect(lm.info().contexts).toEqual([
+    { tokens: 32_768, fits: true },
     { tokens: 65_536, fits: true },
     { tokens: 131_072, fits: false },
   ]);

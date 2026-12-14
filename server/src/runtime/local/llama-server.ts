@@ -10,7 +10,7 @@ import { lowPriority } from "../../core/low-priority.ts";
 import { systemBin } from "../../core/system-bin.ts";
 import { modelServerProfile } from "../../permissions/sandbox.ts";
 import { runtimeRoot } from "./lamq.ts";
-import { ds4Args, lamqArgs, settingsArgs, type LocalModelSpec } from "./models.ts";
+import { ADVISED_MEMORY_GB, ds4Args, lamqArgs, settingsArgs, type LocalModelSpec } from "./models.ts";
 
 const log = logger("llama-server");
 /** A big model takes a while to map and warm up. */
@@ -64,6 +64,8 @@ export async function startLlama(o: {
    * conversation's cache to disk); ds4-server keeps its prefix cache on disk, in the slots folder.
    */
   stable?: boolean;
+  /** The Mac's memory: under ADVISED_MEMORY_GB llama-server keeps no prompt cache in RAM. */
+  memoryGB?: number;
 }): Promise<Loaded> {
   mkdirSync(o.slotsDir, { recursive: true });
   const key = randomToken(24);
@@ -126,8 +128,9 @@ export async function startLlama(o: {
           String(Math.max(2048, o.model.settings?.ubatch ?? 0)),
           "--slot-save-path",
           o.slotsDir,
-          // No host prompt cache: the gate saves each conversation's cache to disk, and this RAM isn't in the fit check.
-          ...(o.stable ? ["--cache-ram", "0"] : []),
+          // No host prompt cache: the gate saves each conversation's cache to disk, and this RAM isn't in the fit check
+          // (the stable context); a Mac with little memory keeps none either (up to 8 GiB by default, on top of the model).
+          ...(o.stable || (o.memoryGB !== undefined && o.memoryGB < ADVISED_MEMORY_GB) ? ["--cache-ram", "0"] : []),
           ...(o.chatTemplateFile ? ["--chat-template-file", o.chatTemplateFile] : []),
           "--no-webui",
           "--offline",

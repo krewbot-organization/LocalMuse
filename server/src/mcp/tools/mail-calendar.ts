@@ -93,6 +93,7 @@ export function mailCalendarTools(
   return [
     defineTool({
       name: "mail_search",
+      core: true,
       untrusted: true,
       title: "Search mail",
       description:
@@ -100,6 +101,7 @@ export function mailCalendarTools(
       input: { query: z.string().min(1), max: z.number().int().min(1).max(30).optional(), account },
       readOnly: true,
       available: () => connections.usable(mailIds, "read_email"),
+      inUse: () => accountsWith("mail").length > 0,
       handler: async (ctx, { query, max, account: email }) => {
         const list = readAccounts("mail", email);
         if (!Array.isArray(list)) return list;
@@ -113,6 +115,7 @@ export function mailCalendarTools(
     }),
     defineTool({
       name: "mail_read",
+      core: true,
       untrusted: true,
       title: "Read an email thread",
       description:
@@ -120,6 +123,7 @@ export function mailCalendarTools(
       input: { threadId: z.string().min(1), account },
       readOnly: true,
       available: () => connections.usable(mailIds, "read_email"),
+      inUse: () => accountsWith("mail").length > 0,
       handler: async (ctx, { threadId, account: email }) => {
         const a = writeAccountOrFirstMatch(readAccounts("mail", email));
         if (!isAccount(a)) return a;
@@ -139,6 +143,7 @@ export function mailCalendarTools(
     }),
     defineTool({
       name: "mail_draft",
+      core: true,
       title: "Draft an email",
       description: "Save a draft in the user's mailbox (nothing is sent). Give threadId to draft a reply in that thread.",
       input: {
@@ -150,6 +155,7 @@ export function mailCalendarTools(
         account,
       },
       available: () => connections.usable(mailIds, "drafts"),
+      inUse: () => accountsWith("mail").length > 0,
       handler: async (ctx, { account: email, ...mail }) => {
         const a = writeAccount("mail", email);
         if (!isAccount(a)) return a;
@@ -168,6 +174,7 @@ export function mailCalendarTools(
     }),
     defineTool({
       name: "mail_send",
+      core: true,
       title: "Send an email",
       description:
         "Send an email (or a reply, with threadId). Usually needs the user's approval: the first call queues it; after approval call again with the same arguments.",
@@ -180,6 +187,7 @@ export function mailCalendarTools(
         account,
       },
       available: () => connections.usable(mailIds, "send"),
+      inUse: () => accountsWith("mail").length > 0,
       handler: async (ctx, args) => {
         const a = writeAccount("mail", args.account);
         if (!isAccount(a)) return a;
@@ -200,6 +208,7 @@ export function mailCalendarTools(
     }),
     defineTool({
       name: "calendar_list",
+      core: true,
       untrusted: true,
       title: "Read the calendar",
       description:
@@ -207,6 +216,7 @@ export function mailCalendarTools(
       input: { from: z.string().min(10), to: z.string().min(10), query: z.string().optional(), account },
       readOnly: true,
       available: () => connections.usable(calendarIds, "read_events"),
+      inUse: () => accountsWith("calendar").length > 0,
       handler: async (ctx, { from, to, query, account: email }) => {
         const list = readAccounts("calendar", email);
         if (!Array.isArray(list)) return list;
@@ -224,6 +234,7 @@ export function mailCalendarTools(
     }),
     defineTool({
       name: "calendar_create",
+      core: true,
       title: "Create a calendar event",
       description:
         "Create an event. Times are local date-times like 2026-11-09T15:00 (or dates for all-day events) in the user's time zone. Inviting other people needs the user's approval.",
@@ -237,6 +248,7 @@ export function mailCalendarTools(
         account,
       },
       available: () => connections.usable(calendarIds, "create_events"),
+      inUse: () => accountsWith("calendar").length > 0,
       handler: async (ctx, args) => {
         const a = writeAccount("calendar", args.account);
         if (!isAccount(a)) return a;
@@ -260,11 +272,13 @@ export function mailCalendarTools(
     }),
     defineTool({
       name: "calendar_move",
+      core: true,
       title: "Move a calendar event",
       description:
         "Move an event to new times (local date-times like 2026-11-09T15:00). Events with other attendees need the user's approval.",
       input: { eventId: z.string().min(1), start: z.string().min(10), end: z.string().min(10), account },
       available: () => connections.usable(calendarIds, "change_events"),
+      inUse: () => accountsWith("calendar").length > 0,
       handler: async (ctx, args) => {
         const a = writeAccount("calendar", args.account);
         if (!isAccount(a)) return a;
@@ -288,10 +302,12 @@ export function mailCalendarTools(
     }),
     defineTool({
       name: "calendar_cancel",
+      core: true,
       title: "Cancel a calendar event",
       description: "Cancel (delete) an event. Events with other attendees need the user's approval.",
       input: { eventId: z.string().min(1), account },
       available: () => connections.usable(calendarIds, "change_events"),
+      inUse: () => accountsWith("calendar").length > 0,
       handler: async (ctx, args) => {
         const a = writeAccount("calendar", args.account);
         if (!isAccount(a)) return a;
