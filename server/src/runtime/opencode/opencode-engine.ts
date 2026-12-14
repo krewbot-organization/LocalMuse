@@ -904,8 +904,20 @@ export class OpenCodeEngine implements ModelRuntime {
     };
   }
 
+  /**
+   * One at a time, each once the one before answers: two first starts on the same state folder race on OpenCode's
+   * database setup and one exits 1 (a new assistant's welcome turn and the model list's short-lived one).
+   */
+  private serving: Promise<unknown> = Promise.resolve();
+
+  private serve(cmd: string[], cwd: string, env: Record<string, string>, password: string, logs: boolean) {
+    const started = this.serving.then(() => this.serveNow(cmd, cwd, env, password, logs));
+    this.serving = started.catch(() => {});
+    return started;
+  }
+
   /** Starts `opencode serve` and waits until it answers; its API needs the password it was started with. */
-  private async serve(cmd: string[], cwd: string, env: Record<string, string>, password: string, logs: boolean) {
+  private async serveNow(cmd: string[], cwd: string, env: Record<string, string>, password: string, logs: boolean) {
     const port = await freePort();
     // Work below the server, it and so the agent's commands (the server answers and keeps time without it).
     const proc = Bun.spawn(lowPriority([...cmd, "serve", `--port=${port}`, "--hostname=127.0.0.1"]), {
