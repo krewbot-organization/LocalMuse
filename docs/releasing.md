@@ -218,7 +218,7 @@ then pin what it prints.
 A model whose `engine` is `"lamq"` runs on LookAtMyQuant's MLX runtime (`lamq serve`;
 [lookatmyquant](https://github.com/ShinMegamiBoson/lookatmyquant), MIT): a standalone CPython with lamq at a pinned
 commit, our patches (`apps/scripts/patches/lamq-*.patch`: `LAMQ_SINGLE_CLIENT` keeps its prompt cache on with
-KrewBot's key) and its dependencies at the versions and SHA-256s in `apps/scripts/lamq-requirements.txt`, about 470 MB,
+KrewBot's key; a dropped request stops reading its prompt between two chunks and keeps what it read) and its dependencies at the versions and SHA-256s in `apps/scripts/lamq-requirements.txt`, about 470 MB,
 made by `apps/scripts/build-lamq-env.sh`. It isn't in the app: the `lamq-build` workflow builds it once (arm64, wheels
 for macOS 14), signs every Mach-O in it with the Developer ID (hardened runtime, the team checked), checks it runs
 signed, notarizes it and uploads it once to `/lamq/<lamq commit>-<commit>/lamq-runtime-macos-arm64.tar.gz`; the server
