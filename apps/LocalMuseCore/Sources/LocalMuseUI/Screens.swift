@@ -560,79 +560,18 @@ struct ModelFields: View {
     var onSignedIn: (() -> Void)? = nil
     /// The model menus are shown above, in Settings (the provider in use): not again here.
     var menusAbove = false
-    /// The first run (2026-11-30): Claude and ChatGPT plans as two rows that sign in at once; the API keys under
-    /// "Other options"; no free models (the step before offers them). Settings keeps every provider as tiles.
+    /// The first run's list (FirstRunView): it picks the provider, so only that provider's fields, and a plan's
+    /// sign-in starts at once. Settings keeps every provider as tiles.
     var simple = false
 
     /// Your model server's models, listed by Connect before its address is saved.
     private var listedModels: [CatalogModel]? { choice.provider == .modelServer && choice.serverConnected ? choice.serverModels : nil }
-    /// The first run's choice: nothing yet (the two rows), a plan being signed in to, or the other options.
-    @State private var shown: Shown = .plans
-    enum Shown { case plans, plan, others }
 
-    var body: some View {
-        if simple {
-            simpleBody
-        } else {
-            fields
-        }
-    }
+    var body: some View { fields }
 
-    @ViewBuilder private var simpleBody: some View {
-        switch shown {
-        case .plans:
-            VStack(spacing: 10) {
-                planRow(.claudeSubscription, "Claude", "Sign in with your Claude plan")
-                planRow(.chatgptSubscription, "ChatGPT", "Sign in with your ChatGPT Plus or Pro plan")
-            }
-            Button("Other options") {
-                choice.provider = .anthropic
-                shown = .others
-            }
-            .buttonStyle(.plain).font(.callout).foregroundStyle(MuseTheme.accent).frame(maxWidth: .infinity).frame(minHeight: 44)
-            .accessibilityIdentifier("model.otherOptions")
-        case .plan:
-            fields
-            Button("Choose another") { shown = .plans }
-                .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(minHeight: 44)
-        case .others:
-            fields
-            Button("Back to Claude or ChatGPT") { shown = .plans }
-                .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(minHeight: 44)
-        }
-    }
-
-    /// One plan as a full-width row: its logo, its name and what tapping does.
-    private func planRow(_ p: ModelProvider, _ title: String, _ detail: String) -> some View {
-        Button {
-            choice.provider = p
-            shown = .plan
-        } label: {
-            HStack(spacing: 12) {
-                ConnectionIcon(id: p.logo, size: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body.weight(.semibold)).foregroundStyle(.primary)
-                    Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MuseTheme.line, lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("model.plan.\(p.rawValue)")
-    }
-
-    /// The providers this view offers (the local ones only where they can run): in the first run's other options, the
-    /// API keys and a model server (its first screen offers the free models and this Mac).
+    /// The providers this view offers (the local ones only where they can run); none in the first run's list.
     private var providers: [ModelProvider] {
-        let offered = ModelProvider.allCases.filter { !$0.isLocal || LocalModelInfo.offers($0, in: session?.info) }
-        guard simple else { return offered }
-        return shown == .others ? offered.filter { ![.claudeSubscription, .chatgptSubscription, .opencodeFree, .macLocal].contains($0) } : []
+        simple ? [] : ModelProvider.allCases.filter { !$0.isLocal || LocalModelInfo.offers($0, in: session?.info) }
     }
 
     /// This Mac can't run a model: its tile is greyed, with the reason.

@@ -35,6 +35,7 @@ final class MacLocalModelUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 10), "no Run on this Mac card: run with --mac-model")
         XCTAssertTrue(card.isEnabled, "the card is greyed")
         card.click()
+        app.buttons["firstrun.continue"].click()
         app.waitUntilGone("Choose your AI", timeout: 20)
     }
 
