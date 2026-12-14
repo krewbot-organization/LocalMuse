@@ -2178,13 +2178,14 @@ Messages and container behaviour:
   up." to the main chat and the assistant writes a greeting; that reply is the model check, so a key that
   doesn't work returns to the model screen with the reason. Servers that already had a model count as
   set up.
-  The AI is chosen in two steps (2026-12-14). "Choose your AI": Use free models, Use my AI subscription and Run on
-  this Mac (where it can run), with the share box. "Connect your plan": Claude and ChatGPT (plans) and Gemini (a key,
+  The AI is chosen in two steps (2026-12-14). "Choose your AI": Use free models, Connect my AI provider and Run on
+  this Mac (where it can run), with the share box. "Choose a provider": Claude and ChatGPT (plans) and Gemini (a key,
   with its free tier), one Connect button (Next once KrewBot holds it), and More providers (searchable) for the other
   keys and your model server. A plan's row says when KrewBot already holds it (Connected, with Reconnect), or, on
   the Mac that runs the server, what's signed in there already (`settings.signIn.detect`: Claude Code's
   `claude auth status` and `codex login status`, asked of the programs themselves, never their files or the
   Keychain). Signing in is still KrewBot's own.
+  Switching providers clears the pasted key or token. A Claude setup token also works without browser sign-in.
   A key asks for nothing but the key: its models are picked from the provider's live list, the newest of its middle
   tier for chats (Anthropic's Opus, OpenAI's Sol; Gemini's best in its free tier, Hydrogen) and of its cheapest for
   check-ins, and changed in Settings → Model from a menu (OpenRouter's hundreds are searched). Before a key is

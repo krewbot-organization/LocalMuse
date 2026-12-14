@@ -53,7 +53,7 @@ final class FirstRunUITests: XCTestCase {
         XCTAssertTrue(app.buttons["firstrun.share"].exists)
         attachSettled(app, "first-run-choose")
 
-        // Connect your plan: Claude, ChatGPT and Gemini as radio rows, one picked; the other keys only under More providers.
+        // Choose a provider: Claude, ChatGPT and Gemini as radio rows, one picked; the other keys only under More providers.
         app.buttons["firstrun.subscription"].tap()
         let claude = app.buttons["firstrun.provider.claude-subscription"]
         XCTAssertTrue(claude.waitForExistence(timeout: 10))
@@ -93,5 +93,13 @@ final class FirstRunUITests: XCTestCase {
         let paste = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Or paste a token'")).firstMatch
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
         attachSettled(app, "first-run-claude")
+        paste.tap()
+        let token = app.secureTextFields["Paste a token"]
+        XCTAssertTrue(token.waitForExistence(timeout: 5))
+        let connect = app.buttons["firstrun.continue"]
+        XCTAssertFalse(connect.isEnabled)
+        token.tap()
+        token.typeText("placeholder-only")
+        XCTAssertTrue(connect.isEnabled, "A manual Claude token can finish setup")
     }
 }

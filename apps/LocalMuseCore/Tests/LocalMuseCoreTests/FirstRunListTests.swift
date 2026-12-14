@@ -1,4 +1,4 @@
-// The first run's AI choice: what the Claude and ChatGPT rows of "Connect your plan" say under their names, from
+// The first run's AI choice: what the Claude and ChatGPT rows of "Choose a provider" say under their names, from
 // what the server found (settings.signIn.detect), and both screens laid out in their states.
 import SwiftUI
 import XCTest
@@ -23,7 +23,7 @@ final class FirstRunListTests: XCTestCase {
         XCTAssertEqual(FirstRunView.planLine(.chatgptSubscription, found: SignInsFound(), here: true), "ChatGPT Plus or Pro plan")
     }
 
-    /// "Choose your AI"; "Connect your plan" with Claude Code's hint, ChatGPT connected, and Gemini open on its key; and with nothing found.
+    /// "Choose your AI"; "Choose a provider" with Claude Code's hint, ChatGPT connected, and Gemini open on its key; and with nothing found.
     func testTheListLaysOut() throws {
         // The Mac running KrewBot (a local address), told the fixture's server info.
         let info = try JSONSerialization.jsonObject(with: Data(contentsOf: FixtureTests.dir.appendingPathComponent("server-info.json")))
