@@ -273,6 +273,7 @@ final class FixtureTests: XCTestCase {
             ("settings.signIn.status", ["id": "k3J9xQ2mPz7a"]),
             ("settings.signIn.code", ["id": "k3J9xQ2mPz7a", "code": "Xy12AbCd#state34"]),
             ("settings.signIn.cancel", ["id": "k3J9xQ2mPz7a"]),
+            ("settings.signIn.detect", EmptyParams()),
             ("settings.listModels", ["provider": "opencode-free"]),
             ("settings.modelHosting", ["provider": "openrouter", "model": "deepseek/deepseek-chat-v3.1"]),
             ("settings.setFullAccess", FullAccessParams(enabled: true, passcode: "2468")),
@@ -388,6 +389,7 @@ final class FixtureTests: XCTestCase {
             "settings.signIn.status": decode(SignInStateResult.self),
             "settings.signIn.code": decode(SignInStateResult.self),
             "settings.signIn.cancel": decode(OkResult.self),
+            "settings.signIn.detect": decode(SignInsFound.self),
             "settings.listModels": decode(ModelsResult.self),
             "usage.get": decode(UsageInfo.self),
             "settings.modelHosting": decode(ModelHostingResult.self),
@@ -485,6 +487,18 @@ final class FixtureTests: XCTestCase {
             let data = try JSONSerialization.data(withJSONObject: value)
             XCTAssertNoThrow(try types[method]?(data), method)
         }
+    }
+
+    /// settings.signIn.detect: Claude Code's email and plan, Codex, and the plans KrewBot holds; just `connected` from a
+    /// hosted server.
+    func testSignInsFound() throws {
+        let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
+        let found = try JSONDecoder().decode(SignInsFound.self, from: JSONSerialization.data(withJSONObject: raw["settings.signIn.detect"]!))
+        XCTAssertEqual(found.claudeCode, .init(email: "me@icloud.com", plan: "Max"))
+        XCTAssertEqual(found.codex, true)
+        XCTAssertEqual(found.connected, ["chatgpt-subscription"])
+        let hosted = try JSONDecoder().decode(SignInsFound.self, from: Data(#"{"connected":[]}"#.utf8))
+        XCTAssertEqual(hosted, SignInsFound())
     }
 
     /// A guest's device sees which vault entries it can't replace or remove (security review 2026-12-06).

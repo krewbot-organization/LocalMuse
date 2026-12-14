@@ -581,6 +581,9 @@ public extension Connection {
     func signInCancel(_ id: String) async throws {
         _ = try await call("settings.signIn.cancel", ["id": id], as: OkResult.self)
     }
+    func signInDetect() async throws -> SignInsFound {
+        try await call("settings.signIn.detect", EmptyParams(), as: SignInsFound.self)
+    }
     /// The models a provider lists for the model picker (OpenRouter); none: the model is typed by its ID.
     func listModels(_ provider: ModelProvider) async throws -> [CatalogModel] {
         try await call("settings.listModels", ["provider": provider.rawValue], as: ModelsResult.self).models
@@ -762,6 +765,16 @@ public struct AlwaysResult: Decodable, Sendable { public let always: [AlwaysChoi
 struct SignInStartParams: Encodable { let provider: String; let here: Bool; let passcode: String? }
 struct SignInStateResult: Decodable { let state: SignInState }
 public struct SignInStarted: Decodable, Sendable { public let id: String; public let state: SignInState }
+
+/// The plans KrewBot already holds, and on the Mac running it, Claude Code's and Codex's own sign-ins (settings.signIn.detect).
+public struct SignInsFound: Decodable, Sendable, Equatable {
+    public struct ClaudeCode: Decodable, Sendable, Equatable { public var email: String?; public var plan: String? }
+    public var claudeCode: ClaudeCode?
+    public var codex: Bool?
+    /// Provider ids; one this app doesn't know is ignored.
+    public var connected: [String] = []
+    public init() {}
+}
 
 /// Where "Sign in with Claude" / "Sign in with ChatGPT" is (settings.signIn.*). The token never reaches the app.
 public enum SignInState: Decodable, Sendable, Equatable {

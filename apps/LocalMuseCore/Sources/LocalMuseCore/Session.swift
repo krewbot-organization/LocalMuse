@@ -2091,6 +2091,8 @@ public final class Session {
     public func signInStart(_ provider: ModelProvider) async throws -> SignInStarted {
         try await conn().signInStart(provider, here: thisDeviceIsHost, passcode: nil)
     }
+    /// What the first run says under Claude and ChatGPT; nothing from a server from before it (or on no answer).
+    public func signInsFound() async -> SignInsFound { (try? await conn().signInDetect()) ?? SignInsFound() }
     public func signInStatus(_ id: String) async throws -> SignInState {
         let state = try await conn().signInStatus(id)
         // Signed in: the server set the model; show it.
