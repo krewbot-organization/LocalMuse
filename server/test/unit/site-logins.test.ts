@@ -92,7 +92,7 @@ function setup(
       .listMessages(chat.id)
       .messages.flatMap((m) => m.parts)
       .flatMap((p) => (p.type === "text" ? [p.text] : []));
-  return { logins, settings, chat, card, added, reads, told, chats, profiles, notices };
+  return { mac, logins, settings, chat, card, added, reads, told, chats, profiles, notices };
 }
 
 const profile = (dir: string, cookies: ProfileCookies["cookies"]): ProfileCookies => ({ browser: "chrome", dir, name: dir, cookies });
@@ -333,4 +333,17 @@ test("a public suffix is never a site: no card, nothing read, and an import of o
   expect(s.card()).toBeUndefined();
   expect(s.logins.importFrom("co.uk", { browser: "chrome", profile: "Profile 4" })).rejects.toThrow("isn't a single site");
   expect(s.reads).toEqual([]);
+});
+
+test("an unreadable profile list explains the fallback once in the original conversation without blocking public pages", async () => {
+  const { mac, logins, chats, chat, notices } = setup({ discovery: true });
+  const w = chats.createWorker(chat.id, "Groceries");
+  mac.register("mac1", ["mac_cookie_profiles"], (event) => {
+    const { callId } = event as unknown as { callId: string };
+    queueMicrotask(() => mac.result("mac1", callId, { isError: true, text: "Mac access unavailable" }));
+  });
+  for (const path of ["store", "cart"]) expect(await logins.before(w.id, "https://shop.example/" + path)).toBeUndefined();
+  expect(notices()).toHaveLength(1);
+  expect(notices()[0]).toContain("couldn’t check");
+  expect(notices()[0]).toContain("shop.example");
 });

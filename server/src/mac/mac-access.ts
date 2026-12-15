@@ -59,7 +59,7 @@ export interface MacAccessDeps {
   events: EventHub;
   bridge: MacBridge;
   db: Db;
-  tellAgent: (chatId: string, text: string, asker?: string) => void;
+  tellAgent: (chatId: string, text: string, asker?: string, messageId?: string) => void;
   /** A card was posted (`asked`) or granted (`granted`): the onboarding metrics. */
   counted?: (result: "asked" | "granted", kind: MacAccessKind) => void;
   /** How often to ask the Mac while a card is open, and for how long after it opened or was checked. */
@@ -218,6 +218,7 @@ export class MacAccess {
         message.chatId,
         `The user allowed ${ACCESS[kind].what}. Carry on with their request.`,
         this.d.chats.personOf(message.id),
+        message.id,
       );
     return message;
   }

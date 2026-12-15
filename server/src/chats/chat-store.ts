@@ -162,7 +162,8 @@ export class ChatStore {
 
   queueContinuation(id: string): void {
     this.questions.delete(id);
-    this.db.query("UPDATE chats SET waiting = 1 WHERE id = ?").run(id);
+    this.waitingForBrowser.delete(id);
+    this.db.query("UPDATE chats SET waiting = 1, task_id = NULL WHERE id = ?").run(id);
     this.publishWorker(id);
   }
 

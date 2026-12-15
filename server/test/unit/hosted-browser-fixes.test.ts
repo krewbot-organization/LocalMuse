@@ -143,10 +143,7 @@ test("the prompt: hosted with only an iPhone signs in through the login card or 
   }
 });
 
-test("an approval no longer needed is never one the user is told to ignore or decline: said where approvals happen (2026-11-30)", async () => {
-  // One text for our own tools and the engine's hook.
+test("a queued call tells the agent to keep working and avoid asking the user to dismiss obsolete requests", () => {
   expect(queuedText(7)).toContain("Never tell the user to ignore or decline it");
-  const runner = await Bun.file(new URL("../../src/turns/turn-runner.ts", import.meta.url)).text();
-  expect(runner).toContain("reason: queuedText(approval.id)");
-  expect(runner).toContain("Do exactly that if the task still needs it");
+  expect(queuedText(7)).toContain("Don't wait and don't retry");
 });

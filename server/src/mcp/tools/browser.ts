@@ -17,7 +17,7 @@ import {
   keyNeedsApproval,
   snapshot,
 } from "../../browser/actions.ts";
-import { type Browsers, HOLD_MS, MAX_BROWSERS } from "../../browser/browsers.ts";
+import { type Browsers, MAX_BROWSERS } from "../../browser/browsers.ts";
 import { logger } from "../../core/log.ts";
 import { hostOf } from "../../browser/login-card.ts";
 import type { ProfileChoice } from "../../browser/profile-import.ts";
@@ -165,8 +165,7 @@ export function browserTools(
     const queued = /queued as #(\d+)/.exec(r.text);
     if (!queued) return r;
     browsers.hold(id);
-    // In a worker the "Buy something" card is the go-ahead to pay. It waits on it, its browser held,
-    // in slices under the engines' tool and command timeouts (each a redo of the same click), and pays once approved.
+    // A quick answer uses this call. Otherwise the worker owns the wait and its deadline.
     const a = approvals.get(Number(queued[1]));
     if (a.kind !== "purchase" || !chats.parentOf(chatId)) return r;
     const now = await approvals.waitFor(a.id, CHECKOUT_WAIT_MS);
@@ -175,13 +174,7 @@ export function browserTools(
       return {
         text: `#${a.id} was ${now.status === "rejected" ? "rejected by the user" : "withdrawn"}: don't pay. End with your result, saying so.`,
       };
-    if (Date.now() - a.createdAt < HOLD_MS)
-      return {
-        text: `Still waiting for the user's answer on #${a.id}, the go-ahead to pay. Do exactly the same click or key press again to keep waiting, nothing else meanwhile.`,
-      };
-    return {
-      text: `The user hasn't answered #${a.id} in 30 minutes. End now with your result, saying the checkout (site, items, total) waits on #${a.id}: if they approve it, this task can resume.`,
-    };
+    return r;
   };
   const guarded = async (ctx: McpCallContext, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
     let r: ToolResult;

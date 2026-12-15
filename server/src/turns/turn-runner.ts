@@ -6,7 +6,7 @@ import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
 import type { Approvals } from "../approvals/approvals.ts";
-import { retireWorkerCards } from "../chats/cards.ts";
+import { retireWorkerCards, workerRequest } from "../chats/cards.ts";
 import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
@@ -175,9 +175,6 @@ interface Watched {
   /** A worker's: its own events only, never the process it shares. */
   cpu?: CpuReader;
 }
-
-/** Friends' cards (tools named friend_…): the friends service acts on them, never the agent (friends/answer.ts). */
-export const isFriendCard = (tool: string) => tool.startsWith("friend_");
 
 /** A turn with no chat transcript (design §11: the background check-in runs as a hidden session). */
 export interface HiddenTurn {
@@ -369,10 +366,7 @@ export class TurnRunner {
       if (e.type === "worker.deleted") this.clearDeadline(e.workerId);
       if (e.type === "worker.upserted" && !e.worker.scheduleId && !this.shuttingDown) this.trackDeadline(e.worker);
     });
-    approvals.onDecision({
-      approved: (a) => this.approved(a),
-      rejected: (a) => this.browserDecision(a),
-    });
+    approvals.onDecision = (a, waiting) => this.approvalDecision(a, waiting);
   }
 
   /** A user message: store it and run (or queue) a turn. */
@@ -851,55 +845,45 @@ export class TurnRunner {
     };
   }
 
-  private approved(a: Approval) {
-    // A friend's answer, a wider sharing or a friend's proposal: the friends service acts on it (friends.md).
-    if (isFriendCard(a.tool)) return;
-    // A removed guest's: nothing runs as them any more (as resumeQueued drops their messages).
-    if (this.gone(this.approvals.askerOf(a.id))) return void this.approvals.drop(a.id, GONE_REASON);
-    if (this.browserDecision(a)) return;
-    const parent = this.chats.exists(a.chatId) ? this.chats.parentOf(a.chatId) : undefined;
-    this.sendSystem(
-      parent ?? a.chatId,
-      `#${a.id} approved, do it now: ${a.action}. Do exactly that if the task still needs it; if you have since got there another way, don't redo it, and say so in one line.`,
-      { hidden: true, asker: this.approvals.askerOf(a.id) },
-    );
+  private approvalDecision(a: Approval, waiting: boolean) {
+    if (!this.chats.exists(a.chatId)) return;
+    const asker = this.approvals.askerOf(a.id);
+    if (this.gone(asker)) {
+      if (a.status === "approved") this.approvals.drop(a.id, GONE_REASON);
+      return;
+    }
+    const parent = a.parentChatId;
+    const text =
+      a.status === "approved"
+        ? `#${a.id} approved, do it now: ${a.action}. Only perform the exact action once if still needed. Check the original page for browser actions.`
+        : `#${a.id} rejected. Do not retry this action. Continue independent work.`;
+    if (parent && !this.chats.worker(a.chatId).scheduleId) {
+      // A tool waiting on this exact decision already has its own continuation.
+      if (!waiting) this.replyToWorker(a.chatId, text);
+    } else if (a.status === "approved") this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker });
   }
 
   /** A closed page never authorizes its replacement. Retry requests a new review. */
   retryApproval(a: Approval, asker: string) {
-    const parent = this.chats.parentOf(a.chatId);
+    const parent = a.parentChatId;
     const text = `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
-    if (parent && !this.chats.worker(a.chatId).scheduleId && a.tool.startsWith("browser_")) {
+    if (parent && !this.chats.worker(a.chatId).scheduleId) {
       const id = `approval-${a.id}`;
       this.checkWorkerAnswer(a.chatId, id, asker);
-      this.answerWorker(a.chatId, id, text);
+      this.replyToWorker(a.chatId, text);
       return;
     }
     this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker: this.approvals.askerOf(a.id) });
   }
 
-  /** Route the result by the original card ID. A late async completion cannot create a new worker turn. */
+  /** The original request identifies the owning chat. A terminal worker cannot be revived. */
   cardAnswered(chatId: string, text: string, asker?: string, id?: string) {
     if (!this.chats.exists(chatId)) return;
     if (id && this.chats.parentOf(chatId) && !this.chats.worker(chatId).scheduleId) {
-      this.answerWorker(chatId, id, text);
+      this.replyToWorker(chatId, text);
       return;
     }
     this.sendSystem(chatId, text, { hidden: true, asker });
-  }
-
-  /** A live browser call can already own this decision. Never transfer it to a different page or chat. */
-  private browserDecision(a: Approval) {
-    if (!a.tool.startsWith("browser_") || !this.chats.exists(a.chatId) || !this.chats.parentOf(a.chatId)) return false;
-    const w = this.chats.worker(a.chatId);
-    if (w.scheduleId) return false;
-    if (w.endedAt !== undefined || this.approvals.waitingFor(a.id)) return true;
-    const text =
-      a.status === "approved"
-        ? `#${a.id} approved: ${a.action}. Check the original page. Only perform the exact approved action once if still needed.`
-        : `#${a.id} rejected. Do not retry this action. Continue independent work.`;
-    if (!this.answerWorker(w.id, `approval-${a.id}`, text) && a.kind !== "purchase") this.correctLive(w.id, text);
-    return true;
   }
 
   private correctLive(id: string, text: string) {
@@ -915,7 +899,7 @@ export class TurnRunner {
         q.id === `page-${page}` ||
         (q.kind === "card" && this.chats.getMessage(q.id).parts.some((p) => p.type === "card" && p.browser?.id === page))
       )
-        this.answerWorker(id, q.id, text);
+        this.replyToWorker(id, text);
     } else if (w.state === "running") this.correctLive(id, text);
   }
 
@@ -1188,8 +1172,7 @@ export class TurnRunner {
 
   /**
    * Workers cut off before their end (sleep or process loss within this server session): the chat's agent
-   * reruns each from its brief, told what was approved while it ran. The old worker goes, its approvals
-   * to its chat; the user sees nothing. A server restart closes them instead.
+   * reruns each from its brief, told what was approved while it ran. The old worker and its grants end; the user sees nothing. A server restart closes them instead.
    */
   private rerun(workerIds: string[], why: string): void {
     if (this.shuttingDown) return;
@@ -1198,10 +1181,7 @@ export class TurnRunner {
       const w = this.chats.worker(id);
       const brief = this.chats.briefOf(id);
       const asker = this.chats.askerOf(id);
-      const approved = this.approvals
-        .moveChat(id, w.chatId)
-        .filter((a) => a.status === "approved" || a.status === "used")
-        .map((a) => `- #${a.id}: ${a.action}`);
+      const approved = this.approvals.retireWorker(id, "The worker was interrupted");
       this.chats.delete(id);
       this.sendSystem(
         w.chatId,
@@ -1300,7 +1280,7 @@ export class TurnRunner {
   }
 
   private readonly deadlines = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
-  private readonly continuations = new Map<string, Message>();
+  private readonly continuations = new Map<string, string[]>();
 
   private trackDeadline(w: Worker) {
     if (w.endedAt !== undefined) return this.clearDeadline(w.id);
@@ -1321,8 +1301,13 @@ export class TurnRunner {
   private pauseForInput(id: string): boolean {
     const w = this.chats.worker(id);
     if (w.scheduleId || w.endedAt !== undefined || this.shuttingDown) return false;
-    const message = this.chats.openCardsIn(id, ["site_login", "browser", "browser_login", "browser_profile", "browser_access"])[0]?.message;
-    const approval = this.approvals.pendingBrowser(id);
+    if (this.continuations.has(id)) {
+      this.chats.queueContinuation(id);
+      this.fillSlots();
+      return true;
+    }
+    const message = workerRequest(this.chats, id);
+    const approval = this.approvals.pendingForWorker(id);
     const page = this.env.manualPage?.(id);
     if (!message && !approval && !page) return false;
     const questionId = message?.id ?? (approval ? `approval-${approval.id}` : `page-${page}`);
@@ -1343,27 +1328,24 @@ export class TurnRunner {
     return true;
   }
 
-  checkWorkerAnswer(id: string, questionId: string, asker: string) {
+  checkWorkerAnswer(id: string, questionId: string | undefined, asker: string) {
     const w = this.chats.worker(id);
     if (w.scheduleId) return;
     if (this.gone(asker) || this.chats.askerOf(id) !== asker)
       throw RpcError.forbidden("Only the person who requested this work can answer");
-    if (w.question?.id !== questionId) throw RpcError.conflict("This question is no longer available");
-    if (Date.now() >= w.question.expiresAt) {
-      this.expireWorker(id);
-      throw RpcError.conflict("This question expired");
-    }
+    if (w.endedAt !== undefined || (questionId && w.question?.id !== questionId))
+      throw RpcError.conflict("This question is no longer available");
+    if (this.expireWorker(id)) throw RpcError.conflict("This question expired");
   }
 
-  /** A validated decision re-enters the normal admission queue under the same worker ID. */
-  answerWorker(id: string, questionId: string, text: string): boolean {
-    if (!this.deadlines.has(id) || this.chats.worker(id).question?.id !== questionId) return false;
-    if (this.expireWorker(id)) return true;
-    const message = this.chats.addHiddenMessage(id, "system", [{ type: "text", text }], this.chats.askerOf(id));
-    this.continuations.set(id, message);
-    this.chats.queueContinuation(id);
-    this.fillSlots();
-    return true;
+  /** Answers during a run join its next turn. Only a paused worker needs waking. */
+  private replyToWorker(id: string, text: string) {
+    if (!this.deadlines.has(id) || this.expireWorker(id)) return;
+    this.continuations.set(id, [...(this.continuations.get(id) ?? []), text]);
+    if (this.chats.worker(id).question) {
+      this.chats.queueContinuation(id);
+      this.fillSlots();
+    }
   }
 
   /** Chats' worker slots in use and how many there are: one of workers.max is kept for scheduled tasks. */
@@ -1401,7 +1383,10 @@ export class TurnRunner {
       return;
     }
     const w = this.chats.startWaiting(id);
-    const brief = this.continuations.get(id) ?? this.chats.listMessages(id, { limit: 1 }).messages[0];
+    const answers = this.continuations.get(id);
+    const brief = answers
+      ? this.chats.addHiddenMessage(id, "system", [{ type: "text", text: answers.join("\n") }], asker)
+      : this.chats.listMessages(id, { limit: 1 }).messages[0];
     this.continuations.delete(id);
     const reply =
       brief && (await new Promise<Message | undefined>((onReply) => this.enqueue(id, { kind: "system", message: brief, onReply })));
@@ -2078,7 +2063,7 @@ export class TurnRunner {
           running
             .map((w) => {
               if (w.question)
-                return `- ${w.id}: "${w.title}" is waiting for the user to answer the browser question in this chat. Do not start it again or claim it finished.`;
+                return `- ${w.id}: "${w.title}" is waiting for the user to answer the request in this chat. Do not start it again or claim it finished.`;
               const cards = pending.filter((a) => a.chatId === w.id).map((a) => `#${a.id} ${a.action}`);
               return `- ${w.id}: "${w.title}"${cards.length ? `, waiting for the user on ${cards.join("; ")}` : ""}`;
             })

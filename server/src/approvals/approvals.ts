@@ -79,23 +79,14 @@ interface Row {
   draft: string | null;
 }
 
-export interface ApprovalListener {
-  approved(a: Approval): void;
-  rejected(a: Approval): void;
-}
-
-/**
- * Non-blocking approvals (design §9). The guard queues an action and the agent carries on; when the
- * user approves, the turn runner is told so it can post "#N approved, do it now", and the guard lets
- * that exact call through once. Rejections and expiry (3 days) are passed to the agent on its next turn.
- */
-/** A chat's approvals and its workers': a worker's go to the chat's agent once the worker is done with them. */
-// A browser approval stays with its page owner. A different page on
-// the same store must never be able to spend that decision.
-const OF_CHAT = "(chat_id = ? OR (substr(tool,1,8) != 'browser_' AND chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ?)))";
+// Interactive grants stay with the chat that requested them. Scheduled runs report to their
+// parent and have no interactive continuation. Page-bound grants never transfer.
+const OF_CHAT =
+  "(chat_id = ? OR (substr(tool,1,8) != 'browser_' AND chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ? AND schedule_id IS NOT NULL)))";
 
 export class Approvals {
-  private listeners = new Set<ApprovalListener>();
+  /** Friends handle their own cards. A tool awaiting a decision already owns the next step. */
+  onDecision?: (approval: Approval, waiting: boolean) => void;
 
   constructor(
     private readonly db: Db,
@@ -173,7 +164,7 @@ export class Approvals {
   }
 
   /**
-   * A turn of the chat's agent started: the go-aheads it now has (its workers' too) count their minutes from here;
+   * A turn of the chat's agent started: the go-aheads it now has (including scheduled runs) count their minutes from here;
    * only its person's (another person's turn can't use them).
    */
   pickedUp(chatId: string): void {
@@ -226,7 +217,7 @@ export class Approvals {
       .query("UPDATE approvals SET status = ?, decided_at = ?, draft = COALESCE(?, draft) WHERE id = ? RETURNING *")
       .get(status, this.now(), text ?? null, id) as Row;
     const approval = this.publish(updated);
-    for (const l of this.listeners) (decision === "approve" ? l.approved : l.rejected).call(l, approval);
+    if (!approval.tool.startsWith("friend_")) this.onDecision?.(approval, this.waiters.has(id));
     return approval;
   }
 
@@ -376,9 +367,9 @@ export class Approvals {
     this.events.publish({ type: "always.changed", always: this.alwaysList() });
   }
 
-  pendingBrowser(chatId: string): Approval | undefined {
+  pendingForWorker(chatId: string): Approval | undefined {
     const row = this.db
-      .query("SELECT * FROM approvals WHERE chat_id=? AND status='pending' AND substr(tool,1,8)='browser_' ORDER BY id LIMIT 1")
+      .query("SELECT * FROM approvals WHERE chat_id=? AND status='pending' AND substr(tool,1,7)!='friend_' ORDER BY id LIMIT 1")
       .get(chatId) as Row | null;
     return row ? this.toApproval(row) : undefined;
   }
@@ -469,11 +460,12 @@ export class Approvals {
   }
 
   /** Retire pending requests and unused grants without prompting the parent to try again. */
-  retireWorker(chatId: string, reason = "The worker stopped when KrewBot restarted"): void {
-    const rows = this.db.query("SELECT id FROM approvals WHERE chat_id = ? AND status IN ('pending','approved')").all(chatId) as {
-      id: number;
-    }[];
-    for (const row of rows) this.drop(row.id, reason);
+  retireWorker(chatId: string, reason = "The worker stopped when KrewBot restarted"): string[] {
+    const rows = this.db
+      .query("SELECT id, action, status FROM approvals WHERE chat_id = ? AND status IN ('pending','approved','used')")
+      .all(chatId) as Pick<Row, "id" | "action" | "status">[];
+    for (const row of rows) if (row.status !== "used") this.drop(row.id, reason);
+    return rows.filter((r) => r.status !== "pending").map((r) => `- #${r.id}: ${r.action}`);
   }
 
   /** An approval that can't apply any more (pending or approved): Expired, with why; the agent isn't told. */
@@ -554,17 +546,6 @@ export class Approvals {
     return did;
   }
 
-  onDecision(l: ApprovalListener): () => void {
-    this.listeners.add(l);
-    return () => this.listeners.delete(l);
-  }
-
-  /** A worker's approvals become its chat's (the worker is gone, its rerun is another). */
-  moveChat(from: string, to: string): Approval[] {
-    const rows = this.db.query("UPDATE approvals SET chat_id = ? WHERE chat_id = ? RETURNING *").all(to, from) as Row[];
-    return rows.map((r) => this.publish(r));
-  }
-
   private publish(row: Row): Approval {
     const approval = this.toApproval(row);
     this.events.publish({ type: "approval.upserted", approval });
@@ -573,11 +554,6 @@ export class Approvals {
   }
 
   private waiters = new Map<number, Array<() => void>>();
-
-  /** During decision dispatch the tool awaiting this exact card still owns its next step. */
-  waitingFor(id: number): boolean {
-    return this.waiters.has(id);
-  }
 
   /** Approval `id` once it's decided or expired, or as it is after `ms` (a worker waits on its checkout). */
   async waitFor(id: number, ms: number): Promise<Approval> {

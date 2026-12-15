@@ -1138,12 +1138,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const harnessGate = new HarnessGate(browsers);
   if (harnessGate.available) harnessGate.start();
   // The user's own Chrome, set up the first time a task needs a browser (design §14, decisions of 2026-11-14).
-  const tellBrowser = (chatId: string, text: string, asker?: string, id?: string) => services.turns.cardAnswered(chatId, text, asker, id);
+  const tellCard = (chatId: string, text: string, asker?: string, id?: string) => services.turns.cardAnswered(chatId, text, asker, id);
   const chromeSetup = new ChromeSetup({
     chats,
     events,
     settings: settingsFile,
-    tellAgent: tellBrowser,
+    tellAgent: tellCard,
     usesUserChrome: () => browserEngine() === "your-chrome",
     debuggingOn: () => debuggingOn(chromeData, readPortFile),
     // Only the real Chrome shows an Allow prompt (a test's home has none to click).
@@ -1159,8 +1159,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
     bridge: mac,
     db,
-    tellAgent: (chatId, text, asker) =>
-      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    tellAgent: tellCard,
     counted: (result, kind) => services.metrics?.onboarding("permission", result, kind),
   });
   const siteLogins = new SiteLogins({
@@ -1169,7 +1168,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     browsers,
     mac,
     active: () => onMac && browserEngine() !== "your-chrome",
-    tellAgent: tellBrowser,
+    tellAgent: tellCard,
     readLocal: (site) => localProfileCookies(site, opts.home ?? homedir()),
     carried: {
       get: (site) => Number(kvGet(db, `browser.borrowed.${site}`)) || undefined,
@@ -1188,7 +1187,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     profileDir: join(paths.dataDir, "browser"),
     engine: browserEngine,
     chromeData,
-    tellAgent: tellBrowser,
+    tellAgent: tellCard,
   });
   const attachments = new AttachmentStore(db, paths.attachments, paths.workspace);
   const wiki = new Wiki(paths.memory, paths.memoryHistory);

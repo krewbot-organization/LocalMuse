@@ -70,6 +70,11 @@ final class UILogicTests: XCTestCase {
         XCTAssertTrue(ChatView.finishedByReply([launch(20)], workers: workers, finished: pagesWithNoNavigation).isEmpty)
     }
 
+    func testApprovalReceiptDistinguishesPermissionFromUse() {
+        XCTAssertEqual(ApprovalCard.verdict(.approved), "Approved")
+        XCTAssertEqual(ApprovalCard.verdict(.used), "Approval used")
+    }
+
     func testPreviewRequiresAPage() {
         XCTAssertFalse(ChatView.hasPage(""))
         XCTAssertFalse(ChatView.hasPage("about:blank"))

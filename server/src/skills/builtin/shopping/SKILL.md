@@ -49,7 +49,11 @@ the end.
 - **Bot check** ("I'm human", "Press & Hold", "Are you a robot?"): when a page shows one (or you're told
   one is showing), click a lone checkbox or button once and carry on. A "Just a moment…" or "Checking your
   browser" page usually passes by itself: wait a few seconds and read the page again.
-- **Login wall**: browser_login. Never ask for a password in the chat.
+- **Sign-in:** a profile check does not sign you in. If the requested step requires an account, say
+  which step is blocked and offer sign-in while continuing public work. If the user wants to sign in,
+  open the site's sign-in page and use browser_login for a form or browser_show_user for a manual
+  sign-in. Verify the step is available afterward. Respect a request to stay signed out. Never ask for
+  a password in chat.
 - **The browser closed or the page is gone** (a long pause, a new reply): open the shop again. A cart is
   usually saved on the user's account, so **open the cart first** and compare it with your list before
   adding anything. Never add an item twice.

@@ -72,22 +72,16 @@ describe("OpenCode workers", () => {
     await t.ask(chat.id, "turn on full access, in the background");
     await until("the worker", async () => !!(await workerOf(chat.id)));
     const worker = await workerOf(chat.id);
-    await until("the worker to end", async () => (await stateOf(worker.id)) !== "running");
+    await until("the worker to pause", () => !!t.app.services.chats.worker(worker.id).question);
     const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals.slice(0, 2);
     expect(pending.map((a) => a.chatId)).toEqual([worker.id, worker.id]);
-    // The worker's result wakes the chat's agent, which can start after idle() on a loaded machine: wait for its reply.
-    await until("the wake's reply", async () => {
-      const last = (await messagesOf(chat.id)).at(-1)!;
-      return last.status === "complete" && textOf(last) === "Done.";
-    });
-    await t.app.services.turns.idle(chat.id);
-
     t.fake.enqueue(
       { tools: [{ name: "krewbot_settings_update", input: { change: { fullAccess: true }, __krewbot_worker: worker.id } }] },
       (req) => ({ text: req.toolResults.at(-1)!.text }),
     );
     await t.ask(chat.id, "again");
     expect((await t.host.call("approvals.list", { status: "pending" })).approvals[0]!.chatId).toBe(chat.id);
+    await t.host.call("workers.stop", { id: worker.id });
   }, 120_000);
 
   test("OpenCode ending under a worker (a crash): the worker is rerun by the chat's agent from its brief", async () => {

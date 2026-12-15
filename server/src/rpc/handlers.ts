@@ -182,13 +182,7 @@ export function buildRouter(s: Services): RpcRouter {
     // An answer the device withdrew (it gave up waiting) never takes effect, however late it arrives.
     s.approvals.refuseWithdrawn(answerId, device.id);
     const a = s.approvals.get(id);
-    if (
-      a.tool.startsWith("browser_") &&
-      s.chats.exists(a.chatId) &&
-      s.chats.parentOf(a.chatId) &&
-      s.chats.worker(a.chatId).question?.id === `approval-${id}`
-    )
-      s.turns.checkWorkerAnswer(a.chatId, `approval-${id}`, s.account.macAccount(device));
+    if (a.parentChatId && a.status === "pending") s.turns.checkWorkerAnswer(a.chatId, undefined, s.account.macAccount(device));
     // On a hosted assistant a guest decides no owner-only card: removing a device (but its own).
     if (s.account.roleOf(device) === "guest" && a.kind === "devices" && s.approvals.argsOf(id)?.id !== device.id)
       throw RpcError.forbidden(GUEST_REMOVE_DEVICE);
@@ -746,14 +740,16 @@ export function buildRouter(s: Services): RpcRouter {
     undoChange(s, messageId, device);
     return { info: s.info() };
   });
-  // Request cards tell the agent when the user finishes them, so it can carry on (never with the values).
-  // `asker`: the card's person (security #15): the agent carries on in a turn of theirs.
-  const tellAgent = (chatId: string, text: string, asker?: string) =>
-    void s.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) });
-  /** About a card: the agent carries on in a turn of the card's person's (security #15). */
-  const tellCard = (found: { message: { id: string; chatId: string } }, text: string) =>
-    tellAgent(found.message.chatId, text, s.chats.personOf(found.message.id));
+  const checkRequest = (id: string | undefined, asker: string) => {
+    if (!id) return;
+    const { chatId } = s.chats.getMessage(id);
+    if (s.chats.parentOf(chatId)) s.turns.checkWorkerAnswer(chatId, id, asker);
+  };
+  const tellAgent = (chatId: string, text: string, asker?: string, id?: string) => s.turns.cardAnswered(chatId, text, asker, id);
+  const tellCard = ({ message }: { message: { id: string; chatId: string } }, text: string) =>
+    tellAgent(message.chatId, text, s.chats.personOf(message.id), message.id);
   r.on("secrets.submit", async ({ messageId, value, confirmServers }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     // The model's key and the search key are the owner's; a guest's mail password is its own.
     const kind = findCard(s.chats, messageId, "secret_request").card.secret?.kind;
     if (kind === "model-token" || kind === "tavily-key") ownerOnly(device);
@@ -780,7 +776,8 @@ export function buildRouter(s: Services): RpcRouter {
     return { connection: await s.connections.disconnect(id) };
   });
   r.on("connectors.list", () => ({ connectors: s.connectors.list() }));
-  r.on("connectors.add", async ({ messageId, ...p }) => {
+  r.on("connectors.add", async ({ messageId, ...p }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
     const out = await s.connectors.add(p);
     if (card) cardAdded(card, out.connector);
@@ -822,7 +819,8 @@ export function buildRouter(s: Services): RpcRouter {
     found.card.connector = { ...found.card.connector!, action: "signin", connectorId: c.id };
     s.chats.updateMessage(found.message);
   };
-  r.on("connectors.addAccount", async ({ id, values, messageId }) => {
+  r.on("connectors.addAccount", async ({ id, values, messageId }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
     const out = await s.connectors.addAccount(id, values);
     if ("fields" in out) return { fields: out.fields };
@@ -851,7 +849,8 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("connectors.setToolAllowed", ({ id, tool, allowed }) => ({ connector: s.connectors.setToolAllowed(id, tool, allowed) }));
   r.on("connectors.setPermission", ({ id, tool, permission }) => ({ connector: s.connectors.setPermission(id, tool, permission) }));
   r.on("apps.directory", async ({ query }) => ({ apps: await s.directory.list(query) }));
-  r.on("apps.connect", async ({ id, values, messageId }) => {
+  r.on("apps.connect", async ({ id, values, messageId }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
     // With a key, the key's project; otherwise the person's own Composio sign-in.
     const viaSignIn = !s.settings.hasComposioKey && s.connectors.composioSignedIn();
@@ -990,7 +989,7 @@ export function buildRouter(s: Services): RpcRouter {
   // Notes for the agent only (the card itself shows the user what happened).
   r.on("browser.login", async (p, { device }) => {
     checkRequest(p.messageId, s.account.macAccount(device));
-    return { message: await loginFromCard({ ...s, tellAgent: s.turns.cardAnswered.bind(s.turns) }, p) };
+    return { message: await loginFromCard({ ...s, tellAgent }, p) };
   });
   r.on("browser.chooseProfile", async (p, { device }) => {
     checkRequest(p.messageId, s.account.macAccount(device));
@@ -1011,20 +1010,13 @@ export function buildRouter(s: Services): RpcRouter {
     );
     return { message };
   });
-  const checkRequest = (id: string, asker: string) => {
-    const message = s.chats.getMessage(id);
-    if (!s.chats.parentOf(message.chatId)) return;
-    const card = message.parts[0];
-    if (card?.type === "card" && (card.siteLogin || card.login || card.profile || card.chrome))
-      s.turns.checkWorkerAnswer(message.chatId, id, asker);
-  };
   r.on("cards.decline", ({ messageId }, { device }) => {
     checkRequest(messageId, s.account.macAccount(device));
     const { message, note } = declineCard(s.chats, messageId);
     s.macAccess.declined(messageId);
     s.siteLogins.onDeclined(message);
     s.bugReports.declined(message);
-    if (note && !s.turns.answerWorker(message.chatId, message.id, note)) tellAgent(message.chatId, note, s.chats.personOf(message.id));
+    if (note) tellCard({ message }, note);
     return { message };
   });
   r.on("browser.answerSiteLogin", async (p, { device }) => {
@@ -1032,10 +1024,12 @@ export function buildRouter(s: Services): RpcRouter {
     return { message: await s.siteLogins.answer(p) };
   });
   r.on("browser.importCookies", ({ messageId, browser, site, cookies }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     if (device.platform !== "mac") throw RpcError.forbidden("Cookies are imported by the Mac app");
     return importCookies({ ...s, tellAgent }, { messageId, browser, site, cookies });
   });
   r.on("mac.register", ({ tools, messageId }, ctx) => {
+    checkRequest(messageId, s.account.macAccount(ctx.device));
     if (ctx.device.platform !== "mac") throw RpcError.forbidden("Only the Mac app runs Mac tools");
     if (!ctx.notify || !ctx.connectionId) throw RpcError.conflict("Registering needs a live connection");
     const connectionId = ctx.connectionId;
@@ -1062,9 +1056,10 @@ export function buildRouter(s: Services): RpcRouter {
   // Any paired device reads them (the iPhone shows the Mac's list); only the Mac app can change them.
   r.on("mac.permissions", (_p, { device }) => macPermissions(s.mac, undefined, s.account.macAccount(device)));
   // A mac_access card's Check again (any device) and Remind me on my Mac (the iPhone).
-  r.on("mac.access", async ({ messageId, action }) => ({
-    message: action === "check" ? await s.macAccess.check(messageId) : await s.macAccess.remind(messageId),
-  }));
+  r.on("mac.access", async ({ messageId, action }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
+    return { message: action === "check" ? await s.macAccess.check(messageId) : await s.macAccess.remind(messageId) };
+  });
   r.on("mac.result", ({ callId, text, isError, image, needs }, ctx) => {
     if (!ctx.connectionId || !s.mac.result(ctx.connectionId, callId, { text, isError, image, needs }))
       throw RpcError.notFound("Mac tool call");
@@ -1078,6 +1073,7 @@ export function buildRouter(s: Services): RpcRouter {
   };
   r.on("vault.list", (_, { device }) => ({ entries: vaultFor(device, s.vault.list()) }));
   r.on("vault.set", async ({ messageId, ...p }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     // Check first: a bad card id saves nothing.
     const card = messageId ? findCard(s.chats, messageId, "vault_request") : undefined;
     const input: VaultInput =

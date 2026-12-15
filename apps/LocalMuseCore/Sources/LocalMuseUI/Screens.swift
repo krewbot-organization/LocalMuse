@@ -145,7 +145,8 @@ struct ApprovalCard: View {
 
     static func verdict(_ s: Approval.Status) -> String {
         switch s {
-        case .approved, .used: "Approved"
+        case .approved: "Approved"
+        case .used: "Approval used"
         case .rejected: "Rejected"
         case .expired, .unknown: "Expired"
         case .pending: "Waiting"

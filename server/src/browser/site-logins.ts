@@ -184,10 +184,23 @@ export class SiteLogins {
         return undefined;
       }
       if (b?.discovery === false) return undefined;
-      if (b?.discovery !== true) return this.ask(chatId, site, "", { site });
+      if (b?.discovery !== true) return this.ask(chatId, "", { site });
       const profiles = await this.discover(site);
+      if (!profiles) {
+        const key = `unavailable ${chatId} ${site}`;
+        if (!this.told.has(key) && this.d.chats.exists(chatId)) {
+          this.told.add(key);
+          this.d.chats.addMessage(this.d.chats.parentOf(chatId) ?? chatId, "system", [
+            {
+              type: "text",
+              text: `I couldn’t check your Mac’s browser profiles for ${site}. I’ll continue without importing a sign-in. If the site requires one, you can sign in directly in KrewBot.`,
+            },
+          ]);
+        }
+        return undefined;
+      }
       if (!profiles.length) return (await this.borrow(chatId, site)).wait;
-      return this.ask(chatId, site, site, { site, profiles });
+      return this.ask(chatId, site, { site, profiles });
     } catch (err) {
       log.warn("couldn't bring a site's login over", { site, error: String(err).slice(0, 300) });
       return undefined;
@@ -195,9 +208,10 @@ export class SiteLogins {
   }
 
   /** The profiles signed in to the site: from the Mac app, else read here. */
-  async discover(site: string): Promise<SiteLoginProfile[]> {
+  private async discover(site: string): Promise<SiteLoginProfile[] | undefined> {
     let all: ProfileCookies[] | undefined;
-    if (this.d.mac.has("mac_cookie_profiles")) {
+    const onMac = this.d.mac.has("mac_cookie_profiles");
+    if (onMac) {
       const r = await this.d.mac.call("mac_cookie_profiles", { site });
       if (r.isError) log.info("the Mac couldn't list its browser profiles", { why: r.text.slice(0, 200) });
       else all = JSON.parse(r.text) as ProfileCookies[];
@@ -208,7 +222,7 @@ export class SiteLogins {
     this.lastListed.set(site, all);
     const found = signedInProfiles(site, all, chromeNow(this.now()));
     log.info("profiles signed in to a site", { site, count: found.length, listed: all.length, fromMac: fromMac?.length ?? "n/a" });
-    return found;
+    return onMac && !fromMac && !all.length ? undefined : found;
   }
 
   /**
@@ -224,7 +238,7 @@ export class SiteLogins {
       // KrewBot's browser is signed in there: its session isn't replaced by an anonymous one.
       if (signedIn(site, await this.d.browsers.cookieNames(site), chromeNow(this.now()))) return undefined;
       this.d.challenged?.add(site);
-      if ((await this.discover(site)).length) return undefined; // signed in in a profile: the login card's job
+      if ((await this.discover(site))?.length) return undefined; // signed in in a profile: the login card's job
       const r = await this.borrow(chatId, site);
       if (r.wait) this.d.tellAgent(chatId, r.wait);
       return r.wait ?? (r.imported ? "borrowed" : undefined);
@@ -261,7 +275,7 @@ export class SiteLogins {
         ...candidates.map(strip),
         ...all.filter((p) => !candidates.some((c) => c.browser === p.browser && c.dir === p.dir)),
       ];
-      return { wait: this.ask(chatId, site, BORROW, { site, borrow: true, profiles: profiles.slice(0, 50) }) };
+      return { wait: this.ask(chatId, BORROW, { site, borrow: true, profiles: profiles.slice(0, 50) }) };
     }
     const best = candidates.find((p) => allowed.some((a) => a.browser === p.browser && a.profile === p.dir));
     if (!best) return {};
@@ -393,7 +407,7 @@ export class SiteLogins {
     return { text: this.waitText(card.siteLogin!) };
   }
 
-  private ask(chatId: string, _site: string, key: string, info: { site: string; profiles?: SiteLoginProfile[]; borrow?: true }): string {
+  private ask(chatId: string, key: string, info: { site: string; profiles?: SiteLoginProfile[]; borrow?: true }): string {
     const m = this.d.chats.addMessage(chatId, "system", [{ type: "card", card: "site_login", siteLogin: info }]);
     this.asked.set(`${chatId} ${key}`, m.id);
     return this.waitText(info);

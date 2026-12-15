@@ -127,3 +127,27 @@ test("an expired worker never leaves the queue to execute", async () => {
     await t.stop();
   }
 });
+
+test("declining a vault request answers the same worker without exposing any value", async () => {
+  const t = await startTestServer({ provider: "anthropic" });
+  try {
+    const { chats, turns } = t.app.services;
+    const w = chats.createWorker(t.mainChatId, "Setup", { waiting: true });
+    chats.addMessage(w.id, "system", [{ type: "text", text: "Set up the script." }]);
+    t.fake.enqueueWorker(
+      { tools: [{ name: "krewbot_vault_request", input: { name: "example-key", kind: "secret", reason: "For your script" } }] },
+      { text: "Waiting for your answer." },
+      { text: "Skipped setup." },
+    );
+    t.fake.fallback = () => ({ text: "Done." });
+    turns.fillSlots();
+    await until("request", () => !!chats.worker(w.id).question || !!chats.worker(w.id).endedAt, 10000);
+    const question = chats.worker(w.id).question;
+    expect(question?.kind).toBe("card");
+    await t.host.call("cards.decline", { messageId: question!.id });
+    await until("finished", () => chats.worker(w.id).state === "done", 10000);
+    expect(t.fake.workerRequests.at(-1)?.lastUser).toContain("not now");
+  } finally {
+    await t.stop();
+  }
+}, 30000);

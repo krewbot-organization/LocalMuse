@@ -27,7 +27,8 @@ test("restart retires interactive workers and their requests without replaying o
       // Crash between recording an answer and starting its turn.
       const grant = approvals.queue(active.id, "example", "next", "Next step");
       first.app.services.db.run("UPDATE approvals SET status = 'approved', decided_at = ? WHERE id = ?", [Date.now(), grant.id]);
-      expect(approvals.hasApproved(first.mainChatId, "next")).toBe(true);
+      expect(approvals.hasApproved(active.id, "next")).toBe(true);
+      expect(approvals.hasApproved(first.mainChatId, "next")).toBe(false);
       saved = { grant: grant.id, active: active.id, queued: queued.id, question: question.id, approval: approval.id };
     } finally {
       await first.stop();
@@ -45,7 +46,7 @@ test("restart retires interactive workers and their requests without replaying o
       await expect(t.host.call("cards.decline", { messageId: saved.question })).rejects.toThrow();
       expect(approvals.get(saved.approval)).toMatchObject({ status: "expired", chatId: saved.active });
       expect(approvals.get(saved.grant)).toMatchObject({ status: "expired", chatId: saved.active });
-      expect(approvals.hasApproved(t.mainChatId, "next")).toBe(false);
+      expect(approvals.hasApproved(saved.active, "next")).toBe(false);
       expect(approvals.takeAgentNotes(t.mainChatId)).toEqual([]);
       await t.app.services.turns.idle(t.mainChatId);
       expect(t.fake.mainRequests).toHaveLength(0);

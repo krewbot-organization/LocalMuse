@@ -101,9 +101,16 @@ export function declineCard(chats: ChatStore, messageId: string): { message: Mes
  */
 const SKIPPABLE: Partial<Record<CardKind, string>> = { ...DECLINABLE, browser_profile: "choosing a Chrome profile" };
 
+// Only requests that return an answer to the agent block a worker. Bug reports and
+// the optional launch-at-login suggestion belong to the app.
+const WORKER_CARDS = [...Object.keys(SKIPPABLE).filter((k) => k !== "bug_report"), "browser", "browser_access"];
+export function workerRequest(chats: ChatStore, chatId: string) {
+  return chats.openCardsIn(chatId, WORKER_CARDS).find(({ card }) => card.access?.kind !== "login-item")?.message;
+}
+
 /** Retire pending worker controls without attributing a decision to the user or waking the agent. */
 export function retireWorkerCards(chats: ChatStore, chatId: string): void {
-  for (const found of chats.openCardsIn(chatId, [...Object.keys(SKIPPABLE), "browser", "browser_access", "stuck"])) {
+  for (const found of chats.openCardsIn(chatId, [...WORKER_CARDS, "bug_report", "stuck"])) {
     completeCard(chats, found, (card) => void (card.skipped = true));
   }
 }

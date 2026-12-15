@@ -840,14 +840,16 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   unused grants. It never replays their briefs in the parent. Ordinary chat messages and scheduled occurrences
   retain their own recovery rules. Once admitted, a queued worker can receive a correction through its own
   running session. Native children receive corrections through their parent engine. Neither starts a new worker.
-- **Browser requests in interactive workers (2026-12-15).** When a turn finishes with a browser
-  question, approval or manual takeover outstanding, the worker stays open and releases its engine slot.
+- **Interactive worker requests (2026-12-15).** When a turn finishes with an actionable request
+  card, approval or manual takeover outstanding, the worker stays open and releases its engine slot.
   Its snapshot identifies one request by kind, ID and deadline. Mac and iPhone use the original control
   in the conversation where the task began. A profile question remains in the worker transcript and
   survives unrelated chat messages. The original asker can respond. The same worker resumes with its
   history through the existing queue. A live tool already waiting for a decision consumes it directly.
   A manual takeover can end through Hand back or an accepted message. A failed send leaves control with
   the user. Blank and Chrome error pages do not appear as previews.
+  If the Mac cannot inspect profiles and local discovery has no result, the original conversation
+  explains that limitation once per worker and site. Public browsing can continue.
   A wait lasts at most 30 minutes, subject to earlier approval expiry and the six-hour worker lifetime
   including queue time. Stop and timeout retire the request and close worker pages. A lost checkout
   page requires another attempt and fresh permission. Scheduled tasks keep their own recovery rules.
@@ -1359,6 +1361,10 @@ budget the user approved. This supersedes "paying is never Always" (decision 12)
   agent continues and lists pending approvals at the end of its reply.
 - Approve cards appear on every device, plus a "Waiting for approval" list (menu bar and app). Each card
   shows the exact action.
+- **Ownership:** the chat shows its workers’ requests. Each interactive worker keeps its own grants
+  across tools. A decision received mid-turn joins the next worker turn unless the live call already
+  awaits it. A stopped or interrupted worker cannot transfer a grant to the parent. Recovery may report
+  previous actions to check before trying again. Approval, use and a successful outcome are distinct.
 - **On approve:** the server tells the agent "#N approved, do it now" in that chat (queued if the chat is
   busy), and the guard allows that exact call once. That note is a hidden message: the user sees the card's
   decision and the agent's reply, not the note.

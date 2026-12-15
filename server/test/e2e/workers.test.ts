@@ -100,27 +100,14 @@ describe("workers", () => {
     t.fake.enqueueWorker({ tools: [{ name: "mcp__krewbot__settings_update", input: { change: { fullAccess: true } } }] }, (req) => ({
       text: req.toolResults.at(-1)!.text,
     }));
-    t.fake.enqueue({ text: "Noted." });
     await t.ask(chat.id, "turn on full access, in the background");
     const worker = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!;
-    await until(
-      "the worker to end",
-      async () => (await t.host.call("workers.list", {})).workers.find((w) => w.id === worker.id)?.state !== "running",
-    );
+    await until("the worker to pause", () => !!t.app.services.chats.worker(worker.id).question);
     // Its approval is queued under the worker's chat (one card per worker).
     const approval = (await t.host.call("approvals.list", { status: "pending" })).approvals[0]!; // newest first
     expect(approval.chatId).toBe(worker.id);
     // It names the chat that started the worker, so its card shows there however old the worker is.
     expect(approval.parentChatId).toBe(chat.id);
-    // Its result wakes the chat's agent: that reply first, or it takes the script below. Waited for in the chat: the
-    // engine hands the wake to the runner only once its reply streams, so idle() right after the model call can come
-    // too soon, and "again" then ends with the wake's "Noted." before its own call (Linux CI, 2026-12-04).
-    await until("the wake's reply", async () => {
-      const last = (await messagesOf(chat.id)).at(-1)!;
-      return last.status === "complete" && textOf(last).includes("Noted.");
-    });
-    await t.app.services.turns.idle(chat.id);
-
     // The main agent writing the worker tag itself: the call acts for the main agent's own chat.
     t.fake.enqueue(
       { tools: [{ name: "mcp__krewbot__settings_update", input: { change: { fullAccess: true }, __krewbot_worker: worker.id } }] },
@@ -128,6 +115,7 @@ describe("workers", () => {
     );
     expect(textOf(await t.ask(chat.id, "again"))).toContain("needs the user's approval"); // its own reply, not the wake's
     expect((await t.host.call("approvals.list", { status: "pending" })).approvals[0]!.chatId).toBe(chat.id);
+    await t.host.call("workers.stop", { id: worker.id });
   }, 90_000);
 
   test("Stop on a worker ends that worker only; deleting the chat stops its workers and removes their chats", async () => {
@@ -327,45 +315,24 @@ describe("workers", () => {
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 90_000);
 
-  test("a worker's approval, approved: the chat's agent is told and does it, with the worker's approval", async () => {
-    const { chat } = await t.host.call("chats.create", { title: "Push" });
-    const push = { name: "Bash", input: { command: "git push origin main", description: "Push" } };
+  test("the original worker executes its approved call once and reports back", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Approval" });
+    const push = { name: "Bash", input: { command: "git push --dry-run . HEAD", description: "Push" } };
     t.fake.enqueue(startWorker("Push the code.", "Push"), { text: "Started." });
-    t.fake.enqueueWorker({ tools: [push] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
-    t.fake.enqueue({ text: "The worker queued the push." });
+    t.fake.enqueueWorker({ tools: [push] }, { text: "Waiting for permission." }, { tools: [push] }, (req) => ({
+      text: req.toolResults.at(-1)!.text.includes("queued") ? "Asked twice" : "Finished approved step",
+    }));
     await t.ask(chat.id, "push the code in the background");
-    const worker = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!;
-    await until(
-      "the worker to end",
-      async () => (await t.host.call("workers.list", {})).workers.find((w) => w.id === worker.id)?.state !== "running",
-    );
-    // Its result's wake reply first, or it takes the script below.
-    await until("the wake reply", async () => {
-      const last = (await messagesOf(chat.id)).at(-1)!;
-      return last.status === "complete" && textOf(last).includes("queued the push");
-    });
-    await t.app.services.turns.idle(chat.id);
-    const approval = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.chatId === worker.id)!;
-    expect(approval).toBeDefined();
-
-    let told = "";
-    t.fake.enqueue(
-      (req) => {
-        told = req.lastUser;
-        return { tools: [push] };
-      },
-      (req) => ({ text: `Ran it: ${req.toolResults.at(-1)!.text.includes("queued") ? "queued again" : "done"}` }),
-    );
-    await t.host.call("approvals.decide", { id: approval.id, decision: "approve" });
-    await until("the chat's agent to act", async () => {
-      const last = (await messagesOf(chat.id)).at(-1)!;
-      return last.status === "complete" && textOf(last).includes("Ran it");
-    });
-    expect(told).toContain(`#${approval.id} approved, do it now`);
-    expect(textOf((await messagesOf(chat.id)).at(-1)!)).toContain("Ran it: done");
-    await t.app.services.turns.idle(chat.id);
-    await t.host.call("chats.delete", { chatId: chat.id });
-  }, 90_000);
+    const { chats, approvals } = t.app.services;
+    await until("approval", () => chats.workers().some((w) => w.chatId === chat.id && w.question?.kind === "approval"));
+    const worker = chats.workers().find((w) => w.chatId === chat.id)!;
+    const a = approvals.list(true).find((a) => a.chatId === worker.id)!;
+    await t.host.call("approvals.decide", { id: a.id, decision: "approve" });
+    await until("report", () => t.fake.mainRequests.some((r) => r.lastUser.includes("Finished approved step")));
+    expect(approvals.get(a.id).status).toBe("used");
+    expect(chats.worker(worker.id).state).toBe("done");
+    expect(t.fake.workerRequests[2]!.lastUser).toContain(`#${a.id} approved`);
+  }, 90000);
 
   test("a worker cut off (its process closed under it) is rerun by the chat's agent from its brief; the old one goes", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Rerun" });
@@ -374,6 +341,7 @@ describe("workers", () => {
     await t.ask(chat.id, "watch the lamp price");
     const first = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!;
 
+    const pending = t.app.services.approvals.queue(first.id, "webfetch", "lamp", "Read lamp details");
     // The new process also hears from the engine that the old worker stopped: answered by what each says.
     let note = "";
     t.fake.fallback = (req) => {
@@ -397,6 +365,7 @@ describe("workers", () => {
         `${err.message}; workers ${all.join(", ")}; note ${note ? "given" : "none"}; last results ${JSON.stringify(last?.toolResults.map((r) => r.text.slice(0, 160)))}`,
       );
     });
+    expect(t.app.services.approvals.list(true).some((a) => a.id === pending.id)).toBe(false);
     expect(note).toContain('The worker "Lamp price" was cut off');
     expect(note).toContain("Check the price of the blue lamp every hour.");
     const workers = (await t.host.call("workers.list", {})).workers.filter((w) => w.chatId === chat.id);
