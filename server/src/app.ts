@@ -2858,6 +2858,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // server, and the database closes last: a write after it throws rather than make a new database in the erased folder.
     void services.turns.shutdown().catch(() => {});
     settingsFile.stop();
+    // Normal shutdown may be stuck before the relay step. Disconnect callbacks still need SQLite.
+    relayLink.stop();
     await Promise.race([servers.stop().catch(() => {}), Bun.sleep(1_000)]);
     // Nothing the server started outlives it into the erased folder (on a Mac a child outlives its parent, and a write
     // re-creates missing folders): OpenCode's and Chrome's own stops (Chrome isn't a child on the Mac), then every
