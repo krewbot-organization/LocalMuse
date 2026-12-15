@@ -96,7 +96,7 @@ public final class ClientUsage {
     private var ledger: UsageLedger?
     private var upload: Task<Void, Never>?
     private var network: URLSession?
-    private var endpoint: URL?
+    private var resolveEndpoint: @MainActor () -> URL? = { nil }
     private var hardware: () -> [String: Any] = { [:] }
     private var version = "0"
     private var authorize: (@MainActor (String) async throws -> String)?
@@ -148,8 +148,8 @@ public final class ClientUsage {
         } else { beginIfNeeded() }
     }
 
-    func configure(endpoint: URL?, version: String, hardware: @escaping () -> [String: Any], digest: @escaping (String) -> String) {
-        self.endpoint = endpoint
+    func configure(endpoint: @escaping @MainActor () -> URL?, version: String, hardware: @escaping () -> [String: Any], digest: @escaping (String) -> String) {
+        resolveEndpoint = endpoint
         self.version = version
         self.hardware = hardware
         self.digest = digest
@@ -279,8 +279,9 @@ public final class ClientUsage {
         pending = pending.filter { $0.value.expires > time }
         ledger?.trim(time)
         if previous != nil { save() }
-        guard let owner = selected, let authorize, let endpoint, upload == nil, let snapshot = ledger, snapshot.nextUpload <= time,
-              snapshot.days.values.contains(where: { $0.dirty && $0.foregroundDay }) else { return }
+        guard let owner = selected, let authorize, upload == nil, let snapshot = ledger, snapshot.nextUpload <= time,
+              snapshot.days.values.contains(where: { $0.dirty && $0.foregroundDay }),
+              let endpoint = resolveEndpoint() else { return }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
