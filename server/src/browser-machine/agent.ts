@@ -166,7 +166,7 @@ export class BrowserAgent {
     mkdirSync(join(home, "tmp"), { recursive: true, mode: 0o700 });
     const args = chromeArgs(
       this.profile,
-      { exe: this.o.chrome, viewport: this.o.viewport ?? VIEWPORT, sandbox: this.o.sandbox ?? chromeSandboxWorks() },
+      { exe: this.o.chrome, hosted: true, viewport: this.o.viewport ?? VIEWPORT, sandbox: this.o.sandbox ?? chromeSandboxWorks() },
       true,
       "linux",
     );
