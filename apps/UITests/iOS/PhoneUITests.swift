@@ -349,6 +349,8 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("Apps")
         let notes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Example Notes")).firstMatch
         XCTAssertTrue(notes.waitForExistence(timeout: 10))
+        XCTAssertTrue(notes.label.contains("Couldn't connect just now"), notes.label)
+        attachSettled(app, "connector-offline")
         notes.tap()
         app.waitFor("Remove app")
         app.phoneBack()

@@ -29,6 +29,11 @@ export class RpcError extends Error {
 /** What the person reads when a call failed because a connection dropped (consumer words, not the socket's). */
 export const NETWORK_FAILURE_MESSAGE = "Couldn't connect just now. Try again in a moment.";
 
+/** Keep transport details in diagnostics. Use the same wording for live and stored failures. */
+export function displayFailure(message: string, cause: unknown = message): string {
+  return isNetworkFailure(cause) ? NETWORK_FAILURE_MESSAGE : message;
+}
+
 /** A failure of the network itself (a dropped or refused connection, a timeout), as Bun's fetch and sockets report it. */
 export function isNetworkFailure(err: unknown): boolean {
   const code = (err as { code?: unknown } | undefined)?.code;
