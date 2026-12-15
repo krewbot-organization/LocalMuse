@@ -49,8 +49,9 @@ const controls = new Map([
   ["section", /^\d{1,3}$/],
 ]);
 
-/** Require one evidenced subject. Every other parameter must be a closed read option. */
-export function publicSearchLink(url: URL, request: string, terms?: ReadonlySet<string>): boolean {
+/** After privateQuery, recognize a complete read operation. A generic query alone
+ * still needs a subject from the request. Search history never authorizes a transfer. */
+export function publicSearchLink(url: URL, request: string): boolean {
   if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.hash || url.pathname.length > 100) return false;
   const params = url.searchParams;
   if (new Set(params.keys()).size !== params.size) return false;
@@ -61,13 +62,22 @@ export function publicSearchLink(url: URL, request: string, terms?: ReadonlySet<
   if (/^(url|domain|host)$/.test(key)) {
     if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(subject)) return false;
     const host = subject.replace(/^www\./, "");
-    if (terms?.has(host)) return true;
+    // A snapshot lookup carries just a bare site and a valid archive timestamp.
+    if (key === "url" && params.size === 2 && params.has("timestamp") && /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.[a-z]{2,24}$/.test(host))
+      return true;
     return url.protocol === "https:" && !url.port && namedSites(request).some((name) => name.replace(/^www\./, "") === host);
   }
   if (!/^(q|query|search|text|page|titles?)$/i.test(key)) return false;
-  if (/^(page|titles?)$/i.test(key) && terms?.has("article:" + subject)) return true;
-  if (terms?.has(subject.replace(/[_-]/g, " "))) return true;
-  if (!/^[\p{L}]+(?: [\p{L}]+){0,15}(?: \d{1,3})?$/u.test(value)) return false;
+  // Article APIs pair a read action with a title and an explicit response property.
+  if (
+    ((key === "page" && params.get("action") === "parse") || (key === "titles" && params.get("action") === "query")) &&
+    params.has("prop") &&
+    !params.has("date") &&
+    !params.has("timestamp") &&
+    /^[\p{L}][\p{L}\p{M}\d ,.'_-]{0,99}$/u.test(value)
+  )
+    return true;
+  if (!/^[\p{L}]+(?:[ _-][\p{L}\p{N}]+){0,15}$/u.test(value)) return false;
   if (!request || url.protocol !== "https:" || url.port) return false;
   const words = (s: string) =>
     s

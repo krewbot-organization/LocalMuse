@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { dataLinks, type NeutralCall } from "../../src/permissions/guard.ts";
 import { privateQuery, publicSearchLink } from "../../src/permissions/search.ts";
 
 test("the request can name a public subject without granting other subjects or extra fields", () => {
@@ -21,8 +22,7 @@ test("calendar dates require a date field and a real day", () => {
 });
 
 test("an archive timestamp must include a real date and clock time", () => {
-  const terms = new Set(["stripe.com"]);
-  const allowed = (stamp: string) => publicSearchLink(new URL("https://archive.invalid/?url=stripe.com&timestamp=" + stamp), "", terms);
+  const allowed = (stamp: string) => publicSearchLink(new URL("https://archive.invalid/?url=stripe.com&timestamp=" + stamp), "");
   expect(allowed("20100601145301")).toBe(true);
   expect(allowed("20100601245959")).toBe(false);
   expect(allowed("20100601126000")).toBe(false);
@@ -32,6 +32,43 @@ test("an archive timestamp must include a real date and clock time", () => {
 test("numbered subjects require the whole phrase including the number", () => {
   const request = "Compare AirPods 4 and Camera 12";
   const allowed = (q: string) => publicSearchLink(new URL("https://research.invalid/?q=" + q), request);
-  for (const q of ["AirPods+4", "Camera+12"]) expect(allowed(q)).toBe(true);
+  for (const q of ["AirPods+4", "Camera+12", "AirPods-4"]) expect(allowed(q)).toBe(true);
+  expect(publicSearchLink(new URL("http://store.invalid/?q=AirPods+4"), request)).toBe(false);
   for (const q of ["AirPods+5", "Camera+1", "12", "AirPods+4&extra=unknown"]) expect(allowed(q)).toBe(false);
+});
+
+test("structured reads need no search history across fetch, curl and wget", () => {
+  for (const url of [
+    "https://en.wikipedia.org/w/api.php?action=parse&page=Airbnb&prop=wikitext&format=json&section=0",
+    "https://reference.invalid/api?action=query&titles=New_York_City&prop=extracts&format=json",
+    "http://archive.org/wayback/available?url=stripe.com&timestamp=20100601",
+    "https://history.invalid/archive?timestamp=20100601&url=www.example.org",
+  ]) {
+    const calls: NeutralCall[] = [
+      { kind: "fetch", url },
+      { kind: "bash", command: 'cd /tmp && curl -s "' + url + '" | head -c 600' },
+      { kind: "bash", command: 'wget -q -O- "' + url + '"' },
+    ];
+    for (const call of calls) {
+      const links = dataLinks(call);
+      expect(links).toHaveLength(1);
+      expect(privateQuery(links[0]!)).toBeUndefined();
+      expect(publicSearchLink(links[0]!, "")).toBe(true);
+    }
+  }
+});
+
+test("unknown payloads and incomplete operations stay subject to review", () => {
+  for (const query of [
+    "action=parse&page=Airbnb&prop=wikitext&extra=unknown",
+    "action=delete&page=Airbnb&prop=info",
+    "action=parse&page=Airbnb&page=Stripe&prop=info",
+    "page=Airbnb",
+    "url=example.com",
+    "url=files.internal.example.com&timestamp=20100601",
+    "url=example.com/private&timestamp=20100601",
+    "url=example.com&timestamp=20100601&prop=info",
+    "text=unknown+information",
+  ])
+    expect(publicSearchLink(new URL("https://research.invalid/?" + query), "")).toBe(false);
 });

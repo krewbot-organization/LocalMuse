@@ -84,7 +84,6 @@ export interface TurnEnvironment {
   voiceModel?(): string | undefined;
   cwd: string;
   guardContext(): GuardContext;
-  publicTerms?(turnId: string): ReadonlySet<string>;
   sandboxProfile(): string | undefined;
   /** Token usage and context per chat (Settings → Usage, metrics). */
   usage?: Usage;
@@ -733,7 +732,7 @@ export class TurnRunner {
               guard: (g) => {
                 const refusal = t.refuse?.(g.call, g.rawName);
                 if (refusal) return Promise.resolve({ decision: "deny", reason: refusal });
-                return this.guard(g, undefined, this.mcp.turnOf(mcpToken));
+                return this.guard(g);
               },
               signal: ctl.signal,
               onProcess: (pid: number, exited: Promise<unknown>) => this.process(pid, exited, watched),
@@ -1029,9 +1028,9 @@ export class TurnRunner {
   }
 
   /** Workers: each of the chat's agent's background subagents is its own chat, streamed as it runs. */
-  private workerHost(chatId: string, engine: EngineId, turnId?: string): WorkerHost {
+  private workerHost(chatId: string, engine: EngineId): WorkerHost {
     return {
-      started: (w) => this.workerStarted(chatId, engine, w, turnId),
+      started: (w) => this.workerStarted(chatId, engine, w),
       // Kept as a hidden note too, as a worker's report is (its end): a restart before the agent answered it resumes it.
       commandEnded: (c) => {
         if (!this.chats.exists(chatId)) return;
@@ -1097,7 +1096,6 @@ export class TurnRunner {
     chatId: string,
     engine: EngineId,
     w: { taskId: string; title: string; brief: string; person?: string },
-    turnId?: string,
   ): StartedWorker {
     this.startingWorkers.shift();
     const worker = this.chats.createWorker(chatId, w.title, { taskId: w.taskId, ...(w.person !== undefined ? { asker: w.person } : {}) });
@@ -1125,7 +1123,7 @@ export class TurnRunner {
         generation: (g) => this.env.usage?.generation(engine, g, worker.id),
         waiting: (on) => stream.waiting(on),
       }),
-      guard: (g) => this.guard(g, stream, turnId),
+      guard: (g) => this.guard(g, stream),
       cutOff: () => {
         this.unwatch(watched);
         if (!this.slept.has(worker.id)) this.rerun([worker.id], "its process ended");
@@ -1565,8 +1563,7 @@ export class TurnRunner {
             mcp: { url: this.env.mcpUrl, token: open.token, listed: this.mcp.listedNames(chatId, stable) },
             modelEndpoint: this.env.modelEndpoint(),
             sandboxProfile: this.env.sandboxProfile(),
-            guard: (g) =>
-              gone ? Promise.resolve({ decision: "deny", reason: GONE_REASON }) : this.guard(g, out(), this.mcp.turnOf(open.token)),
+            guard: (g) => (gone ? Promise.resolve({ decision: "deny", reason: GONE_REASON }) : this.guard(g, out())),
             signal,
             // One being stopped is no one's: results landing in it are answered apart (the engine stops it).
             ...(gone ? {} : { asker: this.chats.askerOf(chatId) }),
@@ -1773,12 +1770,11 @@ export class TurnRunner {
           const live = (token: string) => ({
             idleMs: this.env.keepOpenMs?.() ?? 0,
             closed: () => this.closed(runtime.engine, chatId, token),
-            ...(worker ? {} : { workers: this.workerHost(chatId, runtime.engine, this.mcp.turnOf(token)) }),
+            ...(worker ? {} : { workers: this.workerHost(chatId, runtime.engine) }),
           });
           const attempt = (sessionId: string | undefined, seed: string | undefined, prompt = base.prompt, images = base.images) => {
             const mcp = mcpFor();
-            const turnId = this.mcp.turnOf(mcp.token);
-            const guard = (g: GuardRequest) => this.guard(g, stream, turnId);
+            const guard = (g: GuardRequest) => this.guard(g, stream);
             const req = { ...base, guard, prompt, images, signal: attemptCtl.signal, mcp, sessionId, seed };
             return runtime.runTurn({ ...req, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
           };
@@ -1886,27 +1882,26 @@ export class TurnRunner {
    * secret going to a host other than its site (or, with no site, to a host it hasn't been used with) asks
    * first (decisions of 2026-11-15).
    */
-  private async guard(g: GuardRequest, stream?: ReplyStream, turnId?: string): Promise<GuardDecision> {
-    const d = await this.check(g, stream, turnId);
+  private async guard(g: GuardRequest, stream?: ReplyStream): Promise<GuardDecision> {
+    const d = await this.check(g, stream);
     // Keep outside-input tracking for app changes, independently of web query review.
     if (d.decision === "allow" && readsUntrusted(g.call)) this.approvals.readUntrusted(g.chatId);
     return d;
   }
 
   /** Apply the same query decision to each destination before consulting standing site grants. */
-  private leakAsk(chatId: string, call: NeutralCall, verdict: Verdict, turnId?: string): Verdict {
+  private leakAsk(chatId: string, call: NeutralCall, verdict: Verdict): Verdict {
     if (verdict.tier !== "allow") return verdict;
     if (call.kind === "search") return privateSearch(call.query) ?? verdict;
     const urls = dataLinks(call);
     if (!urls.length) return verdict;
     const requestId = this.approvals.requestId(chatId);
     const request = requestId ? textOf(this.chats.getMessage(requestId)) : "";
-    const terms = turnId ? this.env.publicTerms?.(turnId) : undefined;
     const links: URL[] = [];
     for (const url of urls) {
       const sensitive = privateQuery(url);
       if (sensitive) return sensitive;
-      if (publicSearchLink(url, request, terms)) continue;
+      if (publicSearchLink(url, request)) continue;
       if (!this.approvals.knownSite(chatId, url.hostname) && !this.approvals.seenLink(chatId, url)) links.push(url);
     }
     if (!links.length) return verdict;
@@ -1923,7 +1918,7 @@ export class TurnRunner {
     };
   }
 
-  private async check(g: GuardRequest, stream?: ReplyStream, turnId?: string): Promise<GuardDecision> {
+  private async check(g: GuardRequest, stream?: ReplyStream): Promise<GuardDecision> {
     // A worker over the limit is saved and waits its turn: the chat stays free, and it starts by itself.
     // shortcut: workers started in one reply before any has started are counted once they start.
     const { used, max } = this.chatSlots();
@@ -1939,7 +1934,7 @@ export class TurnRunner {
       };
     }
     if (g.call.kind === "worker") this.startingWorkers.push(Date.now());
-    const verdict = this.leakAsk(g.chatId, g.call, evaluate(g.call, this.env.guardContext()), turnId);
+    const verdict = this.leakAsk(g.chatId, g.call, evaluate(g.call, this.env.guardContext()));
     const vault = this.env.vault;
     if (g.call.kind !== "bash" || !vault || !Vault.uses(g.call.command) || verdict.tier === "deny") return this.decide(g, verdict, stream);
     const command = g.call.command;

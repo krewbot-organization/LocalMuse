@@ -1,39 +1,32 @@
-"""One destination, two subjects, one active turn. Each lookup and reset is atomic.
-The parser supplies private/ordinary and a complete list of literal subjects.
-This checks policy ordering, not recognition or shell semantics.
+"""A read batch has one or two literal URLs. Each entry is classified atomically.
+History (first call, prior search or unrelated tool) must not affect classification.
+Assumes no standing grants, a correct parser and correct private-data detection.
 """
 from itertools import product
 
 
+def decide(batch, history):
+    if "private" in batch:
+        return "private"
+    return "allow" if all(item == "read" for item in batch) else "review"
+
+
 def check(policy):
-    states = {(False, frozenset())}
-    todo = list(states)
-    while todo:
-        outside, found = todo.pop()
-        for successor in [(False, frozenset()), (True, found), *((True, found | {s}) for s in "AB")]:
-            if successor not in states:
-                states.add(successor)
-                todo.append(successor)
-        for private, subjects in product([True, False], ["A", "B", "AB"]):
-            allowed = policy(outside, private, [s in found for s in subjects])
-            if allowed != (not private and set(subjects) <= found):
-                return False
+    for n in (1, 2):
+        for batch in product(("read", "unknown", "private"), repeat=n):
+            for history in ("first", "search", "other"):
+                answer = policy(batch, history)
+                if (answer == "private") != ("private" in batch):
+                    return False
+                if (answer == "allow") != (set(batch) == {"read"}):
+                    return False
+                if answer != policy(batch[::-1], history):
+                    return False
     return True
 
 
-assert check(lambda outside, private, known: not private and all(known))
-assert not check(lambda outside, private, known: not outside or all(known))
-assert not check(lambda outside, private, known: not private and any(known))
-print("Public reads: all subjects required, private details take precedence, reset clears evidence")
-
-# A topic on a directory page gives evidence for the topic alone.
-def check_evidence(grant):
-    for title, domain, private in product([True, False], repeat=3):
-        topic, host = grant(title, domain, private)
-        if topic != ((title or domain) and not private) or host != (domain and not private):
-            return False
-    return True
-
-
-assert check_evidence(lambda title, domain, private: (False, False) if private else (title or domain, domain))
-assert not check_evidence(lambda title, domain, private: (title or domain, title or domain))
+assert check(decide)
+assert not check(lambda batch, history: decide(batch, history) if history == "search" else "review")
+assert not check(lambda batch, history: decide(batch[:1], history))
+assert not check(lambda batch, history: "allow" if "read" in batch else decide(batch, history))
+print("Public reads: all operations checked, independent of order and search history")

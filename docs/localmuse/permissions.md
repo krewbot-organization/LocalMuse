@@ -21,19 +21,21 @@ For direct fetches and recognized curl and wget reads, the server checks each UR
 Private details require a one-time decision even on the first call, including on an already allowed site.
 Explicit browser open and navigation use the same private-query check before login handling.
 
-A public search result in this engine turn supplies evidence for a follow-up lookup of its host or
-leading name or article slug. A whole word in a result title supports an article lookup only.
-It cannot establish a domain. A phrase may end with a short model number, which must match exactly.
-An explicit domain or a single plain phrase from the originating request also qualifies over HTTPS. Only
-recognized read controls and valid calendar dates in date fields may accompany the subject.
-A fixed loop over literal domains is checked as a batch. All subjects must qualify. This avoids
-asking about every parameter without assuming all GETs are public or trusting a model's label.
-No new host grant is stored. Missing evidence, unknown parameters or a computed target can still
-require review. A recognized private query takes priority over public evidence.
+Recognize a structured read from its parameters, including on the first call.
+An article lookup pairs a parse or query action with one title and an explicit response
+property. A snapshot lookup pairs one bare domain (optionally with www) with a valid
+calendar timestamp. Additional fields must be recognized controls for that operation.
+A fixed loop over literal domains is checked as a batch before any request runs.
+
+For a generic HTTPS lookup, a domain or whole phrase in the user's request still qualifies.
+A prior search result's title or domain alone cannot authorize arbitrary text. The existing
+exact-link rule below is separate. A match never stores a site grant. Unknown parameters,
+computed targets and ambiguous requests can still require review. The classifier recognizes
+request shapes. It cannot certify the remote service's behavior or the origin of free text.
 
 See [search policy](../../server/src/permissions/search.ts), [dispatch tests](../../server/test/e2e/public-reads.test.ts)
 and the [bounded model](../../verification/models/public_reads.py). The model assumes correct extraction
-and checks one turn at a time with two subjects. It does not prove that shell parsing or recognition
+and checks up to two URLs across three prior histories. It does not prove that shell parsing or recognition
 of personal information is complete.
 
 ## Tiers

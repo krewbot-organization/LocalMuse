@@ -112,9 +112,8 @@ because KrewBot can't see the code: \`source\` of a file, and a download piped i
 
 Opening a public page does not require setting up sign-in. Ordinary web searches are free.
 Recognizable private details in queries require one-time approval, even on the first read.
-For public research, search first and use literal URLs. A public result's domain or name can be
-looked up with ordinary read options or a calendar date. Use separate reads for unrelated subjects.
-A plain HTTPS search copied from the user's request can also run without an upload prompt.
+For public research, use literal URLs. Standard article reads and dated archive lookups of
+bare domains can run immediately. A plain HTTPS search for a phrase in the user's request can too.
 Other web fetch, \`curl\` and \`wget\` links carrying data to a new site can ask to send data out.
 After outside content (an email, web page, search, app result or attachment), app changes
 (creating, editing, uploading) also ask until the user's next message.

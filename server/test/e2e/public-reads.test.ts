@@ -5,7 +5,7 @@ import { startTestServer } from "../support/harness.ts";
 for (const provider of ["anthropic", "claude-subscription"] as const) {
   const api = provider === "anthropic";
   test(
-    (api ? "OpenCode" : "Claude Code") + " checks public follow-ups and private queries at dispatch",
+    (api ? "OpenCode" : "Claude Code") + " checks public reads and private queries at dispatch",
     async () => {
       const t = await startTestServer({ provider, allowBrowser: true });
       const hits: string[] = [];
@@ -24,32 +24,25 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
       const shell = (command: string) => ({ name: api ? "bash" : "Bash", input: { command, description: "Read research sources" } });
       const read = (path: string) => shell('curl -s "' + base + path + '"');
       const pending = async () => (await t.host.call("approvals.list", { status: "pending" })).approvals;
-      async function run(tools: { name: string; input: Record<string, unknown> }[]) {
+      async function run(tools: { name: string; input: Record<string, unknown> }[], request = "Research YC startups") {
         hits.length = 0;
         const before = new Set((await pending()).map((a) => a.id));
         t.fake.reset();
-        t.fake.searchResults = () => [
-          { title: "Companies: Lumina and Orbit", url: "https://directory.invalid/companies" },
-          { title: "Headphones", url: "https://store.invalid/headphones-4/" },
-          { title: "Airbnb", url: "https://airbnb.com/" },
-          { title: "Stripe", url: "https://www.stripe.com/" },
-          { title: "Example", url: "https://reference.invalid/wiki/Example,_Inc." },
-          { title: "Segment - Encyclopedia", url: "https://reference.invalid/wiki/Segment" },
-        ];
+        t.fake.searchResults = () => [{ title: "Unrelated", url: "https://directory.invalid/list" }];
         t.fake.enqueue(...tools.map((tool) => ({ tools: [tool] })), { text: "Done." });
-        await t.ask(t.mainChatId, "Research YC startups");
+        await t.ask(t.mainChatId, request);
         return (await pending()).filter((a) => !before.has(a.id));
       }
       try {
-        const topic = wiki.replace("Airbnb", "Lumina");
-        expect(await run([search, read(topic), read("/find?q=Headphones+4")])).toHaveLength(0);
-        expect(hits).toEqual(["/article", "/find"]);
-        for (const unknown of [topic, archive.replace("stripe.com", "lumina.com"), "/find?q=Headphones+5"]) {
-          expect(await run([...(unknown === topic ? [] : [search]), read(unknown)])).toHaveLength(1);
+        for (const before of [[], [search], [read("/source")]]) {
+          const cards = await run([...before, read(wiki), read(archive)]);
+          expect(cards.map((a) => a.kind)).toEqual([]);
+          expect(hits.slice(-2)).toEqual(["/article", "/archive"]);
+        }
+        for (const unknown of ["/lookup?text=unknown+information", wiki + "&extra=unrelated", archive + "&action=delete"]) {
+          expect(await run([search, read(unknown)])).toHaveLength(1);
           expect(hits).toEqual([]);
         }
-        const cards = await run([search, read(wiki), read(archive)]);
-        expect({ hits, cards: cards.map((a) => a.kind) }).toEqual({ hits: ["/article", "/archive"], cards: [] });
         const article = "/article?action=query&titles=Segment&prop=extracts&format=json&formatversion=2";
         expect(await run([search, read(article), read(archive.replace("stripe.com", "www.stripe.com"))])).toHaveLength(0);
         expect(hits).toEqual(["/article", "/archive"]);
@@ -57,9 +50,9 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         expect(hits).toEqual(["/article", "/archive"]);
         const loop = (names: string) =>
           shell(`for s in ${names}; do echo "== $s"; curl -sL "${base}/archive?url=$s.com&timestamp=20100601" | head -c 400; echo; done`);
-        expect(await run([search, loop("stripe airbnb")])).toHaveLength(0);
+        expect(await run([loop("stripe airbnb")])).toHaveLength(0);
         expect(hits).toEqual(["/archive", "/archive"]);
-        expect(await run([search, loop("stripe unknown")])).toHaveLength(1);
+        expect(await run([search, loop("stripe invalid_name")])).toHaveLength(1);
         expect(hits).toEqual([]);
         for (const first of [[], [search]]) {
           const privateCards = await run([...first, read("/lookup?q=passport%20AB1234567" + first.length)]);
@@ -69,12 +62,15 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
           expect(privateCards[0]?.action).not.toContain("AB1234567");
           expect(privateCards[0]?.offersAlways).not.toBe(true);
         }
-        expect(await run([read("/source"), read(wiki)])).toHaveLength(1);
-        expect(hits).toEqual(["/source"]);
-        expect(await run([search, read(wiki + "&extra=unrelated")])).toHaveLength(1);
-        expect(hits).toEqual([]);
         const fetchTool = (url: string) =>
           api ? { name: "webfetch", input: { url, format: "text" } } : { name: "WebFetch", input: { url, prompt: "Read" } };
+        expect(await run([fetchTool(base + wiki)])).toHaveLength(0);
+        // A reserved domain checks the dispatch decision only. No live shop is contacted.
+        for (const before of [[], [search]]) {
+          const shop = (n: number) => fetchTool("https://store" + before.length + ".invalid/search?q=AirPods+" + n);
+          expect(await run([...before, shop(5)], "Compare AirPods 4")).toHaveLength(1);
+          expect(await run([...before, shop(4)], "Compare AirPods 4")).toHaveLength(0);
+        }
         for (const query of ["date=20100230", "id=20100601", "address=12%20Main%20St"]) {
           const cards = await run([fetchTool("https://research.invalid/?" + query)]);
           expect(cards[0]?.kind).toBe("private-search");
@@ -88,13 +84,16 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         const open = (url: string) => browserTool("browser_open", { url });
         expect((await run([open(personal)]))[0]?.kind).toBe("private-search");
         expect(hits).not.toContain("/personal");
+        const privateArticle = wiki.replace("Airbnb", "passport+AB1234567");
+        expect((await run([read(privateArticle)]))[0]?.kind).toBe("private-search");
+        expect(hits).toEqual([]);
         const nav = browserTool("browser_navigate", { browser: "b1", url: personal });
         expect((await run([open(base + archive), nav]))[0]?.kind).toBe("private-search");
         expect(hits).toContain("/archive");
         expect(hits).not.toContain("/personal");
         hits.length = 0;
         t.fake.fallback = () => ({ text: "Understood." });
-        t.fake.enqueueWorker({ tools: [search] }, { tools: [read(wiki)] }, { tools: [loop("stripe airbnb")] }, { text: "Researched." });
+        t.fake.enqueueWorker({ tools: [read(wiki)] }, { tools: [loop("stripe airbnb")] }, { text: "Researched." });
         const task = { description: "Research", prompt: "Research YC startups" };
         t.fake.enqueue(
           {

@@ -52,24 +52,6 @@ export class SearchLog {
     return this.turns.get(turnId)?.pages.get(key);
   }
 
-  /** Index public result URLs and article names from this turn, never the search query or arbitrary tool output. */
-  publicTerms(turnId: string): Set<string> {
-    const terms = new Set<string>();
-    for (const page of this.turns.get(turnId)?.pages.values() ?? []) {
-      const url = new URL(page.url); // record() accepts only normalized HTTP(S) pages
-      const host = url.hostname.replace(/^www\./, "");
-      terms.add(host);
-      terms.add(host.split(".")[0]!);
-      // A word in a result title supports article lookup only. Never infer a domain from it.
-      for (const word of page.title.match(/[\p{L}\p{N}]+/gu) ?? []) {
-        if (/^\p{L}{2,60}$/u.test(word)) terms.add("article:" + word.toLowerCase());
-      }
-      const article = url.pathname.replace(/\/+$/, "").split("/").pop();
-      if (article && /^[\p{L}][\p{L}_,.'-]{0,99}(?:[_-]\d{1,3})?$/u.test(article)) terms.add(article.toLowerCase().replace(/[_-]/g, " "));
-    }
-    return terms;
-  }
-
   private entry(turnId: string): TurnSearches {
     const now = this.now();
     for (const [id, e] of this.turns) if (e.at < now - DAY) this.turns.delete(id);
