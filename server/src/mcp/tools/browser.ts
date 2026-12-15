@@ -152,22 +152,38 @@ export function browserTools(
       text: `Stopped: ${vendor} is still showing a bot check in browser ${id} at ${p.url()}. Don't try again or get around it. The user has been asked to solve it and the browser is paused until then. Stop here; you'll be told when to carry on.`,
     };
   };
+  let running = 0;
+  const closeForMigration = (ctx: McpCallContext, id: string, p: Tab) =>
+    !gate?.available && !triedCheck.has(p) && browsers.closeForMigration(id, ctx.chatId, ctx.turnId, p, () => running === 1);
   const after = async (ctx: McpCallContext, id: string, p: Tab, done: string): Promise<ToolResult> => {
     await p.waitForLoad("domcontentloaded", 10_000).catch(() => {});
     // What the action changed in place (a cart count, a panel) shows a moment later.
     await p.waitForQuiet().catch(() => {});
     const said = [done, ...p.takeDialogs()].join("\n");
-    return (await botCheck(ctx, id, p)) ?? { text: `${said}\n\n${await snapshot(p, ACTION_SNAPSHOT_MAX)}` };
+    return (
+      (await botCheck(ctx, id, p)) ?? {
+        text: `${said}\n\n${await snapshot(p, ACTION_SNAPSHOT_MAX)}`,
+        closedForMigration: await closeForMigration(ctx, id, p),
+      }
+    );
   };
-  /** A queued approval keeps its page open until the agent uses the browser again (design §14). */
+  /** A queued approval keeps its page open until the decision (design §14). */
   const held = async (chatId: string, id: string, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
     const r = await fn();
     const queued = /queued as #(\d+)/.exec(r.text);
     if (!queued) return r;
-    browsers.hold(id);
+    const approvalId = Number(queued[1]);
+    // An approval belongs to the page that asked. A completed action can leave other cards on the old URL.
+    const url = browsers.get(id)?.url;
+    browsers.hold(
+      id,
+      undefined,
+      "approval:" + approvalId,
+      () => browsers.get(id)?.url === url && approvals.get(approvalId).status === "pending",
+    );
     // In a worker the "Buy something" card is the go-ahead to pay. It waits on it, its browser held,
     // in slices under the engines' tool and command timeouts (each a redo of the same click), and pays once approved.
-    const a = approvals.get(Number(queued[1]));
+    const a = approvals.get(approvalId);
     if (a.kind !== "purchase" || !chats.parentOf(chatId)) return r;
     const now = await approvals.waitFor(a.id, CHECKOUT_WAIT_MS);
     if (now.status === "approved") return fn();
@@ -185,11 +201,14 @@ export function browserTools(
   };
   const guarded = async (ctx: McpCallContext, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
     let r: ToolResult;
+    running++;
     try {
       r = await fn();
     } catch (err) {
       const hint = err instanceof StaleRef ? await err.tab.sameElementNow(err.ref).catch(() => undefined) : undefined;
       r = { text: (err instanceof Error ? err.message.split("\n")[0]! : String(err)) + (hint ? ` ${hint}` : ""), isError: true };
+    } finally {
+      running--;
     }
     // Nothing typed from the vault comes back to the agent.
     return vault.list().length ? { ...r, text: maskText(r.text, await vaultMasks()) } : r;
@@ -426,7 +445,12 @@ export function browserTools(
       handler: (ctx, args) =>
         browsing(ctx, async () => {
           const p = page(ctx, args.browser);
-          return (await botCheck(ctx, args.browser, p)) ?? { text: await snapshot(p) };
+          return (
+            (await botCheck(ctx, args.browser, p)) ?? {
+              text: await snapshot(p),
+              closedForMigration: await closeForMigration(ctx, args.browser, p),
+            }
+          );
         }),
     }),
     defineTool({
@@ -442,7 +466,11 @@ export function browserTools(
           const blocked = await botCheck(ctx, args.browser, p);
           if (blocked) return blocked;
           const shot = await p.screenshot(70);
-          return { text: `Screenshot of ${p.url()}`, image: { data: shot.toString("base64"), mimeType: "image/jpeg" } };
+          return {
+            text: `Screenshot of ${p.url()}`,
+            closedForMigration: await closeForMigration(ctx, args.browser, p),
+            image: { data: shot.toString("base64"), mimeType: "image/jpeg" },
+          };
         }),
     }),
     defineTool({
@@ -722,15 +750,15 @@ export function browserTools(
             };
           }
           const saved = loginFor(p.url());
-          browsers.hold(bid);
           const fresh = form.kind === "new" ? { newPassword: true, ...(form.current ? { current: true } : {}) } : {};
-          chats.addMessage(ctx.chatId, "system", [
+          const message = chats.addMessage(ctx.chatId, "system", [
             {
               type: "card",
               card: "browser_login",
               login: { browserId: bid, site, ...(saved ? { saved: saved.name } : {}), ...fresh },
             },
           ]);
+          browsers.hold(bid, undefined, message.id);
           log.info(form.kind === "new" ? "showed a new-password card" : "showed a login card", { id: bid, chatId: ctx.chatId });
           return {
             text:

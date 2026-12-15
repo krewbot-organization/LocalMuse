@@ -149,7 +149,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.chromeSetup.dismiss(chatId);
     // So do the other request cards. A browser waiting on a login card stops waiting: the message may be about
     // that very page, so it stays for this turn and closes with it, unless the agent uses it.
-    for (const f of skipOpenCards(s.chats, chatId)) if (f.card.login) s.browsers.release(f.card.login.browserId);
+    for (const f of skipOpenCards(s.chats, chatId)) if (f.card.login) s.browsers.release(f.card.login.browserId, f.message.id);
     // A message sent while the user has one of the chat's browsers hands it back (decisions of 2026-11-15, take-over).
     s.browsers.handBackForMessage(chatId);
   };

@@ -31,6 +31,14 @@ export interface ThrottleMeterOptions {
 }
 
 export class ThrottleMeter {
+  private severeAt?: number;
+  private limitedUntil = 0;
+
+  /** Two consecutive samples with most of the CPU stolen. Expire even if the meter stops reporting. */
+  get severe(): boolean {
+    return (this.o.now ?? Date.now)() < this.limitedUntil;
+  }
+
   private last?: { total: number; steal: number };
   private timer?: ReturnType<typeof setInterval>;
 
@@ -47,6 +55,8 @@ export class ThrottleMeter {
 
   /** One look: the share stolen since the last one, or undefined (the first look, or nothing to read). */
   sample(): number | undefined {
+    const previousSevere = this.severeAt;
+    this.severeAt = undefined;
     let now: { total: number; steal: number } | undefined;
     try {
       now = cpuTimes(readFileSync(this.o.statFile?.() ?? "/proc/stat", "utf8"));
@@ -61,9 +71,15 @@ export class ThrottleMeter {
     // A counter that went back (a test file rewritten, a reboot): this window says nothing.
     if (total <= 0 || now.steal < before.steal) return undefined;
     const share = (now.steal - before.steal) / total;
+    const at = (this.o.now ?? Date.now)();
+    if (share >= 0.6) {
+      const interval = this.o.everyMs ?? THROTTLE_EVERY_MS;
+      if (previousSevere !== undefined && at - previousSevere <= 2 * interval) this.limitedUntil = at + 3 * interval;
+      this.severeAt = at;
+    }
     if (share >= THROTTLE_STEAL) {
       log.info("throttled: CPU steal", { percent: Math.round(share * 1000) / 10 });
-      this.o.onThrottled((this.o.now ?? Date.now)());
+      this.o.onThrottled(at);
     }
     return share;
   }

@@ -1,3 +1,4 @@
+import { BROWSER_RESTART_NOTE } from "../browser/restart-note.ts";
 import { WORKER_NOTE, workerBrief } from "../memory/instructions.ts";
 import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -2164,7 +2165,7 @@ class ReplyStream {
       part.status = "awaiting_approval";
       part.approvalId = Number(queued[1]);
     } else if (part.status === "running") part.status = ok ? "done" : "error";
-    part.output = truncate(output, 4000);
+    part.output = truncate(output.replace(BROWSER_RESTART_NOTE, ""), 4000);
     part.endedAt = Date.now();
     this.persist(true);
   }

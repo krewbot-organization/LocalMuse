@@ -1880,7 +1880,9 @@ Messages and container behaviour:
     wide), up to 15 fps (owner, 2026-12-05: was 30; the JPEG screencast too, by pacing its frames' acks),
     nothing while the page is still, low-latency settings (no B-frames, no lookahead).
     A lost packet is asked for at once (NACK) and resent (RTX); the rate steps down on loss (15 → 12 → 8 → 6
-    → 3 fps) or a starved CPU, and back up after a clean while. One page streams at a time; another watched
+    → 3 fps) or a starved CPU, and back up after a clean while. On the shared machine, two consecutive 10-second
+    samples with at least 60% CPU steal cap live video at 6 fps for 30 seconds after the last severe sample.
+    This leaves time for page input without reloading the page. One page streams at a time; another watched
     at once gets JPEG frames. Opening the live view asks for a fresh key frame; the app shows the last picture,
     dimmed, at once until live video comes (aim: live within about 1 s). The iPhone and Mac apps play it
     with VideoToolbox. By capability: the server offers the track only when it can stream (hosted, ffmpeg
@@ -1906,9 +1908,14 @@ Messages and container behaviour:
     the first page and stops when none is left; workers' pages are in it too) runs on the browser machine only if
     the assistant was throttled in the last 60 minutes (CPU steal ≥ 30% of a 10-second window, read from its own
     `/proc/stat`; the time is kept on the volume, so a sleep counts towards the hour), browser credit remains, and
-    no start failed in the last 10 minutes (unless throttled right now). A session never moves: no reloads, no
-    broken connections, no change of outbound address while a page is open. The person's own Chrome (a Mac) is
-    never involved; a Mac is unchanged.
+    no start failed in the last 10 minutes (unless throttled right now). After the last page closes, the next page checks for a
+    switch immediately, even before the next idle sweep. Personal Chrome and self-hosted browsers stay local.
+  - During severe throttling, after a browser tool finishes reading the sole agent-controlled page,
+    the server can close it for migration. It tells the agent privately that the browser closed and asks
+    it to call `browser_open` with the last URL and resume with the new id and page references. The server
+    never opens a replacement on its own. The usual placement check runs at open. Tab history and session
+    storage do not carry over. The server skips user control, pending holds and detected unsaved edits.
+    The instruction is sent at most once per turn and omitted from chat and displayed tool details.
   - **Asked through the gateway link**: `lm-browser-start` (`open`: `new` or `resume`, with a one-time key the
     grant is encrypted to: the machine's private address, its generation and a per-assistant key),
     `lm-browser-idle` (`done` when the session ended), and each heartbeat's `browser: {sessionId, active}`, whose

@@ -43,6 +43,7 @@ export const TIERS = [
   { fps: 6, kbps: 500 },
   { fps: 3, kbps: 300 },
 ] as const;
+const SHARED_CPU_LIMIT = TIERS.findIndex((t) => t.fps <= 6);
 export type Tier = (typeof TIERS)[number];
 
 /** Loss (NACKed packets / sent, over the last window) that steps down, and below which it may step up. */
@@ -64,6 +65,8 @@ const RESTART_MS = 1000;
 
 export interface FfmpegScreenVideoOptions {
   ffmpeg: string;
+  /** The local shared CPU is severely throttled. The dedicated browser has its own encoder. */
+  severeThrottle?: () => boolean;
   /** The X display (DISPLAY). */
   display: string;
   /** What ffmpeg reads instead of the screen (tests and benchmarks): its input arguments. */
@@ -148,7 +151,7 @@ export class FfmpegScreenVideo implements ScreenVideo {
       const now = performance.now();
       const lag = now - tick - 500;
       tick = now;
-      if (adapt.step(now, track.packets, lag, track.frames)) {
+      if (adapt.step(now, track.packets, lag, track.frames, this.o.severeThrottle?.())) {
         log.info("live video: rate changed", { ...TIERS[adapt.tier]!, lagMs: Math.round(lag) });
         restart();
       }
@@ -191,7 +194,7 @@ export class Adapter {
    * The tier changed (the encoder restarts with it). `packets`: sent so far; `lag`: how late the timer fired;
    * `frames`: frames ffmpeg wrote so far.
    */
-  step(now: number, packets: number, lag: number, frames?: number): boolean {
+  step(now: number, packets: number, lag: number, frames?: number, severeThrottle = false): boolean {
     this.sent.push({ at: now, n: packets });
     while (this.sent.length > 1 && this.sent[0]!.at < now - WINDOW_MS) this.sent.shift();
     while (this.nacks.length && this.nacks[0]!.at < now - WINDOW_MS) this.nacks.shift();
@@ -200,11 +203,14 @@ export class Adapter {
     this.lagging = lag > LAG_MS ? this.lagging + 1 : 0;
     const starved = this.starved(now, frames);
     const settled = now - this.changedAt > WINDOW_MS;
+    // Leave time for the page and its input even if ffmpeg keeps up. Loss can still push the rate lower.
+    const fastest = severeThrottle ? SHARED_CPU_LIMIT : 0;
+    if (this.tier < fastest) return this.change(now, fastest);
     if (settled && (loss > LOSS_DOWN || this.lagging >= 2 || starved) && this.tier < TIERS.length - 1)
       return this.change(now, this.tier + 1);
-    if (loss > LOSS_UP || this.lagging || starved) this.cleanSince = undefined;
+    if (loss > LOSS_UP || this.lagging || starved || (severeThrottle && this.tier === fastest)) this.cleanSince = undefined;
     else this.cleanSince ??= now;
-    if (this.tier > 0 && this.cleanSince !== undefined && now - this.cleanSince > UP_AFTER_MS) return this.change(now, this.tier - 1);
+    if (this.tier > fastest && this.cleanSince !== undefined && now - this.cleanSince > UP_AFTER_MS) return this.change(now, this.tier - 1);
     return false;
   }
 

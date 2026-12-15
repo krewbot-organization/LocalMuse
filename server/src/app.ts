@@ -934,7 +934,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // A hosted assistant streams its live browser as video (design §14, 2026-12-04): its virtual screen, through
   // ffmpeg. Elsewhere (a Mac, a self-hosted server) the live view stays JPEG frames.
   const ffmpeg = !onMac && process.env.DISPLAY ? Bun.which("ffmpeg") : null;
-  const screenVideo = ffmpeg ? new FfmpegScreenVideo({ ffmpeg, display: process.env.DISPLAY! }) : undefined;
+  const screenVideo = ffmpeg
+    ? new FfmpegScreenVideo({ ffmpeg, display: process.env.DISPLAY!, severeThrottle: () => throttle.severe })
+    : undefined;
   const relaySessions: RelaySessions = new RelaySessions({
     identity,
     link: relayLink,
@@ -1049,6 +1051,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     hosted: () => !!settingsFile.value.gateway?.url,
     screenVideo,
     machine: browserMachines,
+    severeThrottle: () => throttle.severe,
     blockedPorts: () => {
       const p = late.http?.ports;
       // Chrome's DevTools ports and your-chrome's switch too (closedPorts).

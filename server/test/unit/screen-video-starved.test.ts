@@ -30,3 +30,13 @@ test("at its rate, or on a page that's still or changes now and then, it stays",
     expect(a.tier).toBe(0);
   }
 });
+
+test("a severely throttled host caps the local stream even when the encoder keeps up, then recovers", () => {
+  const a = new Adapter();
+  for (let t = 500; t <= 30_000; t += 500) {
+    a.step(t, t, 0, 0, true);
+    expect(TIERS[a.tier]!.fps).toBe(6);
+  }
+  expect(run(a, 40, () => 0, { t: 30_000, packets: 30_000, frames: 0 })).toBe(3);
+  expect(a.tier).toBe(0);
+});

@@ -247,6 +247,11 @@ export class BrowserMachines {
     return t !== undefined && this.now() - t < THROTTLED_NOW_MS;
   }
 
+  /** A local engine with no pages left can yield to the dedicated machine before the idle sweep. */
+  shouldSwitch(): boolean {
+    return !this.current && this.localReason() === undefined;
+  }
+
   /** Why a new session runs here, or undefined when it goes to the browser machine. */
   localReason(): string | undefined {
     if (!this.o.hosted()) return "not hosted";

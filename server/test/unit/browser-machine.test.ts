@@ -116,8 +116,10 @@ describe("where a new session runs", () => {
     expect(cloud.calls).toHaveLength(0);
     m.throttled(clock.t);
     clock.t += 59 * MIN;
+    expect(m.shouldSwitch()).toBe(true);
     const e = await m.open();
     expect(e).toBeInstanceOf(RemoteEngine);
+    expect(m.shouldSwitch()).toBe(false);
     await e!.close();
     clock.t += 2 * MIN;
     expect(await m.open()).toBeUndefined();
@@ -132,6 +134,7 @@ describe("where a new session runs", () => {
     const { m, clock } = machines(cloud);
     m.throttled(clock.t);
     m.creditUpdate(credit(30 * 3600));
+    expect(m.shouldSwitch()).toBe(false);
     expect(await m.open()).toBeUndefined();
     expect(cloud.calls).toHaveLength(0);
   });
@@ -614,7 +617,7 @@ describe("the browsers' one choice per session", () => {
     };
   }
 
-  test("asked once when the engine starts; never moves while pages are open; asked again for the next session", async () => {
+  test("after throttling, switch on the next open without waiting for a sweep or interrupting an open page", async () => {
     const asked: string[] = [];
     const closed: string[] = [];
     let throttled = false;
@@ -627,6 +630,7 @@ describe("the browsers' one choice per session", () => {
           asked.push(throttled ? "remote" : "local");
           return throttled ? fakeEngine("remote", closed) : undefined;
         },
+        shouldSwitch: () => throttled,
         local: (e) => e,
       },
     });
@@ -638,9 +642,8 @@ describe("the browsers' one choice per session", () => {
     expect(asked).toEqual(["local"]);
     await browsers.close(a.id);
     await browsers.close(b.id);
-    await (browsers as unknown as { sweepIdle(): Promise<void> }).sweepIdle();
-    expect(closed).toEqual(["local"]);
     const c = await browsers.openPage("chat", "https://example.net");
+    expect(closed).toEqual(["local"]);
     expect(await c.page.title()).toBe("remote");
     expect(asked).toEqual(["local", "remote"]);
     await browsers.stop();

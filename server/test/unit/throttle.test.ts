@@ -34,3 +34,26 @@ test("a window with steal ≥ 30% is throttled; less, or a counter that went bac
   expect(m.sample()).toBeUndefined();
   expect(seen).toEqual([2000]);
 });
+
+test("severe throttling needs consecutive samples and expires even without another sample", () => {
+  let now = 0;
+  let stolen = 0;
+  const m = new ThrottleMeter({ statFile: () => stat, onThrottled: () => {}, now: () => now });
+  const sample = (percent: number) => {
+    now += 10_000;
+    stolen += percent;
+    write(now / 100 - stolen, 0, stolen);
+    m.sample();
+    return m.severe;
+  };
+  sample(0);
+  expect(sample(80)).toBe(false);
+  expect(sample(59)).toBe(false);
+  expect(sample(60)).toBe(false);
+  expect(sample(90)).toBe(true);
+  expect(sample(80)).toBe(true);
+  expect(sample(0)).toBe(true);
+  now += 20_000;
+  expect(m.severe).toBe(false);
+  expect(sample(80)).toBe(false);
+});

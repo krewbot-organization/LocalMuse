@@ -45,6 +45,7 @@ export async function loginFromCard(
       );
     }
     const message = completeCard(d.chats, found);
+    d.browsers.completeHold(login.browserId, found.message.id);
     d.tellAgent(
       message.chatId,
       `The user logged in on ${login.site} (browser ${login.browserId}, now at ${page.url()}). Take a fresh snapshot and carry on.`,
@@ -97,6 +98,7 @@ function setNewPassword(
     );
     delete login.rejected;
     const message = completeCard(d.chats, found);
+    d.browsers.completeHold(login.browserId, found.message.id);
     d.tellAgent(
       message.chatId,
       `The new password is set on ${login.site} and saved in the vault as ${name} (browser ${login.browserId}, now at ${page.url()}). Take a fresh snapshot and carry on.`,

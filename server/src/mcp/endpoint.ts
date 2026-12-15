@@ -1,3 +1,4 @@
+import { BROWSER_RESTART_NOTE } from "../browser/restart-note.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, isInitializeRequest, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -39,6 +40,7 @@ export interface McpCallContext {
 }
 
 export interface ToolResult {
+  closedForMigration?: boolean;
   text: string;
   isError?: boolean;
   /** A picture for the agent (e.g. a browser screenshot). */
@@ -662,6 +664,7 @@ export class McpEndpoint {
       const result = (r: ToolResult) => ({
         content: [
           { type: "text" as const, text: r.text },
+          ...(r.closedForMigration ? [{ type: "text" as const, text: BROWSER_RESTART_NOTE }] : []),
           ...(r.image ? [{ type: "image" as const, data: r.image.data, mimeType: r.image.mimeType }] : []),
         ],
         isError: r.isError ?? false,

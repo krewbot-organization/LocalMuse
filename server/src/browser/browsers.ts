@@ -70,7 +70,10 @@ interface Open {
   /** A stop of the screencast in progress: a new start waits for it (Chromium refuses a second start). */
   stopping?: Promise<void>;
   /** Kept open until then: it waits on the user (a login or "show me" card, a queued approval). */
-  heldUntil?: number;
+  returnedUntil?: number;
+  /** A login, a handoff and several approvals can be pending together. */
+  holds?: Map<string, { until: number; pending?: () => boolean }>;
+
   /** A bot check the user is solving: the browser hands itself back once it's gone. */
   challenge?: string;
   /** The task is done, but the user was watching it: it closes when they stop. */
@@ -146,12 +149,13 @@ export interface BrowsersOptions {
   hiddenWindows?: boolean;
   /** The screen the browser is on, as video (a hosted server): watchers whose connection has a video track get it. */
   screenVideo?: ScreenVideo;
+  severeThrottle?: () => boolean;
   /**
    * A hosted assistant's browser machine (browser-machine.ts): asked once per session, when the engine starts, whether
    * this session runs there (an engine) or here (undefined); a session never moves. `local` wraps the engine
    * started here. It throws when the session may run neither there nor here (the action fails; the next one asks again).
    */
-  machine?: { open(): Promise<Engine | undefined>; local(engine: Engine): Engine };
+  machine?: { open(): Promise<Engine | undefined>; local(engine: Engine): Engine; shouldSwitch?(): boolean };
 }
 
 /**
@@ -174,6 +178,7 @@ export class Browsers {
   /** The engine shutting down after the last page closed; a new launch waits for it. */
   private stopping?: Promise<void>;
   private counter = 0;
+  private restartTurn?: string;
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly now: () => number;
 
@@ -291,6 +296,10 @@ export class Browsers {
   }
 
   async openPage(chatId: string, url: string): Promise<{ id: string; page: Tab }> {
+    // A user closing the last page and opening another can beat the next idle sweep.
+    // Reconsider placement now, but never interrupt another page or an open already in flight.
+    if (this.context && !this.open.size && !this.opening && this.engine !== "your-chrome" && this.o.machine?.shouldSwitch?.())
+      await this.stopIfUnused();
     if (this.open.size + this.opening >= this.max) {
       // All taken by other chats: no waiting (an engine cuts a tool call off after a minute), the person decides.
       throw new Error(
@@ -343,6 +352,58 @@ export class Browsers {
     return { id, page };
   }
 
+  /** Close at a completed tool call. Only the agent's next browser_open starts a new session. */
+  async closeForMigration(id: string, chatId: string, turnId: string, page: Tab, alone: () => boolean): Promise<boolean> {
+    const b = this.open.get(id);
+    const eligible = () =>
+      b &&
+      b.page === page &&
+      this.open.get(id) === b &&
+      b.chatId === chatId &&
+      this.restartTurn !== turnId &&
+      this.o.severeThrottle?.() &&
+      this.engine !== "your-chrome" &&
+      this.o.machine?.shouldSwitch?.() &&
+      this.open.size === 1 &&
+      !this.opening &&
+      alone() &&
+      !b.takenOver &&
+      !b.challenge &&
+      !b.cards?.length &&
+      !page.secretTyped &&
+      !this.held(b);
+    if (!eligible()) return false;
+    const url = page.url();
+    if (!/^https?:/.test(url)) return false;
+    // Leave interactive pages alone when closing would discard an edit.
+    const safe = await page
+      .evaluate(() => {
+        if (
+          document.readyState !== "complete" ||
+          document.querySelector(
+            "input[type=password], iframe, dialog[open], [role=dialog], [contenteditable]:not([contenteditable=false])",
+          )
+        )
+          return false;
+        for (const el of document.querySelectorAll("*")) {
+          if (el.shadowRoot) return false;
+          if (el instanceof HTMLInputElement && (el.checked !== el.defaultChecked || el.value !== el.defaultValue)) return false;
+          if (el instanceof HTMLTextAreaElement && el.value !== el.defaultValue) return false;
+          if (el instanceof HTMLSelectElement) {
+            const implicit = !el.multiple && el.size <= 1 && !Array.from(el.options).some((o) => o.defaultSelected);
+            if (implicit ? el.selectedIndex !== 0 : Array.from(el.options).some((o) => o.selected !== o.defaultSelected)) return false;
+          }
+        }
+        return true;
+      })
+      .catch(() => false);
+    if (!safe || page.url() !== url || !eligible()) return false;
+    this.restartTurn = turnId;
+    await this.close(id);
+    await this.stopIfUnused();
+    return true;
+  }
+
   /** The page behind a browser id, for the agent in that chat. Throws with a message for the agent. */
   forAgent(id: string, chatId: string): Tab {
     const b = this.open.get(id);
@@ -357,7 +418,7 @@ export class Browsers {
     if (b.takenOver) throw new Error(`The user is using browser ${id} right now. Wait until they hand it back; you'll be told.`);
     b.lastUsedAt = this.now();
     b.activeAt = this.now();
-    b.heldUntil = undefined;
+    b.returnedUntil = undefined;
     b.finished = false;
     return b.page;
   }
@@ -370,11 +431,20 @@ export class Browsers {
     return b.page;
   }
 
-  /** Keeps a page open past the idle timeout: it waits on the user. Released when the agent uses it next. */
-  hold(id: string, cardMessageId?: string): void {
+  private held(b: Open, now = this.now()): boolean {
+    if ((b.returnedUntil ?? 0) > now) return true;
+    if (!b.holds) return false;
+    for (const [key, h] of b.holds) {
+      if (h.until <= now || (h.pending && !h.pending())) b.holds.delete(key);
+    }
+    return b.holds.size > 0;
+  }
+
+  /** Reading the page doesn't resolve a login, handoff or pending approval. */
+  hold(id: string, cardMessageId?: string, key = cardMessageId ? "handoff" : "login", pending?: () => boolean): void {
     const b = this.open.get(id);
     if (!b) return;
-    b.heldUntil = this.now() + HOLD_MS;
+    (b.holds ??= new Map()).set(key, { until: this.now() + HOLD_MS, pending });
     if (cardMessageId) (b.cards ??= []).push(cardMessageId);
   }
 
@@ -391,10 +461,16 @@ export class Browsers {
     log.info("the agent kept a browser open", { id, chatId });
   }
 
-  /** Nothing waits on it any more (its card was skipped): it closes with the turn, unless the agent uses it. */
-  release(id: string): void {
+  completeHold(id: string, key: string): void {
     const b = this.open.get(id);
-    if (b) b.heldUntil = undefined;
+    const hold = b?.holds?.get(key);
+    if (!b || !hold) return;
+    b.returnedUntil = Math.max(b.returnedUntil ?? 0, hold.until);
+    this.release(id, key);
+  }
+
+  release(id: string, key = "login"): void {
+    this.open.get(id)?.holds?.delete(key);
   }
 
   get(id: string): BrowserInfo | undefined {
@@ -424,7 +500,7 @@ export class Browsers {
       if (b.chatId !== chatId) return false;
       const kept = b.keep !== undefined;
       b.keep = undefined;
-      return !kept && !b.takenOver && !b.challenge && (b.heldUntil ?? 0) <= now && !waitingOnUser(b.id);
+      return !kept && !b.takenOver && !b.challenge && !this.held(b, now) && !waitingOnUser(b.id);
     });
     // One the user is watching doesn't go blank under them: it closes when they stop watching.
     for (const b of done) if (watched(b)) b.finished = true;
@@ -436,7 +512,7 @@ export class Browsers {
   }
 
   private async closeIfFinished(b: Open): Promise<void> {
-    if (!b.finished || watched(b) || b.takenOver || b.challenge || (b.heldUntil ?? 0) > this.now()) return;
+    if (!b.finished || watched(b) || b.takenOver || b.challenge || this.held(b)) return;
     await this.close(b.id);
     await this.stopIfUnused();
   }
@@ -452,6 +528,10 @@ export class Browsers {
     if (!takenOver && b.takenOver && b.cards?.length) {
       this.o.onCardsDone?.(b.cards);
       b.cards = undefined;
+    }
+    if (!takenOver && b.takenOver) {
+      b.use = undefined;
+      this.completeHold(id, "handoff");
     }
     b.takenOver = takenOver;
     if (!takenOver) b.challenge = undefined;
@@ -587,7 +667,7 @@ export class Browsers {
     if (!b || b.challenge) return;
     b.challenge = vendor;
     b.takenOver = true;
-    b.heldUntil = this.now() + HOLD_MS;
+    this.hold(id, undefined, "handoff");
     this.publish(b);
     log.info("bot check: waiting on the user", { id, vendor, url: b.page.url() });
     await (this.o.reveal ?? (async (t: Tab) => reveal(t, (await this.context)?.pid)))(b.page).catch((err) =>
@@ -926,7 +1006,7 @@ export class Browsers {
     const cutoff = now - (this.o.idleMs ?? IDLE_MS);
     for (const b of [...this.open.values()]) {
       // A bot check nobody solved counts as taken over: it expires with its hold like any other wait.
-      const waiting = (b.takenOver && !b.challenge) || watched(b) || (b.heldUntil ?? 0) > now;
+      const waiting = (b.takenOver && !b.challenge) || watched(b) || this.held(b, now);
       if (b.lastUsedAt < cutoff && !waiting) {
         log.info("closing idle browser", { id: b.id });
         const unsolved = b.challenge ? this.info(b) : undefined;
@@ -944,9 +1024,10 @@ export class Browsers {
 
   /** No pages: let Chromium go (the profile keeps the cookies). */
   private async stopIfUnused(): Promise<void> {
-    const keep = await this.context?.then((e) => e.keepAlive).catch(() => false);
-    if (!this.open.size && !this.opening && this.context && !keep) {
-      const ctx = this.context;
+    const ctx = this.context;
+    if (!ctx) return;
+    const keep = await ctx.then((e) => e.keepAlive).catch(() => false);
+    if (!this.open.size && !this.opening && this.context === ctx && !keep) {
       this.context = undefined;
       log.info("stopping the browser engine");
       // A browser opened meanwhile waits for this: Chromium can't start on a profile that's still in use.
