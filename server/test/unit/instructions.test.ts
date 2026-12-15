@@ -87,6 +87,8 @@ test("the agent uses only KrewBot's browser for websites, never one of its own (
   const { dir, wiki } = await memory();
   const text = build(wiki, dir, { harness: false, runsOn: "hosted", sandboxed: false });
   expect(text).toContain("For sites, use the browser tools");
+  expect(text).toContain("A browser task can continue with a new tab ID");
+  expect(text).not.toMatch(/internal browser update|browser migration|closed the tab for migration/i);
   expect(text).toContain("Never start a browser of your own (Playwright, Puppeteer");
 });
 
