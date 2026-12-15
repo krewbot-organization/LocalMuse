@@ -266,7 +266,8 @@ struct ChatView: View {
             if let page = finished[w.id] {
                 guard page.closedAt >= w.startedAt, Self.hasPage(page.info.url) else { continue }
             } else {
-                guard !usedParent, let page = finished[chat], page.closedAt >= w.startedAt, Self.hasPage(page.info.url) else { continue }
+                guard !usedParent, let page = finished[chat], (page.info.openedAt ?? page.closedAt) >= w.startedAt,
+                      Self.hasPage(page.info.url) else { continue }
                 usedParent = true
             }
             result[m.id, default: []].append(w)
@@ -338,7 +339,7 @@ struct ChatView: View {
                                 ForEach(placed.unplaced) { browser in browserCard(browser) }
                             }
                             MessageView(session: session, message: message,
-                                        showsAvatar: Self.endsGroup(list, i),
+                                        endsGroup: Self.endsGroup(list, i),
                                         lively: message.id == lastAgentId,
                                         mood: mood(for: message, lastAgentId: lastAgentId, needsYou: needsYou),
                                         showsTyping: typing == .inMessage(message.id),
@@ -1042,7 +1043,7 @@ struct MessageView: View {
     @Environment(\.chatWidth) private var chatWidth
     let session: Session
     let message: Message
-    var showsAvatar = true
+    var endsGroup = true
     var lively = false
     var mood: MuseAvatar.Mood = .idle
     /// The typing dots after the message (a Thinking row once it has something): in a chat, only on its last message
@@ -1083,12 +1084,23 @@ struct MessageView: View {
         var acknowledgeAt: Int?
     }
 
-    static func placeCards(_ parts: [Part], browsers: [BrowserInfo], completed: Bool) -> CardPlacement {
+    static func placeCards(_ parts: [Part], browsers: [BrowserInfo], completed: Bool, endsGroup: Bool = true) -> CardPlacement {
         var result = CardPlacement()
         guard !browsers.isEmpty || completed else { return result }
-        let acknowledgment = parts.firstIndex {
-            if case .text(let text) = $0 { return !text.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        func meaningful(_ part: Part) -> Bool {
+            if case .text(let text) = part { return !text.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return true
+        }
+        let firstText = parts.firstIndex { part in
+            if case .text = part { return meaningful(part) }
             return false
+        }
+        // A single trailing line can be the answer. Keep it below both live and completed pages.
+        // If a separate reply follows, the launch message's text is still its acknowledgment.
+        let trailingAnswer = firstText == parts.lastIndex(where: meaningful)
+        func slot(_ start: Int, direct: Bool = false) -> Int {
+            if trailingAnswer && (endsGroup || direct) { return start }
+            return max(start, firstText ?? start)
         }
         var launch: Int?
         var firstUse: [String: Int] = [:]
@@ -1097,16 +1109,13 @@ struct MessageView: View {
             if launch == nil && ChatView.startsWorker(t) { launch = i }
             if let id = ChatView.usedBrowser(t), firstUse[id] == nil { firstUse[id] = i }
         }
-        if completed, let launch { result.completedAt = max(launch, acknowledgment ?? launch) }
+        if completed, let launch { result.completedAt = slot(launch) }
         for browser in browsers {
             guard let start = firstUse[browser.id] ?? launch else { continue }
-            // With a direct lookup and only a trailing answer, there is no opening acknowledgment.
-            let trailingAnswer = firstUse[browser.id] != nil && acknowledgment == parts.indices.last
-            let slot = trailingAnswer ? start : max(start, acknowledgment ?? start)
-            result.live[slot, default: []].append(browser)
+            result.live[slot(start, direct: firstUse[browser.id] != nil), default: []].append(browser)
         }
         // A preview can arrive before the first token. Show it immediately with one temporary line.
-        if acknowledgment == nil {
+        if firstText == nil {
             result.acknowledgeAt = (Array(result.live.keys) + [result.completedAt].compactMap { $0 }).min()
         }
         return result
@@ -1131,7 +1140,7 @@ struct MessageView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     let blocks = AgentBlock.blocks(message.parts)
                     let cards = Self.placeCards(message.parts, browsers: browsers,
-                                                completed: !completed.isEmpty)
+                                                completed: !completed.isEmpty, endsGroup: endsGroup)
                     let working = (showsTyping ?? true) && Self.working(message, textArriving: textArriving)
                     ForEach(blocks) { block in
                         switch block.kind {

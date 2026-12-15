@@ -72,6 +72,11 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(direct.live.count, 1)
         let summaryOnly = MessageView.placeCards([open, answer], browsers: pages, completed: false)
         XCTAssertEqual(summaryOnly.live[0]?.map(\.id), ["b1"], "The only text after a direct lookup is the answer")
+        for tool in [open, start] {
+            let onlyAnswer = MessageView.placeCards([tool, answer, .text(TextPart(text: "  "))], browsers: pages, completed: true)
+            XCTAssertEqual(onlyAnswer.live[0]?.first?.id, "b1")
+            if case .tool(let t) = tool, ChatView.startsWorker(t) { XCTAssertEqual(onlyAnswer.completedAt, 0) }
+        }
     }
 
     func testClosedWorkerPagesStayWithTheirOwnLaunchReply() {
@@ -95,6 +100,12 @@ final class UILogicTests: XCTestCase {
         let shared = ChatView.finishedByReply([launch(10), launch(20)], workers: workers, finished: ["chat": closed("chat", 32)])
         XCTAssertEqual(shared["20"]?.map(\.id), ["adidas"])
         XCTAssertNil(shared["10"])
+        var earlier = closed("chat", 32).info
+        earlier.openedAt = 13
+        let lateClose = FinishedBrowser(info: earlier, frame: nil, closedAt: 32)
+        let anchored = ChatView.finishedByReply([launch(10), launch(20)], workers: workers, finished: ["chat": lateClose])
+        XCTAssertEqual(anchored["10"]?.map(\.id), ["old"])
+        XCTAssertNil(anchored["20"])
         var blank = closed("nike", 30).info
         blank.url = "about:blank"
         let pagesWithNoNavigation = ["nike": FinishedBrowser(info: blank, frame: nil, closedAt: 30)]
@@ -680,7 +691,7 @@ final class UILogicTests: XCTestCase {
             let placed = ChatView.placeBrowsers([page], in: original + [next], workers: [worker])
             XCTAssertEqual(placed.after.keys.sorted(), ["a4"])
             XCTAssertTrue(placed.unplaced.isEmpty)
-            let inline = MessageView.placeCards(original[4].parts, browsers: placed.after["a4"] ?? [], completed: false)
+            let inline = MessageView.placeCards(original[4].parts, browsers: placed.after["a4"] ?? [], completed: false, endsGroup: false)
             XCTAssertEqual(inline.live[1]?.map(\.id), ["b1"])
             // A later tool explicitly targeting this page moves its one card.
             let reuse = m("a7", .agent, [open("7", "Opened browser b1.")])
