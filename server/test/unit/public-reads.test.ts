@@ -28,3 +28,10 @@ test("an archive timestamp must include a real date and clock time", () => {
   expect(allowed("20100601126000")).toBe(false);
   expect(allowed("20100230120000")).toBe(false);
 });
+
+test("numbered subjects require the whole phrase including the number", () => {
+  const request = "Compare AirPods 4 and Camera 12";
+  const allowed = (q: string) => publicSearchLink(new URL("https://research.invalid/?q=" + q), request);
+  for (const q of ["AirPods+4", "Camera+12"]) expect(allowed(q)).toBe(true);
+  for (const q of ["AirPods+5", "Camera+1", "12", "AirPods+4&extra=unknown"]) expect(allowed(q)).toBe(false);
+});

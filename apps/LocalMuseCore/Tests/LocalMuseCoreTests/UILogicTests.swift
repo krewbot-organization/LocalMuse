@@ -56,7 +56,7 @@ final class UILogicTests: XCTestCase {
         let early = MessageView.placeCards([start, .text(TextPart(text: "  "))], browsers: pages, completed: false)
         XCTAssertEqual(early.acknowledgeAt, 0)
         XCTAssertEqual(early.live[0]?.map(\.id), ["b1", "b2"])
-        for parts in [[start, ack, answer], [ack, start, answer], [start, ack, start]] {
+        for parts in [[start, ack, answer], [ack, start, answer]] {
             let live = MessageView.placeCards(parts, browsers: pages, completed: false)
             XCTAssertNil(live.acknowledgeAt)
             XCTAssertEqual(live.live[1]?.map(\.id), ["b1", "b2"])
@@ -72,6 +72,19 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(direct.live.count, 1)
         let summaryOnly = MessageView.placeCards([open, answer], browsers: pages, completed: false)
         XCTAssertEqual(summaryOnly.live[0]?.map(\.id), ["b1"], "The only text after a direct lookup is the answer")
+        let continuing = MessageView.placeCards([start, ack, start], browsers: pages, completed: true, endsGroup: false)
+        XCTAssertEqual(continuing.completedAt, 1)
+        XCTAssertEqual(continuing.live[1]?.first?.id, "b1")
+        for name in ["TaskOutput", "Read", "WebSearch", "Agent"] {
+            let hidden = Part.tool(ToolPart(toolCallId: "h", name: name, rawName: name, status: .done,
+                                            summary: "", input: nil, output: nil))
+            for tool in [open, start] {
+                let parts = [tool, answer, hidden, .text(TextPart(text: "  ")), hidden]
+                let cards = MessageView.placeCards(parts, browsers: pages, completed: true)
+                XCTAssertEqual(cards.live[0]?.first?.id, "b1", name)
+                if case .tool(let t) = tool, ChatView.startsWorker(t) { XCTAssertEqual(cards.completedAt, 0) }
+            }
+        }
         for tool in [open, start] {
             let onlyAnswer = MessageView.placeCards([tool, answer, .text(TextPart(text: "  "))], browsers: pages, completed: true)
             XCTAssertEqual(onlyAnswer.live[0]?.first?.id, "b1")
@@ -98,7 +111,7 @@ final class UILogicTests: XCTestCase {
         XCTAssertEqual(result["10"]?.map(\.id), ["old"])
         XCTAssertEqual(result["20"]?.map(\.id), ["adidas", "nike"])
         let shared = ChatView.finishedByReply([launch(10), launch(20)], workers: workers, finished: ["chat": closed("chat", 32)])
-        XCTAssertEqual(shared["20"]?.map(\.id), ["adidas"])
+        XCTAssertTrue(shared.isEmpty, "A close time alone cannot identify one of several workers")
         XCTAssertNil(shared["10"])
         var earlier = closed("chat", 32).info
         earlier.openedAt = 13
@@ -700,6 +713,31 @@ final class UILogicTests: XCTestCase {
         }
         // An engine using the main chat can reuse an id from an older server session.
         page.chatId = "c1"
+        let a = Worker(id: "A", title: "First", chatId: "c1", state: .running, startedAt: 12)
+        let b = Worker(id: "B", title: "Second", chatId: "c1", state: .running, startedAt: 21)
+        let history = original + [next]
+        var legacy = page
+        legacy.openedAt = nil
+        XCTAssertEqual(ChatView.placeBrowsers([legacy], in: history, workers: [a]).after.keys.sorted(), ["a4"])
+        var overlap = page
+        overlap.openedAt = 22
+        for pair in [[a, b], [b, a]] {
+            let ambiguous = ChatView.placeBrowsers([overlap], in: history, workers: pair)
+            XCTAssertEqual(ambiguous.unplaced.map(\.id), ["b1"])
+            var scoped = overlap
+            scoped.chatId = a.id
+            XCTAssertEqual(ChatView.placeBrowsers([scoped], in: history, workers: pair).after.keys.sorted(), ["a4"])
+            let done = pair.map { w in var x = w; x.state = .done; x.endedAt = 30; return x }
+            let closed = FinishedBrowser(info: overlap, frame: nil, closedAt: 40)
+            XCTAssertTrue(ChatView.finishedByReply(history, workers: done, finished: ["c1": closed]).isEmpty)
+            var direct = m("direct", .agent, [open("8", "Opened browser b1.")])
+            direct.createdAt = 31
+            var later = overlap
+            later.openedAt = 32
+            later.lastUsedAt = 35
+            let snapshot = FinishedBrowser(info: later, frame: nil, closedAt: 40)
+            XCTAssertTrue(ChatView.finishedByReply(history + [direct], workers: done, finished: ["c1": snapshot]).isEmpty)
+        }
         let shared = ChatView.placeBrowsers([page], in: original + [next])
         XCTAssertEqual(shared.after.keys.sorted(), ["a4"])
         XCTAssertEqual(ChatView.placeBrowsers([page], in: [next]).unplaced.map(\.id), ["b1"])

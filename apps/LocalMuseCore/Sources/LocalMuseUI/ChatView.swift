@@ -208,24 +208,58 @@ struct ChatView: View {
             .transition(.opacity)
     }
 
-    /// Keep a worker's page at its launch even after the worker finishes. A later explicit use wins.
-    /// For engines sharing the parent chat, the page's opening time excludes unrelated later launches.
+    /// Shared pages carry no worker ID. Only infer one when its lifetime is unambiguous.
+    /// On older servers a last-use timestamp can identify ongoing work but cannot date a closed page.
+    static func browserWorkers(_ page: BrowserInfo, workers: [Worker]) -> [Worker] {
+        if let scoped = workers.first(where: { $0.id == page.chatId }) { return [scoped] }
+        return workers.filter { w in
+            guard w.chatId == page.chatId, w.state != .waiting else { return false }
+            guard let opened = page.openedAt else { return w.state == .running && w.startedAt <= page.lastUsedAt }
+            return w.startedAt <= opened && (w.endedAt ?? .max) >= opened
+        }
+    }
+
+    /// Both live previews and finished snapshots use the same history. A later direct use
+    /// supersedes a launch. A shared page with competing owners stays outside their replies.
+    @MainActor private struct BrowserHistory {
+        let messages: [Message]
+        let launches: [Int]
+        let direct: [String: Int]
+
+        init(_ messages: [Message], ids: Set<String>) {
+            self.messages = messages
+            launches = messages.indices.filter { i in
+                messages[i].author == .agent && messages[i].parts.contains {
+                    if case .tool(let t) = $0 { ChatView.startsWorker(t) } else { false }
+                }
+            }
+            let index = Dictionary(messages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+            direct = BrowserOpenings.openers(ids, in: messages).compactMapValues { index[$0] }
+        }
+
+        func owner(_ page: BrowserInfo, workers: [Worker]) -> (reply: String, worker: Worker?)? {
+            let candidates = ChatView.browserWorkers(page, workers: workers)
+            let worker = candidates.count == 1 ? candidates.first : nil
+            let time = worker?.startedAt ?? page.openedAt ?? page.lastUsedAt
+            let launch = launches.last { messages[$0].createdAt <= time }
+            // Without worker records, only a stable open time can outrank a direct reference.
+            let fallback = candidates.isEmpty && !workers.contains { $0.chatId == page.chatId }
+            let canOverride = !candidates.isEmpty || (fallback && page.openedAt != nil)
+            if let use = direct[page.id], !canOverride || use >= (launch ?? 0) {
+                return (messages[use].id, nil)
+            }
+            guard let launch, worker != nil || fallback else { return nil }
+            return (messages[launch].id, worker)
+        }
+    }
+
     static func placeBrowsers(_ browsers: [BrowserInfo], in messages: [Message], workers: [Worker] = [])
         -> (after: [String: [BrowserInfo]], unplaced: [BrowserInfo]) {
         guard !browsers.isEmpty else { return ([:], []) }
-        let opener = BrowserOpenings.openers(Set(browsers.map(\.id)), in: messages)
-        let launches = workerLaunches(messages)
-        let index = Dictionary(messages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let history = BrowserHistory(messages, ids: Set(browsers.map(\.id)))
         var after: [String: [BrowserInfo]] = [:], unplaced: [BrowserInfo] = []
         for browser in browsers {
-            let direct = opener[browser.id].flatMap { index[$0] }
-            let worker = workers.first { $0.id == browser.chatId }
-            let origin = worker?.startedAt ?? browser.openedAt
-            let launch = launches.last { $0.createdAt <= (origin ?? browser.lastUsedAt) }
-            let start = launch.flatMap { index[$0.id] }
-            // Older servers only have a mutable last-use time. It cannot outweigh an explicit use.
-            let owner = origin == nil ? direct ?? start : [direct, start].compactMap { $0 }.max()
-            if let owner { after[messages[owner].id, default: []].append(browser) }
+            if let owner = history.owner(browser, workers: workers) { after[owner.reply, default: []].append(browser) }
             else { unplaced.append(browser) }
         }
         return (after, unplaced)
@@ -260,30 +294,18 @@ struct ChatView: View {
         return String(input[r].dropFirst(#""browser":""#.count).dropLast())
     }
 
-    private static func workerLaunches(_ messages: [Message]) -> [Message] {
-        messages.filter { m in
-            m.author == .agent && m.parts.contains { if case .tool(let t) = $0 { startsWorker(t) } else { false } }
-        }
-    }
-
     /// Closed pages belong to the browsing chat, which can be a child of the visible chat.
     /// Bind each to one launch reply, even when several searches reuse a browser id.
     static func finishedByReply(_ messages: [Message], workers: [Worker], finished: [String: FinishedBrowser])
         -> [String: [Worker]] {
         guard !finished.isEmpty, let chat = messages.first?.chatId else { return [:] }
-        let launches = workerLaunches(messages)
+        let mine = workers.filter { $0.chatId == chat }
+        let history = BrowserHistory(messages, ids: Set(finished.values.map { $0.info.id }))
         var result: [String: [Worker]] = [:]
-        var usedParent = false
-        for w in workers.filter({ $0.chatId == chat && $0.state == .done }).sorted(by: { $0.startedAt > $1.startedAt }) {
-            guard let m = launches.last(where: { $0.createdAt <= w.startedAt }) else { continue }
-            if let page = finished[w.id] {
-                guard page.closedAt >= w.startedAt, Self.hasPage(page.info.url) else { continue }
-            } else {
-                guard !usedParent, let page = finished[chat], (page.info.openedAt ?? page.closedAt) >= w.startedAt,
-                      Self.hasPage(page.info.url) else { continue }
-                usedParent = true
-            }
-            result[m.id, default: []].append(w)
+        for w in mine.filter({ $0.state == .done }).sorted(by: { $0.startedAt > $1.startedAt }) {
+            guard let page = finished[w.id] ?? finished[chat], page.closedAt >= w.startedAt, hasPage(page.info.url),
+                  let owner = history.owner(page.info, workers: mine), owner.worker?.id == w.id else { continue }
+            result[owner.reply, default: []].append(w)
         }
         return result
     }
@@ -1083,12 +1105,9 @@ struct MessageView: View {
     /// The running worker browsing in `browser`: its own, or (a worker browses as its chat) the chat's latest
     /// running one when no step of this reply used it.
     private func workerBrowsing(_ browser: BrowserInfo) -> Worker? {
-        if let w = session.workers.first(where: { $0.id == browser.chatId }) { return w.unended ? w : nil }
-        let used = message.parts.contains { if case .tool(let u) = $0 { ChatView.usedBrowser(u) == browser.id } else { false } }
-        return used ? nil : session.workers.first {
-            $0.chatId == message.chatId && $0.state == .running &&
-                $0.startedAt >= message.createdAt && $0.startedAt <= (browser.openedAt ?? browser.lastUsedAt)
-        }
+        let candidates = ChatView.browserWorkers(browser, workers: session.workers)
+        guard candidates.count == 1, let worker = candidates.first, worker.unended else { return nil }
+        return worker.id == browser.chatId || worker.startedAt >= message.createdAt ? worker : nil
     }
 
     var completed: [Worker] = []
@@ -1105,6 +1124,7 @@ struct MessageView: View {
         guard !browsers.isEmpty || completed else { return result }
         func meaningful(_ part: Part) -> Bool {
             if case .text(let text) = part { return !text.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if case .tool(let tool) = part { return !AgentBlock.folds(tool) }
             return true
         }
         let firstText = parts.firstIndex { part in

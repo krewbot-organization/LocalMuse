@@ -29,6 +29,8 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         const before = new Set((await pending()).map((a) => a.id));
         t.fake.reset();
         t.fake.searchResults = () => [
+          { title: "Companies: Lumina and Orbit", url: "https://directory.invalid/companies" },
+          { title: "Headphones", url: "https://store.invalid/headphones-4/" },
           { title: "Airbnb", url: "https://airbnb.com/" },
           { title: "Stripe", url: "https://www.stripe.com/" },
           { title: "Example", url: "https://reference.invalid/wiki/Example,_Inc." },
@@ -39,6 +41,13 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         return (await pending()).filter((a) => !before.has(a.id));
       }
       try {
+        const topic = wiki.replace("Airbnb", "Lumina");
+        expect(await run([search, read(topic), read("/find?q=Headphones+4")])).toHaveLength(0);
+        expect(hits).toEqual(["/article", "/find"]);
+        for (const unknown of [topic, archive.replace("stripe.com", "lumina.com"), "/find?q=Headphones+5"]) {
+          expect(await run([...(unknown === topic ? [] : [search]), read(unknown)])).toHaveLength(1);
+          expect(hits).toEqual([]);
+        }
         const cards = await run([search, read(wiki), read(archive)]);
         expect({ hits, cards: cards.map((a) => a.kind) }).toEqual({ hits: ["/article", "/archive"], cards: [] });
         const article = "/article?action=query&titles=Segment&prop=extracts&format=json&formatversion=2";

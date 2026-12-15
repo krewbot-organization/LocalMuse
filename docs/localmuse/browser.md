@@ -39,7 +39,12 @@ back a page or refreshing its picture leaves the card in place.
 
 The client matches the owning worker's start time to its launch reply. For pages
 shared with the parent chat, the server supplies a stable opening time. Older
-servers have only the last use time. If the origin is outside loaded history,
+servers have only the last use time, so only a single running worker can
+supersede an earlier direct reference on those servers. If multiple workers
+could own a shared page, show the live preview without a worker label and
+omit the worker snapshot on close. A direct chat page also gets no worker
+snapshot. Folded steps and whitespace after an answer never move the card
+below it. If the origin is outside loaded history,
 keep the page reachable before the trailing assistant reply so the answer stays
 last. See the [placement model](../../verification/models/browser_placement.py)
 and [chat tests](../../apps/LocalMuseCore/Tests/LocalMuseCoreTests/UILogicTests.swift).

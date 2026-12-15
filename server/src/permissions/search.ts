@@ -65,8 +65,9 @@ export function publicSearchLink(url: URL, request: string, terms?: ReadonlySet<
     return url.protocol === "https:" && !url.port && namedSites(request).some((name) => name.replace(/^www\./, "") === host);
   }
   if (!/^(q|query|search|text|page|titles?)$/i.test(key)) return false;
+  if (/^(page|titles?)$/i.test(key) && terms?.has("article:" + subject)) return true;
   if (terms?.has(subject.replace(/[_-]/g, " "))) return true;
-  if (!/^[\p{L}]+(?: [\p{L}]+){0,15}$/u.test(value)) return false;
+  if (!/^[\p{L}]+(?: [\p{L}]+){0,15}(?: \d{1,3})?$/u.test(value)) return false;
   if (!request || url.protocol !== "https:" || url.port) return false;
   const words = (s: string) =>
     s

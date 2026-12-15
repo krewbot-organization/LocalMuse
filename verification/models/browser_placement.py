@@ -3,7 +3,7 @@ Assume loaded history, ordered timestamps and atomic notifications. A worker
 owns the page even when another worker starts before the first page opens.
 Card rendering and identity recovery are separately tested in Swift.
 """
-from itertools import permutations
+from itertools import permutations, product
 
 
 def check(place):
@@ -34,3 +34,31 @@ assert check(lambda direct, launches, active: direct if direct is not None else 
 assert not check(lambda direct, launches, active: direct if direct is not None else 0 if active else None)
 assert not check(lambda direct, launches, active: direct if direct is not None else launches[-1])
 assert not check(lambda direct, launches, active: 0)
+
+# Bound the projection to one page, an optional acknowledgment, one answer,
+# and up to two hidden steps. A closed ambiguous page has no worker snapshot.
+def project(choices, scoped, closed, parts, guess=False, count_hidden=False):
+    owner = scoped or (choices[-1] if guess or len(choices) == 1 else None)
+    visible = [part for part in parts if part != "step"]
+    if owner or not closed:
+        sequence = parts if count_hidden else visible
+        visible.insert(0 if len(sequence) == 1 else 1, "page")
+    return owner, visible
+
+
+def check_projection(**options):
+    for hidden, scoped, overlap, closed, ack in product(range(3), *[(False, True)] * 4):
+        choices = ["A", "B"] if overlap else ["A"]
+        prefix = ["ack"] if ack else []
+        parts = prefix + ["answer"] + ["step"] * hidden
+        owner, visible = project(choices, "A" if scoped else None, closed, parts, **options)
+        expected = "A" if scoped or not overlap else None
+        card = [] if closed and not expected else ["page"]
+        if owner != expected or visible != prefix + card + ["answer"]:
+            return False
+    return True
+
+
+assert check_projection()
+assert not check_projection(guess=True)
+assert not check_projection(count_hidden=True)

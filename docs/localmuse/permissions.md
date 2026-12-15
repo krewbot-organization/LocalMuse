@@ -22,7 +22,9 @@ Private details require a one-time decision even on the first call, including on
 Explicit browser open and navigation use the same private-query check before login handling.
 
 A public search result in this engine turn supplies evidence for a follow-up lookup of its host or
-leading name or article slug. An explicit domain or a single plain phrase from the originating request also qualifies over HTTPS. Only
+leading name or article slug. A whole word in a result title supports an article lookup only.
+It cannot establish a domain. A phrase may end with a short model number, which must match exactly.
+An explicit domain or a single plain phrase from the originating request also qualifies over HTTPS. Only
 recognized read controls and valid calendar dates in date fields may accompany the subject.
 A fixed loop over literal domains is checked as a batch. All subjects must qualify. This avoids
 asking about every parameter without assuming all GETs are public or trusting a model's label.
