@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.27](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.26...v1.2.27) (2026-12-15)
+
+
+### Bug Fixes
+
+* **browser:** keep hosted passkey prompts from blocking clicks and typing ([#191](https://github.com/krewbot-organization/LocalMuse/issues/191)) ([cca43bf](https://github.com/krewbot-organization/LocalMuse/commit/cca43bf6e2212ad95406a2d50adf86cece8650e2))
+* put the device usage choice beside conversation sharing during setup ([#198](https://github.com/krewbot-organization/LocalMuse/issues/198)) ([e540df2](https://github.com/krewbot-organization/LocalMuse/commit/e540df2a762d7340c2e7dbad4fb4c33afa5264f2))
+
 ## [1.2.26](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.25...v1.2.26) (2026-12-15)
 
 
