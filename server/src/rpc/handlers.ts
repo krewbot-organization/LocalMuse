@@ -417,6 +417,10 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
   r.on("push.test", () => s.push.test());
+  r.on("relay.usagePass", ({ digest }, { device }) => {
+    if (!device.isHost && !s.devices.didOf(device.id)) throw RpcError.forbidden("Relay enrollment required");
+    return s.relay.usagePass(digest);
+  });
   r.on("relay.status", () => s.relay.status());
   // The KrewBot account (the cloud's protocol): a hosted assistant's, read on the host (and by krewbot
   // account status). Self-hosted assistants aren't on an account.

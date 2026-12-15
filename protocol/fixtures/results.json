@@ -891,6 +891,9 @@
     ],
     "removed": 1
   },
+  "relay.usagePass": {
+    "pass": "1800000000.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
   "relay.status": {
     "url": "wss://relay.example.com",
     "aid": "kS3hzTtvdWHqx_zO5UqrmbfwtLRPrnhKnVpPAFh7vyc",

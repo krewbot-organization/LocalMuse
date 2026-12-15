@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEVICECHECK_TOOL } from "../../src/mac/mac-bridge.ts";
 import { ATTEST_SECRET, BANNED_KEY, RETRY_KEY, attestClaims } from "../../src/relay/attest.ts";
-import { generateIdentity } from "../../src/relay/signed.ts";
+import { generateIdentity, verify } from "../../src/relay/signed.ts";
 import { kvGet } from "../../src/db/database.ts";
 import { startTestServer, type TestServer } from "../support/harness.ts";
 import { standInRelay } from "../support/stand-in-relay.ts";
@@ -53,6 +53,42 @@ const forgetWaits = (t: TestServer) => t.app.services.db.query("DELETE FROM kv W
 const waitOver = (t: TestServer) =>
   t.app.services.db.query("UPDATE kv SET value = json_set(value, '$.at', 0) WHERE key = 'relay.attestRetry'").run();
 const status = (t: TestServer) => t.host.call("relay.status", {});
+
+test("usage authorization sends the issuer only a signed digest and relay credentials, never a client profile", async () => {
+  const digest = "a".repeat(64),
+    pass = "1800000000." + "b".repeat(64);
+  let seen: Request | undefined;
+  const issuer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      seen = new Request(req.url, { headers: req.headers, method: req.method, body: req.body });
+      return Response.json({ pass });
+    },
+  });
+  const t = await startTestServer({ relayUrl: relay.url, telemetryUrl: issuer.url.origin });
+  try {
+    await expect(t.host.call("relay.usagePass", { digest })).rejects.toThrow();
+    expect(seen).toBeUndefined();
+    publishedMac(t);
+    await t.app.services.attestation.ensure();
+    await until("registered", () => !!t.app.services.attestation.current());
+    await expect(t.host.call("relay.usagePass", { digest: "invalid" })).rejects.toThrow();
+    expect(await t.host.call("relay.usagePass", { digest })).toEqual({ pass });
+    const request = seen as unknown as Request;
+    expect(new URL(request.url).pathname).toBe("/v1/usage-pass");
+    expect(request.body).toBeNull();
+    const aid = (await status(t)).aid;
+    expect(request.headers.get("LM-Aid")).toBe(aid);
+    expect(request.headers.get("LM-Attest")).toBe(t.app.services.attestation.current()!);
+    const { claims } = await verify("lm-usage", request.headers.get("LM-Usage")!, { id: aid, now: nowS(), maxAgeSeconds: 60 });
+    expect(Object.keys(claims).sort()).toEqual(["aid", "digest", "iat"]);
+    expect(claims.digest).toBe(digest);
+  } finally {
+    issuer.stop(true);
+    await t.stop();
+  }
+}, 30000);
 
 describe("a published Mac's server: joins the relay by itself", () => {
   let t: TestServer;

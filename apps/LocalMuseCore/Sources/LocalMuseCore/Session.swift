@@ -1574,6 +1574,7 @@ public final class Session {
             workers.removeAll { $0.id == id }
         case .messageUpserted(let m):
             outboxSaw(m)
+            usageResponse(m)
             upsert(m)
         case .partDelta(let chatId, let messageId, let partIndex, let offset, let text):
             guard var list = messages[chatId], let i = list.firstIndex(where: { $0.id == messageId }),
@@ -1902,7 +1903,9 @@ public final class Session {
 
     @discardableResult
     public func send(_ text: String, in chatId: String, attachments: [Attachment] = [], clientMsgId: String? = nil, onCall: Bool = false) async throws -> Message {
-        try await conn().send(chatId, text: text, attachmentIds: attachments.map(\.id), clientMsgId: clientMsgId, via: onCall ? "call" : nil)
+        let message = try await conn().send(chatId, text: text, attachmentIds: attachments.map(\.id), clientMsgId: clientMsgId, via: onCall ? "call" : nil)
+        usageSent(message)
+        return message
     }
 
     /// `progress`: how far it's got, 0 to 1 (from any thread). A busy assistant (429) is asked again; a dropped
@@ -1942,7 +1945,11 @@ public final class Session {
         }
     }
 
-    public func createChat(title: String? = nil) async throws -> Chat { try await conn().createChat(title: title) }
+    public func createChat(title: String? = nil) async throws -> Chat {
+        let chat = try await conn().createChat(title: title)
+        usageChat(chat.id, created: true)
+        return chat
+    }
     public func rename(_ chatId: String, to title: String) async throws { _ = try await conn().renameChat(chatId, title: title) }
     public func archive(_ chatId: String, _ archived: Bool = true) async throws { _ = try await conn().archiveChat(chatId, archived: archived) }
     public func delete(_ chatId: String) async throws { try await conn().deleteChat(chatId) }

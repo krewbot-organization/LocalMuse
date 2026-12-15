@@ -38,6 +38,7 @@ targets:
       path: Mac/Info.plist
       properties:
         CFBundleDisplayName: KrewBot
+        ClientUsageURL: $(KREWBOT_CLIENT_USAGE_URL)
         # From the build settings, so a release sets them (.github/workflows/release.yml, docs/releasing.md).
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -127,6 +128,7 @@ targets:
       path: iOS/Info.plist
       properties:
         CFBundleDisplayName: KrewBot
+        ClientUsageURL: $(KREWBOT_CLIENT_USAGE_URL)
         # As the Mac's: without them XcodeGen writes 1.0 (1), what every TestFlight build said (QA 2026-11-28).
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)

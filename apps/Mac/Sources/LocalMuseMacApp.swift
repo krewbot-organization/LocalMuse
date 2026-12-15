@@ -247,6 +247,7 @@ final class AppModel {
         server.erasedWithoutOwnProcess()
         guard assistants.isEmpty else { return }
         // Only the app's own items: the server keeps its relay key (and erases its other secrets) in the same service.
+        ClientUsage.shared.resetDevice()
         CredentialStore.deleteAll()
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
         AppMode.saved = .host
@@ -487,6 +488,7 @@ struct LocalMuseMacApp: App {
                 .id(model.session?.credentials.serverId)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .clientUsage(model.session)
             .environment(\.museAssistants, model.assistants)
             // Adding another assistant: the others (and this Mac's own) stay.
             .sheet(isPresented: $model.adding) {

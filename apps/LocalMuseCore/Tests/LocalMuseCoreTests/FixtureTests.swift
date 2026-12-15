@@ -481,6 +481,7 @@ final class FixtureTests: XCTestCase {
             "tailscale.status": decode(TailscaleState.self),
             "tailscale.login": decode(TailscaleState.self),
             "tailscale.setEnabled": decode(TailscaleState.self),
+            "relay.usagePass": decode(UsagePassResult.self),
             "relay.status": decode(RelayStatus.self),
             "relay.registerDevice": decode(RelayStatus.self),
             "account.status": decode(AssistantAccount.self),

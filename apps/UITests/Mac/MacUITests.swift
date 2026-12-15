@@ -15,6 +15,39 @@ final class MacUITests: XCTestCase {
         app = try launchApp()
     }
 
+    func testUsagePrivacy() {
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_USAGE"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.staticTexts["App usage privacy"].waitForExistence(timeout: 20))
+        attachSettled(app.windows.firstMatch, "usage-notice")
+        app.buttons["Turn off"].firstMatch.click()
+        app.waitUntilGone("App usage privacy")
+        open("Settings")
+        settingsCategory("privacy")
+        let toggle = app.descendants(matching: .any)["privacy.clientUsage"].firstMatch
+        for _ in 0..<8 {
+            if toggle.exists && toggle.isHittable { break }
+            app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: -350)
+        }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        func assertSharing(_ enabled: Bool) {
+            let state = NSPredicate { _, _ in
+                guard let value = toggle.value else { return false }
+                return String(describing: value) == (enabled ? "1" : "0")
+            }
+            let check = XCTNSPredicateExpectation(predicate: state, object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [check], timeout: 5), .completed)
+        }
+        assertSharing(false)
+        toggle.click()
+        assertSharing(true)
+        attachSettled(app.windows.firstMatch, "usage-on")
+        toggle.click()
+        assertSharing(false)
+        attachSettled(app.windows.firstMatch, "usage-off")
+    }
+
     override func tearDown() {
         if let app {
             let capture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())

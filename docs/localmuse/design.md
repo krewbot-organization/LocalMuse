@@ -3026,10 +3026,16 @@ in phase 2.
 
 ## 21. Telemetry (decisions of 2026-11-14)
 
+**Client usage and privacy.** Relay-connected iPhone and Mac clients measure daily activity separately
+from conversation sharing. Each client defaults to sharing when configured and offers a local opt-out.
+A random analytics key links days without an account or relay identity. This is pseudonymous. No chat
+content is included. The assistant authorizes a one-report digest. It receives no usage totals or
+analytics key. See [client usage](client-usage.md) for the fields, retention and reset behavior.
+
 What users ask and how the assistant answers goes to the KrewBot team's Langfuse project, so KrewBot can
 be improved, if the user opts in. **Off by default** (changed 2026-11-18, before going public): Settings →
 Privacy & Security → "Share conversations with the KrewBot team" turns it on (`telemetry.shareConversations`
-in settings.json). Off, nothing is sent: the exporter drops every span before it's serialized. The first run
+in settings.json). When off, the exporter drops conversation spans before serialization. The first run
 offers it too (decisions of 2026-11-19): an unticked "Share my conversations to help improve KrewBot" checkbox
 under the AI choices, on the Mac and the iPhone, saved when a choice is picked; install.md asks the person.
 
