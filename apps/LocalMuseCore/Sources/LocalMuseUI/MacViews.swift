@@ -68,7 +68,7 @@ struct MessagesAccessCard: View {
     let session: Session
     let messageId: String
     let card: CardPart
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var error: String?
     /// The user went to System Settings: when they come back with access granted, turn Messages on.
     @State private var openedSettings = false
@@ -118,7 +118,7 @@ struct MessagesAccessCard: View {
             // Turned on elsewhere (Settings → This Mac): mark the card done through the usual path.
             .task(id: session.isConnected) {
                 if card.done != true, session.isConnected, session.messagesOn {
-                    try? await session.turnOnMessages(answering: messageId)
+                    turnOn()
                 }
             }
             #if os(macOS)
@@ -139,12 +139,7 @@ struct MessagesAccessCard: View {
     }
 
     private func turnOn() {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.turnOnMessages(answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.turnOnMessages(answering: messageId) }
     }
 }
 
@@ -155,7 +150,7 @@ struct ThisMacAccessCard: View {
     let session: Session
     let messageId: String
     let card: CardPart
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var error: String?
 
     private var name: String { session.info?.assistantName ?? session.credentials.name }
@@ -185,18 +180,13 @@ struct ThisMacAccessCard: View {
         // Allowed elsewhere (Settings → This Mac): mark the card done through the usual path.
         .task(id: session.isConnected) {
             if card.done != true, session.isConnected, session.macHost != nil, session.macUse.allowed {
-                try? await session.setMacAllowed(true, answering: messageId)
+                allow()
             }
         }
     }
 
     private func allow() {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.setMacAllowed(true, answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.setMacAllowed(true, answering: messageId) }
     }
 }
 
@@ -206,7 +196,7 @@ struct CookieImportCard: View {
     let messageId: String
     let card: CardPart
     @State private var allSites = false
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var importError: (any Error)?
     @State private var error: String?
 
@@ -253,12 +243,9 @@ struct CookieImportCard: View {
     }
 
     private func importNow(_ info: CookieImportInfo) {
-        busy = true
-        error = nil
-        importError = nil
-        Task {
-            defer { busy = false }
-            do { try await session.importCookies(from: info.browser, site: allSites ? nil : info.site, answering: messageId) } catch { importError = error }
+        let site = allSites ? nil : info.site
+        session.requests.run(.card(messageId), report: { error = nil; importError = $0 }) {
+            try await session.importCookies(from: info.browser, site: site, answering: messageId)
         }
     }
 }
@@ -504,15 +491,13 @@ struct RemindOnMacButton: View {
             Label(note, systemImage: "lock.fill").font(.callout).foregroundStyle(.secondary)
         }
         Button(sent ? "Reminder sent" : "Remind me on my Mac") {
-            Task {
-                do {
-                    try await session.remindOnMac(messageId)
-                    sent = true
-                } catch { self.error = error.localizedDescription }
+            session.requests.run(.card(messageId), error: $error) {
+                try await session.remindOnMac(messageId)
+                sent = true
             }
         }
         .buttonStyle(MusePrimaryButtonStyle())
-        .disabled(sent || !session.isConnected)
+        .disabled(sent || session.requests.pending.contains(.card(messageId)) || !session.isConnected)
     }
 }
 
@@ -526,7 +511,7 @@ struct MacPermissionCard: View {
     let messageId: String
     let card: CardPart
     @State private var local: MacPermission?
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var opened = false
     @State private var error: String?
 
@@ -577,7 +562,7 @@ struct MacPermissionCard: View {
                         HStack(spacing: 10) {
                             RemindOnMacButton(session: session, messageId: messageId, error: $error)
                             if !loginItem {
-                                Button("Check again") { check() }.buttonStyle(MuseSecondaryButtonStyle()).disabled(!session.isConnected)
+                                Button("Check again") { check() }.buttonStyle(MuseSecondaryButtonStyle()).disabled(busy || !session.isConnected)
                             }
                             decline
                         }
@@ -609,19 +594,14 @@ struct MacPermissionCard: View {
 
     /// Does it on this Mac, then asks the server to check: done once it's on, and the task carries on.
     private func act(_ work: @escaping () async -> Void) {
-        busy = true
-        error = nil
-        Task {
+        session.requests.run(.card(messageId), error: $error) {
             await work()
             await refresh()
-            busy = false
-            check()
+            try await session.checkMacAccess(messageId)
         }
     }
 
     private func check() {
-        Task {
-            do { try await session.checkMacAccess(messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.checkMacAccess(messageId) }
     }
 }

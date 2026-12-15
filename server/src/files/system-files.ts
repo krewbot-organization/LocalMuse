@@ -97,7 +97,7 @@ export class SystemFiles {
   }
 
   /** Deletes a file (not a folder). The memory folder's pages are the assistant's to forget (memory_forget). */
-  async delete(path: string): Promise<void> {
+  async delete(path: string): Promise<string> {
     // Not through a symlink (deleting the link's target), and memory/ judged on the path as resolved (on the Mac's
     // case-insensitive disk `Memory/USER.md` is memory/USER.md).
     const root = await realpath(this.d.root);
@@ -107,6 +107,7 @@ export class SystemFiles {
       throw new RpcError(-32602, "Memory pages are removed by asking your assistant to forget what's on them");
     if (!(await lstat(file)).isFile()) throw new RpcError(-32602, `${path} isn't a file`);
     await unlink(file);
+    return rel;
   }
 
   /** The memory page behind a file in memory/, if it is one. */

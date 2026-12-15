@@ -124,6 +124,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.turns.forget(chatId);
     // Its cards and its workers' go too, as a stopped worker's do: no reminders, nothing left to approve.
     for (const id of s.chats.delete(chatId)) s.approvals.expire("its chat was deleted", () => true, id);
+    s.schedules.chatDeleted(chatId);
     return { ok: true as const };
   });
   r.on("chats.startFresh", async () => {
@@ -1141,7 +1142,7 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("files.get", ({ path }) => files.get(path));
   r.on("files.set", ({ path, text, modifiedAt, revision }) => files.set(path, text, modifiedAt, revision));
   r.on("files.delete", async ({ path }) => {
-    await files.delete(path);
+    s.spaces.fileDeleted(await files.delete(path));
     return { ok: true };
   });
 

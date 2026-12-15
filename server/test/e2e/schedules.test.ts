@@ -3,7 +3,7 @@ import type { EventEnvelope } from "../../src/protocol/events.ts";
 import type { Schedule } from "../../src/protocol/models.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
 import { until } from "../support/wait.ts";
-import { chatHeldOpen, startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { chatHeldOpen, REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 const NY = "America/New_York";
 let now: number;
@@ -457,3 +457,40 @@ test("a scheduled run the last start cut off goes at the next start, unseen; its
     rmSync(join(home, ".."), { recursive: true, force: true });
   }
 }, 60_000);
+
+test("restarting during the report window delivers the result without repeating the task", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = mkdtempSync(join(tmpdir(), "schedule-delivery-"));
+  let server = await startTestServer({ home, clock: () => now, resultWindowMs: 2000 });
+  try {
+    await server.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const s = server.app.services.schedules.create({
+      title: "Inventory",
+      chatId: server.mainChatId,
+      kind: "task",
+      prompt: "Count apples",
+      when: { at: "2026-11-06T10:01" },
+      timeZone: NY,
+    });
+    server.fake.enqueueWorker({ text: "Seven apples.\nResult: seven\nTell the user: yes" });
+    now += 60_000;
+    const run = server.app.services.schedules.tick();
+    await until("accepted report", () => server.app.services.chats.pendingReports().length === 1);
+    expect(server.app.services.schedules.list().some((item) => item.id === s.id)).toBe(false);
+    await server.stop();
+    server = await startTestServer({ home, clock: () => now, resultWindowMs: 30 });
+    server.fake.enqueue({ text: "Seven apples." });
+    const alert = server.host.waitFor((e) => e.type === "alert" && e.title === "Inventory", 10_000);
+    const schedules = server.app.services.schedules;
+    await Promise.all([run, schedules.resumeOwed(), schedules.resumeOwed(), alert]);
+    expect(server.fake.mainRequests).toHaveLength(1);
+    expect(server.fake.mainRequests[0]!.lastUser).toContain("Seven apples.");
+    expect(server.fake.workerRequests).toHaveLength(0);
+    expect(server.app.services.chats.pendingReports()).toHaveLength(0);
+  } finally {
+    await server.stop();
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 30_000);

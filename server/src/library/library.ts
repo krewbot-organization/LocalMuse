@@ -93,7 +93,7 @@ export class Library {
   private workspaceItems(): LibraryItem[] {
     const out: LibraryItem[] = [];
     const walk = (dir: string, depth: number) => {
-      if (depth > 6 || out.length >= MAX_ITEMS) return;
+      if (depth > 6) return;
       let entries;
       try {
         entries = readdirSync(dir, { withFileTypes: true });

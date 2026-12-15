@@ -74,3 +74,14 @@ test("the shortest gap between runs of a recurring schedule (the hosted 15-minut
   expect(shortestGapMs({ cron: "0 9 * * *" }, "Europe/Rome", at)).toBe(86_400_000);
   expect(shortestGapMs({ at: "2026-11-20T09:00" }, "UTC", at)).toBeUndefined();
 });
+
+test("midnight still fires on the Monday after the spring clock change", () => {
+  const zone = "America/New_York";
+  expect(nextCron("0 0 * * 1", localToInstant("2027-03-08T00:00", zone), zone)).toBe(localToInstant("2027-03-15T00:00", zone));
+});
+
+test("calendar overflow is not a daylight-saving gap", () => {
+  expect(validateWhen({ at: "2027-02-29T09:00" }, "UTC")).toBeDefined();
+  expect(validateWhen({ at: "2028-02-29T09:00" }, "UTC")).toBeUndefined();
+  expect(validateWhen({ at: "2027-02-28T24:00" }, "UTC")).toBeDefined();
+});

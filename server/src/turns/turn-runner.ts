@@ -377,7 +377,7 @@ export class TurnRunner {
     }
     if (text.trim()) parts.push({ type: "text", text });
     if (!parts.length) throw new Error("Empty message");
-    const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId, asker, idea?.id);
+    const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId, asker, idea?.id, idea?.brief);
     const notes = this.env.userMessageAccepted(chatId, asker, idea?.brief);
     if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
     if (platform) this.env.sawPlatform?.(platform, asker);
@@ -562,7 +562,7 @@ export class TurnRunner {
     for (const chatId of this.chats.chatsByActivity()) {
       // Each of the person's runs as its sender (security #15); one sent before senders were kept, as the chat's
       // last, but only with no guests here. Null: it can't run (that, with guests; or a guest no longer here).
-      const left = this.chats.unansweredMessages(chatId).map(({ message, sender, askedAgain }) => {
+      const left = this.chats.unansweredMessages(chatId).map(({ message, sender, askedAgain, ideaBrief }) => {
         // KrewBot's note: its person's (one of no one's, as today's chat); a removed guest's doesn't run.
         const asker =
           sender === undefined
@@ -574,7 +574,7 @@ export class TurnRunner {
             : sender === "" || guests.includes(sender)
               ? sender
               : null;
-        return { message, asker, askedAgain };
+        return { message, asker, askedAgain, ideaBrief };
       });
       if (!left.length) continue;
       type Left = (typeof left)[number];
@@ -594,9 +594,15 @@ export class TurnRunner {
       }
       const items: QueueItem[] = left
         .filter((l) => (l.message.author === "user" ? runs(l) : recent(l) && l.asker !== null))
-        .map(({ message, asker }) =>
+        .map(({ message, asker, ideaBrief }) =>
           message.author === "user"
-            ? { kind: "user", message, asker: asker ?? "", resumed: true }
+            ? {
+                kind: "user",
+                message,
+                asker: asker ?? "",
+                resumed: true,
+                ...(ideaBrief ? { notes: { skipped: [], handBacks: [], ideaBrief } } : {}),
+              }
             : { kind: "system", message, ...(typeof asker === "string" ? { asker } : {}), resumed: true },
         );
       if (!items.length) continue;
@@ -1467,36 +1473,35 @@ export class TurnRunner {
       accept: () => {
         remember?.();
         if (quiet || !this.chats.exists(chatId)) return;
-        if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
-        return this.tell(chatId, asker, title, note);
+        this.chats.queueReport(worker.id, chatId, asker, title, note, !!this.approvals.afterUntrusted(worker.id));
+        return this.tell(chatId, asker);
       },
     };
   }
 
-  /** Scheduled results waiting to reach a chat's agent: those landing within the window go together. */
-  /** By chat and person: one person's results per batch (security #15). */
-  private tells = new Map<string, { titles: string[]; notes: string[]; done: Promise<void> }>();
+  /** The database owns pending reports. Only the batching timer is local to this process. */
+  private tells = new Map<string, Promise<void>>();
 
-  /** Settles once the chat's agent has answered the batch this result joins, and its alert is out. */
-  private tell(chatId: string, asker: string, title: string, note: string): Promise<void> {
+  async resumeReports() {
+    await Promise.all(this.chats.pendingReports().map(({ chatId, asker }) => this.tell(chatId, asker)));
+  }
+
+  private tell(chatId: string, asker: string): Promise<void> {
     const key = `${chatId} ${asker}`;
     const pending = this.tells.get(key);
-    if (pending) {
-      pending.titles.push(title);
-      pending.notes.push(note);
-      return pending.done;
-    }
-    const batch = { titles: [title], notes: [note], done: Promise.resolve() };
-    batch.done = Bun.sleep(this.env.resultWindowMs?.() ?? RESULT_WINDOW_MS)
+    if (pending) return pending;
+    const done = Bun.sleep(this.env.resultWindowMs?.() ?? RESULT_WINDOW_MS)
       .then(async () => {
         this.tells.delete(key);
-        if (!this.chats.exists(chatId)) return;
+        if (this.shuttingDown || !this.chats.exists(chatId)) return;
+        const batch = this.chats.takeReports(chatId, asker, !!asker && !(this.env.guests?.() ?? []).includes(asker));
+        if (!batch) return;
+        if (batch.untrusted) this.approvals.readUntrusted(chatId);
         const wasOpen = [...this.open.keys()].some((k) => k.endsWith(` ${chatId}`));
         const since = Date.now();
-        const reply = await this.systemReply(chatId, `${batch.notes.join("\n\n")}\nTell the user what matters, in one reply.`, {
-          hidden: true,
-          asker,
-        });
+        const reply = await new Promise<Message | undefined>((onReply) =>
+          this.enqueue(chatId, { kind: "system", message: batch.message, asker, onReply }),
+        );
         if (!reply || !this.chats.exists(chatId)) return;
         this.events.publish({
           type: "alert",
@@ -1513,8 +1518,8 @@ export class TurnRunner {
           this.env.runtime()?.closeChat?.(chatId);
       })
       .catch((err) => log.warn("scheduled results couldn't reach the chat's agent", { chatId, error: String(err) }));
-    this.tells.set(key, batch);
-    return batch.done;
+    this.tells.set(key, done);
+    return done;
   }
 
   /**

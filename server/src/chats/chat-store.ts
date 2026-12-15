@@ -365,13 +365,14 @@ export class ChatStore {
     sender?: string,
     /** A user message sent by an idea's Let's do it (ideas.md). */
     ideaId?: string,
+    ideaBrief?: string,
   ): Message {
     this.row(chatId);
     const id = newId();
     const now = Date.now();
     this.db
       .query(
-        "INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id, sender, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id, sender, idea_id, idea_brief) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         id,
@@ -384,6 +385,7 @@ export class ChatStore {
         // A card is the person's whose turn posted it (personOf): acting on it is for them.
         sender ?? (author === "system" && parts.some((p) => p.type === "card") ? this.askerOf(chatId) : null),
         ideaId ?? null,
+        ideaBrief ?? null,
       );
     this.db.query("UPDATE chats SET last_activity_at = ? WHERE id = ?").run(now, chatId);
     // The sender has obviously read their own message.
@@ -394,6 +396,31 @@ export class ChatStore {
     this.events.publish({ type: "message.upserted", message });
     this.publishChat(chatId);
     return message;
+  }
+
+  queueReport(workerId: string, chatId: string, asker: string, title: string, note: string, untrusted: boolean) {
+    this.db
+      .query("INSERT INTO scheduled_reports (worker_id, chat_id, asker, title, note, untrusted) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(workerId, chatId, asker, title, note, Number(untrusted));
+  }
+
+  pendingReports() {
+    return this.db.query("SELECT DISTINCT chat_id AS chatId, asker FROM scheduled_reports").all() as { chatId: string; asker: string }[];
+  }
+
+  /** Move one person's batch into the ordinary resumable chat queue in one transaction. */
+  takeReports(chatId: string, asker: string, removed: boolean) {
+    return this.db.transaction(() => {
+      const rows = this.db
+        .query("SELECT title, note, untrusted FROM scheduled_reports WHERE chat_id = ? AND asker = ? ORDER BY rowid")
+        .all(chatId, asker) as { title: string; note: string; untrusted: number }[];
+      if (!rows.length) return;
+      this.db.query("DELETE FROM scheduled_reports WHERE chat_id = ? AND asker = ?").run(chatId, asker);
+      if (removed) return;
+      const text = rows.map((r) => r.note).join("\n\n") + "\nTell the user what matters, in one reply.";
+      const message = this.addHiddenMessage(chatId, "system", [{ type: "text", text }], asker);
+      return { message, titles: rows.map((r) => r.title), untrusted: rows.some((r) => r.untrusted) };
+    })();
   }
 
   /**
@@ -514,13 +541,13 @@ export class ChatStore {
    * (an approval's go-ahead, a worker's report). A reply that ended in an error answered what came before it.
    * Interactive workers close on restart. Only ordinary chats recover queued messages.
    */
-  unansweredMessages(chatId: string): Array<{ message: Message; sender?: string; askedAgain?: true }> {
+  unansweredMessages(chatId: string): Array<{ message: Message; sender?: string; askedAgain?: true; ideaBrief?: string }> {
     const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 50").all(chatId) as Array<
-      MessageRow & { hidden: number; sender: string | null }
+      MessageRow & { hidden: number; sender: string | null; idea_brief: string | null }
     >;
     // A person's message's sender: undefined when it was sent before senders were kept. `askedAgain`: a restart's
     // ask-again reply came after it (it was told, or resumed and not answered yet: a second restart before it ran).
-    const left: Array<{ message: Message; sender?: string; askedAgain?: true }> = [];
+    const left: Array<{ message: Message; sender?: string; askedAgain?: true; ideaBrief?: string }> = [];
     let askedAgain = false;
     for (const row of rows) {
       const m = toMessage(row);
@@ -532,6 +559,7 @@ export class ChatStore {
       if (m.author === "user" || (row.hidden && row.status !== "taken"))
         left.unshift({
           message: m,
+          ...(row.idea_brief ? { ideaBrief: row.idea_brief } : {}),
           ...(row.sender !== null ? { sender: row.sender } : {}),
           ...(askedAgain && m.author === "user" ? { askedAgain: true as const } : {}),
         });

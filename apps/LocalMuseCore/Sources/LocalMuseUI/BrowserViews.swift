@@ -155,23 +155,25 @@ struct BrowserView: View {
     }
 
     @ViewBuilder private func barItems(mine: Bool, _ b: BrowserInfo, wide: Bool) -> some View {
+        let error = session.requests.browserErrors[b.id] ?? self.error
         let caption = error ?? (mine ? "You're in control. The assistant waits until you hand it back or send it a message."
                                      : "The assistant is using this browser. Take over to click and type.")
         Group {
             if mine {
-                Button { act { try await session.handBackBrowser(b.id) } } label: {
+                Button { session.returnBrowserIfTaken(b.id) } label: {
                     Label("Hand back to KrewBot", systemImage: "arrow.uturn.backward").frame(maxWidth: wide ? nil : 420)
                 }
                 .buttonStyle(MusePrimaryButtonStyle())
                 .accessibilityIdentifier("browser.handBack")
             } else {
-                Button { act { try await session.takeOverBrowser(b.id) } } label: {
+                Button { session.requests.control(b.id) { try await session.takeOverBrowser(b.id) } } label: {
                     Label("Take over", systemImage: "hand.raised").frame(maxWidth: wide ? nil : 420)
                 }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .accessibilityIdentifier("browser.takeOver")
             }
         }
+        .disabled(busy || session.requests.pending.contains(.browser(b.id)))
         .fixedSize(horizontal: wide, vertical: false)
         Text(caption)
             .foregroundStyle(error == nil ? Color.secondary : MuseTheme.danger)
@@ -642,22 +644,26 @@ struct BrowserCard: View {
                 } else if let live {
                     HStack {
                         Button("Open browser", systemImage: "globe") {
-                            Task {
-                                if !live.takenOver { try? await session.takeOverBrowser(live.id) }
+                            session.requests.control(live.id) {
+                                if !live.takenOver { try await session.takeOverBrowser(live.id) }
                                 if let navigate { navigate(.browser(live.id)) } else { open = true }
                             }
                         }
                         .buttonStyle(MusePrimaryButtonStyle())
                         if mine {
-                            Button("Hand back", systemImage: "arrow.uturn.backward") { Task { try? await session.handBackBrowser(live.id) } }
+                            Button("Hand back", systemImage: "arrow.uturn.backward") { session.returnBrowserIfTaken(live.id) }
                                 .buttonStyle(MuseSecondaryButtonStyle())
                         }
+                    }
+                    .disabled(session.requests.pending.contains(.browser(live.id)) || !session.isConnected)
+                    if let failure = session.requests.browserErrors[live.id] {
+                        Text(failure).font(.caption).foregroundStyle(MuseTheme.danger)
                     }
                 } else {
                     Text("That browser is closed.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .sheet(isPresented: $open, onDismiss: { handBackIfTaken(info.id) }) {
+            .sheet(isPresented: $open, onDismiss: { session.returnBrowserIfTaken(info.id) }) {
                 #if os(macOS)
                 // A Mac sheet's toolbar is a stock push-button bar: the app's own footer instead.
                 VStack(spacing: 0) {
@@ -682,11 +688,10 @@ struct BrowserCard: View {
     }
 }
 
-extension BrowserCard {
-    /// Done on Quick Ask's sheet is "I'm finished": it gives the browser back, so the agent isn't left waiting.
-    func handBackIfTaken(_ id: String) {
-        guard session.browsers.first(where: { $0.id == id })?.takenOver == true else { return }
-        Task { try? await session.handBackBrowser(id) }
+private extension Session {
+    func returnBrowserIfTaken(_ id: String) {
+        guard browsers.contains(where: { $0.id == id && $0.takenOver }) else { return }
+        requests.control(id) { try await self.handBackBrowser(id) }
     }
 }
 
@@ -896,7 +901,7 @@ struct BrowserAccessCard: View {
     let session: Session
     let messageId: String
     let card: CardPart
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var error: String?
 
     var body: some View {
@@ -981,12 +986,7 @@ struct BrowserAccessCard: View {
     }
 
     private func act(_ action: String) {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.browserAccess(action, answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.browserAccess(action, answering: messageId) }
     }
 }
 
@@ -1182,7 +1182,7 @@ struct SiteLoginCard: View {
     let card: CardPart
     @State private var selected: String?
     @State private var ticked: Set<String>?
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var error: String?
 
     var body: some View {
@@ -1279,20 +1279,10 @@ struct SiteLoginCard: View {
     }
 
     private func borrow(_ profiles: [SiteLoginInfo.Profile]) {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.answerBorrow(profiles, answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.answerBorrow(profiles, answering: messageId) }
     }
 
     private func answer(_ profile: SiteLoginInfo.Profile?, always: Bool = false) {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.answerSiteLogin(profile, always: always, answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.answerSiteLogin(profile, always: always, answering: messageId) }
     }
 }

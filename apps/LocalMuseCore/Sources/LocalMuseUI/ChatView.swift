@@ -2156,7 +2156,7 @@ struct BugReportCard: View {
     let messageId: String
     let card: CardPart
     @State private var note = ""
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var error: String?
     @State private var showContents = false
     @State private var contents: BugReportContents?
@@ -2193,7 +2193,7 @@ struct BugReportCard: View {
                     .textFieldStyle(.roundedBorder)
                     .disabled(busy)
                 HStack {
-                    Button(busy ? "Sending…" : error == nil ? "Send" : "Send again") { send() }
+                    Button("Send") { send() }
                         .buttonStyle(MusePrimaryButtonStyle())
                     DeclineCardButton(session: session, messageId: messageId, error: $error)
                         .buttonStyle(MuseSecondaryButtonStyle())
@@ -2242,16 +2242,11 @@ struct BugReportCard: View {
     }
 
     private func send() {
-        guard !busy else { return }
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.sendBugReport(messageId, note: note) } catch {
-                self.error = error.localizedDescription
-                AccessibilityNotification.Announcement(error.localizedDescription).post()
-            }
-        }
+        let draft = note
+        session.requests.run(.card(messageId), report: { failure in
+            error = failure?.localizedDescription
+            if let error { AccessibilityNotification.Announcement(error).post() }
+        }) { try await session.sendBugReport(messageId, note: draft) }
     }
 
 }
@@ -2501,18 +2496,16 @@ struct DeclineCardButton: View {
     let messageId: String
     @Binding var error: String?
     var title = "Not now"
-    @State private var pending = false
-
     var body: some View {
         Button(title) {
-            guard !pending else { return }
-            pending = true
-            Task {
-                defer { pending = false }
-                do { try await session.declineCard(messageId) }
-                catch { self.error = error.localizedDescription }
-            }
+            session.requests.run(.card(messageId), error: $error) { try await session.declineCard(messageId) }
         }
-        .disabled(pending || !session.isConnected)
+        .disabled(session.requests.pending.contains(.card(messageId)) || !session.isConnected)
+    }
+}
+
+extension RequestActions {
+    func run(_ key: Key, error: Binding<String?>, _ work: @escaping @MainActor () async throws -> Void) {
+        run(key, report: { error.wrappedValue = $0?.localizedDescription }, work)
     }
 }

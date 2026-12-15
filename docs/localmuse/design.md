@@ -1556,6 +1556,11 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **Created by asking the agent.** It confirms in one line.
 - **Reminders** are notifications only, scheduled locally on the iPhone so they fire exactly.
 - **Scheduled tasks** run a prompt, post the result in the chat they were created from, and alert.
+  An accepted report waits in the existing database until its batch enters the chat queue. Group by
+  chat and person, and keep each report separate from the task that produced it. A restart during that
+  wait resumes delivery without running the task again. Deleted chats drop pending reports.
+  A manual run still active when its time comes covers that occurrence. A completed manual run leaves
+  the next scheduled time intact. The UI shows a queued task as queued until its worker starts.
 - **Schedules screen** on the Mac and iPhone: next run, pause, delete, "run now". Edits go through the agent.
 - **No card, but shown (security review 2026-12-03 #21):** a task the agent creates or changes (title,
   instructions, timing, or resuming it) is posted in the chat it came from as a "schedule_changed" card: its
@@ -1735,6 +1740,9 @@ Messages and container behaviour:
     running app's own `AXIsProcessTrusted()` stays stale after the user turns Accessibility on, while a
     new child process asks macOS afresh and carries KrewBot's permission.
     The agent is told to wait, with no search or other answer meanwhile.
+  - **One action per request on a device.** All presentations in a session reserve the same card,
+    approval or browser ID before sending an answer. Failure releases the request for retry. The toolbar
+    and chat show the same browser control error. The server still arbitrates between devices.
   - **Open Mac Settings** walks through each missing item in turn (chrome://inspect, then Accessibility),
     moving on by itself as each is granted. The checklist reflects the last card the Mac sent.
     Clicking a button alone cannot establish that Settings opened or that a check succeeded. Once nothing is missing the card

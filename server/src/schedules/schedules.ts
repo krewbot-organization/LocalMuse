@@ -64,6 +64,7 @@ interface Row {
 
 /** The part of the turn runner a scheduled task needs. */
 export interface TaskTurns {
+  resumeReports?(): Promise<void>;
   /** Return the report without delivering it. The scheduler first checks that this run still owns the task. */
   runScheduled(
     chatId: string,
@@ -172,7 +173,7 @@ export class Schedules {
       owed.push(r);
     }
     for (const r of owed) log.info("running a scheduled task again: its last run didn't finish", { id: r.id });
-    return Promise.all(owed.map((r) => this.runTask(this.toSchedule(r), { resumed: true }))).then(() => {
+    return Promise.all([this.turns.resumeReports?.(), ...owed.map((r) => this.runTask(this.toSchedule(r), { resumed: true }))]).then(() => {
       if (owed.length && !this.stopped) this.afterRun();
     });
   }
@@ -285,6 +286,14 @@ export class Schedules {
     this.events.publish({ type: "schedule.deleted", scheduleId: id });
   }
 
+  /** Keep the row and its Open chat action aligned with the delivery fallback. */
+  chatDeleted(chatId: string): void {
+    const moved = this.db.query("UPDATE schedules SET chat_id = ? WHERE chat_id = ? RETURNING id").all(this.chats.mainChatId(), chatId) as {
+      id: string;
+    }[];
+    for (const { id } of moved) this.publish(id);
+  }
+
   /** "Run now" on the Schedules screen: runs a task immediately without changing its timing. */
   runNow(id: string): void {
     const s = this.get(id);
@@ -365,6 +374,7 @@ export class Schedules {
         await this.beforeRun(`scheduled task ${s.id}`);
         if (!current()) return;
         run.started = true;
+        const startedAt = this.now();
         const resumed = opts.resumed
           ? " Its last run was cut off before it finished (the server stopped). First check its chat and anything it may have sent or changed, and don't repeat what's already done."
           : "";
@@ -376,10 +386,16 @@ export class Schedules {
           this.row(s.id).first_run === 1,
         );
         if (!current()) return;
-        this.db.query("UPDATE schedules SET first_run = 0, last_result = ? WHERE id = ?").run(result, s.id);
-        const told = accept?.();
-        this.publish(s.id);
-        return { told };
+        // A restart must see either the run still owed or its report ready for chat, never both.
+        const delivery = this.db.transaction(() => {
+          this.db.query("UPDATE schedules SET first_run = 0, last_result = ?, last_run_at = ? WHERE id = ?").run(result, startedAt, s.id);
+          const told = accept?.();
+          this.publish(s.id);
+          this.finishRun(s.id);
+          return { told };
+        })();
+        this.running.delete(s.id);
+        return delivery;
       } catch (err) {
         log.error("scheduled task failed", { id: s.id, error: String(err) });
       } finally {
@@ -419,18 +435,20 @@ export class Schedules {
   private toSchedule(r: Row): Schedule {
     const when = JSON.parse(r.spec) as ScheduleWhen;
     const paused = r.paused === 1;
+    // The timer reserves a slot for rate limiting before a worker actually starts.
+    const queued = r.owed_at !== null && !this.running.get(r.id)?.started;
     return {
       id: r.id,
       kind: r.kind,
       title: r.title,
       ...(r.prompt ? { prompt: r.prompt } : {}),
-      chatId: r.chat_id,
+      chatId: this.chats.exists(r.chat_id) ? r.chat_id : this.chats.mainChatId(),
       timeZone: r.time_zone,
       when,
       paused,
       ...(r.next_run_at !== null ? { nextRunAt: r.next_run_at } : {}),
-      ...(r.last_run_at !== null ? { lastRunAt: r.last_run_at } : {}),
-      ...(r.last_result !== null ? { lastResult: r.last_result } : {}),
+      ...(!queued && r.last_run_at !== null ? { lastRunAt: r.last_run_at } : {}),
+      ...(!queued && r.last_result !== null ? { lastResult: r.last_result } : {}),
       upcoming:
         r.kind === "reminder" && !paused && r.next_run_at !== null
           ? [r.next_run_at, ...upcoming(when, r.time_zone, r.next_run_at, UPCOMING - 1)]

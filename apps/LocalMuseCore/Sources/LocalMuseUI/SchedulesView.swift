@@ -169,6 +169,8 @@ struct ScheduleRow<MenuContent: View, RunView: View>: View {
                 MuseStatusPill(title: "Paused", symbol: "pause.fill", tint: .secondary)
             } else if let next = schedule.nextRunAt {
                 MuseStatusPill(title: SchedulesView.next(next.date), symbol: "calendar")
+            } else if schedule.kind == .task {
+                MuseStatusPill(title: lastRun?.state == .running ? "Running" : "Queued", symbol: "clock")
             } else {
                 MuseStatusPill(title: "Done", symbol: "checkmark", tint: MuseTheme.sage)
             }
