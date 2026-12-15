@@ -249,7 +249,7 @@ describe("workers", () => {
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 90_000);
 
-  test("a worker's checkout: approved while it runs it's the worker's; one it left goes to the chat's agent", async () => {
+  test("a checkout left by a worker resumes in its task, including a second approval while resuming", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Gripper" });
     t.fake.enqueue(startWorker("Buy the gripper.", "Gripper"), { text: "Started." });
     t.fake.enqueueWorker({ tools: [{ name: "Bash", input: { command: "sleep 3", description: "Check out" } }] }, { text: "Couldn't pay." });
@@ -268,7 +268,7 @@ describe("workers", () => {
     const during = card(1);
     await t.host.call("approvals.decide", { id: during.id, decision: "approve" });
     expect(await notes()).toEqual([]); // the worker pays it itself
-    // It ended without paying: its chat's agent gets it; so does one approved after the end.
+    // Both unused approvals need their own continuation, even if the first is still returning.
     await until("its end", async () => (await t.host.call("workers.list", {})).workers.find((w) => w.id === worker.id)?.state === "done");
     await until("the note", async () => (await notes()).length === 1);
     const after = card(2);
@@ -277,7 +277,8 @@ describe("workers", () => {
     const [first, second] = await notes();
     expect(first).toContain(`#${during.id} approved`);
     expect(first).toContain('the worker "Gripper"');
-    expect(second).toContain("#2");
+    expect(second).toContain(`#${after.id} approved`);
+    await t.app.services.turns.idle(worker.id);
     await t.app.services.turns.idle(chat.id);
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 90_000);

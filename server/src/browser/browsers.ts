@@ -337,6 +337,10 @@ export class Browsers {
       await page.goto(url, 30_000);
     } catch (err) {
       log.info("open: navigation failed", { id, error: String(err) });
+      if (page.url() === "about:blank" || page.url().startsWith("chrome-error:")) {
+        await this.close(id).catch(() => {});
+        throw err;
+      }
     }
     b.title = await page.title().catch(() => "");
     this.publish(b);
@@ -500,15 +504,17 @@ export class Browsers {
    * The user sent a chat message while using one of this chat's browsers: that hands it back (a bot check
    * hands itself back once solved). The notes for the agent come with the message's turn (`takeAgentNotes`).
    */
-  handBackForMessage(chatId: string): void {
-    for (const b of this.open.values())
-      if (b.chatId === chatId && b.takenOver && !b.challenge) {
+  handBackForMessage(chatId: string, belongs?: (id: string) => boolean, resume?: (id: string, note: string) => void): void {
+    for (const b of this.open.values()) {
+      if (!b.takenOver || b.challenge) continue;
+      if (b.chatId === chatId) {
         const notes = this.notes.get(chatId) ?? [];
         notes.push(
           `${this.handBack(b.id, "message").note} They did so by sending the message below; take a fresh snapshot before using it.`,
         );
         this.notes.set(chatId, notes);
-      }
+      } else if (belongs?.(b.chatId)) resume?.(b.chatId, this.handBack(b.id, "message").note);
+    }
   }
 
   /** What the agent should know about this chat's browsers before its next turn (once). */

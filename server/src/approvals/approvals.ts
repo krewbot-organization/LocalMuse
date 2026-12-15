@@ -1,5 +1,4 @@
 import { DETAILS_KIND, normalizeDetail } from "../browser/details.ts";
-import { hostOf } from "../browser/login-card.ts";
 import { askerOf } from "../chats/chat-store.ts";
 import type { Db } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
@@ -91,7 +90,9 @@ export interface ApprovalListener {
  * that exact call through once. Rejections and expiry (3 days) are passed to the agent on its next turn.
  */
 /** A chat's approvals and its workers': a worker's go to the chat's agent once the worker is done with them. */
-const OF_CHAT = "(chat_id = ? OR chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ?))";
+// A browser approval stays with its page owner. A different page on
+// the same store must never be able to spend that decision.
+const OF_CHAT = "(chat_id = ? OR (substr(tool,1,8) != 'browser_' AND chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ?)))";
 
 export class Approvals {
   private listeners = new Set<ApprovalListener>();
@@ -558,6 +559,11 @@ export class Approvals {
 
   private waiters = new Map<number, Array<() => void>>();
 
+  /** During decision dispatch the tool awaiting this exact card still owns its next step. */
+  waitingFor(id: number): boolean {
+    return this.waiters.has(id);
+  }
+
   /** Approval `id` once it's decided or expired, or as it is after `ms` (a worker waits on its checkout). */
   async waitFor(id: number, ms: number): Promise<Approval> {
     if (this.get(id).status !== "pending") return this.get(id);
@@ -571,27 +577,6 @@ export class Approvals {
     if (left.length) this.waiters.set(id, left);
     else this.waiters.delete(id);
     return this.get(id);
-  }
-
-  /**
-   * An ended worker's approved checkout on this site, used (once) by its chat's agent finishing it in its own
-   * browser.
-   */
-  takeCheckout(chatId: string, url: string | undefined): Approval | undefined {
-    if (!url) return undefined;
-    const rows = this.db
-      .query(
-        `SELECT a.* FROM approvals a JOIN chats c ON c.id = a.chat_id
-         WHERE c.parent_chat_id = ? AND c.ended_at IS NOT NULL AND a.kind = 'purchase'
-           AND a.id IN (SELECT id FROM approvals WHERE ${MINE} AND ${GRANTED}) ORDER BY a.id`,
-      )
-      .all(chatId, askerOf(this.db, chatId), ...this.grantCuts()) as Row[];
-    const row = rows.find((r) => {
-      const at = (JSON.parse(r.input_key) as { args?: { url?: string } }).args?.url;
-      return !!at && hostOf(at) === hostOf(url);
-    });
-    if (!row) return undefined;
-    return this.publish(this.db.query("UPDATE approvals SET status = 'used' WHERE id = ? RETURNING *").get(row.id) as Row);
   }
 }
 

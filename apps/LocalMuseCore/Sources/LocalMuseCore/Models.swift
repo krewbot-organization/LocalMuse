@@ -66,8 +66,11 @@ public struct Worker: Codable, Identifiable, Hashable, Sendable {
     public var state: State
     public var startedAt: Int64
     public var endedAt: Int64?
-    /// Running, but waiting for a free browser.
+    /// A browser slot, a user decision, or a continuation after the initial run ended.
     public var waitingFor: String?
+    public var needsInput: Bool { waitingFor == "user" }
+    public var resuming: Bool { waitingFor == "resuming" }
+    public var activeTask: Bool { unended || needsInput || resuming }
     /// Running: its latest step in words ("Entering Stockholm as the destination"), as its browser's card says.
     public var doing: String? = nil
     /// A scheduled run's result once it ended ("no change", "stopped", "failed: …").

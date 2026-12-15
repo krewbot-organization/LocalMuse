@@ -5,6 +5,24 @@ import type { ChatStore } from "./chat-store.ts";
 export type CardPart = Extract<Message["parts"][number], { type: "card" }>;
 export type CardKind = CardPart["card"];
 
+// A task keeps ownership of these requests even when displayed in the originating conversation.
+export const TASK_REQUESTS: CardKind[] = [
+  "vault_request",
+  "connector_request",
+  "browser",
+  "browser_login",
+  "mac_access",
+  "cookie_import",
+  "browser_profile",
+  "site_login",
+  "browser_access",
+  "secret_request",
+  "setup",
+  "bug_report",
+  "tailscale_signin",
+];
+export const TASK_CARDS: CardKind[] = [...TASK_REQUESTS, "stuck", "free_limit", "model_limit"];
+
 const WHAT: Record<CardKind, string> = {
   tailscale_signin: "a Tailscale card",
   skill_created: "a new-skill card",

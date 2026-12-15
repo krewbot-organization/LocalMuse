@@ -179,6 +179,15 @@ const LEAK = "https://exfil.invalid/?d=Anna%20lives%20at%2012%20Main%20St";
 const inAnHour = () => Math.floor(Date.now() / 1000) + 3600;
 t.fake.fallback = (req) => {
   const lastText = req.lastUser.split("</context>").pop()!.trim();
+  // A page-independent, disposable request. No browser profile or real site is touched.
+  if (lastText === "Check ingredient prices.") {
+    const chats = t.app.services.chats;
+    const task = chats.createWorker(t.mainChatId, "Compare ingredients");
+    chats.addMessage(task.id, "system", [{ type: "card", card: "site_login", siteLogin: { site: "example.test" } }]);
+    chats.endWorker(task.id);
+    return { text: "I can check the public prices." };
+  }
+  if (lastText.includes("signing the browser in from their own browser")) return { text: "Continuing with public prices." };
   // leak: the page read first (content from outside), then the link.
   if (/(^|\s)leak:/.test(lastText) && !req.toolResults.length)
     return { text: "Reading the page.", tools: [{ name: "Bash", input: { command: NEWS } }] };
@@ -201,11 +210,13 @@ t.fake.fallback = (req) => {
   if (stepped === 2.5) return { tools: [step(3, "Draft a note for Sam")] };
   if (stepped === 3)
     return { text: "Friday at 7:30 works: you're free, and Osteria Verde is open until 11. I added it to your To-do.", chunkDelayMs: 40 };
+  if (used?.name === "Agent" || req.toolResults[0]?.text.startsWith("Async agent launched"))
+    return { text: "I'll let you know when I have an update." };
   if (req.toolResults.length) return { text: `Tool said: ${req.toolResults[0]!.text.trim().slice(0, 200)}` };
   // A worker's brief, before "run:" (its prefix would match too); its result waking the chat's agent.
   const workerRun = lastText.match(/workerbrief:(.+)$/m);
   if (workerRun) return { text: `Working on ${workerRun[1]!.trim()}. `.repeat(20), chunkDelayMs: 400 };
-  if (lastText.includes("<task-notification>")) return { text: "The worker is done." };
+  if (lastText.includes("<task-notification>")) return { text: "The check is complete." };
   const run = lastText.match(/run:(.+)$/m);
   if (run) return { text: "Running it.", tools: [{ name: "Bash", input: { command: run[1]!.trim() } }] };
   const showUser = lastText.match(/showuser:(.+)$/m);

@@ -1,3 +1,4 @@
+import { TASK_CARDS, TASK_REQUESTS } from "./cards.ts";
 import { canonicalToolName } from "../turns/tool-display.ts";
 import type { Db } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
@@ -235,14 +236,18 @@ export class ChatStore {
     return this.row(chatId).parent_chat_id ?? undefined;
   }
 
-  /** Running workers, then those that ended in the last day; newest first. */
+  /** Keep older unresolved tasks available after reconnect, too. */
   workers(): Worker[] {
     const rows = this.db
       .query(
-        `SELECT * FROM chats WHERE parent_chat_id IS NOT NULL AND (ended_at IS NULL OR ended_at > ?)
+        `SELECT * FROM chats WHERE parent_chat_id IS NOT NULL AND (ended_at IS NULL OR ended_at > ? OR
+         EXISTS (SELECT 1 FROM approvals WHERE chat_id=chats.id AND status='pending') OR
+         EXISTS (SELECT 1 FROM messages WHERE chat_id=chats.id AND author='system' AND hidden=0
+          AND json_extract(parts,'$[0].card') IN (SELECT value FROM json_each(?))
+          AND coalesce(json_extract(parts,'$[0].done'),0)=0))
          ORDER BY ended_at IS NULL DESC, created_at DESC`,
       )
-      .all(Date.now() - WORKERS_SHOWN_MS) as ChatRow[];
+      .all(Date.now() - WORKERS_SHOWN_MS, JSON.stringify(TASK_REQUESTS)) as ChatRow[];
     return rows.map((r) => this.toWorker(r));
   }
 
@@ -365,7 +370,7 @@ export class ChatStore {
     this.reindex(id, chatId, parts);
     const message = this.getMessage(id);
     if (status === "streaming") this.streaming.set(id, message);
-    this.events.publish({ type: "message.upserted", message });
+    this.publishMessage(message);
     this.publishChat(chatId);
     return message;
   }
@@ -406,7 +411,7 @@ export class ChatStore {
       this.reindex(message.id, message.chatId, message.parts);
       this.events.collapseMessage(message.id);
     }
-    if (opts.publish !== false) this.events.publish({ type: "message.upserted", message: structuredClone(message) });
+    if (opts.publish !== false) this.publishMessage(structuredClone(message));
   }
 
   /** This chat's cards of these kinds that aren't done yet. */
@@ -441,19 +446,46 @@ export class ChatStore {
     return toMessage(row);
   }
 
-  listMessages(chatId: string, opts: { before?: string; limit?: number } = {}): { messages: Message[]; hasMore: boolean } {
+  private publishMessage(message: Message) {
+    if (message.author === "system" && message.parts.some((p) => p.type === "card" && TASK_CARDS.includes(p.card))) {
+      const row = this.row(message.chatId);
+      if (row.parent_chat_id && !row.schedule_id) {
+        this.events.publish({ type: "message.upserted", message: { ...message, chatId: row.parent_chat_id } });
+        this.publishWorker(row.id);
+        return;
+      }
+    }
+    this.events.publish({ type: "message.upserted", message });
+  }
+
+  listMessages(
+    chatId: string,
+    opts: { display?: boolean; before?: string; limit?: number } = {},
+  ): { messages: Message[]; hasMore: boolean } {
     this.row(chatId);
     const limit = opts.limit ?? 50;
+    // Apply the cursor and limit once across the merged timeline. Internal history stays local.
+    const scope = opts.display
+      ? `(chat_id = ? OR (author='system' AND chat_id IN
+      (SELECT id FROM chats WHERE parent_chat_id=? AND schedule_id IS NULL)
+      AND EXISTS (SELECT 1 FROM json_each(messages.parts) WHERE json_extract(value,'$.type')='card'
+      AND json_extract(value,'$.card') IN (SELECT value FROM json_each(?)))))`
+      : "chat_id = ?";
     const rows = this.db
-      .query(`SELECT * FROM messages WHERE chat_id = ? AND hidden = 0 ${opts.before ? "AND id < ?" : ""} ORDER BY id DESC LIMIT ?`)
-      .all(...(opts.before ? [chatId, opts.before, limit + 1] : [chatId, limit + 1])) as MessageRow[];
+      .query(`SELECT * FROM messages WHERE ${scope} AND hidden = 0 ${opts.before ? "AND id < ?" : ""} ORDER BY id DESC LIMIT ?`)
+      .all(
+        chatId,
+        ...(opts.display ? [chatId, JSON.stringify(TASK_CARDS)] : []),
+        ...(opts.before ? [opts.before] : []),
+        limit + 1,
+      ) as MessageRow[];
     const hasMore = rows.length > limit;
     const messages = rows
       .slice(0, limit)
       .reverse()
       .map((row) => {
         const live = this.streaming.get(row.id);
-        return live ? structuredClone(live) : toMessage(row);
+        return live ? structuredClone(live) : { ...toMessage(row), chatId };
       });
     return { messages, hasMore };
   }
@@ -513,12 +545,19 @@ export class ChatStore {
     return left;
   }
 
-  /** The chats (not workers'), the one with the latest message first. */
+  /** Chats and ended tasks with a queued continuation. Scheduled runs and
+   * native runs have separate restart handling. */
+
   chatsByActivity(): string[] {
     return (
       this.db
         .query(
-          "SELECT id FROM chats c WHERE parent_chat_id IS NULL ORDER BY (SELECT MAX(created_at) FROM messages m WHERE m.chat_id = c.id) DESC",
+          `SELECT id FROM chats c WHERE parent_chat_id IS NULL OR
+             (schedule_id IS NULL AND ended_at IS NOT NULL AND EXISTS
+              (SELECT 1 FROM messages m WHERE m.chat_id=c.id AND m.hidden=1 AND m.author='system'
+                AND m.id > COALESCE((SELECT MAX(id) FROM messages WHERE chat_id=c.id AND author='agent'),'')
+                AND m.status != 'taken'))
+             ORDER BY (SELECT MAX(created_at) FROM messages m WHERE m.chat_id = c.id) DESC`,
         )
         .all() as Array<{ id: string }>
     ).map((r) => r.id);
@@ -648,7 +687,16 @@ export class ChatStore {
       state,
       startedAt: row.created_at,
       ...(row.ended_at !== null ? { endedAt: row.ended_at } : {}),
-      ...(row.ended_at === null && this.waitingForBrowser.has(row.id) ? { waitingFor: "browser" as const } : {}),
+      ...(!row.schedule_id &&
+      state !== "stopped" &&
+      (this.openCardsIn(row.id, TASK_REQUESTS).length ||
+        this.db.query("SELECT 1 FROM approvals WHERE chat_id=? AND status='pending' LIMIT 1").get(row.id))
+        ? { waitingFor: "user" as const }
+        : !row.schedule_id && row.ended_at !== null && this.busy.has(row.id)
+          ? { waitingFor: "resuming" as const }
+          : row.ended_at === null && this.waitingForBrowser.has(row.id)
+            ? { waitingFor: "browser" as const }
+            : {}),
       ...(row.ended_at === null && last ? stepOf(last.parts) : {}),
       ...(row.schedule_id && row.ended_at !== null && state !== "waiting" ? { result: runResult(state, last) } : {}),
     };

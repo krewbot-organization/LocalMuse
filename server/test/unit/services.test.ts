@@ -50,7 +50,7 @@ describe("approvals over time", () => {
     expect(approvals.takeAgentNotes(chat.id)).toEqual([]);
   });
 
-  test("a worker waits on its checkout card; its chat's agent finishes an ended worker's, once, on the same site", async () => {
+  test("a checkout survives the initial run for one exact action by the original task", async () => {
     const { db, events, chats } = setup();
     const approvals = new Approvals(db, events);
     const main = chats.create("Shop");
@@ -67,13 +67,13 @@ describe("approvals over time", () => {
     const other = approvals.queue(worker.id, "browser_click", key("https://shop.example/x"), "Click “Buy”", { kind: "purchase" });
     expect((await approvals.waitFor(other.id, 10)).status).toBe("pending");
 
-    // Not while the worker runs, not another site, then once.
-    expect(approvals.takeCheckout(main.id, "https://shop.example/cart")).toBeUndefined();
     chats.endWorker(worker.id);
-    expect(approvals.takeCheckout(main.id, "https://elsewhere.example/cart")).toBeUndefined();
-    expect(approvals.takeCheckout(main.id, "https://shop.example/cart")?.id).toBe(pay.id);
+    const exact = key("https://www.shop.example/checkout");
+    expect(approvals.consumeApproved(main.id, exact)).toBeUndefined();
+    expect(approvals.consumeApproved(worker.id, key("https://www.shop.example/cart"))).toBeUndefined();
+    expect(approvals.consumeApproved(worker.id, exact)?.id).toBe(pay.id);
     expect(approvals.get(pay.id).status).toBe("used");
-    expect(approvals.takeCheckout(main.id, "https://shop.example/cart")).toBeUndefined();
+    expect(approvals.consumeApproved(worker.id, exact)).toBeUndefined();
   });
 
   test("an approved call is let through exactly once", () => {
@@ -146,9 +146,13 @@ describe("approvals over time", () => {
     approvals.decide(pay.id, "approve");
     chats.endWorker(worker.id);
     chats.setAsker(chat.id, "");
-    expect(approvals.takeCheckout(chat.id, "https://shop.example/cart")).toBeUndefined();
+    const payment = JSON.stringify({ args: { url: "https://shop.example/cart" } });
+    expect(approvals.consumeApproved(chat.id, payment)).toBeUndefined();
+    chats.setAsker(worker.id, "");
+    expect(approvals.consumeApproved(worker.id, payment)).toBeUndefined();
     chats.setAsker(chat.id, "guest-account");
-    expect(approvals.takeCheckout(chat.id, "https://shop.example/cart")?.id).toBe(pay.id);
+    chats.setAsker(worker.id, "guest-account");
+    expect(approvals.consumeApproved(worker.id, payment)?.id).toBe(pay.id);
   });
 
   test("a go-ahead never picked up lapses as a card would, 3 days after the tap, and the agent is told; friends' cards never do", () => {

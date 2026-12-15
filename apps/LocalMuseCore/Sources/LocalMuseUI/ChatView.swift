@@ -150,7 +150,7 @@ struct ChatView: View {
     /// What waits on the user here; the main chat also gathers approvals waiting in other chats.
     private var needs: [NeedsYou] {
         var out = NeedsYou.find(in: messages, approvals: session.pendingApprovals.filter { $0.chatId == chat.id })
-        out += workerApprovals.map { a, _ in
+        out += workerApprovals.filter { $0.0.status == .pending }.map { a, _ in
             NeedsYou(id: "approval-\(a.id)", messageId: "worker-approval-\(a.id)", title: a.action, symbol: "hand.raised.fill")
         }
         if chat.kind == .main {
@@ -169,7 +169,7 @@ struct ChatView: View {
     /// The chat comes from the approval, so a card outlives its worker's row; the title from the row.
     private var workerApprovals: [(Approval, String?)] {
         let mine = session.workers.filter { $0.chatId == chat.id }
-        return session.pendingApprovals.compactMap { a in
+        return session.approvals.filter { $0.status == .pending || ApprovalCard.offersTryAgain($0) }.compactMap { a in
             mine.contains { $0.id == a.chatId } || a.parentChatId == chat.id ? (a, session.workerName(a)) : nil
         }
     }
@@ -178,7 +178,7 @@ struct ChatView: View {
     /// tab too.
     private func browserCard(_ browser: BrowserInfo) -> some View {
         // Keep the overall task under the avatar and the current step on the card.
-        let worker = session.workers.first { $0.id == browser.chatId && $0.unended }
+        let worker = session.workers.first { $0.id == browser.chatId && $0.activeTask }
         return BrowserSessionCard(session: session, browser: browser, activity: worker.map { Self.browserStep($0, url: browser.url) })
             .frame(maxWidth: 420, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -213,6 +213,7 @@ struct ChatView: View {
 
     /// Between steps show just the site. A full URL can include private query parameters.
     static func browserStep(_ worker: Worker, url: String) -> String {
+        if worker.needsInput { return "Waiting for you" }
         let step = worker.doing?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // The server may infer a site from a command that worked across multiple tabs.
         // Prefer the preview's actual host over that guess.
@@ -250,12 +251,12 @@ struct ChatView: View {
         }
         var result: [String: [Worker]] = [:]
         var usedParent = false
-        for w in workers.filter({ $0.chatId == chat && $0.state == .done }).sorted(by: { $0.startedAt > $1.startedAt }) {
+        for w in workers.filter({ $0.chatId == chat && $0.state == .done && !$0.activeTask }).sorted(by: { $0.startedAt > $1.startedAt }) {
             guard let m = launches.last(where: { $0.createdAt <= w.startedAt }) else { continue }
             if let page = finished[w.id] {
-                guard page.closedAt >= w.startedAt else { continue }
+                guard Self.hasPage(page.info.url), page.closedAt >= w.startedAt else { continue }
             } else {
-                guard !usedParent, let page = finished[chat], page.closedAt >= w.startedAt else { continue }
+                guard !usedParent, let page = finished[chat], Self.hasPage(page.info.url), page.closedAt >= w.startedAt else { continue }
                 usedParent = true
             }
             result[m.id, default: []].append(w)
@@ -263,12 +264,17 @@ struct ChatView: View {
         return result
     }
 
+    static func hasPage(_ url: String) -> Bool {
+        guard let scheme = URL(string: url)?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
     static func startsWorker(_ tool: ToolPart) -> Bool {
         ["Agent", "Task", "task", "subagent"].contains(tool.rawName)
     }
 
     static func stoppableWork(_ workers: [Worker], in chat: String) -> [Worker] {
-        workers.filter { $0.chatId == chat && $0.scheduleId == nil && $0.unended }
+        workers.filter { $0.chatId == chat && $0.scheduleId == nil && $0.activeTask }
     }
 
     nonisolated static func coordinatesWork(_ t: ToolPart) -> Bool {
@@ -307,7 +313,7 @@ struct ChatView: View {
                         let mine = session.workerIds(of: chat.id).union([chat.id])
                         let completed = Self.finishedByReply(list, workers: session.workers, finished: session.finishedBrowsers)
                         let placed = Self.placeBrowsers(session.browsers.filter { mine.contains($0.chatId) }, in: list,
-                                                        workerRunning: session.workers.contains { $0.chatId == chat.id && $0.unended })
+                                                        workerRunning: session.workers.contains { $0.chatId == chat.id && $0.activeTask })
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, message in
                             if let label = Self.timeLabel(list, i) {
                                 Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -589,6 +595,8 @@ struct ChatView: View {
     static func status(_ messages: [Message], busy: Bool, workers: [Worker] = []) -> String? {
         guard busy || messages.last?.status == .streaming else {
             // Its workers in the background, as Muse's "Searching flights" while its task runs: keep the goal stable across steps.
+            if workers.contains(where: { $0.needsInput }) { return "Waiting for you" }
+            if let task = workers.last(where: { $0.resuming }) { return activityTitle(task.title) }
             return workers.last { $0.state == .running }.map { activityTitle($0.title) }
         }
         let reply = messages.last { $0.author == .agent && $0.status == .streaming }
@@ -740,6 +748,7 @@ struct NeedsYou: Identifiable {
         switch c.card {
         case .vaultRequest: c.vault.map { ("Add \($0.name) to the vault", "key.fill") }
         case .secretRequest: c.secret?.error == nil ? ("I need a key from you", "key.fill") : nil
+        case .browser: ("Review the browser", "globe")
         case .browserLogin: c.login.map { ($0.newPassword == true ? "New password for \($0.site)" : "Log in to \($0.site)", "person.badge.key.fill") }
         case .connectorRequest: c.connector.map { ($0.action == .addAccount ? "Add another \($0.name) account" : "Connect \($0.name)", "puzzlepiece.extension.fill") }
         case .macAccess: c.access?.kind == "messages" || c.access == nil ? ("Turn on Messages?", "message.fill")
@@ -1029,7 +1038,7 @@ struct MessageView: View {
     /// The running worker browsing in `browser`: its own, or (a worker browses as its chat) the chat's latest
     /// running one when no step of this reply used it.
     private func workerBrowsing(_ browser: BrowserInfo) -> Worker? {
-        if let w = session.workers.first(where: { $0.id == browser.chatId && $0.unended }) { return w }
+        if let w = session.workers.first(where: { $0.id == browser.chatId && $0.activeTask }) { return w }
         let used = message.parts.contains { if case .tool(let u) = $0 { ChatView.usedBrowser(u) == browser.id } else { false } }
         return used ? nil : session.workers.last { $0.chatId == message.chatId && $0.state == .running }
     }
@@ -1088,7 +1097,7 @@ struct MessageView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     let blocks = AgentBlock.blocks(message.parts)
                     let cards = Self.placeCards(message.parts, browsers: browsers,
-                                                running: !browsers.isEmpty && session.workers.contains { $0.chatId == message.chatId && $0.unended },
+                                                running: !browsers.isEmpty && session.workers.contains { $0.chatId == message.chatId && $0.activeTask },
                                                 completed: !completed.isEmpty)
                     let working = (showsTyping ?? true) && Self.working(message, textArriving: textArriving)
                     ForEach(blocks) { block in

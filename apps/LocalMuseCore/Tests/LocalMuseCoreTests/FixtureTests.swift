@@ -307,6 +307,14 @@ final class FixtureTests: XCTestCase {
     }
 
     /// Every method's result fixture decodes with the type its API wrapper uses. A method missing here fails.
+    func testWorkerInputPhase() throws {
+        let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
+        let data = try JSONSerialization.data(withJSONObject: raw["workers.list"]!)
+        let workers = try JSONDecoder().decode(WorkersResult.self, from: data).workers
+        XCTAssertTrue(workers[0].needsInput)
+        XCTAssertFalse(workers[1].needsInput)
+    }
+
     func testResults() throws {
         let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
         func decode<T: Decodable>(_: T.Type) -> (Data) throws -> Void { { _ = try JSONDecoder().decode(T.self, from: $0) } }

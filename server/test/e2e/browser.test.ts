@@ -1,3 +1,4 @@
+import { approvalKey, inspect, snapshot } from "../../src/browser/actions.ts";
 // The browser (design §14, decisions of 2026-11-07) end to end: real Chromium (with a window) driven through
 // the agent's tools on a tiny local site; the real server and Claude engine, a scripted model.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
@@ -882,36 +883,34 @@ describe("checkout in a worker", () => {
     expect((await t.host.call("approvals.list", {})).approvals.find((a) => a.id === card!.id)!.status).toBe("used");
   }, 90_000);
 
-  test("an ended worker's approved checkout: the chat's agent pays on that approval in its own browser, once", async () => {
+  test("an ended task resumes its exact checkout in the original page once without another chat message", async () => {
     const before = site.orders.length;
-    const chats = t.app.services.chats;
+    const { chats, browsers, approvals, turns } = t.app.services;
     const worker = chats.createWorker(t.mainChatId, "Gripper");
+    const { id, page } = await browsers.openPage(worker.id, at("/shop"));
+    const ref = refOf(await snapshot(page), "button", "Place order");
+    const args = approvalKey(id, page, await inspect(page, ref));
+    const key = JSON.stringify({ kind: "krewbot", tool: "browser_click", args });
+    const card = approvals.queue(worker.id, "browser_click", key, "Click “Place order”", { kind: "purchase" });
+    browsers.hold(id);
     chats.endWorker(worker.id);
-    const key = JSON.stringify({ kind: "krewbot", tool: "browser_click", args: { browser: "b0", url: at("/shop") } });
-    const card = t.app.services.approvals.queue(worker.id, "browser_click", key, "Click “Place order”", { kind: "purchase" });
-    t.app.services.approvals.decide(card.id, "approve");
-    const click = (req: { toolResults: Array<{ text: string }> }) => ({
-      tools: [tool("browser_click", { browser: browserIn(lastResult(req)), ref: refOf(lastResult(req), "button", "Place order") })],
-    });
-    const results: string[] = [];
-    t.fake.enqueue(
-      { tools: [tool("browser_open", { url: at("/shop") })] },
-      click,
-      (req) => {
-        results.push(lastResult(req));
-        return { tools: [tool("browser_open", { url: at("/shop") })] };
-      },
-      click,
-      (req) => {
-        results.push(lastResult(req));
-        return { text: "Done." };
-      },
+    expect(site.orders.length).toBe(before);
+    t.fake.enqueueWorker({ tools: [tool("browser_click", { browser: id, ref })] }, () => ({ text: "The test store confirmed the order." }));
+    await t.host.call("approvals.decide", { id: card.id, decision: "approve" });
+    await until(
+      "receipt in the chat",
+      async () =>
+        (await t.host.call("messages.list", { chatId: t.mainChatId })).messages.some(
+          (m) => textOf(m) === "The test store confirmed the order.",
+        ),
+      30000,
     );
-    await t.ask(t.mainChatId, "finish the gripper checkout");
+    await turns.idle(worker.id);
     expect(site.orders.length).toBe(before + 1);
-    expect(results[0]).not.toContain("queued");
-    expect(results[1]).toMatch(/queued as #\d+/); // the approval covered one order
-    expect(t.app.services.approvals.get(card.id).status).toBe("used");
+    expect(approvals.get(card.id).status).toBe("used");
+    expect(approvals.hasApproved(worker.id, key)).toBe(false);
+    await expect(t.host.call("approvals.decide", { id: card.id, decision: "approve" })).rejects.toThrow();
+    expect(site.orders.length).toBe(before + 1);
   }, 90_000);
 });
 

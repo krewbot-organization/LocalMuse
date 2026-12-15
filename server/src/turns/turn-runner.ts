@@ -1,3 +1,4 @@
+import { completeCard, TASK_REQUESTS } from "../chats/cards.ts";
 import { WORKER_NOTE, workerBrief } from "../memory/instructions.ts";
 import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -131,6 +132,7 @@ export interface TurnEnvironment {
   engineModel?(engine: string, model: string): void;
   /** The chat has nothing more to run (its task is over for now): e.g. close its finished browsers. */
   chatIdle?(chatId: string): Promise<void>;
+  closeTaskPages?(chatId: string): Promise<void>;
   /** The user's time zone when a turn's messages name none (settings.json timeZone, else the apps' last). */
   timeZone?(): string;
   /** A user message came with the device's time zone (valid): remembered for the check-ins. */
@@ -270,6 +272,7 @@ function personOf(i: QueueItem): string | undefined {
 /** How long an allowed worker start holds a slot before it starts (the engine says so within seconds). */
 const STARTING_MS = 60_000;
 /** Messages left unanswered by a stop run at the next start if they're this recent (a join waits as long for approval). */
+const CONTINUATION = "Continue the original request: ";
 export const RESUME_WITHIN_MS = 60 * 60_000;
 /** Chats resumed at once after a restart. */
 const RESUME_AT_ONCE = 2;
@@ -538,22 +541,30 @@ export class TurnRunner {
     const guests = this.env.guests?.() ?? [];
     const waiting: string[] = [];
     for (const chatId of this.chats.chatsByActivity()) {
+      const child = !!this.chats.parentOf(chatId);
+      if (child && this.chats.worker(chatId).state === "stopped") continue;
       // Each of the person's runs as its sender (security #15); one sent before senders were kept, as the chat's
       // last, but only with no guests here. Null: it can't run (that, with guests; or a guest no longer here).
-      const left = this.chats.unansweredMessages(chatId).map(({ message, sender, askedAgain }) => {
-        // KrewBot's note: its person's (one of no one's, as today's chat); a removed guest's doesn't run.
-        const asker =
-          sender === undefined
-            ? message.author !== "user"
-              ? undefined
-              : guests.length
-                ? null
-                : this.chats.askerOf(chatId)
-            : sender === "" || guests.includes(sender)
-              ? sender
-              : null;
-        return { message, asker, askedAgain };
-      });
+      const left = this.chats
+        .unansweredMessages(chatId)
+        .filter(
+          ({ message, sender }) =>
+            !child || (message.author === "system" && sender === this.chats.askerOf(chatId) && textOf(message).startsWith(CONTINUATION)),
+        )
+        .map(({ message, sender, askedAgain }) => {
+          // KrewBot's note: its person's (one of no one's, as today's chat); a removed guest's doesn't run.
+          const asker =
+            sender === undefined
+              ? message.author !== "user"
+                ? undefined
+                : guests.length
+                  ? null
+                  : this.chats.askerOf(chatId)
+              : sender === "" || guests.includes(sender)
+                ? sender
+                : null;
+          return { message, asker, askedAgain };
+        });
       if (!left.length) continue;
       type Left = (typeof left)[number];
       const recent = (l: Left) => l.message.createdAt >= since;
@@ -821,47 +832,75 @@ export class TurnRunner {
     };
   }
 
+  // A native subagent consumes corrections in its own session. If it is already
+  // winding down, drain the answer after its final event, never concurrently.
+  private deferredAnswers = new Map<string, string[]>();
+
+  respond(chatId: string, text: string, asker?: string) {
+    if (!this.chats.exists(chatId) || this.gone(asker)) return;
+    if (this.chats.parentOf(chatId)) {
+      const w = this.chats.worker(chatId);
+      if (!w.scheduleId) {
+        const owner = this.chats.askerOf(chatId);
+        if ((asker !== undefined && asker !== owner) || this.gone(owner) || w.state === "stopped") return;
+        if (w.state === "running" && this.chats.taskOf(chatId)) {
+          void this.correctWorker(chatId, text)
+            .catch(() => false)
+            .then((sent) => {
+              if (sent || !this.chats.exists(chatId)) return;
+              if (this.chats.worker(chatId).state !== "running") this.respond(chatId, text, owner);
+              else this.deferredAnswers.set(chatId, [...(this.deferredAnswers.get(chatId) ?? []), text]);
+            });
+          return;
+        }
+        asker = owner;
+        if (w.endedAt !== undefined)
+          text = `${CONTINUATION}${this.chats.briefOf(chatId) || w.title}\n${text}\nReply directly to the user. Check the current state before taking action and do not repeat completed steps.`;
+      }
+    }
+    this.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) });
+  }
+
   private approved(a: Approval) {
     // A friend's answer, a wider sharing or a friend's proposal: the friends service acts on it (friends.md).
     if (isFriendCard(a.tool)) return;
     // A removed guest's: nothing runs as them any more (as resumeQueued drops their messages).
     if (this.gone(this.approvals.askerOf(a.id))) return void this.approvals.drop(a.id, GONE_REASON);
-    // The approval card already shows the decision: this note is for the agent only. A worker's goes to its
-    // chat's agent: the worker has moved on, and was told not to wait. Except a checkout: a running worker
-    // waits on it and pays itself; an ended one's is finished by the chat's agent.
+    // Browser actions resume with their page owner. A checkout already
+    // waiting in a live tool call consumes its decision there.
     const parent = this.chats.exists(a.chatId) ? this.chats.parentOf(a.chatId) : undefined;
     if (parent && a.kind === "purchase") {
-      if (this.chats.worker(a.chatId).state !== "running") this.checkoutLeft(parent, a);
+      if (this.chats.worker(a.chatId).state !== "running" && !this.approvals.waitingFor(a.id)) this.checkoutLeft(a);
       return;
     }
-    this.sendSystem(
-      parent ?? a.chatId,
+    this.respond(
+      parent && a.tool.startsWith("browser_") && !this.chats.worker(a.chatId).scheduleId ? a.chatId : (parent ?? a.chatId),
       `#${a.id} approved, do it now: ${a.action}. Do exactly that if the task still needs it; if you have since got there another way, don't redo it, and say so in one line.`,
-      { hidden: true, asker: this.approvals.askerOf(a.id) },
+      this.approvals.askerOf(a.id),
     );
   }
 
   /**
    * The user tapped Try again on a card that expired because its page closed: a new turn asks the agent to redo
-   * that step (a worker's goes to its chat's agent, as an approval does).
+   * that step with a new decision in the same scope.
    */
   retryApproval(a: Approval) {
     const parent = this.chats.exists(a.chatId) ? this.chats.parentOf(a.chatId) : undefined;
-    this.sendSystem(
-      parent ?? a.chatId,
+    this.respond(
+      parent && a.tool.startsWith("browser_") && !this.chats.worker(a.chatId).scheduleId ? a.chatId : (parent ?? a.chatId),
       `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`,
-      { hidden: true, asker: this.approvals.askerOf(a.id) },
+      this.approvals.askerOf(a.id),
     );
   }
 
-  /** An ended worker's approved checkout: its chat's agent finishes it in its own browser. */
-  private checkoutLeft(chatId: string, a: Approval) {
-    const title = this.chats.worker(a.chatId).title;
-    this.sendSystem(
-      chatId,
+  /** Keep the continuation under the original browser and approval owner. */
+  private checkoutLeft(a: Approval) {
+    const { title, scheduleId, chatId } = this.chats.worker(a.chatId);
+    this.respond(
+      scheduleId ? chatId : a.chatId,
       `#${a.id} approved: the user said yes to the checkout of the worker "${title}", which ended before paying:\n${a.action}\n` +
-        "Finish it in your own browser (same profile: its login, and a signed-in site's cart). Pay only if the order matches what was approved; if anything differs (items, total), ask in the chat instead.",
-      { hidden: true, asker: this.approvals.askerOf(a.id) },
+        "Finish it in your own browser on the original page. Take a fresh snapshot first. Pay only if the order matches what was approved. If the page closed or anything differs (items, total), ask again.",
+      this.approvals.askerOf(a.id),
     );
   }
 
@@ -1091,6 +1130,9 @@ export class TurnRunner {
         else if (status === "stopped") stream.finish("complete", STOPPED);
         else stream.finish("error", summary || "The worker failed");
         const ended = this.chats.endWorker(worker.id);
+        const answers = this.deferredAnswers.get(worker.id);
+        this.deferredAnswers.delete(worker.id);
+        if (answers && ended.state !== "stopped") this.respond(worker.id, answers.join("\n"));
         const asker = this.chats.askerOf(worker.id);
         // Its result reaches the chat's agent in its process only: it wakes the agent (woke, as this person), or goes
         // into a turn running then (during: another person's is answered in a turn of theirs). It's kept as a
@@ -1115,9 +1157,9 @@ export class TurnRunner {
         this.keepResult(chatId, w.taskId, kept, asker);
         if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
         this.fillSlots();
-        // A checkout approved while it ran that it didn't pay: its chat's agent finishes it.
+        // Retry an approved checkout left unused by the initial run in the same task.
         for (const a of this.approvals.list())
-          if (a.chatId === worker.id && a.status === "approved" && a.kind === "purchase") this.checkoutLeft(worker.chatId, a);
+          if (a.chatId === worker.id && a.status === "approved" && a.kind === "purchase") this.checkoutLeft(a);
         // A worker's run is a turn of its own (Usage ripple); its browsers close with it.
         this.env.usage?.turn(engine, status === "completed" ? "complete" : status, (Date.now() - started) / 1000);
         void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
@@ -1135,6 +1177,10 @@ export class TurnRunner {
     for (const id of workerIds) {
       if (!this.chats.exists(id)) continue; // its chat was deleted
       const w = this.chats.worker(id);
+      if (w.waitingFor === "user") {
+        this.chats.endWorker(id);
+        continue;
+      }
       const brief = this.chats.briefOf(id);
       const asker = this.chats.askerOf(id);
       const approved = this.approvals
@@ -1296,9 +1342,15 @@ export class TurnRunner {
       this.chats.delete(workerId);
       return;
     }
-    if (w.state !== "running") return;
-    // Its cards go with it.
+    if (w.state !== "running" && w.waitingFor !== "user" && w.waitingFor !== "resuming") return;
+    this.deferredAnswers.delete(workerId);
     this.approvals.expire("the worker was stopped", () => true, workerId);
+    for (const f of this.chats.openCardsIn(workerId, TASK_REQUESTS)) completeCard(this.chats, f, (c) => void (c.skipped = true));
+    void this.env.closeTaskPages?.(workerId).catch((err) => log.warn("could not close stopped pages", { error: String(err) }));
+    if (w.state !== "running") {
+      if (!this.drop(workerId)) this.endStopped(workerId);
+      return;
+    }
     if (this.slept.delete(workerId)) {
       this.chats.endWorker(workerId); // held for the sleep: it just ends
       return;
@@ -1525,7 +1577,22 @@ export class TurnRunner {
   }
 
   private async runTurn(chatId: string, items: MessageItem[], signal: AbortSignal) {
+    const parent = this.chats.parentOf(chatId);
+    const task = parent ? this.chats.worker(chatId) : undefined;
     const reply = this.chats.addMessage(chatId, "agent", [], "streaming");
+    await this.runReply(chatId, items, signal, reply);
+    // Only standalone continuations of ended, unscheduled tasks. Native
+    // subagent reports and scheduled runs have their own delivery paths.
+    if (!parent || !task?.endedAt || task.scheduleId || signal.aborted || !this.chats.exists(chatId) || !this.chats.exists(parent)) return;
+    const result = this.chats.getMessage(reply.id);
+    const parts = result.parts.filter((p) => p.type === "text" || p.type === "attachment");
+    if (!parts.length && !result.error) return;
+    if (this.approvals.afterUntrusted(chatId)) this.approvals.readUntrusted(parent);
+    const visible = this.chats.addMessage(parent, "agent", parts, result.status);
+    if (result.error) this.chats.updateMessage({ ...visible, error: result.error });
+  }
+
+  private async runReply(chatId: string, items: MessageItem[], signal: AbortSignal, reply: Message) {
     // KrewBot's hidden notes still queued behind it (another person's) would read as answered by it after a restart:
     // saved again after it.
     for (const i of this.queues.get(chatId) ?? []) {

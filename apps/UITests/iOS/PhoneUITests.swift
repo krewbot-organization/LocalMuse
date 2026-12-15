@@ -84,6 +84,24 @@ final class PhoneUITests: XCTestCase {
         app.waitFor("You said: hello from the UI test", timeout: 60)
     }
 
+    func testTaskConsentResumesInChat() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        field.typeText("Check ingredient prices.")
+        app.buttons["Send"].tap()
+        app.waitFor("Check where you're signed in?", timeout: 60)
+        let decline = app.buttons["Not now"].firstMatch
+        XCTAssertTrue(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(decline.waitForExistence(timeout: 15))
+        attachSettled(app, "Task consent in chat")
+        decline.tap()
+        app.waitFor("Continuing with public prices.", timeout: 60)
+        // The collapsed receipt is also called "Not now". Only the decision buttons disappear.
+        XCTAssertTrue(app.buttons["Allow"].firstMatch.waitForNonExistence(timeout: 10))
+        attachSettled(app, "Task continued in chat")
+    }
+
     func testWorkStaysInChat() {
         let field = app.composer
         XCTAssertTrue(field.waitForExistence(timeout: 15))
@@ -107,9 +125,10 @@ final class PhoneUITests: XCTestCase {
         field.tap()
         field.typeText("workerpush:Push the code")
         app.buttons["Send"].tap()
-        app.waitFor("Push the code", timeout: 60)
+        XCTAssertTrue(app.buttons["Don't allow"].firstMatch.waitForExistence(timeout: 60))
         app.buttons["Don't allow"].firstMatch.tap()
-        app.waitUntilGone("Push the code")
+        // The original user message still contains the task title.
+        XCTAssertTrue(app.buttons["Don't allow"].firstMatch.waitForNonExistence(timeout: 10))
     }
 
     func testFeedCardsMenuAndTrackThis() {

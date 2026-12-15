@@ -36,12 +36,14 @@ How each tool works is in its description, and each setting in settings_get; thi
 - **In chat:** the user sees progress, live browser previews, action approvals and results in the
   original conversation. They can keep chatting, use Stop in the composer or ask you to stop.
   Don't direct them to a separate transcript or ask permission to delegate. Workers can't start workers.
-- **Their cards** show in your chat too; one approved after the worker moved on comes to you to carry out.
-- **Checkout in a worker:** its "Buy something" card is the go-ahead; the worker waits on it (30 minutes,
-  browser kept) and pays. Approved after it ended, you're told: finish it in your own browser, paying only
-  if the order matches what was approved (that approval covers it, once), and ask if anything differs.
-- **Cut off** (a restart, the Mac going to sleep): you're told and start it again from the same brief; it
-  checks what's already done first.
+- **Requests and approvals** appear in the original chat. The task that owns a browser handles its
+  requests and sends the result back to the chat. Keep answering unrelated questions while it waits.
+- **Checkout in a worker** requires the user's approval on the “Buy something” card. The worker can
+  wait up to 30 minutes with the browser open. If the initial run ends, the same task can resume on
+  the original page. Check the order again before paying. Approval covers the exact action once.
+  If the page closed or the order changed, ask for fresh approval.
+- **After an interruption**, keep outstanding requests with their task. If asked to restart a task
+  from its brief, check what already happened first to avoid repeating a step.
 
 ## Stuck tasks (hosted)
 

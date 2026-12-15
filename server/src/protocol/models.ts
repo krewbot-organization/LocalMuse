@@ -724,7 +724,7 @@ export const Worker = Type.Object({
   ]),
   startedAt: Type.Integer({ description: "Unix ms" }),
   endedAt: Type.Optional(Type.Integer({ description: "Unix ms" })),
-  waitingFor: Type.Optional(Type.Literal("browser", { description: "Running, but waiting for a free browser" })),
+  waitingFor: Type.Optional(Type.Union([Type.Literal("browser"), Type.Literal("user"), Type.Literal("resuming")])),
   doing: Type.Optional(
     Type.String({ description: 'Running: its latest step in words ("Entering Stockholm as the destination"), as its card says' }),
   ),

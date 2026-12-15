@@ -1333,7 +1333,7 @@ budget the user approved. This supersedes "paying is never Always" (decision 12)
   cards), budgets aren't. A CLI path lists and removes them (`krewbot budgets`). New: the budget-request and
   payment-declaration tools (and their manual entries), the card's editable fields (protocol, both apps),
   the notification, and the check in the browser tools, the harness gate and keys. The checkout handoff
-  (a worker's approved checkout finished by its chat) comes first; a budget covers only what that doesn't.
+  (the same task, page and form, even after the initial run ends) comes first; a budget covers only what that doesn't.
 - **Currency.** A budget is in one ISO currency. A declaration in another currency asks.
 
 **Non-blocking approvals:**
@@ -1744,9 +1744,10 @@ Messages and container behaviour:
     Remote debugging makes Chrome set `navigator.webdriver`, which bot checks read first, so every
     platform passes `--disable-blink-features=AutomationControlled` (2026-11-20: measured on Chrome 158
     on a Mac, Skyscanner's search showed its captcha with webdriver true and passed with it false).
-    It stays hidden: `open -g -j` doesn't keep Chrome hidden on macOS 27, and sizing a window shows the
-    app again, so each new tab ends by hiding the app (on screen about half a second at launch, then
-    never, measured 2026-11-20); a window the user was shown (`reveal`) isn't hidden by a new tab.
+    On macOS the dedicated Chrome app starts without a startup window. Each page opens in a
+    background window and gets its viewport size without resizing the native window. Both opening a blank
+    startup window and resizing it could bring Chrome to the front despite `open -g -j`. A window shown
+    to the user (`reveal`) stays visible when another page opens.
     Signed in site by site (decisions of 2026-11-20, `site-logins.ts`): before a site opens and while
     KrewBot's browser isn't signed in to it, KrewBot looks for the user's Chrome, Brave, Edge and Arc
     profiles signed in to it (cookie names and flags only, never values: a known site's login cookie,
@@ -2396,6 +2397,12 @@ provides its own text. Browsing starts independently of that display order.
 The assistant acknowledges once in a short sentence. During delegated work the avatar shows the overall
 task (aim for two to four words with one optional contextual emoji). If omitted, the UI adds one for a small set of clear everyday activities, leaving the stored title unchanged. The live card shows the current
 step or the site between steps. Foreground search queries stay in the step history. Approvals and handoffs retain their explicit wording. When the browser closes, **Open preview** shows the last captured page if available.
+A task owns its pages, permissions and request IDs. Mac and iPhone show the same actionable request
+in the originating chat, both live and on reload. Another question leaves task consent open. Sending
+a message during manual control returns that person's page, except during a bot check. A running
+task gets the hand-back in its current session. After the run ends the same task can resume and
+deliver its answer to the original chat. Stopping closes its requests and pages. A closed page
+requires a retry and a new approval. An unanswered request or a blank page has no completed preview.
 The app keeps completed previews by browsing chat until it quits. Parallel searches retain their own
 last pages under the reply that launched them. A Markdown table stays a grid when its natural width fits the reply. Otherwise each row becomes
 a card, with the first cell as its title and the remaining fields labeled by their headers. Long values

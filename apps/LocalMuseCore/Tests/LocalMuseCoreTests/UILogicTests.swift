@@ -64,6 +64,15 @@ final class UILogicTests: XCTestCase {
         let shared = ChatView.finishedByReply([launch(10), launch(20)], workers: workers, finished: ["chat": closed("chat", 32)])
         XCTAssertEqual(shared["20"]?.map(\.id), ["adidas"])
         XCTAssertNil(shared["10"])
+        var paused = workers[0]
+        for phase in ["user", "resuming"] {
+            paused.waitingFor = phase
+            XCTAssertTrue(ChatView.finishedByReply([launch(10)], workers: [paused], finished: pages).isEmpty)
+            XCTAssertEqual(ChatView.stoppableWork([paused], in: "chat"), [paused])
+            XCTAssertEqual(ChatView.status([], busy: false, workers: [paused]), phase == "user" ? "Waiting for you" : "old")
+        }
+        XCTAssertFalse(ChatView.hasPage("about:blank"))
+        XCTAssertFalse(ChatView.hasPage("chrome-error://chromewebdata/"))
     }
 
     func testPhotoCellPreservesHTTPSDestinationWithoutLoadingIt() {

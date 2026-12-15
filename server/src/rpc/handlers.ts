@@ -144,22 +144,30 @@ export function buildRouter(s: Services): RpcRouter {
   });
 
   /** What a new user message in a chat does before its turn (messages.send, ideas.start). */
-  const movesOn = (chatId: string) => {
+  const movesOn = (chatId: string, asker: string) => {
     // A new message moves on from an open "Use your Chrome" card; the agent asks again if it still needs a browser.
     s.chromeSetup.dismiss(chatId);
     // So do the other request cards. A browser waiting on a login card stops waiting: the message may be about
     // that very page, so it stays for this turn and closes with it, unless the agent uses it.
     for (const f of skipOpenCards(s.chats, chatId)) if (f.card.login) s.browsers.release(f.card.login.browserId);
     // A message sent while the user has one of the chat's browsers hands it back (decisions of 2026-11-15, take-over).
-    s.browsers.handBackForMessage(chatId);
+    s.browsers.handBackForMessage(
+      chatId,
+      (owner) =>
+        s.chats.exists(owner) &&
+        s.chats.parentOf(owner) === chatId &&
+        s.chats.askerOf(owner) === asker &&
+        !s.chats.worker(owner).scheduleId,
+      (owner, note) => s.turns.respond(owner, note + " Take a fresh snapshot before continuing.", asker),
+    );
   };
-  r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
+  r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit, display: true }));
   r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId, via }, { device }) => {
     s.chats.get(chatId); // 404 before anything else
     const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
     if (sent) return { message: sent }; // a retry: its turn already ran or is queued
     if (!text.trim() && !attachmentIds?.length) throw new RpcError(-32602, "Message is empty");
-    movesOn(chatId);
+    movesOn(chatId, s.account.macAccount(device));
     // A call's message only while calls are on (off is dormant: no prompt text about them).
     const call = via === "call" && alphaOn(s.settings.file.value, "voiceCalls") ? ("call" as const) : undefined;
     // A long read on a Mac's model would be seconds of silence on a call.
@@ -271,7 +279,7 @@ export function buildRouter(s: Services): RpcRouter {
     // Its instructions reach the turn as a note (agentNotes), never as the user's words; the brief checks skipParts.
     const brief = s.ideas.brief(id, skipParts);
     const idea = s.ideas.get(id);
-    movesOn(chatId);
+    movesOn(chatId, s.account.macAccount(device));
     // Queued first: the turn may start (and read its notes) as soon as the message is in.
     s.ideas.queueBrief(chatId, brief);
     let message;
@@ -771,8 +779,7 @@ export function buildRouter(s: Services): RpcRouter {
   });
   // Request cards tell the agent when the user finishes them, so it can carry on (never with the values).
   // `asker`: the card's person (security #15): the agent carries on in a turn of theirs.
-  const tellAgent = (chatId: string, text: string, asker?: string) =>
-    void s.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) });
+  const tellAgent = (chatId: string, text: string, asker?: string) => void s.turns.respond(chatId, text, asker);
   /** About a card: the agent carries on in a turn of the card's person's (security #15). */
   const tellCard = (found: { message: { id: string; chatId: string } }, text: string) =>
     tellAgent(found.message.chatId, text, s.chats.personOf(found.message.id));
@@ -987,16 +994,13 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("browser.takeOver", ({ id }) => ({ browser: s.browsers.setTakenOver(id, true) }));
   r.on("browser.handBack", async ({ id }, { device }) => {
-    const { browser, note } = s.browsers.handBack(id, "button");
-    // The agent is told, and carries on (design §14), as the person who handed it back (security #15).
     const asker = s.account.macAccount(device);
-    const parent = s.chats.exists(browser.chatId) && s.chats.parentOf(browser.chatId);
-    // A new turn in a live worker's chat would compete with its run and overwrite its report.
-    if (parent && s.chats.taskOf(browser.chatId) && s.chats.worker(browser.chatId).state === "running") {
-      if (s.chats.askerOf(browser.chatId) === asker) {
-        await s.turns.correctWorker(browser.chatId, `Browser ${id} handed back. Take a fresh snapshot before continuing.`);
-      }
-    } else tellAgent(browser.chatId, `${note} Take a fresh snapshot and carry on.`, asker);
+    const current = s.browsers.get(id);
+    if (current && !current.takenOver) return { browser: current };
+    if (current && s.chats.exists(current.chatId) && s.chats.parentOf(current.chatId) && s.chats.askerOf(current.chatId) !== asker)
+      throw RpcError.forbidden("Only the person who started this task can hand it back.");
+    const { browser, note } = s.browsers.handBack(id, "button");
+    tellAgent(browser.chatId, `${note} Take a fresh snapshot and carry on.`, asker);
     return { browser };
   });
   r.on("browser.input", async ({ id, ...input }) => {
@@ -1018,10 +1022,10 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("cards.retry", ({ messageId }) => {
     const found = findCard(s.chats, messageId, "stuck", { open: true });
     const message = completeCard(s.chats, found);
-    s.turns.sendSystem(
+    s.turns.respond(
       message.chatId,
       `The user pressed Retry on the task that was stopped (it was stuck on ${found.card.stuck?.on ?? "something"}). Try it again; if the same step hangs, take another way.`,
-      { hidden: true, asker: s.chats.personOf(message.id) },
+      s.chats.personOf(message.id),
     );
     return { message };
   });

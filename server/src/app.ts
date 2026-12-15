@@ -981,6 +981,19 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const approvals = new Approvals(db, events);
   // No browser outlives the server: approvals still waiting on one from before can't apply any more.
   approvals.expire(`${PAGE_CLOSED} (KrewBot restarted)`, (tool, key) => browserApprovalOf(tool, key) !== undefined);
+  // A page id is local to a server lifetime. A new b1 must never answer
+  // yesterday's review. Profile-discovery consent is independent of pages.
+  function expirePageRequests(owner: string, id?: string) {
+    if (!chats.exists(owner) || !chats.parentOf(owner) || chats.worker(owner).scheduleId) return;
+    const stale = chats
+      .openCardsIn(owner, ["browser", "browser_login"])
+      .filter(({ card }) => !id || (card.browser?.id ?? card.login?.browserId) === id);
+    for (const f of stale) completeCard(chats, f, (c) => void (c.skipped = true));
+    if (stale.length && !stale.some((f) => f.card.browser?.botCheck))
+      chats.addMessage(owner, "system", [{ type: "card", card: "stuck", stuck: { on: "a browser page that closed" } }]);
+  }
+  for (const owner of new Set(["browser", "browser_login"].flatMap((kind) => chats.openCards(kind).map((f) => f.message.chatId))))
+    expirePageRequests(owner);
   const logos = new LogoCache(join(paths.dataDir, "logos"), opts.logoFetch?.fetch, undefined, opts.logoFetch?.resolve);
   const composio = new ComposioClient(() => settings.composioKey(), opts.composioUrl);
   const connectors = new Connectors(db, secrets, events, approvals, opts.clock, settingsFile, {
@@ -1052,7 +1065,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       return [...closedPorts, ...(p ? [p.internal, p.lan, p.tailnet] : [])].filter((n): n is number => !!n);
     },
     // An approval for a page that's gone can't apply to it any more: it expires, and the card says why.
-    onClosed: (id, chatId) => void approvals.expire(PAGE_CLOSED, (tool, key) => browserApprovalOf(tool, key) === id, chatId),
+    onClosed: (id, chatId) => {
+      approvals.expire(PAGE_CLOSED, (tool, key) => browserApprovalOf(tool, key) === id, chatId);
+      expirePageRequests(chatId, id);
+    },
     // The container ships no Chrome yet: it keeps the downloaded Chromium until the setting says otherwise.
     engine: browserEngine,
     // Off only where it can't work (a container blocks user namespaces): checked, not assumed from onMac.
@@ -1094,10 +1110,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // Whose the bot check is: its card's person (security #15).
     onChallengeCleared: (b, card) => {
       if (!chats.exists(b.chatId)) return; // deleted meanwhile
-      services.turns.sendSystem(
+      services.turns.respond(
         b.chatId,
         `The bot check in browser ${b.id} is solved (now at ${b.url}). Take a fresh snapshot and carry on.`,
-        { hidden: true, ...cardPerson(card) },
+        cardPerson(card).asker,
       );
     },
     onChallengeExpired: (b, card) => {
@@ -1119,8 +1135,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     chats,
     events,
     settings: settingsFile,
-    tellAgent: (chatId, text, asker) =>
-      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    tellAgent: (chatId, text, asker) => void services.turns.respond(chatId, text, asker),
     usesUserChrome: () => browserEngine() === "your-chrome",
     debuggingOn: () => debuggingOn(chromeData, readPortFile),
     // Only the real Chrome shows an Allow prompt (a test's home has none to click).
@@ -1136,8 +1151,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
     bridge: mac,
     db,
-    tellAgent: (chatId, text, asker) =>
-      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    tellAgent: (chatId, text, asker) => void services.turns.respond(chatId, text, asker),
     counted: (result, kind) => services.metrics?.onboarding("permission", result, kind),
   });
   const siteLogins = new SiteLogins({
@@ -1146,8 +1160,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     browsers,
     mac,
     active: () => onMac && browserEngine() !== "your-chrome",
-    tellAgent: (chatId, text, asker) =>
-      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    tellAgent: (chatId, text, asker) => void services.turns.respond(chatId, text, asker),
     readLocal: (site) => localProfileCookies(site, opts.home ?? homedir()),
     carried: {
       get: (site) => Number(kvGet(db, `browser.borrowed.${site}`)) || undefined,
@@ -1166,8 +1179,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     profileDir: join(paths.dataDir, "browser"),
     engine: browserEngine,
     chromeData,
-    tellAgent: (chatId, text, asker) =>
-      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    tellAgent: (chatId, text, asker) => void services.turns.respond(chatId, text, asker),
   });
   const attachments = new AttachmentStore(db, paths.attachments, paths.workspace);
   const wiki = new Wiki(paths.memory, paths.memoryHistory);
@@ -1189,6 +1201,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   mcp.useCoreOnly(coreOnly);
   // A mail or calendar account added or removed: KrewBot's mail and calendar tools come or go there.
   events.subscribe((e) => {
+    if (e.type === "approval.upserted" && e.approval.parentChatId && chats.exists(e.approval.chatId) && chats.parentOf(e.approval.chatId))
+      chats.workerStepped(e.approval.chatId);
     if (e.type === "account.upserted" || e.type === "account.removed") mcp.toolsChanged();
   });
   mcp.useWorkers((id) => (chats.exists(id) ? chats.parentOf(id) : undefined));
@@ -1973,6 +1987,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     },
     // The reply is sent: its browsers close at once (owner, 2026-12-07: an open page keeps a hosted assistant's
     // browser machine running), except those the agent kept open and those waiting on the user (see closeFinished).
+    closeTaskPages: async (chatId) => {
+      await Promise.all(browsers.list(chatId).map((b) => browsers.close(b.id)));
+    },
     chatIdle: async (chatId) => {
       // A login card still open in the chat (e.g. the first try didn't log in): its browser waits on the user.
       const waiting = new Set(
@@ -2324,7 +2341,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
           guard: () => ({ policy, cwd: paths.workspace }),
           cwd: paths.workspace,
           runDir: crossings,
-          tell: (chatId, text, asker) => void services.turns.sendSystem(chatId, text, { hidden: true, asker }),
+          tell: (chatId, text, asker) => void services.turns.respond(chatId, text, asker),
           askerOf: (chatId) => chats.askerOf(chatId),
           // Allow once crosses the boundary, not the forbidden list: credential stores stay closed.
           profile: () => (useSandbox ? fullAccessProfile(sandboxPaths, { card: true }) : undefined),
@@ -2336,7 +2353,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
     chats,
     () => setupDone(services),
-    (chatId, text, asker) => void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    (chatId, text, asker) => void services.turns.respond(chatId, text, asker),
   );
   services.migration = new Migration({
     services,

@@ -99,7 +99,7 @@ export function browserTools(
     browsers.hold(id, m.id);
     events.publish({
       type: "alert",
-      chatId: ctx.chatId,
+      chatId: chats.parentOf(ctx.chatId) ?? ctx.chatId,
       messageId: m.id,
       browserId: id,
       title: "The assistant needs you in the browser",
@@ -180,7 +180,7 @@ export function browserTools(
         text: `Still waiting for the user's answer on #${a.id}, the go-ahead to pay. Do exactly the same click or key press again to keep waiting, nothing else meanwhile.`,
       };
     return {
-      text: `The user hasn't answered #${a.id} in 30 minutes. End now with your result, saying the checkout (site, items, total) waits on #${a.id}: if they approve it, the chat's agent finishes it.`,
+      text: `The user hasn't answered #${a.id} in 30 minutes. End now with your result, saying the checkout (site, items, total) waits on #${a.id}: if they approve it, this task can resume.`,
     };
   };
   const guarded = async (ctx: McpCallContext, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
@@ -409,8 +409,11 @@ export function browserTools(
           const p = page(ctx, args.browser);
           if (args.url === "back") await p.goBack(15_000);
           else {
-            await logins?.(args.url, ctx.chatId).catch(() => {});
-            await p.goto(checkUrl(args.url), 30_000);
+            const url = checkUrl(args.url);
+            const ask = await siteLogins?.before(ctx.chatId, url);
+            if (ask) return { text: ask };
+            await logins?.(url, ctx.chatId).catch(() => {});
+            await p.goto(url, 30_000);
           }
           return after(ctx, args.browser, p, args.url === "back" ? "Went back." : "Loaded.");
         }),
