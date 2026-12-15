@@ -31,6 +31,7 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         t.fake.searchResults = () => [
           { title: "Airbnb", url: "https://airbnb.com/" },
           { title: "Stripe", url: "https://www.stripe.com/" },
+          { title: "Example", url: "https://reference.invalid/wiki/Example,_Inc." },
           { title: "Segment - Encyclopedia", url: "https://reference.invalid/wiki/Segment" },
         ];
         t.fake.enqueue(...tools.map((tool) => ({ tools: [tool] })), { text: "Done." });
@@ -42,6 +43,8 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         expect({ hits, cards: cards.map((a) => a.kind) }).toEqual({ hits: ["/article", "/archive"], cards: [] });
         const article = "/article?action=query&titles=Segment&prop=extracts&format=json&formatversion=2";
         expect(await run([search, read(article), read(archive.replace("stripe.com", "www.stripe.com"))])).toHaveLength(0);
+        expect(hits).toEqual(["/article", "/archive"]);
+        expect(await run([search, read(wiki.replace("Airbnb", "Example,_Inc.")), read(archive + "120000")])).toHaveLength(0);
         expect(hits).toEqual(["/article", "/archive"]);
         const loop = (names: string) =>
           shell(`for s in ${names}; do echo "== $s"; curl -sL "${base}/archive?url=$s.com&timestamp=20100601" | head -c 400; echo; done`);

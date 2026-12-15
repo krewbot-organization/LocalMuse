@@ -23,10 +23,12 @@ export function privateSearch(query: string, destination = "your search provider
   } as const;
 }
 
-/** A calendar date in a date field, never an exception for arbitrary eight-digit values. */
+/** YYYYMMDD, optionally with HHMMSS for an archive timestamp. Reject rollover dates. */
 function calendarDate(key: string, value: string) {
-  if (!/^(timestamp|date)$/.test(key) || !/^(19|20)\d{6}$/.test(value)) return false;
-  const iso = value.slice(0, 4) + "-" + value.slice(4, 6) + "-" + value.slice(6);
+  if (key !== "timestamp" && key !== "date") return false;
+  const stamp = /^((?:19|20)\d{2})(\d{2})(\d{2})(?:([01]\d|2[0-3])([0-5]\d)([0-5]\d))?$/.exec(value);
+  if (!stamp || (key === "date" && stamp[4])) return false;
+  const iso = stamp.slice(1, 4).join("-");
   const date = Date.parse(iso);
   return Number.isFinite(date) && new Date(date).toISOString().startsWith(iso);
 }
@@ -62,8 +64,9 @@ export function publicSearchLink(url: URL, request: string, terms?: ReadonlySet<
     if (terms?.has(host)) return true;
     return url.protocol === "https:" && !url.port && namedSites(request).some((name) => name.replace(/^www\./, "") === host);
   }
-  if (!/^(q|query|search|text|page|titles?)$/i.test(key) || !/^[\p{L}]+(?: [\p{L}]+){0,15}$/u.test(value)) return false;
-  if (terms?.has(subject)) return true;
+  if (!/^(q|query|search|text|page|titles?)$/i.test(key)) return false;
+  if (terms?.has(subject.replace(/[_-]/g, " "))) return true;
+  if (!/^[\p{L}]+(?: [\p{L}]+){0,15}$/u.test(value)) return false;
   if (!request || url.protocol !== "https:" || url.port) return false;
   const words = (s: string) =>
     s

@@ -19,3 +19,12 @@ test("calendar dates require a date field and a real day", () => {
   for (const params of ["date=20230229", "id=20100601", "timestamp=20100601&passport=AB1234567"])
     expect(query(params)?.kind).toBe("private-search");
 });
+
+test("an archive timestamp must include a real date and clock time", () => {
+  const terms = new Set(["stripe.com"]);
+  const allowed = (stamp: string) => publicSearchLink(new URL("https://archive.invalid/?url=stripe.com&timestamp=" + stamp), "", terms);
+  expect(allowed("20100601145301")).toBe(true);
+  expect(allowed("20100601245959")).toBe(false);
+  expect(allowed("20100601126000")).toBe(false);
+  expect(allowed("20100230120000")).toBe(false);
+});

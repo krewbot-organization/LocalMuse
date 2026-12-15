@@ -61,7 +61,7 @@ export class SearchLog {
       terms.add(host);
       terms.add(host.split(".")[0]!);
       const article = url.pathname.replace(/\/+$/, "").split("/").pop();
-      if (article && /^[\p{L}_-]+$/u.test(article)) terms.add(article.toLowerCase().replace(/[_-]/g, " "));
+      if (article && /^[\p{L}][\p{L}_,.'-]{0,99}$/u.test(article)) terms.add(article.toLowerCase().replace(/[_-]/g, " "));
     }
     return terms;
   }
