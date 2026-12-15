@@ -210,7 +210,7 @@ struct ChatView: View {
 
     /// Shared pages carry no worker ID. Only infer one when its lifetime is unambiguous.
     /// On older servers a last-use timestamp can identify ongoing work but cannot date a closed page.
-    static func browserWorkers(_ page: BrowserInfo, workers: [Worker]) -> [Worker] {
+    private static func browserWorkers(_ page: BrowserInfo, workers: [Worker]) -> [Worker] {
         if let scoped = workers.first(where: { $0.id == page.chatId }) { return [scoped] }
         return workers.filter { w in
             guard w.chatId == page.chatId, w.state != .waiting else { return false }
@@ -254,15 +254,20 @@ struct ChatView: View {
     }
 
     static func placeBrowsers(_ browsers: [BrowserInfo], in messages: [Message], workers: [Worker] = [])
-        -> (after: [String: [BrowserInfo]], unplaced: [BrowserInfo]) {
-        guard !browsers.isEmpty else { return ([:], []) }
+        -> (after: [String: [BrowserInfo]], unplaced: [BrowserInfo], active: [String: Worker]) {
+        guard !browsers.isEmpty else { return ([:], [], [:]) }
         let history = BrowserHistory(messages, ids: Set(browsers.map(\.id)))
         var after: [String: [BrowserInfo]] = [:], unplaced: [BrowserInfo] = []
+        var active: [String: Worker] = [:]
         for browser in browsers {
-            if let owner = history.owner(browser, workers: workers) { after[owner.reply, default: []].append(browser) }
-            else { unplaced.append(browser) }
+            guard let owner = history.owner(browser, workers: workers) else {
+                unplaced.append(browser)
+                continue
+            }
+            after[owner.reply, default: []].append(browser)
+            if let worker = owner.worker, worker.unended { active[browser.id] = worker }
         }
-        return (after, unplaced)
+        return (after, unplaced, active)
     }
 
     /// Between steps show just the site. A full URL can include private query parameters.
@@ -378,7 +383,8 @@ struct ChatView: View {
                                         lively: message.id == lastAgentId,
                                         mood: mood(for: message, lastAgentId: lastAgentId, needsYou: needsYou),
                                         showsTyping: typing == .inMessage(message.id),
-                                        browsers: placed.after[message.id] ?? [], completed: completed[message.id] ?? [])
+                                        browsers: placed.after[message.id] ?? [], activeBrowsers: placed.active,
+                                        completed: completed[message.id] ?? [])
                                 .id(message.id)
                                 .padding(.top, Self.startsGroup(list, i) ? 10 : 0)
                                 .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
@@ -778,7 +784,13 @@ struct ChatView: View {
         m[a].author == m[b].author && m[b].createdAt - m[a].createdAt < gap
     }
     static func startsGroup(_ m: [Message], _ i: Int) -> Bool { i == 0 || !sameGroup(m, i - 1, i) }
-    static func endsGroup(_ m: [Message], _ i: Int) -> Bool { i == m.count - 1 || !sameGroup(m, i, i + 1) }
+    static func endsGroup(_ m: [Message], _ i: Int) -> Bool {
+        for j in (i + 1)..<m.count {
+            if !sameGroup(m, j - 1, j) { break }
+            if m[j].parts.contains(where: AgentBlock.isVisible) { return false }
+        }
+        return true
+    }
 }
 
 /// Something in this chat waiting on the user: an approval, or a card asking for a login, a secret or a step.
@@ -1102,14 +1114,7 @@ struct MessageView: View {
     /// Cards stay with the reply that opened them, even when another question arrives.
     var browsers: [BrowserInfo] = []
 
-    /// The running worker browsing in `browser`: its own, or (a worker browses as its chat) the chat's latest
-    /// running one when no step of this reply used it.
-    private func workerBrowsing(_ browser: BrowserInfo) -> Worker? {
-        let candidates = ChatView.browserWorkers(browser, workers: session.workers)
-        guard candidates.count == 1, let worker = candidates.first, worker.unended else { return nil }
-        return worker.id == browser.chatId || worker.startedAt >= message.createdAt ? worker : nil
-    }
-
+    var activeBrowsers: [String: Worker] = [:]
     var completed: [Worker] = []
 
     /// Keep the original part order for approvals, copy and history. Only the cards move.
@@ -1122,18 +1127,13 @@ struct MessageView: View {
     static func placeCards(_ parts: [Part], browsers: [BrowserInfo], completed: Bool, endsGroup: Bool = true) -> CardPlacement {
         var result = CardPlacement()
         guard !browsers.isEmpty || completed else { return result }
-        func meaningful(_ part: Part) -> Bool {
-            if case .text(let text) = part { return !text.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            if case .tool(let tool) = part { return !AgentBlock.folds(tool) }
-            return true
-        }
         let firstText = parts.firstIndex { part in
-            if case .text = part { return meaningful(part) }
+            if case .text = part { return AgentBlock.isVisible(part) }
             return false
         }
         // A single trailing line can be the answer. Keep it below both live and completed pages.
         // If a separate reply follows, the launch message's text is still its acknowledgment.
-        let trailingAnswer = firstText == parts.lastIndex(where: meaningful)
+        let trailingAnswer = firstText == parts.lastIndex(where: AgentBlock.isVisible)
         func slot(_ start: Int, direct: Bool = false) -> Int {
             if trailingAnswer && (endsGroup || direct) { return start }
             return max(start, firstText ?? start)
@@ -1202,7 +1202,7 @@ struct MessageView: View {
                             }
                         }
                         ForEach(cards.live[block.id] ?? []) { browser in
-                            let worker = workerBrowsing(browser)
+                            let worker = activeBrowsers[browser.id]
                             BrowserSessionCard(session: session, browser: browser,
                                                activity: worker.map { ChatView.browserStep($0, url: browser.url) } ?? (message.status == .streaming
                                                    ? ChatView.browserActivity(message.parts, browserId: browser.id) : nil),
@@ -1281,6 +1281,12 @@ struct AgentBlock: Identifiable {
         guard t.status != .awaitingApproval, t.approvalId == nil else { return false }
         // Stopping or redirecting delegated work can be marked as a change, but stays inside this chat.
         return t.changes != true || ChatView.coordinatesWork(t)
+    }
+
+    static func isVisible(_ part: Part) -> Bool {
+        if case .text(let text) = part { return !text.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if case .tool(let tool) = part { return !AgentBlock.folds(tool) }
+        return true
     }
 
     static func blocks(_ parts: [Part]) -> [AgentBlock] {

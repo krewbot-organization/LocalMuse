@@ -686,6 +686,11 @@ final class UILogicTests: XCTestCase {
         let start = Part.tool(ToolPart(toolCallId: "w", name: "Start a worker", rawName: "Agent", status: .done, summary: "",
                                        input: nil, output: nil))
         let delegated = list + [m("a4", .agent, [start, .text(TextPart(text: "On it"))]), m("a5", .agent, [.text(TextPart(text: "$797"))])]
+        let step = Part.tool(ToolPart(toolCallId: "s", name: "Read", rawName: "Read", status: .done,
+                                      summary: "", input: nil, output: nil))
+        let invisible = m("steps", .agent, [step, .text(TextPart(text: " "))])
+        XCTAssertTrue(ChatView.endsGroup(delegated + [invisible], 5))
+        XCTAssertFalse(ChatView.endsGroup(delegated + [invisible, delegated[5]], 5))
         let byWorker = ChatView.placeBrowsers([browser("b1"), browser("b7")], in: delegated)
         XCTAssertEqual(byWorker.after["a4"]?.map(\.id), ["b7"])
         XCTAssertEqual(byWorker.after["a2"]?.map(\.id), ["b1"])
@@ -716,6 +721,13 @@ final class UILogicTests: XCTestCase {
         let a = Worker(id: "A", title: "First", chatId: "c1", state: .running, startedAt: 12)
         let b = Worker(id: "B", title: "Second", chatId: "c1", state: .running, startedAt: 21)
         let history = original + [next]
+        let delegatedPage = ChatView.placeBrowsers([page], in: original, workers: [a])
+        XCTAssertEqual(delegatedPage.active["b1"]?.id, a.id)
+        var mixed = original
+        mixed[4].parts.append(open("direct", "Opened browser b1."))
+        let directPage = ChatView.placeBrowsers([page], in: mixed, workers: [a])
+        XCTAssertEqual(directPage.after.keys.sorted(), ["a4"])
+        XCTAssertNil(directPage.active["b1"])
         var legacy = page
         legacy.openedAt = nil
         XCTAssertEqual(ChatView.placeBrowsers([legacy], in: history, workers: [a]).after.keys.sorted(), ["a4"])
