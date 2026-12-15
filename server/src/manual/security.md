@@ -9,7 +9,9 @@ On a relay-connected iPhone or Mac, Settings → Privacy & Security → Share ap
 controls daily counts, app time, software versions and hardware details. Sharing defaults on for
 configured builds. A random ID links up to 90 days of reports. Reports exclude chat content and
 account IDs. Turning it off clears pending reports and resets the ID on that device. Existing reports
-expire on schedule. Conversation sharing is a separate choice. Only the person can change app usage
+expire on schedule. The assistant authorizes a fresh digest without receiving the report or random
+ID. Hardware and repeated activity can distinguish a device, so full anonymity is not guaranteed.
+Conversation sharing is a separate choice. Only the person can change app usage
 sharing on each device.
 
 ## Full access and containers

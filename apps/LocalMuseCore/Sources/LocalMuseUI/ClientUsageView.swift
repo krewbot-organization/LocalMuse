@@ -25,9 +25,9 @@ private struct UsageLifecycle: ViewModifier {
                 if eligible && reporting && !noticeSeen {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("App usage privacy").font(.headline)
-                        Text("This device shares daily app time, counts and hardware details under a random ID. No chat content or account IDs. Change this anytime in Privacy & Security.")
+                        Text("KrewBot uses a random ID to link daily app time, counts and hardware details. No chat content or account IDs are shared. Change this anytime in Privacy & Security.")
                             .font(.caption)
-                        HStack {
+                        HStack(spacing: 20) {
                             Button("Turn off") {
                                 usage.setEnabled(false)
                                 noticeSeen = true

@@ -23,9 +23,40 @@ final class ClientUsageTests: XCTestCase {
         XCTAssertFalse(json.contains(ledger.key))
         XCTAssertTrue(json.contains("1970-01-02"))
         XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer " + ledger.key)
+        ledger.days[2] = UsageDay(version: "1", turns_completed: 1)
+        XCTAssertNil(try ledger.request(day: 2, url: URL(string: "https://example.invalid")!, hardware: [:]))
         ledger.trim(7 * 86400)
         XCTAssertNil(ledger.days[0])
         XCTAssertNotNil(ledger.days[1])
+    }
+
+    func testShortVisitAndAmbiguousOutcomes() async throws {
+        try await MainActor.run {
+            let suite = UUID().uuidString
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            var time = 86400.0
+            let usage = ClientUsage(defaults: defaults, clock: { time })
+            usage.configure(endpoint: nil, version: "1", hardware: { [:] }, digest: { String($0.hashValue) })
+            let owner = ObjectIdentifier(usage)
+            func state() throws -> UsageLedger {
+                try JSONDecoder().decode(UsageLedger.self, from: XCTUnwrap(defaults.data(forKey: "clientUsageLocalV1")))
+            }
+            usage.select(owner)
+            usage.focus(true)
+            XCTAssertEqual(try state().nextUpload, time + 30)
+            usage.sent(owner, chat: "a", id: "1")
+            usage.outcome(owner, chat: "a", after: "other", id: "2", result: .completed)
+            time += 5
+            usage.focus(false)
+            XCTAssertLessThanOrEqual(try state().nextUpload, time)
+            time += 1801
+            usage.outcome(owner, chat: "a", after: "1", id: "3", result: .completed)
+            usage.sent(owner, chat: "a", id: "4")
+            usage.select(nil)
+            usage.outcome(owner, chat: "a", after: "4", id: "5", result: .completed)
+            XCTAssertEqual(try state().days[1]?.turns_completed, 0)
+        }
     }
 
     func testEligibilityCountsAndOptOut() async throws {
@@ -45,7 +76,7 @@ final class ClientUsageTests: XCTestCase {
             usage.conversation(owner, chat: "private-chat", created: false)
             for _ in 0..<2 {
                 usage.sent(owner, chat: "private-chat", id: "local-message")
-                usage.outcome(chat: "private-chat", id: "reply", result: .completed)
+                usage.outcome(owner, chat: "private-chat", after: "local-message", id: "reply", result: .completed)
             }
             let data = try XCTUnwrap(defaults.data(forKey: "clientUsageLocalV1"))
             XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("private-chat"))

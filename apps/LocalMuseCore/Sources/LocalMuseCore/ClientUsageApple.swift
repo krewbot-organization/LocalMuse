@@ -12,7 +12,7 @@ extension ClientUsage {
         let version = config.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         configure(endpoint: url?.scheme == "https" && url?.host != nil ? url : nil,
                   version: version ?? "0", hardware: { Self.hardware() }) {
-            Data(SHA256.hash(data: Data($0.utf8))).base64EncodedString()
+            SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined()
         }
     }
 
@@ -64,13 +64,20 @@ extension ClientUsage {
             return
         }
         #endif
-        if session.credentials.relay != nil { select(owner); return }
+        // Never wake a sleeping assistant for reporting. Older servers leave the queue local.
+        let authorize: @MainActor (String) async throws -> String = { [weak session] digest in
+            guard let session, session.state == .connected, let connection = session.connection else {
+                throw URLError(.notConnectedToInternet)
+            }
+            return try await connection.usagePass(digest: digest)
+        }
+        if session.credentials.relay != nil { select(owner, authorize: authorize); return }
         select(nil)
         guard session.thisDeviceIsHost, session.isConnected else { return }
         let status = try? await session.relayStatus()
         guard !Task.isCancelled, let status, status.url != nil,
               status.registeredBy != nil || status.hosted == true || status.attest != nil else { return }
-        select(owner)
+        select(owner, authorize: authorize)
     }
 }
 
@@ -82,7 +89,11 @@ extension Session {
     func usageResponse(_ message: Message) {
         guard message.author == .agent, message.status == .complete || message.status == .error else { return }
         let stopped = message.error == "Stopped" || message.error?.hasPrefix("Stopped:") == true
-        ClientUsage.shared.outcome(chat: credentials.serverId + "/" + message.chatId, id: message.id,
+        guard let prior = messages[message.chatId]?.last(where: {
+            $0.id < message.id && ($0.author == .user || $0.author == .agent)
+        }), prior.author == .user else { return }
+        ClientUsage.shared.outcome(ObjectIdentifier(self), chat: credentials.serverId + "/" + message.chatId,
+            after: prior.id, id: message.id,
             result: message.status == .error ? .failed : stopped ? .cancelled : .completed)
     }
 

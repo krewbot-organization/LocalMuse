@@ -14,6 +14,8 @@ struct UsageDay: Codable, Equatable {
     var chats = Set<String>() // salted digests, local only
     var dirty = true
 
+    var foregroundDay: Bool { launches > 0 || returns > 0 || foreground > 0 }
+
     var counters: [String: Int] {
         ["launches": launches, "returns": returns, "foreground_seconds": Int(foreground),
          "active_seconds": Int(active), "sessions_with_turns": sessions_with_turns,
@@ -28,6 +30,7 @@ struct UsageLedger: Codable {
     var key = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
     var days: [Int: UsageDay] = [:]
     var nextUpload = 0.0
+    var initialSnapshot: Bool? = true
 
     static func day(_ time: Double) -> Int { Int(floor(time / 86400)) }
     mutating func trim(_ time: Double) {
@@ -51,9 +54,10 @@ struct UsageLedger: Codable {
     }
 
     func request(day: Int, url: URL, hardware: [String: Any]) throws -> URLRequest? {
-        guard let row = days[day], row.dirty else { return nil }
+        guard let row = days[day], row.dirty, row.foregroundDay else { return nil }
         var body = hardware
         body["day"] = String(Date(timeIntervalSince1970: Double(day) * 86400).ISO8601Format().prefix(10))
+        body["foreground_day"] = true
         body["app_version"] = row.version
         for (name, value) in row.counters { body[name] = value }
         var req = URLRequest(url: url, timeoutInterval: 15)
@@ -94,16 +98,23 @@ public final class ClientUsage {
     private var endpoint: URL?
     private var hardware: () -> [String: Any] = { [:] }
     private var version = "0"
+    private var authorize: (@MainActor (String) async throws -> String)?
     private var selected: ObjectIdentifier?
     private var foreground = false, counted = false, launched = false, sentInSession = false
     private var previous: Double?, lastInput = 0.0
     private var acknowledged = Set<String>(), finished = Set<String>()
-    private var pending: [String: Int] = [:]
+    private struct Pending {
+        let message: String
+        let expires: Double
+    }
+    private var pending: [String: Pending] = [:]
     private var memoryDay = 0
     private var digest: (String) -> String = { _ in "" }
-    private var now: Double { Date().timeIntervalSince1970 }
+    private let clock: () -> Double
+    private var now: Double { clock() }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, clock: @escaping () -> Double = { Date().timeIntervalSince1970 }) {
+        self.clock = clock
         self.defaults = defaults
         if enabled, let data = defaults.data(forKey: storage) {
             ledger = try? JSONDecoder().decode(UsageLedger.self, from: data)
@@ -125,10 +136,12 @@ public final class ClientUsage {
             ledger = nil
             previous = nil
             selected = nil
+            authorize = nil
             acknowledged.removeAll()
             finished.removeAll()
             pending.removeAll()
             counted = false
+            launched = false
             sentInSession = false
             defaults.removeObject(forKey: storage)
         } else { beginIfNeeded() }
@@ -141,9 +154,12 @@ public final class ClientUsage {
         self.digest = digest
     }
 
-    func select(_ id: ObjectIdentifier?) {
-        guard selected != id else { return }
+    func select(_ id: ObjectIdentifier?, authorize: (@MainActor (String) async throws -> String)? = nil) {
+        guard selected != id else { self.authorize = authorize; return }
+        self.authorize = nil
         tick()
+        self.authorize = authorize
+        pending.removeAll()
         selected = id
         previous = nil
         beginIfNeeded()
@@ -153,6 +169,8 @@ public final class ClientUsage {
 
     public func focus(_ value: Bool) {
         guard foreground != value else { return }
+        // First short visits get one chance to report when focus leaves.
+        if !value, previous != nil, ledger?.initialSnapshot == true { ledger?.nextUpload = 0 }
         tick()
         foreground = value
         counted = false
@@ -163,7 +181,7 @@ public final class ClientUsage {
 
     private func beginIfNeeded() {
         guard foreground, enabled, selected != nil else { return }
-        if ledger == nil { ledger = UsageLedger(nextUpload: now + 21600) }
+        if ledger == nil { ledger = UsageLedger(nextUpload: now + 30) }
         previous = now
         lastInput = now
         if !counted {
@@ -208,8 +226,10 @@ public final class ClientUsage {
 
     func sent(_ owner: ObjectIdentifier, chat: String, id: String) {
         guard owner == selected, let key = ledger?.key, acknowledged.insert(digest(key + chat + id)).inserted else { return }
-        pending[digest(key + chat), default: 0] += 1
         let tag = digest(key + chat)
+        // Latest visible user message only. Discard ambiguous concurrent replies.
+        if pending.count >= 128 { pending = pending.filter { $0.value.expires > now } }
+        if pending.count < 128 { pending[tag] = Pending(message: id, expires: now + 1800) }
         update {
             $0.turns_sent += 1
             $0.chats.insert(tag)
@@ -218,11 +238,12 @@ public final class ClientUsage {
     }
 
     enum Result { case completed, failed, cancelled }
-    func outcome(chat: String, id: String, result: Result) {
-        guard let key = ledger?.key else { return }
+    func outcome(_ owner: ObjectIdentifier, chat: String, after userMessage: String, id: String, result: Result) {
+        guard owner == selected, let key = ledger?.key else { return }
         let tag = digest(key + chat)
-        guard let count = pending[tag], count > 0, finished.insert(digest(key + chat + id)).inserted else { return }
-        pending[tag] = count > 1 ? count - 1 : nil
+        guard let turn = pending[tag], turn.expires > now, turn.message == userMessage,
+              finished.insert(digest(key + chat + id)).inserted else { return }
+        pending[tag] = nil
         update {
             switch result {
             case .completed: $0.turns_completed += 1
@@ -250,10 +271,11 @@ public final class ClientUsage {
             ledger?.addTime(from: previous, to: time, lastInput: lastInput, version: version)
             self.previous = time
         }
+        pending = pending.filter { $0.value.expires > time }
         ledger?.trim(time)
         if previous != nil { save() }
-        guard selected != nil, let endpoint, upload == nil, let snapshot = ledger, snapshot.nextUpload <= time,
-              snapshot.days.values.contains(where: { $0.dirty }) else { return }
+        guard let owner = selected, let authorize, let endpoint, upload == nil, let snapshot = ledger, snapshot.nextUpload <= time,
+              snapshot.days.values.contains(where: { $0.dirty && $0.foregroundDay }) else { return }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
@@ -264,17 +286,25 @@ public final class ClientUsage {
             var failed = false
             for day in snapshot.days.keys.sorted() {
                 guard !Task.isCancelled, ledger?.key == snapshot.key else { return }
+                guard selected == owner else { failed = true; break }
                 do {
-                    guard let req = try snapshot.request(day: day, url: endpoint, hardware: profile) else { continue }
+                    guard var req = try snapshot.request(day: day, url: endpoint, hardware: profile),
+                          let body = req.httpBody else { continue }
+                    let nonce = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+                    let commitment = digest("usage-v1\n" + nonce + "\n" + snapshot.key + "\n" + String(decoding: body, as: UTF8.self))
+                    let pass = try await authorize(commitment)
+                    guard !Task.isCancelled, ledger?.key == snapshot.key, selected == owner else { failed = true; break }
+                    req.setValue(nonce + "." + pass, forHTTPHeaderField: "Usage-Pass")
                     let (_, response) = try await session.data(for: req)
-                    guard (response as? HTTPURLResponse)?.statusCode == 204 else { failed = true; continue }
+                    guard (response as? HTTPURLResponse)?.statusCode == 204 else { failed = true; break }
                     if ledger?.key == snapshot.key, ledger?.days[day] == snapshot.days[day] {
                         ledger?.days[day]?.dirty = false
                     }
-                } catch { failed = true }
+                } catch { failed = true; break }
             }
             session.finishTasksAndInvalidate()
             guard !Task.isCancelled, ledger?.key == snapshot.key else { return }
+            ledger?.initialSnapshot = false
             ledger?.nextUpload = now + (failed ? 3600 : 21600)
             save()
             network = nil

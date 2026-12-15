@@ -727,6 +727,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   telemetry.start();
   const unsetPrintMask = setPrintMask((text) => (settings.maskLogs ? telemetry.mask(text) : text));
   const relay = new RelayRegistration({
+    // Never redirect authorization to a user-provided telemetry destination.
+    usageIssuer: () =>
+      defaultTelemetry && telemetryUrlOf(settingsFile.value, defaultTelemetry) === defaultTelemetry ? defaultTelemetry : undefined,
     identity,
     db,
     url: relayUrl,

@@ -21,6 +21,16 @@ device, chat or message identifiers go into the JSON. No feature events, individ
 names, token counts, screen dimensions or disk sizes are reported. Networking necessarily exposes the
 source address to the provider. The service uses it transiently for rate limiting and excludes it from usage reports.
 
+## Private upload authorization
+
+For each report the app creates a fresh nonce and hashes it with the random usage key and the
+exact report bytes. The paired assistant receives only this digest through `relay.usagePass`.
+It proves registration to obtain a five-minute pass. The app sends its report directly to the
+usage service. The assistant never receives the usage key, hardware profile or totals through this
+protocol. The pass contains no assistant or account ID. The issuer sees the assistant identity
+and request time. Matching traffic timing across services could still link requests, so complete
+anonymity cannot be guaranteed. A pass establishes eligibility only. Counts are self-reported.
+
 ## Measurement
 
 - The first eligible foreground interval in a process counts as a launch. Each subsequent activation
@@ -30,12 +40,13 @@ source address to the provider. The service uses it transiently for rate limitin
   interaction timing only. Sheet interactions and long suspension gaps can be missed. Time is split
   at UTC midnight. Thirty-second checkpoints limit lost time on abrupt termination.
 - User turns count at acknowledgement, including outbox delivery. The same message ID is deduplicated
-  in memory per day. Sessions with a turn count once per foreground interval. Terminal agent updates
-  consume outstanding acknowledgements in the same chat. The protocol lacks a guaranteed reply-to
+  in memory per day. Sessions with a turn count once per foreground interval. Only the latest pending acknowledgement
+  per chat can match a terminal update, using the preceding user message on the same connection.
+  Pending matches expire after 30 minutes or on deselection. Unmatched outcomes stay unknown. The protocol lacks a guaranteed reply-to
   link. Concurrent devices, queued turns, reconnects and app restarts can affect these estimates.
   Outcomes count on the day observed and can differ from sends. Automated work has no separate metric.
 - Chat creation, opening and acknowledged sends contribute to the distinct chat count. Only salted
-  digests used for local deduplication are saved with the daily counters. No digest is uploaded.
+  digests used for local deduplication are saved with the daily counters. Chat and message digests stay on the device.
 - OS major, model identifier, CPU family when available, RAM, processor count and compiled architecture
   accompany daily snapshots. Unsupported values are omitted. No serial numbers or arbitrary brand strings.
 
@@ -44,8 +55,11 @@ source address to the provider. The service uses it transiently for rate limitin
 The XcodeGen build setting `KREWBOT_CLIENT_USAGE_URL` supplies the full HTTPS endpoint ending in
 `/v1/daily`. Leaving it unset keeps uploads off. Local counters can still be inspected with synthetic
 data. Use only a test endpoint for the daily usage protocol.
-The user defaults queue retains today and six previous UTC dates. A running eligible app attempts
-changed snapshots after six hours and retries failures after an hour. No background wake is requested.
+The queue retains today and six previous UTC dates. Only days with foreground activity qualify.
+The first upload is due after about 30 seconds or on leaving the foreground, whichever comes first.
+Changed totals follow roughly every six hours. Failures retry after an hour. A missing, older or
+offline assistant can delay delivery. The app requests no background wake, so short visits can be
+missed. Reports use the first app version recorded that day. Recent totals are provisional.
 
 Run ClientUsageTests in LocalMuseCore. On both Apple platforms check first appearance, rapid app switches,
 a foreground break over five minutes, switching assistants and turning off while offline. Verify that

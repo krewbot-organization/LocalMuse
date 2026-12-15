@@ -68,6 +68,7 @@ const MESSAGES: Record<string, string> = {
 export class RelayRegistration {
   constructor(
     private readonly d: {
+      usageIssuer?: () => string | undefined;
       identity: Identity;
       db: Db;
       url: () => string | undefined;
@@ -89,6 +90,35 @@ export class RelayRegistration {
       cloud?: () => string;
     },
   ) {}
+
+  private grants = { minute: 0, count: 0 };
+  /** Only a fresh salted digest crosses this RPC. No analytics ID, counts or device profile. */
+  async usagePass(digest: string): Promise<{ pass: string }> {
+    const issuer = this.d.usageIssuer?.();
+    const attest = this.d.attestation?.current();
+    if (!issuer || !this.d.url() || !attest || this.d.attestation?.banned) throw RpcError.conflict(TRY_LATER);
+    const iat = Math.floor((this.d.now ?? Date.now)() / 1000);
+    const minute = Math.floor(iat / 60);
+    if (this.grants.minute !== minute) this.grants = { minute, count: 0 };
+    if (++this.grants.count > 30) throw RpcError.conflict(TRY_LATER);
+    try {
+      const aid = this.d.identity.id;
+      const proof = await sign("lm-usage", { aid, iat, digest }, this.d.identity);
+      const response = await (this.d.fetch ?? fetch)(new URL("/v1/usage-pass", issuer), {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+        headers: { "LM-Aid": aid, "LM-Usage": proof, "LM-Attest": attest },
+      });
+      if (response.ok) {
+        const { pass } = (await response.json()) as { pass?: unknown };
+        if (typeof pass === "string" && /^[0-9]{10}[.][a-f0-9]{64}$/.test(pass)) return { pass };
+      }
+    } catch {
+      /* Keep transport details and credentials out of errors. */
+    }
+    throw RpcError.conflict(TRY_LATER);
+  }
 
   status(): RelayStatus {
     const url = this.d.url();

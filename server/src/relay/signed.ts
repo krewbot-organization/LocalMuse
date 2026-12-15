@@ -22,6 +22,7 @@ export type Kind =
   | "lm-attest"
   | "lm-alert"
   | "lm-trace"
+  | "lm-usage"
   | "lm-move"
   | "lm-move-ticket"
   | "lm-move-handoff"

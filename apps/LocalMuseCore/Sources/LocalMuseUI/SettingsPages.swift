@@ -618,7 +618,7 @@ struct SettingsPageView: View {
                 get: { reportUsage },
                 set: { on in ClientUsage.shared.setEnabled(on); reportUsage = on }))
                 .accessibilityIdentifier("privacy.clientUsage")
-            Text("On by default for relay clients, even on local connections. KrewBot receives daily counts of opens, chats and turns, time in the app, versions and hardware details. A random ID links up to 90 days of activity. This is pseudonymous. No names, account IDs or conversation content are included. Turning this off clears queued reports and resets the ID on this device. Existing reports expire on schedule.")
+            Text("On by default for relay clients, even on local connections. KrewBot receives daily app time, counts of opens, chats and turns, versions and hardware details. Your assistant authorizes uploads without seeing reports or the random ID that links them. No names, account IDs or chat content are included. Daily history expires after 90 days. Turning this off clears queued reports and resets this device’s ID.")
                 .font(.caption).foregroundStyle(.secondary)
             if !session.isGuestHere {
                 Toggle("Share conversations with the KrewBot team", isOn: .init(

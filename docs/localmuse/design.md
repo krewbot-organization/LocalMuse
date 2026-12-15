@@ -3007,7 +3007,8 @@ in phase 2.
 **Client usage and privacy.** Relay-connected iPhone and Mac clients measure daily activity separately
 from conversation sharing. Each client defaults to sharing when configured and offers a local opt-out.
 A random analytics key links days without an account or relay identity. This is pseudonymous. No chat
-content is included. See [client usage](client-usage.md) for the fields, retention and reset behavior.
+content is included. The assistant authorizes a one-report digest. It receives no usage totals or
+analytics key. See [client usage](client-usage.md) for the fields, retention and reset behavior.
 
 What users ask and how the assistant answers goes to the KrewBot team's Langfuse project, so KrewBot can
 be improved, if the user opts in. **Off by default** (changed 2026-11-18, before going public): Settings →

@@ -238,7 +238,8 @@ _Ask:_ "Which model provider should the assistant use?"
    daily app usage when a reporting endpoint is configured. Each device has its own switch in Settings →
    Privacy & Security → Share app usage on this device. Turning it off clears queued reports and resets
    the random analytics ID. Counts, time and hardware details can be linked for up to 90 days. Reports
-   exclude chat content, account and relay IDs. There is no server setting or CLI command for this choice.
+   exclude chat content, account and relay IDs. The assistant authorizes each upload using a
+   fresh digest. It receives neither the report nor its random ID. This choice is local to the app.
 
 5. Finish the first run. The assistant writes its greeting in the main chat; this also proves the model
    works:
