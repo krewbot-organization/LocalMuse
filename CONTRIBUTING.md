@@ -10,6 +10,11 @@ For anything bigger than a fix, open an issue first and describe what you want t
 a small number of mechanisms on purpose, and a new one (a new kind of setting, a new approval rule, a new
 background job) needs agreement before code.
 
+For behavior changes, follow the [verification process](verification/README.md#changing-behavior).
+Start with the smallest failing example and the rule it breaks. Update the relevant
+design guide, then link the evidence in your PR. The [glossary](GLOSSARY.md) defines
+the terms shared by the client, server and models.
+
 ## Set up
 
 ```sh

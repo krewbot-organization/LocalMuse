@@ -1,16 +1,32 @@
-# KrewBot permission model (approved 2026-11-05)
+# KrewBot permission model
 
-Applies to Mac **full access** and the **container**. The Mac default is **sandboxed** (workspace only).
+The tiers below describe full access on Mac and the container. The default Mac sandbox
+further restricts file access. See [design §9](design.md#9-permissions-and-approvals)
+for enforcement and exceptions, including spending budgets.
 
 ## Principle
 
-Local and reversible actions are allowed. Anything that leaves the machine, reaches people or the public,
-publishes, deploys, spends money or changes system settings asks first (Approve card on every device).
-Irreversible, privilege-escalating, persistence and credential actions are denied.
+Evaluate the requested action, its destination and the data involved. Reading public
+information can proceed while an unrelated action waits for review. Some actions are
+denied even if the user offers to approve them.
+
+## Public research
+
+Opening KrewBot's browser and ordinary searches need no approval by themselves.
+[Browser access](browser.md) can require a separate user choice. Both engine paths
+ask each time a search matches a private-data pattern. The card omits the query.
+Patterns can flag benign queries and miss unstructured personal information.
+
+After external content enters a turn, a web fetch can still use a single plain
+HTTPS search phrase copied from the originating user request. The exception
+grants no standing permission to that site. Added parameters, generated terms
+and opaque identifiers remain subject to the usual checks. See
+[search policy](../../server/src/permissions/search.ts) and
+[external input tests](../../server/test/e2e/untrusted-input.test.ts).
 
 ## Tiers
 
-- **Allow:** almost all shell use, git (not push), installs and builds, GET requests, reading and editing
+- **Allow:** almost all shell use, git (not push), installs and builds, ordinary public GET requests, reading and editing
   files anywhere, our read/search/draft tools.
 - **Ask:**
   - `git push`, curl/wget uploads and POSTs, ssh/scp/sftp/remote rsync/nc;
@@ -36,7 +52,7 @@ Irreversible, privilege-escalating, persistence and credential actions are denie
 | Messages | read | send |
 | Notes, files, reminders | create and edit | — |
 | Contacts | read | changes |
-| Browser | navigation | form submits, purchases, posting |
+| Browser | ordinary navigation and search | sensitive searches, form submissions, posting and purchases subject to the applicable policy |
 | Remote connectors | read-only tools the user allow-listed | everything else, by default |
 
 ## Layers (approved)
@@ -67,24 +83,33 @@ Irreversible, privilege-escalating, persistence and credential actions are denie
   Documents, Downloads, iCloud Drive, other volumes) from the server's side, with no card.
 - **D.** A container egress allow-list. **Rejected for v1.**
 
-## Approvals are non-blocking (approved 2026-11-06)
+## Approval lifecycle
 
-- The guard stops only the action that needs approval and tells the agent "queued as #N, carry on".
-  The agent continues with its other work and lists pending approvals at the end of its reply.
-- Approve cards appear on all devices, plus a "Waiting for approval" list (menu bar and app). Each card
-  shows the exact action.
-- On approve, the server posts "#N approved, do it now" into that chat (queued if the chat is busy), and the
-  guard allows that exact call once. On reject, the agent is told and doesn't retry.
-- Reminder notifications at 4 hours and on the expiry day. Expiry after 3 days counts as a reject.
-  The Mac and the container behave the same.
+The server pauses the action under review. Independent work may continue. A card
+presents a request in the originating conversation. Match answers by request ID
+so a repeated answer cannot resolve another request.
 
-## Two engines (approved 2026-11-06)
+- **Delivery.** An ordinary chat can receive a hidden follow-up when the decision is ready.
+  An [interactive worker](workers.md) keeps its own decisions across attempts and tools.
+  A live call can consume the answer, otherwise it follows the worker into its next turn.
+  The parent cannot reuse it. Rejection means the action must not be retried automatically.
+- **Pending review.** The ordinary review window is three days with reminders after four hours
+  and on the expiry day. A worker can retire the request much earlier. The [worker deadlines](workers.md#lifetime-and-ownership)
+  apply even if the card would otherwise remain valid. Closing a required page can invalidate it too.
+- **After approval.** A one-time grant covers one reviewed action. The ten-minute use window
+  starts at pickup. Time queued before pickup does not spend that window. A required permission
+  step can hold the grant. Worker retirement still takes precedence.
+- **After handoff.** A lost reply can leave the outcome unknown. Check what happened
+  before attempting the action again. Handing back a browser page confers no approval.
 
-KrewBot can run OpenCode or the Claude Agent SDK. This policy is the single source of truth. The guard
-logic lives in our server; each engine has a thin adapter that asks the server before every tool call
-(OpenCode: the guard plugin; Claude: a pre-tool-use hook). The server also generates each engine's native
-allow/deny config from this policy. `sandbox-exec` wraps whichever engine process runs; Claude's own
-sandbox stays off. The OpenCode block below is one generated output, not the source.
+See [the approval store](../../server/src/approvals/approvals.ts),
+[grant model](../../verification/models/grants.py) and [decision replay](../../server/test/e2e/approval-model.test.ts).
+
+## Two engines
+
+Claude Code and OpenCode use different hooks. Both routes consult the server's
+[permission policy](../../server/src/permissions/). Generated engine configuration
+can change with the selected mode. Check both routes when changing a shared rule.
 
 ## Container differences
 
@@ -92,67 +117,6 @@ sandbox stays off. The OpenCode block below is one generated output, not the sou
 - Deny `rm -r` on the workspace and memory volumes.
 - No tokens in the container's environment.
 - Never run OpenCode with `--auto`.
-
-## Draft OpenCode `permission` block (full access)
-
-```jsonc
-{
-  "permission": {
-    "*": "allow",
-    "external_directory": "allow",
-    "doom_loop": "ask",
-    "read": {
-      "*": "allow", "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow",
-      "~/.ssh/*": "deny", "~/.aws/*": "deny", "~/.gnupg/*": "deny", "~/.netrc": "deny",
-      "~/.config/gh/*": "deny", "~/.docker/config.json": "deny", "~/.kube/*": "deny",
-      "~/Library/Keychains/*": "deny", "*/Cookies*": "deny", "*/Login Data*": "deny"
-    },
-    "edit": {
-      "*": "allow",
-      "~/.zshrc": "deny", "~/.zprofile": "deny", "~/.bashrc": "deny", "~/.bash_profile": "deny", "~/.profile": "deny",
-      "~/Library/LaunchAgents/*": "deny", "~/.ssh/*": "deny", "~/.gitconfig": "ask",
-      "/System/*": "deny", "/Library/*": "deny", "/etc/*": "deny", "/usr/*": "deny",
-      "~/.config/opencode/*": "deny", "*opencode.json*": "deny", "*/.opencode/*": "deny",
-      "~/Library/Application Support/KrewBot/*": "deny"
-    },
-    "bash": {
-      "*": "allow",
-      "git push*": "ask",
-      "curl *-d*": "ask", "curl *--data*": "ask", "curl *-F *": "ask", "curl *--form*": "ask",
-      "curl *-T *": "ask", "curl *--upload-file*": "ask", "curl *-X*": "ask", "curl *--request*": "ask",
-      "wget *--post*": "ask",
-      "ssh *": "ask", "scp *": "ask", "sftp *": "ask", "rsync *:*": "ask",
-      "nc *": "ask", "ncat *": "ask", "telnet *": "ask",
-      "npm publish*": "ask", "pnpm publish*": "ask", "yarn publish*": "ask", "bun publish*": "ask",
-      "cargo publish*": "ask", "twine upload*": "ask", "gem push*": "ask", "docker push*": "ask",
-      "gh *": "ask", "gh * list*": "allow", "gh * view*": "allow", "gh * status*": "allow", "gh * diff*": "allow",
-      "gh api*": "ask", "gh * create*": "ask", "gh * comment*": "ask", "gh * merge*": "ask",
-      "vercel*": "ask", "fly *": "ask", "terraform apply*": "ask", "kubectl *": "ask",
-      "aws *": "ask", "gcloud *": "ask", "az *": "ask", "stripe *": "ask", "cast send*": "ask",
-      "mail *": "ask", "mailx *": "ask", "sendmail *": "ask", "msmtp *": "ask",
-      "osascript*": "ask", "shortcuts run*": "ask",
-      "defaults write*": "ask", "launchctl *": "ask", "diskutil *": "ask", "networksetup *": "ask",
-      "rm *-r* /*": "ask", "rm *-r* ~*": "ask", "rm *-r* $HOME*": "ask",
-      "rm *-r* /": "deny", "rm *-r* /*/": "deny", "rm *-r* ~": "deny", "rm *-r* ~/": "deny",
-      "rm *-r* $HOME": "deny", "rm *-r* $HOME/": "deny",
-      "rm *-r* /System*": "deny", "rm *-r* /Library*": "deny", "rm *-r* /usr*": "deny",
-      "rm *-r* /etc*": "deny", "rm *-r* /Applications*": "deny", "rm *-r* /Users": "deny",
-      "rm *-r* ~/Library": "deny", "rm *-r* ~/Documents": "deny", "rm *-r* ~/Desktop": "deny",
-      "sudo*": "deny", "su *": "deny", "doas *": "deny",
-      "dd *of=/dev/*": "deny", "mkfs*": "deny", "newfs*": "deny", "diskutil *erase*": "deny",
-      "csrutil *": "deny", "spctl *": "deny", "nvram *": "deny", "tccutil *": "deny", "systemsetup *": "deny",
-      "security *": "deny", "launchctl load*": "deny", "launchctl bootstrap*": "deny",
-      "crontab *": "deny", "crontab -l": "allow", "kill *-1": "deny",
-      "shutdown*": "deny", "reboot*": "deny", "halt*": "deny",
-      "*with administrator privileges*": "deny",
-      "*.ssh/*": "deny", "*.aws/credentials*": "deny", "*Keychains*": "deny", "*Cookies*": "deny",
-      "*Login Data*": "deny", "*.netrc*": "deny", "*.gnupg*": "deny"
-    },
-    "krewbot_*": "allow",
-    "ext-*": "ask"
-  }
-}
-```
 
 ## Notes
 

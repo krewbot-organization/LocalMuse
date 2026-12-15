@@ -1,5 +1,52 @@
 # Behavioral contracts
 
+## Changing behavior
+
+Start with the user's goal and the shortest sequence that breaks it. A useful rule
+names the owner, the event and the visible result. For example, when a worker has
+two open requests, deciding the second must leave the first answerable.
+
+1. **Trace the current path.** Follow the request from the UI through the server and
+   engine and back. Compare it with the [design](../docs/localmuse/design.md).
+   Reproduce the smallest failure on the baseline. Record unconfirmed explanations
+   separately. Identify the existing owner before introducing another one.
+2. **Agree on the rule.** Use the [glossary](../GLOSSARY.md). Record the decision,
+   rationale, important alternative and failure behavior in the relevant domain guide.
+   Link the rule to its implementation and checks. Retire superseded instructions.
+3. **Challenge the design.** For stateful changes, extend the smallest relevant model.
+   Reverse competing events. Try duplicates, delays, cancellation, expiry and restart
+   where relevant. Include a broken alternative that the check must reject. Document
+   bounds, assumptions and which operations are atomic. Run the models before coding.
+4. **Compare with the product.** Replay the distinguishing sequence against the real
+   boundary. Use scripted Claude Code and OpenCode paths for shared behavior. Prefer
+   one shared implementation. Run regression tests and inspect affected screens.
+   If a trace disagrees, check the rule, the model and the implementation separately.
+5. **Challenge the candidate independently.** Freeze a commit. Give a fresh reviewer
+   or QA agent the source, user goals and isolated fixtures. Withhold the implementer's
+   findings on the first pass. Their task is to break the behavior through normal use.
+   Keep external services and real user data out. Reproduce each failure with a control,
+   count distinct violated rules, fix separately and replay on the next candidate.
+6. **Report the evidence.** In the PR identify the revision tested, which checks ran,
+   known gaps and any changes since QA. Use synthetic examples. Leave private research,
+   account details, local paths, screenshots with user data and raw traces out of public artifacts.
+
+For documentation-only changes, check the references and examples. A new model is
+useful when the change introduces a rule that existing checks cannot express.
+
+### Worked example
+
+A worker asks for A and B. The user approves B, then declines A. A single field for
+the last answer loses B. Store the decisions by request and reverse their arrival
+order. Repeat each answer and check that only its own request changes. Then stop
+the worker before dispatch and check that its unused authorization retires.
+
+The [shared page model](models/shared_page.py) exercises the lost-sibling case.
+The [RPC replay](../server/test/e2e/approval-model.test.ts) checks ordering and duplicate
+answers. [Worker tests](../server/test/e2e/worker-question.test.ts) separately cover stop
+and late answers. None of those checks establishes that a card is visible on a device.
+
+## Running the checks
+
 From the repository root, use a Python 3.12 virtual environment.
 
 ```sh
@@ -12,7 +59,7 @@ python verification/run.py
 
 The CI verification job runs the first layer before the server job. The server job includes the replay.
 An independent functional QA pass on the frozen candidate remains a separate human or agent step.
-See [the change process](../AGENTS.md). CI cannot establish that a new product rule was modeled.
+CI cannot establish that a new product rule was modeled.
 
 ## What a green result means
 
@@ -22,7 +69,7 @@ See [the change process](../AGENTS.md). CI cannot establish that a new product r
 - For inductive claims, the initial state satisfies the invariant and each permitted transition
   preserves it. This covers arbitrary finite histories under the stated assumptions. Some checks are
   single-step implications, examples or negative controls. Check counts include these.
-- Six finite searches under models/ exhaust their own reachable graphs. Read each header for its
+- Finite searches under [models/](models/) exhaust their own reachable graphs. Read each header for its
   bounds. Their state counts cannot be interpreted as coverage of the whole application.
 - The [server replay](../server/test/e2e/approval-model.test.ts) checks both orderings of two sibling
   decisions, all accept/reject combinations and repeated decisions against real RPC responses on

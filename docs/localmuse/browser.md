@@ -1,0 +1,47 @@
+# Browser access and sign-in
+
+A public lookup should still work when the user has never connected a browser.
+KrewBot distinguishes opening a page, asking for account access and approving an action.
+A successful sign-in alone grants no permission to submit a purchase.
+
+Use the simplest tool that can answer the request. Search or fetch a public page
+when that suffices. Open a browser for an interactive step or a page requiring sign-in.
+
+## When to ask
+
+| Situation | Behavior |
+| --- | --- |
+| Public navigation in KrewBot's own Mac browser | Use existing choices. Optional profile discovery never holds up this visit. A user who skipped it can keep browsing. |
+| The user explicitly selected their own Chrome | That engine needs its own setup and may need a profile choice. Show the missing requirements together. See [the engine details](design.md#14-browser). |
+| A page needs authentication | When the assistant invokes the login tool, it checks the form. A saved login takes its usual path. A confirmed login form without one can trigger site-specific discovery. A sign-up form goes to the user. |
+| The user allows discovery | Offer matching profiles for the site, or let the user sign in directly. A candidate is a hint. The site can still require sign-in. |
+| A Mac permission is missing | Use the same permission guide as Settings. Show the latest confirmed state. Opening Settings alone proves nothing about the result. The phone directs the user to the Mac. |
+| The user declines or the worker stops during a check | Recheck the request before showing results. A late completion must not bring a dismissed card back. |
+
+The default path depends on the assistant reaching the login tool. Opening a page
+does not by itself establish that authentication is required. Public search and
+sensitive queries follow [the search policy](permissions.md#public-research).
+
+## One decision across surfaces
+
+Chat and Settings can present the same operation. Reserve its request ID while an
+answer is in flight on a device and allow retry after failure. The server arbitrates
+between devices. Concurrent login requests share the discovery prompt. The user's
+choice about discovery is distinct from permission to use a particular site login.
+A remembered choice applies within its recorded scope.
+
+## Returning a page
+
+A user can hand back a page explicitly or through an accepted message. A failed
+send leaves control with the user. Returning control lets the owning worker continue.
+It does not approve a pending action. If a checkout page is lost, another attempt
+requires fresh permission. Blank and browser error pages are excluded from previews.
+
+## Evidence
+
+[Request ordering](../../verification/models/requests.py) and
+[shared page ownership](../../verification/models/shared_page.py) model competing events.
+[Site login tests](../../server/test/unit/site-logins.test.ts) exercise concurrent visits
+and dismissal. [Chrome setup tests](../../server/test/unit/chrome-setup.test.ts) cover
+the permission guide. Inspect the live view separately because these models cannot
+establish what the user sees.
