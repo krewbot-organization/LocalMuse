@@ -73,6 +73,19 @@ private struct ChatEndReader<Content: View>: View {
     var body: some View { content(end) }
 }
 
+#if os(iOS) && compiler(>=6.4)
+private extension View {
+    /// Scrolling to the latest reply on launch must not minimize the assistant button.
+    @ViewBuilder func keepChatHeaderVisible() -> some View {
+        if #available(iOS 27, *) {
+            toolbarMinimizationBehavior(.never, for: .navigationBar)
+        } else {
+            self
+        }
+    }
+}
+#endif
+
 struct ChatView: View {
     let session: Session
     let chat: Chat
@@ -560,6 +573,9 @@ struct ChatView: View {
         // bubble beside the title (seen 2026-12-01). The bar takes the chat's own color.
         .toolbarBackground(MuseTheme.canvas, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        #if compiler(>=6.4)
+        .keepChatHeaderVisible()
+        #endif
         #endif
         #if os(macOS)
         // The window's toolbar is see-through (RootView), so in a chat the messages scrolled up under the title
