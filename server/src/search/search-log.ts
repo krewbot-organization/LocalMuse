@@ -52,6 +52,20 @@ export class SearchLog {
     return this.turns.get(turnId)?.pages.get(key);
   }
 
+  /** Index only public result URLs from this turn, never the search query or arbitrary tool output. */
+  publicTerms(turnId: string): Set<string> {
+    const terms = new Set<string>();
+    for (const page of this.turns.get(turnId)?.pages.values() ?? []) {
+      const url = new URL(page.url); // record() accepts only normalized HTTP(S) pages
+      const host = url.hostname.replace(/^www\./, "");
+      terms.add(host);
+      terms.add(host.split(".")[0]!);
+      const article = url.pathname.replace(/\/+$/, "").split("/").pop();
+      if (article && /^[\p{L}][\p{L}_,.'-]{0,99}$/u.test(article)) terms.add(article.toLowerCase().replace(/[_-]/g, " "));
+    }
+    return terms;
+  }
+
   private entry(turnId: string): TurnSearches {
     const now = this.now();
     for (const [id, e] of this.turns) if (e.at < now - DAY) this.turns.delete(id);

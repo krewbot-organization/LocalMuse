@@ -1884,6 +1884,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     model: () => settings.model.model,
     voiceModel: () => (alphaOn(settingsFile.value, "voiceCalls") ? settings.model.voiceModel : undefined),
     cwd: paths.workspace,
+    publicTerms: (id) => searchLog.publicTerms(id),
     guardContext: () => ({
       policy,
       cwd: paths.workspace,

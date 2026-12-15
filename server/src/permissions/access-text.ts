@@ -111,13 +111,13 @@ because KrewBot can't see the code: \`source\` of a file, and a download piped i
 \`osascript\` asks too: it drives other apps.
 
 Opening a public page does not require setting up sign-in. Ordinary web searches are free.
-Recognizable private details in searches and web fetch queries require one-time approval.
-A single plain search phrase from the user's current message can be fetched without an upload prompt.
-
-**After content from outside** (an email, a web page or search, an app's data, an attachment, another
-service's tool) in a turn, until the user's next message: a web fetch, \`curl\` or \`wget\` whose link
-carries data (a \`?query\` value bigger than a flag like \`rules=1\` or \`lang=en\`, or a path over 100 characters)
-to a site the user didn't name in their message, and that no result this turn showed (a page's own link), asks (send data out, with an Always for that site), and so do apps' changes (creating, editing, uploading).
+Recognizable private details in queries require one-time approval, even on the first read.
+For public research, search first and use literal URLs. A public result's domain or name can be
+looked up with ordinary read options or a calendar date. Use separate reads for unrelated subjects.
+A plain HTTPS search copied from the user's request can also run without an upload prompt.
+Other web fetch, \`curl\` and \`wget\` links carrying data to a new site can ask to send data out.
+After outside content (an email, web page, search, app result or attachment), app changes
+(creating, editing, uploading) also ask until the user's next message.
 
 ## Asks first
 
