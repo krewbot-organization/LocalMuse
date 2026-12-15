@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.30...v1.7.0) (2026-12-15)
+
+
+### Bug Fixes
+
+* keep browser previews with replies and recognize public research reads ([#205](https://github.com/krewbot-organization/LocalMuse/issues/205)) ([393520e](https://github.com/krewbot-organization/LocalMuse/commit/393520e16c188a31cb3fed206c4490d92172a04e))
+
 ## [1.2.30](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.29...v1.2.30) (2026-12-15)
 
 
