@@ -210,7 +210,8 @@ struct ChatView: View {
         var after: [String: [BrowserInfo]] = [:], atEnd: [BrowserInfo] = []
         let index = Dictionary(messages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         for browser in browsers {
-            var m = opener[browser.id] ?? starter?.id
+            // Only a live worker can render an unclaimed page under its launch message.
+            var m = opener[browser.id] ?? (workerRunning ? starter?.id : nil)
             // Ids are reused: while a worker runs, one an older reply opened is the worker's now (seen 2026-12-14,
             // a worker's b1 went up to a reply of the day before).
             if workerRunning, let s = starter, let o = opener[browser.id], (index[s.id] ?? 0) > (index[o] ?? 0) { m = s.id }
