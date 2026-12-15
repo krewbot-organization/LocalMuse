@@ -202,7 +202,8 @@ const CASES: Array<{ name: string; command: string; setup?: Record<string, strin
   { name: "-f: HTTP 500, exit 22", command: `curl -sSf -H 'X-Token: {{vault:k}}' {S}/status500` },
   { name: "--fail-with-body", command: `curl -s --fail-with-body -H 'X-Token: {{vault:k}}' {S}/status500` },
   { name: "connection refused, exit 7, stderr", command: `curl -sS -H 'X-Token: {{vault:k}}' http://127.0.0.1:9/c0/none` },
-  { name: "-m: timed out, exit 28", command: `curl -sS -m 1 -H 'X-Token: {{vault:k}}' {S}/slow` },
+  // Time out before the first byte. A streaming reply gives each run a different partial body under load.
+  { name: "-m: timed out, exit 28", command: `curl -sS -m 1 -H 'X-Token: {{vault:k}}' {S}/slowecho` },
   { name: "progress meter on stderr with -o", command: `curl -o big.out -H 'X-Token: {{vault:k}}' {S}/big` },
   { name: "large output to stdout", command: `curl -s -H 'X-Token: {{vault:k}}' {S}/big` },
   { name: "binary output to stdout", command: `curl -s -H 'X-Token: {{vault:k}}' {S}/binary` },
@@ -315,6 +316,7 @@ for (const engine of ["claude", "opencode"] as const) {
         if (a.results[i]?.isError !== bResults[i]?.isError) failures.push(`${c.name}: error flag differs`);
       });
       expect(failures).toEqual([]);
+      expect(bResults[CASES.findIndex((c) => c.name.startsWith("-m:"))]!.text).toContain("curl: (28)");
       // The same files, and the ~/ one in the agent's home both times.
       expect(files(now, before0)).toEqual(files(old));
       const n = CASES.findIndex((c) => c.name.startsWith("~/")) + 1;
