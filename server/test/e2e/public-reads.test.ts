@@ -28,7 +28,11 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         hits.length = 0;
         const before = new Set((await pending()).map((a) => a.id));
         t.fake.reset();
-        t.fake.searchResults = () => ["airbnb", "stripe"].map((name) => ({ title: name, url: "https://" + name + ".com/" }));
+        t.fake.searchResults = () => [
+          { title: "Airbnb", url: "https://airbnb.com/" },
+          { title: "Stripe", url: "https://www.stripe.com/" },
+          { title: "Segment - Encyclopedia", url: "https://reference.invalid/wiki/Segment" },
+        ];
         t.fake.enqueue(...tools.map((tool) => ({ tools: [tool] })), { text: "Done." });
         await t.ask(t.mainChatId, "Research YC startups");
         return (await pending()).filter((a) => !before.has(a.id));
@@ -36,8 +40,11 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
       try {
         const cards = await run([search, read(wiki), read(archive)]);
         expect({ hits, cards: cards.map((a) => a.kind) }).toEqual({ hits: ["/article", "/archive"], cards: [] });
+        const article = "/article?action=query&titles=Segment&prop=extracts&format=json&formatversion=2";
+        expect(await run([search, read(article), read(archive.replace("stripe.com", "www.stripe.com"))])).toHaveLength(0);
+        expect(hits).toEqual(["/article", "/archive"]);
         const loop = (names: string) =>
-          shell(`for s in ${names}; do echo "== $s"; curl -s "${base}/archive?url=$s.com&timestamp=20100601" | head -c 400; echo; done`);
+          shell(`for s in ${names}; do echo "== $s"; curl -sL "${base}/archive?url=$s.com&timestamp=20100601" | head -c 400; echo; done`);
         expect(await run([search, loop("stripe airbnb")])).toHaveLength(0);
         expect(hits).toEqual(["/archive", "/archive"]);
         expect(await run([search, loop("stripe unknown")])).toHaveLength(1);

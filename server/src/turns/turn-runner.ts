@@ -11,7 +11,7 @@ import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts"
 import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
-import { privateQuery, privateSearch, publicSearchLink } from "../permissions/search.ts";
+import { namedSites, privateQuery, privateSearch, publicSearchLink } from "../permissions/search.ts";
 import { callKey, dataLinks, evaluate, readsUntrusted, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
 import { blockedMessage, sandboxHint } from "../permissions/access.ts";
 import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart, Worker } from "../protocol/models.ts";
@@ -84,7 +84,7 @@ export interface TurnEnvironment {
   voiceModel?(): string | undefined;
   cwd: string;
   guardContext(): GuardContext;
-  publicHosts?(turnId: string): ReadonlySet<string>;
+  publicTerms?(turnId: string): ReadonlySet<string>;
   sandboxProfile(): string | undefined;
   /** Token usage and context per chat (Settings → Usage, metrics). */
   usage?: Usage;
@@ -1899,12 +1899,12 @@ export class TurnRunner {
     if (!urls.length) return verdict;
     const requestId = this.approvals.requestId(chatId);
     const request = requestId ? textOf(this.chats.getMessage(requestId)) : "";
-    const hosts = turnId ? this.env.publicHosts?.(turnId) : undefined;
+    const terms = turnId ? this.env.publicTerms?.(turnId) : undefined;
     const links: URL[] = [];
     for (const url of urls) {
       const sensitive = privateQuery(url);
       if (sensitive) return sensitive;
-      if (publicSearchLink(url, request, hosts)) continue;
+      if (publicSearchLink(url, request, terms)) continue;
       if (!this.approvals.knownSite(chatId, url.hostname) && !this.approvals.seenLink(chatId, url)) links.push(url);
     }
     if (!links.length) return verdict;
@@ -2138,9 +2138,6 @@ export class TurnRunner {
     return `[Attached file: ${a.name}, saved at ${this.attachments.copyToWorkspace(a)}]`;
   }
 }
-
-/** The sites a message names (`ups.com`, `https://www.nytimes.com/…`): data may go to them without a card. */
-const namedSites = (text: string) => [...text.toLowerCase().matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/g)].map((m) => m[0]);
 
 /** A link's path as the person would read it: `John%20Smith` is “John Smith”. */
 function readable(s: string): string {

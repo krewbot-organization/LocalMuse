@@ -94,7 +94,7 @@ export function literalReads(command: string): URL[] | undefined {
   const variable = "$" + loop[1];
   const reads = body.filter((line) => !/^echo(?: "[ =:A-Za-z0-9._-]*")?$/.test(line.replace(variable, "")));
   if (reads.length !== 1) return;
-  const template = /^curl -s "(https?:\/\/[\w.:-]+\/[\w./-]*\?[\w.=&%$-]+)"(?: \| head -c \d+)?$/.exec(reads[0]!)?.[1];
+  const template = /^curl(?: -[fsSL]+)? "(https?:\/\/[\w.:-]+\/[\w./-]*\?[\w.=&%$-]+)"(?: \| head -c \d+)?$/.exec(reads[0]!)?.[1];
   if (!template || template.match(/\$\w+/g)?.join() !== variable || !URL.canParse(template)) return;
   return loop[2]!.split(" ").map((value) => new URL(template.replace(variable, value)));
 }

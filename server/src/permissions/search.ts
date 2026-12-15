@@ -1,5 +1,9 @@
 import { maskSecrets } from "../telemetry/mask.ts";
 
+/** The sites a message names (`ups.com`, `https://www.nytimes.com/…`). */
+export const namedSites = (text: string) =>
+  [...text.toLowerCase().matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/g)].map((m) => m[0]);
+
 // Use the same recognition of structured personal data across both engines.
 // A decision is for one specific search. Never repeat private values on the card.
 export function privateSearch(query: string, destination = "your search provider") {
@@ -37,23 +41,29 @@ export function privateQuery(url: URL) {
 
 const controls = new Map([
   ["action", /^(parse|query|read)$/],
+  ["formatversion", /^[12]$/],
   ["format", /^(json|xml|html|text|csv)$/],
   ["prop", /^(wikitext|text|extracts|info)$/],
   ["section", /^\d{1,3}$/],
 ]);
 
 /** Require one evidenced subject. Every other parameter must be a closed read option. */
-export function publicSearchLink(url: URL, request: string, hosts?: ReadonlySet<string>): boolean {
+export function publicSearchLink(url: URL, request: string, terms?: ReadonlySet<string>): boolean {
   if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.hash || url.pathname.length > 100) return false;
   const params = url.searchParams;
   if (new Set(params.keys()).size !== params.size) return false;
   const subjects = [...params].filter(([key, value]) => !calendarDate(key, value) && !controls.get(key)?.test(value));
   if (subjects.length !== 1) return false;
   const [key, value] = subjects[0]!;
-  if (/^(url|domain|host)$/.test(key)) return !!hosts?.has(value.toLowerCase());
-  if (!/^(q|query|search|text|page|title)$/i.test(key) || !/^[\p{L}]+(?: [\p{L}]+){0,15}$/u.test(value)) return false;
   const subject = value.toLowerCase();
-  if (hosts && [...hosts].some((h) => h.split(".")[0] === subject)) return true;
+  if (/^(url|domain|host)$/.test(key)) {
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(subject)) return false;
+    const host = subject.replace(/^www\./, "");
+    if (terms?.has(host)) return true;
+    return url.protocol === "https:" && !url.port && namedSites(request).some((name) => name.replace(/^www\./, "") === host);
+  }
+  if (!/^(q|query|search|text|page|titles?)$/i.test(key) || !/^[\p{L}]+(?: [\p{L}]+){0,15}$/u.test(value)) return false;
+  if (terms?.has(subject)) return true;
   if (!request || url.protocol !== "https:" || url.port) return false;
   const words = (s: string) =>
     s

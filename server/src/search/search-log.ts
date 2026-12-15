@@ -52,15 +52,18 @@ export class SearchLog {
     return this.turns.get(turnId)?.pages.get(key);
   }
 
-  /** Only domains returned by the search service in this turn, never the model's query or an arbitrary tool's output. */
-  publicHosts(turnId: string): Set<string> {
-    const hosts = new Set<string>();
+  /** Index only public result URLs from this turn, never the search query or arbitrary tool output. */
+  publicTerms(turnId: string): Set<string> {
+    const terms = new Set<string>();
     for (const page of this.turns.get(turnId)?.pages.values() ?? []) {
-      if (!URL.canParse(page.url)) continue;
-      const u = new URL(page.url);
-      if (/^https?:$/.test(u.protocol)) hosts.add(u.hostname.replace(/^www\./, ""));
+      const url = new URL(page.url); // record() accepts only normalized HTTP(S) pages
+      const host = url.hostname.replace(/^www\./, "");
+      terms.add(host);
+      terms.add(host.split(".")[0]!);
+      const article = url.pathname.replace(/\/+$/, "").split("/").pop();
+      if (article && /^[\p{L}_-]+$/u.test(article)) terms.add(article.toLowerCase().replace(/[_-]/g, " "));
     }
-    return hosts;
+    return terms;
   }
 
   private entry(turnId: string): TurnSearches {
