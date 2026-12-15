@@ -78,6 +78,7 @@ private final class NoUsageRedirects: NSObject, URLSessionTaskDelegate {
 
 @MainActor
 public final class ClientUsage {
+    enum AuthorizationError: Error { case noConnection }
     // A seeded UI test must never change the real device's sharing preference or identity.
     nonisolated public static var preferences: UserDefaults {
         #if DEBUG
@@ -95,7 +96,7 @@ public final class ClientUsage {
     private var ledger: UsageLedger?
     private var upload: Task<Void, Never>?
     private var network: URLSession?
-    private var endpoint: URL?
+    private var resolveEndpoint: @MainActor () -> URL? = { nil }
     private var hardware: () -> [String: Any] = { [:] }
     private var version = "0"
     private var authorize: (@MainActor (String) async throws -> String)?
@@ -147,15 +148,19 @@ public final class ClientUsage {
         } else { beginIfNeeded() }
     }
 
-    func configure(endpoint: URL?, version: String, hardware: @escaping () -> [String: Any], digest: @escaping (String) -> String) {
-        self.endpoint = endpoint
+    func configure(endpoint: @escaping @MainActor () -> URL?, version: String, hardware: @escaping () -> [String: Any], digest: @escaping (String) -> String) {
+        resolveEndpoint = endpoint
         self.version = version
         self.hardware = hardware
         self.digest = digest
     }
 
     func select(_ id: ObjectIdentifier?, authorize: (@MainActor (String) async throws -> String)? = nil) {
-        guard selected != id else { self.authorize = authorize; return }
+        guard selected != id else {
+            self.authorize = authorize
+            if authorize != nil { tick() }
+            return
+        }
         self.authorize = nil
         tick()
         self.authorize = authorize
@@ -274,8 +279,9 @@ public final class ClientUsage {
         pending = pending.filter { $0.value.expires > time }
         ledger?.trim(time)
         if previous != nil { save() }
-        guard let owner = selected, let authorize, let endpoint, upload == nil, let snapshot = ledger, snapshot.nextUpload <= time,
-              snapshot.days.values.contains(where: { $0.dirty && $0.foregroundDay }) else { return }
+        guard let owner = selected, let authorize, upload == nil, let snapshot = ledger, snapshot.nextUpload <= time,
+              snapshot.days.values.contains(where: { $0.dirty && $0.foregroundDay }),
+              let endpoint = resolveEndpoint() else { return }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
@@ -283,6 +289,14 @@ public final class ClientUsage {
         network = session
         let profile = hardware()
         upload = Task {
+            defer {
+                session.finishTasksAndInvalidate()
+                if !Task.isCancelled, ledger?.key == snapshot.key {
+                    network = nil
+                    upload = nil
+                    save()
+                }
+            }
             var failed = false
             for day in snapshot.days.keys.sorted() {
                 guard !Task.isCancelled, ledger?.key == snapshot.key else { return }
@@ -300,15 +314,14 @@ public final class ClientUsage {
                     if ledger?.key == snapshot.key, ledger?.days[day] == snapshot.days[day] {
                         ledger?.days[day]?.dirty = false
                     }
+                } catch AuthorizationError.noConnection {
+                    // Nothing reached the assistant. Keep the report due for its next live connection.
+                    return
                 } catch { failed = true; break }
             }
-            session.finishTasksAndInvalidate()
             guard !Task.isCancelled, ledger?.key == snapshot.key else { return }
             ledger?.initialSnapshot = false
             ledger?.nextUpload = now + (failed ? 3600 : 21600)
-            save()
-            network = nil
-            upload = nil
         }
     }
 }

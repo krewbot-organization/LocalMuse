@@ -11,7 +11,8 @@ extension ClientUsage {
         return URL(string: "https://krewbot-client-usage.threenineosevenllc.workers.dev/v1/daily")
     }
 
-    public func prepare() {
+    // A locked Keychain can temporarily hide the signing team. Verify when a report is due.
+    private static func configuredEndpoint() -> URL? {
         let config = Bundle.main
         #if DEBUG
         let target = config.object(forInfoDictionaryKey: "ClientUsageURL") as? String
@@ -19,8 +20,12 @@ extension ClientUsage {
         #else
         let url = Self.releaseEndpoint(team: PublishedBuild.signingTeam(), bundleID: config.bundleIdentifier)
         #endif
-        let version = config.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        configure(endpoint: url?.scheme == "https" && url?.host != nil ? url : nil,
+        return url?.scheme == "https" && url?.host != nil ? url : nil
+    }
+
+    public func prepare() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        configure(endpoint: Self.configuredEndpoint,
                   version: version ?? "0", hardware: { Self.hardware() }) {
             SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined()
         }
@@ -77,11 +82,14 @@ extension ClientUsage {
         // Never wake a sleeping assistant for reporting. Older servers leave the queue local.
         let authorize: @MainActor (String) async throws -> String = { [weak session] digest in
             guard let session, session.state == .connected, let connection = session.connection else {
-                throw URLError(.notConnectedToInternet)
+                throw AuthorizationError.noConnection
             }
             return try await connection.usagePass(digest: digest)
         }
-        if session.credentials.relay != nil { select(owner, authorize: authorize); return }
+        if session.credentials.relay != nil {
+            select(owner, authorize: session.state == .connected ? authorize : nil)
+            return
+        }
         select(nil)
         guard session.thisDeviceIsHost, session.isConnected else { return }
         let status = try? await session.relayStatus()
