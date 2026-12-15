@@ -2542,6 +2542,7 @@
         "url": "https://shop.example.com/cart",
         "title": "Cart",
         "takenOver": false,
+        "openedAt": 1762534700000,
         "lastUsedAt": 1762534800000,
         "paused": false
       }

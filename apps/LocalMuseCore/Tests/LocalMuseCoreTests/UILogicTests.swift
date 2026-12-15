@@ -53,23 +53,25 @@ final class UILogicTests: XCTestCase {
         let ack = Part.text(TextPart(text: "I'll check both pages."))
         let answer = Part.text(TextPart(text: "Here are the headings."))
         let pages = ["b1", "b2"].map { BrowserInfo(id: $0, chatId: "chat", url: "", title: "", takenOver: false, lastUsedAt: 0, paused: nil) }
-        let early = MessageView.placeCards([start, .text(TextPart(text: "  "))], browsers: pages, running: true, completed: false)
+        let early = MessageView.placeCards([start, .text(TextPart(text: "  "))], browsers: pages, completed: false)
         XCTAssertEqual(early.acknowledgeAt, 0)
         XCTAssertEqual(early.live[0]?.map(\.id), ["b1", "b2"])
         for parts in [[start, ack, answer], [ack, start, answer], [start, ack, start]] {
-            let live = MessageView.placeCards(parts, browsers: pages, running: true, completed: false)
+            let live = MessageView.placeCards(parts, browsers: pages, completed: false)
             XCTAssertNil(live.acknowledgeAt)
             XCTAssertEqual(live.live[1]?.map(\.id), ["b1", "b2"])
-            let done = MessageView.placeCards(parts, browsers: pages, running: false, completed: true)
+            let done = MessageView.placeCards(parts, browsers: pages, completed: true)
             XCTAssertEqual(done.completedAt, 1)
             XCTAssertNil(done.acknowledgeAt)
-            XCTAssertTrue(done.live.isEmpty)
+            XCTAssertEqual(done.live[1]?.map(\.id), ["b1", "b2"])
         }
-        XCTAssertEqual(MessageView.placeCards([start], browsers: [], running: false, completed: true).acknowledgeAt, 0)
-        XCTAssertNil(MessageView.placeCards([start], browsers: [], running: true, completed: false).acknowledgeAt)
-        let direct = MessageView.placeCards([open, ack, open, answer], browsers: pages, running: false, completed: false)
+        XCTAssertEqual(MessageView.placeCards([start], browsers: [], completed: true).acknowledgeAt, 0)
+        XCTAssertNil(MessageView.placeCards([start], browsers: [], completed: false).acknowledgeAt)
+        let direct = MessageView.placeCards([open, ack, open, answer], browsers: pages, completed: false)
         XCTAssertEqual(direct.live[1]?.map(\.id), ["b1"])
         XCTAssertEqual(direct.live.count, 1)
+        let summaryOnly = MessageView.placeCards([open, answer], browsers: pages, completed: false)
+        XCTAssertEqual(summaryOnly.live[0]?.map(\.id), ["b1"], "The only text after a direct lookup is the answer")
     }
 
     func testClosedWorkerPagesStayWithTheirOwnLaunchReply() {
@@ -633,7 +635,7 @@ final class UILogicTests: XCTestCase {
         let placed = ChatView.placeBrowsers([browser("b1"), browser("b2"), browser("b3")], in: list)
         XCTAssertEqual(placed.after["a2"]?.map(\.id), ["b1", "b2"])
         XCTAssertNil(placed.after["a1"])
-        XCTAssertEqual(placed.atEnd.map(\.id), ["b3"])
+        XCTAssertEqual(placed.unplaced.map(\.id), ["b3"])
         XCTAssertTrue(ChatView.placeBrowsers([], in: list).after.isEmpty)
         // In the reply, each card follows the call that opened it (its findings, written after, come after it).
         guard case .tool(let opening) = list[2].parts[1], case .tool(let failed) = list[2].parts[2] else { return XCTFail() }
@@ -656,29 +658,40 @@ final class UILogicTests: XCTestCase {
         XCTAssertNil(ChatView.usedBrowser(ToolPart(toolCallId: "w", name: "Search", rawName: "WebSearch", status: .done, summary: "",
                                                    input: #"{"browser":"b2"}"#, output: nil)), "not a browser step")
 
-        // With no running worker, an open page without a matching tool is shown at the end.
+        // Ending the worker must not move its still-open page below the answer.
         let start = Part.tool(ToolPart(toolCallId: "w", name: "Start a worker", rawName: "Agent", status: .done, summary: "",
                                        input: nil, output: nil))
         let delegated = list + [m("a4", .agent, [start, .text(TextPart(text: "On it"))]), m("a5", .agent, [.text(TextPart(text: "$797"))])]
         let byWorker = ChatView.placeBrowsers([browser("b1"), browser("b7")], in: delegated)
-        XCTAssertNil(byWorker.after["a4"])
+        XCTAssertEqual(byWorker.after["a4"]?.map(\.id), ["b7"])
         XCTAssertEqual(byWorker.after["a2"]?.map(\.id), ["b1"])
-        XCTAssertEqual(byWorker.atEnd.map(\.id), ["b7"])
-        // An open page without a matching tool must remain reachable after another worker ends.
-        for active in [true, false] {
-            let placed = ChatView.placeBrowsers([browser("b7")], in: delegated, workerRunning: active)
-            var shown = placed.atEnd.map { $0.id }
-            for message in delegated {
-                let pages = placed.after[message.id] ?? []
-                let inline = MessageView.placeCards(message.parts, browsers: pages, running: active, completed: false)
-                shown += inline.live.values.flatMap { $0 }.map { $0.id }
-            }
-            XCTAssertEqual(shown, ["b7"], "The open page should have exactly one card")
+        XCTAssertTrue(byWorker.unplaced.isEmpty)
+        var original = delegated
+        original[4].createdAt = 10
+        original[5].createdAt = 15
+        var next = m("a6", .agent, [start])
+        next.createdAt = 20
+        var page = browser("b1")
+        page.chatId = "worker"
+        page.openedAt = 13
+        page.lastUsedAt = 25
+        for state in [Worker.State.running, .done] {
+            let worker = Worker(id: "worker", title: "Compare", chatId: "c1", state: state, startedAt: 12)
+            let placed = ChatView.placeBrowsers([page], in: original + [next], workers: [worker])
+            XCTAssertEqual(placed.after.keys.sorted(), ["a4"])
+            XCTAssertTrue(placed.unplaced.isEmpty)
+            let inline = MessageView.placeCards(original[4].parts, browsers: placed.after["a4"] ?? [], completed: false)
+            XCTAssertEqual(inline.live[1]?.map(\.id), ["b1"])
+            // A later tool explicitly targeting this page moves its one card.
+            let reuse = m("a7", .agent, [open("7", "Opened browser b1.")])
+            let moved = ChatView.placeBrowsers([page], in: original + [next, reuse], workers: [worker])
+            XCTAssertEqual(moved.after.keys.sorted(), ["a7"])
         }
-        // Seen 2026-12-14: ids are reused, so a running worker's b1 went up to the older reply that once opened a b1.
-        let reusedId = ChatView.placeBrowsers([browser("b1")], in: delegated, workerRunning: true)
-        XCTAssertEqual(reusedId.after["a4"]?.map(\.id), ["b1"])
-        XCTAssertNil(reusedId.after["a2"])
+        // An engine using the main chat can reuse an id from an older server session.
+        page.chatId = "c1"
+        let shared = ChatView.placeBrowsers([page], in: original + [next])
+        XCTAssertEqual(shared.after.keys.sorted(), ["a4"])
+        XCTAssertEqual(ChatView.placeBrowsers([page], in: [next]).unplaced.map(\.id), ["b1"])
     }
 
     /// The Mac's browser panel is named for what the user asked (Muse names it for its task), and shows each site.

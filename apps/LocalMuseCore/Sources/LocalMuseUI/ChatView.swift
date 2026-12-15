@@ -195,29 +195,27 @@ struct ChatView: View {
             .transition(.opacity)
     }
 
-    /// Which reply each open browser's card goes in: the one that opened it, as Muse places it, so later messages
-    /// come after it (they went above it: the cards stayed at the chat's end while open, owner 2026-12-08). The
-    /// reply is the latest one that opened it ("Opened browser <id>"; ids are reused once a page closes) or acted in
-    /// it, so a browser reused later moves to the reply using it (2026-12-13);
-    /// one not found among `messages` goes at the end. MessageView places it after the acknowledgment.
-    static func placeBrowsers(_ browsers: [BrowserInfo], in messages: [Message], workerRunning: Bool = false)
-        -> (after: [String: [BrowserInfo]], atEnd: [BrowserInfo]) {
+    /// Keep a worker's page at its launch even after the worker finishes. A later explicit use wins.
+    /// For engines sharing the parent chat, the page's opening time excludes unrelated later launches.
+    static func placeBrowsers(_ browsers: [BrowserInfo], in messages: [Message], workers: [Worker] = [])
+        -> (after: [String: [BrowserInfo]], unplaced: [BrowserInfo]) {
         guard !browsers.isEmpty else { return ([:], []) }
-        let opener = BrowserOpenings.openers(Set(browsers.map(\.id)), in: messages) // browser id → message id
-        // One no reply opened: a worker's (it browses in the chat's process, as the chat), under the reply that
-        // started the latest worker, as Muse's card comes under its "On it" (2026-12-13).
-        let starter = messages.last { $0.author == .agent && $0.parts.contains { if case .tool(let t) = $0 { startsWorker(t) } else { false } } }
-        var after: [String: [BrowserInfo]] = [:], atEnd: [BrowserInfo] = []
+        let opener = BrowserOpenings.openers(Set(browsers.map(\.id)), in: messages)
+        let launches = workerLaunches(messages)
         let index = Dictionary(messages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var after: [String: [BrowserInfo]] = [:], unplaced: [BrowserInfo] = []
         for browser in browsers {
-            // Only a live worker can render an unclaimed page under its launch message.
-            var m = opener[browser.id] ?? (workerRunning ? starter?.id : nil)
-            // Ids are reused: while a worker runs, one an older reply opened is the worker's now (seen 2026-12-14,
-            // a worker's b1 went up to a reply of the day before).
-            if workerRunning, let s = starter, let o = opener[browser.id], (index[s.id] ?? 0) > (index[o] ?? 0) { m = s.id }
-            if let m { after[m, default: []].append(browser) } else { atEnd.append(browser) }
+            let direct = opener[browser.id].flatMap { index[$0] }
+            let worker = workers.first { $0.id == browser.chatId }
+            let origin = worker?.startedAt ?? browser.openedAt
+            let launch = launches.last { $0.createdAt <= (origin ?? browser.lastUsedAt) }
+            let start = launch.flatMap { index[$0.id] }
+            // Older servers only have a mutable last-use time. It cannot outweigh an explicit use.
+            let owner = origin == nil ? direct ?? start : [direct, start].compactMap { $0 }.max()
+            if let owner { after[messages[owner].id, default: []].append(browser) }
+            else { unplaced.append(browser) }
         }
-        return (after, atEnd)
+        return (after, unplaced)
     }
 
     /// Between steps show just the site. A full URL can include private query parameters.
@@ -249,15 +247,18 @@ struct ChatView: View {
         return String(input[r].dropFirst(#""browser":""#.count).dropLast())
     }
 
-    /// A step that started a worker (Claude's subagent tool, OpenCode's).
+    private static func workerLaunches(_ messages: [Message]) -> [Message] {
+        messages.filter { m in
+            m.author == .agent && m.parts.contains { if case .tool(let t) = $0 { startsWorker(t) } else { false } }
+        }
+    }
+
     /// Closed pages belong to the browsing chat, which can be a child of the visible chat.
     /// Bind each to one launch reply, even when several searches reuse a browser id.
     static func finishedByReply(_ messages: [Message], workers: [Worker], finished: [String: FinishedBrowser])
         -> [String: [Worker]] {
         guard !finished.isEmpty, let chat = messages.first?.chatId else { return [:] }
-        let launches = messages.filter { m in
-            m.author == .agent && m.parts.contains { if case .tool(let t) = $0 { startsWorker(t) } else { false } }
-        }
+        let launches = workerLaunches(messages)
         var result: [String: [Worker]] = [:]
         var usedParent = false
         for w in workers.filter({ $0.chatId == chat && $0.state == .done }).sorted(by: { $0.startedAt > $1.startedAt }) {
@@ -325,12 +326,16 @@ struct ChatView: View {
                             mine.contains(browser.chatId) && (browser.takenOver || browser.chatId == chat.id
                                 || Self.hasPage(browser.url))
                         }
-                        let placed = Self.placeBrowsers(visible, in: list,
-                                                        workerRunning: session.workers.contains { $0.chatId == chat.id && $0.unended })
+                        let placed = Self.placeBrowsers(visible, in: list, workers: session.workers)
+                        // A page from unloaded history stays reachable without displacing the answer.
+                        let fallback = list.last?.author == .agent ? list.last?.id : nil
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, message in
                             if let label = Self.timeLabel(list, i) {
                                 Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity).padding(.top, 14).padding(.bottom, 6)
+                            }
+                            if message.id == fallback {
+                                ForEach(placed.unplaced) { browser in browserCard(browser) }
                             }
                             MessageView(session: session, message: message,
                                         showsAvatar: Self.endsGroup(list, i),
@@ -356,9 +361,9 @@ struct ChatView: View {
                                 .id("local-model")
                                 .transition(.opacity)
                         }
-                        // A browser whose opening isn't among the messages shown (an older page, another engine's
-                        // words): at the end, as before.
-                        ForEach(placed.atEnd) { browser in browserCard(browser) }
+                        if fallback == nil {
+                            ForEach(placed.unplaced) { browser in browserCard(browser) }
+                        }
                         ForEach(workerQuestions) { worker in
                             if let q = worker.question {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -1061,9 +1066,12 @@ struct MessageView: View {
     /// The running worker browsing in `browser`: its own, or (a worker browses as its chat) the chat's latest
     /// running one when no step of this reply used it.
     private func workerBrowsing(_ browser: BrowserInfo) -> Worker? {
-        if let w = session.workers.first(where: { $0.id == browser.chatId && $0.unended }) { return w }
+        if let w = session.workers.first(where: { $0.id == browser.chatId }) { return w.unended ? w : nil }
         let used = message.parts.contains { if case .tool(let u) = $0 { ChatView.usedBrowser(u) == browser.id } else { false } }
-        return used ? nil : session.workers.last { $0.chatId == message.chatId && $0.state == .running }
+        return used ? nil : session.workers.first {
+            $0.chatId == message.chatId && $0.state == .running &&
+                $0.startedAt >= message.createdAt && $0.startedAt <= (browser.openedAt ?? browser.lastUsedAt)
+        }
     }
 
     var completed: [Worker] = []
@@ -1075,7 +1083,7 @@ struct MessageView: View {
         var acknowledgeAt: Int?
     }
 
-    static func placeCards(_ parts: [Part], browsers: [BrowserInfo], running: Bool, completed: Bool) -> CardPlacement {
+    static func placeCards(_ parts: [Part], browsers: [BrowserInfo], completed: Bool) -> CardPlacement {
         var result = CardPlacement()
         guard !browsers.isEmpty || completed else { return result }
         let acknowledgment = parts.firstIndex {
@@ -1091,8 +1099,11 @@ struct MessageView: View {
         }
         if completed, let launch { result.completedAt = max(launch, acknowledgment ?? launch) }
         for browser in browsers {
-            guard let start = firstUse[browser.id] ?? (running ? launch : nil) else { continue }
-            result.live[max(start, acknowledgment ?? start), default: []].append(browser)
+            guard let start = firstUse[browser.id] ?? launch else { continue }
+            // With a direct lookup and only a trailing answer, there is no opening acknowledgment.
+            let trailingAnswer = firstUse[browser.id] != nil && acknowledgment == parts.indices.last
+            let slot = trailingAnswer ? start : max(start, acknowledgment ?? start)
+            result.live[slot, default: []].append(browser)
         }
         // A preview can arrive before the first token. Show it immediately with one temporary line.
         if acknowledgment == nil {
@@ -1120,7 +1131,6 @@ struct MessageView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     let blocks = AgentBlock.blocks(message.parts)
                     let cards = Self.placeCards(message.parts, browsers: browsers,
-                                                running: !browsers.isEmpty && session.workers.contains { $0.chatId == message.chatId && $0.unended },
                                                 completed: !completed.isEmpty)
                     let working = (showsTyping ?? true) && Self.working(message, textArriving: textArriving)
                     ForEach(blocks) { block in

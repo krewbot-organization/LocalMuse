@@ -32,10 +32,17 @@ A remembered choice applies within its recorded scope.
 
 ## Where the live card belongs
 
-An open page should have one reachable card in the chat. Prefer the reply that
-opened or used it. While a worker is running its launch message can present an
-otherwise unclaimed page. When that worker finishes, an open page without a matching
-tool belongs at the end of the chat. A finished launch message cannot render it.
+An open page has one full-size preview. A worker's preview stays by the reply
+that launched it, including after the worker finishes. An explicit later use of
+the same browser moves its card to that reply. Launching another worker, handing
+back a page or refreshing its picture leaves the card in place.
+
+The client matches the owning worker's start time to its launch reply. For pages
+shared with the parent chat, the server supplies a stable opening time. Older
+servers have only the last use time. If the origin is outside loaded history,
+keep the page reachable before the trailing assistant reply so the answer stays
+last. See the [placement model](../../verification/models/browser_placement.py)
+and [chat tests](../../apps/LocalMuseCore/Tests/LocalMuseCoreTests/UILogicTests.swift).
 
 ## Returning a page
 
