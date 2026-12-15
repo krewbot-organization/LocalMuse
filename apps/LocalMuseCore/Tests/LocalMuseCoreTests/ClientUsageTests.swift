@@ -18,6 +18,36 @@ final class ClientUsageTests: XCTestCase {
     }
     #endif
 
+    func testFirstUploadRetriesSurviveRestartAndStopAfterAcceptance() throws {
+        var ledger = UsageLedger()
+        var time = 86400.0
+        for delay in [30.0, 120, 300, 3600, 3600] {
+            ledger.schedule(at: time, failed: true)
+            ledger = try JSONDecoder().decode(UsageLedger.self, from: JSONEncoder().encode(ledger))
+            ledger.restoreSchedule(at: time)
+            XCTAssertEqual(ledger.nextUpload, time + delay)
+            time += delay
+        }
+        ledger.schedule(at: time, failed: false)
+        XCTAssertEqual(ledger.nextUpload, time + 21600)
+        ledger.schedule(at: time + 21600, failed: true)
+        XCTAssertEqual(ledger.nextUpload, time + 21600 + 3600)
+    }
+
+    func testUpgradeAndRateLimit() throws {
+        let data = Data(#"{"days":{},"key":"synthetic","initialSnapshot":false,"nextUpload":3600}"#.utf8)
+        var legacy = try JSONDecoder().decode(UsageLedger.self, from: data)
+        var accepted = legacy
+        accepted.nextUpload = 21600
+        accepted.restoreSchedule(at: 0)
+        XCTAssertEqual(accepted.nextUpload, 21600)
+        legacy.restoreSchedule(at: 0)
+        XCTAssertEqual(legacy.nextUpload, 30)
+        legacy.schedule(at: 30, failed: true, rateLimited: true)
+        legacy.restoreSchedule(at: 31)
+        XCTAssertEqual(legacy.nextUpload, 3630)
+    }
+
     func testTimeAndPrivacy() throws {
         var ledger = UsageLedger()
         for minute in 0..<10 {
@@ -133,9 +163,11 @@ final class ClientUsageTests: XCTestCase {
             throw URLError(.badServerResponse)
         }
         usage.focus(true)
+        XCTAssertEqual(usage.delivery, .scheduled(minutes: 1))
         XCTAssertEqual(checks, 0)
         time += 31
         usage.tick()
+        XCTAssertEqual(usage.delivery, .unverified)
         XCTAssertEqual(checks, 1)
         XCTAssertEqual(calls, 0)
         time += 30
@@ -173,6 +205,7 @@ final class ClientUsageTests: XCTestCase {
         usage.tick()
         for _ in 0..<50 where calls == 0 { await Task.yield() }
         XCTAssertEqual(calls, 1)
+        XCTAssertEqual(usage.delivery, .disconnected)
         XCTAssertLessThanOrEqual(try nextUpload(), time)
         usage.select(owner) { _ in
             calls += 1
@@ -180,8 +213,14 @@ final class ClientUsageTests: XCTestCase {
         }
         for _ in 0..<50 where calls < 2 { await Task.yield() }
         XCTAssertEqual(calls, 2)
-        XCTAssertEqual(try nextUpload(), time + 3600)
+        XCTAssertEqual(usage.delivery, .authorizationFailed)
+        XCTAssertEqual(try nextUpload(), time + 30)
+        usage.focus(false)
+        usage.focus(true)
+        XCTAssertEqual(try nextUpload(), time + 30)
+        XCTAssertEqual(calls, 2)
         usage.setEnabled(false)
+        XCTAssertEqual(usage.delivery, .disabled)
         usage.tick()
         XCTAssertNil(defaults.data(forKey: "clientUsageLocalV1"))
     }

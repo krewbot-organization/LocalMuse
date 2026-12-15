@@ -31,6 +31,36 @@ struct UsageLedger: Codable {
     var days: [Int: UsageDay] = [:]
     var nextUpload = 0.0
     var initialSnapshot: Bool? = true
+    // Only on this device. A failed attempt in older builds also cleared initialSnapshot.
+    var hasDelivered: Bool? = false
+    var firstFailures: Int?
+
+    mutating func restoreSchedule(at time: Double) {
+        guard hasDelivered == nil else { return }
+        // Older queues did not record acceptance. Preserve clear evidence of a successful
+        // upload. Otherwise shorten a possible one-hour wait once on upgrade.
+        let delivered = nextUpload > time + 3600 || days.values.contains { !$0.dirty }
+        hasDelivered = delivered
+        if !delivered, initialSnapshot != true { nextUpload = min(nextUpload, time + 30) }
+    }
+
+    mutating func schedule(at time: Double, failed: Bool, rateLimited: Bool = false) {
+        initialSnapshot = false
+        if !failed {
+            hasDelivered = true
+            firstFailures = nil
+            nextUpload = time + 21600
+            return
+        }
+        let delays = [30.0, 120.0, 300.0]
+        let index = firstFailures ?? 0
+        guard hasDelivered != true, !rateLimited, delays.indices.contains(index) else {
+            nextUpload = time + 3600
+            return
+        }
+        firstFailures = index + 1
+        nextUpload = time + delays[index]
+    }
 
     static func day(_ time: Double) -> Int { Int(floor(time / 86400)) }
     mutating func trim(_ time: Double) {
@@ -78,7 +108,7 @@ private final class NoUsageRedirects: NSObject, URLSessionTaskDelegate {
 
 @MainActor
 public final class ClientUsage {
-    enum AuthorizationError: Error { case noConnection }
+    enum AuthorizationError: Error { case noConnection, refused, unavailable, unsupported }
     // A seeded UI test must never change the real device's sharing preference or identity.
     nonisolated public static var preferences: UserDefaults {
         #if DEBUG
@@ -96,6 +126,25 @@ public final class ClientUsage {
     private var ledger: UsageLedger?
     private var upload: Task<Void, Never>?
     private var network: URLSession?
+
+    // Local only. No raw errors, device identifiers, request data or persistent status log.
+    public enum Delivery: Equatable {
+        case disabled, noSelection, disconnected, collecting, scheduled(minutes: Int)
+        case unverified, authorizing, sending, accepted
+        case preparationFailed, authorizationFailed, refused, unavailable, unsupported, transferFailed, rejected
+    }
+    private var lastAttempt: Delivery?
+    public var delivery: Delivery {
+        guard enabled else { return .disabled }
+        guard selected != nil else { return .noSelection }
+        if let lastAttempt { return lastAttempt }
+        guard authorize != nil else { return .disconnected }
+        guard let ledger else { return .collecting }
+        let seconds = ledger.nextUpload - now
+        guard seconds > 0 else { return .collecting }
+        return .scheduled(minutes: Int(ceil(seconds / 60)))
+    }
+
     private var resolveEndpoint: @MainActor () -> URL? = { nil }
     private var hardware: () -> [String: Any] = { [:] }
     private var version = "0"
@@ -120,6 +169,7 @@ public final class ClientUsage {
         if enabled, let data = defaults.data(forKey: storage) {
             ledger = try? JSONDecoder().decode(UsageLedger.self, from: data)
             ledger?.trim(now)
+            ledger?.restoreSchedule(at: now)
             memoryDay = UsageLedger.day(now)
             save()
         } else { defaults.removeObject(forKey: storage) }
@@ -130,6 +180,7 @@ public final class ClientUsage {
     public func setEnabled(_ value: Bool) {
         defaults.set(value, forKey: Self.preference)
         if !value {
+            lastAttempt = nil
             upload?.cancel()
             network?.invalidateAndCancel()
             upload = nil
@@ -166,6 +217,7 @@ public final class ClientUsage {
         self.authorize = authorize
         pending.removeAll()
         selected = id
+        lastAttempt = nil
         previous = nil
         beginIfNeeded()
     }
@@ -280,8 +332,8 @@ public final class ClientUsage {
         ledger?.trim(time)
         if previous != nil { save() }
         guard let owner = selected, let authorize, upload == nil, let snapshot = ledger, snapshot.nextUpload <= time,
-              snapshot.days.values.contains(where: { $0.dirty && $0.foregroundDay }),
-              let endpoint = resolveEndpoint() else { return }
+              snapshot.days.values.contains(where: { $0.dirty && $0.foregroundDay }) else { return }
+        guard let endpoint = resolveEndpoint() else { lastAttempt = .unverified; return }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
@@ -298,30 +350,58 @@ public final class ClientUsage {
                 }
             }
             var failed = false
+            var rateLimited = false
             for day in snapshot.days.keys.sorted() {
                 guard !Task.isCancelled, ledger?.key == snapshot.key else { return }
                 guard selected == owner else { failed = true; break }
+                var failure = Delivery.preparationFailed
                 do {
                     guard var req = try snapshot.request(day: day, url: endpoint, hardware: profile),
                           let body = req.httpBody else { continue }
                     let nonce = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
                     let commitment = digest("usage-v1\n" + nonce + "\n" + snapshot.key + "\n" + String(decoding: body, as: UTF8.self))
+                    failure = .authorizationFailed
+                    lastAttempt = .authorizing
                     let pass = try await authorize(commitment)
                     guard !Task.isCancelled, ledger?.key == snapshot.key, selected == owner else { failed = true; break }
                     req.setValue(nonce + "." + pass, forHTTPHeaderField: "Usage-Pass")
+                    failure = .transferFailed
+                    lastAttempt = .sending
                     let (_, response) = try await session.data(for: req)
-                    guard (response as? HTTPURLResponse)?.statusCode == 204 else { failed = true; break }
+                    guard !Task.isCancelled, ledger?.key == snapshot.key else { return }
+                    let status = (response as? HTTPURLResponse)?.statusCode
+                    guard status == 204 else {
+                        rateLimited = status == 429
+                        if selected == owner { lastAttempt = .rejected }
+                        failed = true
+                        break
+                    }
+                    ledger?.hasDelivered = true
+                    if selected == owner { lastAttempt = .accepted }
                     if ledger?.key == snapshot.key, ledger?.days[day] == snapshot.days[day] {
                         ledger?.days[day]?.dirty = false
                     }
-                } catch AuthorizationError.noConnection {
-                    // Nothing reached the assistant. Keep the report due for its next live connection.
-                    return
-                } catch { failed = true; break }
+                } catch let error as AuthorizationError {
+                    guard !Task.isCancelled, selected == owner else { return }
+                    switch error {
+                    case .noConnection:
+                        // Nothing reached the assistant. Keep the report due for its next live connection.
+                        lastAttempt = .disconnected
+                        return
+                    case .refused: lastAttempt = .refused
+                    case .unavailable: lastAttempt = .unavailable
+                    case .unsupported: lastAttempt = .unsupported
+                    }
+                    failed = true
+                    break
+                } catch {
+                    if !Task.isCancelled, selected == owner { lastAttempt = failure }
+                    failed = true
+                    break
+                }
             }
             guard !Task.isCancelled, ledger?.key == snapshot.key else { return }
-            ledger?.initialSnapshot = false
-            ledger?.nextUpload = now + (failed ? 3600 : 21600)
+            ledger?.schedule(at: now, failed: failed, rateLimited: rateLimited)
         }
     }
 }
