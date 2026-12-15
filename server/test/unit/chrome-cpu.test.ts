@@ -20,6 +20,8 @@ test("on Linux Chrome composites in software and keeps WebGL on SwiftShader; a M
   const mac = chromeArgs("/p", o, false, "darwin");
   expect(mac).not.toContain("--disable-gpu-compositing");
   expect(mac).not.toContain("--use-angle=swiftshader");
+  expect(linux.join(" ")).not.toContain("WebAuth");
+  expect(mac.join(" ")).not.toContain("WebAuth");
 });
 
 /** A stand-in browser that answers every command and notes what it was sent. */
@@ -57,14 +59,16 @@ const reduced = (sent: { method: string; params: any; sessionId?: string }[]) =>
 
 test("KrewBot's Chrome on a server tells its pages the user prefers reduced motion", async () => {
   const b = fakeBrowser();
-  await Tab.attach(b.cdp, "T1", () => [], true);
+  await Tab.attach(b.cdp, "T1", () => [], { reduceMotion: true });
   expect(reduced(b.sent).length).toBe(1);
+  expect(b.sent.some((m) => m.method === "Page.addScriptToEvaluateOnNewDocument")).toBe(false);
   b.end();
 });
 
 test("where it's off (a Mac, the user's own Chrome) pages keep their motion", async () => {
   const b = fakeBrowser();
-  await Tab.attach(b.cdp, "T1", () => [], false);
+  await Tab.attach(b.cdp, "T1", () => [], { reduceMotion: false });
   expect(b.sent.some((m) => m.method === "Emulation.setEmulatedMedia")).toBe(false);
+  expect(b.sent.some((m) => m.method === "Page.addScriptToEvaluateOnNewDocument")).toBe(false);
   b.end();
 });

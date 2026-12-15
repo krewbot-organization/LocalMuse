@@ -138,6 +138,21 @@ export class StaleRef extends TabError {
   }
 }
 
+// Some sites request a passkey even when PublicKeyCredential is absent. Decline immediately, like
+// cancelling the native dialog, so the page can offer another sign-in method. No credential data
+// leaves the page. Other credential requests still go directly to the browser.
+const HOSTED_PASSKEY_POLICY = `(() => {
+  if (!globalThis.CredentialsContainer) return;
+  const proto = CredentialsContainer.prototype;
+  for (const method of ["get", "create"]) {
+    const original = proto[method];
+    proto[method] = function(options) {
+      if (options?.publicKey) return Promise.reject(new DOMException("Passkeys are unavailable in this browser.", "NotAllowedError"));
+      return Reflect.apply(original, this, arguments);
+    };
+  }
+})();`;
+
 export class Tab {
   private _url: string;
   private refs = new Map<string, NodeRef>();
@@ -170,16 +185,22 @@ export class Tab {
     url: string,
     private readonly guard: () => number[],
     private readonly reduceMotion: boolean,
+    private readonly hosted: boolean,
   ) {
     this._url = url;
   }
 
   /** Attaches to an existing target (one we created) and sets it up. */
-  static async attach(cdp: Cdp, targetId: string, guard: () => number[] = () => [], reduceMotion = REDUCE_MOTION): Promise<Tab> {
+  static async attach(
+    cdp: Cdp,
+    targetId: string,
+    guard: () => number[] = () => [],
+    options: { reduceMotion?: boolean; hosted?: boolean } = {},
+  ): Promise<Tab> {
     await watchForPopups(cdp);
     const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
     const info = await cdp.send<{ targetInfo: { url: string } }>("Target.getTargetInfo", { targetId });
-    const tab = new Tab(cdp, targetId, sessionId, info.targetInfo.url, guard, reduceMotion);
+    const tab = new Tab(cdp, targetId, sessionId, info.targetInfo.url, guard, options.reduceMotion ?? REDUCE_MOTION, !!options.hosted);
     ownersOf(cdp).set(targetId, tab);
     await tab.setUp();
     return tab;
@@ -330,6 +351,8 @@ export class Tab {
     const c = this.cdp;
     await Promise.all([
       c.send("Page.enable", {}, session),
+      // A native prompt blocks clicks and keys, and the live view only controls the page.
+      ...(this.hosted ? [c.send("Page.addScriptToEvaluateOnNewDocument", { source: HOSTED_PASSKEY_POLICY }, session)] : []),
       c.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session),
       // Each frame in its own process (cross-site iframes, ads mostly) and each popup is told too.
       ...(this.reduceMotion

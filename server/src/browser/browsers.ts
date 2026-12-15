@@ -1008,7 +1008,7 @@ export class Browsers {
                   approveAllow: this.o.approveAllow,
                   viewport: VIEWPORT,
                 })
-              : await defaultLaunch(this.o.profileDir, kind, this.o.chromeSandbox ?? true, this.o.debugPort?.());
+              : await defaultLaunch(this.o.profileDir, kind, this.o.chromeSandbox ?? true, !!this.o.hosted?.(), this.o.debugPort?.());
         const engine = remote || !this.o.machine || kind === "your-chrome" ? launched : this.o.machine.local(launched);
         // The browser went away (a crash, or it was closed): forget its pages; the next open relaunches.
         engine.onClose(() => {
@@ -1028,12 +1028,19 @@ export class Browsers {
 }
 
 /** A real Chrome on the dedicated profile when there is one; otherwise a downloaded Chromium. */
-async function defaultLaunch(profileDir: string, engine: "chrome" | "chromium", sandbox: boolean, port?: number): Promise<Engine> {
-  if (engine === "chromium") return launchChrome(profileDir, { exe: await downloadedChromium(), viewport: VIEWPORT, sandbox, port });
+async function defaultLaunch(
+  profileDir: string,
+  engine: "chrome" | "chromium",
+  sandbox: boolean,
+  hosted: boolean,
+  port?: number,
+): Promise<Engine> {
+  if (engine === "chromium")
+    return launchChrome(profileDir, { exe: await downloadedChromium(), viewport: VIEWPORT, sandbox, hosted, port });
   const exe = findChrome();
   // No silent fallback: nobody is switched to another browser unasked. On a Mac the answer is Chrome (install.md).
   if (!exe) throw new Error(process.platform === "darwin" ? NO_CHROME_MAC : NO_CHROME);
-  return launchChrome(profileDir, { exe, viewport: VIEWPORT, sandbox, port });
+  return launchChrome(profileDir, { exe, viewport: VIEWPORT, sandbox, hosted, port });
 }
 
 /** The compiled server: the Mac app's (containers and VPS installs run from source). */
