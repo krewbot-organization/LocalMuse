@@ -48,6 +48,8 @@ beforeAll(async () => {
   process.env.KREWBOT_LOCAL_MODEL_SHA256 = sha;
   process.env.KREWBOT_LOCAL_MODEL_SIZE = String(weights.length);
   t = await startTestServer({
+    // The fake is a Bun script. It cannot run as the packaged native model executable on a Mac.
+    sandbox: false,
     configureModel: false,
     localModel: {
       hardware: { appleSilicon: true, memoryGB: 32, gpuLimitBytes: 16 * 2 ** 30 },
@@ -306,6 +308,8 @@ describe("Run on this Mac with the shared start (model.stableContext)", () => {
     mkdirSync(join(home, "Library/Application Support/KrewBot"), { recursive: true });
     writeFileSync(join(home, "Library/Application Support/KrewBot/settings.json"), JSON.stringify({ model: { stableContext: true } }));
     s = await startTestServer({
+      // The fake is a Bun script. It cannot run as the packaged native model executable on a Mac.
+      sandbox: false,
       home,
       configureModel: false,
       localModel: {

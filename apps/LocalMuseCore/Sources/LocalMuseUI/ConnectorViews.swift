@@ -228,14 +228,7 @@ struct ConnectorDetail: View {
     }
 
     private func act(_ work: @escaping () async throws -> Void) {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await work() } catch {
-                if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
-            }
-        }
+        runConnectionAction($busy, $error, work)
     }
 }
 
@@ -403,56 +396,24 @@ struct ConnectorRequestCard: View {
     }
 
     private func act(_ req: ConnectorRequest, _ action: ConnectorRequest.Action) {
-        if action == .composio {
-            busy = true
-            error = nil
-            Task {
-                defer { busy = false }
-                do {
-                    // Signing in to Composio lets the server find the app; the card then offers it.
-                    if !signedIn { try await ComposioSignInRunner(session: session, web: web).run() }
-                    else { fields = try await AppConnectFlow(session: session, web: web).run(String(req.url.dropFirst("composio:".count)), messageId: messageId) }
-                } catch {
-                    if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
-                }
-            }
-            return
-        }
-        if action == .add, req.url.hasPrefix("composio:") {
-            busy = true
-            error = nil
-            Task {
-                defer { busy = false }
-                do { fields = try await AppConnectFlow(session: session, web: web).run(String(req.url.dropFirst("composio:".count)), messageId: messageId) } catch {
-                    self.error = error.localizedDescription
-                }
-            }
-            return
-        }
-        if action == .addAccount, let id = req.connectorId {
-            busy = true
-            error = nil
-            Task {
-                defer { busy = false }
-                do { fields = try await AppConnectFlow(session: session, web: web).run(id, accountOf: id, messageId: messageId) } catch {
-                    if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
-                }
-            }
-            return
-        }
-        guard action != .add, let id = req.connectorId else { open = true; return }
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do {
-                if action == .enable {
-                    try await session.setConnectorEnabled(id, true)
+        let composio = action == .composio || (action == .add && req.url.hasPrefix("composio:"))
+        guard composio || (action != .add && req.connectorId != nil) else { open = true; return }
+
+        runConnectionAction($busy, $error) {
+            let flow = AppConnectFlow(session: session, web: web)
+            if composio {
+                // Initial sign-in lets the server find the app. The refreshed card then offers it.
+                if action == .composio && !signedIn {
+                    try await ComposioSignInRunner(session: session, web: web).run()
                 } else {
-                    try await ConnectorSignInRunner(session: session, web: web).run(try await session.connectorSignIn(id))
+                    fields = try await flow.run(String(req.url.dropFirst("composio:".count)), messageId: messageId)
                 }
-            } catch {
-                if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
+            } else if let id = req.connectorId {
+                switch action {
+                case .addAccount: fields = try await flow.run(id, accountOf: id, messageId: messageId)
+                case .enable: try await session.setConnectorEnabled(id, true)
+                default: try await ConnectorSignInRunner(session: session, web: web).run(try await session.connectorSignIn(id))
+                }
             }
         }
     }

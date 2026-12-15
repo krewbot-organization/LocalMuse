@@ -55,6 +55,12 @@ public struct Chat: Codable, Identifiable, Hashable, Sendable {
 /// A worker: a background agent a chat's agent started, or a scheduled task's run. Its transcript is
 /// its own chat's messages (messages.list with its id), read-only; it's never in chat lists.
 public struct Worker: Codable, Identifiable, Hashable, Sendable {
+    public struct Question: Codable, Identifiable, Hashable, Sendable {
+        public let id: String
+        public let kind: String
+        public let expiresAt: Int64
+    }
+    public var question: Question? = nil
     /// `waiting`: for a free slot; it starts by itself.
     public enum State: String, Codable, Sendable, OpenEnum { case waiting, running, done, stopped, failed, unknown }
     /// Not ended yet: running, or waiting for its slot.
@@ -1630,6 +1636,7 @@ public struct SystemFileList: Codable, Hashable, Sendable {
 }
 
 public struct SystemFileContent: Codable, Hashable, Sendable {
+    public var revision: String?
     public var path: String
     public var size: Int
     /// Passed back on save: a change made since refuses it.
@@ -1641,7 +1648,9 @@ public struct SystemFileContent: Codable, Hashable, Sendable {
 }
 
 public struct MemoryPageInfo: Codable, Hashable, Sendable {
+    public var revision: String?
     public struct Change: Codable, Hashable, Sendable {
+        public var revision: String?
         public var at: Int64
         public var summary: String
     }

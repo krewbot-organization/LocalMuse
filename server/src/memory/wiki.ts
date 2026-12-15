@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { revision } from "../core/revision.ts";
 import { logger } from "../core/log.ts";
 import { lowPriority } from "../core/low-priority.ts";
 import { readInside, statInside, writeInside } from "../core/no-links.ts";
@@ -199,10 +200,17 @@ export class Wiki {
     return readInside(this.dir, name) ?? "";
   }
 
-  write(name: string, content: string, commitMessage: string): Promise<string | undefined> {
+  snapshot(name: string): { text: string; revision: string } {
+    const text = readInside(this.dir, name);
+    if (text === undefined) return { text: "", revision: "missing" };
+    return { text, revision: revision(join(this.dir, name), text) };
+  }
+
+  write(name: string, content: string, commitMessage: string, beforeWrite?: () => void): Promise<string | undefined> {
     return this.serialized(async () => {
+      beforeWrite?.();
       writeInside(this.dir, name, content);
-      return this.commitNow(commitMessage);
+      return this.commitNow(commitMessage, name);
     });
   }
 
@@ -348,17 +356,19 @@ export class Wiki {
 
   /** The commits that changed one page, newest first. */
   pageHistory(name: string, limit = 10): Promise<PageCommit[]> {
-    return this.serialized(async () => {
-      if (this.historyOff) return [];
-      const out = await this.git("log", `-${limit}`, "--format=%H%x09%ct%x09%s", "--", name);
-      return out
-        .split("\n")
-        .filter(Boolean)
-        .map((l) => {
-          const [hash, at, ...subject] = l.split("\t");
-          return { hash: hash!, at: Number(at) * 1000, subject: subject.join("\t") };
-        });
-    });
+    return this.serialized(() => this.historyNow(name, limit));
+  }
+
+  private async historyNow(name: string, limit: number): Promise<PageCommit[]> {
+    if (this.historyOff) return [];
+    const out = await this.git("log", `-${limit}`, "--format=%H%x09%ct%x09%s", "--", name);
+    return out
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => {
+        const [hash, at, ...subject] = l.split("\t");
+        return { hash: hash!, at: Number(at) * 1000, subject: subject.join("\t") };
+      });
   }
 
   /** The lines a commit added and removed in one page. */
@@ -376,19 +386,32 @@ export class Wiki {
     });
   }
 
-  /** The page as it was before a commit ("" if the commit created it). */
-  pageBefore(hash: string, name: string): Promise<string> {
-    return this.serialized(() => (this.historyOff ? Promise.resolve("") : this.git("show", `${hash}^:${name}`).catch(() => "")));
+  /** Check ownership and restore under the same lock as every other wiki write. */
+  undoPage(name: string, eligible: (commit: PageCommit) => boolean, message: string): Promise<string | undefined> {
+    return this.serialized(async () => {
+      const [latest] = await this.historyNow(name, 1);
+      if (!latest || !eligible(latest)) return;
+      const parent = `${latest.hash}^`;
+      const existed = await this.git("ls-tree", "--name-only", parent, "--", name);
+      const before = existed ? await this.git("show", `${parent}:${name}`) : "";
+      // A working-tree edit can precede its chat commit. Leave it intact.
+      const expected = await this.git("show", `${latest.hash}:${name}`);
+      if (this.read(name) !== expected) return;
+      writeInside(this.dir, name, before);
+      return this.commitNow(message, name);
+    });
   }
 
-  private async commitNow(message: string): Promise<string | undefined> {
+  private async commitNow(message: string, page?: string): Promise<string | undefined> {
     // Every writer comes through here (a reply, a pass, an edit, Undo), so the index is never stale (design §7).
     writeInside(this.dir, INDEX, this.indexLines().join("\n") + "\n");
     if (this.historyOff) return undefined;
-    const status = await this.git("status", "--porcelain");
+    // A user save or Undo owns just that page. Other working-tree edits belong to their own writers.
+    const paths = page ? ["--", page] : [];
+    const status = await this.git("status", "--porcelain", ...paths);
     if (!status.trim()) return undefined;
-    await this.git("add", "-A");
-    await this.git("commit", "-q", "--no-verify", "-m", message);
+    await this.git("add", "-A", ...paths);
+    await this.git("commit", "-q", "--no-verify", "-m", message, ...paths);
     return (await this.git("rev-parse", "HEAD")).trim();
   }
 

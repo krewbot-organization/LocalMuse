@@ -165,6 +165,11 @@ export function noScreen(env: Record<string, string | undefined> = process.env, 
   return "The browser needs a screen and this machine has none (DISPLAY isn't set). Run KrewBot in its container, which starts a virtual screen, or start one yourself (e.g. `Xvfb :99 &` and DISPLAY=:99).";
 }
 
+/** Only the dedicated Mac app launched through Launch Services. */
+function macApp(exe: string, pipe: boolean, platform: NodeJS.Platform) {
+  return !pipe && platform === "darwin" ? exe.match(/^(.*?\.app)\/Contents\/MacOS\//)?.[1] : undefined;
+}
+
 /** Chrome's command line (launchChrome). */
 export function chromeArgs(profileDir: string, o: ChromeOptions, pipe: boolean, platform: NodeJS.Platform = process.platform): string[] {
   return [
@@ -194,7 +199,8 @@ export function chromeArgs(profileDir: string, o: ChromeOptions, pipe: boolean, 
     ...(platform === "linux" ? ["--password-store=basic"] : []),
     // Where the sandbox can't work (chromeSandboxWorks), the server turns it off.
     ...(platform === "linux" && o.sandbox === false ? ["--no-sandbox"] : []),
-    "about:blank",
+    // A startup URL creates a foreground window before we can control it, even with open -g -j.
+    macApp(o.exe, pipe, platform) ? "--no-startup-window" : "about:blank",
   ];
 }
 
@@ -218,8 +224,7 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
   if (why) throw new Error(why);
   const pipe = o.pipe ?? process.platform === "linux";
   const args = chromeArgs(profileDir, o, pipe);
-  // Started through `open -g -j` (in the background, hidden), a windowed Chrome doesn't take focus.
-  const app = !pipe && process.platform === "darwin" ? o.exe.match(/^(.*?\.app)\/Contents\/MacOS\//)?.[1] : undefined;
+  const app = macApp(o.exe, pipe, process.platform);
   // Work below the server, with every process Chrome starts (renderers, GPU, zygote).
   const [exe, ...argv] = lowPriority([o.exe, ...args]);
   // The pipe: Chrome reads commands on its fd 3 and writes on its fd 4.
@@ -293,14 +298,19 @@ export async function launchChrome(profileDir: string, o: ChromeOptions): Promis
       cdp,
       pid,
       async newTab(guard) {
-        const { targetId } = await cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+        const { targetId } = await cdp.send<{ targetId: string }>("Target.createTarget", {
+          url: "about:blank",
+          ...(app ? { newWindow: true, background: true, width: o.viewport.width, height: o.viewport.height + 90 } : {}),
+        });
         const tab = await Tab.attach(cdp, targetId, guard, { hosted: o.hosted });
-        // --window-size is the whole window: make the page itself the size asked for.
-        await tab.fitWindow(o.viewport).catch((err) => log.debug("couldn't size the window", { error: String(err) }));
-        // `open -j` doesn't keep Chrome hidden, and sizing a window shows the app again (both measured on macOS 27
-        // with Chrome 158): hide it once the tab is ready. Hidden, it keeps rendering at full speed (the flags
-        // above) and bot checks still pass; reveal() brings it up when the user is needed.
-        if (app && !shown.has(pid!)) await conceal(pid);
+        if (app) {
+          // Resizing a native window can activate Chrome. Size the page instead, as in user-chrome.ts.
+          await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+          await tab.send("Emulation.setDeviceMetricsOverride", { ...o.viewport, deviceScaleFactor: 0, mobile: false });
+          if (!shown.has(pid!)) await conceal(pid);
+        } else {
+          await tab.fitWindow(o.viewport).catch((err) => log.debug("couldn't size the window", { error: String(err) }));
+        }
         return tab;
       },
       setCookies: (cookies) => setCookies(cdp, cookies),

@@ -29,13 +29,23 @@ export class RpcError extends Error {
 /** What the person reads when a call failed because a connection dropped (consumer words, not the socket's). */
 export const NETWORK_FAILURE_MESSAGE = "Couldn't connect just now. Try again in a moment.";
 
-/** A failure of the network itself (a dropped or refused connection, a timeout), as Bun's fetch and sockets report it. */
-export function isNetworkFailure(err: unknown): boolean {
+/** Keep transport details in diagnostics. Use the same wording for live and stored failures. */
+export function displayFailure(message: string, cause: unknown = message): string {
+  return isNetworkFailure(cause) ? NETWORK_FAILURE_MESSAGE : message;
+}
+
+/** Keep a structured socket code when persisting a failure as text. */
+export function failureDetail(err: unknown): string {
   const code = (err as { code?: unknown } | undefined)?.code;
-  if (typeof code === "string" && NETWORK_CODES.has(code)) return true;
-  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
-  return /\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ConnectionRefused|ConnectionClosed|FailedToOpenSocket)\b|socket connection was closed|fetch failed|Unable to connect/i.test(
-    message,
+  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "Internal error";
+  return typeof code === "string" && NETWORK_CODES.has(code) && !message.includes(code) ? `${code}: ${message}` : message;
+}
+
+export function isNetworkFailure(err: unknown): boolean {
+  const message = failureDetail(err);
+  return (
+    NETWORK_PATTERN.test(message) ||
+    /socket connection was closed|^(fetch failed|unable to connect|connection reset by peer)\.?$/i.test(message)
   );
 }
 
@@ -50,6 +60,7 @@ const NETWORK_CODES = new Set([
   "ConnectionClosed",
   "FailedToOpenSocket",
 ]);
+const NETWORK_PATTERN = new RegExp(`\\b(${[...NETWORK_CODES].join("|")})\\b`, "i");
 
 /** The HTTP status a client route answers an RpcError with (the file routes over HTTP and the relay alike). */
 export function httpStatusOf(err: RpcError): number {

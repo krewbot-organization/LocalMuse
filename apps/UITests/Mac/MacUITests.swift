@@ -254,6 +254,23 @@ final class MacUITests: XCTestCase {
         attachSettled(app.windows.firstMatch, "Mac, keep awake on")
     }
 
+    func testTaskConsentResumesInChat() {
+        let field = app.composer
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText("Check ingredient prices.\r")
+        app.waitFor("Check where you're signed in?", timeout: 60)
+        let decline = app.buttons["Not now"].firstMatch
+        XCTAssertTrue(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(decline.waitForExistence(timeout: 15))
+        attachSettled(app.windows.firstMatch, "Task consent in chat")
+        decline.click()
+        app.waitFor("Continuing with public prices.", timeout: 60)
+        // The collapsed receipt is also called "Not now". Only the decision buttons disappear.
+        XCTAssertTrue(app.buttons["Allow"].firstMatch.waitForNonExistence(timeout: 10))
+        attachSettled(app.windows.firstMatch, "Task continued in chat")
+    }
+
     func testWorkStaysInChat() {
         let field = app.composer
         XCTAssertTrue(field.waitForExistence(timeout: 15))
@@ -275,14 +292,15 @@ final class MacUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.click()
         field.typeText("workerpush:Push the code\r")
-        app.waitFor("Push the code", timeout: 60)
+        XCTAssertTrue(app.buttons["Don't allow"].firstMatch.waitForExistence(timeout: 60))
         // While one waits, the face at the top of the chat counts it (Approvals are in its panel).
         let face = app.buttons["chat.header"].firstMatch
         XCTAssertTrue(face.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'chat.header' AND label CONTAINS 'waiting'")).firstMatch.waitForExistence(timeout: 10))
         attachSettled(app.windows.firstMatch, "Mac, a worker's approval in its chat")
         app.buttons["Don't allow"].firstMatch.click()
-        app.waitUntilGone("Push the code")
+        // The original user message still contains the task title.
+        XCTAssertTrue(app.buttons["Don't allow"].firstMatch.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'chat.header' AND label CONTAINS 'waiting'")).firstMatch.waitForNonExistence(timeout: 10))
     }
 
@@ -559,6 +577,27 @@ final class MacUITests: XCTestCase {
         card.click()
     }
 
+    func testBrowserPanelToolbarAcceptsPointerClicks() throws {
+        try requireSeededBrowser()
+        openSeededBrowser()
+        let panel = app.descendants(matching: .any)["itemPanel"]
+        XCTAssertTrue(app.descendants(matching: .any)["browser.live"].waitForExistence(timeout: 20))
+        // A direct accessibility action can succeed even when the title bar eats pointer clicks.
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        let options = panel.menuButtons["itemPanel.browserOptions"]
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        options.coordinate(withNormalizedOffset: center).click()
+        let page = app.menuItems["Open as a page"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+        let close = panel.buttons["Close"].firstMatch
+        XCTAssertTrue(close.exists)
+        close.coordinate(withNormalizedOffset: center).click()
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["browser.open"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testLiveBrowserTakeOverAndHandBack() throws {
         try requireSeededBrowser()
         // An open browser is a live card in its chat, while it's open.
@@ -575,7 +614,7 @@ final class MacUITests: XCTestCase {
         live.typeText("!")
         app.waitFor("typed on a Mac!", timeout: 15)
         // The trackpad scrolls the page under the pointer (the page sets its title once scrolled).
-        live.scroll(byDeltaX: 0, deltaY: -40)
+        live.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).scroll(byDeltaX: 0, deltaY: -40)
         app.waitFor("scrolled", timeout: 15)
         app.buttons["browser.handBack"].click()
         XCTAssertTrue(app.buttons["browser.takeOver"].waitForExistence(timeout: 10))

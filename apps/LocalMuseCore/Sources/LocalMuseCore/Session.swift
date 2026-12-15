@@ -17,6 +17,8 @@ import UIKit
 @MainActor
 @Observable
 public final class Session {
+    public let requests = RequestActions()
+
     public enum State: Equatable {
         case connecting
         case connected
@@ -61,7 +63,9 @@ public final class Session {
     public private(set) var trackingItems: [TrackingItem] = []
     public private(set) var accounts: [Account] = []
     /// Live browsers (design §14), kept current by events.
-    public private(set) var browsers: [BrowserInfo] = []
+    public private(set) var browsers: [BrowserInfo] = [] {
+        didSet { requests.clearInactiveErrors(browsers) }
+    }
     /// Each chat's last browser to close, with its last picture: a worker's shows as "Completed" under the reply that
     /// started it, as Muse's does (2026-12-13). In memory only.
     public private(set) var finishedBrowsers: [String: FinishedBrowser] = [:]
@@ -2246,8 +2250,12 @@ public final class Session {
     }
     public func finishSetup() async throws { info = try await conn().finishSetup() }
     public func memoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await conn().memoryPage(page) }
-    public func setMemoryPage(_ page: MemoryPageName, text: String) async throws -> MemoryPageInfo { try await conn().setMemoryPage(page, text: text) }
-    public func undoMemoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await conn().undoMemoryPage(page) }
+    public func setMemoryPage(_ page: MemoryPageName, text: String, revision: String? = nil) async throws -> MemoryPageInfo {
+        try await conn().setMemoryPage(page, text: text, revision: revision)
+    }
+    public func undoMemoryPage(_ page: MemoryPageName, revision: String? = nil) async throws -> MemoryPageInfo {
+        try await conn().undoMemoryPage(page, revision: revision)
+    }
     public func memoryPages() async throws -> [MemoryPageEntry] { try await conn().memoryPages() }
     public func systemFiles(in path: String) async throws -> [SystemFile] { try await conn().systemFiles(in: path) }
     /// Library → System files on the Mac: deletes a file (not a memory page).
@@ -2265,8 +2273,8 @@ public final class Session {
         }
     }
     public func systemFile(_ path: String) async throws -> SystemFileContent { try await conn().systemFile(path) }
-    public func saveSystemFile(_ path: String, text: String, modifiedAt: Int64) async throws -> SystemFileContent {
-        try await conn().saveSystemFile(path, text: text, modifiedAt: modifiedAt)
+    public func saveSystemFile(_ path: String, text: String, modifiedAt: Int64, revision: String? = nil) async throws -> SystemFileContent {
+        try await conn().saveSystemFile(path, text: text, modifiedAt: modifiedAt, revision: revision)
     }
     public func tailscaleLogin(authKey: String? = nil) async throws -> TailscaleState { try await conn().tailscaleLogin(authKey: authKey) }
     public func tailscaleSetEnabled(_ enabled: Bool) async throws -> TailscaleState { try await conn().tailscaleSetEnabled(enabled) }
@@ -3192,5 +3200,33 @@ extension Message {
                theirs.text.utf16.count > mine.text.utf16.count { m.parts[i] = oldPart }
         }
         return m
+    }
+}
+
+/// Local taps reserve a request before any suspension. The server arbitrates between devices.
+@MainActor @Observable
+public final class RequestActions {
+    public enum Key: Hashable { case card(String), approval(Int), browser(String) }
+    public private(set) var pending: Set<Key> = []
+    public private(set) var browserErrors: [String: String] = [:]
+
+    @discardableResult
+    public func run(_ key: Key, report: @escaping (Error?) -> Void,
+                    _ work: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
+        guard pending.insert(key).inserted else { return nil }
+        report(nil)
+        return Task {
+            defer { pending.remove(key) }
+            do { try await work() } catch { report(error) }
+        }
+    }
+
+    fileprivate func clearInactiveErrors(_ browsers: [BrowserInfo]) {
+        guard !browserErrors.isEmpty else { return }
+        browserErrors = browserErrors.filter { id, _ in browsers.contains { $0.id == id } }
+    }
+
+    public func control(_ id: String, _ work: @escaping @MainActor () async throws -> Void) {
+        run(.browser(id), report: { self.browserErrors[id] = $0?.localizedDescription }, work)
     }
 }

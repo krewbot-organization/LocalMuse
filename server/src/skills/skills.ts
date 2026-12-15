@@ -1,5 +1,6 @@
+import { revision } from "../core/revision.ts";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, normalize } from "node:path";
+import { basename, dirname, join, normalize, relative, sep } from "node:path";
 import { RpcError } from "../core/errors.ts";
 import { readInside, resolveWithin } from "../core/no-links.ts";
 import type { SettingsFile } from "../settings/settings-file.ts";
@@ -120,7 +121,7 @@ export class Skills {
   }
 
   /** Writes a downloaded skill (after the user approved it). Refuses to overwrite an existing skill. */
-  install(skill: FetchedSkill): string {
+  install(skill: FetchedSkill, chatId?: string): string {
     const name = this.nameFor(skill);
     const root = join(this.dir, name);
     // Taken by anything, a link that leads nowhere too: never written through.
@@ -135,16 +136,58 @@ export class Skills {
       writeFileSync(target, f.data);
     }
     this.sync();
+    if (chatId) this.installations.get(chatId)?.(name);
     return name;
   }
 
-  /** Undo on a "Created skill" card: removes that skill (if it's still there) and marks the card undone. */
+  /** Bind Undo to this installation, including scripts edited independently of SKILL.md.
+   * Walk metadata only, without following links. Missing evidence disables destructive Undo. */
+  private revision(name: string): string | undefined {
+    try {
+      return revision(join(this.dir, name));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private readonly installations = new Map<string, (name: string) => void>();
+
+  /** Observe this turn's writes at the tool boundary. A later user edit must never
+   * become the revision that a delayed "Created skill" card can delete. */
+  watchCreated(chatId: string) {
+    const existing = new Set(this.list().map((s) => s.name));
+    const created = new Map<string, string>();
+    const remember = (name: string) => {
+      const rev = this.revision(name);
+      if (rev && !existing.has(name)) created.set(name, rev);
+    };
+    this.installations.set(chatId, remember);
+    return {
+      wrote: (path: string, content: unknown) => {
+        const [name, file, ...rest] = relative(this.dir, path).split(sep);
+        if (!name || !NAME.test(name) || existing.has(name) || file !== "SKILL.md" || rest.length) return;
+        if (typeof content === "string" && this.userText(name) === content) remember(name);
+      },
+      close: () => {
+        this.installations.delete(chatId);
+      },
+      cards: (): CardPart[] =>
+        [...created]
+          .filter(([name, rev]) => this.revision(name) === rev)
+          .map(([skill, skillRevision]) => ({ type: "card", card: "skill_created", skill, skillRevision })),
+    };
+  }
+
+  /** A stale card cannot delete a replacement, even if its contents are identical. */
   undoCreated(chats: ChatStore, messageId: string): Message {
     const message = chats.getMessage(messageId);
     const card = message.parts.find((p): p is CardPart => p.type === "card" && p.card === "skill_created");
     if (message.author !== "system" || !card?.skill) throw RpcError.conflict("That message isn't a new-skill card");
     if (!card.undone) {
-      if (NAME.test(card.skill)) rmSync(join(this.dir, card.skill), { recursive: true, force: true });
+      if (!NAME.test(card.skill) || !card.skillRevision || this.revision(card.skill) !== card.skillRevision)
+        throw RpcError.conflict("This skill changed or can no longer be verified. Review it in Settings before removing it.");
+      rmSync(join(this.dir, card.skill), { recursive: true, force: true });
+      delete card.skillRevision;
       card.undone = true;
       chats.updateMessage(message);
       this.sync();

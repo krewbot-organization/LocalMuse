@@ -67,15 +67,15 @@ struct ItemPanel: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(MuseTheme.canvas)
+        // AppKit takes clicks in the window toolbar, even when transparent. Only the
+        // background extends under it, so the entire row of controls stays clickable.
+        .background { MuseTheme.canvas.ignoresSafeArea(.container, edges: .top) }
         .overlay(alignment: .leading) { MuseTheme.line.frame(width: 1).ignoresSafeArea() }
-        // From the window's top edge, as Muse's: its bar is the title bar there.
-        .ignoresSafeArea(.container, edges: .top)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("itemPanel")
     }
 
-    /// Muse's bar, from the window's top edge: the sidebar button (the whole window, or back beside the chat), the
+    /// The panel bar: the sidebar button (the whole window, or back beside the chat), the
     /// name, then … and X; a hairline under it. Its empty space is the title bar (a drag moves the window).
     private var bar: some View {
         HStack(spacing: 4) {
@@ -263,6 +263,7 @@ struct ItemPanel: View {
                     .tint(MuseTheme.ink.opacity(0.75))
                     .panelTip("More")
                     .accessibilityLabel("Browser options")
+                    .accessibilityIdentifier("itemPanel.browserOptions")
             }
         }
     }

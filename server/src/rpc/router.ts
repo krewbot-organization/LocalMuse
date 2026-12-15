@@ -1,6 +1,6 @@
 import { TypeCompiler, type TypeCheck } from "@sinclair/typebox/compiler";
 import type { TSchema } from "@sinclair/typebox";
-import { isNetworkFailure, NETWORK_FAILURE_MESSAGE, RpcError } from "../core/errors.ts";
+import { displayFailure, RpcError } from "../core/errors.ts";
 import { logger } from "../core/log.ts";
 import { ErrorCodes, Methods, type MethodName, type ParamsOf, type Results } from "../protocol/methods.ts";
 import type { EventEnvelope } from "../protocol/events.ts";
@@ -99,7 +99,7 @@ export class RpcRouter {
       if (err instanceof RpcError) return frame(id, undefined, { code: err.code, message: err.message, data: err.data });
       log.error("handler failed", { method: req.method, error: String(err), stack: (err as Error)?.stack });
       // A dropped connection reads as one to the person, never as the socket's own words (Bun's ECONNRESET text).
-      const message = isNetworkFailure(err) ? NETWORK_FAILURE_MESSAGE : err instanceof Error ? err.message : "Internal error";
+      const message = displayFailure(err instanceof Error ? err.message : "Internal error", err);
       return frame(id, undefined, { code: ErrorCodes.Internal, message });
     }
   }

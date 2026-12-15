@@ -2,7 +2,7 @@ import { BUNDLED_LOGOS, composioLogo } from "../apps/logos.ts";
 import type { Services } from "../app.ts";
 import { importCookies } from "../browser/cookie-import.ts";
 import { loginFromCard } from "../browser/login-card.ts";
-import { completeCard, declineCard, findCard, skipOpenCards } from "../chats/cards.ts";
+import { completeCard, declineCard, findCard } from "../chats/cards.ts";
 import { MESSAGES_ON } from "../mcp/tools/mac.ts";
 import { macPermissions } from "../mac/mac-permissions.ts";
 import type { VaultInput } from "../vault/vault.ts";
@@ -124,6 +124,7 @@ export function buildRouter(s: Services): RpcRouter {
     s.turns.forget(chatId);
     // Its cards and its workers' go too, as a stopped worker's do: no reminders, nothing left to approve.
     for (const id of s.chats.delete(chatId)) s.approvals.expire("its chat was deleted", () => true, id);
+    s.schedules.chatDeleted(chatId);
     return { ok: true as const };
   });
   r.on("chats.startFresh", async () => {
@@ -143,38 +144,25 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
 
-  /** What a new user message in a chat does before its turn (messages.send, ideas.start). */
-  const movesOn = (chatId: string) => {
-    // A new message moves on from an open "Use your Chrome" card; the agent asks again if it still needs a browser.
-    s.chromeSetup.dismiss(chatId);
-    // So do the other request cards. A browser waiting on a login card stops waiting: the message may be about
-    // that very page, so it stays for this turn and closes with it, unless the agent uses it.
-    for (const f of skipOpenCards(s.chats, chatId)) if (f.card.login) s.browsers.release(f.card.login.browserId);
-    // A message sent while the user has one of the chat's browsers hands it back (decisions of 2026-11-15, take-over).
-    s.browsers.handBackForMessage(chatId);
-  };
   r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
   r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId, via }, { device }) => {
     s.chats.get(chatId); // 404 before anything else
     const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
     if (sent) return { message: sent }; // a retry: its turn already ran or is queued
     if (!text.trim() && !attachmentIds?.length) throw new RpcError(-32602, "Message is empty");
-    movesOn(chatId);
     // A call's message only while calls are on (off is dormant: no prompt text about them).
     const call = via === "call" && alphaOn(s.settings.file.value, "voiceCalls") ? ("call" as const) : undefined;
     // A long read on a Mac's model would be seconds of silence on a call.
     if (call && s.settings.model.provider === "mac-local")
       throw RpcError.conflict("Voice calls don't run on the model on this Mac. Choose a cloud model in Settings → Model to call.");
-    const message = s.turns.send(
-      chatId,
-      text,
-      attachmentIds ?? [],
+    const message = s.turns.send(chatId, text, {
+      attachmentIds,
       timeZone,
       clientMsgId,
-      device.platform,
-      call,
-      s.account.macAccount(device),
-    );
+      platform: device.platform,
+      via: call,
+      asker: s.account.macAccount(device),
+    });
     // After the user's 15th message, Start at login is offered once.
     s.macAccess.userMessageSent(chatId);
     return { message };
@@ -195,6 +183,7 @@ export function buildRouter(s: Services): RpcRouter {
     // An answer the device withdrew (it gave up waiting) never takes effect, however late it arrives.
     s.approvals.refuseWithdrawn(answerId, device.id);
     const a = s.approvals.get(id);
+    if (a.parentChatId && a.status === "pending") s.turns.checkWorkerAnswer(a.chatId, undefined, s.account.macAccount(device));
     // On a hosted assistant a guest decides no owner-only card: removing a device (but its own).
     if (s.account.roleOf(device) === "guest" && a.kind === "devices" && s.approvals.argsOf(id)?.id !== device.id)
       throw RpcError.forbidden(GUEST_REMOVE_DEVICE);
@@ -217,11 +206,11 @@ export function buildRouter(s: Services): RpcRouter {
     return { approval };
   });
   r.on("approvals.withdraw", ({ id, answerId }, { device }) => ({ approval: s.approvals.withdraw(id, answerId, device.id) }));
-  r.on("approvals.retry", ({ id }) => {
+  r.on("approvals.retry", ({ id }, { device }) => {
     // The turn starts first, then the card is marked: one whose chat is gone stays as it was, and says why.
     const approval = s.approvals.retry(id, (a) => {
       if (!s.chats.exists(a.chatId)) throw RpcError.conflict("Its chat was deleted, so there's nowhere to try it again");
-      s.turns.retryApproval(a);
+      s.turns.retryApproval(a, s.account.macAccount(device));
     });
     return { approval };
   });
@@ -268,29 +257,12 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("ideas.list", () => ({ ideas: alphaOn(s.settings.file.value, "ideas") ? s.ideas.list(s.ideasSetUp()) : [] }));
   r.on("ideas.start", ({ id, skipParts }, { device }) => {
     const chatId = s.chats.mainChatId();
-    // Its instructions reach the turn as a note (agentNotes), never as the user's words; the brief checks skipParts.
-    const brief = s.ideas.brief(id, skipParts);
     const idea = s.ideas.get(id);
-    movesOn(chatId);
-    // Queued first: the turn may start (and read its notes) as soon as the message is in.
-    s.ideas.queueBrief(chatId, brief);
-    let message;
-    try {
-      message = s.turns.send(
-        chatId,
-        `Let's do it: ${idea.title}`,
-        [],
-        undefined,
-        undefined,
-        device.platform,
-        undefined,
-        s.account.macAccount(device),
-        idea.id,
-      );
-    } catch (err) {
-      s.ideas.takeAgentNotes(chatId); // not sent (e.g. frozen for a move): nothing waits for a turn
-      throw err;
-    }
+    const message = s.turns.send(chatId, `Let's do it: ${idea.title}`, {
+      platform: device.platform,
+      asker: s.account.macAccount(device),
+      idea: { id, brief: s.ideas.brief(idea, skipParts) },
+    });
     return { idea: s.ideas.markStarted(id, chatId), chatId, message };
   });
   r.on("ideas.feedback", ({ id }) => ({ idea: s.ideas.moreLikeThis(id) }));
@@ -773,14 +745,16 @@ export function buildRouter(s: Services): RpcRouter {
     undoChange(s, messageId, device);
     return { info: s.info() };
   });
-  // Request cards tell the agent when the user finishes them, so it can carry on (never with the values).
-  // `asker`: the card's person (security #15): the agent carries on in a turn of theirs.
-  const tellAgent = (chatId: string, text: string, asker?: string) =>
-    void s.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) });
-  /** About a card: the agent carries on in a turn of the card's person's (security #15). */
-  const tellCard = (found: { message: { id: string; chatId: string } }, text: string) =>
-    tellAgent(found.message.chatId, text, s.chats.personOf(found.message.id));
+  const checkRequest = (id: string | undefined, asker: string) => {
+    if (!id) return;
+    const { chatId } = s.chats.getMessage(id);
+    if (s.chats.parentOf(chatId)) s.turns.checkWorkerAnswer(chatId, id, asker);
+  };
+  const tellAgent = (chatId: string, text: string, asker?: string, id?: string) => s.turns.cardAnswered(chatId, text, asker, id);
+  const tellCard = ({ message }: { message: { id: string; chatId: string } }, text: string) =>
+    tellAgent(message.chatId, text, s.chats.personOf(message.id), message.id);
   r.on("secrets.submit", async ({ messageId, value, confirmServers }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     // The model's key and the search key are the owner's; a guest's mail password is its own.
     const kind = findCard(s.chats, messageId, "secret_request").card.secret?.kind;
     if (kind === "model-token" || kind === "tavily-key") ownerOnly(device);
@@ -807,10 +781,16 @@ export function buildRouter(s: Services): RpcRouter {
     return { connection: await s.connections.disconnect(id) };
   });
   r.on("connectors.list", () => ({ connectors: s.connectors.list() }));
-  r.on("connectors.add", async ({ messageId, ...p }) => {
+  // An external result may arrive after dismissal, a worker stop, or another device's answer.
+  const currentConnectorCard = (id: string) => {
+    const current = findCard(s.chats, id, "connector_request");
+    return current.card.done ? undefined : current;
+  };
+  r.on("connectors.add", async ({ messageId, ...p }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
     const out = await s.connectors.add(p);
-    if (card) cardAdded(card, out.connector);
+    if (card) cardAdded(card.message.id, out.connector);
     return out;
   });
   r.on("connectors.signIn", ({ id }) => s.connectors.signIn(id));
@@ -840,7 +820,9 @@ export function buildRouter(s: Services): RpcRouter {
     }
   };
   s.connectors.onConnected(settleCards);
-  const cardAdded = (found: ReturnType<typeof findCard>, c: Connector) => {
+  const cardAdded = (id: string, c: Connector) => {
+    const found = currentConnectorCard(id);
+    if (!found) return;
     if (c.enabled && c.status === "ok") {
       completeCard(s.chats, found);
       tellCard(found, `The user connected ${c.name}; its tools are yours from your next turn. Carry on.`);
@@ -849,13 +831,15 @@ export function buildRouter(s: Services): RpcRouter {
     found.card.connector = { ...found.card.connector!, action: "signin", connectorId: c.id };
     s.chats.updateMessage(found.message);
   };
-  r.on("connectors.addAccount", async ({ id, values, messageId }) => {
+  r.on("connectors.addAccount", async ({ id, values, messageId }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
     const out = await s.connectors.addAccount(id, values);
     if ("fields" in out) return { fields: out.fields };
-    if (card) {
-      card.card.connector = { ...card.card.connector!, accountId: out.accountId };
-      s.chats.updateMessage(card.message);
+    const current = card && currentConnectorCard(card.message.id);
+    if (current) {
+      current.card.connector = { ...current.card.connector!, accountId: out.accountId };
+      s.chats.updateMessage(current.message);
     }
     settleCards(out.connector);
     return { connector: out.connector, ...(out.authUrl ? { authUrl: out.authUrl } : {}) };
@@ -878,13 +862,15 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("connectors.setToolAllowed", ({ id, tool, allowed }) => ({ connector: s.connectors.setToolAllowed(id, tool, allowed) }));
   r.on("connectors.setPermission", ({ id, tool, permission }) => ({ connector: s.connectors.setPermission(id, tool, permission) }));
   r.on("apps.directory", async ({ query }) => ({ apps: await s.directory.list(query) }));
-  r.on("apps.connect", async ({ id, values, messageId }) => {
+  r.on("apps.connect", async ({ id, values, messageId }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
     // With a key, the key's project; otherwise the person's own Composio sign-in.
     const viaSignIn = !s.settings.hasComposioKey && s.connectors.composioSignedIn();
     // A card that waited for the Composio sign-in names the app, not its toolkit: look it up now.
     if (viaSignIn && card?.card.connector?.action === "composio") {
       const hit = await s.connectors.findConnectApp(card.card.connector.name);
+      if (!currentConnectorCard(card.message.id)) throw RpcError.conflict("This request is closed.");
       if (!hit) {
         const c = card.card.connector;
         completeCard(s.chats, card, (x) => void (x.connector = { ...c, action: "unavailable" }));
@@ -897,7 +883,7 @@ export function buildRouter(s: Services): RpcRouter {
       ? await s.connectors.addConnectApp(id)
       : await s.connectors.addComposio({ toolkit: id, ...(values ? { values } : {}) });
     if ("fields" in out) return { fields: out.fields };
-    if (card) cardAdded(card, out.connector);
+    if (card) cardAdded(card.message.id, out.connector);
     return out;
   });
   r.on("apps.setUpComposio", async (_, { device }) => {
@@ -908,11 +894,15 @@ export function buildRouter(s: Services): RpcRouter {
   s.connectors.onComposioSignIn(() => {
     if (!s.connectors.composioSignedIn()) return;
     for (const found of s.chats.openCards("connector_request")) {
-      const c = found.card.connector;
-      if (c?.action !== "composio") continue;
+      const pending = found.card.connector;
+      if (pending?.action !== "composio") continue;
+      const messageId = found.message.id;
       void s.connectors
-        .findConnectApp(c.name)
+        .findConnectApp(pending.name)
         .then((hit) => {
+          const found = currentConnectorCard(messageId);
+          const c = found?.card.connector;
+          if (!found || c?.action !== "composio") return;
           if (!hit) {
             completeCard(s.chats, found, (card) => void (card.connector = { ...c, action: "unavailable" }));
             tellCard(found, `${c.name} isn't available through Composio. Carry on without it.`);
@@ -927,10 +917,11 @@ export function buildRouter(s: Services): RpcRouter {
           };
           s.chats.updateMessage(found.message);
           // Composio's logo for the app it found, once it's in (the card shows the plain tile until then).
-          void s.logos.fetch(composioLogo(hit.toolkit)).then((logoKey) => {
-            if (!logoKey || found.card.done || found.card.connector?.logoKey === logoKey) return;
-            found.card.connector = { ...found.card.connector!, logoKey };
-            s.chats.updateMessage(found.message);
+          return s.logos.fetch(composioLogo(hit.toolkit)).then((logoKey) => {
+            const latest = currentConnectorCard(messageId);
+            if (!logoKey || !latest || latest.card.connector?.logoKey === logoKey) return;
+            latest.card.connector = { ...latest.card.connector!, logoKey };
+            s.chats.updateMessage(latest.message);
           });
         })
         .catch(() => undefined); // Still waiting; the card's button looks it up again when tapped.
@@ -991,16 +982,16 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("browser.takeOver", ({ id }) => ({ browser: s.browsers.setTakenOver(id, true) }));
   r.on("browser.handBack", async ({ id }, { device }) => {
-    const { browser, note } = s.browsers.handBack(id, "button");
-    // The agent is told, and carries on (design §14), as the person who handed it back (security #15).
+    const current = s.browsers.get(id);
+    if (!current) throw RpcError.notFound("Browser");
+    if (!current.takenOver) return { browser: current };
     const asker = s.account.macAccount(device);
-    const parent = s.chats.exists(browser.chatId) && s.chats.parentOf(browser.chatId);
-    // A new turn in a live worker's chat would compete with its run and overwrite its report.
-    if (parent && s.chats.taskOf(browser.chatId) && s.chats.worker(browser.chatId).state === "running") {
-      if (s.chats.askerOf(browser.chatId) === asker) {
-        await s.turns.correctWorker(browser.chatId, `Browser ${id} handed back. Take a fresh snapshot before continuing.`);
-      }
-    } else tellAgent(browser.chatId, `${note} Take a fresh snapshot and carry on.`, asker);
+    const owner = current.chatId;
+    const worker = s.chats.parentOf(owner) && !s.chats.worker(owner).scheduleId;
+    if (worker && s.chats.askerOf(owner) !== asker) throw RpcError.forbidden("Only the person who started this task can hand it back.");
+    const { browser, note } = s.browsers.handBack(id, "button");
+    if (worker) s.turns.handBackWorker(owner, id, note);
+    else tellAgent(owner, note + " Take a fresh snapshot and carry on.", asker);
     return { browser };
   });
   r.on("browser.input", async ({ id, ...input }) => {
@@ -1015,9 +1006,18 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
   // Notes for the agent only (the card itself shows the user what happened).
-  r.on("browser.login", async (p) => ({ message: await loginFromCard({ ...s, tellAgent }, p) }));
-  r.on("browser.chooseProfile", async (p) => ({ message: await s.profileChoice.choose(p) }));
-  r.on("browser.access", async (p) => ({ message: await s.chromeSetup.act(p) }));
+  r.on("browser.login", async (p, { device }) => {
+    checkRequest(p.messageId, s.account.macAccount(device));
+    return { message: await loginFromCard({ ...s, tellAgent }, p) };
+  });
+  r.on("browser.chooseProfile", async (p, { device }) => {
+    checkRequest(p.messageId, s.account.macAccount(device));
+    return { message: await s.profileChoice.choose(p) };
+  });
+  r.on("browser.access", async (p, { device }) => {
+    checkRequest(p.messageId, s.account.macAccount(device));
+    return { message: await s.chromeSetup.act(p) };
+  });
   // Retry on a task stopped as stuck (turns/stuck.ts): once; the agent tries it again.
   r.on("cards.retry", ({ messageId }) => {
     const found = findCard(s.chats, messageId, "stuck", { open: true });
@@ -1029,20 +1029,26 @@ export function buildRouter(s: Services): RpcRouter {
     );
     return { message };
   });
-  r.on("cards.decline", ({ messageId }) => {
+  r.on("cards.decline", ({ messageId }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     const { message, note } = declineCard(s.chats, messageId);
     s.macAccess.declined(messageId);
     s.siteLogins.onDeclined(message);
     s.bugReports.declined(message);
-    if (note) tellAgent(message.chatId, note, s.chats.personOf(message.id));
+    if (note) tellCard({ message }, note);
     return { message };
   });
-  r.on("browser.answerSiteLogin", async (p) => ({ message: await s.siteLogins.answer(p) }));
+  r.on("browser.answerSiteLogin", async (p, { device }) => {
+    checkRequest(p.messageId, s.account.macAccount(device));
+    return { message: await s.siteLogins.answer(p) };
+  });
   r.on("browser.importCookies", ({ messageId, browser, site, cookies }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     if (device.platform !== "mac") throw RpcError.forbidden("Cookies are imported by the Mac app");
     return importCookies({ ...s, tellAgent }, { messageId, browser, site, cookies });
   });
   r.on("mac.register", ({ tools, messageId }, ctx) => {
+    checkRequest(messageId, s.account.macAccount(ctx.device));
     if (ctx.device.platform !== "mac") throw RpcError.forbidden("Only the Mac app runs Mac tools");
     if (!ctx.notify || !ctx.connectionId) throw RpcError.conflict("Registering needs a live connection");
     const connectionId = ctx.connectionId;
@@ -1054,7 +1060,7 @@ export function buildRouter(s: Services): RpcRouter {
     const card = messageId ? findCard(s.chats, messageId, "mac_access") : undefined;
     if (card && !card.card.done && card.card.access?.kind === "this-mac" && tools.length) {
       tellCard({ message: completeCard(s.chats, card) }, "The user let their Mac be used. Carry on.");
-    } else if (card && !card.card.done && MESSAGES_ON.every((t) => tools.includes(t))) {
+    } else if (card && !card.card.done && card.card.access?.kind === "messages" && MESSAGES_ON.every((t) => tools.includes(t))) {
       tellCard({ message: completeCard(s.chats, card) }, "The user turned on Messages. Carry on.");
     }
     return { ok: true as const };
@@ -1069,9 +1075,10 @@ export function buildRouter(s: Services): RpcRouter {
   // Any paired device reads them (the iPhone shows the Mac's list); only the Mac app can change them.
   r.on("mac.permissions", (_p, { device }) => macPermissions(s.mac, undefined, s.account.macAccount(device)));
   // A mac_access card's Check again (any device) and Remind me on my Mac (the iPhone).
-  r.on("mac.access", async ({ messageId, action }) => ({
-    message: action === "check" ? await s.macAccess.check(messageId) : await s.macAccess.remind(messageId),
-  }));
+  r.on("mac.access", async ({ messageId, action }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
+    return { message: action === "check" ? await s.macAccess.check(messageId) : await s.macAccess.remind(messageId) };
+  });
   r.on("mac.result", ({ callId, text, isError, image, needs }, ctx) => {
     if (!ctx.connectionId || !s.mac.result(ctx.connectionId, callId, { text, isError, image, needs }))
       throw RpcError.notFound("Mac tool call");
@@ -1085,6 +1092,7 @@ export function buildRouter(s: Services): RpcRouter {
   };
   r.on("vault.list", (_, { device }) => ({ entries: vaultFor(device, s.vault.list()) }));
   r.on("vault.set", async ({ messageId, ...p }, { device }) => {
+    checkRequest(messageId, s.account.macAccount(device));
     // Check first: a bad card id saves nothing.
     const card = messageId ? findCard(s.chats, messageId, "vault_request") : undefined;
     const input: VaultInput =
@@ -1142,17 +1150,17 @@ export function buildRouter(s: Services): RpcRouter {
   // The memory pages, the cards at the end of Settings → KrewBot (design §7): SOUL, USER, MEMORY, and People & topics.
   const page = (name: string) => (name === "soul" ? s.soul : s.memoryPage(PAGE_FILES[name as keyof typeof PAGE_FILES] ?? name));
   r.on("memory.get", ({ page: name }) => page(name).get());
-  r.on("memory.set", ({ page: name, text }) => page(name).set(text));
-  r.on("memory.undo", ({ page: name }) => page(name).undo());
+  r.on("memory.set", ({ page: name, text, revision }) => page(name).set(text, revision));
+  r.on("memory.undo", ({ page: name, revision }) => page(name).undo(revision));
   r.on("memory.list", () => ({ pages: s.wiki.pages().map(({ page, title }) => ({ page, title })) }));
   // Library → System files on the Mac: the assistant's folder (~/KrewBot), any text file read and saved, any file
   // downloaded (GET /files/<path>) and deleted.
   const files = s.systemFiles;
   r.on("files.list", async ({ path }) => ({ files: await files.list(path) }));
   r.on("files.get", ({ path }) => files.get(path));
-  r.on("files.set", ({ path, text, modifiedAt }) => files.set(path, text, modifiedAt));
+  r.on("files.set", ({ path, text, modifiedAt, revision }) => files.set(path, text, modifiedAt, revision));
   r.on("files.delete", async ({ path }) => {
-    await files.delete(path);
+    s.spaces.fileDeleted(await files.delete(path));
     return { ok: true };
   });
 

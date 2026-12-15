@@ -150,9 +150,26 @@ export class ChatStore {
     return this.publishWorker(id);
   }
 
-  /** A waiting worker gets its slot: it runs from now, under the same id. */
+  // Interactive waits last for one server session. The original card stays in the worker transcript.
+  private readonly questions = new Map<string, NonNullable<Worker["question"]>>();
+
+  pauseWorker(id: string, question: NonNullable<Worker["question"]>): void {
+    this.db.query("UPDATE chats SET task_id = NULL WHERE id = ?").run(id);
+    this.waitingForBrowser.delete(id);
+    this.questions.set(id, question);
+    this.publishWorker(id);
+  }
+
+  queueContinuation(id: string): void {
+    this.questions.delete(id);
+    this.waitingForBrowser.delete(id);
+    this.db.query("UPDATE chats SET waiting = 1, task_id = NULL WHERE id = ?").run(id);
+    this.publishWorker(id);
+  }
+
+  /** A waiting worker gets its slot: queue time counts toward its lifetime. */
   startWaiting(id: string): Worker {
-    this.db.query("UPDATE chats SET waiting = 0, created_at = ? WHERE id = ?").run(Date.now(), id);
+    this.db.query("UPDATE chats SET waiting = 0 WHERE id = ?").run(id);
     return this.publishWorker(id);
   }
 
@@ -164,9 +181,17 @@ export class ChatStore {
     return rows.map((r) => this.toWorker(r));
   }
 
+  /** Preserve the transcript and mark the worker stopped even if it never got a slot. */
+  endStopped(id: string): void {
+    const m = this.addMessage(id, "agent", [], "complete");
+    this.updateMessage({ ...m, error: STOPPED });
+    this.endWorker(id);
+  }
+
   endWorker(id: string): Worker {
-    this.db.query("UPDATE chats SET ended_at = ? WHERE id = ? AND ended_at IS NULL").run(Date.now(), id);
+    this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(Date.now(), id);
     this.waitingForBrowser.delete(id);
+    this.questions.delete(id);
     return this.publishWorker(id);
   }
 
@@ -186,11 +211,11 @@ export class ChatStore {
     return this.row(workerId).task_id ?? undefined;
   }
 
-  /** The task's original run. A later browser handback can have a reply of its own. */
-  workerRun(workerId: string): Message | undefined {
+  /** First reply to the brief or to a particular continuation. A later handback can have a reply of its own. */
+  workerRun(workerId: string, after = ""): Message | undefined {
     const row = this.db
-      .query("SELECT * FROM messages WHERE chat_id = ? AND author = 'agent' AND hidden = 0 ORDER BY id LIMIT 1")
-      .get(workerId) as MessageRow | null;
+      .query("SELECT * FROM messages WHERE chat_id = ? AND author = 'agent' AND hidden = 0 AND id > ? ORDER BY id LIMIT 1")
+      .get(workerId, after) as MessageRow | null;
     return row ? toMessage(row) : undefined;
   }
 
@@ -229,6 +254,11 @@ export class ChatStore {
     return (
       (this.db.query("SELECT creator FROM schedules WHERE id = ?").get(scheduleId) as { creator: string | null } | null)?.creator ?? ""
     );
+  }
+
+  /** A stopped worker keeps its transcript but can no longer ask new questions. */
+  canAsk(chatId: string): boolean {
+    return !!this.db.query("SELECT 1 FROM chats WHERE id = ? AND ended_at IS NULL").get(chatId);
   }
 
   parentOf(chatId: string): string | undefined {
@@ -281,6 +311,7 @@ export class ChatStore {
       for (const id of [chatId, ...workers]) this.db.query("DELETE FROM messages_fts WHERE chat_id = ?").run(id);
       this.db.query("DELETE FROM chats WHERE id = ?").run(chatId);
     })();
+    for (const id of [chatId, ...workers]) this.questions.delete(id);
     for (const workerId of workers) this.events.publish({ type: "worker.deleted", workerId });
     if (row.parent_chat_id) this.events.publish({ type: "worker.deleted", workerId: chatId });
     else this.events.publish({ type: "chat.deleted", chatId });
@@ -339,13 +370,14 @@ export class ChatStore {
     sender?: string,
     /** A user message sent by an idea's Let's do it (ideas.md). */
     ideaId?: string,
+    ideaBrief?: string,
   ): Message {
     this.row(chatId);
     const id = newId();
     const now = Date.now();
     this.db
       .query(
-        "INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id, sender, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO messages (id, chat_id, author, created_at, status, parts, client_msg_id, sender, idea_id, idea_brief) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         id,
@@ -358,6 +390,7 @@ export class ChatStore {
         // A card is the person's whose turn posted it (personOf): acting on it is for them.
         sender ?? (author === "system" && parts.some((p) => p.type === "card") ? this.askerOf(chatId) : null),
         ideaId ?? null,
+        ideaBrief ?? null,
       );
     this.db.query("UPDATE chats SET last_activity_at = ? WHERE id = ?").run(now, chatId);
     // The sender has obviously read their own message.
@@ -368,6 +401,31 @@ export class ChatStore {
     this.events.publish({ type: "message.upserted", message });
     this.publishChat(chatId);
     return message;
+  }
+
+  queueReport(workerId: string, chatId: string, asker: string, title: string, note: string, untrusted: boolean) {
+    this.db
+      .query("INSERT INTO scheduled_reports (worker_id, chat_id, asker, title, note, untrusted) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(workerId, chatId, asker, title, note, Number(untrusted));
+  }
+
+  pendingReports() {
+    return this.db.query("SELECT DISTINCT chat_id AS chatId, asker FROM scheduled_reports").all() as { chatId: string; asker: string }[];
+  }
+
+  /** Move one person's batch into the ordinary resumable chat queue in one transaction. */
+  takeReports(chatId: string, asker: string, removed: boolean) {
+    return this.db.transaction(() => {
+      const rows = this.db
+        .query("SELECT title, note, untrusted FROM scheduled_reports WHERE chat_id = ? AND asker = ? ORDER BY rowid")
+        .all(chatId, asker) as { title: string; note: string; untrusted: number }[];
+      if (!rows.length) return;
+      this.db.query("DELETE FROM scheduled_reports WHERE chat_id = ? AND asker = ?").run(chatId, asker);
+      if (removed) return;
+      const text = rows.map((r) => r.note).join("\n\n") + "\nTell the user what matters, in one reply.";
+      const message = this.addHiddenMessage(chatId, "system", [{ type: "text", text }], asker);
+      return { message, titles: rows.map((r) => r.title), untrusted: rows.some((r) => r.untrusted) };
+    })();
   }
 
   /**
@@ -410,7 +468,15 @@ export class ChatStore {
   }
 
   /** This chat's cards of these kinds that aren't done yet. */
-  openCardsIn(chatId: string, kinds: string[]): Array<{ message: Message; card: Extract<Message["parts"][number], { type: "card" }> }> {
+  openCardsIn(chatId: string, kinds: string[]) {
+    return this.cardsIn(chatId, kinds, { open: true });
+  }
+
+  cardsIn(
+    chatId: string,
+    kinds: string[],
+    opts: { open?: boolean } = {},
+  ): Array<{ message: Message; card: Extract<Message["parts"][number], { type: "card" }> }> {
     const rows = this.db
       .query(
         "SELECT * FROM messages WHERE chat_id = ? AND author = 'system' AND hidden = 0 AND parts LIKE '%\"type\":\"card\"%' ORDER BY id",
@@ -418,7 +484,7 @@ export class ChatStore {
       .all(chatId) as MessageRow[];
     return rows.flatMap((row) => {
       const message = toMessage(row);
-      const card = message.parts.find((p) => p.type === "card" && kinds.includes(p.card) && !p.done);
+      const card = message.parts.find((p) => p.type === "card" && kinds.includes(p.card) && (!opts.open || !p.done));
       return card?.type === "card" ? [{ message, card }] : [];
     });
   }
@@ -486,15 +552,15 @@ export class ChatStore {
    * After a restart: the messages a chat's agent was still to answer, oldest first (the turn queue lives in memory).
    * Those after the chat's last reply or Start fresh: the person's, and the hidden ones KrewBot queued for the agent
    * (an approval's go-ahead, a worker's report). A reply that ended in an error answered what came before it.
-   * Workers' chats rerun from their briefs instead.
+   * Interactive workers close on restart. Only ordinary chats recover queued messages.
    */
-  unansweredMessages(chatId: string): Array<{ message: Message; sender?: string; askedAgain?: true }> {
+  unansweredMessages(chatId: string): Array<{ message: Message; sender?: string; askedAgain?: true; ideaBrief?: string }> {
     const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 50").all(chatId) as Array<
-      MessageRow & { hidden: number; sender: string | null }
+      MessageRow & { hidden: number; sender: string | null; idea_brief: string | null }
     >;
     // A person's message's sender: undefined when it was sent before senders were kept. `askedAgain`: a restart's
     // ask-again reply came after it (it was told, or resumed and not answered yet: a second restart before it ran).
-    const left: Array<{ message: Message; sender?: string; askedAgain?: true }> = [];
+    const left: Array<{ message: Message; sender?: string; askedAgain?: true; ideaBrief?: string }> = [];
     let askedAgain = false;
     for (const row of rows) {
       const m = toMessage(row);
@@ -506,6 +572,7 @@ export class ChatStore {
       if (m.author === "user" || (row.hidden && row.status !== "taken"))
         left.unshift({
           message: m,
+          ...(row.idea_brief ? { ideaBrief: row.idea_brief } : {}),
           ...(row.sender !== null ? { sender: row.sender } : {}),
           ...(askedAgain && m.author === "user" ? { askedAgain: true as const } : {}),
         });
@@ -540,6 +607,10 @@ export class ChatStore {
 
   setEngineSeenUpTo(chatId: string, engine: string, messageId: string): void {
     this.db.query("UPDATE chat_engine_sessions SET seen_up_to = ? WHERE chat_id = ? AND engine = ?").run(messageId, chatId, engine);
+  }
+
+  userWroteSince(chatId: string, since: number): boolean {
+    return !!this.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND author = 'user' AND created_at >= ? LIMIT 1").get(chatId, since);
   }
 
   lastMessageId(chatId: string): string | undefined {
@@ -647,6 +718,7 @@ export class ChatStore {
       ...(row.schedule_id ? { scheduleId: row.schedule_id } : {}),
       state,
       startedAt: row.created_at,
+      ...(this.questions.has(row.id) ? { question: this.questions.get(row.id) } : {}),
       ...(row.ended_at !== null ? { endedAt: row.ended_at } : {}),
       ...(row.ended_at === null && this.waitingForBrowser.has(row.id) ? { waitingFor: "browser" as const } : {}),
       ...(row.ended_at === null && last ? stepOf(last.parts) : {}),

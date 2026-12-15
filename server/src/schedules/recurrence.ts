@@ -61,6 +61,7 @@ export function localToInstant(local: string, tz: string): number {
   if (!m) throw new Error(`Expected a local time like 2026-11-08T09:30, got "${local}"`);
   const [y, mo, d, h, mi] = m.slice(1).map(Number) as [number, number, number, number, number];
   const asUtc = Date.UTC(y, mo - 1, d, h, mi);
+  if (new Date(asUtc).toISOString().slice(0, 16) !== local) throw new Error(`Invalid calendar date or time "${local}"`);
   // Try the offsets in effect around that moment; pick the earliest instant that shows this wall time.
   const candidates = [-36, -12, 0, 12, 36].map((hrs) => asUtc - offsetMs(asUtc + hrs * 3600_000, tz));
   const exact = candidates.filter((c) => sameWall(localTime(c, tz), y, mo, d, h, mi)).sort((a, b) => a - b);
@@ -151,12 +152,12 @@ export function nextCron(expr: string | Cron, afterMs: number, tz: string): numb
   // Walk in UTC (so DST is handled by the zone) and jump over whole hours and days that can't match.
   while (ms < limit) {
     const t = localTime(ms, tz);
-    if (!c.month.has(t.month) || !dayMatches(c, t)) {
-      ms += ((23 - t.hour) * 60 + (60 - t.minute)) * 60_000; // to the next local midnight
-      continue;
-    }
-    if (!c.hour.has(t.hour)) {
-      ms += (60 - t.minute) * 60_000;
+    const skipDay = !c.month.has(t.month) || !dayMatches(c, t);
+    if (skipDay || !c.hour.has(t.hour)) {
+      // A forward clock change can put the jump beyond midnight or the next matching hour.
+      const target = ms + ((skipDay ? 23 - t.hour : 0) * 60 + 60 - t.minute) * 60_000;
+      const advance = offsetMs(target, tz) - offsetMs(ms, tz);
+      ms = advance > 0 && target - advance > ms ? target - advance : target;
       continue;
     }
     if (!c.minute.has(t.minute)) {

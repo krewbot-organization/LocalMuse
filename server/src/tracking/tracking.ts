@@ -161,6 +161,8 @@ export class Tracking {
   private userClose(id: string, state: TrackingItem["state"]): TrackingItem {
     const cur = this.row(id);
     if (cur.state === state) return toItem(cur);
+    if (state === "open" && cur.source_ref && this.openBySource(cur.source_ref))
+      throw new RpcError(ErrorCodes.InvalidParams, "This item is already being tracked again.");
     this.db
       .query("UPDATE tracking_items SET state = ?, closed_at = ?, updated_at = ?, agent_told = 0 WHERE id = ?")
       .run(state, state === "open" ? null : this.now(), this.now(), id);

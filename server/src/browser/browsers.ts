@@ -165,8 +165,6 @@ export class Browsers {
   private open = new Map<string, Open>();
   /** Pages where KrewBot already clicked a captcha's checkbox, by address: never twice. */
   private checkboxClicked = new WeakMap<Tab, Set<string>>();
-  /** Notes for the agent's next turn in a chat (browsers handed back with a message). */
-  private notes = new Map<string, string[]>();
   /** Opens in progress (they count against the limit). */
   private opening = 0;
   /** An idle sweep is running: the next one is skipped (a page's close can take a minute). */
@@ -337,6 +335,10 @@ export class Browsers {
       await page.goto(url, 30_000);
     } catch (err) {
       log.info("open: navigation failed", { id, error: String(err) });
+      if (page.url() === "about:blank" || page.url().startsWith("chrome-error:")) {
+        await this.close(id).catch(() => {});
+        throw err;
+      }
     }
     b.title = await page.title().catch(() => "");
     this.publish(b);
@@ -498,23 +500,14 @@ export class Browsers {
 
   /**
    * The user sent a chat message while using one of this chat's browsers: that hands it back (a bot check
-   * hands itself back once solved). The notes for the agent come with the message's turn (`takeAgentNotes`).
+   * hands itself back once solved). The notes for the agent come with the message's turn.
    */
-  handBackForMessage(chatId: string): void {
+  handBackForMessage(chatId: string) {
+    const notes: { id: string; note: string }[] = [];
     for (const b of this.open.values())
       if (b.chatId === chatId && b.takenOver && !b.challenge) {
-        const notes = this.notes.get(chatId) ?? [];
-        notes.push(
-          `${this.handBack(b.id, "message").note} They did so by sending the message below; take a fresh snapshot before using it.`,
-        );
-        this.notes.set(chatId, notes);
+        notes.push({ id: b.id, note: this.handBack(b.id, "message").note });
       }
-  }
-
-  /** What the agent should know about this chat's browsers before its next turn (once). */
-  takeAgentNotes(chatId: string): string[] {
-    const notes = this.notes.get(chatId) ?? [];
-    this.notes.delete(chatId);
     return notes;
   }
 

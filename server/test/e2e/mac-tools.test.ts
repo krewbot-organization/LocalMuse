@@ -23,7 +23,8 @@ let off: (() => void) | undefined;
 let needsOnce: { tool: string; needs: "screen-recording" } | undefined;
 
 beforeAll(async () => {
-  t = await startTestServer();
+  // The import journey opens a real local page, using the test browser.
+  t = await startTestServer({ allowBrowser: true });
 }, 30_000);
 afterAll(async () => {
   off?.();

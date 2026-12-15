@@ -188,11 +188,23 @@ describe("skills", () => {
     expect(readFileSync(join(skillsDir(), "invoice-check/scripts/check.sh"), "utf8")).toBe("#!/bin/sh\necho ok\n");
     expect((await t.host.call("skills.list", {})).skills.map((s) => s.name)).toContain("invoice-check");
     const msgs = (await t.host.call("messages.list", { chatId: t.mainChatId })).messages;
-    expect(msgs.at(-1)!.parts).toEqual([{ type: "card", card: "skill_created", skill: "invoice-check" }]);
+    const created = msgs.at(-1)!;
+    expect(created.parts).toEqual([{ type: "card", card: "skill_created", skill: "invoice-check", skillRevision: expect.any(String) }]);
+    const script = join(skillsDir(), "invoice-check/scripts/check.sh");
+    writeFileSync(script, "changed");
+    await expect(t.host.call("skills.undo", { messageId: created.id })).rejects.toThrow(/changed/);
+    expect(readFileSync(script, "utf8")).toBe("changed");
 
     // Installed already: refused without a card.
     t.fake.enqueue({ tools: [install] }, (req) => ({ text: req.toolResults[0]!.text }));
     expect(textOf(await t.ask(t.mainChatId, "again"))).toContain("A skill called invoice-check already exists");
+    await t.host.call("skills.remove", { name: "invoice-check" });
+    const folder = join(skillsDir(), "invoice-check");
+    mkdirSync(join(folder, "scripts"), { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), gh.skillMd);
+    writeFileSync(script, "#!/bin/sh\necho ok\n");
+    await expect(t.host.call("skills.undo", { messageId: created.id })).rejects.toThrow(/changed/);
+    expect(existsSync(script)).toBe(true);
     await t.host.call("skills.remove", { name: "invoice-check" });
   }, 90_000);
 

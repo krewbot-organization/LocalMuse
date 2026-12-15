@@ -227,6 +227,11 @@
       "startedAt": 1762534801000,
       "endedAt": 1762534803500,
       "changes": true
+    },
+    {
+      "type": "card",
+      "card": "mac_access",
+      "access": { "kind": "full-disk-access", "reason": "Checking browser profiles requires Full Disk Access." }
     }
   ]
 }

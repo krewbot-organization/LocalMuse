@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { NETWORK_FAILURE_MESSAGE } from "../../src/core/errors.ts";
+import { displayFailure, failureDetail, NETWORK_FAILURE_MESSAGE } from "../../src/core/errors.ts";
 import { RpcRouter } from "../../src/rpc/router.ts";
 
 const device = { id: "d1", name: "iPhone", kind: "iphone" } as never;
@@ -31,4 +31,19 @@ test("other errors keep their own words", async () => {
   expect((await failWith(new Error("Composio didn't give a sign-in link for gmail"))).message).toBe(
     "Composio didn't give a sign-in link for gmail",
   );
+});
+
+test("actionable failures survive network-like wording", async () => {
+  for (const reason of [
+    "Unable to connect your account because admin consent is required",
+    "Data fetch failed: HTTP 403, insufficient scopes",
+  ]) {
+    expect((await failWith(new Error(reason))).message).toBe(reason);
+  }
+});
+
+test("a stored connector failure keeps its socket code and reads like the live failure", async () => {
+  const err = Object.assign(new Error("Transport interrupted"), { code: "ECONNRESET" });
+  expect(displayFailure(failureDetail(err))).toBe(NETWORK_FAILURE_MESSAGE);
+  expect((await failWith(err)).message).toBe(NETWORK_FAILURE_MESSAGE);
 });

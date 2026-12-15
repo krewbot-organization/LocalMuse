@@ -155,23 +155,25 @@ struct BrowserView: View {
     }
 
     @ViewBuilder private func barItems(mine: Bool, _ b: BrowserInfo, wide: Bool) -> some View {
+        let error = session.requests.browserErrors[b.id] ?? self.error
         let caption = error ?? (mine ? "You're in control. The assistant waits until you hand it back or send it a message."
                                      : "The assistant is using this browser. Take over to click and type.")
         Group {
             if mine {
-                Button { act { try await session.handBackBrowser(b.id) } } label: {
+                Button { session.returnBrowserIfTaken(b.id) } label: {
                     Label("Hand back to KrewBot", systemImage: "arrow.uturn.backward").frame(maxWidth: wide ? nil : 420)
                 }
                 .buttonStyle(MusePrimaryButtonStyle())
                 .accessibilityIdentifier("browser.handBack")
             } else {
-                Button { act { try await session.takeOverBrowser(b.id) } } label: {
+                Button { session.requests.control(b.id) { try await session.takeOverBrowser(b.id) } } label: {
                     Label("Take over", systemImage: "hand.raised").frame(maxWidth: wide ? nil : 420)
                 }
                 .buttonStyle(MuseSecondaryButtonStyle())
                 .accessibilityIdentifier("browser.takeOver")
             }
         }
+        .disabled(busy || session.requests.pending.contains(.browser(b.id)))
         .fixedSize(horizontal: wide, vertical: false)
         Text(caption)
             .foregroundStyle(error == nil ? Color.secondary : MuseTheme.danger)
@@ -642,22 +644,26 @@ struct BrowserCard: View {
                 } else if let live {
                     HStack {
                         Button("Open browser", systemImage: "globe") {
-                            Task {
-                                if !live.takenOver { try? await session.takeOverBrowser(live.id) }
+                            session.requests.control(live.id) {
+                                if !live.takenOver { try await session.takeOverBrowser(live.id) }
                                 if let navigate { navigate(.browser(live.id)) } else { open = true }
                             }
                         }
                         .buttonStyle(MusePrimaryButtonStyle())
                         if mine {
-                            Button("Hand back", systemImage: "arrow.uturn.backward") { Task { try? await session.handBackBrowser(live.id) } }
+                            Button("Hand back", systemImage: "arrow.uturn.backward") { session.returnBrowserIfTaken(live.id) }
                                 .buttonStyle(MuseSecondaryButtonStyle())
                         }
+                    }
+                    .disabled(session.requests.pending.contains(.browser(live.id)) || !session.isConnected)
+                    if let failure = session.requests.browserErrors[live.id] {
+                        Text(failure).font(.caption).foregroundStyle(MuseTheme.danger)
                     }
                 } else {
                     Text("That browser is closed.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .sheet(isPresented: $open, onDismiss: { handBackIfTaken(info.id) }) {
+            .sheet(isPresented: $open, onDismiss: { session.returnBrowserIfTaken(info.id) }) {
                 #if os(macOS)
                 // A Mac sheet's toolbar is a stock push-button bar: the app's own footer instead.
                 VStack(spacing: 0) {
@@ -682,11 +688,10 @@ struct BrowserCard: View {
     }
 }
 
-extension BrowserCard {
-    /// Done on Quick Ask's sheet is "I'm finished": it gives the browser back, so the agent isn't left waiting.
-    func handBackIfTaken(_ id: String) {
-        guard session.browsers.first(where: { $0.id == id })?.takenOver == true else { return }
-        Task { try? await session.handBackBrowser(id) }
+private extension Session {
+    func returnBrowserIfTaken(_ id: String) {
+        guard browsers.contains(where: { $0.id == id && $0.takenOver }) else { return }
+        requests.control(id) { try await self.handBackBrowser(id) }
     }
 }
 
@@ -820,15 +825,14 @@ struct ProfilePickCard: View {
 /// 2026-11-14): everything it still needs in one list, each with why. Open Mac Settings walks through it
 /// (the server opens each in turn and the list shrinks as they're granted); the task carries on by itself.
 /// Don't approve switches to KrewBot's own browser. On the iPhone: finish on the Mac.
-struct ChromeSetupCard: View {
+private struct ChromeSetupCard: View {
     let session: Session
     let messageId: String
     let card: CardPart
     let info: ChromeAccessInfo
-    @State private var busy = false
-    @State private var started = false
-    @State private var checked = false
-    @State private var error: String?
+    let busy: Bool
+    let submit: (String) -> Void
+    @Binding var error: String?
 
     private static let items: [(key: String, title: String, why: String)] = [
         ("debugging", "Chrome's remote debugging switch", "Chrome lets no app use it until this is on. Chrome opens the page: turn on “Allow remote debugging for this browser instance”. macOS may first ask whether KrewBot may control Chrome: click OK."),
@@ -860,22 +864,18 @@ struct ChromeSetupCard: View {
                 Text("This is done on your Mac: this card is there too.").font(.callout).foregroundStyle(.secondary)
                 HStack {
                     RemindOnMacButton(session: session, messageId: messageId, error: $error)
-                    Button("Use KrewBot's own browser") { act("use-own") }.buttonStyle(MuseSecondaryButtonStyle())
+                    Button("Use KrewBot's own browser") { submit("use-own") }.buttonStyle(MuseSecondaryButtonStyle())
                     if busy { ProgressView().controlSize(.small) }
                 }
                 .disabled(busy || !session.isConnected)
                 #else
-                if started {
-                    Text("Settings open one at a time. I'll carry on by myself once it's all on.").font(.callout).foregroundStyle(.secondary)
-                }
-                if checked && !busy, !stillMissing.isEmpty {
-                    Text("Still missing: \(stillMissing). It's explained above.").font(.callout).foregroundStyle(.secondary)
-                }
+                Text("Open Mac Settings to review each permission in turn. I'll continue when they're all on.")
+                    .font(.callout).foregroundStyle(.secondary)
                 HStack {
-                    Button(started ? "Open Mac Settings again" : "Open Mac Settings") { act("open-settings") }
+                    Button("Open Mac Settings") { submit("open-settings") }
                         .buttonStyle(MusePrimaryButtonStyle())
-                    Button("Check again") { act("retry") }.buttonStyle(MuseSecondaryButtonStyle())
-                    Button("Don't approve") { act("use-own") }.buttonStyle(MuseSecondaryButtonStyle())
+                    Button("Check again") { submit("retry") }.buttonStyle(MuseSecondaryButtonStyle())
+                    Button("Don't approve") { submit("use-own") }.buttonStyle(MuseSecondaryButtonStyle())
                     if busy { ProgressView().controlSize(.small) }
                 }
                 .disabled(busy || !session.isConnected)
@@ -893,21 +893,6 @@ struct ChromeSetupCard: View {
         default: "Chrome access fixed"
         }
     }
-
-    private var stillMissing: String {
-        Self.items.filter { (info.missing ?? []).contains($0.key) }.map(\.title).joined(separator: " and ")
-    }
-
-    private func act(_ action: String) {
-        busy = true
-        error = nil
-        if action == "open-settings" { started = true }
-        if action == "retry" { checked = true }
-        Task {
-            defer { busy = false }
-            do { try await session.browserAccess(action, answering: messageId) } catch { self.error = error.localizedDescription }
-        }
-    }
 }
 
 /// The user's own Chrome can't be used right now: why, and the way out (turn its switch on, try again,
@@ -916,12 +901,12 @@ struct BrowserAccessCard: View {
     let session: Session
     let messageId: String
     let card: CardPart
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var error: String?
 
     var body: some View {
         if let info = card.chrome, info.problem == "setup" {
-            ChromeSetupCard(session: session, messageId: messageId, card: card, info: info)
+            ChromeSetupCard(session: session, messageId: messageId, card: card, info: info, busy: busy, submit: act, error: $error)
         } else if let info = card.chrome {
             MuseChatCard(title: title(info.problem), symbol: "globe.badge.chevron.backward", done: card.done == true,
                          receipt: info.outcome == "use-own" ? "Switched to KrewBot's own browser" : "Chrome access fixed") {
@@ -949,7 +934,12 @@ struct BrowserAccessCard: View {
                             Button("Open Chrome setting") { act("open-settings") }.buttonStyle(MusePrimaryButtonStyle())
                         }
                         if info.problem == "blocked-by-macos" {
-                            Button("Open System Settings") { act("open-settings") }.buttonStyle(MusePrimaryButtonStyle())
+                            if session.thisDeviceIsHost, let mac = session.macHost {
+                                FullDiskAccessButton(mac: mac)
+                            } else {
+                                // The browser runs on another Mac. Keep the action on that host.
+                                Button("Open System Settings") { act("open-settings") }.buttonStyle(MusePrimaryButtonStyle())
+                            }
                         }
                         if info.problem != "not-installed" {
                             let afterSetting = info.problem == "debugging-off" || info.problem == "blocked-by-macos"
@@ -996,12 +986,7 @@ struct BrowserAccessCard: View {
     }
 
     private func act(_ action: String) {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.browserAccess(action, answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.browserAccess(action, answering: messageId) }
     }
 }
 
@@ -1185,7 +1170,7 @@ private struct PointerState {
     }
 }
 
-/// Before KrewBot's own browser opens a site the user is signed in to in their own browser (decisions of
+/// When a login is needed on a site the user is signed in to in their own browser (decisions of
 /// 2026-11-20): sign it in from there. One profile is proposed; several are listed, the most recently used
 /// first. Allow is this time; Always allow is this site from this profile (re-imported when it signs out).
 /// Without profiles: the one-time question whether KrewBot may check which profiles are signed in to sites.
@@ -1197,7 +1182,7 @@ struct SiteLoginCard: View {
     let card: CardPart
     @State private var selected: String?
     @State private var ticked: Set<String>?
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var error: String?
 
     var body: some View {
@@ -1233,7 +1218,7 @@ struct SiteLoginCard: View {
                     Text("For every site, from now on. Change it in Settings (browser.borrowFrom).")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if checking {
-                    Text("To open \(info.site) signed in, I can check which of your browser profiles (Chrome, Brave, Edge, Arc) are signed in to the sites I open. I only look at which sites, never your logins, and I ask before using one.")
+                    Text("When a login is needed, I can check your browser profiles for \(info.site) and other sites. I’ll remember your choice and ask before using a profile.")
                         .foregroundStyle(.secondary)
                     HStack {
                         Button("Allow") { answer(nil) }.buttonStyle(MusePrimaryButtonStyle()).disabled(busy || !session.isConnected)
@@ -1288,28 +1273,16 @@ struct SiteLoginCard: View {
     }
 
     private var notNow: some View {
-        Button("Not now") {
-            Task { do { try await session.declineCard(messageId) } catch { self.error = error.localizedDescription } }
-        }
-        .buttonStyle(MuseSecondaryButtonStyle())
-        .disabled(busy || !session.isConnected)
+        DeclineCardButton(session: session, messageId: messageId, error: $error, title: card.siteLogin?.profiles == nil ? "Don’t check" : "Not now")
+            .buttonStyle(MuseSecondaryButtonStyle())
+            .disabled(busy || !session.isConnected)
     }
 
     private func borrow(_ profiles: [SiteLoginInfo.Profile]) {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.answerBorrow(profiles, answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.answerBorrow(profiles, answering: messageId) }
     }
 
     private func answer(_ profile: SiteLoginInfo.Profile?, always: Bool = false) {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.answerSiteLogin(profile, always: always, answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.answerSiteLogin(profile, always: always, answering: messageId) }
     }
 }

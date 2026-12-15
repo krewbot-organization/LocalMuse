@@ -20,6 +20,28 @@ const gitLog = (dir: string) =>
 const refused = (p: Promise<unknown>) => expect(p).rejects.toThrow();
 
 describe("Library → System files (Mac, after Muse's Library)", () => {
+  test("a replacement with the same timestamp and length is a new revision", async () => {
+    const path = "workspace/replaced.md";
+    const file = join(t.dirs.userDir, path);
+    writeFileSync(file, "first");
+    const opened = await t.host.call("files.get", { path });
+    writeFileSync(file, "other");
+    utimesSync(file, new Date(), new Date(opened.modifiedAt));
+    await refused(t.host.call("files.set", { path, text: "stale", modifiedAt: opened.modifiedAt, revision: opened.revision }));
+    expect(readFileSync(file, "utf8")).toBe("other");
+  });
+
+  test("two saves of the same version have one winner", async () => {
+    const path = "workspace/race.md";
+    writeFileSync(join(t.dirs.userDir, path), "draft");
+    const { modifiedAt } = await t.host.call("files.get", { path });
+    const results = await Promise.allSettled(["first", "second"].map((text) => t.host.call("files.set", { path, text, modifiedAt })));
+    const winners = results.filter((r) => r.status === "fulfilled");
+    expect(winners).toHaveLength(1);
+    expect(winners[0]!.value).toEqual(await t.host.call("files.get", { path }));
+    expect(winners[0]!.value.modifiedAt).not.toBe(modifiedAt);
+  });
+
   test("lists the assistant's folder a level at a time: folders first, hidden files and symlinks left out", async () => {
     const root = t.dirs.userDir;
     const outside = join(tmpdir(), `krewbot-outside-${Date.now()}`);

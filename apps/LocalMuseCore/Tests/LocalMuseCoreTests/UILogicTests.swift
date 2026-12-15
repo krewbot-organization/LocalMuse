@@ -7,6 +7,35 @@ import UserNotifications
 @testable import LocalMuseUI
 
 final class UILogicTests: XCTestCase {
+    @MainActor func testRequestsReserveBeforeTheNextTapAndReleaseAfterFailure() async {
+        let requests = RequestActions()
+        var failed = false
+        let first = requests.run(.card("7"), report: { failed = $0 != nil }) { throw CancellationError() }
+        XCTAssertNotNil(first)
+        XCTAssertNil(requests.run(.card("7"), report: { _ in XCTFail() }) { XCTFail() })
+        let other = requests.run(.approval(7), report: { _ in }) {}
+        XCTAssertNotNil(other)
+        await first?.value
+        await other?.value
+        XCTAssertTrue(failed)
+        let retry = requests.run(.card("7"), report: { failed = $0 != nil }) {}
+        XCTAssertNotNil(retry)
+        await retry?.value
+        XCTAssertFalse(failed)
+        XCTAssertTrue(requests.pending.isEmpty)
+    }
+
+    @MainActor func testHandbackFailureIsVisibleAcrossSurfacesUntilRetry() async {
+        let requests = RequestActions()
+        requests.control("one") { throw CancellationError() }
+        requests.control("one") { XCTFail("Duplicate handback") }
+        while requests.pending.contains(.browser("one")) { await Task.yield() }
+        XCTAssertNotNil(requests.browserErrors["one"])
+        XCTAssertNil(requests.browserErrors["two"])
+        requests.control("one") {}
+        XCTAssertNil(requests.browserErrors["one"])
+    }
+
     func testPhoneBrowserDoesNotReplaceTheSideChatSelection() {
         let side = Destination.chat("museum")
         let browser = Destination.browser("b1")
@@ -64,6 +93,23 @@ final class UILogicTests: XCTestCase {
         let shared = ChatView.finishedByReply([launch(10), launch(20)], workers: workers, finished: ["chat": closed("chat", 32)])
         XCTAssertEqual(shared["20"]?.map(\.id), ["adidas"])
         XCTAssertNil(shared["10"])
+        var blank = closed("nike", 30).info
+        blank.url = "about:blank"
+        let pagesWithNoNavigation = ["nike": FinishedBrowser(info: blank, frame: nil, closedAt: 30)]
+        XCTAssertTrue(ChatView.finishedByReply([launch(20)], workers: workers, finished: pagesWithNoNavigation).isEmpty)
+    }
+
+    func testApprovalReceiptDistinguishesPermissionFromUse() {
+        XCTAssertEqual(ApprovalCard.verdict(.approved), "Approved")
+        XCTAssertEqual(ApprovalCard.verdict(.used), "Approval used")
+    }
+
+    func testPreviewRequiresAPage() {
+        XCTAssertFalse(ChatView.hasPage(""))
+        XCTAssertFalse(ChatView.hasPage("about:blank"))
+        XCTAssertFalse(ChatView.hasPage("chrome-error://chromewebdata/"))
+        XCTAssertTrue(ChatView.hasPage("https://example.test/"))
+        XCTAssertTrue(ChatView.hasPage("data:text/html,Hello"))
     }
 
     func testPhotoCellPreservesHTTPSDestinationWithoutLoadingIt() {

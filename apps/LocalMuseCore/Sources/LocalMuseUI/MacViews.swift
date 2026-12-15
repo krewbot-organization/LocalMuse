@@ -6,6 +6,45 @@ import AppKit
 
 // MARK: - The Mac's capabilities (design §13, §14)
 
+/// The same native permission guide as Settings → Privacy & Security. Opening it
+/// never settles a card or retries the operation that requested access.
+struct FullDiskAccessButton: View {
+    let mac: any MacHost
+    var onOpen: () -> Void = {}
+
+    var body: some View {
+        Button("Open System Settings") {
+            onOpen()
+            Task { await mac.openPermission("full-disk-access") }
+        }
+        .buttonStyle(MusePrimaryButtonStyle())
+        .accessibilityIdentifier("permission.full-disk-access.open")
+    }
+}
+
+private struct MacActionError: View {
+    let error: any Error
+    let mac: (any MacHost)?
+
+    var body: some View {
+        #if os(macOS)
+        if let mac, let failure = error as? CookieReader.Failure, failure.requiresFullDiskAccess {
+            Text("KrewBot needs Full Disk Access on this Mac. This gives it access beyond the selected site. After changing the setting, try again.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            FullDiskAccessButton(mac: mac)
+        } else {
+            message
+        }
+        #else
+        message
+        #endif
+    }
+
+    private var message: some View {
+        Text(error.localizedDescription).font(.caption).foregroundStyle(MuseTheme.danger)
+    }
+}
+
 /// A `mac_access` card (design §13): Messages has its own flow; every other kind asks for one macOS
 /// permission before macOS would prompt mid-task.
 struct MacAccessCard: View {
@@ -25,13 +64,11 @@ struct MacAccessCard: View {
 }
 
 /// The agent asks to turn on Messages (off by default). Only the Mac app can: it needs Full Disk Access.
-/// macOS lists an app under Full Disk Access only once it's added with +, so the card says how, opens that
-/// pane and can show KrewBot in Finder. It folds once Messages is on, or when the user says Not now.
 struct MessagesAccessCard: View {
     let session: Session
     let messageId: String
     let card: CardPart
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var error: String?
     /// The user went to System Settings: when they come back with access granted, turn Messages on.
     @State private var openedSettings = false
@@ -46,9 +83,11 @@ struct MessagesAccessCard: View {
                          receipt: isOn ? "Messages is on" : "Messages stays off for now",
                          receiptSymbol: isOn ? "checkmark.circle.fill" : "minus.circle") {
                 Text(access.reason).foregroundStyle(.secondary)
-                if isOn {
+                if dismissed {
+                    Text("Messages stays off for now.").foregroundStyle(.secondary)
+                } else if isOn {
                     Label("Messages is on", systemImage: "checkmark.circle").foregroundStyle(MuseTheme.sage)
-                } else if session.macHost != nil {
+                } else if let mac = session.macHost {
                     if granted {
                         HStack(spacing: 10) {
                             Button("Turn on") { turnOn() }.buttonStyle(MusePrimaryButtonStyle()).disabled(busy || !session.isConnected)
@@ -58,15 +97,11 @@ struct MessagesAccessCard: View {
                         Text("I'll be able to read your messages on this Mac, and I'll always ask before sending one.")
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text("First, macOS needs to give KrewBot Full Disk Access. KrewBot won't be in that list until you add it: click +, pick KrewBot in Applications, then turn it on. I'll pick it up when you come back.")
+                        Text("If you grant Full Disk Access, KrewBot will turn on Messages when you return.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 10) {
-                            Button("Open settings") { openSettings() }.buttonStyle(MusePrimaryButtonStyle())
-                            #if os(macOS)
-                            Button("Show KrewBot in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
-                                .buttonStyle(MuseSecondaryButtonStyle())
-                                .help("Drag KrewBot from Finder into the Full Disk Access list")
-                            #endif
+                            FullDiskAccessButton(mac: mac) { openedSettings = true }
+                                .disabled(busy)
                             notNow
                         }
                     }
@@ -79,16 +114,16 @@ struct MessagesAccessCard: View {
                 }
                 if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
             }
-            .onAppear { if !isOn { granted = Self.fullDiskAccess } }
+            .onAppear { if !isOn { granted = session.macHost?.messagesReadable == true } }
             // Turned on elsewhere (Settings → This Mac): mark the card done through the usual path.
             .task(id: session.isConnected) {
                 if card.done != true, session.isConnected, session.messagesOn {
-                    try? await session.turnOnMessages(answering: messageId)
+                    turnOn()
                 }
             }
             #if os(macOS)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                granted = Self.fullDiskAccess
+                granted = session.macHost?.messagesReadable == true
                 if granted && openedSettings && card.done != true {
                     openedSettings = false
                     turnOn()
@@ -99,37 +134,12 @@ struct MessagesAccessCard: View {
     }
 
     private var notNow: some View {
-        Button("Not now") {
-            Task { do { try await session.declineCard(messageId) } catch { self.error = error.localizedDescription } }
-        }
-            .buttonStyle(MuseQuietButtonStyle())
-    }
-
-    private func openSettings() {
-        #if os(macOS)
-        openedSettings = true
-        // Full Disk Access's pane, with the helper beside it to drag KrewBot in.
-        Task { await session.macHost?.openPermission("full-disk-access") }
-        #endif
-    }
-
-    /// Whether this app can read the Messages database (what Full Disk Access unlocks).
-    static var fullDiskAccess: Bool {
-        #if os(macOS)
-        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db").path
-        return (try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)))?.readData(ofLength: 16).count == 16
-        #else
-        return false
-        #endif
+        DeclineCardButton(session: session, messageId: messageId, error: $error)
+            .buttonStyle(MuseQuietButtonStyle()).disabled(busy)
     }
 
     private func turnOn() {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.turnOnMessages(answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.turnOnMessages(answering: messageId) }
     }
 }
 
@@ -140,7 +150,7 @@ struct ThisMacAccessCard: View {
     let session: Session
     let messageId: String
     let card: CardPart
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var error: String?
 
     private var name: String { session.info?.assistantName ?? session.credentials.name }
@@ -151,15 +161,15 @@ struct ThisMacAccessCard: View {
                      symbol: "laptopcomputer", done: isOn || card.declined == true,
                      receipt: isOn ? "\(name) can use this Mac" : "Not now",
                      receiptSymbol: isOn ? "checkmark.circle.fill" : "minus.circle") {
-            if session.macHost != nil {
+            if isOn || card.declined == true {
+                Text(isOn ? "\(name) can use this Mac." : "Not now").foregroundStyle(.secondary)
+            } else if session.macHost != nil {
                 Text("Its Mac tools (Calendar, Contacts, Notes, Messages…) run on this Mac only if you let it. You can change this in Settings → This Mac.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
                     Button("Let \(name) use this Mac") { allow() }.buttonStyle(MusePrimaryButtonStyle()).disabled(busy || !session.isConnected)
-                    Button("Not now") {
-                        Task { do { try await session.declineCard(messageId) } catch { self.error = error.localizedDescription } }
-                    }
-                    .buttonStyle(MuseQuietButtonStyle())
+                    DeclineCardButton(session: session, messageId: messageId, error: $error)
+                        .buttonStyle(MuseQuietButtonStyle()).disabled(busy)
                     if busy { ProgressView().controlSize(.small) }
                 }
             } else {
@@ -170,18 +180,13 @@ struct ThisMacAccessCard: View {
         // Allowed elsewhere (Settings → This Mac): mark the card done through the usual path.
         .task(id: session.isConnected) {
             if card.done != true, session.isConnected, session.macHost != nil, session.macUse.allowed {
-                try? await session.setMacAllowed(true, answering: messageId)
+                allow()
             }
         }
     }
 
     private func allow() {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.setMacAllowed(true, answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.setMacAllowed(true, answering: messageId) }
     }
 }
 
@@ -191,7 +196,8 @@ struct CookieImportCard: View {
     let messageId: String
     let card: CardPart
     @State private var allSites = false
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
+    @State private var importError: (any Error)?
     @State private var error: String?
 
     var body: some View {
@@ -223,6 +229,7 @@ struct CookieImportCard: View {
                         notNow
                     }
                 }
+                if let importError, card.done != true { MacActionError(error: importError, mac: session.macHost) }
                 if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
             }
         }
@@ -230,19 +237,15 @@ struct CookieImportCard: View {
 
     /// "Not now": the assistant goes on without the logins.
     private var notNow: some View {
-        Button("Not now") {
-            Task { do { try await session.declineCard(messageId) } catch { self.error = error.localizedDescription } }
-        }
-        .buttonStyle(MuseSecondaryButtonStyle())
-        .disabled(busy || !session.isConnected)
+        DeclineCardButton(session: session, messageId: messageId, error: $error)
+            .buttonStyle(MuseSecondaryButtonStyle())
+            .disabled(busy || !session.isConnected)
     }
 
     private func importNow(_ info: CookieImportInfo) {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.importCookies(from: info.browser, site: allSites ? nil : info.site, answering: messageId) } catch { self.error = error.localizedDescription }
+        let site = allSites ? nil : info.site
+        session.requests.run(.card(messageId), report: { error = nil; importError = $0 }) {
+            try await session.importCookies(from: info.browser, site: site, answering: messageId)
         }
     }
 }
@@ -255,7 +258,7 @@ struct MacSettingsCard: View {
     @State private var browser: CookieBrowser = .chrome
     @State private var site = ""
     @State private var status: String?
-    @State private var error: String?
+    @State private var error: (any Error)?
     @State private var busy = false
 
     var body: some View {
@@ -281,7 +284,7 @@ struct MacSettingsCard: View {
                 }
             }
             if let status { Text(status).font(.caption).foregroundStyle(.secondary) }
-            if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
+            if let error { MacActionError(error: error, mac: session.macHost) }
         }
         .onAppear {
             allowed = session.macUse.allowed
@@ -293,7 +296,7 @@ struct MacSettingsCard: View {
         error = nil
         allowed = on
         Task {
-            do { try await session.setMacAllowed(on) } catch { self.error = error.localizedDescription }
+            do { try await session.setMacAllowed(on) } catch { self.error = error }
             messages = session.messagesOn
         }
     }
@@ -306,7 +309,7 @@ struct MacSettingsCard: View {
                     try await session.turnOnMessages()
                     messages = true
                 } catch {
-                    self.error = error.localizedDescription
+                    self.error = error
                     messages = false
                 }
             } else {
@@ -326,7 +329,7 @@ struct MacSettingsCard: View {
             do {
                 let n = try await session.importCookies(from: browser, site: s.isEmpty ? nil : s)
                 status = "Imported \(n) cookies from \(browser.displayName)."
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = error }
         }
     }
 }
@@ -488,15 +491,13 @@ struct RemindOnMacButton: View {
             Label(note, systemImage: "lock.fill").font(.callout).foregroundStyle(.secondary)
         }
         Button(sent ? "Reminder sent" : "Remind me on my Mac") {
-            Task {
-                do {
-                    try await session.remindOnMac(messageId)
-                    sent = true
-                } catch { self.error = error.localizedDescription }
+            session.requests.run(.card(messageId), error: $error) {
+                try await session.remindOnMac(messageId)
+                sent = true
             }
         }
         .buttonStyle(MusePrimaryButtonStyle())
-        .disabled(sent || !session.isConnected)
+        .disabled(sent || session.requests.pending.contains(.card(messageId)) || !session.isConnected)
     }
 }
 
@@ -510,11 +511,12 @@ struct MacPermissionCard: View {
     let messageId: String
     let card: CardPart
     @State private var local: MacPermission?
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var opened = false
     @State private var error: String?
 
     private var kind: String { card.access?.kind ?? "" }
+    private var diskAccess: Bool { kind == "full-disk-access" }
     private var loginItem: Bool { kind == "login-item" }
     private var title: String { Self.titles[kind] ?? "Allow this on your Mac?" }
     static let titles = [
@@ -522,46 +524,48 @@ struct MacPermissionCard: View {
         "automation-finder": "Let KrewBot use the Finder?", "automation-chrome": "Let KrewBot use Chrome?",
         "screen-recording": "Let KrewBot see a window?", "contacts": "Let KrewBot use Contacts?",
         "calendars": "Let KrewBot use Calendar?", "reminders": "Let KrewBot use Reminders?",
-        "login-item": "Start KrewBot at login?",
+        "login-item": "Start KrewBot at login?", "full-disk-access": "Check browser profiles on your Mac?",
     ]
 
     var body: some View {
         if let access = card.access {
             let declined = card.declined == true
             MuseChatCard(title: title, symbol: loginItem ? "power" : "lock.shield", done: card.done == true,
-                         receipt: declined ? (loginItem ? "Not now" : "Not allowed") : (loginItem ? "KrewBot starts at login" : "Allowed"),
+                         receipt: declined ? (loginItem || diskAccess ? "Not now" : "Not allowed") : (loginItem ? "KrewBot starts at login" : "Allowed"),
                          receiptSymbol: declined ? "minus.circle" : "checkmark.circle.fill") {
                 Text(access.reason).foregroundStyle(.secondary)
                 if card.done != true {
                     if let mac = session.macHost {
-                        if let local, !loginItem {
+                        if let local, !loginItem && !diskAccess {
                             Text(opened ? "System Settings is open: \(local.howTo)" : local.howTo)
                                 .font(.caption).foregroundStyle(opened ? MuseTheme.accent : .secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        HStack(spacing: 10) {
+                        WrapLayout(spacing: 10) {
                             if loginItem {
                                 Button("Start at login") { act { await mac.setPermission(kind, on: true) } }
                                     .buttonStyle(MusePrimaryButtonStyle())
+                            } else if diskAccess {
+                                FullDiskAccessButton(mac: mac)
                             } else {
                                 Button(local?.canRequest == true ? "Allow" : "Open Mac Settings") {
                                     if local?.canRequest != true { opened = true }
                                     act { await mac.openPermission(kind) }
                                 }
                                 .buttonStyle(MusePrimaryButtonStyle())
-                                Button("Check again") { act {} }.buttonStyle(MuseSecondaryButtonStyle())
                             }
+                            if !loginItem { Button("Check again") { act {} }.buttonStyle(MuseSecondaryButtonStyle()) }
                             decline
                             if busy { ProgressView().controlSize(.small) }
                         }
                         .disabled(busy || !session.isConnected)
                     } else {
-                        Text(loginItem ? "This is set at your Mac, in KrewBot." : "This can only be allowed at your Mac. Your assistant waits and carries on once it's allowed.")
+                        Text(loginItem ? "This is set at your Mac, in KrewBot." : "This can only be allowed at your Mac.")
                             .font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
+                        WrapLayout(spacing: 10) {
                             RemindOnMacButton(session: session, messageId: messageId, error: $error)
                             if !loginItem {
-                                Button("Check again") { check() }.buttonStyle(MuseSecondaryButtonStyle()).disabled(!session.isConnected)
+                                Button("Check again") { check() }.buttonStyle(MuseSecondaryButtonStyle()).disabled(busy || !session.isConnected)
                             }
                             decline
                         }
@@ -581,10 +585,8 @@ struct MacPermissionCard: View {
     }
 
     private var decline: some View {
-        Button(loginItem ? "Not now" : "Don't allow") {
-            Task { do { try await session.declineCard(messageId) } catch { self.error = error.localizedDescription } }
-        }
-        .buttonStyle(MuseQuietButtonStyle())
+        DeclineCardButton(session: session, messageId: messageId, error: $error, title: loginItem || diskAccess ? "Not now" : "Don't allow")
+            .buttonStyle(MuseQuietButtonStyle())
     }
 
     /// This Mac's own reading (the Mac app only), for Allow vs Open Mac Settings and how to change it.
@@ -595,19 +597,14 @@ struct MacPermissionCard: View {
 
     /// Does it on this Mac, then asks the server to check: done once it's on, and the task carries on.
     private func act(_ work: @escaping () async -> Void) {
-        busy = true
-        error = nil
-        Task {
+        session.requests.run(.card(messageId), error: $error) {
             await work()
             await refresh()
-            busy = false
-            check()
+            try await session.checkMacAccess(messageId)
         }
     }
 
     private func check() {
-        Task {
-            do { try await session.checkMacAccess(messageId) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.card(messageId), error: $error) { try await session.checkMacAccess(messageId) }
     }
 }

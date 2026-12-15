@@ -108,7 +108,13 @@ function pickWhen(args: { at?: string; cron?: string }): { when: ScheduleWhen } 
 
 function describe(s: Schedule): string {
   const timing = "at" in s.when ? `once at ${s.when.at}` : `cron "${s.when.cron}"`;
-  const next = s.paused ? "paused" : s.nextRunAt ? `next ${localString(s.nextRunAt, s.timeZone)}` : "done";
+  const next = s.paused
+    ? "paused"
+    : s.nextRunAt
+      ? `next ${localString(s.nextRunAt, s.timeZone)}`
+      : s.kind === "task"
+        ? "queued or running"
+        : "done";
   // A quiet run tells the chat's agent nothing: this is where it sees how the task went. The result is
   // the last finished run's; lastRunAt moves when a run starts, so they're named apart.
   const last = s.lastRunAt ? `, last run started ${localString(s.lastRunAt, s.timeZone)}` : "";

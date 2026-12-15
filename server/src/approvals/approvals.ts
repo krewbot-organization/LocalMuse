@@ -1,5 +1,4 @@
 import { DETAILS_KIND, normalizeDetail } from "../browser/details.ts";
-import { hostOf } from "../browser/login-card.ts";
 import { askerOf } from "../chats/chat-store.ts";
 import type { Db } from "../db/database.ts";
 import type { EventHub } from "../core/events.ts";
@@ -80,21 +79,14 @@ interface Row {
   draft: string | null;
 }
 
-export interface ApprovalListener {
-  approved(a: Approval): void;
-  rejected(a: Approval): void;
-}
-
-/**
- * Non-blocking approvals (design §9). The guard queues an action and the agent carries on; when the
- * user approves, the turn runner is told so it can post "#N approved, do it now", and the guard lets
- * that exact call through once. Rejections and expiry (3 days) are passed to the agent on its next turn.
- */
-/** A chat's approvals and its workers': a worker's go to the chat's agent once the worker is done with them. */
-const OF_CHAT = "(chat_id = ? OR chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ?))";
+// Interactive grants stay with the chat that requested them. Scheduled runs report to their
+// parent and have no interactive continuation. Page-bound grants never transfer.
+const OF_CHAT =
+  "(chat_id = ? OR (substr(tool,1,8) != 'browser_' AND chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ? AND schedule_id IS NOT NULL)))";
 
 export class Approvals {
-  private listeners = new Set<ApprovalListener>();
+  /** Friends handle their own cards. A tool awaiting a decision already owns the next step. */
+  onDecision?: (approval: Approval, waiting: boolean) => void;
 
   constructor(
     private readonly db: Db,
@@ -106,10 +98,15 @@ export class Approvals {
   private toApproval(r: Row): Approval {
     const a = toApproval(r);
     if (a.offersRetry && (r.decided_at ?? 0) < this.now() - RETRY_WINDOW_MS) delete a.offersRetry;
-    const parent = (
-      this.db.query("SELECT parent_chat_id FROM chats WHERE id = ?").get(r.chat_id) as { parent_chat_id: string | null } | null
-    )?.parent_chat_id;
-    if (parent) a.parentChatId = parent;
+    const chat = this.db.query("SELECT parent_chat_id, schedule_id, ended_at FROM chats WHERE id = ?").get(r.chat_id) as {
+      parent_chat_id: string | null;
+      schedule_id: string | null;
+      ended_at: number | null;
+    } | null;
+    if (chat?.parent_chat_id) {
+      a.parentChatId = chat.parent_chat_id;
+      if (!chat.schedule_id && chat.ended_at !== null) delete a.offersRetry;
+    }
     return a;
   }
 
@@ -172,7 +169,7 @@ export class Approvals {
   }
 
   /**
-   * A turn of the chat's agent started: the go-aheads it now has (its workers' too) count their minutes from here;
+   * A turn of the chat's agent started: the go-aheads it now has (including scheduled runs) count their minutes from here;
    * only its person's (another person's turn can't use them).
    */
   pickedUp(chatId: string): void {
@@ -225,7 +222,7 @@ export class Approvals {
       .query("UPDATE approvals SET status = ?, decided_at = ?, draft = COALESCE(?, draft) WHERE id = ? RETURNING *")
       .get(status, this.now(), text ?? null, id) as Row;
     const approval = this.publish(updated);
-    for (const l of this.listeners) (decision === "approve" ? l.approved : l.rejected).call(l, approval);
+    if (!approval.tool.startsWith("friend_")) this.onDecision?.(approval, this.waiters.has(id));
     return approval;
   }
 
@@ -273,11 +270,21 @@ export class Approvals {
    * and an app's change, ask first: what was read may be trying to send their information out or act for them.
    * shortcut: a deleted chat's entry stays until a restart (a few bytes); prune with the chat if that ever matters.
    */
-  private turns = new Map<string, { untrusted: boolean; named: string[]; seen?: Set<string> }>();
+  private turns = new Map<string, { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string> }>();
 
   /** The person wrote: the turn starts clean, knowing the sites they named. */
-  newTurn(chatId: string, named: string[] = []): void {
-    this.turns.set(chatId, { untrusted: false, named });
+  newTurn(chatId: string, named: string[] = [], requestId?: string): void {
+    this.turns.set(chatId, { untrusted: false, named, requestId });
+  }
+
+  /** Keep the originating user's words separate from worker briefs and tool outputs. */
+  inheritTurn(parent: string, worker: string): void {
+    const turn = this.turns.get(parent);
+    if (turn) this.turns.set(worker, { untrusted: turn.untrusted, named: [], requestId: turn.requestId });
+  }
+
+  requestId(chatId: string): string | undefined {
+    return this.turns.get(chatId)?.requestId;
   }
 
   readUntrusted(chatId: string): void {
@@ -375,6 +382,13 @@ export class Approvals {
     this.events.publish({ type: "always.changed", always: this.alwaysList() });
   }
 
+  pendingForWorker(chatId: string): Approval | undefined {
+    const row = this.db
+      .query("SELECT * FROM approvals WHERE chat_id=? AND status='pending' AND substr(tool,1,7)!='friend_' ORDER BY id LIMIT 1")
+      .get(chatId) as Row | null;
+    return row ? this.toApproval(row) : undefined;
+  }
+
   list(pendingOnly = false): Approval[] {
     const rows = this.db
       .query(`SELECT * FROM approvals ${pendingOnly ? "WHERE status = 'pending'" : ""} ORDER BY id DESC LIMIT 500`)
@@ -460,6 +474,15 @@ export class Approvals {
     );
   }
 
+  /** Retire pending requests and unused grants without prompting the parent to try again. */
+  retireWorker(chatId: string, reason = "The worker stopped when KrewBot restarted"): string[] {
+    const rows = this.db
+      .query("SELECT id, action, status FROM approvals WHERE chat_id = ? AND status IN ('pending','approved','used')")
+      .all(chatId) as Pick<Row, "id" | "action" | "status">[];
+    for (const row of rows) if (row.status !== "used") this.drop(row.id, reason);
+    return rows.filter((r) => r.status !== "pending").map((r) => `- #${r.id}: ${r.action}`);
+  }
+
   /** An approval that can't apply any more (pending or approved): Expired, with why; the agent isn't told. */
   drop(id: number, reason: string): Approval {
     return this.publish(
@@ -538,17 +561,6 @@ export class Approvals {
     return did;
   }
 
-  onDecision(l: ApprovalListener): () => void {
-    this.listeners.add(l);
-    return () => this.listeners.delete(l);
-  }
-
-  /** A worker's approvals become its chat's (the worker is gone, its rerun is another). */
-  moveChat(from: string, to: string): Approval[] {
-    const rows = this.db.query("UPDATE approvals SET chat_id = ? WHERE chat_id = ? RETURNING *").all(to, from) as Row[];
-    return rows.map((r) => this.publish(r));
-  }
-
   private publish(row: Row): Approval {
     const approval = this.toApproval(row);
     this.events.publish({ type: "approval.upserted", approval });
@@ -571,27 +583,6 @@ export class Approvals {
     if (left.length) this.waiters.set(id, left);
     else this.waiters.delete(id);
     return this.get(id);
-  }
-
-  /**
-   * An ended worker's approved checkout on this site, used (once) by its chat's agent finishing it in its own
-   * browser.
-   */
-  takeCheckout(chatId: string, url: string | undefined): Approval | undefined {
-    if (!url) return undefined;
-    const rows = this.db
-      .query(
-        `SELECT a.* FROM approvals a JOIN chats c ON c.id = a.chat_id
-         WHERE c.parent_chat_id = ? AND c.ended_at IS NOT NULL AND a.kind = 'purchase'
-           AND a.id IN (SELECT id FROM approvals WHERE ${MINE} AND ${GRANTED}) ORDER BY a.id`,
-      )
-      .all(chatId, askerOf(this.db, chatId), ...this.grantCuts()) as Row[];
-    const row = rows.find((r) => {
-      const at = (JSON.parse(r.input_key) as { args?: { url?: string } }).args?.url;
-      return !!at && hostOf(at) === hostOf(url);
-    });
-    if (!row) return undefined;
-    return this.publish(this.db.query("UPDATE approvals SET status = 'used' WHERE id = ? RETURNING *").get(row.id) as Row);
   }
 }
 

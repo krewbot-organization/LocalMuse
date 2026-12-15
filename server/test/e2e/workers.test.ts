@@ -100,27 +100,14 @@ describe("workers", () => {
     t.fake.enqueueWorker({ tools: [{ name: "mcp__krewbot__settings_update", input: { change: { fullAccess: true } } }] }, (req) => ({
       text: req.toolResults.at(-1)!.text,
     }));
-    t.fake.enqueue({ text: "Noted." });
     await t.ask(chat.id, "turn on full access, in the background");
     const worker = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!;
-    await until(
-      "the worker to end",
-      async () => (await t.host.call("workers.list", {})).workers.find((w) => w.id === worker.id)?.state !== "running",
-    );
+    await until("the worker to pause", () => !!t.app.services.chats.worker(worker.id).question);
     // Its approval is queued under the worker's chat (one card per worker).
     const approval = (await t.host.call("approvals.list", { status: "pending" })).approvals[0]!; // newest first
     expect(approval.chatId).toBe(worker.id);
     // It names the chat that started the worker, so its card shows there however old the worker is.
     expect(approval.parentChatId).toBe(chat.id);
-    // Its result wakes the chat's agent: that reply first, or it takes the script below. Waited for in the chat: the
-    // engine hands the wake to the runner only once its reply streams, so idle() right after the model call can come
-    // too soon, and "again" then ends with the wake's "Noted." before its own call (Linux CI, 2026-12-04).
-    await until("the wake's reply", async () => {
-      const last = (await messagesOf(chat.id)).at(-1)!;
-      return last.status === "complete" && textOf(last).includes("Noted.");
-    });
-    await t.app.services.turns.idle(chat.id);
-
     // The main agent writing the worker tag itself: the call acts for the main agent's own chat.
     t.fake.enqueue(
       { tools: [{ name: "mcp__krewbot__settings_update", input: { change: { fullAccess: true }, __krewbot_worker: worker.id } }] },
@@ -128,6 +115,7 @@ describe("workers", () => {
     );
     expect(textOf(await t.ask(chat.id, "again"))).toContain("needs the user's approval"); // its own reply, not the wake's
     expect((await t.host.call("approvals.list", { status: "pending" })).approvals[0]!.chatId).toBe(chat.id);
+    await t.host.call("workers.stop", { id: worker.id });
   }, 90_000);
 
   test("Stop on a worker ends that worker only; deleting the chat stops its workers and removes their chats", async () => {
@@ -249,39 +237,6 @@ describe("workers", () => {
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 90_000);
 
-  test("a worker's checkout: approved while it runs it's the worker's; one it left goes to the chat's agent", async () => {
-    const { chat } = await t.host.call("chats.create", { title: "Gripper" });
-    t.fake.enqueue(startWorker("Buy the gripper.", "Gripper"), { text: "Started." });
-    t.fake.enqueueWorker({ tools: [{ name: "Bash", input: { command: "sleep 3", description: "Check out" } }] }, { text: "Couldn't pay." });
-    await t.ask(chat.id, "buy the gripper in the background");
-    const worker = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!;
-    const approvals = t.app.services.approvals;
-    const card = (n: number) =>
-      approvals.queue(worker.id, "browser_click", JSON.stringify({ n }), `Click “Place order” #${n}`, { kind: "purchase" });
-    const told: string[] = [];
-    t.fake.fallback = (req) => {
-      if (req.lastUser.includes("Finish it in your own browser")) told.push(req.lastUser);
-      return { text: "Noted." };
-    };
-    const notes = async () => told;
-
-    const during = card(1);
-    await t.host.call("approvals.decide", { id: during.id, decision: "approve" });
-    expect(await notes()).toEqual([]); // the worker pays it itself
-    // It ended without paying: its chat's agent gets it; so does one approved after the end.
-    await until("its end", async () => (await t.host.call("workers.list", {})).workers.find((w) => w.id === worker.id)?.state === "done");
-    await until("the note", async () => (await notes()).length === 1);
-    const after = card(2);
-    await t.host.call("approvals.decide", { id: after.id, decision: "approve" });
-    await until("the second note", async () => (await notes()).length === 2);
-    const [first, second] = await notes();
-    expect(first).toContain(`#${during.id} approved`);
-    expect(first).toContain('the worker "Gripper"');
-    expect(second).toContain("#2");
-    await t.app.services.turns.idle(chat.id);
-    await t.host.call("chats.delete", { chatId: chat.id });
-  }, 90_000);
-
   test("a worker's live typing goes only to a connection that has it open; its messages go to all, with no gaps in the numbering", async () => {
     const other = await LocalMuseClient.connect(t.baseUrl, readFileSync(t.app.hostTokenPath, "utf8"), { checkContract: true });
     try {
@@ -348,7 +303,7 @@ describe("workers", () => {
     const { chat } = await t.host.call("chats.create", { title: "Sam's" });
     t.fake.enqueue(startWorker("Read every page slowly.", "Slow read"), { text: "Started." });
     t.fake.enqueueWorker({ text: "a b c d", chunkDelayMs: 1_000 });
-    turns.send(chat.id, "read in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chat.id, "read in the background", { asker: "guest-account" });
     await turns.idle(chat.id);
     expect(chats.askerOf((await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!.id)).toBe("guest-account");
     t.fake.enqueue({ text: "It's sunny." });
@@ -360,45 +315,24 @@ describe("workers", () => {
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 90_000);
 
-  test("a worker's approval, approved: the chat's agent is told and does it, with the worker's approval (as a checkout handoff is)", async () => {
-    const { chat } = await t.host.call("chats.create", { title: "Push" });
-    const push = { name: "Bash", input: { command: "git push origin main", description: "Push" } };
+  test("the original worker executes its approved call once and reports back", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Approval" });
+    const push = { name: "Bash", input: { command: "git push --dry-run . HEAD", description: "Push" } };
     t.fake.enqueue(startWorker("Push the code.", "Push"), { text: "Started." });
-    t.fake.enqueueWorker({ tools: [push] }, (req) => ({ text: req.toolResults.at(-1)!.text }));
-    t.fake.enqueue({ text: "The worker queued the push." });
+    t.fake.enqueueWorker({ tools: [push] }, { text: "Waiting for permission." }, { tools: [push] }, (req) => ({
+      text: req.toolResults.at(-1)!.text.includes("queued") ? "Asked twice" : "Finished approved step",
+    }));
     await t.ask(chat.id, "push the code in the background");
-    const worker = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!;
-    await until(
-      "the worker to end",
-      async () => (await t.host.call("workers.list", {})).workers.find((w) => w.id === worker.id)?.state !== "running",
-    );
-    // Its result's wake reply first, or it takes the script below.
-    await until("the wake reply", async () => {
-      const last = (await messagesOf(chat.id)).at(-1)!;
-      return last.status === "complete" && textOf(last).includes("queued the push");
-    });
-    await t.app.services.turns.idle(chat.id);
-    const approval = (await t.host.call("approvals.list", { status: "pending" })).approvals.find((a) => a.chatId === worker.id)!;
-    expect(approval).toBeDefined();
-
-    let told = "";
-    t.fake.enqueue(
-      (req) => {
-        told = req.lastUser;
-        return { tools: [push] };
-      },
-      (req) => ({ text: `Ran it: ${req.toolResults.at(-1)!.text.includes("queued") ? "queued again" : "done"}` }),
-    );
-    await t.host.call("approvals.decide", { id: approval.id, decision: "approve" });
-    await until("the chat's agent to act", async () => {
-      const last = (await messagesOf(chat.id)).at(-1)!;
-      return last.status === "complete" && textOf(last).includes("Ran it");
-    });
-    expect(told).toContain(`#${approval.id} approved, do it now`);
-    expect(textOf((await messagesOf(chat.id)).at(-1)!)).toContain("Ran it: done");
-    await t.app.services.turns.idle(chat.id);
-    await t.host.call("chats.delete", { chatId: chat.id });
-  }, 90_000);
+    const { chats, approvals } = t.app.services;
+    await until("approval", () => chats.workers().some((w) => w.chatId === chat.id && w.question?.kind === "approval"));
+    const worker = chats.workers().find((w) => w.chatId === chat.id)!;
+    const a = approvals.list(true).find((a) => a.chatId === worker.id)!;
+    await t.host.call("approvals.decide", { id: a.id, decision: "approve" });
+    await until("report", () => t.fake.mainRequests.some((r) => r.lastUser.includes("Finished approved step")));
+    expect(approvals.get(a.id).status).toBe("used");
+    expect(chats.worker(worker.id).state).toBe("done");
+    expect(t.fake.workerRequests[2]!.lastUser).toContain(`#${a.id} approved`);
+  }, 90000);
 
   test("a worker cut off (its process closed under it) is rerun by the chat's agent from its brief; the old one goes", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Rerun" });
@@ -407,6 +341,7 @@ describe("workers", () => {
     await t.ask(chat.id, "watch the lamp price");
     const first = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!;
 
+    const pending = t.app.services.approvals.queue(first.id, "webfetch", "lamp", "Read lamp details");
     // The new process also hears from the engine that the old worker stopped: answered by what each says.
     let note = "";
     t.fake.fallback = (req) => {
@@ -430,6 +365,7 @@ describe("workers", () => {
         `${err.message}; workers ${all.join(", ")}; note ${note ? "given" : "none"}; last results ${JSON.stringify(last?.toolResults.map((r) => r.text.slice(0, 160)))}`,
       );
     });
+    expect(t.app.services.approvals.list(true).some((a) => a.id === pending.id)).toBe(false);
     expect(note).toContain('The worker "Lamp price" was cut off');
     expect(note).toContain("Check the price of the blue lamp every hour.");
     const workers = (await t.host.call("workers.list", {})).workers.filter((w) => w.chatId === chat.id);
@@ -490,6 +426,7 @@ describe("workers", () => {
         "B's worker to run and end",
         async () => (await t.host.call("workers.list", {})).workers.find((w) => w.id === waiting.id)?.state === "done",
       );
+      expect(t.app.services.chats.worker(waiting.id).startedAt).toBe(waiting.startedAt);
       expect(textOf((await messagesOf(waiting.id)).at(-1)!)).toContain("B's work is done.");
       await until("B's agent told", () => told !== "");
       expect(told).toContain("B's work is done.");
@@ -499,12 +436,12 @@ describe("workers", () => {
     }
   }, 90_000);
 
-  test("Stop on a waiting worker removes it; on one nothing runs any more it reads Stopped, not Done", async () => {
+  test("Stop preserves queued and inactive workers as stopped history", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Stops" });
     const chats = t.app.services.chats;
     const waiting = chats.createWorker(chat.id, "Later", { waiting: true });
     await t.host.call("workers.stop", { id: waiting.id });
-    expect(chats.exists(waiting.id)).toBe(false);
+    expect(chats.worker(waiting.id).state).toBe("stopped");
     // Its engine doesn't know the task (cut off meanwhile): Stop just ends it here.
     const gone = chats.createWorker(chat.id, "Gone", { taskId: "no-such-task" });
     await t.host.call("workers.stop", { id: gone.id });
@@ -529,7 +466,7 @@ describe("workers", () => {
         { text: "Here's what it found." },
       );
       t.fake.enqueueWorker({ text: "the guest's result" });
-      turns.send(chat.id, "look it up in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+      turns.send(chat.id, "look it up in the background", { asker: "guest-account" });
       await turns.idle(chat.id);
       await until("the guest's worker", async () => (await t.host.call("workers.list", {})).workers.every((w) => w.state !== "running"));
       await turns.idle(chat.id);
@@ -567,7 +504,7 @@ describe("workers", () => {
         { tools: [{ name: "Bash", input: { command: "sleep 3; echo x", description: "Count", run_in_background: true } }] },
         { text: "Started it." },
       );
-      turns.send(chat.id, "count in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+      turns.send(chat.id, "count in the background", { asker: "guest-account" });
       await until("the guest's turn", async () => (await messagesOf(chat.id)).some((m) => textOf(m) === "Started it."));
       const last = (r: { body: { messages: unknown[] } }) => JSON.stringify(r.body.messages.at(-1));
       expect(t.fake.mainRequests.some((r) => last(r).includes("the owner's result"))).toBe(true);
@@ -596,7 +533,7 @@ describe("workers", () => {
     at = Date.now() + 6_000;
     await t.ask(chat.id, "do my part in the background");
     t.fake.enqueue(startWorker("Guest's part.", "Guest's part"), { text: "Started." });
-    turns.send(chat.id, "do my part in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chat.id, "do my part in the background", { asker: "guest-account" });
     await turns.idle(chat.id);
     const before = (await messagesOf(chat.id)).length;
     // Each reply says whose turn it ran in, and which results it was asked to answer.

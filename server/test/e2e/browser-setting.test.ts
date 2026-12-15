@@ -32,7 +32,12 @@ test("engine chrome with no Chrome installed fails with a message that says what
   process.env.KREWBOT_CHROME = "/nonexistent/chrome";
   const browsers = new Browsers({ profileDir: join(dir, "chrome-profile"), events, engine: () => "chrome" });
   try {
-    await expect(browsers.openPage("chat", PAGE)).rejects.toThrow(/Chrome isn't installed.*browser\.engine = chromium/);
+    // The Mac app has no bundled Chromium fallback. Its next step is installing Chrome.
+    const guidance =
+      process.platform === "darwin"
+        ? /Chrome isn't installed.*Install Google Chrome.*KREWBOT_CHROME/
+        : /Chrome isn't installed.*browser\.engine = chromium/;
+    await expect(browsers.openPage("chat", PAGE)).rejects.toThrow(guidance);
     // The failed launch left nothing open and doesn't poison the next try.
     expect(browsers.list()).toEqual([]);
   } finally {

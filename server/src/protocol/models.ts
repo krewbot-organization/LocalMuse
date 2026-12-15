@@ -252,6 +252,7 @@ export type SiteLoginProfile = Static<typeof SiteLoginProfile>;
  * this assistant use it: its "Let <name> use this Mac" switch, security #27).
  */
 export const MAC_ACCESS_KINDS = [
+  "full-disk-access",
   "messages",
   "automation-notes",
   "automation-messages",
@@ -313,6 +314,7 @@ export const CardPart = Type.Object({
     Type.Literal("made"),
   ]),
   skill: Type.Optional(Type.String({ description: "skill_created: the new skill's folder name" })),
+  skillRevision: Type.Optional(Type.String({ description: "skill_created: identifies the folder and its files when created" })),
   made: Type.Optional(
     Type.Array(
       Type.Object({
@@ -497,8 +499,7 @@ export const CardPart = Type.Object({
         imported: Type.Optional(Type.Integer({ description: "Set when done: how many cookies came over" })),
       },
       {
-        description:
-          "site_login: before KrewBot's own browser opens a site the user is signed in to in their own browser, sign it in from there (Allow, Always allow, or Not now)",
+        description: "site_login: when a login is needed, offer an existing sign-in (Allow, Always allow, or Not now)",
       },
     ),
   ),
@@ -711,6 +712,14 @@ export type Chat = Static<typeof Chat>;
  * is its own chat's messages (messages.list with its id), shown read-only; it's never in chat lists or search.
  */
 export const Worker = Type.Object({
+  // Reference the existing control. No browser data or transcript in the worker list.
+  question: Type.Optional(
+    Type.Object({
+      id: Id,
+      kind: Type.Union([Type.Literal("card"), Type.Literal("approval"), Type.Literal("page")]),
+      expiresAt: Type.Integer(),
+    }),
+  ),
   id: Id,
   title: Type.String(),
   chatId: Id,
@@ -1053,6 +1062,7 @@ export const MemoryPageName = Type.Union(
 export type MemoryPageName = Static<typeof MemoryPageName>;
 
 export const MemoryPageInfo = Type.Object({
+  revision: Type.Optional(Type.String()),
   text: Type.String(),
   changedAt: Type.Optional(Type.Integer({ description: "When the page last changed, by anyone" })),
   lastAgentChange: Type.Optional(
@@ -1060,6 +1070,7 @@ export const MemoryPageInfo = Type.Object({
       {
         at: Type.Integer(),
         summary: Type.String({ description: "One line describing the assistant's latest edit" }),
+        revision: Type.Optional(Type.String({ description: "The edit shown on this card" })),
       },
       { description: "The assistant's latest edit, until the user edits or undoes it: the card's Undo" },
     ),
@@ -1086,6 +1097,7 @@ export const SystemFile = Type.Object({
 export type SystemFile = Static<typeof SystemFile>;
 
 export const SystemFileContent = Type.Object({
+  revision: Type.Optional(Type.String({ description: "Opaque revision to return on save" })),
   path: Type.String(),
   size: Type.Integer(),
   modifiedAt: Type.Integer({ description: "Passed back to files.set, which refuses a save over a newer change" }),

@@ -603,6 +603,20 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE schedules ADD COLUMN owed_tries INTEGER NOT NULL DEFAULT 0;
   `,
+  // Keep the accepted idea instructions and reports waiting in the batching window through a restart.
+  `
+  ALTER TABLE messages ADD COLUMN idea_brief TEXT;
+  ALTER TABLE schedules ADD COLUMN last_slot_at INTEGER;
+  UPDATE schedules SET last_slot_at = last_run_at WHERE kind = 'task';
+  CREATE TABLE scheduled_reports (
+    worker_id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    asker TEXT NOT NULL,
+    title TEXT NOT NULL,
+    note TEXT NOT NULL,
+    untrusted INTEGER NOT NULL
+  );
+  `,
 ];
 /** This server's schema: what a database it writes is at (PRAGMA user_version). */
 export const SCHEMA = MIGRATIONS.length;

@@ -18,7 +18,9 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(chat.preview, "Booked the 9:40 flight; hotel next.")
 
         let message = try JSONDecoder().decode(Message.self, from: load("message.json"))
-        XCTAssertEqual(message.parts.count, 29)
+        XCTAssertEqual(message.parts.count, 30)
+        guard case .card(let disk) = message.parts[29] else { return XCTFail("expected a Mac permission card") }
+        XCTAssertEqual(disk.access?.kind, "full-disk-access")
         guard case .tool(let sent) = message.parts[28] else { return XCTFail("expected a tool part") }
         XCTAssertEqual(sent.changes, true)
         XCTAssertEqual(sent.line, "Sent an email: Friday")
@@ -307,6 +309,17 @@ final class FixtureTests: XCTestCase {
     }
 
     /// Every method's result fixture decodes with the type its API wrapper uses. A method missing here fails.
+    func testWorkerQuestion() throws {
+        let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
+        let data = try JSONSerialization.data(withJSONObject: XCTUnwrap(raw["workers.list"]))
+        let workers = try JSONDecoder().decode(WorkersResult.self, from: data).workers
+        let question = try XCTUnwrap(workers.first?.question)
+        XCTAssertEqual(question.id, "0mh8x2k1q0abcdefghijkl")
+        XCTAssertEqual(question.kind, "card")
+        XCTAssertEqual(question.expiresAt, 1762536600000)
+        XCTAssertNil(workers.last?.question)
+    }
+
     func testResults() throws {
         let raw = try JSONSerialization.jsonObject(with: load("results.json")) as! [String: Any]
         func decode<T: Decodable>(_: T.Type) -> (Data) throws -> Void { { _ = try JSONDecoder().decode(T.self, from: $0) } }

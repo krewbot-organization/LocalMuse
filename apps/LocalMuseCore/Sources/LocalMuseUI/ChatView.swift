@@ -148,9 +148,17 @@ struct ChatView: View {
     }
     @Environment(\.museNavigate) private var navigate
     /// What waits on the user here; the main chat also gathers approvals waiting in other chats.
+    private var workerQuestions: [Worker] {
+        session.workers.filter { $0.chatId == chat.id && $0.question?.kind == "card" }
+    }
+
     private var needs: [NeedsYou] {
         var out = NeedsYou.find(in: messages, approvals: session.pendingApprovals.filter { $0.chatId == chat.id })
-        out += workerApprovals.map { a, _ in
+        out += workerQuestions.compactMap { worker in
+            guard let q = worker.question else { return nil }
+            return NeedsYou(id: q.id, messageId: q.id, title: worker.title, symbol: "person.badge.key.fill")
+        }
+        out += workerApprovals.filter { $0.0.status == .pending }.map { a, _ in
             NeedsYou(id: "approval-\(a.id)", messageId: "worker-approval-\(a.id)", title: a.action, symbol: "hand.raised.fill")
         }
         if chat.kind == .main {
@@ -169,7 +177,7 @@ struct ChatView: View {
     /// The chat comes from the approval, so a card outlives its worker's row; the title from the row.
     private var workerApprovals: [(Approval, String?)] {
         let mine = session.workers.filter { $0.chatId == chat.id }
-        return session.pendingApprovals.compactMap { a in
+        return session.approvals.filter { $0.status == .pending || ApprovalCard.offersTryAgain($0, workers: mine) }.compactMap { a in
             mine.contains { $0.id == a.chatId } || a.parentChatId == chat.id ? (a, session.workerName(a)) : nil
         }
     }
@@ -213,6 +221,7 @@ struct ChatView: View {
 
     /// Between steps show just the site. A full URL can include private query parameters.
     static func browserStep(_ worker: Worker, url: String) -> String {
+        if worker.question != nil { return "Waiting for you" }
         let step = worker.doing?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // The server may infer a site from a command that worked across multiple tabs.
         // Prefer the preview's actual host over that guess.
@@ -253,9 +262,9 @@ struct ChatView: View {
         for w in workers.filter({ $0.chatId == chat && $0.state == .done }).sorted(by: { $0.startedAt > $1.startedAt }) {
             guard let m = launches.last(where: { $0.createdAt <= w.startedAt }) else { continue }
             if let page = finished[w.id] {
-                guard page.closedAt >= w.startedAt else { continue }
+                guard page.closedAt >= w.startedAt, Self.hasPage(page.info.url) else { continue }
             } else {
-                guard !usedParent, let page = finished[chat], page.closedAt >= w.startedAt else { continue }
+                guard !usedParent, let page = finished[chat], page.closedAt >= w.startedAt, Self.hasPage(page.info.url) else { continue }
                 usedParent = true
             }
             result[m.id, default: []].append(w)
@@ -265,6 +274,11 @@ struct ChatView: View {
 
     static func startsWorker(_ tool: ToolPart) -> Bool {
         ["Agent", "Task", "task", "subagent"].contains(tool.rawName)
+    }
+
+    static func hasPage(_ url: String) -> Bool {
+        guard let scheme = URL(string: url)?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https" || scheme == "data"
     }
 
     static func stoppableWork(_ workers: [Worker], in chat: String) -> [Worker] {
@@ -306,7 +320,11 @@ struct ChatView: View {
                         // Its workers' browsers too: a worker browses while the chat goes on (Muse's, 2026-12-13).
                         let mine = session.workerIds(of: chat.id).union([chat.id])
                         let completed = Self.finishedByReply(list, workers: session.workers, finished: session.finishedBrowsers)
-                        let placed = Self.placeBrowsers(session.browsers.filter { mine.contains($0.chatId) }, in: list,
+                        let visible = session.browsers.filter { browser in
+                            mine.contains(browser.chatId) && (browser.takenOver || browser.chatId == chat.id
+                                || Self.hasPage(browser.url))
+                        }
+                        let placed = Self.placeBrowsers(visible, in: list,
                                                         workerRunning: session.workers.contains { $0.chatId == chat.id && $0.unended })
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, message in
                             if let label = Self.timeLabel(list, i) {
@@ -340,6 +358,16 @@ struct ChatView: View {
                         // A browser whose opening isn't among the messages shown (an older page, another engine's
                         // words): at the end, as before.
                         ForEach(placed.atEnd) { browser in browserCard(browser) }
+                        ForEach(workerQuestions) { worker in
+                            if let q = worker.question {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(worker.title).font(.caption).foregroundStyle(.secondary)
+                                    WorkerRequest(session: session, workerId: worker.id, messageId: q.id)
+                                }
+                                .id(q.id)
+                                .padding(.top, 10)
+                            }
+                        }
                         ForEach(workerApprovals, id: \.0.id) { a, title in
                             VStack(alignment: .leading, spacing: 4) {
                                 if let title { Text(title).font(.caption).foregroundStyle(.secondary) }
@@ -482,7 +510,8 @@ struct ChatView: View {
                         // No worker rows here (owner 2026-12-14: people don't care about workers): what one does shows
                         // as its browser's card and the status under the face; the panel's Background tab lists them.
                         if let first = needs.first {
-                            let count = needs.count, lastShownId = shown.last?.id
+                            let count = needs.count
+                            let lastShownId = workerApprovals.isEmpty ? (workerQuestions.last?.question?.id ?? shown.last?.id) : shown.last?.id
                             ChatEndReader(end: end) { end in
                                 if Self.trayShows(first, lastShownId: lastShownId, atBottom: end.atBottom) {
                                     NeedsYouTray(session: session, first: first, count: count) {
@@ -590,7 +619,8 @@ struct ChatView: View {
     static func status(_ messages: [Message], busy: Bool, workers: [Worker] = []) -> String? {
         guard busy || messages.last?.status == .streaming else {
             // Its workers in the background, as Muse's "Searching flights" while its task runs: keep the goal stable across steps.
-            return workers.last { $0.state == .running }.map { activityTitle($0.title) }
+            if let active = workers.last(where: { $0.state == .running && $0.question == nil }) { return activityTitle(active.title) }
+            return workers.contains { $0.question != nil } ? "Waiting for your answer" : nil
         }
         let reply = messages.last { $0.author == .agent && $0.status == .streaming }
         let tools: [ToolPart] = reply?.parts.compactMap { if case .tool(let t) = $0 { t } else { nil } } ?? []
@@ -1279,6 +1309,43 @@ struct StepsSheet: View {
     }
 }
 
+/// Load the original card only in the conversation showing it. A reconnect uses the same ID.
+private struct WorkerRequest: View {
+    let session: Session
+    let workerId: String
+    let messageId: String
+    @State private var retry = 0
+    @State private var failed = false
+
+    private var message: Message? { session.messages[workerId]?.first { $0.id == messageId } }
+
+    var body: some View {
+        Group {
+            if let message, let part = message.parts.first(where: { if case .card = $0 { return true }; return false }) {
+                PartView(session: session, message: message, part: part, isUser: false)
+            } else if failed {
+                Button("Reload request") { retry += 1 }
+            } else {
+                ProgressView("Loading request…")
+            }
+        }
+        .task(id: "\(messageId)-\(session.isConnected)-\(retry)") {
+            guard session.isConnected, message == nil else { return }
+            failed = false
+            do {
+                try await session.loadMessages(workerId)
+                while message == nil, session.hasMoreMessages[workerId] == true,
+                      let first = session.messages[workerId]?.first?.id, first > messageId {
+                    try Task.checkCancellation()
+                    try await session.loadOlderMessages(workerId)
+                    if session.messages[workerId]?.first?.id == first { break }
+                }
+                failed = message == nil
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+}
+
 struct PartView: View {
     let session: Session
     let message: Message
@@ -1328,7 +1395,7 @@ struct PartView: View {
             // it was used: "Logged in"). Mac access and cookie import cards say their own Not now.
             if card.done == true, card.skipped == true || (card.declined == true && card.card != .macAccess && card.card != .cookieImport),
                let title = NeedsYou.cardTitle(card) {
-                MuseChatCard(title: title.0, symbol: title.1, done: true, receipt: card.skipped == true ? "Skipped" : "Not now",
+                MuseChatCard(title: title.0, symbol: title.1, done: true, receipt: card.skipped == true ? "Skipped" : (card.card == .siteLogin && card.siteLogin?.profiles == nil ? "Profile checks off" : "Not now"),
                              receiptSymbol: "minus.circle") { EmptyView() }
             } else {
             switch card.card {
@@ -2090,7 +2157,7 @@ struct BugReportCard: View {
     let messageId: String
     let card: CardPart
     @State private var note = ""
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.card(messageId)) }
     @State private var error: String?
     @State private var showContents = false
     @State private var contents: BugReportContents?
@@ -2127,9 +2194,10 @@ struct BugReportCard: View {
                     .textFieldStyle(.roundedBorder)
                     .disabled(busy)
                 HStack {
-                    Button(busy ? "Sending…" : error == nil ? "Send" : "Send again") { send() }
+                    Button("Send") { send() }
                         .buttonStyle(MusePrimaryButtonStyle())
-                    Button("Not now") { decline() }.buttonStyle(MuseSecondaryButtonStyle())
+                    DeclineCardButton(session: session, messageId: messageId, error: $error)
+                        .buttonStyle(MuseSecondaryButtonStyle())
                     if busy { ProgressView().controlSize(.small) }
                 }
                 .disabled(busy || !session.isConnected)
@@ -2175,21 +2243,13 @@ struct BugReportCard: View {
     }
 
     private func send() {
-        guard !busy else { return }
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await session.sendBugReport(messageId, note: note) } catch {
-                self.error = error.localizedDescription
-                AccessibilityNotification.Announcement(error.localizedDescription).post()
-            }
-        }
+        let draft = note
+        session.requests.run(.card(messageId), report: { failure in
+            error = failure?.localizedDescription
+            if let error { AccessibilityNotification.Announcement(error).post() }
+        }) { try await session.sendBugReport(messageId, note: draft) }
     }
 
-    private func decline() {
-        Task { do { try await session.declineCard(messageId) } catch { self.error = error.localizedDescription } }
-    }
 }
 
 /// The free models refused a turn (OpenCode Zen's free usage limit). The reply above says they're busy; this
@@ -2429,5 +2489,24 @@ struct FriendNoteBubble: View {
     /// "Marco's assistant"; when it couldn't ask, "Couldn't ask Marco".
     static func header(_ n: FriendNote) -> String {
         n.outcome == .failed ? "Couldn't ask \(n.label)" : "\(n.label)'s assistant"
+    }
+}
+
+struct DeclineCardButton: View {
+    let session: Session
+    let messageId: String
+    @Binding var error: String?
+    var title = "Not now"
+    var body: some View {
+        Button(title) {
+            session.requests.run(.card(messageId), error: $error) { try await session.declineCard(messageId) }
+        }
+        .disabled(session.requests.pending.contains(.card(messageId)) || !session.isConnected)
+    }
+}
+
+extension RequestActions {
+    func run(_ key: Key, error: Binding<String?>, _ work: @escaping @MainActor () async throws -> Void) {
+        run(key, report: { error.wrappedValue = $0?.localizedDescription }, work)
     }
 }

@@ -1,14 +1,17 @@
-# KrewBot: full design (draft for review, 2026-11-07)
+# KrewBot design
 
 KrewBot (working name) is an open-source personal assistant for professionals. It runs on your own Mac or
 your own server, and you use it from the Mac and the iPhone. Chats are the same everywhere, and switching
 devices is seamless.
 
-This document records every decision from the two design interviews (2026-11-05 to 2026-11-07). It is the
-**full design**. Which parts ship first is decided afterwards.
+The numbered sections are stable references for the code. Dated observations describe the version
+tested then. Follow the domain guides for current behavior and the [glossary](../../GLOSSARY.md)
+for ownership and consent terms. For changes, follow the [verification process](../../verification/README.md).
 
 - Companion documents:
-  - [permissions.md](permissions.md): the permission model;
+  - [workers.md](workers.md) covers interactive work, lifetime and recovery.
+  - [permissions.md](permissions.md) covers policy and the lifetime of a decision.
+  - [browser.md](browser.md) covers sign-in, permission cards and returning control.
   - [feed-design.md](feed-design.md): the Feed in detail, with the review's changes appended.
   - [ideas.md](ideas.md): Ideas (alpha), what the assistant offers to build or do for you.
 - **Status (2026-11-10):** phases 1–4 (§20) are built, except voice calls (paused, §16). Push
@@ -79,7 +82,8 @@ This document records every decision from the two design interviews (2026-11-05 
   params and results, HTTP bodies). It imports no server code, and in the end-to-end tests every result and
   event is checked against its schema. Routes and rules are in `protocol/README.md`.
 - **Sending is safe to retry.** `messages.send` takes an optional ID chosen by the app. Sending again with
-  the same ID in the same chat returns the stored message and starts no second turn.
+  the same ID in the same chat returns the stored message and starts no second turn. The app matches
+  delivery by ID. Only a receipt without an ID can match an in-flight message by text.
 - **A newer database is refused.** A server that finds a database from a newer version (a higher schema
   number) stops with "Update KrewBot" rather than misread it.
 
@@ -834,6 +838,8 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   nothing from before it (`chats.startFresh`, `krewbot start-fresh`). The messages stay listed and searchable;
   memory, workers and schedules are untouched. Refused, with words, while the chat's workers run (their results go
   to the session that started them).
+- [Interactive workers](workers.md) can span attempts. Their questions appear in the original
+  conversation. The worker guide defines which replies resume work and when the task ends.
 - **Side chats:** create, rename, archive and delete.
 - **What the main chat's agent sees:** a list of side chats (title and last activity) with each message.
 - **Chat search for the agent:** two tools on the MCP endpoint, available in every chat and always allowed:
@@ -1271,6 +1277,8 @@ Full detail is in [permissions.md](permissions.md).
   reads and writes memory pages and Spaces only as regular files reached without a link (a linked page reads as
   empty, and is logged; a write replaces a link instead of following it), and copies attachments into the
   workspace only as new files, never through a link.
+- [Public research](permissions.md#public-research) describes the narrow exception for an ordinary
+  search copied from the user's request and the separate checks for sensitive queries.
 - **Uploads read like curl and wget read them** (`--json`, `-F`/`-T` attached, `@file`, `--data-*`, `-G`,
   `--url-query`, `-K`; wget's `--post-*`, `--body-*`, `--method`, `-e`): a speed bump, not a boundary (a GET
   with data in its URL and inline code still send). Except after content from outside in a turn (an email, a web
@@ -1332,22 +1340,11 @@ budget the user approved. This supersedes "paying is never Always" (decision 12)
 - **Where it lives.** A database table, like Always choices: settings.json is the agent's to write (with
   cards), budgets aren't. A CLI path lists and removes them (`krewbot budgets`). New: the budget-request and
   payment-declaration tools (and their manual entries), the card's editable fields (protocol, both apps),
-  the notification, and the check in the browser tools, the harness gate and keys. The checkout handoff
-  (a worker's approved checkout finished by its chat) comes first; a budget covers only what that doesn't.
+  the notification, and the check in the browser tools, the harness gate and keys. A one-time checkout approval
+  belongs to the original worker, page and action. Its parent cannot reuse it at the same store.
 - **Currency.** A budget is in one ISO currency. A declaration in another currency asks.
 
-**Non-blocking approvals:**
-
-- The guard stops only the action that needs approval and tells the agent "queued as #N, carry on". The
-  agent continues and lists pending approvals at the end of its reply.
-- Approve cards appear on every device, plus a "Waiting for approval" list (menu bar and app). Each card
-  shows the exact action.
-- **On approve:** the server tells the agent "#N approved, do it now" in that chat (queued if the chat is
-  busy), and the guard allows that exact call once. That note is a hidden message: the user sees the card's
-  decision and the agent's reply, not the note.
-- **On reject:** the agent is told and doesn't retry.
-- **Reminders and expiry:** reminders at 4 hours and on the expiry day. Expiry after **3 days** counts as a
-  reject. The Mac and the container behave the same.
+See [the approval lifecycle](permissions.md#approval-lifecycle) for delivery, ownership and expiry.
 
 **Access request card:**
 
@@ -1533,12 +1530,22 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
 - **Created by asking the agent.** It confirms in one line.
 - **Reminders** are notifications only, scheduled locally on the iPhone so they fire exactly.
 - **Scheduled tasks** run a prompt, post the result in the chat they were created from, and alert.
+  An accepted report waits in the existing database until its batch enters the chat queue. Group by
+  chat and person, and keep each report separate from the task that produced it. A restart during that
+  wait resumes delivery without running the task again. Deleted chats drop pending reports.
+  A manual run still active when its time comes covers that occurrence. A completed manual run leaves
+  the next scheduled time intact. The UI shows a queued task as queued until its worker starts.
 - **Schedules screen** on the Mac and iPhone: next run, pause, delete, "run now". Edits go through the agent.
 - **No card, but shown (security review 2026-12-03 #21):** a task the agent creates or changes (title,
   instructions, timing, or resuming it) is posted in the chat it came from as a "schedule_changed" card: its
   title, its next runs, its full instructions and Delete. Schedules highlights it ("New" / "Changed", the
   instructions open) until the user opens it there (`schedules.markSeen`). Its first run since it was made or its
   instructions or timing changed is never quiet: the result always reaches the chat's agent.
+- Each run owns its worker chat. The alert links to the answer to that run's report, even when another
+  message follows or the queue pauses during a handoff. Reports batched together share one answer.
+- Deleting a task or changing its instructions or timing cancels queued runs. A worker already executing
+  retains its history, but its result, tool list and notification cannot replace the new task's.
+  Pause cancels queued work and lets an active worker report. Run Now remains available while paused.
 - **Catch-up:** a recurring task missed several times runs once.
 - **Cut off:** a task run that the server stopping cut off runs again at the next start. The agent is told so and checks what the cut-off run already did, so it doesn't send anything twice. A one-time task is removed only once its run has finished.
 - **Time zone:** the time zone of the device it was created from, stored with the schedule. Where no device
@@ -1614,11 +1621,14 @@ Messages and container behaviour:
     (`cards.decline`, approved 2026-11-08): any request card (vault, connector, login, Mac access, cookie
     import, secret) becomes done and `declined` on every device, and the agent gets a hidden note not to
     ask again unless the user brings it up.
-  - **Moving on closes them too** (decisions of 2026-11-17): a new message in the chat closes its open request
-    cards (those above, and the Chrome profile card) as done and `skipped`, on every device; a browser
-    waiting on a login card stops waiting (it closes with that turn unless the agent uses it: the message
-    may be about that page). The agent hears it with that message's turn ("The user moved on
+  - **Moving on closes them too** (decisions of 2026-11-17): a rejected send or replay leaves requests and the browser alone.
+    A newly saved user message closes the chat’s open request cards, including the Chrome profile card.
+    They appear as done and `skipped` on every device. A browser waiting on a login card stops waiting.
+    It closes at the end of that turn unless the agent uses it to answer the message.
+    The agent hears it with that message's turn ("The user moved on
     without logging in to linkedin.com"), and asks again only if it still needs one. Approvals stay.
+    The queued message carries its skipped-card notices, browser handoffs and idea instructions.
+    Starting fresh discards those notes along with the queued message.
     A skipped or "Not now" card shows as one line with its title ("Skipped" / "Not now").
 - **Container setups** get these tools only while the Mac is connected. Otherwise the tools say "your Mac is
   offline".
@@ -1653,7 +1663,11 @@ Messages and container behaviour:
   longer request access themselves). Without it the tool doesn't run and answers with `needs` (mac.result);
   the server shows one `mac_access` card in the chat for that kind (the chat's open one if there is one,
   with an alert) and tells the agent to stop and wait.
-- The card (the `mac_access` card that turned on Messages, generalised; kinds: `messages`,
+- When enabled browser profile discovery reports a typed Full Disk Access requirement, offer the
+  existing Mac guide once in the owner's conversation across sites and workers. Public browsing
+  continues. Dismissal, skipping and confirmation never start an agent turn. Opening Settings
+  grants nothing. The next navigation checks again. Site import consent remains separate.
+- The card (the `mac_access` card that turned on Messages, generalised; kinds: `messages`, `full-disk-access`,
   `automation-notes`, `automation-messages`, `automation-finder`, `automation-chrome`,
   `screen-recording`, `contacts`, `calendars`, `reminders`, `login-item`) says what and why. On the Mac:
   **Allow** (macOS's prompt, when never asked) or **Open Mac Settings** (when already decided), **Don't
@@ -1690,9 +1704,10 @@ Messages and container behaviour:
 
 ## 14. Browser
 
-- **Which tool (decisions of 2026-11-14):** the assistant uses the simplest tool that does the job well
-  and climbs only when it can't: an answer, then web search, then web fetch (one page), then the browser,
-  only for what needs one (the user's logins, clicking through, a site that blocks a plain fetch).
+[Browser access and sign-in](browser.md) covers public navigation, login requests, shared controls
+and returning a page. The engine details below distinguish an explicitly selected Chrome setup
+from the default Mac browser.
+
 - **The user's own Chrome, set up when first needed (decisions of 2026-11-14):**
   - Once the user approves, every browser task runs in their own Chrome (`your-chrome`), public sites
     included: a real, trusted profile minimizes bot checks (Skyscanner blocks KrewBot's own browser).
@@ -1705,7 +1720,8 @@ Messages and container behaviour:
     new child process asks macOS afresh and carries KrewBot's permission.
     The agent is told to wait, with no search or other answer meanwhile.
   - **Open Mac Settings** walks through each missing item in turn (chrome://inspect, then Accessibility),
-    moving on by itself as each is granted; the card shows what's left. Once nothing is missing the card
+    moving on by itself as each is granted. The checklist reflects the last card the Mac sent.
+    Clicking a button alone cannot establish that Settings opened or that a check succeeded. Once nothing is missing the card
     is done and the agent carries on. **Check again** re-checks at once: done if it's all there,
     otherwise the card shows what's still missing and stays. **Don't approve** switches to `chrome` with a fresh profile (no
     import question: importing needs the access just declined); a site that needs a login gets a login
@@ -1744,18 +1760,9 @@ Messages and container behaviour:
     Remote debugging makes Chrome set `navigator.webdriver`, which bot checks read first, so every
     platform passes `--disable-blink-features=AutomationControlled` (2026-11-20: measured on Chrome 158
     on a Mac, Skyscanner's search showed its captcha with webdriver true and passed with it false).
-    It stays hidden: `open -g -j` doesn't keep Chrome hidden on macOS 27, and sizing a window shows the
-    app again, so each new tab ends by hiding the app (on screen about half a second at launch, then
-    never, measured 2026-11-20); a window the user was shown (`reveal`) isn't hidden by a new tab.
-    Signed in site by site (decisions of 2026-11-20, `site-logins.ts`): before a site opens and while
-    KrewBot's browser isn't signed in to it, KrewBot looks for the user's Chrome, Brave, Edge and Arc
-    profiles signed in to it (cookie names and flags only, never values: a known site's login cookie,
-    elsewhere a long-lived HttpOnly cookie named like a session; the Mac app reads them,
-    `mac_cookie_profiles`). Looking is asked once (a `site_login` card without profiles). One profile
-    signed in: a card proposes it; several: the user picks, most recently used first; none: the page
-    just opens. Allow imports this time; Always allow keeps the site and profile in
-    `browser.siteLogins` and imports again without a card whenever the site is signed out. Not now
-    isn't asked again in that chat. All the site's cookies come over, its bot-check vendors' ones too.
+    On a Mac, new pages use background windows and page sizing to avoid activating Chrome.
+    A window the user has been shown stays visible. See [site sign-in](browser.md#when-to-ask)
+    for the choice between a saved login, optional discovery and direct sign-in.
     The whole-profile import is gone: since Chrome 136 a profile folder other than Chrome's own uses
     another key, so a copy's cookies can't be read; one that was imported is cleared once.
     Bot checks (measured 2026-11-22 with a rig launching Chrome exactly as KrewBot does, on Skyscanner,
@@ -1862,10 +1869,8 @@ Messages and container behaviour:
     with `navigator.clipboard` (no event), by reading the Mac's clipboard when it changed during the tap
     (the Mac app's `mac_pasteboard`, never an agent tool). Not yet: drag handles to adjust an iPhone
     selection, and `navigator.clipboard` copies in a container (no Mac clipboard to read).
-  - **Handing back:** the big Hand back button, or any chat message sent while you have the browser (the
-    agent gets the hand-back with that message, in one turn). The card then reads "You handed the browser
-    back"; while you have it, the card and the sidebar say so. When the same person hands a live worker its
-    browser back with the button, the existing run gets the notice without starting another reply.
+  - [Returning a page](browser.md#returning-a-page) routes the notice to the existing live worker
+    when possible. The card and sidebar reflect who has control.
   - The server log has take-over, typing and hand-back (counts only).
   - **The user's Chrome:** the assistant's tab lives in a minimized window that can be shorter than the page
     (laid out at 1280×832), and Chrome's screencast only has the window's part (measured: 1280×716, at half
@@ -2049,6 +2054,9 @@ Messages and container behaviour:
     built-in, MCP servers, Composio apps, each opening its tools, account, switches and Disconnect) and "Add
     an app": built-in connections first, then the curated MCP servers, then "Add by URL", then "More apps",
     which asks for the Composio key once and then browses its directory. The vault is linked at the bottom.
+    Search, connectivity and Composio status drive one directory refresh. Only the current request
+    can publish results or an error. A successful search replaces a previous search failure without
+    clearing errors from separate connection actions.
   - **Who serves an app.** A built-in connection, else the service's own remote MCP server, else
     Composio. A vendor server that refuses our sign-in (Figma refuses unknown clients) falls back to
     Composio.
@@ -2939,6 +2947,9 @@ key is a new relay identity, which Apple allows once a month.
 - **Last resort:** a device that never got the relay route pairs again ("server moved, scan the new QR").
 
 ## 18. Verification status (2026-11-07)
+
+This section records early feasibility experiments. See [behavioral contracts](../../verification/README.md)
+for current checks, assumptions and reproduction steps.
 
 **Verified:**
 

@@ -3,7 +3,7 @@ import { auth, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.j
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Approvals } from "../approvals/approvals.ts";
-import { RpcError } from "../core/errors.ts";
+import { displayFailure, failureDetail, RpcError } from "../core/errors.ts";
 import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
@@ -793,7 +793,7 @@ export class Connectors {
   composioSignInStatus(): { status: "none" | Connector["status"]; error?: string } {
     const h = this.hub();
     if (!h) return { status: "none" };
-    return { status: h.status, ...(h.error ? { error: h.error } : {}) };
+    return { status: h.status, ...(h.error ? { error: displayFailure(h.error) } : {}) };
   }
 
   composioSignedIn(): boolean {
@@ -925,7 +925,7 @@ export class Connectors {
     } catch (err) {
       if (err instanceof RpcError) throw err;
       log.warn("composio connect failed", { id, error: message(err) });
-      this.setStatus(id, "error", message(err));
+      this.setStatus(id, "error", failureDetail(err));
       return { connector: this.get(id) };
     }
   }
@@ -1054,7 +1054,7 @@ export class Connectors {
           try {
             await auth(provider, { serverUrl: this.row(id).url });
           } catch (e) {
-            this.setStatus(id, "error", message(e));
+            this.setStatus(id, "error", failureDetail(e));
             return { connector: this.get(id) };
           }
         }
@@ -1062,7 +1062,7 @@ export class Connectors {
         return { connector: this.get(id), ...(provider.authorizationUrl ? { authUrl: provider.authorizationUrl.toString() } : {}) };
       }
       log.warn("connector failed", { id, error: message(err) });
-      this.setStatus(id, "error", message(err));
+      this.setStatus(id, "error", failureDetail(err));
       return { connector: this.get(id) };
     }
   }
@@ -1208,7 +1208,7 @@ export class Connectors {
       return { connector: this.get(id), authUrl: link.url };
     } catch (err) {
       log.warn("composio app failed", { id, error: message(err) });
-      this.setStatus(id, "error", message(err));
+      this.setStatus(id, "error", failureDetail(err));
       return { connector: this.get(id) };
     }
   }
@@ -1506,7 +1506,7 @@ export class Connectors {
       return { connector: this.get(id), authUrl: url };
     } catch (err) {
       log.warn("composio connect failed", { id, error: message(err) });
-      this.setStatus(id, "error", message(err));
+      this.setStatus(id, "error", failureDetail(err));
       return { connector: this.get(id) };
     }
   }
@@ -1609,14 +1609,14 @@ export class Connectors {
       url: r.url,
       enabled: r.enabled === 1,
       status: works ? "ok" : r.status,
-      ...(r.error && !works ? { error: r.error } : {}),
+      ...(r.error && !works ? { error: displayFailure(r.error) } : {}),
       ...(all.length > 1
         ? {
             accounts: all.map((a) => ({
               id: a.id,
               label: this.labelOf(r, a),
               status: a.status,
-              ...(a.error ? { error: a.error } : {}),
+              ...(a.error ? { error: displayFailure(a.error) } : {}),
             })),
           }
         : {}),

@@ -132,6 +132,8 @@ final class MacToolsHost: MacHost {
                 result.text = String(result.text.prefix(Self.maxText)) + "\n… (cut: \(result.text.count) characters in all)"
             }
             return result
+        } catch let failure as CookieReader.Failure where tool == "mac_cookie_profiles" && failure.requiresFullDiskAccess {
+            return .needs("full-disk-access")
         } catch {
             return .error(error.localizedDescription)
         }

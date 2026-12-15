@@ -70,6 +70,7 @@ test("erasing everything needs the typed word (or an older app's passcode), then
   const fresh = await startApp({
     ...t.dirs,
     onMac: true,
+    defaultRelayUrl: null,
     secrets: "file",
     home: t.home,
     ports: { internal: 0, lan: null, tailnet: null },
@@ -109,6 +110,7 @@ test("a server that stopped mid-erase (its marker left) finishes the erase when 
     const fresh = await startApp({
       ...old.dirs,
       onMac: true,
+      defaultRelayUrl: null,
       secrets: "file",
       home,
       ports: { internal: 0, lan: null, tailnet: null },
@@ -140,6 +142,7 @@ test("a stop step that never ends doesn't hold the erase: past the time limit it
     const app = await startApp({
       ...dirs,
       onMac: true,
+      defaultRelayUrl: null,
       secrets: "file",
       home,
       ports: { internal: 0, lan: null, tailnet: null },
@@ -152,6 +155,14 @@ test("a stop step that never ends doesn't hold the erase: past the time limit it
     });
     writeFileSync(join(dirs.userDir, "workspace", "notes.md"), "erase me");
     // The browsers have their own stop (on the Mac Chrome isn't a child of the server); no Chrome here.
+    // A late relay disconnect reads the database. Even a forced stop must disarm it before closing SQLite.
+    const link = app.services.relayLink;
+    const stopLink = link.stop.bind(link);
+    let relayStopped = false;
+    link.stop = () => {
+      stopLink();
+      relayStopped = true;
+    };
     let browsersStopped = false;
     app.services.browsers.stop = async () => void (browsersStopped = true);
     // A turn that never finishes: the turns' step of the stop waits forever (after the stop's own browsers step).
@@ -170,6 +181,7 @@ test("a stop step that never ends doesn't hold the erase: past the time limit it
     expect(existsSync(late)).toBe(false);
     expect(child.exitCode === null && child.signalCode === null).toBe(false);
     expect(browsersStopped).toBe(true);
+    expect(relayStopped).toBe(true);
     expect(existsSync(join(dirs.dataDir, "erasing"))).toBe(false);
     expect(existsSync(join(dirs.dataDir, "krewbot.sqlite"))).toBe(false);
     expect(existsSync(join(dirs.userDir, "workspace", "notes.md"))).toBe(false);

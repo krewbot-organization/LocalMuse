@@ -140,7 +140,7 @@ struct MemoryPageSheet: View {
                     Text("Your assistant: \(change.summary) · \(change.at.date, style: .relative) ago")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     Spacer()
-                    Button("Undo") { run { try await session.undoMemoryPage(name) } }
+                    Button("Undo") { run { try await session.undoMemoryPage(name, revision: change.revision) } }
                         .buttonStyle(MuseQuietButtonStyle()).font(.caption)
                         .accessibilityIdentifier("memory.undo")
                 }
@@ -177,13 +177,14 @@ struct MemoryPageSheet: View {
         .presentationDragIndicator(.visible)
         #endif
         .task {
-            if let fresh = try? await session.memoryPage(name) { info = fresh; changed(fresh) }
+            if let fresh = try? await session.memoryPage(name), !editing { info = fresh; changed(fresh) }
         }
     }
 
     private func save() {
         let text = draft
-        run { try await session.setMemoryPage(name, text: text) } then: { editing = false }
+        let revision = info?.revision
+        run { try await session.setMemoryPage(name, text: text, revision: revision) } then: { editing = false }
     }
 
     private func run(_ work: @escaping () async throws -> MemoryPageInfo, then: @escaping () -> Void = {}) {

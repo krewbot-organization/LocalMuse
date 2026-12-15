@@ -6,7 +6,32 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { Cdp } from "../../src/browser/cdp.ts";
-import { CHROME_START_MS, debugPorts, launchChrome, leftoverDebugPort, waitForEndpoint, waitForPort } from "../../src/browser/chrome.ts";
+import {
+  CHROME_START_MS,
+  chromeArgs,
+  debugPorts,
+  launchChrome,
+  leftoverDebugPort,
+  waitForEndpoint,
+  waitForPort,
+} from "../../src/browser/chrome.ts";
+
+test("the dedicated Mac Chrome starts without a window or a startup URL", () => {
+  const options = { exe: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", viewport: { width: 1280, height: 832 } };
+  const args = chromeArgs("/profile", options, false, "darwin");
+  expect(args).toContain("--no-startup-window");
+  expect(args).not.toContain("about:blank");
+  expect(args).toContain("--user-data-dir=/profile");
+  for (const other of [
+    chromeArgs("/profile", options, true, "linux"),
+    chromeArgs("/profile", options, false, "win32"),
+    chromeArgs("/profile", { ...options, exe: "/opt/chromium" }, false, "darwin"),
+    chromeArgs("/profile", options, true, "darwin"),
+  ]) {
+    expect(other).toContain("about:blank");
+    expect(other).not.toContain("--no-startup-window");
+  }
+});
 
 test("a slow first start gets a minute, well past the 14 s a cold cloud Machine took", () => {
   expect(CHROME_START_MS).toBeGreaterThanOrEqual(60_000);
@@ -125,11 +150,11 @@ describe("the pipe", () => {
   test("on Linux Chromium starts with a pipe and no port", async () => {
     const dir = mkdtempSync(join(tmpdir(), "chrome-pipe-"));
     try {
-      // A stand-in Chromium: notes its arguments, answers every command on fd 4.
+      // A stand-in Chromium: notes its arguments, answers on fd 4 and exits on Browser.close, like Chrome.
       const exe = join(dir, "chromium");
       writeFileSync(
         exe,
-        `#!/bin/bash\necho "$@" > "${dir}/args"\nwhile IFS= read -r -d '' line <&3; do id=$(echo "$line" | sed -E 's/^\\{"id":([0-9]+).*/\\1/'); printf '{"id":%s,"result":{}}\\0' "$id" >&4; done\n`,
+        `#!/bin/bash\necho "$@" > "${dir}/args"\nwhile IFS= read -r -d '' line <&3; do id=$(echo "$line" | sed -E 's/^\\{"id":([0-9]+).*/\\1/'); printf '{"id":%s,"result":{}}\\0' "$id" >&4; [[ "$line" == *Browser.close* ]] && exit 0; done\n`,
       );
       chmodSync(exe, 0o755);
       const engine = await launchChrome(join(dir, "profile"), { exe, viewport: { width: 800, height: 600 }, pipe: true, port: 9333 });

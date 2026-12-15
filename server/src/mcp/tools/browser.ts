@@ -17,7 +17,7 @@ import {
   keyNeedsApproval,
   snapshot,
 } from "../../browser/actions.ts";
-import { type Browsers, HOLD_MS, MAX_BROWSERS } from "../../browser/browsers.ts";
+import { type Browsers, MAX_BROWSERS } from "../../browser/browsers.ts";
 import { logger } from "../../core/log.ts";
 import { hostOf } from "../../browser/login-card.ts";
 import type { ProfileChoice } from "../../browser/profile-import.ts";
@@ -99,7 +99,7 @@ export function browserTools(
     browsers.hold(id, m.id);
     events.publish({
       type: "alert",
-      chatId: ctx.chatId,
+      chatId: chats.parentOf(ctx.chatId) ?? ctx.chatId,
       messageId: m.id,
       browserId: id,
       title: "The assistant needs you in the browser",
@@ -165,8 +165,7 @@ export function browserTools(
     const queued = /queued as #(\d+)/.exec(r.text);
     if (!queued) return r;
     browsers.hold(id);
-    // In a worker the "Buy something" card is the go-ahead to pay. It waits on it, its browser held,
-    // in slices under the engines' tool and command timeouts (each a redo of the same click), and pays once approved.
+    // A quick answer uses this call. Otherwise the worker owns the wait and its deadline.
     const a = approvals.get(Number(queued[1]));
     if (a.kind !== "purchase" || !chats.parentOf(chatId)) return r;
     const now = await approvals.waitFor(a.id, CHECKOUT_WAIT_MS);
@@ -175,13 +174,7 @@ export function browserTools(
       return {
         text: `#${a.id} was ${now.status === "rejected" ? "rejected by the user" : "withdrawn"}: don't pay. End with your result, saying so.`,
       };
-    if (Date.now() - a.createdAt < HOLD_MS)
-      return {
-        text: `Still waiting for the user's answer on #${a.id}, the go-ahead to pay. Do exactly the same click or key press again to keep waiting, nothing else meanwhile.`,
-      };
-    return {
-      text: `The user hasn't answered #${a.id} in 30 minutes. End now with your result, saying the checkout (site, items, total) waits on #${a.id}: if they approve it, the chat's agent finishes it.`,
-    };
+    return r;
   };
   const guarded = async (ctx: McpCallContext, fn: () => Promise<ToolResult>): Promise<ToolResult> => {
     let r: ToolResult;
@@ -409,8 +402,11 @@ export function browserTools(
           const p = page(ctx, args.browser);
           if (args.url === "back") await p.goBack(15_000);
           else {
-            await logins?.(args.url, ctx.chatId).catch(() => {});
-            await p.goto(checkUrl(args.url), 30_000);
+            const url = checkUrl(args.url);
+            const ask = await siteLogins?.before(ctx.chatId, url);
+            if (ask) return { text: ask };
+            await logins?.(url, ctx.chatId).catch(() => {});
+            await p.goto(url, 30_000);
           }
           return after(ctx, args.browser, p, args.url === "back" ? "Went back." : "Loaded.");
         }),
@@ -722,6 +718,11 @@ export function browserTools(
             };
           }
           const saved = loginFor(p.url());
+          if (!saved && form.kind === "login") {
+            const question = await siteLogins?.before(ctx.chatId, p.url(), "login");
+            if (question) return { text: question };
+            if (!chats.canAsk(ctx.chatId)) return { text: "The task ended.", isError: true };
+          }
           browsers.hold(bid);
           const fresh = form.kind === "new" ? { newPassword: true, ...(form.current ? { current: true } : {}) } : {};
           chats.addMessage(ctx.chatId, "system", [

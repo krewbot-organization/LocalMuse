@@ -10,6 +10,7 @@ import { ChatStore } from "../../src/chats/chat-store.ts";
 import { declineCard, type CardPart } from "../../src/chats/cards.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
+import { MacAccess } from "../../src/mac/mac-access.ts";
 import { MacBridge } from "../../src/mac/mac-bridge.ts";
 import type { Cookie } from "../../src/protocol/models.ts";
 import { SettingsFile } from "../../src/settings/settings-file.ts";
@@ -67,7 +68,9 @@ function setup(
   const profiles = o.profiles ?? [];
   const carried = new Map<string, number>();
   const challenged = new Set<string>();
+  const macAccess = new MacAccess({ chats, db, events: new EventHub(db), bridge: mac, tellAgent: (_c, t) => told.push(t) });
   const logins = new SiteLogins({
+    macAccess,
     chats,
     settings,
     browsers,
@@ -92,7 +95,7 @@ function setup(
       .listMessages(chat.id)
       .messages.flatMap((m) => m.parts)
       .flatMap((p) => (p.type === "text" ? [p.text] : []));
-  return { logins, settings, chat, card, added, reads, told, chats, profiles, notices };
+  return { macAccess, mac, logins, settings, chat, card, added, reads, told, chats, profiles, notices };
 }
 
 const profile = (dir: string, cookies: ProfileCookies["cookies"]): ProfileCookies => ({ browser: "chrome", dir, name: dir, cookies });
@@ -145,13 +148,13 @@ test("borrowing, first time: one card asks which profiles, all listed with the s
     discovery: true,
     profiles: [profile("Profile 1", [name("_px3", { lastDays: 2 })]), profile("Profile 2", [name("_px3", { lastDays: 30 })])],
   });
-  expect(await s.logins.before(s.chat.id, "https://www.skyscanner.com/flights")).toContain("Stop here");
+  expect(await s.logins.afterChallenge(s.chat.id, "https://www.skyscanner.com/flights")).toContain("Stop here");
   const info = s.card()!.p.siteLogin!;
   expect(info.borrow).toBe(true);
   expect(info.profiles!.map((p) => p.dir)).toEqual(["Profile 1", "Profile 2", "Default", "Profile 3"]);
   expect(s.reads).toEqual([]);
-  // While it's open, nothing opens (whatever the site).
-  expect(await s.logins.before(s.chat.id, "https://www.g2.com/")).toContain("Stop here");
+  // The outstanding challenge cannot hold up an unrelated page.
+  expect(await s.logins.before(s.chat.id, "https://www.g2.com/")).toBeUndefined();
 
   await s.logins.answer({ messageId: s.card()!.m.id, borrow: [{ browser: "chrome", profile: "Profile 2" }] });
   expect(s.settings.value.browser?.borrowFrom).toEqual([{ browser: "chrome", profile: "Profile 2" }]);
@@ -227,7 +230,7 @@ test("a captcha with nothing to borrow, or not since the last time: handed to th
 
 test("Not now on the borrow card: no profile, for every site; nothing is read", async () => {
   const s = setup({ discovery: true, profiles: [profile("Profile 1", [name("_px3")])] });
-  await s.logins.before(s.chat.id, "https://www.skyscanner.com/");
+  await s.logins.afterChallenge(s.chat.id, "https://www.skyscanner.com/");
   s.logins.onDeclined(declineCard(s.chats, s.card()!.m.id).message);
   expect(s.settings.value.browser?.borrowFrom).toEqual([]);
   expect(await s.logins.before(s.chat.id, "https://www.skyscanner.com/")).toBeUndefined();
@@ -241,23 +244,23 @@ test("a signed-in profile is never borrowed from silently: its login is the logi
     borrowFrom: [{ browser: "chrome", profile: "Profile 4" }],
     profiles: [profile("Profile 4", [name("at-main"), name("_px3")])],
   });
-  expect(await s.logins.before(s.chat.id, "https://www.amazon.com/")).toContain("signed in to amazon.com");
+  expect(await s.logins.before(s.chat.id, "https://www.amazon.com/", "login")).toContain("signed in to amazon.com");
   expect(await s.logins.afterChallenge(s.chat.id, "https://www.amazon.com/")).toBeUndefined();
   expect(s.reads).toEqual([]);
 });
 
 test("first time: one card asks whether KrewBot may look; no is remembered, and nothing is read", async () => {
   const s = setup({ profiles: [profile("Profile 4", [name("at-main")])] });
-  const text = await s.logins.before(s.chat.id, "https://www.amazon.com/s?k=mac+mini");
+  const text = await s.logins.before(s.chat.id, "https://www.amazon.com/s?k=mac+mini", "login");
   expect(text).toContain("Stop here");
   expect(s.card()!.p.siteLogin).toEqual({ site: "amazon.com" });
   // Asking again while the card is open: the same card.
-  await s.logins.before(s.chat.id, "https://www.amazon.com/");
+  await s.logins.before(s.chat.id, "https://www.amazon.com/", "login");
   expect(s.chats.listMessages(s.chat.id).messages).toHaveLength(1);
   const { message } = declineCard(s.chats, s.card()!.m.id);
   s.logins.onDeclined(message);
   expect(s.settings.value.browser?.discovery).toBe(false);
-  expect(await s.logins.before(s.chat.id, "https://www.amazon.com/")).toBeUndefined();
+  expect(await s.logins.before(s.chat.id, "https://www.amazon.com/", "login")).toBeUndefined();
   expect(s.reads).toEqual([]);
 });
 
@@ -265,12 +268,12 @@ test("yes to looking, then one profile signed in: proposed; Allow brings all the
   const s = setup({
     profiles: [profile("Default", [name("session-id")]), profile("Profile 4", [name("at-main"), name("session-id")])],
   });
-  await s.logins.before(s.chat.id, "https://www.amazon.com/");
+  await s.logins.before(s.chat.id, "https://www.amazon.com/", "login");
   await s.logins.answer({ messageId: s.card()!.m.id });
   expect(s.settings.value.browser?.discovery).toBe(true);
-  expect(s.told.at(-1)).toContain("Open amazon.com again");
+  expect(s.told.at(-1)).toContain("Continue with browser_login");
 
-  expect(await s.logins.before(s.chat.id, "https://www.amazon.com/")).toContain("signed in to amazon.com");
+  expect(await s.logins.before(s.chat.id, "https://www.amazon.com/", "login")).toContain("signed in to amazon.com");
   expect(s.card()!.p.siteLogin!.profiles).toEqual([{ browser: "chrome", dir: "Profile 4", name: "Profile 4" }]);
   await s.logins.answer({ messageId: s.card()!.m.id, browser: "chrome", profile: "Profile 4" });
   expect(s.reads).toEqual([{ site: "amazon.com", browser: "chrome", profile: "Profile 4" }]);
@@ -290,14 +293,14 @@ test("two or more signed in: all listed, the most recently used first; nothing s
       profile("Profile 3", [name("dotcom_user", { httpOnly: false })]),
     ],
   });
-  await s.logins.before(s.chat.id, "https://github.com/notifications");
+  await s.logins.before(s.chat.id, "https://github.com/notifications", "login");
   expect(s.card()!.p.siteLogin!.profiles!.map((p) => p.dir)).toEqual(["Profile 2", "Default"]);
-  expect(await s.logins.before(s.chat.id, "https://www.skyscanner.net/")).toBeUndefined();
+  expect(await s.logins.before(s.chat.id, "https://www.skyscanner.net/", "login")).toBeUndefined();
 });
 
 test("Always allow: remembered, and the next time the site is signed out it comes over without a card", async () => {
   const s = setup({ discovery: true, profiles: [profile("Profile 4", [name("at-main")])] });
-  await s.logins.before(s.chat.id, "https://www.amazon.com/");
+  await s.logins.before(s.chat.id, "https://www.amazon.com/", "login");
   await s.logins.answer({ messageId: s.card()!.m.id, browser: "chrome", profile: "Profile 4", always: true });
   expect(s.settings.value.browser?.siteLogins).toEqual({ "amazon.com": { browser: "chrome", profile: "Profile 4" } });
   const cards = s.chats.listMessages(s.chat.id).messages.length;
@@ -308,29 +311,109 @@ test("Always allow: remembered, and the next time the site is signed out it come
 
 test("already signed in in KrewBot's browser: nothing asked or read (it keeps its own session)", async () => {
   const s = setup({ discovery: true, jar: ["at-main"], profiles: [profile("Profile 4", [name("at-main")])] });
-  expect(await s.logins.before(s.chat.id, "https://www.amazon.com/")).toBeUndefined();
+  expect(await s.logins.before(s.chat.id, "https://www.amazon.com/", "login")).toBeUndefined();
   expect(s.card()).toBeUndefined();
 });
 
 test("Not now on a site: not asked again in this chat", async () => {
   const s = setup({ discovery: true, profiles: [profile("Profile 4", [name("at-main")])] });
-  await s.logins.before(s.chat.id, "https://www.amazon.com/");
+  await s.logins.before(s.chat.id, "https://www.amazon.com/", "login");
   s.logins.onDeclined(declineCard(s.chats, s.card()!.m.id).message);
-  expect(await s.logins.before(s.chat.id, "https://www.amazon.com/")).toBeUndefined();
+  expect(await s.logins.before(s.chat.id, "https://www.amazon.com/", "login")).toBeUndefined();
   expect(s.settings.value.browser?.discovery).toBe(true);
 });
 
 test("a choice that isn't on the card is refused", async () => {
   const s = setup({ discovery: true, profiles: [profile("Profile 4", [name("at-main")])] });
-  await s.logins.before(s.chat.id, "https://www.amazon.com/");
+  await s.logins.before(s.chat.id, "https://www.amazon.com/", "login");
   expect(s.logins.answer({ messageId: s.card()!.m.id, browser: "chrome", profile: "Default" })).rejects.toThrow("Choose one");
 });
 
 test("a public suffix is never a site: no card, nothing read, and an import of one is refused", async () => {
   const s = setup({ discovery: true, profiles: [profile("Profile 4", [name("_ex_session")])] });
-  expect(await s.logins.before(s.chat.id, "https://co.uk/")).toBeUndefined();
-  expect(await s.logins.before(s.chat.id, "https://github.io/")).toBeUndefined();
+  expect(await s.logins.before(s.chat.id, "https://co.uk/", "login")).toBeUndefined();
+  expect(await s.logins.before(s.chat.id, "https://github.io/", "login")).toBeUndefined();
   expect(s.card()).toBeUndefined();
   expect(s.logins.importFrom("co.uk", { browser: "chrome", profile: "Profile 4" })).rejects.toThrow("isn't a single site");
   expect(s.reads).toEqual([]);
 });
+
+test("an unreadable profile list explains the fallback once in the original conversation without blocking public pages", async () => {
+  const { mac, logins, chats, chat, notices } = setup({ discovery: true });
+  const w = chats.createWorker(chat.id, "Groceries");
+  mac.register("mac1", ["mac_cookie_profiles"], (event) => {
+    const { callId } = event as unknown as { callId: string };
+    queueMicrotask(() => mac.result("mac1", callId, { isError: true, text: "Mac access unavailable" }));
+  });
+  for (const path of ["store", "cart"]) expect(await logins.before(w.id, "https://shop.example/" + path, "login")).toBeUndefined();
+  expect(notices()).toHaveLength(1);
+  expect(notices()[0]).toContain("couldn’t check");
+  expect(notices()[0]).toContain("shop.example");
+});
+
+test("optional Mac access asks once across workers, keeps public pages open and respects dismissal", async () => {
+  const { macAccess, mac, logins, chats, chat, notices, told } = setup({ discovery: true });
+  const a = chats.createWorker(chat.id, "A");
+  const b = chats.createWorker(chat.id, "B");
+  mac.register("mac1", ["mac_cookie_profiles"], (event) => {
+    const { callId } = event as unknown as { callId: string };
+    queueMicrotask(() => mac.result("mac1", callId, { isError: true, needs: "full-disk-access", text: "localized" }));
+  });
+  const visit = () => Promise.all([logins.before(a.id, "https://a.example/", "login"), logins.before(b.id, "https://b.example/", "login")]);
+  expect(await visit()).toEqual([undefined, undefined]);
+  const cards = chats.openCardsIn(chat.id, ["mac_access"]);
+  expect(cards).toHaveLength(1);
+  expect(cards[0]!.card.access?.kind).toBe("full-disk-access");
+  expect(declineCard(chats, cards[0]!.message.id).note).toBeUndefined();
+  macAccess.close();
+  expect(notices()).toEqual([]);
+  for (let i = 0; i < 55; i++) chats.addMessage(chat.id, "agent", [{ type: "text", text: "…" }]);
+  await visit();
+  expect(chats.openCards("mac_access")).toHaveLength(0);
+  expect(notices().every((text) => text === "…")).toBe(true);
+  expect(told).toEqual([]);
+});
+
+test("public navigation never waits for optional setup, including simultaneous visits", async () => {
+  for (const discovery of [undefined, false, true]) {
+    const s = setup({ discovery, profiles: [profile("Default", [name("at-main")])] });
+    const results = await Promise.all(["/s?k=books", "/"].map((path) => s.logins.before(s.chat.id, "https://amazon.com" + path)));
+    expect(results).toEqual([undefined, undefined]);
+    expect(s.chats.openCardsIn(s.chat.id, ["site_login", "mac_access"])).toHaveLength(0);
+    expect(s.reads).toEqual([]);
+  }
+});
+
+test("late profile replies cannot publish after Stop", async () => {
+  const { macAccess, mac, chats, logins, chat } = setup({ discovery: true });
+  const w = chats.createWorker(chat.id, "Public page");
+  mac.register("mac1", ["mac_cookie_profiles"], (event) => {
+    const { callId } = event as unknown as { callId: string };
+    chats.endWorker(w.id);
+    queueMicrotask(() => mac.result("mac1", callId, { isError: true, needs: "full-disk-access", text: "unavailable" }));
+  });
+  await logins.before(w.id, "https://shop.example/", "login");
+  expect(chats.worker(w.id).endedAt).toBeDefined();
+  expect(chats.openCards("mac_access")).toHaveLength(0);
+  macAccess.close();
+});
+
+test("concurrent first login requests share one discovery card without holding public navigation", async () => {
+  const { logins, chats, chat } = setup();
+  const url = "https://shop.example/";
+  await Promise.all([logins.before(chat.id, url, "login"), logins.before(chat.id, url, "login")]);
+  expect(chats.openCards("site_login")).toHaveLength(1);
+  expect(await logins.before(chat.id, url)).toBeUndefined();
+});
+
+for (const discovery of [undefined, true]) {
+  test("a retry in flight respects dismissal of " + (discovery ? "the site" : "discovery"), async () => {
+    const s = setup({ discovery, profiles: [profile("Default", [name("at-main")])] });
+    const retry = () => s.logins.before(s.chat.id, "https://amazon.com/", "login");
+    await retry();
+    const pending = retry();
+    s.logins.onDeclined(declineCard(s.chats, s.card()!.m.id).message);
+    await pending;
+    expect(s.chats.openCardsIn(s.chat.id, ["site_login"])).toHaveLength(0);
+  });
+}

@@ -1,3 +1,4 @@
+import { RpcError } from "../core/errors.ts";
 import type { MemoryPageInfo } from "../protocol/models.ts";
 import { bulletChanges } from "./facts.ts";
 import { FORGET_COMMIT, type PageCommit, SETUP_COMMIT, type Wiki } from "./wiki.ts";
@@ -30,9 +31,12 @@ export class MemoryPage {
 
   async get(): Promise<MemoryPageInfo> {
     const [newest] = await this.wiki.pageHistory(this.name, 1);
-    const info: MemoryPageInfo = { text: this.text(), ...(newest ? { changedAt: newest.at } : {}) };
+    const info: MemoryPageInfo = { ...this.wiki.snapshot(this.name), ...(newest ? { changedAt: newest.at } : {}) };
     if (!this.byAgent(newest)) return info;
-    return { ...info, lastAgentChange: { at: newest.at, summary: summary(await this.wiki.pageChange(newest.hash, this.name)) } };
+    return {
+      ...info,
+      lastAgentChange: { revision: newest.hash, at: newest.at, summary: summary(await this.wiki.pageChange(newest.hash, this.name)) },
+    };
   }
 
   /** One line on what a commit changed in the page, or undefined when it didn't touch it. */
@@ -41,20 +45,30 @@ export class MemoryPage {
     return change.added.length || change.removed.length ? summary(change) : undefined;
   }
 
-  async set(text: string): Promise<MemoryPageInfo> {
-    await this.userWrite(text.endsWith("\n") ? text : `${text}\n`, this.userEdit);
+  async set(text: string, expected?: string, beforeWrite?: () => void): Promise<MemoryPageInfo> {
+    await this.retract(
+      await this.wiki.write(this.name, text.endsWith("\n") ? text : `${text}\n`, this.userEdit, () => {
+        beforeWrite?.();
+        if (expected !== undefined && this.wiki.snapshot(this.name).revision !== expected)
+          throw RpcError.conflict("This page changed since you opened it. Copy your draft and reopen the page to review the changes.");
+      }),
+    );
     return this.get();
   }
 
   /** Puts back the page as it was before the agent's latest change. Nothing to undo → unchanged. */
-  async undo(): Promise<MemoryPageInfo> {
-    const [newest] = await this.wiki.pageHistory(this.name, 1);
-    if (this.byAgent(newest)) await this.userWrite(await this.wiki.pageBefore(newest.hash, this.name), this.undoMessage);
+  async undo(revision?: string): Promise<MemoryPageInfo> {
+    await this.retract(
+      await this.wiki.undoPage(
+        this.name,
+        (commit) => this.byAgent(commit) && (revision === undefined || commit.hash === revision),
+        this.undoMessage,
+      ),
+    );
     return this.get();
   }
 
-  private async userWrite(text: string, message: string): Promise<void> {
-    const hash = await this.wiki.write(this.name, text, message);
+  private async retract(hash: string | undefined): Promise<void> {
     if (hash && this.removed) this.removed(this.name, bulletChanges(await this.wiki.pageChange(hash, this.name)).removed);
   }
 

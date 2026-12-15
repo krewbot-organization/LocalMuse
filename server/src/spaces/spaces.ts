@@ -96,7 +96,13 @@ export class Spaces {
   delete(name: string): void {
     this.need(name);
     rmSync(join(this.dir, name), { recursive: true, force: true });
-    this.events.publish({ type: "space.deleted", name });
+    this.fileDeleted(`spaces/${name}/index.html`);
+  }
+
+  /** Removing just the page through Files leaves the user's saved state intact. */
+  fileDeleted(path: string): void {
+    const name = /^spaces\/([^/]+)\/index\.html$/.exec(path)?.[1];
+    if (name && NAME.test(name) && !this.has(name)) this.events.publish({ type: "space.deleted", name });
   }
 
   private need(name: string) {

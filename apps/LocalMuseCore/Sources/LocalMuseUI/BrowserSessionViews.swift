@@ -70,6 +70,7 @@ struct BrowserSessionCard: View {
     /// The card's line: what it's doing while the reply works, "Done · …" after, else what it's on.
     private var subtitle: String {
         if let activity, !browser.takenOver { return activity }
+        if !browser.takenOver && !ChatView.hasPage(browser.url) { return "Preparing browser…" }
         return finished && !browser.takenOver ? "Done · \(status)" : status
     }
 
@@ -90,15 +91,20 @@ struct BrowserSessionCard: View {
             }
             .accessibilityElement(children: .combine)
             Button(action: openIt) {
-                BrowserThumbnail(session: session, browserId: browser.id)
-                    .overlay(alignment: .bottomTrailing) {
-                        Label("Open browser", systemImage: "arrow.up.left.and.arrow.down.right")
-                            .font(.callout.weight(.medium))
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(.regularMaterial, in: Capsule())
-                            .padding(10)
-                    }
-                    .contentShape(Rectangle())
+                if !browser.takenOver && !ChatView.hasPage(browser.url) {
+                    Label("Open browser", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.callout.weight(.medium))
+                } else {
+                    BrowserThumbnail(session: session, browserId: browser.id)
+                        .overlay(alignment: .bottomTrailing) {
+                            Label("Open browser", systemImage: "arrow.up.left.and.arrow.down.right")
+                                .font(.callout.weight(.medium))
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(.regularMaterial, in: Capsule())
+                                .padding(10)
+                        }
+                        .contentShape(Rectangle())
+                }
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Open browser, \(subtitle)")

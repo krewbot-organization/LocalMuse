@@ -51,3 +51,14 @@ describe("connector resilience", () => {
     expect(last).toContain("isn't answering right now; try again in a minute");
   }, 90_000);
 });
+
+test("an unreachable app shows the same retry guidance on add and in Settings", async () => {
+  const offline = startFakeConnector({ auth: false });
+  const url = offline.url;
+  offline.stop();
+  const { connector } = await t.host.call("connectors.add", { url, name: "Offline" });
+  expect(connector.status).toBe("error");
+  expect(connector.error).toBe("Couldn't connect just now. Try again in a moment.");
+  const { connectors } = await t.host.call("connectors.list", {});
+  expect(connectors.find((c) => c.id === connector.id)?.error).toBe(connector.error);
+}, 30_000);

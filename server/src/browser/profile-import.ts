@@ -95,7 +95,7 @@ export interface ProfileChoiceDeps {
   /** The assistant's browser data (Browsers' profileDir). */
   profileDir: string;
   engine: () => BrowserEngine;
-  tellAgent: (chatId: string, text: string, asker?: string) => void;
+  tellAgent: (chatId: string, text: string, asker?: string, messageId?: string) => void;
   /** Chrome's data on this machine; tests pass their own. */
   chromeData?: string;
 }
@@ -159,6 +159,7 @@ export class ProfileChoice {
         message.chatId,
         `The user chose their Chrome profile "${profile.name}". Open the browser now and carry on.`,
         this.d.chats.personOf(message.id),
+        message.id,
       );
       return message;
     });
@@ -189,6 +190,7 @@ export class ProfileChoice {
           ? `The user lets you use their Chrome profiles ${names.map((n) => `"${n}"`).join(", ")}: each site opens in the one signed in to it. Open the browser now and carry on.`
           : "The user prefers you work in one Chrome profile (the one Chrome is in; they can name another). Open the browser now and carry on.",
         this.d.chats.personOf(message.id),
+        message.id,
       );
       return message;
     });
@@ -228,6 +230,7 @@ export class ProfileChoice {
           ? "The user chose to start the browser fresh. Open it now and carry on."
           : `The user imported their Chrome profile "${chosen}": the browser has their logins and history. Open it now and carry on.`,
         this.d.chats.personOf(message.id),
+        message.id,
       );
       return message;
     });

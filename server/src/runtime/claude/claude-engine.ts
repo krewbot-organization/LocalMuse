@@ -145,7 +145,7 @@ export class ClaudeEngine implements ModelRuntime {
     return (await this.lives.get(chatId)?.stopWorker(taskId)) ?? false;
   }
 
-  async correctWorker(chatId: string, taskId: string, note: string): Promise<boolean> {
+  async correctWorker(chatId: string, taskId: string | undefined, note: string): Promise<boolean> {
     return this.lives.get(chatId)?.correctWorker(taskId, note) ?? false;
   }
 
@@ -353,6 +353,8 @@ const STOP_GRACE_MS = 5_000;
 
 /** One turn in a process: who it reports to, and what its stream has said so far. */
 class Turn {
+  /** A worker running in its own session can only consume these during this turn. */
+  readonly corrections: string[] = [];
   readonly done: Promise<TurnOutcome>;
   sink: TurnSink;
   /** A wake turn's, until a runner turn takes it (attach). */
@@ -556,7 +558,12 @@ class Live {
   /** Corrections waiting for a worker's next step, by task id: added to that step's result (hook context). */
   private corrections = new Map<string, string[]>();
 
-  correctWorker(taskId: string, note: string): boolean {
+  correctWorker(taskId: string | undefined, note: string): boolean {
+    if (taskId === undefined) {
+      if (!this.cur || this.cur.cancelled || this.cur.req.live?.workers) return false;
+      this.cur.corrections.push(note);
+      return true;
+    }
     if (!this.running.has(taskId)) return false;
     this.corrections.set(taskId, [...(this.corrections.get(taskId) ?? []), note]);
     return true;
@@ -565,9 +572,9 @@ class Live {
   /** A worker's waiting corrections, once: the step that takes them. */
   private correctionsFor(input: unknown): string | undefined {
     const id = (input as { agent_id?: string }).agent_id;
-    const notes = id ? this.corrections.get(id) : undefined;
-    if (!notes) return undefined;
-    this.corrections.delete(id!);
+    const notes = id ? this.corrections.get(id) : this.cur?.corrections.splice(0);
+    if (!notes?.length) return undefined;
+    if (id) this.corrections.delete(id);
     return notes.map(correctionText).join("\n\n");
   }
 

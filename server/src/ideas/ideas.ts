@@ -58,13 +58,10 @@ export type IdeaForPass = Idea & { basis?: string };
 /**
  * Ideas (docs/localmuse/ideas.md, alpha): personal ideas the daily pass writes, and the catalog that ships with the
  * server. Catalog ideas get a row only once the user acts on one. Retired and dismissed rows stay: the pass reads
- * them so it doesn't repeat itself. The instructions never leave the server; on Let's do it they reach the next
- * turn in the main chat as a note (takeAgentNotes), not as the user's own words.
+ * them so it doesn't repeat itself. The instructions never leave the server; on Let's do it they travel with the
+ * queued message as a separate note.
  */
 export class Ideas {
-  /** Started ideas' instructions waiting for the next turn in their chat. */
-  private pending = new Map<string, string[]>();
-
   constructor(
     private readonly db: Db,
     private readonly events: EventHub,
@@ -97,9 +94,8 @@ export class Ideas {
    * What the assistant is told when the user starts an idea: its instructions and the parts to do, the ones the
    * user unticked named so they're left out.
    */
-  brief(id: string, skipParts: number[] = []): string {
-    const idea = this.get(id);
-    const instructions = this.instructionsOf(id);
+  brief(idea: Idea, skipParts: number[] = []): string {
+    const instructions = this.instructionsOf(idea.id);
     for (const i of skipParts)
       if (!Number.isInteger(i) || i < 0 || i >= idea.parts.length) throw RpcError.invalidParams(`No part ${i} in this idea`);
     const skip = new Set(skipParts);
@@ -117,18 +113,6 @@ export class Ideas {
           ]
         : []),
     ].join("\n\n");
-  }
-
-  /** The note for the next turn in this chat: the idea's brief. */
-  queueBrief(chatId: string, brief: string): void {
-    this.pending.set(chatId, [...(this.pending.get(chatId) ?? []), brief]);
-  }
-
-  /** Briefs of ideas started in this chat since its last turn (the turn's context); taken once. */
-  takeAgentNotes(chatId: string): string[] {
-    const notes = this.pending.get(chatId) ?? [];
-    this.pending.delete(chatId);
-    return notes;
   }
 
   /** Let's do it: marks it started (a catalog idea gets its row). */

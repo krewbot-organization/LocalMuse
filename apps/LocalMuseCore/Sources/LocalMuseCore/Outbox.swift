@@ -224,11 +224,13 @@ extension Session {
     /// the same text.
     func outboxSaw(_ m: Message) {
         guard m.author == .user, let items = outbox[m.chatId] else { return }
-        let mine = m.clientMsgId.flatMap { id in items.firstIndex { $0.id == id } }
-        guard let i = mine ?? items.firstIndex(where: { $0.inFlight && $0.text == m.text }) else { return }
+        let match = items.first { item in
+            if let id = m.clientMsgId { return item.id == id }
+            return item.inFlight && item.text == m.text
+        }
+        guard let match else { return }
         usageSent(m)
-        let id = outbox[m.chatId]![i].id
-        discard(id, in: m.chatId)
+        discard(match.id, in: m.chatId)
     }
 
     // MARK: - unsent text across launches

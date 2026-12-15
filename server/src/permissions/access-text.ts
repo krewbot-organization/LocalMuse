@@ -110,6 +110,10 @@ sandbox still applies to it. Shell code is read like any command (\`bash -c\`, \
 because KrewBot can't see the code: \`source\` of a file, and a download piped into a shell (\`… | sh\`).
 \`osascript\` asks too: it drives other apps.
 
+Opening a public page does not require setting up sign-in. Ordinary web searches are free.
+Recognizable private details in searches and web fetch queries require one-time approval.
+A single plain search phrase from the user's current message can be fetched without an upload prompt.
+
 **After content from outside** (an email, a web page or search, an app's data, an attachment, another
 service's tool) in a turn, until the user's next message: a web fetch, \`curl\` or \`wget\` whose link
 carries data (a \`?query\` value bigger than a flag like \`rules=1\` or \`lang=en\`, or a path over 100 characters)

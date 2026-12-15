@@ -1,6 +1,9 @@
 // What a reply made (the `made` card, 2026-12-07): the Spaces it created or changed and the documents and images it
 // saved in the workspace, as Muse shows what it makes as cards in the chat. Taken before the turn and compared after
 // it, so a file a script wrote (a deck, a PDF) counts as much as one the Write tool did.
+import { resolve, relative } from "node:path";
+import type { Skills } from "../skills/skills.ts";
+import type { TurnSink } from "../runtime/types.ts";
 import type { LibraryItem, Space } from "../protocol/models.ts";
 import type { CardPart } from "./cards.ts";
 
@@ -78,4 +81,47 @@ function safe<T>(list: () => T[]): T[] {
   } catch {
     return [];
   }
+}
+
+/** A global before/after diff alone lets an unrelated reply claim another chat's work.
+ * Keep evidence local to each successful call. A shell script has no declared output
+ * paths, so limit its file observations to the duration of that call. */
+export function watchOutputs(cwd: string, skills: ReturnType<Skills["watchCreated"]>, src: MadeSources) {
+  const since = watchMade(src);
+  const outputs = new Set<string>();
+  const calls = new Map<string, () => void>();
+  return {
+    start(t: Parameters<TurnSink["toolStarted"]>[0]) {
+      const name = t.rawName.toLowerCase();
+      const input = (t.input ?? {}) as Record<string, unknown>;
+      const path = input.file_path ?? input.filePath ?? input.path;
+      if (typeof path === "string" && ["write", "edit", "multiedit"].includes(name)) {
+        const absolute = resolve(cwd, path);
+        calls.set(t.toolCallId, () => {
+          outputs.add("ws:" + relative(cwd, absolute));
+          if (name === "write") skills.wrote(absolute, input.content);
+        });
+      } else if (name.endsWith("space_save") && typeof input.name === "string") {
+        calls.set(t.toolCallId, () => {
+          outputs.add("space:" + input.name);
+        });
+      } else if (name === "bash" || name === "shell") {
+        const during = watchMade(src);
+        calls.set(t.toolCallId, () => {
+          for (const item of during()) if (item.libraryId) outputs.add(item.libraryId);
+        });
+      }
+    },
+    finish(t: Parameters<TurnSink["toolFinished"]>[0]) {
+      if (t.ok) calls.get(t.toolCallId)?.();
+      calls.delete(t.toolCallId);
+    },
+    cards(): CardPart[] {
+      const cards = skills.cards();
+      const made = since().filter((item) => outputs.has(item.space ? "space:" + item.space : (item.libraryId ?? "")));
+      if (made.length) cards.push({ type: "card", card: "made", made });
+      return cards;
+    },
+    close: skills.close,
+  };
 }

@@ -66,7 +66,11 @@ export function workerTools(chats: ChatStore, turns: () => TurnRunner) {
       handler: async (ctx, { worker, note }) => {
         const r = mine(ctx.chatId, worker);
         if (r.error) return { text: r.error, isError: true };
-        if (!(await turns().correctWorker(worker, note))) return { text: `"${r.w!.title}" ended before it could be told.`, isError: true };
+        if (!(await turns().correctWorker(worker, note)))
+          return {
+            text: `Could not deliver the correction to "${r.w!.title}". Check its current progress before trying again.`,
+            isError: true,
+          };
         return { text: `"${r.w!.title}" gets the correction at its next step.` };
       },
     }),

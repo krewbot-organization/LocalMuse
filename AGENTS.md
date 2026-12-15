@@ -15,7 +15,14 @@ read [install.md](install.md) instead.
 | `tailscale-helper/` | Go: the embedded Tailscale node (tsnet) the server and the Mac app use. |
 | `container/` | The Docker image (the headless server). |
 | `server/test/contract/` | The contract each interface's implementations pass (`<name>.contract.ts`), run against every implementation in the repo. |
-| `docs/localmuse/design.md` | The design. Sections are numbered (§1–§17); code comments cite them. |
+| `docs/localmuse/design.md` | The design. Keep numbered section references stable when extracting domain guides. |
+
+## Before changing behavior
+
+Follow the [behavior change process](verification/README.md#changing-behavior).
+For stateful changes, run the models before implementation. Use both scripted engines
+for shared behavior and a fresh independent QA agent for the frozen candidate.
+Report skipped checks and the exact candidate reviewed.
 
 ## Commands
 
@@ -52,7 +59,7 @@ bun run lint && bun run format:check && bun run typecheck
 - **Unfinished features ship as alpha** when the maintainers pick it: registered in
   `server/src/settings/features.ts`, off until `alpha.<id>` is on, and dormant while off (no UI, tools, prompt
   text or background work; data kept). Follow the checklist in `docs/localmuse/alpha-features.md`.
-- Update `docs/localmuse/design.md` when behaviour changes, in the section that covers it.
+- Update the relevant domain guide or numbered section when behaviour changes. Link new guides from `docs/localmuse/design.md`.
 
 ## Platforms and extension points
 

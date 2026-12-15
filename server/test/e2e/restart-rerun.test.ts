@@ -1,6 +1,3 @@
-// A hosted server's first turn after a boot crashed (2026-12-04): "Cannot access 'friendNotes' before initialization".
-// A worker the last run cut off is rerun while the server starts, and that turn asked for its notes before app.ts had
-// made the map that holds the friends' ones (Friends on: off, that map isn't read).
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,13 +11,25 @@ import { RESTARTED_TOLD_MS, RESUME_WITHIN_MS } from "../../src/turns/turn-runner
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
-test("a worker cut off by a restart is rerun by its chat's agent as the server starts", async () => {
+test("restart retires interactive workers and their requests without replaying or deleting their history", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "krewbot-rerun-")));
   try {
+    let saved: { active: string; queued: string; question: string; approval: number; grant: number };
     const first = await startTestServer({ onMac: false, home });
     try {
       await first.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
-      first.app.services.chats.createWorker(first.mainChatId, "Count");
+      const { chats, approvals } = first.app.services;
+      const active = chats.createWorker(first.mainChatId, "Count");
+      const queued = chats.createWorker(first.mainChatId, "Later", { waiting: true });
+      chats.addMessage(queued.id, "system", [{ type: "text", text: "Count later." }]);
+      const question = chats.addMessage(active.id, "system", [{ type: "card", card: "site_login" }]);
+      const approval = approvals.queue(active.id, "example", "example", "Continue counting");
+      // Crash between recording an answer and starting its turn.
+      const grant = approvals.queue(active.id, "example", "next", "Next step");
+      first.app.services.db.run("UPDATE approvals SET status = 'approved', decided_at = ? WHERE id = ?", [Date.now(), grant.id]);
+      expect(approvals.hasApproved(active.id, "next")).toBe(true);
+      expect(approvals.hasApproved(first.mainChatId, "next")).toBe(false);
+      saved = { grant: grant.id, active: active.id, queued: queued.id, question: question.id, approval: approval.id };
     } finally {
       await first.stop();
     }
@@ -28,7 +37,20 @@ test("a worker cut off by a restart is rerun by its chat's agent as the server s
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), alpha: { friends: true } }, null, 2));
     const t = await startTestServer({ onMac: false, home });
     try {
-      await until("the rerun turn", () => t.fake.mainRequests.some((r) => r.lastUser.includes('The worker "Count" was cut off')), 15_000);
+      const { chats, approvals } = t.app.services;
+      expect(chats.worker(saved.active).state).toBe("stopped");
+      expect(chats.worker(saved.queued).state).toBe("stopped");
+      expect(chats.briefOf(saved.queued)).toBe("Count later.");
+      expect(chats.waitingWorkers()).toHaveLength(0);
+      expect(chats.getMessage(saved.question).parts[0]).toMatchObject({ done: true });
+      await expect(t.host.call("cards.decline", { messageId: saved.question })).rejects.toThrow();
+      expect(approvals.get(saved.approval)).toMatchObject({ status: "expired", chatId: saved.active });
+      expect(approvals.get(saved.grant)).toMatchObject({ status: "expired", chatId: saved.active });
+      expect(approvals.hasApproved(saved.active, "next")).toBe(false);
+      expect(approvals.takeAgentNotes(t.mainChatId)).toEqual([]);
+      await t.app.services.turns.idle(t.mainChatId);
+      expect(t.fake.mainRequests).toHaveLength(0);
+      expect(t.fake.workerRequests).toHaveLength(0);
     } finally {
       await t.stop();
     }
@@ -214,7 +236,7 @@ test("queued live behind a running turn, each person's messages run as their own
     chats.setAsker = (id, asker) => (id === chatId && askers.push(asker), setAsker(id, asker));
     t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
     for (let n = 0; n < 4; n++) t.fake.enqueue(() => (owner.push(turns.ownerTurn(chatId)), { text: "ok" }));
-    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+    turns.send(chatId, "first");
     await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
     for (const [text, asker] of [
       ["owner 1", ""],
@@ -222,7 +244,7 @@ test("queued live behind a running turn, each person's messages run as their own
       ["owner 2", ""],
       ["guest 2", "guest-account"],
     ] as const)
-      turns.send(chatId, text, [], undefined, undefined, undefined, undefined, asker);
+      turns.send(chatId, text, { asker });
     await turns.idle(chatId);
     const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
     expect(asked.slice(-4)).toEqual(["owner 1", "guest 1", "owner 2", "guest 2"]);
@@ -257,7 +279,7 @@ test("a worker's result wakes the agent as its person's; several people's are an
     // result is kept (a restart before it's answered resumes it).
     const guests = start("guest-account", "Guest's");
     t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
-    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+    turns.send(chatId, "first");
     await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
     guests.end("completed", "done");
     await turns.idle(chatId);
@@ -320,9 +342,9 @@ test("a removed guest's queued messages are dropped; a note or wake that's no on
     ]) {
       env.guests = () => ["guest-account"];
       t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
-      turns.send(chatId, "the owner asks", [], undefined, undefined, undefined, undefined, "");
+      turns.send(chatId, "the owner asks");
       await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
-      turns.send(chatId, "the removed guest asks", [], undefined, undefined, undefined, undefined, "guest-account");
+      turns.send(chatId, "the removed guest asks", { asker: "guest-account" });
       queue();
       env.guests = () => [];
       await turns.idle(chatId);
@@ -349,9 +371,9 @@ test("a removed guest's batch puts back a note or wake that's no one's: it runs 
       req.lastUser.includes("A note for anyone's turn.") ? ((noteAsker = chats.askerOf(chatId)), { text: "ok" }) : undefined;
     // The guest's turn runs; their next message and a note of no one's wait behind it; then the guest is removed.
     t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
-    turns.send(chatId, "the guest asks", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chatId, "the guest asks", { asker: "guest-account" });
     await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
-    turns.send(chatId, "the guest asks again", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chatId, "the guest asks again", { asker: "guest-account" });
     turns.sendSystem(chatId, "A note for anyone's turn.", { hidden: true });
     env.guests = () => [];
     await turns.idle(chatId);
@@ -379,7 +401,7 @@ test("a guest's background command's result the agent hadn't answered yet surviv
       { tools: [{ name: "Bash", input: { command: "sleep 1; echo x", description: "Count", run_in_background: true } }] },
       { text: "Started it." },
     );
-    turns.send(chatId, "count in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chatId, "count in the background", { asker: "guest-account" });
     await turns.idle(chatId);
     // Its end wakes the agent, whose model call doesn't answer before a restart.
     t.fake.route = (req) => (req.lastUser.includes("<task-notification>") ? { hangMs: 20_000 } : undefined);
@@ -449,7 +471,7 @@ async function resultsChat(
       // The owner's turn, streaming.
       ownersTurn: () => {
         t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
-        turns.send(chatId, "go on", [], undefined, undefined, undefined, undefined, "");
+        turns.send(chatId, "go on");
         return t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
       },
       answeredFor: (what) => answered.filter((a) => a.text.includes(what)).map((a) => a.asker),
@@ -508,7 +530,7 @@ test("a background curl's result marks the reply it wakes; a local command's, in
         { text: "Started it." },
         { text: "It's done." },
       );
-      turns.send(chatId, "run it in the background", [], undefined, undefined, undefined, undefined, "");
+      turns.send(chatId, "run it in the background");
       await turns.idle(chatId);
       // A next message starts clean (the curl's start marked its own turn).
       approvals.newTurn(chatId);
@@ -567,10 +589,10 @@ test(
     resultsChat(async ({ t, chatId }) => {
       const { chats, turns } = t.app.services;
       t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 }, { text: "y".repeat(200), chunkDelayMs: 50 });
-      turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+      turns.send(chatId, "first");
       await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
       // The owner's next message, then a note of the guest's: the owner's turn runs first, its reply after the note.
-      turns.send(chatId, "second", [], undefined, undefined, undefined, undefined, "");
+      turns.send(chatId, "second");
       turns.sendSystem(chatId, "A note for the guest's turn.", { hidden: true, asker: "guest-account" });
       await until("the owner's second turn", () => t.fake.mainRequests.some((r) => r.lastUser.includes("second")), 15_000);
       const left = chats.unansweredMessages(chatId).find(({ message }) => textOf(message) === "A note for the guest's turn.");
@@ -673,7 +695,7 @@ test("a guest's go-ahead starts its minutes in the guest's turn; a removed guest
     expect(t.fake.mainRequests.length).toBe(before);
     expect(approvals.get(b.id)).toMatchObject({ status: "expired", expiredReason: "its person is no longer on this assistant" });
     // Nor a Try again on their expired card, nor a note of theirs queued before.
-    turns.retryApproval(approvals.get(b.id)!);
+    turns.retryApproval(approvals.get(b.id)!, "guest-account");
     turns.sendSystem(chatId, "A note for the guest's turn.", { hidden: true, asker: "guest-account" });
     await turns.idle(chatId);
     expect(t.fake.mainRequests.length).toBe(before);
@@ -716,7 +738,7 @@ test("only a resumed message is marked as sent before a restart: one that waited
     const { turns } = t.app.services;
     const chatId = (await t.host.call("chats.create", { title: "Waited" })).chat.id;
     t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 }, { text: "ok" });
-    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+    turns.send(chatId, "first");
     await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
     // A brief that waited (here: its message object, as old as one that waited for a slot for hours).
     const brief = turns.sendSystem(chatId, "The worker brief that waited.", { hidden: true });

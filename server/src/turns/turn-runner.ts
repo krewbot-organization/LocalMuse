@@ -6,13 +6,15 @@ import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
 import type { Approvals } from "../approvals/approvals.ts";
+import { retireWorkerCards, workerRequest } from "../chats/cards.ts";
 import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
+import { privateSearch, publicSearchLink } from "../permissions/search.ts";
 import { callKey, dataLinks, evaluate, readsUntrusted, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
 import { blockedMessage, sandboxHint } from "../permissions/access.ts";
-import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart } from "../protocol/models.ts";
+import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart, Worker } from "../protocol/models.ts";
 import type { EventHub } from "../core/events.ts";
 import type {
   BackgroundResult,
@@ -52,7 +54,7 @@ import type { Telemetry } from "../telemetry/telemetry.ts";
 import { traced, type TurnTraceInfo } from "../telemetry/turn-trace.ts";
 import { tokensOf, type TurnResult, type Usage } from "../telemetry/usage.ts";
 import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS } from "../memory/snapshot.ts";
-import type { MadeItem } from "../chats/made.ts";
+import type { watchOutputs } from "../chats/made.ts";
 
 const log = logger("turns");
 
@@ -96,12 +98,18 @@ export interface TurnEnvironment {
   keepOpenMs?(): number;
   /** How long scheduled results wait to go to a chat's agent together; default a minute. */
   resultWindowMs?(): number;
+  /** Once a new user message is saved, before its turn can read its notes. */
+  userMessageAccepted(chatId: string, asker: string, ideaBrief?: string): MessageNotes;
   /** Other things the agent should hear at the start of its next turn in a chat, by heading. */
   /**
    * `untrusted`: written by others (friends' assistants, websites, Ideas): on the stable context these go before the
    * person's words, KrewBot's own facts after. `asker`: whose turn it is.
    */
-  agentNotes?(chatId: string, asker?: string): Array<{ heading: string; notes: string[]; untrusted?: boolean }>;
+  agentNotes?(
+    chatId: string,
+    asker: string | undefined,
+    messages: MessageNotes[],
+  ): Array<{ heading: string; notes: string[]; untrusted?: boolean }>;
   /**
    * The guests' accounts here (hosted; undefined otherwise): nothing of one no longer here runs (a resumed or queued
    * message or note, a wake with their worker's result, an approval of theirs someone else approved).
@@ -121,16 +129,15 @@ export interface TurnEnvironment {
    * to the command's hosts without asking, and `remember` keeps an approved host for a secret with no site.
    */
   vault?: Pick<Vault, "rewrite" | "sendsTo" | "remember" | "problem">;
-  /** The skill folders that exist now; skills a turn adds get a "Created skill" card with Undo (design §15). */
-  skillNames?(): string[];
-  /** Notes the Spaces and workspace files now; the function it returns lists what changed since (the `made` card). */
-  watchMade?(): () => MadeItem[];
+  watchOutputs?(chatId: string): ReturnType<typeof watchOutputs>;
   /** Called after each reply, e.g. to commit the memory wiki. */
   afterTurn(chatTitle: string, chatId: string): Promise<void>;
   /** The model the engine ran a chat turn on (what Claude Code picks when no model is chosen). */
   engineModel?(engine: string, model: string): void;
   /** The chat has nothing more to run (its task is over for now): e.g. close its finished browsers. */
   chatIdle?(chatId: string): Promise<void>;
+  manualPage?(id: string): string | undefined;
+  closeWorkerPages?(id: string): Promise<void>;
   /** The user's time zone when a turn's messages name none (settings.json timeZone, else the apps' last). */
   timeZone?(): string;
   /** A user message came with the device's time zone (valid): remembered for the check-ins. */
@@ -166,9 +173,6 @@ interface Watched {
   /** A worker's: its own events only, never the process it shares. */
   cpu?: CpuReader;
 }
-
-/** Friends' cards (tools named friend_…): the friends service acts on them, never the agent (friends/answer.ts). */
-export const isFriendCard = (tool: string) => tool.startsWith("friend_");
 
 /** A turn with no chat transcript (design §11: the background check-in runs as a hidden session). */
 export interface HiddenTurn {
@@ -233,9 +237,23 @@ export interface HiddenTurnResult {
   code?: TurnFailureCode;
 }
 
+type UserMessageOptions = {
+  attachmentIds?: string[];
+  timeZone?: string;
+  clientMsgId?: string;
+  platform?: Platform;
+  via?: "call";
+  /** The sending device's account determines where Mac tools run (security #15). */
+  asker?: string;
+  idea?: { id: string; brief: string };
+};
+
+type MessageNotes = { skipped: string[]; handBacks: string[]; ideaBrief?: string };
+type SystemOptions = { hidden?: boolean; note?: string; asker?: string };
+
 /** `via: "call"`: said on a voice call (design §16), so the reply is spoken. */
 type MessageItem = (
-  | { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string }
+  | { kind: "user"; message: Message; timeZone?: string; via?: "call"; asker?: string; notes?: MessageNotes }
   | {
       kind: "system";
       message: Message;
@@ -244,6 +262,7 @@ type MessageItem = (
       asker?: string;
       /** A background task's result note, answered in a turn of its person's (what it read is from outside). */
       result?: true;
+      onReply?: (reply?: Message) => void;
     }
 ) & {
   /** Resumed after a restart (resumeQueued): one from before RESUME_WITHIN_MS reads as old. */
@@ -266,6 +285,9 @@ const RESULT_NOTE = /^The (worker|scheduled task|background command) "/;
 function personOf(i: QueueItem): string | undefined {
   return i.kind === "user" ? (i.asker ?? "") : i.asker;
 }
+
+const WORKER_LIFETIME = 6 * 60 * 60_000;
+const INPUT_WAIT = 30 * 60_000;
 
 /** How long an allowed worker start holds a slot before it starts (the engine says so within seconds). */
 const STARTING_MS = 60_000;
@@ -338,26 +360,16 @@ export class TurnRunner {
     private readonly mcp: McpEndpoint,
     private readonly env: TurnEnvironment,
   ) {
-    approvals.onDecision({
-      approved: (a) => this.approved(a),
-      rejected: () => {}, // told to the agent at the start of its next turn in that chat
+    events.subscribe((e) => {
+      if (e.type === "worker.deleted") this.clearDeadline(e.workerId);
+      if (e.type === "worker.upserted" && !e.worker.scheduleId && !this.shuttingDown) this.trackDeadline(e.worker);
     });
+    approvals.onDecision = (a, waiting) => this.approvalDecision(a, waiting);
   }
 
   /** A user message: store it and run (or queue) a turn. */
-  send(
-    chatId: string,
-    text: string,
-    attachmentIds: string[] = [],
-    timeZone?: string,
-    clientMsgId?: string,
-    platform?: Platform,
-    via?: "call",
-    /** The sending device's account (Account.macAccount): its turn's Mac tools run on that account's Mac (security #15). */
-    asker = "",
-    /** Sent by an idea's Let's do it (ideas.md): the message names it. */
-    ideaId?: string,
-  ): Message {
+  send(chatId: string, text: string, options: UserMessageOptions = {}): Message {
+    const { attachmentIds = [], timeZone, clientMsgId, platform, via, asker = "", idea } = options;
     if (this.frozen) throw RpcError.conflict(this.frozen);
     const parts: Part[] = [];
     for (const id of attachmentIds) {
@@ -366,29 +378,30 @@ export class TurnRunner {
     }
     if (text.trim()) parts.push({ type: "text", text });
     if (!parts.length) throw new Error("Empty message");
-    const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId, asker, ideaId);
+    const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId, asker, idea?.id, idea?.brief);
+    const notes = this.env.userMessageAccepted(chatId, asker, idea?.brief);
     if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
     if (platform) this.env.sawPlatform?.(platform, asker);
     // A person's message: an idle compaction of this chat under way stops (tried again later).
     this.idleCompactions.get(chatId)?.abort();
-    this.enqueue(chatId, { kind: "user", message, timeZone, asker, ...(via ? { via } : {}) });
+    this.enqueue(chatId, { kind: "user", message, timeZone, asker, via, notes });
     return message;
+  }
+
+  /** A batch can answer multiple notes. A dropped note has no reply, even if a later turn succeeds. */
+  systemReply(chatId: string, text: string, opts: SystemOptions = {}): Promise<Message | undefined> {
+    return new Promise((resolve) => this.sendSystem(chatId, text, opts, resolve));
   }
 
   /** A system message the agent should act on (approval results, schedules); `hidden` keeps it out of the chat. */
   /** `note`: said to the agent after the text, never shown in the chat. */
   /** `asker`: whose it is (security #15): it runs in a turn of that person's, on their Mac. */
-  sendSystem(chatId: string, text: string, opts: { hidden?: boolean; note?: string; asker?: string } = {}): Message {
+  sendSystem(chatId: string, text: string, opts: SystemOptions = {}, onReply?: (reply?: Message) => void): Message {
     const parts: Part[] = [{ type: "text", text }];
     const message = opts.hidden
       ? this.chats.addHiddenMessage(chatId, "system", parts, opts.asker)
       : this.chats.addMessage(chatId, "system", parts, "complete", undefined, opts.asker);
-    this.enqueue(chatId, {
-      kind: "system",
-      message,
-      ...(opts.note ? { note: opts.note } : {}),
-      ...(opts.asker !== undefined ? { asker: opts.asker } : {}),
-    });
+    this.enqueue(chatId, { kind: "system", message, note: opts.note, asker: opts.asker, onReply });
     return message;
   }
 
@@ -399,7 +412,7 @@ export class TurnRunner {
       // Waiting for its turn after a restart (resumeQueued): Stop drops what was resumed, and a stopped reply says
       // so (it answers what came before it, so a later restart doesn't resume it again).
       if (!this.resumeWaiting.delete(chatId)) return false;
-      this.queues.delete(chatId);
+      this.discardQueue(chatId);
       this.chats.setBusy(chatId, false);
       const stopped = this.chats.addMessage(chatId, "agent", [], "complete");
       this.chats.updateMessage({ ...stopped, error: STOPPED });
@@ -409,9 +422,15 @@ export class TurnRunner {
     return true;
   }
 
+  private discardQueue(chatId: string) {
+    for (const i of this.queues.get(chatId) ?? []) if (i.kind === "system") i.onReply?.();
+    this.queues.delete(chatId);
+    this.notifyIdle(chatId);
+  }
+
   /** Nothing of the chat runs any more (deleted, started fresh, a worker stopped): its queue goes too. */
   private drop(chatId: string): boolean {
-    this.queues.delete(chatId);
+    this.discardQueue(chatId);
     // Waiting to resume: it just goes (no stopped reply: that's the person's Stop).
     if (this.resumeWaiting.delete(chatId)) this.chats.setBusy(chatId, false);
     return this.cancel(chatId);
@@ -458,8 +477,12 @@ export class TurnRunner {
   /** The Mac woke: the workers its sleep stopped are rerun from their briefs; nothing in the chat. */
   awake(): void {
     const ids = [...this.slept];
+    for (const id of this.deadlines.keys()) this.expireWorker(id);
     this.slept.clear();
-    this.rerun(ids, "the Mac slept");
+    this.rerun(
+      ids.filter((id) => this.chats.exists(id) && this.chats.worker(id).state === "running"),
+      "the Mac slept",
+    );
   }
 
   /** The chat's open process's token: kept while it's open, with this turn's time zone and id. */
@@ -540,7 +563,7 @@ export class TurnRunner {
     for (const chatId of this.chats.chatsByActivity()) {
       // Each of the person's runs as its sender (security #15); one sent before senders were kept, as the chat's
       // last, but only with no guests here. Null: it can't run (that, with guests; or a guest no longer here).
-      const left = this.chats.unansweredMessages(chatId).map(({ message, sender, askedAgain }) => {
+      const left = this.chats.unansweredMessages(chatId).map(({ message, sender, askedAgain, ideaBrief }) => {
         // KrewBot's note: its person's (one of no one's, as today's chat); a removed guest's doesn't run.
         const asker =
           sender === undefined
@@ -552,7 +575,7 @@ export class TurnRunner {
             : sender === "" || guests.includes(sender)
               ? sender
               : null;
-        return { message, asker, askedAgain };
+        return { message, asker, askedAgain, ideaBrief };
       });
       if (!left.length) continue;
       type Left = (typeof left)[number];
@@ -572,9 +595,15 @@ export class TurnRunner {
       }
       const items: QueueItem[] = left
         .filter((l) => (l.message.author === "user" ? runs(l) : recent(l) && l.asker !== null))
-        .map(({ message, asker }) =>
+        .map(({ message, asker, ideaBrief }) =>
           message.author === "user"
-            ? { kind: "user", message, asker: asker ?? "", resumed: true }
+            ? {
+                kind: "user",
+                message,
+                asker: asker ?? "",
+                resumed: true,
+                ...(ideaBrief ? { notes: { skipped: [], handBacks: [], ideaBrief } } : {}),
+              }
             : { kind: "system", message, ...(typeof asker === "string" ? { asker } : {}), resumed: true },
         );
       if (!items.length) continue;
@@ -601,10 +630,9 @@ export class TurnRunner {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
-    for (const [chatId, ctl] of this.running) {
-      this.queues.delete(chatId);
-      ctl.abort();
-    }
+    for (const id of this.deadlines.keys()) this.clearDeadline(id);
+    for (const id of this.queues.keys()) this.discardQueue(id);
+    for (const ctl of this.running.values()) ctl.abort();
     await Promise.all([...this.running.keys()].map((id) => this.idle(id)));
     this.env.runtime()?.closeAll?.();
   }
@@ -821,48 +849,62 @@ export class TurnRunner {
     };
   }
 
-  private approved(a: Approval) {
-    // A friend's answer, a wider sharing or a friend's proposal: the friends service acts on it (friends.md).
-    if (isFriendCard(a.tool)) return;
-    // A removed guest's: nothing runs as them any more (as resumeQueued drops their messages).
-    if (this.gone(this.approvals.askerOf(a.id))) return void this.approvals.drop(a.id, GONE_REASON);
-    // The approval card already shows the decision: this note is for the agent only. A worker's goes to its
-    // chat's agent: the worker has moved on, and was told not to wait. Except a checkout: a running worker
-    // waits on it and pays itself; an ended one's is finished by the chat's agent.
-    const parent = this.chats.exists(a.chatId) ? this.chats.parentOf(a.chatId) : undefined;
-    if (parent && a.kind === "purchase") {
-      if (this.chats.worker(a.chatId).state !== "running") this.checkoutLeft(parent, a);
+  private approvalDecision(a: Approval, waiting: boolean) {
+    if (!this.chats.exists(a.chatId)) return;
+    const asker = this.approvals.askerOf(a.id);
+    if (this.gone(asker)) {
+      if (a.status === "approved") this.approvals.drop(a.id, GONE_REASON);
       return;
     }
-    this.sendSystem(
-      parent ?? a.chatId,
-      `#${a.id} approved, do it now: ${a.action}. Do exactly that if the task still needs it; if you have since got there another way, don't redo it, and say so in one line.`,
-      { hidden: true, asker: this.approvals.askerOf(a.id) },
-    );
+    const parent = a.parentChatId;
+    const text =
+      a.status === "approved"
+        ? `#${a.id} approved, do it now: ${a.action}. Only perform the exact action once if still needed. Check the original page for browser actions.`
+        : `#${a.id} rejected. Do not retry this action. Continue independent work.`;
+    if (parent && !this.chats.worker(a.chatId).scheduleId) {
+      // A tool waiting on this exact decision already has its own continuation.
+      if (!waiting) this.replyToWorker(a.chatId, text);
+    } else if (a.status === "approved") this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker });
   }
 
-  /**
-   * The user tapped Try again on a card that expired because its page closed: a new turn asks the agent to redo
-   * that step (a worker's goes to its chat's agent, as an approval does).
-   */
-  retryApproval(a: Approval) {
-    const parent = this.chats.exists(a.chatId) ? this.chats.parentOf(a.chatId) : undefined;
-    this.sendSystem(
-      parent ?? a.chatId,
-      `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`,
-      { hidden: true, asker: this.approvals.askerOf(a.id) },
-    );
+  /** A closed page never authorizes its replacement. Retry requests a new review. */
+  retryApproval(a: Approval, asker: string) {
+    const parent = a.parentChatId;
+    const text = `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
+    if (parent && !this.chats.worker(a.chatId).scheduleId) {
+      this.checkWorkerAnswer(a.chatId, undefined, asker);
+      this.replyToWorker(a.chatId, text, `approval-${a.id}`);
+      return;
+    }
+    this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker: this.approvals.askerOf(a.id) });
   }
 
-  /** An ended worker's approved checkout: its chat's agent finishes it in its own browser. */
-  private checkoutLeft(chatId: string, a: Approval) {
-    const title = this.chats.worker(a.chatId).title;
-    this.sendSystem(
-      chatId,
-      `#${a.id} approved: the user said yes to the checkout of the worker "${title}", which ended before paying:\n${a.action}\n` +
-        "Finish it in your own browser (same profile: its login, and a signed-in site's cart). Pay only if the order matches what was approved; if anything differs (items, total), ask in the chat instead.",
-      { hidden: true, asker: this.approvals.askerOf(a.id) },
-    );
+  /** The original request identifies the owning chat. A terminal worker cannot be revived. */
+  cardAnswered(chatId: string, text: string, asker?: string, id?: string) {
+    if (!this.chats.exists(chatId)) return;
+    if (id && this.chats.parentOf(chatId) && !this.chats.worker(chatId).scheduleId) {
+      this.replyToWorker(chatId, text);
+      return;
+    }
+    this.sendSystem(chatId, text, { hidden: true, asker });
+  }
+
+  handBackWorker(id: string, page: string, note: string) {
+    const w = this.chats.worker(id);
+    const text = note + " Take a fresh snapshot before continuing.";
+    const q = w.question;
+    // Only a live subagent owns an engine task. A resumed worker may finish its reply
+    // without another tool step, so it must receive returns through the continuation queue.
+    if (!q && w.state === "running" && this.chats.taskOf(id)) {
+      void this.correctWorker(id, text)
+        .catch(() => false)
+        .then((accepted) => {
+          if (!accepted) this.replyToWorker(id, text, `page-${page}`);
+        });
+      return;
+    }
+    const card = q?.kind === "card" && this.chats.getMessage(q.id).parts.some((p) => p.type === "card" && p.browser?.id === page);
+    this.replyToWorker(id, text, card ? q.id : `page-${page}`);
   }
 
   /** A removed guest's account (hosted): nothing runs as them any more. */
@@ -873,6 +915,7 @@ export class TurnRunner {
 
   /** `first`: ahead of what's queued (a wake: the reply it takes is already coming). */
   private enqueue(chatId: string, item: QueueItem, first = false) {
+    if (this.shuttingDown && item.kind === "system") return item.onReply?.();
     const q = this.queues.get(chatId) ?? [];
     if (first) q.splice(q.findIndex((i) => i.kind !== "wake") === -1 ? q.length : q.findIndex((i) => i.kind !== "wake"), 0, item);
     else q.push(item);
@@ -914,6 +957,11 @@ export class TurnRunner {
     } finally {
       release();
     }
+    this.notifyIdle(chatId);
+  }
+
+  private notifyIdle(chatId: string) {
+    if (this.running.has(chatId)) return;
     // Idle only now, so whoever waits for it sees the machine free too.
     for (const r of this.idleWaiters.get(chatId) ?? []) r();
     this.idleWaiters.delete(chatId);
@@ -937,6 +985,7 @@ export class TurnRunner {
       if (gone && !split) {
         q.unshift(...batch.filter((i) => personOf(i) === undefined));
         batch = batch.filter((i) => personOf(i) !== undefined);
+        for (const i of batch) if (i.kind === "system") i.onReply?.();
         if (!batch.some((i) => i.kind === "wake")) continue;
       }
       const items = gone ? [] : batch.filter((i): i is MessageItem => i.kind !== "wake");
@@ -949,8 +998,9 @@ export class TurnRunner {
       const ctl = new AbortController();
       this.running.set(chatId, ctl);
       this.chats.setBusy(chatId, true);
+      let reply: Message | undefined;
       try {
-        if (items.length) await this.runTurn(chatId, items, ctl.signal);
+        if (items.length) reply = await this.runTurn(chatId, items, ctl.signal);
         else
           await this.runWake(
             chatId,
@@ -962,6 +1012,7 @@ export class TurnRunner {
       } catch (err) {
         log.error("turn crashed", { chatId, error: String(err) });
       } finally {
+        for (const i of items) if (i.kind === "system") i.onReply?.(reply);
         this.running.delete(chatId);
         this.stopNotes.delete(chatId);
         this.chats.setBusy(chatId, false);
@@ -1049,7 +1100,7 @@ export class TurnRunner {
     this.startingWorkers.shift();
     const worker = this.chats.createWorker(chatId, w.title, { taskId: w.taskId, ...(w.person !== undefined ? { asker: w.person } : {}) });
     // Its brief may carry what its chat read from outside; its report carries what it read (end).
-    if (this.approvals.afterUntrusted(chatId)) this.approvals.readUntrusted(worker.id);
+    this.approvals.inheritTurn(chatId, worker.id);
     // The brief is its first message.
     this.chats.addMessage(worker.id, "system", [{ type: "text", text: w.brief }]);
     const stream = new ReplyStream(this.chats.addMessage(worker.id, "agent", [], "streaming"), this.chats, this.events, this.mcp);
@@ -1090,6 +1141,11 @@ export class TurnRunner {
         if (status === "completed") stream.finish("complete");
         else if (status === "stopped") stream.finish("complete", STOPPED);
         else stream.finish("error", summary || "The worker failed");
+        if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
+        // A worker's run is a turn of its own (Usage ripple); its browsers close with it.
+        this.env.usage?.turn(engine, status === "completed" ? "complete" : status, (Date.now() - started) / 1000);
+        void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
+        if (status === "completed" && this.pauseForInput(worker.id)) return;
         const ended = this.chats.endWorker(worker.id);
         const asker = this.chats.askerOf(worker.id);
         // Its result reaches the chat's agent in its process only: it wakes the agent (woke, as this person), or goes
@@ -1113,34 +1169,23 @@ export class TurnRunner {
           asker,
         );
         this.keepResult(chatId, w.taskId, kept, asker);
-        if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
         this.fillSlots();
-        // A checkout approved while it ran that it didn't pay: its chat's agent finishes it.
-        for (const a of this.approvals.list())
-          if (a.chatId === worker.id && a.status === "approved" && a.kind === "purchase") this.checkoutLeft(worker.chatId, a);
-        // A worker's run is a turn of its own (Usage ripple); its browsers close with it.
-        this.env.usage?.turn(engine, status === "completed" ? "complete" : status, (Date.now() - started) / 1000);
-        void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
       },
     };
   }
 
   /**
-   * Workers cut off before their end (a restart, their process closed under them): the chat's agent
-   * reruns each from its brief, told what was approved while it ran. The old worker goes, its approvals
-   * to its chat; the user sees nothing. Not while shutting down: the next start reruns them.
+   * Workers cut off before their end (sleep or process loss within this server session): the chat's agent
+   * reruns each from its brief, told what was approved while it ran. The old worker and its grants end; the user sees nothing. A server restart closes them instead.
    */
-  rerun(workerIds: string[], why: string): void {
+  private rerun(workerIds: string[], why: string): void {
     if (this.shuttingDown) return;
     for (const id of workerIds) {
       if (!this.chats.exists(id)) continue; // its chat was deleted
       const w = this.chats.worker(id);
       const brief = this.chats.briefOf(id);
       const asker = this.chats.askerOf(id);
-      const approved = this.approvals
-        .moveChat(id, w.chatId)
-        .filter((a) => a.status === "approved" || a.status === "used")
-        .map((a) => `- #${a.id}: ${a.action}`);
+      const approved = this.approvals.retireWorker(id, "The worker was interrupted");
       this.chats.delete(id);
       this.sendSystem(
         w.chatId,
@@ -1186,10 +1231,7 @@ export class TurnRunner {
       this.running.delete(chatId);
       // What came meanwhile runs now.
       if (this.queues.get(chatId)?.length) void this.drain(chatId);
-      else {
-        for (const r of this.idleWaiters.get(chatId) ?? []) r();
-        this.idleWaiters.delete(chatId);
-      }
+      else this.notifyIdle(chatId);
     }
   }
 
@@ -1241,43 +1283,123 @@ export class TurnRunner {
     this.env.runtime()?.closeChat?.(chatId);
   }
 
+  private readonly deadlines = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
+  private readonly continuations = new Map<string, string[]>();
+
+  private trackDeadline(w: Worker) {
+    if (w.endedAt !== undefined) return this.clearDeadline(w.id);
+    const at = w.question?.expiresAt ?? w.startedAt + WORKER_LIFETIME;
+    const previous = this.deadlines.get(w.id);
+    if (previous?.at === at) return;
+    clearTimeout(previous?.timer);
+    const timer = setTimeout(() => this.expireWorker(w.id), Math.max(0, at - Date.now()));
+    this.deadlines.set(w.id, { at, timer });
+  }
+
+  private clearDeadline(id: string) {
+    clearTimeout(this.deadlines.get(id)?.timer);
+    this.deadlines.delete(id);
+    this.continuations.delete(id);
+  }
+
+  private pauseForInput(id: string): boolean {
+    const w = this.chats.worker(id);
+    if (w.scheduleId || w.endedAt !== undefined || this.shuttingDown) return false;
+    if (this.continuations.has(id)) {
+      this.chats.queueContinuation(id);
+      this.fillSlots();
+      return true;
+    }
+    const message = workerRequest(this.chats, id);
+    const approval = this.approvals.pendingForWorker(id);
+    const page = this.env.manualPage?.(id);
+    if (!message && !approval && !page) return false;
+    const questionId = message?.id ?? (approval ? `approval-${approval.id}` : `page-${page}`);
+    const expiresAt = Math.min(
+      (message?.createdAt ?? approval?.createdAt ?? Date.now()) + INPUT_WAIT,
+      w.startedAt + WORKER_LIFETIME,
+      approval?.expiresAt ?? Infinity,
+    );
+    this.chats.pauseWorker(id, { id: questionId, kind: message ? "card" : approval ? "approval" : "page", expiresAt });
+    this.fillSlots();
+    return true;
+  }
+
+  private expireWorker(id: string): boolean {
+    const deadline = this.deadlines.get(id);
+    if (!deadline || Date.now() < deadline.at) return false;
+    void this.stopWorker(id).catch((error) => log.warn("worker expiry failed", { id, error: String(error) }));
+    return true;
+  }
+
+  checkWorkerAnswer(id: string, questionId: string | undefined, asker: string) {
+    const w = this.chats.worker(id);
+    if (w.scheduleId) return;
+    if (this.gone(asker) || this.chats.askerOf(id) !== asker)
+      throw RpcError.forbidden("Only the person who requested this work can answer");
+    if (w.endedAt !== undefined || (questionId && w.question?.id !== questionId))
+      throw RpcError.conflict("This question is no longer available");
+    if (this.expireWorker(id)) throw RpcError.conflict("This question expired");
+  }
+
+  /** Keep every answer. A different page's return cannot answer the question currently on screen. */
+  private replyToWorker(id: string, text: string, questionId?: string) {
+    if (!this.deadlines.has(id) || this.expireWorker(id)) return;
+    this.continuations.set(id, [...(this.continuations.get(id) ?? []), text]);
+    const waiting = this.chats.worker(id).question;
+    if (waiting && (!questionId || questionId === waiting.id)) {
+      this.chats.queueContinuation(id);
+      this.fillSlots();
+    }
+  }
+
   /** Chats' worker slots in use and how many there are: one of workers.max is kept for scheduled tasks. */
   private chatSlots(): { used: number; max: number } {
     // Starts allowed but not started yet count too: two in a row can't both take the last slot.
     this.startingWorkers = this.startingWorkers.filter((at) => Date.now() - at < STARTING_MS);
-    const used = this.chats.unendedWorkers().filter((w) => !w.scheduleId).length + this.startingWorkers.length;
+    const used = this.chats.unendedWorkers().filter((w) => !w.scheduleId && !w.question).length + this.startingWorkers.length;
     return { used, max: Math.max(1, (this.env.maxWorkers?.() ?? 4) - 1) };
   }
 
-  /** Slots are free (a worker ended, or KrewBot started): the oldest waiting workers start, by themselves. */
+  /** Slots are free (a worker ended): the oldest waiting workers start, by themselves. */
   fillSlots(): void {
     if (this.shuttingDown) return;
     for (const w of this.chats.waitingWorkers()) {
+      if (this.expireWorker(w.id)) continue;
       const { used, max } = this.chatSlots();
       if (used >= max) return;
       void this.runWaiting(w.id).catch((err) => log.warn("a waiting worker failed to run", { workerId: w.id, error: String(err) }));
     }
   }
 
-  /**
-   * A worker that waited for its slot runs as its own engine session, as a scheduled run does, from
-   * its brief, under the same id; its report goes to the chat's agent, as any worker's result does.
-   */
-  private async runWaiting(id: string): Promise<void> {
-    const w = this.chats.startWaiting(id);
-    const [brief] = this.chats.listMessages(id, { limit: 1 }).messages;
-    if (brief) this.enqueue(id, { kind: "system", message: brief });
+  /** Scheduled and waiting workers own a session. Finish it even if the parent no longer needs the report. */
+  private async finishWorkerSession(id: string, reply: Message | undefined, interactive = false) {
     await this.idle(id);
     this.env.runtime()?.closeChat?.(id);
-    if (!this.chats.exists(id)) return this.fillSlots(); // deleted meanwhile
-    const ended = this.chats.endWorker(id);
+    if (!this.chats.exists(id)) return;
+    if (interactive && reply?.status === "complete" && !reply.error && this.pauseForInput(id)) return;
+    return { ended: this.chats.endWorker(id), text: reply ? textOf(reply) || reply.error || "" : "" };
+  }
+
+  private async runWaiting(id: string): Promise<void> {
+    const asker = this.chats.askerOf(id);
+    if (this.gone(asker)) {
+      this.chats.endStopped(id);
+      return;
+    }
+    const w = this.chats.startWaiting(id);
+    const answers = this.continuations.get(id);
+    const brief = answers
+      ? this.chats.addHiddenMessage(id, "system", [{ type: "text", text: answers.join("\n") }], asker)
+      : this.chats.listMessages(id, { limit: 1 }).messages[0];
+    this.continuations.delete(id);
+    const reply =
+      brief && (await new Promise<Message | undefined>((onReply) => this.enqueue(id, { kind: "system", message: brief, onReply })));
+    const run = await this.finishWorkerSession(id, reply, true);
     this.fillSlots();
-    if (!this.chats.exists(w.chatId)) return;
-    const last = this.chats
-      .listMessages(id, { limit: 5 })
-      .messages.filter((m) => m.author === "agent")
-      .pop();
-    const report = last ? textOf(last) || last.error || "" : "";
+    if (!run || !this.chats.exists(w.chatId)) return;
+    const { ended, text: report } = run;
+    if (this.approvals.afterUntrusted(id)) this.approvals.readUntrusted(w.chatId);
     this.sendSystem(
       w.chatId,
       ended.state === "done"
@@ -1291,33 +1413,29 @@ export class TurnRunner {
   async stopWorker(workerId: string): Promise<void> {
     const w = this.chats.worker(workerId);
     const taskId = this.chats.taskOf(workerId);
-    // One still waiting for its slot just goes.
-    if (w.state === "waiting") {
-      this.chats.delete(workerId);
+    if (!w.scheduleId && !w.endedAt) {
+      retireWorkerCards(this.chats, workerId);
+      this.approvals.retireWorker(workerId, "The worker stopped");
+      void this.env.closeWorkerPages?.(workerId).catch((err) => log.warn("worker pages could not close", { workerId, error: String(err) }));
+    }
+    if (w.question || w.state === "waiting") {
+      this.chats.endStopped(workerId);
       return;
     }
     if (w.state !== "running") return;
-    // Its cards go with it.
-    this.approvals.expire("the worker was stopped", () => true, workerId);
+    if (w.scheduleId) this.approvals.expire("the worker was stopped", () => true, workerId);
     if (this.slept.delete(workerId)) {
-      this.chats.endWorker(workerId); // held for the sleep: it just ends
+      this.chats.endStopped(workerId); // held for the sleep: it just ends
       return;
     }
     // Its own session (a scheduled run; one that waited for its slot): its turn is cancelled, and
     // what ran it ends it.
     if (w.scheduleId || !taskId) {
-      if (!this.drop(workerId)) this.endStopped(workerId);
+      if (!this.drop(workerId)) this.chats.endStopped(workerId);
       return;
     }
     // One its engine no longer runs (cut off meanwhile) just ends here.
-    if (!(await this.env.runtime()?.stopWorker?.(w.chatId, taskId))) this.endStopped(workerId);
-  }
-
-  /** Ended by Stop with nothing running it: it reads Stopped, not Done. */
-  private endStopped(workerId: string) {
-    const m = this.chats.addMessage(workerId, "agent", [], "complete");
-    this.chats.updateMessage({ ...m, error: STOPPED });
-    this.chats.endWorker(workerId);
+    if (!(await this.env.runtime()?.stopWorker?.(w.chatId, taskId))) this.chats.endStopped(workerId);
   }
 
   /**
@@ -1327,100 +1445,66 @@ export class TurnRunner {
   async correctWorker(workerId: string, note: string): Promise<boolean> {
     const w = this.chats.worker(workerId);
     const taskId = this.chats.taskOf(workerId);
-    if (w.state !== "running" || !taskId || this.slept.has(workerId)) return false;
-    if (!(await this.env.runtime()?.correctWorker?.(w.chatId, taskId, note))) return false;
+    if (w.state !== "running" || w.question || w.scheduleId || this.slept.has(workerId)) return false;
+    if (!(await this.env.runtime()?.correctWorker?.(taskId ? w.chatId : workerId, taskId, note))) return false;
     this.chats.addMessage(workerId, "system", [{ type: "text", text: `Correction: ${note}` }]);
     return true;
   }
 
-  /**
-   * A scheduled task's run as its own engine session: a worker of the chat, the task's prompt its brief
-   * and first message. It doesn't open the chat's process; its own closes when it ends, and its result goes to
-   * the chat's agent. Resolves once that agent has answered it.
-   */
-  async runScheduled(
-    chatId: string,
-    scheduleId: string,
-    title: string,
-    brief: string,
-    first = false,
-  ): Promise<{ result: string; told: Promise<void> }> {
+  /** A scheduled worker can finish after its task was changed or deleted. Defer schedule effects until acceptance. */
+  async runScheduled(chatId: string, scheduleId: string, title: string, brief: string, first: boolean) {
     const worker = this.chats.createWorker(chatId, title, { scheduleId });
-    // The hidden app tools its last run used are listed again, and those it uses remembered (design §15).
-    this.mcp.scheduleRunStarted(scheduleId, worker.id);
     const asker = this.chats.askerOf(worker.id);
-    this.sendSystem(worker.id, `${brief}\n\n${RUN_ENDING}`, { asker });
-    try {
-      await this.idle(worker.id);
-    } finally {
-      this.mcp.scheduleRunEnded(scheduleId, worker.id);
-    }
-    this.env.runtime()?.closeChat?.(worker.id);
-    const told = Promise.resolve();
-    if (!this.chats.exists(worker.id)) return { result: "deleted", told }; // deleted meanwhile
-    this.chats.endWorker(worker.id);
-    const ended = this.chats.worker(worker.id);
-    const last = this.chats
-      .listMessages(worker.id, { limit: 5 })
-      .messages.filter((m) => m.author === "agent")
-      .pop();
-    const text = last ? textOf(last) || last.error || "" : "";
+    const remember = this.mcp.scheduleRunStarted(scheduleId, worker.id);
+    const reply = await this.systemReply(worker.id, `${brief}\n\n${RUN_ENDING}`, { asker }).finally(() =>
+      this.mcp.scheduleRunEnded(worker.id),
+    );
+    const run = await this.finishWorkerSession(worker.id, reply);
+    if (!run) return { result: "deleted" };
+    const { ended, text } = run;
     const report = text.replace(/^\s*(result|tell the user):.*$/gim, "").trim();
     const result = ended.result ?? "done"; // the same as its Schedules row (chat-store runResult)
-    // Quiet when a success says so (nothing found and nothing for the user to do): it then shows in its Schedules row and its chat only.
-    // Never the first run (#21): the user sees what a new or changed task does.
-    if (!first && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text)) return { result, told };
-    if (!this.chats.exists(chatId)) return { result, told };
-    // Its result carries what it read from outside.
-    if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
+    // The first run after setup or an edit always reports, even for a quiet success (#21).
+    const quiet = !first && ended.state === "done" && /^\s*tell the user:\s*no\b/im.test(text);
+    const note =
+      ended.state === "done"
+        ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}. Its result:\n${report}`
+        : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`;
     return {
       result,
-      told: this.tell(
-        chatId,
-        asker,
-        title,
-        ended.state === "done"
-          ? `The scheduled task "${title}" finished (its run opens from its Schedules row)${first ? "; its first run since it was set up or changed, so tell the user how it went" : ""}. Its result:\n${report}`
-          : `The scheduled task "${title}" ${ended.state === "stopped" ? "was stopped" : `failed: ${report || "an error"}`}.`,
-      ),
+      accept: () => {
+        remember?.();
+        if (quiet || !this.chats.exists(chatId)) return;
+        this.chats.queueReport(worker.id, chatId, asker, title, note, !!this.approvals.afterUntrusted(worker.id));
+        return this.tell(chatId, asker);
+      },
     };
   }
 
-  /** Scheduled results waiting to reach a chat's agent: those landing within the window go together. */
-  /** By chat and person: one person's results per batch (security #15). */
-  private tells = new Map<string, { titles: string[]; notes: string[]; done: Promise<void> }>();
+  /** The database owns pending reports. Only the batching timer is local to this process. */
+  private tells = new Map<string, Promise<void>>();
 
-  /** Settles once the chat's agent has answered the batch this result joins, and its alert is out. */
-  private tell(chatId: string, asker: string, title: string, note: string): Promise<void> {
+  async resumeReports() {
+    await Promise.all(this.chats.pendingReports().map(({ chatId, asker }) => this.tell(chatId, asker)));
+  }
+
+  private tell(chatId: string, asker: string): Promise<void> {
     const key = `${chatId} ${asker}`;
     const pending = this.tells.get(key);
-    if (pending) {
-      pending.titles.push(title);
-      pending.notes.push(note);
-      return pending.done;
-    }
-    const batch = { titles: [title], notes: [note], done: Promise.resolve() };
-    batch.done = Bun.sleep(this.env.resultWindowMs?.() ?? RESULT_WINDOW_MS)
+    if (pending) return pending;
+    const done = Bun.sleep(this.env.resultWindowMs?.() ?? RESULT_WINDOW_MS)
       .then(async () => {
         this.tells.delete(key);
-        if (!this.chats.exists(chatId)) return;
+        if (this.shuttingDown || !this.chats.exists(chatId)) return;
+        const batch = this.chats.takeReports(chatId, asker, this.gone(asker));
+        if (!batch) return;
+        if (batch.untrusted) this.approvals.readUntrusted(chatId);
         const wasOpen = [...this.open.keys()].some((k) => k.endsWith(` ${chatId}`));
-        const trigger = this.sendSystem(chatId, `${batch.notes.join("\n\n")}\nTell the user what matters, in one reply.`, {
-          hidden: true,
-          asker,
-        });
-        await this.idle(chatId);
-        // Nobody was using the chat: its process doesn't stay open (and a hosted machine awake) after this reply
-        // (decided 2026-11-23), unless the reply started a worker or the user wrote meanwhile.
-        const used =
-          this.chats.unendedWorkers().some((w) => w.chatId === chatId) ||
-          this.chats.listMessages(chatId, { limit: 20 }).messages.some((m) => m.author === "user" && m.createdAt >= trigger.createdAt);
-        if (!wasOpen && !used) this.env.runtime()?.closeChat?.(chatId);
-        const reply = this.chats
-          .listMessages(chatId, { limit: 20 })
-          .messages.filter((m) => m.author === "agent" && m.createdAt >= trigger.createdAt)
-          .pop();
-        if (!reply) return;
+        const since = Date.now();
+        const reply = await new Promise<Message | undefined>((onReply) =>
+          this.enqueue(chatId, { kind: "system", message: batch.message, asker, onReply }),
+        );
+        if (!reply || !this.chats.exists(chatId)) return;
         this.events.publish({
           type: "alert",
           chatId,
@@ -1428,10 +1512,16 @@ export class TurnRunner {
           title: batch.titles.length === 1 ? batch.titles[0]! : `${batch.titles.length} scheduled tasks`,
           body: reply.status === "error" ? `Couldn't finish: ${reply.error ?? "error"}` : textOf(reply).slice(0, 240),
         });
+        // A follow-up can keep the session open. It must never delay or replace this alert.
+        if (wasOpen) return;
+        if (this.running.has(chatId)) await this.idle(chatId);
+        if (!this.chats.exists(chatId) || this.running.has(chatId) || this.queues.get(chatId)?.length) return;
+        if (!this.chats.unendedWorkers().some((w) => w.chatId === chatId && !w.question) && !this.chats.userWroteSince(chatId, since))
+          this.env.runtime()?.closeChat?.(chatId);
       })
       .catch((err) => log.warn("scheduled results couldn't reach the chat's agent", { chatId, error: String(err) }));
-    this.tells.set(key, batch);
-    return batch.done;
+    this.tells.set(key, done);
+    return done;
   }
 
   /**
@@ -1537,13 +1627,17 @@ export class TurnRunner {
       reply.status = "error";
       reply.error = "No model is set up. Add a model token in Settings → Model.";
       this.chats.updateMessage(reply);
-      return;
+      return reply;
     }
 
     const timeZone = turnTimeZone(items, this.env.timeZone?.());
     // The person's message starts the turn clean, knowing the sites it names; what it attaches is from outside.
-    const said = items.filter((i) => i.kind === "user").flatMap((i) => i.message.parts);
-    if (said.length) this.approvals.newTurn(chatId, namedSites(said.map((p) => (p.type === "text" ? p.text : "")).join("\n")));
+    const requests = items.filter((i) => i.kind === "user");
+    const said = requests.flatMap((i) => i.message.parts);
+    if (said.length) {
+      const text = said.map((p) => (p.type === "text" ? p.text : "")).join("\n");
+      this.approvals.newTurn(chatId, namedSites(text), requests.at(-1)?.message.id);
+    }
     if (said.some((p) => p.type === "attachment")) this.approvals.readUntrusted(chatId);
     // A resumed result of a worker or a scheduled run, or one answered apart for its person, carries what it read from
     // outside (as it did live).
@@ -1564,7 +1658,7 @@ export class TurnRunner {
         ? "Couldn't start: the storage is full. Free up some space, then send it again."
         : "Couldn't start: an attachment couldn't be read. Send it again, or attach it again.";
       this.chats.updateMessage(reply);
-      return;
+      return reply;
     }
     const worker = !!this.chats.parentOf(chatId);
     const chat = this.chats.get(chatId);
@@ -1598,10 +1692,17 @@ export class TurnRunner {
     const onTurnStop = () => attemptCtl.abort();
     signal.addEventListener("abort", onTurnStop);
     const watched = this.watch(() => attemptCtl.abort());
+    const outputs = this.env.watchOutputs?.(chatId);
     const sink: TurnSink = this.watchedSink(watched, chatId, {
       textDelta: (key, text) => stream.text(key, text),
-      toolStarted: (t) => stream.toolStarted(t.toolCallId, t.rawName, t.input),
-      toolFinished: (t) => stream.toolFinished(t.toolCallId, t.ok, t.output),
+      toolStarted: (t) => {
+        stream.toolStarted(t.toolCallId, t.rawName, t.input);
+        outputs?.start(t);
+      },
+      toolFinished: (t) => {
+        stream.toolFinished(t.toolCallId, t.ok, t.output);
+        outputs?.finish(t);
+      },
       checkpoint: (summary) => {
         this.chats.addCheckpoint(chatId, runtime.engine, summary);
         this.mcp.compacted(chatId);
@@ -1626,8 +1727,6 @@ export class TurnRunner {
     const guard = (g: GuardRequest) => this.guard(g, stream);
     const started = Date.now();
     let counted = false;
-    const skillsBefore = new Set(this.env.skillNames?.() ?? []);
-    const madeSince = this.env.watchMade?.();
 
     try {
       const base = {
@@ -1718,12 +1817,7 @@ export class TurnRunner {
         input: cache.input,
       });
       outcome = this.limited(outcome);
-      for (const skill of this.env.skillNames?.() ?? []) {
-        if (!skillsBefore.has(skill)) this.chats.addMessage(chatId, "system", [{ type: "card", card: "skill_created", skill }]);
-      }
-      // What the reply made, each a card that opens it (as Muse does).
-      const made = madeSince?.() ?? [];
-      if (made.length) this.chats.addMessage(chatId, "system", [{ type: "card", card: "made", made }]);
+      for (const card of outputs?.cards() ?? []) this.chats.addMessage(chatId, "system", [card]);
       // Everything up to now was part of this turn (including messages its tools posted).
       if (this.chats.engineSession(chatId, runtime.engine))
         this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
@@ -1745,6 +1839,7 @@ export class TurnRunner {
       if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000);
       stream.finish("error", err instanceof Error ? err.message : String(err));
     } finally {
+      outputs?.close();
       signal.removeEventListener("abort", onTurnStop);
       this.ownerTurns.delete(chatId);
       this.unwatch(watched);
@@ -1757,6 +1852,7 @@ export class TurnRunner {
     } catch (err) {
       log.warn("after-turn hook failed", { error: String(err) });
     }
+    return reply;
   }
 
   /** Settings → Model's name for the provider in use ("ChatGPT plan"). */
@@ -1797,7 +1893,22 @@ export class TurnRunner {
    * name or set to Always asks first, with an Always for that site: what was read may be sending their data out.
    */
   private leakAsk(chatId: string, call: NeutralCall, verdict: Verdict): Verdict {
-    if (verdict.tier !== "allow" || !this.approvals.afterUntrusted(chatId)) return verdict;
+    if (verdict.tier !== "allow") return verdict;
+    if (call.kind === "search") return privateSearch(call.query) ?? verdict;
+    if (call.kind === "fetch" && URL.canParse(call.url)) {
+      const url = new URL(call.url);
+      const sensitive = privateSearch([...url.searchParams.values()].join(" "), url.hostname);
+      if (sensitive) return sensitive;
+      const requestId = this.approvals.requestId(chatId);
+      if (
+        requestId &&
+        url.search &&
+        this.approvals.afterUntrusted(chatId) &&
+        publicSearchLink(url, textOf(this.chats.getMessage(requestId)))
+      )
+        return verdict;
+    }
+    if (!this.approvals.afterUntrusted(chatId)) return verdict;
     const links = dataLinks(call).filter((u) => !this.approvals.knownSite(chatId, u.hostname) && !this.approvals.seenLink(chatId, u));
     if (!links.length) return verdict;
     const asks = [...new Set(links.map((u) => u.hostname))].map((scope) => ({ kind: "upload" as const, scope }));
@@ -1819,6 +1930,7 @@ export class TurnRunner {
     const { used, max } = this.chatSlots();
     if (g.call.kind === "worker" && used >= max) {
       const waiting = this.chats.createWorker(g.chatId, g.call.title, { waiting: true });
+      this.approvals.inheritTurn(g.chatId, waiting.id);
       this.chats.addMessage(waiting.id, "system", [{ type: "text", text: g.call.brief }]); // its brief
       // The call did its job (the worker is saved): its row isn't a refusal.
       stream?.toolStatus(g.toolCallId, g.rawName, "done");
@@ -1975,6 +2087,8 @@ export class TurnRunner {
         "Your running workers (stop or correct one with its id):\n" +
           running
             .map((w) => {
+              if (w.question)
+                return `- ${w.id}: "${w.title}" is waiting for the user to answer the request in this chat. Do not start it again or claim it finished.`;
               const cards = pending.filter((a) => a.chatId === w.id).map((a) => `#${a.id} ${a.action}`);
               return `- ${w.id}: "${w.title}"${cards.length ? `, waiting for the user on ${cards.join("; ")}` : ""}`;
             })
@@ -1994,7 +2108,8 @@ export class TurnRunner {
     // The stable context: what others wrote goes before the person's words, KrewBot's own facts after them.
     const others: string[] = [];
     const asker = items.map(personOf).findLast((a) => a !== undefined);
-    for (const extra of this.env.agentNotes?.(chatId, asker) ?? []) {
+    const messageNotes = items.flatMap((i) => (i.kind === "user" && i.notes ? [i.notes] : []));
+    for (const extra of this.env.agentNotes?.(chatId, asker, messageNotes) ?? []) {
       if (extra.notes.length)
         (stable && extra.untrusted ? others : context).push(`${extra.heading}:\n` + extra.notes.map((n) => `- ${n}`).join("\n"));
     }

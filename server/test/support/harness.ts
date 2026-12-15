@@ -1,3 +1,4 @@
+import { WakeRecord } from "../../src/core/wake-clock.ts";
 import { fakeWeb } from "./fake-web.ts";
 import { FileSecretStore, secretKey } from "../../src/secrets/secret-store.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -13,6 +14,12 @@ import { receiveCloudMove, type MoveFile } from "../../src/move/target.ts";
 import type { Engine } from "../../src/browser/chrome.ts";
 
 export const REAL_TOKEN = "sk-ant-oat01-the-real-test-token";
+
+export function chatHeldOpen(t: TestServer, chatId: string) {
+  const { clock } = t.app.services;
+  if (!(clock instanceof WakeRecord)) throw new Error("Expected a recording wake clock");
+  return clock.busy().includes(`chat ${chatId} open`);
+}
 
 export interface TestServer {
   app: App;

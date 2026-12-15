@@ -7,6 +7,15 @@ import XCTest
 @testable import LocalMuseCore
 
 final class CookieReaderTests: XCTestCase {
+    func testOnlyDiskAccessFailuresOfferTheMacPermissionGuide() {
+        typealias Failure = CookieReader.Failure
+        XCTAssertTrue(Failure.needsFullDiskAccess.requiresFullDiskAccess)
+        XCTAssertTrue(Failure.needsFullDiskAccessFor("Chrome").requiresFullDiskAccess)
+        XCTAssertFalse(Failure.notInstalled("Chrome").requiresFullDiskAccess)
+        XCTAssertFalse(Failure.keychainDenied("Chrome").requiresFullDiskAccess)
+        XCTAssertFalse(Failure.unreadable("Full Disk Access").requiresFullDiskAccess)
+    }
+
     private var dir: URL!
 
     override func setUpWithError() throws {

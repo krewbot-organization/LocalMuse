@@ -5,7 +5,8 @@ import { ChatStore } from "../../src/chats/chat-store.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
 import { MacAccess } from "../../src/mac/mac-access.ts";
-import type { MacBridge } from "../../src/mac/mac-bridge.ts";
+import { declineCard } from "../../src/chats/cards.ts";
+import { MacBridge } from "../../src/mac/mac-bridge.ts";
 
 test("Allow resumes the agent once when the check and the watch both see it on", async () => {
   const db = openDatabase(":memory:");
@@ -66,4 +67,38 @@ test("a card left open through a restart carries on once when the Mac comes back
   after.close();
   expect(told).toEqual(["The user allowed Screen Recording (to take a screenshot of a window). Carry on with their request."]);
   expect(chats.openCards("mac_access").map((c) => c.message.chatId)).toEqual([old]);
+});
+
+test.each(["off", "on"])("a late %s result cannot undo a dismissal or wake an optional task", async (state) => {
+  const db = openDatabase(":memory:");
+  const events = new EventHub(db);
+  const chats = new ChatStore(db, events);
+  const chatId = chats.create("cards").id;
+  const told: string[] = [];
+  const bridge = new MacBridge(1000);
+  bridge.register("mac1", ["mac_permissions"], (event) => {
+    const { callId } = event as unknown as { callId: string };
+    queueMicrotask(() =>
+      bridge.result("mac1", callId, { text: JSON.stringify([{ id: "full-disk-access", name: "Disk", purpose: "p", state, howTo: "h" }]) }),
+    );
+  });
+  const access = new MacAccess({ chats, events, bridge, db, tellAgent: (_, text) => told.push(text) });
+  try {
+    access.offerProfileAccess(chatId);
+    const id = chats.openCardsIn(chatId, ["mac_access"])[0]!.message.id;
+    const pending = access.check(id);
+    const dismissed = declineCard(chats, id).message;
+    access.declined(id);
+    expect(await pending).toEqual(dismissed);
+    expect(chats.getMessage(id)).toEqual(dismissed);
+    const other = chats.create("other").id;
+    access.offerProfileAccess(other);
+    const second = chats.openCardsIn(other, ["mac_access"])[0]!.message.id;
+    await access.check(second);
+    expect(chats.openCardsIn(other, ["mac_access"])).toHaveLength(state === "on" ? 0 : 1);
+    expect(told).toEqual([]);
+  } finally {
+    access.close();
+    db.close();
+  }
 });

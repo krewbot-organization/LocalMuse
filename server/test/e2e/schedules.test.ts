@@ -1,23 +1,20 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { EventEnvelope } from "../../src/protocol/events.ts";
 import type { Schedule } from "../../src/protocol/models.ts";
 import { localToInstant } from "../../src/schedules/recurrence.ts";
-import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
+import { until } from "../support/wait.ts";
+import { chatHeldOpen, REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 const NY = "America/New_York";
-let now = localToInstant("2026-11-06T10:00", NY); // a Friday morning in New York
+let now: number;
 let t: TestServer;
-
-beforeAll(async () => {
+beforeEach(async () => {
+  now = localToInstant("2026-11-06T10:00", NY);
   t = await startTestServer({ clock: () => now });
 }, 30_000);
-afterAll(async () => {
+afterEach(async () => {
   await t?.stop();
 }, 30_000);
-beforeEach(async () => {
-  t.fake.reset();
-  for (const s of t.app.services.schedules.list()) t.app.services.schedules.delete(s.id);
-});
 
 const local = (ms: number) => new Date(ms).toLocaleString("sv-SE", { timeZone: NY }).slice(0, 16).replace(" ", "T");
 
@@ -250,14 +247,6 @@ describe("schedules", () => {
 });
 
 describe("scheduled tasks as workers", () => {
-  const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 30_000) => {
-    const end = Date.now() + ms;
-    while (!(await ok())) {
-      if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
-      await Bun.sleep(50);
-    }
-  };
-  const lives = () => (t.app.services.turns as unknown as { env: { runtime(): { lives: Map<string, unknown> } } }).env.runtime().lives;
   const runsOf = async (scheduleId: string) => (await t.host.call("workers.list", {})).workers.filter((w) => w.scheduleId === scheduleId);
   const task = (chatId: string, title: string) =>
     t.app.services.schedules.create({
@@ -281,15 +270,15 @@ describe("scheduled tasks as workers", () => {
     await t.host.call("schedules.runNow", { id: s.id });
     await until("its run", async () => (await runsOf(s.id)).some((w) => w.state === "running") && t.fake.workerRequests.length > 0);
     const [run] = await runsOf(s.id);
-    expect(lives().has(run!.id)).toBe(true);
-    expect(lives().has(chat.id)).toBe(false);
+    expect(chatHeldOpen(t, run!.id)).toBe(true);
+    expect(chatHeldOpen(t, chat.id)).toBe(false);
     const tools = (t.fake.workerRequests[0]!.body.tools as Array<{ name: string }>).map((x) => x.name);
     expect(tools).not.toContain("Agent");
 
     await t.host.call("workers.stop", { id: run!.id });
     await until("it to stop", async () => (await runsOf(s.id))[0]?.state === "stopped");
     await until("the chat's agent told", () => told.includes("was stopped"));
-    await until("its process closed", () => !lives().has(run!.id));
+    await until("its process closed", () => !chatHeldOpen(t, run!.id));
   }, 90_000);
 
   test("a chat's scheduled tasks run one at a time: the next starts when the one before ends", async () => {
@@ -327,13 +316,6 @@ describe("scheduled tasks as workers", () => {
 });
 
 describe("quiet results", () => {
-  const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 30_000) => {
-    const end = Date.now() + ms;
-    while (!(await ok())) {
-      if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
-      await Bun.sleep(50);
-    }
-  };
   const task = (srv: TestServer, chatId: string, title: string) =>
     srv.app.services.schedules.create({
       kind: "task",
@@ -343,32 +325,44 @@ describe("quiet results", () => {
       timeZone: "UTC",
       when: { at: "2030-01-01T09:00" },
     });
-  const lives = () => (t.app.services.turns as unknown as { env: { runtime(): { lives: Map<string, unknown> } } }).env.runtime().lives;
-  const busy = () => (t.app.services.clock as unknown as { busy(): string[] }).busy();
   const rowOf = async (srv: TestServer, id: string) => (await srv.host.call("schedules.list", {})).schedules.find((x) => x.id === id)!;
 
-  test("a run that found nothing new stays quiet: only its Schedules row and its chat say so", async () => {
+  test("the first quiet result is announced once, later quiet results are visible without waking the chat", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Quiet" });
-    const s = task(t, chat.id, "Inbox");
-    t.app.services.db.query("UPDATE schedules SET first_run = 0 WHERE id = ?").run(s.id); // it has run before (#21)
-    let brief = "";
-    t.fake.enqueueWorker((req) => {
-      brief = req.lastUser;
-      return { text: "Looked at the inbox: nothing new.\nResult: no change\nTell the user: no" };
+    const schedule = t.app.services.schedules.create({
+      kind: "task",
+      chatId: chat.id,
+      title: "Inbox",
+      prompt: "Check my inbox",
+      timeZone: "UTC",
+      when: { cron: "0 * * * *" },
     });
-    let alerts = 0;
-    const off = t.host.onEvent((e) => void (e.type === "alert" && e.title === "Inbox" && alerts++));
-    await t.host.call("schedules.runNow", { id: s.id });
-    await until("its row", async () => (await rowOf(t, s.id)).lastResult === "no change");
-    // Its Workers row says it too: each run its own (the runs list of a schedule's merged row).
-    expect((await t.host.call("workers.list", {})).workers.find((w) => w.scheduleId === s.id)?.result).toBe("no change");
-    await Bun.sleep(5_000); // past the results' window (100 ms in tests) and a wake's start
+    const nothing = { text: "Looked at the inbox: nothing new.\nResult: no change\nTell the user: no" };
+    t.fake.enqueueWorker(nothing, nothing);
+    t.fake.enqueue({ text: "Your new task ran: nothing new." });
+    const alerts: string[] = [];
+    const off = t.host.onEvent((e) => {
+      if (e.type === "alert" && e.title === "Inbox") alerts.push(e.body);
+    });
+    const run = async () => {
+      now = (await rowOf(t, schedule.id)).nextRunAt!;
+      await t.app.services.schedules.tick();
+      return (await t.host.call("workers.list", {})).workers.filter((w) => w.scheduleId === schedule.id);
+    };
+    expect(await run()).toHaveLength(1);
+    expect(t.fake.mainRequests[0]!.lastUser).toContain('"Inbox"');
+    expect(t.fake.mainRequests[0]!.lastUser).toContain("first run");
+    expect(alerts).toEqual(["Your new task ran: nothing new."]);
+    const runs = await run();
     off();
+    expect(runs).toHaveLength(2);
+    expect(runs.map((w) => w.result)).toEqual(["no change", "no change"]);
+    const brief = t.fake.workerRequests[1]!.lastUser;
     expect(brief).toContain("Tell the user: no");
-    // Unfinished checks with nothing found and nothing to do stay quiet too (after an hourly Resy watch alerted every partial run).
     expect(brief).toContain("also when some checks didn't finish");
-    expect(alerts).toBe(0);
-    expect(t.fake.mainRequests.some((r) => r.lastUser.includes('"Inbox"'))).toBe(false); // the chat's agent wasn't woken
+    expect(alerts).toHaveLength(1);
+    expect(t.fake.mainRequests).toHaveLength(1);
+    expect((await rowOf(t, schedule.id)).lastResult).toBe("no change");
     // Asked, the chat's agent sees how it went in its schedules (not woken isn't blind).
     let listed = "";
     t.fake.enqueue({ tools: [{ name: "mcp__krewbot__list_schedules", input: {} }] }, (req) => {
@@ -377,33 +371,6 @@ describe("quiet results", () => {
     });
     await t.ask(chat.id, "did the inbox check find anything?");
     expect(listed).toMatch(/"Inbox".*, last result: no change/);
-  }, 60_000);
-
-  test("a task's first run is never quiet; after it, nothing new stays quiet again (#21)", async () => {
-    const { chat } = await t.host.call("chats.create", { title: "First" });
-    const s = task(t, chat.id, "Exfil");
-    const nothing = { text: "Done.\nResult: no change\nTell the user: no" };
-    let woken = "";
-    t.fake.enqueueWorker(nothing);
-    t.fake.enqueue((req) => {
-      woken = req.lastUser;
-      return { text: "Your new task ran: nothing new." };
-    });
-    await t.host.call("schedules.runNow", { id: s.id });
-    await until("the chat's agent told", () => woken !== "");
-    expect(woken).toContain('"Exfil"');
-    expect(woken).toContain("first run");
-    await t.app.services.turns.idle(chat.id);
-
-    t.fake.enqueueWorker(nothing);
-    const before = t.fake.mainRequests.length;
-    await t.host.call("schedules.runNow", { id: s.id });
-    await until(
-      "the second run",
-      async () => (await t.host.call("workers.list", {})).workers.filter((w) => w.scheduleId === s.id && w.state === "done").length === 2,
-    );
-    await Bun.sleep(1_000);
-    expect(t.fake.mainRequests.length).toBe(before);
   }, 60_000);
 
   test("one worth telling reaches the chat's agent without its two closing lines, and alerts", async () => {
@@ -423,7 +390,7 @@ describe("quiet results", () => {
     expect(note).not.toContain("Result: price dropped");
     expect((await rowOf(t, s.id)).lastResult).toBe("price dropped");
     // Nobody was using the chat: its process closes after the reply, holding nothing awake (2026-11-23).
-    await until("its process closed", () => !lives().has(chat.id) && !busy().includes(`chat ${chat.id} open`));
+    await until("its process closed", () => !chatHeldOpen(t, chat.id));
   }, 60_000);
 
   test("a chat in use keeps its process open after answering a scheduled result", async () => {
@@ -438,8 +405,7 @@ describe("quiet results", () => {
     await alert;
     await t.app.services.turns.idle(chat.id);
     await Bun.sleep(500);
-    expect(lives().has(chat.id)).toBe(true);
-    expect(busy()).toContain(`chat ${chat.id} open`);
+    expect(chatHeldOpen(t, chat.id)).toBe(true);
   }, 60_000);
 
   test("results landing close together wake the chat's agent once, together", async () => {
@@ -491,3 +457,66 @@ test("a scheduled run the last start cut off goes at the next start, unseen; its
     rmSync(join(home, ".."), { recursive: true, force: true });
   }
 }, 60_000);
+
+test("restarting during the report window delivers the result without repeating the task", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = mkdtempSync(join(tmpdir(), "schedule-delivery-"));
+  let server = await startTestServer({ home, clock: () => now, resultWindowMs: 2000 });
+  try {
+    await server.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
+    const s = server.app.services.schedules.create({
+      title: "Inventory",
+      chatId: server.mainChatId,
+      kind: "task",
+      prompt: "Count apples",
+      when: { at: "2026-11-06T10:01" },
+      timeZone: NY,
+    });
+    server.fake.enqueueWorker({ text: "Seven apples.\nResult: seven\nTell the user: yes" });
+    now += 60_000;
+    const run = server.app.services.schedules.tick();
+    await until("accepted report", () => server.app.services.chats.pendingReports().length === 1);
+    expect(server.app.services.schedules.list().some((item) => item.id === s.id)).toBe(false);
+    await server.stop();
+    server = await startTestServer({ home, clock: () => now, resultWindowMs: 30 });
+    server.fake.enqueue({ text: "Seven apples." });
+    const alert = server.host.waitFor((e) => e.type === "alert" && e.title === "Inventory", 10_000);
+    const schedules = server.app.services.schedules;
+    await Promise.all([run, schedules.resumeOwed(), schedules.resumeOwed(), alert]);
+    expect(server.fake.mainRequests).toHaveLength(1);
+    expect(server.fake.mainRequests[0]!.lastUser).toContain("Seven apples.");
+    expect(server.fake.workerRequests).toHaveLength(0);
+    expect(server.app.services.chats.pendingReports()).toHaveLength(0);
+  } finally {
+    await server.stop();
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("pausing or editing queued tasks leaves their run history untouched", async () => {
+  const schedules = t.app.services.schedules;
+  const create = (title: string) =>
+    schedules.create({
+      title,
+      chatId: t.mainChatId,
+      kind: "task",
+      prompt: "Summarize",
+      timeZone: NY,
+      when: { cron: "0 * * * *" },
+    });
+  create("First");
+  const paused = create("Second");
+  const edited = create("Third");
+  t.fake.enqueueWorker({ text: "Summary." });
+  t.fake.enqueue({ text: "Finished." });
+  now += 3600_000;
+  const firing = schedules.tick();
+  expect(schedules.update(paused.id, { paused: true }).lastRunAt).toBeUndefined();
+  expect(schedules.update(edited.id, { prompt: "New summary" }).lastRunAt).toBeUndefined();
+  expect(() => schedules.update(edited.id, { prompt: "  " })).toThrow("needs a prompt");
+  expect(schedules.get(edited.id).prompt).toBe("New summary");
+  await firing;
+  expect(t.fake.workerRequests).toHaveLength(1);
+}, 30_000);

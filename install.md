@@ -438,7 +438,7 @@ full JSON Schema with each key's description.
 | `browser.chromeProfile` | the profile Chrome opened with | `your-chrome`: the Chrome profile folder the assistant works in (e.g. `Profile 10`) |
 | `browser.siteProfiles` | `{}` | `your-chrome`: the profile folder each site opens in (e.g. `{"linkedin.com": "Profile 3"}`); wins over the choice from cookies |
 | `browser.syncFromMac` | `true` | A server's browser (not on the Mac): take a site's cookies from the person's Chrome on their connected Mac first, so it's signed in like them |
-| `browser.discovery` | not asked yet | `chrome` on a Mac: check which of the person's browser profiles are signed in to a site (cookie names only) and offer to sign in from there; set by the one-time card |
+| `browser.discovery` | not asked yet | `chrome` on a Mac: check which of the person's browser profiles are signed in to a site (cookie names only) and offer to sign in from there; set by the one-time card when a login is needed. Public navigation does not wait for this choice |
 | `browser.siteLogins` | `{}` | KrewBot's own browser: sites always signed in from one of the person's profiles, without a card (e.g. `{"amazon.com": {"browser": "chrome", "profile": "Profile 4"}}`) |
 | `browser.borrowFrom` | `[]` | KrewBot's own browser: profiles it may borrow a bot-protected site's cookies from when none is signed in to it |
 | `network.lanBind` | `"private"` | `private`: loopback and private-range addresses only; `all`: every interface; `off`: relay and Tailscale only |

@@ -10,14 +10,14 @@ struct ApprovalCard: View {
     let session: Session
     let approval: Approval
     var compact = false
-    @State private var busy = false
+    private var busy: Bool { session.requests.pending.contains(.approval(approval.id)) }
     @State private var error: String?
     /// A friend answer's draft, edited: Send sends exactly this text (friends.md).
     @State private var text: String?
 
     var body: some View {
         MuseChatCard(title: approval.status == .pending ? (FriendCard.title(tool: approval.tool) ?? (approval.draft != nil ? "Send this answer?" : "Okay to go ahead?")) : "Request \(approval.status.rawValue)",
-                     symbol: "hand.raised.fill", tint: MuseTheme.coral, done: approval.status != .pending && !Self.offersTryAgain(approval),
+                     symbol: "hand.raised.fill", tint: MuseTheme.coral, done: approval.status != .pending && !Self.offersTryAgain(approval, workers: session.workers),
                      receipt: "\(Self.verdict(approval.status))\(approval.expiredReason.map { " (\($0))" } ?? ""): \(approval.action)",
                      receiptSymbol: approval.status == .approved || approval.status == .used ? "checkmark.circle.fill" : "xmark.circle") {
             Text(approval.action)
@@ -31,6 +31,7 @@ struct ApprovalCard: View {
                     .lineLimit(2...10)
                     .textFieldStyle(MuseFieldStyle())
                     .accessibilityLabel("Answer to send")
+                    .disabled(busy)
                 // The drafting session found nothing (or failed): say so, rather than an empty field to puzzle over.
                 if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text == nil {
                     Text("Your assistant couldn't draft an answer. Write one to send, or don't send: they'll hear you couldn't answer.")
@@ -79,7 +80,7 @@ struct ApprovalCard: View {
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if Self.offersTryAgain(approval) {
+            if Self.offersTryAgain(approval, workers: session.workers) {
                 // Its page closed before the user decided: the agent can redo that step and ask again.
                 Text("Its page closed before you decided. Try again asks the assistant to open the page again and ask you anew.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -96,14 +97,14 @@ struct ApprovalCard: View {
     }
 
     /// An expired card whose page closed: Try again, once (the server says).
-    static func offersTryAgain(_ a: Approval) -> Bool { a.status == .expired && a.offersRetry == true }
+    static func offersTryAgain(_ a: Approval, workers: [Worker] = []) -> Bool {
+        guard a.status == .expired, a.offersRetry == true else { return false }
+        guard let owner = workers.first(where: { $0.id == a.chatId }) else { return true }
+        return owner.unended || owner.scheduleId != nil
+    }
 
     private func retry() {
-        busy = true
-        Task {
-            defer { busy = false }
-            do { try await session.retryApproval(approval.id) } catch { self.error = error.localizedDescription }
-        }
+        session.requests.run(.approval(approval.id), error: $error) { try await session.retryApproval(approval.id) }
     }
 
     /// Driving an app : Always for that app alone, which the sandbox then lets it drive.
@@ -145,7 +146,8 @@ struct ApprovalCard: View {
 
     static func verdict(_ s: Approval.Status) -> String {
         switch s {
-        case .approved, .used: "Approved"
+        case .approved: "Approved"
+        case .used: "Approval used"
         case .rejected: "Rejected"
         case .expired, .unknown: "Expired"
         case .pending: "Waiting"
@@ -153,11 +155,9 @@ struct ApprovalCard: View {
     }
 
     private func decide(_ approve: Bool, fullAccess: Bool = false, always: Bool = false, details: Bool = false) {
-        busy = true
-        Task {
-            defer { busy = false }
-            let edited = approval.draft == nil || !approve ? nil : (text ?? approval.draft)
-            do { try await session.decide(approval.id, approve: approve, fullAccess: fullAccess, always: always, text: edited, details: details) } catch { self.error = error.localizedDescription }
+        let edited = approval.draft == nil || !approve ? nil : (text ?? approval.draft)
+        session.requests.run(.approval(approval.id), error: $error) {
+            try await session.decide(approval.id, approve: approve, fullAccess: fullAccess, always: always, text: edited, details: details)
         }
     }
 }
