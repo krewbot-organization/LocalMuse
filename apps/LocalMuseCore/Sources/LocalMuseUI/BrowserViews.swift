@@ -949,7 +949,12 @@ struct BrowserAccessCard: View {
                             Button("Open Chrome setting") { act("open-settings") }.buttonStyle(MusePrimaryButtonStyle())
                         }
                         if info.problem == "blocked-by-macos" {
-                            Button("Open System Settings") { act("open-settings") }.buttonStyle(MusePrimaryButtonStyle())
+                            if session.thisDeviceIsHost, let mac = session.macHost {
+                                FullDiskAccessButton(mac: mac)
+                            } else {
+                                // The browser runs on another Mac. Keep the action on that host.
+                                Button("Open System Settings") { act("open-settings") }.buttonStyle(MusePrimaryButtonStyle())
+                            }
                         }
                         if info.problem != "not-installed" {
                             let afterSetting = info.problem == "debugging-off" || info.problem == "blocked-by-macos"
@@ -1288,11 +1293,9 @@ struct SiteLoginCard: View {
     }
 
     private var notNow: some View {
-        Button("Not now") {
-            Task { do { try await session.declineCard(messageId) } catch { self.error = error.localizedDescription } }
-        }
-        .buttonStyle(MuseSecondaryButtonStyle())
-        .disabled(busy || !session.isConnected)
+        DeclineCardButton(session: session, messageId: messageId, error: $error)
+            .buttonStyle(MuseSecondaryButtonStyle())
+            .disabled(busy || !session.isConnected)
     }
 
     private func borrow(_ profiles: [SiteLoginInfo.Profile]) {

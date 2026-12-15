@@ -19,6 +19,13 @@ public enum CookieReader {
         case needsFullDiskAccessFor(String)
         case unreadable(String)
 
+        public var requiresFullDiskAccess: Bool {
+            switch self {
+            case .needsFullDiskAccess, .needsFullDiskAccessFor: true
+            case .notInstalled, .keychainDenied, .unreadable: false
+            }
+        }
+
         public var errorDescription: String? {
             switch self {
             case .notInstalled(let b): "\(b) doesn't seem to be set up on this Mac."

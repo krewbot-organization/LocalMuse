@@ -2195,7 +2195,8 @@ struct BugReportCard: View {
                 HStack {
                     Button(busy ? "Sending…" : error == nil ? "Send" : "Send again") { send() }
                         .buttonStyle(MusePrimaryButtonStyle())
-                    Button("Not now") { decline() }.buttonStyle(MuseSecondaryButtonStyle())
+                    DeclineCardButton(session: session, messageId: messageId, error: $error)
+                        .buttonStyle(MuseSecondaryButtonStyle())
                     if busy { ProgressView().controlSize(.small) }
                 }
                 .disabled(busy || !session.isConnected)
@@ -2253,9 +2254,6 @@ struct BugReportCard: View {
         }
     }
 
-    private func decline() {
-        Task { do { try await session.declineCard(messageId) } catch { self.error = error.localizedDescription } }
-    }
 }
 
 /// The free models refused a turn (OpenCode Zen's free usage limit). The reply above says they're busy; this
@@ -2495,5 +2493,26 @@ struct FriendNoteBubble: View {
     /// "Marco's assistant"; when it couldn't ask, "Couldn't ask Marco".
     static func header(_ n: FriendNote) -> String {
         n.outcome == .failed ? "Couldn't ask \(n.label)" : "\(n.label)'s assistant"
+    }
+}
+
+struct DeclineCardButton: View {
+    let session: Session
+    let messageId: String
+    @Binding var error: String?
+    var title = "Not now"
+    @State private var pending = false
+
+    var body: some View {
+        Button(title) {
+            guard !pending else { return }
+            pending = true
+            Task {
+                defer { pending = false }
+                do { try await session.declineCard(messageId) }
+                catch { self.error = error.localizedDescription }
+            }
+        }
+        .disabled(pending || !session.isConnected)
     }
 }
