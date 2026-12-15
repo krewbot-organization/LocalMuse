@@ -30,6 +30,13 @@ between devices. Concurrent login requests share the discovery prompt. The user'
 choice about discovery is distinct from permission to use a particular site login.
 A remembered choice applies within its recorded scope.
 
+## Where the live card belongs
+
+An open page should have one reachable card in the chat. Prefer the reply that
+opened or used it. While a worker is running its launch message can present an
+otherwise unclaimed page. When that worker finishes, an open page without a matching
+tool belongs at the end of the chat. A finished launch message cannot render it.
+
 ## Returning a page
 
 A user can hand back a page explicitly or through an accepted message. A failed

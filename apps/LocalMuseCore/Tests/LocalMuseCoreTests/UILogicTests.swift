@@ -656,14 +656,25 @@ final class UILogicTests: XCTestCase {
         XCTAssertNil(ChatView.usedBrowser(ToolPart(toolCallId: "w", name: "Search", rawName: "WebSearch", status: .done, summary: "",
                                                    input: #"{"browser":"b2"}"#, output: nil)), "not a browser step")
 
-        // A worker browses as its chat (no step of the chat's opens it): under the reply that started the worker.
+        // With no running worker, an open page without a matching tool is shown at the end.
         let start = Part.tool(ToolPart(toolCallId: "w", name: "Start a worker", rawName: "Agent", status: .done, summary: "",
                                        input: nil, output: nil))
         let delegated = list + [m("a4", .agent, [start, .text(TextPart(text: "On it"))]), m("a5", .agent, [.text(TextPart(text: "$797"))])]
         let byWorker = ChatView.placeBrowsers([browser("b1"), browser("b7")], in: delegated)
-        XCTAssertEqual(byWorker.after["a4"]?.map(\.id), ["b7"])
+        XCTAssertNil(byWorker.after["a4"])
         XCTAssertEqual(byWorker.after["a2"]?.map(\.id), ["b1"])
-        XCTAssertTrue(byWorker.atEnd.isEmpty)
+        XCTAssertEqual(byWorker.atEnd.map(\.id), ["b7"])
+        // An open page without a matching tool must remain reachable after another worker ends.
+        for active in [true, false] {
+            let placed = ChatView.placeBrowsers([browser("b7")], in: delegated, workerRunning: active)
+            var shown = placed.atEnd.map { $0.id }
+            for message in delegated {
+                let pages = placed.after[message.id] ?? []
+                let inline = MessageView.placeCards(message.parts, browsers: pages, running: active, completed: false)
+                shown += inline.live.values.flatMap { $0 }.map { $0.id }
+            }
+            XCTAssertEqual(shown, ["b7"], "The open page should have exactly one card")
+        }
         // Seen 2026-12-14: ids are reused, so a running worker's b1 went up to the older reply that once opened a b1.
         let reusedId = ChatView.placeBrowsers([browser("b1")], in: delegated, workerRunning: true)
         XCTAssertEqual(reusedId.after["a4"]?.map(\.id), ["b1"])
