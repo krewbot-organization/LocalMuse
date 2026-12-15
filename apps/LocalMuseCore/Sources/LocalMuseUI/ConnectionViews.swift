@@ -149,7 +149,7 @@ struct AllConnectionsView: View {
     let session: Session
     @State private var error: String?
     @State private var query = ""
-    @State private var directory: [DirectoryApp] = []
+    @State private var directory: Result<[DirectoryApp], Error>?
     @State private var addingURL = false
     @State private var busyApp: String?
     @State private var confirming: DirectoryApp?
@@ -167,7 +167,8 @@ struct AllConnectionsView: View {
     private var available: [DirectoryApp] {
         let urls = Set(session.connectors.map { $0.url.lowercased() })
         // The server already searched (the registry matches names this page can't see).
-        return directory.filter { !$0.added && !urls.contains($0.url.lowercased()) }
+        guard case .success(let apps) = directory else { return [] }
+        return apps.filter { !$0.added && !urls.contains($0.url.lowercased()) }
     }
     /// Most popular, direct or through Composio alike; a search shows one list.
     private var popularApps: [DirectoryApp] { query.isEmpty ? available.filter { $0.popular == true } : [] }
@@ -199,7 +200,12 @@ struct AllConnectionsView: View {
                     ConnectionRow(session: session, connection: c, showSummary: true, onError: { error = $0 })
                 }
                 ForEach(otherApps) { app in directoryRow(app) }
-                if directory.isEmpty && session.isConnected { Text(query.isEmpty ? "Loading…" : "No more apps match.").foregroundStyle(.secondary) }
+                switch directory {
+                case .failure(let failure): Text(failure.localizedDescription).font(.caption).foregroundStyle(MuseTheme.danger)
+                case .success(let apps) where apps.isEmpty: Text("No more apps match.").foregroundStyle(.secondary)
+                case nil where session.isConnected: Text("Loading…").foregroundStyle(.secondary)
+                default: EmptyView()
+                }
                 Button("Add by URL…", systemImage: "plus") { addingURL = true }
                     .accessibilityIdentifier("connections.addByURL")
                 if let error { Text(error).font(.caption).foregroundStyle(MuseTheme.danger) }
@@ -238,10 +244,16 @@ struct AllConnectionsView: View {
         #else
         .searchable(text: $query, prompt: "Search apps")
         #endif
-        .task(id: "\(session.isConnected) \(query) \(composioSignedIn)") {
-            if !query.isEmpty { try? await Task.sleep(for: .milliseconds(350)) } // typing: wait for a pause
-            guard !Task.isCancelled else { return }
-            await loadDirectory()
+        .task(id: "\(session.isConnected) \(hasComposio) \(composioSignedIn) \(query)") {
+            directory = nil
+            guard session.isConnected else { return }
+            do {
+                if !query.isEmpty { try await Task.sleep(for: .milliseconds(350)) }
+                let apps = try await session.appDirectory(query: query.isEmpty ? nil : query)
+                if !Task.isCancelled { directory = .success(apps) }
+            } catch {
+                if !Task.isCancelled { directory = .failure(error) }
+            }
         }
         .confirmationDialog(confirming.map { "Add \($0.name)?" } ?? "", isPresented: .init(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                             titleVisibility: .visible, presenting: confirming) { app in
@@ -250,7 +262,7 @@ struct AllConnectionsView: View {
             Text("We haven't tested \(app.name). What it says about its actions reaches the assistant, and every action asks you first until you change that.\n\(app.url)")
         }
         .sheet(isPresented: $addingURL) { AddConnectorForm(session: session, request: nil, messageId: nil) }
-        .sheet(isPresented: $addingKey, onDismiss: { Task { await loadDirectory() } }) { ComposioKeySheet(session: session) }
+        .sheet(isPresented: $addingKey) { ComposioKeySheet(session: session) }
         .sheet(isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
             if let a = asking { AppFieldsSheet(session: session, appId: a.app.id, name: a.app.name, fields: a.fields) }
         }
@@ -258,7 +270,6 @@ struct AllConnectionsView: View {
             Button("Sign out", role: .destructive) {
                 Task {
                     do { try await session.signOutComposio() } catch { self.error = error.localizedDescription }
-                    await loadDirectory()
                 }
             }
         } message: {
@@ -268,7 +279,6 @@ struct AllConnectionsView: View {
             Button("Remove", role: .destructive) {
                 Task {
                     do { try await session.setComposioKey(nil) } catch { self.error = error.localizedDescription }
-                    await loadDirectory()
                 }
             }
         } message: {
@@ -294,24 +304,14 @@ struct AllConnectionsView: View {
         .contentShape(Rectangle())
     }
 
-    private func loadDirectory() async {
-        guard session.isConnected else { return }
-        do { directory = try await session.appDirectory(query: query.isEmpty ? nil : query) } catch { self.error = error.localizedDescription }
-    }
-
     private func signInToComposio() {
-        withProgress(for: "composio") { try await connectDirectory() }
-    }
-
-    private func connectDirectory() async throws {
-        try await ComposioSignInRunner(session: session, web: web).run()
-        await loadDirectory()
+        withProgress(for: "composio") { try await ComposioSignInRunner(session: session, web: web).run() }
     }
 
     private func add(_ app: DirectoryApp) {
         withProgress(for: app.id) {
             if app.kind == .composio {
-                if app.needsComposio == true { try await connectDirectory() }
+                if app.needsComposio == true { try await ComposioSignInRunner(session: session, web: web).run() }
                 if let fields = try await AppConnectFlow(session: session, web: web).run(app.id) { asking = (app, fields) }
             } else {
                 let authUrl = try await session.addConnector(ConnectorAdd(url: app.url, name: app.name, untested: app.tested ? nil : true))

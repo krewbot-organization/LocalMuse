@@ -827,8 +827,6 @@ private struct ChromeSetupCard: View {
     let info: ChromeAccessInfo
     let busy: Bool
     let submit: (String) -> Void
-    @State private var started = false
-    @State private var checked = false
     @Binding var error: String?
 
     private static let items: [(key: String, title: String, why: String)] = [
@@ -861,22 +859,18 @@ private struct ChromeSetupCard: View {
                 Text("This is done on your Mac: this card is there too.").font(.callout).foregroundStyle(.secondary)
                 HStack {
                     RemindOnMacButton(session: session, messageId: messageId, error: $error)
-                    Button("Use KrewBot's own browser") { act("use-own") }.buttonStyle(MuseSecondaryButtonStyle())
+                    Button("Use KrewBot's own browser") { submit("use-own") }.buttonStyle(MuseSecondaryButtonStyle())
                     if busy { ProgressView().controlSize(.small) }
                 }
                 .disabled(busy || !session.isConnected)
                 #else
-                if started {
-                    Text("Settings open one at a time. I'll carry on by myself once it's all on.").font(.callout).foregroundStyle(.secondary)
-                }
-                if checked && !busy, !stillMissing.isEmpty {
-                    Text("Still missing: \(stillMissing). It's explained above.").font(.callout).foregroundStyle(.secondary)
-                }
+                Text("Open Mac Settings to review each permission in turn. I'll continue when they're all on.")
+                    .font(.callout).foregroundStyle(.secondary)
                 HStack {
-                    Button(started ? "Open Mac Settings again" : "Open Mac Settings") { act("open-settings") }
+                    Button("Open Mac Settings") { submit("open-settings") }
                         .buttonStyle(MusePrimaryButtonStyle())
-                    Button("Check again") { act("retry") }.buttonStyle(MuseSecondaryButtonStyle())
-                    Button("Don't approve") { act("use-own") }.buttonStyle(MuseSecondaryButtonStyle())
+                    Button("Check again") { submit("retry") }.buttonStyle(MuseSecondaryButtonStyle())
+                    Button("Don't approve") { submit("use-own") }.buttonStyle(MuseSecondaryButtonStyle())
                     if busy { ProgressView().controlSize(.small) }
                 }
                 .disabled(busy || !session.isConnected)
@@ -893,16 +887,6 @@ private struct ChromeSetupCard: View {
         case "dismissed": "Not needed any more"
         default: "Chrome access fixed"
         }
-    }
-
-    private var stillMissing: String {
-        Self.items.filter { (info.missing ?? []).contains($0.key) }.map(\.title).joined(separator: " and ")
-    }
-
-    private func act(_ action: String) {
-        if action == "open-settings" { started = true }
-        if action == "retry" { checked = true }
-        submit(action)
     }
 }
 

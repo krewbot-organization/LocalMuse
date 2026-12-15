@@ -1736,7 +1736,8 @@ Messages and container behaviour:
     new child process asks macOS afresh and carries KrewBot's permission.
     The agent is told to wait, with no search or other answer meanwhile.
   - **Open Mac Settings** walks through each missing item in turn (chrome://inspect, then Accessibility),
-    moving on by itself as each is granted; the card shows what's left. Once nothing is missing the card
+    moving on by itself as each is granted. The checklist reflects the last card the Mac sent.
+    Clicking a button alone cannot establish that Settings opened or that a check succeeded. Once nothing is missing the card
     is done and the agent carries on. **Check again** re-checks at once: done if it's all there,
     otherwise the card shows what's still missing and stays. **Don't approve** switches to `chrome` with a fresh profile (no
     import question: importing needs the access just declined); a site that needs a login gets a login
@@ -2077,6 +2078,9 @@ Messages and container behaviour:
     built-in, MCP servers, Composio apps, each opening its tools, account, switches and Disconnect) and "Add
     an app": built-in connections first, then the curated MCP servers, then "Add by URL", then "More apps",
     which asks for the Composio key once and then browses its directory. The vault is linked at the bottom.
+    Search, connectivity and Composio status drive one directory refresh. Only the current request
+    can publish results or an error. A successful search replaces a previous search failure without
+    clearing errors from separate connection actions.
   - **Who serves an app.** A built-in connection, else the service's own remote MCP server, else
     Composio. A vendor server that refuses our sign-in (Figma refuses unknown clients) falls back to
     Composio.
