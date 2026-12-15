@@ -182,6 +182,8 @@ function stopped(signal: AbortSignal): Promise<Ended> {
 }
 
 interface ActiveTurn {
+  /** A failed generation blocks provider retries until the next turn, even if the engine restarts. */
+  localStream?: { terminalError?: string };
   req: TurnRequest;
   sink: TurnSink;
   /** Its end was reported (ended()); later end events are OpenCode's own for a run we already ended. */
@@ -456,6 +458,7 @@ export class OpenCodeEngine implements ModelRuntime {
         return { ok: false, cancelled: false, error: GUARD_OFF_ERROR };
       }
     }
+    if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
     sink.session(sessionId);
     // One OpenCode process serves every chat: its tree is this turn's (and any other running now).
     if (oc.proc.pid !== undefined) req.onProcess?.(oc.proc.pid, oc.proc.exited);
@@ -483,6 +486,7 @@ export class OpenCodeEngine implements ModelRuntime {
         // Context only: OpenCode stores it in the session without running the model (design §6).
         await oc.client.session.synthetic({ sessionID: id, text: req.seed, resume: false });
       }
+      req.signal.throwIfAborted();
       await oc.client.session.prompt({
         sessionID: id,
         text: req.prompt,
@@ -712,13 +716,14 @@ export class OpenCodeEngine implements ModelRuntime {
     req.signal.addEventListener("abort", onAbort);
     try {
       const done = new Promise<{ ok: true; summary: string } | { ok: false; error: string }>((r) => this.compactions.set(sessionID, r));
-      if (req.signal.aborted) onAbort();
+      if (req.signal.aborted) return { ok: false, error: "Cancelled" };
       await oc.client.session.compact({ sessionID });
       return await Promise.race([done, oc.proc.exited.then(() => ({ ok: false as const, error: "OpenCode stopped" }))]);
     } catch (err) {
       return { ok: false, error: describeError(err) };
     } finally {
       req.signal.removeEventListener("abort", onAbort);
+      this.summarizing.delete(sessionID);
       this.compacting.delete(sessionID);
       this.compactReqs.delete(sessionID);
       this.compactions.delete(sessionID);
@@ -730,6 +735,11 @@ export class OpenCodeEngine implements ModelRuntime {
   /** Whether OpenCode is summarizing the session now (its compaction goes without the memory message). */
   isCompacting(session: string): boolean {
     return this.compacting.has(session) || this.summarizing.has(session);
+  }
+
+  localTurn(session: string): { terminalError?: string } | undefined {
+    const turn = this.turns.get(session);
+    return turn ? (turn.localStream ??= {}) : undefined;
   }
 
   chatOfSession(session: string): string | undefined {
@@ -747,6 +757,7 @@ export class OpenCodeEngine implements ModelRuntime {
         if (w.chat !== chat) continue;
         this.workers.delete(id);
         this.turns.delete(id);
+        w.worker.end("stopped", "");
         void this.running?.client.session.interrupt({ sessionID: id }).catch(() => {});
       }
       clearTimeout(chat.idle);
@@ -823,6 +834,7 @@ export class OpenCodeEngine implements ModelRuntime {
     );
     for (;;) {
       if (this.starting) await this.starting.catch(() => {});
+      req.signal.throwIfAborted();
       // shortcut: with workers running it keeps its start-up state (a restart would cut them off), as the Claude
       // engine's open process does; upgrade if a stale sandbox or skill set there ever matters.
       if ((this.running?.key === key || this.workers.size > 0) && this.running?.proc.exitCode === null) return this.running;
@@ -1141,6 +1153,7 @@ export class OpenCodeEngine implements ModelRuntime {
   }
 
   private async stopProcess() {
+    this.summarizing.clear();
     for (const id of [...this.runs.keys()]) this.endRun(id);
     const r = this.running;
     this.running = undefined;
@@ -1267,6 +1280,10 @@ export class OpenCodeEngine implements ModelRuntime {
         if (e.data.text.trim()) turn.sink.checkpoint(e.data.text.trim());
         break;
       case "session.retry.scheduled": {
+        if (turn.localStream?.terminalError) {
+          void this.running?.client.session.interrupt({ sessionID: sessionId }).catch(() => {});
+          break;
+        }
         // Nothing comes until the retry: not silence (turns/stuck.ts). `at` is when, in ms (or seconds, read as such).
         const at = epochMs(e.data.at);
         const limit = limitFromOpenCode(e.data.error, Date.now(), at);
@@ -1309,6 +1326,8 @@ export class OpenCodeEngine implements ModelRuntime {
     if (!outcome.ok && outcome.cancelled) for (const [id, r] of this.runs) if (r.sessionId === sessionId) this.endRun(id);
     // A turn ended for a limit then sees OpenCode's own end of the interrupted run: once only.
     if (turn.over) return;
+    if (turn.localStream?.terminalError && !turn.req.signal.aborted)
+      outcome = { ok: false, cancelled: false, error: turn.localStream.terminalError };
     turn.over = true;
     turn.end(outcome);
     if (turn.worker) this.workerEnded(sessionId, outcome);

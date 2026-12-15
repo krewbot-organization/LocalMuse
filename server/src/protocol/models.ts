@@ -703,6 +703,7 @@ export const Chat = Type.Object({
   archived: Type.Boolean(),
   unreadCount: Type.Integer(),
   busy: Type.Boolean(),
+  modelWait: Type.Optional(Type.Union([Type.Literal("queued"), Type.Literal("recovering"), Type.Literal("prefill")])),
   preview: Type.Optional(Type.String({ description: "The last message's text, one line, for chat lists" })),
 });
 export type Chat = Static<typeof Chat>;

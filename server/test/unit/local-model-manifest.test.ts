@@ -84,6 +84,22 @@ describe("reading a manifest", () => {
     ]);
   });
 
+  test("macOS recommendations distinguish versions and reject malformed or duplicate minimums", () => {
+    const base = { minMemoryGB: 32, model: "a", context: 65536 };
+    const { list, problems } = parseManifest(
+      {
+        schema: 1,
+        models: [model("a")],
+        tiers: [base],
+        recommended: [base, ...["15.0", "15.0.0", "26.2", "unknown", 15].map((minMacOS) => ({ ...base, minMacOS }))],
+      },
+      "1.2.0",
+    );
+    expect(list?.recommended?.map((e) => e.minMacOS)).toEqual([undefined, "15.0", "26.2"]);
+    expect(problems).toHaveLength(3);
+    expect(problems[0]).toContain("listed twice");
+  });
+
   test("the recommended section: memory tier, optional chip class, a listed model and a context; older apps ignore it", () => {
     const { list, problems } = parseManifest(
       {
@@ -162,7 +178,7 @@ describe("reading a manifest", () => {
     ]);
   });
 
-  test("a model's engine: llama (the default), ds4 or lamq, with ds4's MTP setting; another engine leaves the model out", () => {
+  test("a model's engine: llama (the default), ds4, lamq or oMLX, with ds4's MTP setting; another engine leaves the model out", () => {
     const { list, problems } = parseManifest(
       {
         schema: 1,
@@ -180,7 +196,7 @@ describe("reading a manifest", () => {
       ["a", "ds4", { mtp: true, temperature: 1 }],
       ["b", undefined, undefined],
     ]);
-    expect(problems).toEqual(['models[2] (c): engine: "llama", "ds4" or "lamq"', "models[3] (d): settings.mtp: true or false"]);
+    expect(problems).toEqual(['models[2] (c): engine: "llama", "ds4", "lamq" or "omlx"', "models[3] (d): settings.mtp: true or false"]);
   });
 
   test("a lamq model: tar files named freely, unpacked into one folder; its table can stay off the GPU; one slot; no draft or placements", () => {
@@ -216,7 +232,7 @@ describe("reading a manifest", () => {
     expect(problems).toEqual([
       "models[2] (s): file: one plain .tar file name",
       "models[3] (t): file: one plain .gguf file name",
-      'models[4] (u): engine: "llama", "ds4" or "lamq"',
+      'models[4] (u): engine: "llama", "ds4", "lamq" or "omlx"',
       "models[5] (v): parts[0].file: another plain .tar file name",
       "models[6] (w): parts[0].file: another plain .tar file name",
       "models[7] (x): parts[1].file: another plain .tar file name",

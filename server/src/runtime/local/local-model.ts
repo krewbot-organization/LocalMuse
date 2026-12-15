@@ -3,15 +3,25 @@
 // wait (runtime/local/gate.ts), and turns are answered once it's ready.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { logger } from "../../core/log.ts";
 import { RpcError } from "../../core/errors.ts";
 import { systemBin } from "../../core/system-bin.ts";
 import { VERSION } from "../../core/version.ts";
 import type { LocalModelInfo } from "../../protocol/models.ts";
-import { downloadModel, LowDiskError, sha256File, WordsError } from "./download.ts";
-import { LocalGate, type GateTarget } from "./gate.ts";
-import { installRuntime, lamqFolder, runtimeFile, unpackModel, type LamqRuntime } from "./lamq.ts";
+import { downloadModel, fileIdentity, LowDiskError, sha256File, WordsError } from "./download.ts";
+import { LocalGate, type GateTarget, type GateDeps } from "./gate.ts";
+import {
+  installRuntime,
+  lamqFolder,
+  omlxFolder,
+  runtimeFile,
+  unpackModel,
+  verifiedOmlxFolder,
+  verifiedRuntime,
+  type LamqRuntime,
+} from "./lamq.ts";
+import type { OmlxRuntime } from "./omlx.ts";
 import { startLlama, stopLeftover, type Loaded } from "./llama-server.ts";
 import { LocalModelCatalog, manifestUrl, RETRY_MAX_MS, RETRY_MS, sameFile, type Followed } from "./manifest.ts";
 import {
@@ -28,6 +38,7 @@ import {
   minMemoryGB,
   modelFiles,
   modelUrl,
+  omlxTarget,
   placed,
   recommended,
   totalBytes,
@@ -39,6 +50,8 @@ import {
 } from "./models.ts";
 
 const log = logger("local-model");
+const engineName = (target: GateTarget) => (target.omlx ? "oMLX" : target.ds4 ? "ds4-server" : target.lamq ? "lamq" : "llama-server");
+
 /** Unloaded after this long without model calls, when it isn't kept loaded. */
 export const UNLOAD_AFTER_MS = 10 * 60_000;
 /** A second crash within this long isn't restarted: the turn says so. */
@@ -72,6 +85,8 @@ export const UPGRADE_NO_ROOM = "Not enough free disk space for the newer model. 
 export const UPGRADE_FAILED = "The newer model didn't download correctly. KrewBot tries again with the next update.";
 
 export interface LocalModelDeps {
+  stage?: GateDeps["stage"];
+  localTurn?: GateDeps["localTurn"];
   /** The disk the gate saves caches to, free and total bytes (tests): the real one when left out. */
   disk?: () => { free: number; total: number };
   dataDir: string;
@@ -109,6 +124,8 @@ export interface LocalModelDeps {
    */
   lamqRuntime?: LamqRuntime;
   lamqBinary?: string;
+  omlxBinary?: string;
+  omlxRuntime?: OmlxRuntime;
   hardware?: Hardware;
   first(session: string | undefined): boolean;
   activity(session: string | undefined, waiting: boolean): void;
@@ -123,6 +140,7 @@ export interface LocalModelDeps {
   fetch?: typeof fetch;
   /** settings.json model.stableContext: every chat starts the same, so that start is read ahead at setup and shared. */
   stableStart?(): boolean;
+  warmMemory?(): string;
   /** Runs one hidden turn, as a chat's, whose message is `marker` (the gate answers it): the shared start's read. */
   readStart?(marker: string): Promise<unknown>;
   /** Background reads may run now: on power, or the battery above half (onPowerOrHalf when not given). */
@@ -139,6 +157,9 @@ export class LocalModel {
   private error?: string;
   private progress?: NonNullable<LocalModelInfo["download"]> & { startedAt: number; startedFrom: number };
   private loaded?: { spec: LocalModelSpec; context: number; stable: boolean; llama: Loaded; target: GateTarget };
+  private closed = false;
+  private clearing?: Promise<void>;
+  private exiting: Promise<unknown> = Promise.resolve();
   /** The model and context being got ready, and how to stop it (another one chosen, or none). */
   private pending?: { key: string; abort: AbortController; promise: Promise<GateTarget> };
   private lastCrash = 0;
@@ -160,6 +181,8 @@ export class LocalModel {
   private bgErrors = 0;
   private upgradeProblem?: string;
   private stopping = new WeakSet<Loaded>();
+  private recovering = 0;
+  private recoveries = new WeakMap<GateTarget, Promise<void>>();
   private stopped = new WeakSet<GateTarget>();
   private timer: ReturnType<typeof setInterval>;
   private readonly catalog: LocalModelCatalog;
@@ -197,9 +220,12 @@ export class LocalModel {
       broken: (t) => this.broken(t),
       first: d.first,
       activity: d.activity,
+      stage: d.stage,
+      localTurn: d.localTurn,
       slotsDir: join(this.dir, "slots"),
       sharedDir: join(this.dir, "start"),
       stable: () => d.stableStart?.() ?? false,
+      warmMemory: d.warmMemory,
       mayRead: () => (d.mayWork ?? onPowerOrHalf)(),
       ...(d.disk ? { disk: d.disk } : {}),
       used: () => {
@@ -239,7 +265,8 @@ export class LocalModel {
   unavailable(): string | undefined {
     const mac = this.macReason();
     if (mac) return mac;
-    if (!this.d.binary) return "This build of KrewBot doesn't include the local model runtime.";
+    if (!this.d.binary && !this.models().some((m) => m.engine === "omlx"))
+      return "This build of KrewBot doesn't include the local model runtime.";
     return undefined;
   }
 
@@ -255,7 +282,23 @@ export class LocalModel {
   private list(): ModelList {
     const list = localModels(this.catalog.list());
     const lamq = !!(this.d.lamqBinary || this.d.lamqRuntime);
-    return { ...list, models: list.models.filter((m) => lamq || m.engine !== "lamq").map((m) => placed(m, this.hw)) };
+    const omlx = omlxTarget(this.hw) !== undefined && !!(this.d.omlxBinary || this.d.omlxRuntime);
+    return {
+      ...list,
+      // Skip an unavailable engine's picks so the next compatible recommendation
+      // can keep its own context. Unknown model IDs still fall back to tiers.
+      recommended: omlx
+        ? list.recommended
+        : list.recommended?.filter((e) => !list.models.some((m) => m.id === e.model && m.engine === "omlx")),
+      models: list.models
+        .filter((m) => {
+          if (m.engine === "omlx") return omlx && this.catalog.authorizes(m);
+          if (m.engine === "lamq") return lamq;
+          if (omlx && !this.d.binary) return m.engine === "ds4" && !!this.d.ds4Binary;
+          return true;
+        })
+        .map((m) => placed(m, this.hw)),
+    };
   }
 
   private models() {
@@ -382,7 +425,7 @@ export class LocalModel {
   }
 
   /**
-   * A freshly verified list (a higher serial): the only thing that changes Recommended's pick. A revoked pick is
+   * Reconcile Recommended after a newer signed list or a change to the Mac's OS. A revoked pick is
    * left now, the new one downloading in the foreground; another newer pick downloads quietly, switched to later.
    */
   private listChanged() {
@@ -526,11 +569,18 @@ export class LocalModel {
   /** The model to run: the chosen one, else this Mac's pick. */
   current(): LocalModelSpec | undefined {
     const id = this.chosenId();
-    return (id && this.models().find((m) => m.id === id)) || this.pick()?.model;
+    if (!id) return this.pick()?.model;
+    const match = this.models().find((m) => m.id === id);
+    // An Advanced selection that lost its signed authorization cannot silently switch engines.
+    if (!match && this.d.modelId() && this.catalog.list().models.some((m) => m.id === id && m.engine === "omlx")) return undefined;
+    return match ?? this.pick()?.model;
   }
 
   /** Reads the channel's model manifest now, then once a day. */
   start() {
+    // The Mac may have been upgraded since we saved the signed catalog.
+    // Re-evaluate only versioned picks, preserving the normal quiet switch.
+    if (this.isAuto() && this.catalog.auto.following && this.catalog.list().recommended?.some((e) => e.minMacOS)) this.listChanged();
     this.catalog.start();
   }
 
@@ -552,26 +602,29 @@ export class LocalModel {
     return join(this.dir, m.file);
   }
 
-  /** What a model's download fetches: its files, and for a lamq model the runtime when it isn't here yet (or local). */
+  /** An MLX runtime downloads with the model unless the build supplies a local binary. */
   private downloads(m: LocalModelSpec) {
-    const rt = m.engine === "lamq" && !this.d.lamqBinary && this.d.lamqRuntime;
+    const rt =
+      m.engine === "omlx" ? !this.d.omlxBinary && this.d.omlxRuntime : m.engine === "lamq" && !this.d.lamqBinary && this.d.lamqRuntime;
     return [...modelFiles(m), ...(rt ? [runtimeFile(rt)] : [])];
   }
 
-  /** Where a model's file (or the lamq runtime) comes from. */
+  /** Where a model's file (or the MLX runtime) comes from. */
   private url(m: LocalModelSpec, file: string) {
-    const rt = this.d.lamqRuntime && runtimeFile(this.d.lamqRuntime);
+    const runtime = m.engine === "omlx" ? this.d.omlxRuntime : this.d.lamqRuntime;
+    const rt = runtime && runtimeFile(runtime);
     return rt && file === rt.file ? rt.url : modelUrl(m, process.env, file);
   }
 
   /** The disk a lamq model takes on top of its download: its folder, unpacked from its tars before it loads (once). */
   private unpacked(m: LocalModelSpec) {
+    if (m.engine === "omlx") return (!m.treeSha256 || !existsSync(omlxFolder(this.dir, m)) ? totalBytes(m) : 0) + 10 * 2 ** 30;
     return m.engine === "lamq" && !existsSync(lamqFolder(this.dir, m)) ? totalBytes(m) : 0;
   }
 
   /**
-   * A model's files and their part files; a lamq model's (its first file a tar) also its unpacked folder, and the
-   * runtime once no lamq model is left here.
+   * A model's files and their part files; an MLX model's (its first file a tar) also its unpacked folder, and the
+   * runtime once the last model using it is gone.
    */
   private deleteFiles(files: string[]) {
     for (const file of files) {
@@ -579,12 +632,16 @@ export class LocalModel {
       rmSync(join(this.dir, `${file}.part`), { force: true });
     }
     if (!files[0]?.endsWith(".tar")) return;
+    rmSync(join(this.dir, "omlx", files[0]), { recursive: true, force: true });
     const folder = lamqFolder(this.dir, { file: files[0] });
     for (const d of [folder, `${folder}.part`]) rmSync(d, { recursive: true, force: true });
-    const rt = this.d.lamqRuntime && runtimeFile(this.d.lamqRuntime);
-    if (rt && !this.models().some((x) => x.engine === "lamq" && this.anyHere(x))) {
+    for (const runtime of [this.d.lamqRuntime, this.d.omlxRuntime]) {
+      if (!runtime) continue;
+      const engine = runtime.engine ?? "lamq";
+      if (this.models().some((x) => x.engine === engine && this.anyHere(x))) continue;
+      const rt = runtimeFile(runtime);
       for (const f of [rt.file, `${rt.file}.part`]) rmSync(join(this.dir, f), { force: true });
-      rmSync(join(this.dir, "lamq-runtime"), { recursive: true, force: true });
+      rmSync(join(this.dir, engine + "-runtime"), { recursive: true, force: true });
     }
   }
 
@@ -694,6 +751,16 @@ export class LocalModel {
     this.load();
   }
 
+  /** Join the normal load on startup or after clearing the shared cache. Never initiate a download here. */
+  preload() {
+    if (this.closed || this.pending || this.loaded || this.clearing || this.outOfMemory || !this.d.active() || !this.d.keepLoaded()) return;
+    const m = this.current();
+    if (m?.engine !== "omlx" || this.revoked(m) || !fits(m, this.hw, this.d.context())) return;
+    if (!this.downloads(m).every((f) => existsSync(join(this.dir, f.file))) || !(this.d.mayWork ?? onPowerOrHalf)()) return;
+    this.load();
+    return true;
+  }
+
   private load() {
     // Not while starting up (no gate yet): the first call gets it ready.
     if (!this.gate || !this.d.active() || this.unavailable()) return;
@@ -702,6 +769,8 @@ export class LocalModel {
 
   /** llama-server for the current model, once downloaded, checked and loaded. Shared by every waiting call. */
   ready(): Promise<GateTarget> {
+    if (this.closed) return Promise.reject(new Error("KrewBot is stopping."));
+    if (this.clearing) return this.clearing.then(() => this.ready());
     // Its GPU failed twice in a row: this call says so (the one after tries again).
     if (this.outOfMemory) {
       this.outOfMemory = false;
@@ -754,6 +823,20 @@ export class LocalModel {
     if (this.state === "error") this.set("idle");
   }
 
+  private async verifyFile(f: { file: string; sha256: string }, signal: AbortSignal, model?: LocalModelSpec) {
+    const path = join(this.dir, f.file);
+    const sum = await sha256File(path, signal);
+    signal.throwIfAborted();
+    if (sum === f.sha256) return;
+    rmSync(path, { force: true });
+    // A damaged runtime alone downloads again on the next try.
+    if (model) {
+      rmSync(this.file(model), { force: true });
+      this.catalog.unapprove(model.sha256);
+    }
+    throw new WordsError("The model file was damaged, so it was deleted. Choose the model again to download it.");
+  }
+
   private async getReady(signal: AbortSignal): Promise<GateTarget> {
     signal.throwIfAborted();
     const reason = this.unavailable();
@@ -771,7 +854,7 @@ export class LocalModel {
       throw new Error(this.error);
     }
     const old = this.loaded;
-    if (old && (old.spec.id !== m.id || old.context !== context)) {
+    if (old && (old.spec.id !== m.id || old.context !== context || old.stable !== (this.d.stableStart?.() ?? false))) {
       // Another model or context: a reply being written on the old one ends first (new calls wait), then
       // llama-server starts again, without the old one's slot caches.
       this.gate.hold(true);
@@ -785,47 +868,65 @@ export class LocalModel {
       }
       signal.throwIfAborted();
       this.unload();
+      await this.exiting;
       this.gate.forget();
     }
     this.error = undefined;
     let downloading = false;
     try {
       // Before the download: a build without the model's engine never fetches it.
+      signal.throwIfAborted();
+      await this.exiting;
+      signal.throwIfAborted();
+      const omlx = m.engine === "omlx";
       const lamq = m.engine === "lamq";
-      const engine = m.engine === "ds4" ? this.d.ds4Binary : lamq ? (this.d.lamqBinary ?? this.d.lamqRuntime) : this.d.binary;
+      const engine = omlx
+        ? (this.d.omlxBinary ?? this.d.omlxRuntime)
+        : m.engine === "ds4"
+          ? this.d.ds4Binary
+          : lamq
+            ? (this.d.lamqBinary ?? this.d.lamqRuntime)
+            : this.d.binary;
       if (!engine) throw new WordsError("This build of KrewBot doesn't include the local model runtime.");
       mkdirSync(this.dir, { recursive: true });
       // Its first file is written last, so with it the model is here; a file the list added since (a vision
-      // encoder), or the lamq runtime it doesn't have yet, is fetched then.
+      // encoder), or the MLX runtime it doesn't have yet, is fetched then.
       downloading = this.downloads(m).some((f) => !existsSync(join(this.dir, f.file)));
-      if (downloading) await this.download(m, signal);
+      const downloaded = downloading ? await this.download(m, signal) : undefined;
       downloading = false;
       this.set("loading");
-      // Checked before every load (each part of a split model, the lamq runtime's download): a changed file never runs.
-      const files = this.downloads(m);
-      for (const f of files) {
-        const sum = await sha256File(join(this.dir, f.file));
-        signal.throwIfAborted();
-        if (sum !== f.sha256) {
-          rmSync(join(this.dir, f.file), { force: true });
-          // The runtime alone downloads again with the next try.
-          if (modelFiles(m).some((x) => x.file === f.file)) {
-            // Without its first file the model counts as not downloaded: the next try fetches what's missing.
-            rmSync(this.file(m), { force: true });
-            this.catalog.unapprove(m.sha256);
-          }
-          throw new WordsError("The model file was damaged, so it was deleted. Choose the model again to download it.");
+      // Hash the installed tree while preparing the independent runtime. Even on
+      // cancellation the next load must wait for any active extraction to finish.
+      const runtime = async () => {
+        if (typeof engine === "string") return engine;
+        const existing = await verifiedRuntime(this.dir, engine, signal);
+        if (existing) return existing;
+        const f = runtimeFile(engine);
+        await this.verifyFile(f, signal);
+        return installRuntime(this.dir, engine, signal);
+      };
+      const [tree, prepared] = await Promise.allSettled([verifiedOmlxFolder(this.dir, m, signal), runtime()]);
+      signal.throwIfAborted();
+      if (tree.status === "rejected") throw tree.reason;
+      if (prepared.status === "rejected") throw prepared.reason;
+      const binary = prepared.value;
+      // Only a signed, matching installation can skip its backup tars. Verify
+      // every part before extracting a new installation or repairing a damaged one.
+      if (!tree.value) {
+        for (const f of modelFiles(m)) {
+          // A just-completed download verified each part before renaming it.
+          if (omlx && downloaded?.has(f.file) && downloaded.get(f.file) === fileIdentity(join(this.dir, f.file))) continue;
+          await this.verifyFile(f, signal, m);
         }
       }
       const stable = this.d.stableStart?.() ?? false;
       const shared = stable && this.d.readStart && m.engine !== "ds4" && !lamq;
       const template = shared && m.chatTemplate ? this.templateFile(m.chatTemplate) : undefined;
-      // lamq: its runtime unpacked once, and the model's tars into its folder (again only when one changed).
-      const binary = typeof engine === "string" ? engine : await installRuntime(this.dir, engine);
+      const file = tree.value ?? (omlx || lamq ? await unpackModel(this.dir, m, signal) : this.file(m));
       signal.throwIfAborted();
-      const file = lamq ? await unpackModel(this.dir, m) : this.file(m);
-      signal.throwIfAborted();
+      if (this.revoked(m)) throw new WordsError(withdrawn(m.name));
       const llama = await startLlama({
+        signal,
         binary,
         model: m,
         context,
@@ -837,8 +938,10 @@ export class LocalModel {
         ...(stable ? { stable } : {}),
         memoryGB: this.hw.memoryGB,
       });
-      if (signal.aborted) {
+      if (signal.aborted || this.revoked(m)) {
         llama.stop();
+        await llama.exited;
+        if (this.revoked(m)) throw new WordsError(withdrawn(m.name));
         signal.throwIfAborted();
       }
       const target = {
@@ -847,6 +950,7 @@ export class LocalModel {
         slots: m.slots,
         ...(m.engine === "ds4" ? { ds4: ds4Fields(m) } : {}),
         ...(shared ? { start: startName(m, context, template) } : {}),
+        ...(omlx ? { omlx: { id: basename(file), publicId: m.id, context } } : {}),
         ...(lamq ? { lamq: true as const } : {}),
         ...(m.vision ? { vision: true } : {}),
       };
@@ -854,11 +958,14 @@ export class LocalModel {
       this.lastUsed = this.now();
       void llama.exited.then(() => {
         if (this.stopping.has(llama) || this.loaded?.llama !== llama) return;
-        // Crashed: the next call loads it again (once silently: crashed()).
+        // Active requests own their retry. An idle kept engine can recover before
+        // the next message, once within the same crash window. Never restart intentional stops.
         this.loaded = undefined;
         this.set("idle");
+        const now = this.now();
+        if (omlx && !this.gate.busy && now - this.lastCrash >= CRASH_WINDOW_MS && this.preload()) this.lastCrash = now;
       });
-      if (target.start) {
+      if (target.start && !omlx) {
         // The first time for this model and its settings, chats wait (the model shows as loading) and then start from
         // it; a start that changed since (an update, another template) is read again in the background. A failed read
         // doesn't stop chats: they read the start themselves, and it's tried again at the next load.
@@ -873,6 +980,17 @@ export class LocalModel {
           signal.throwIfAborted();
         }
       }
+      if (omlx && !this.recovering && this.d.readStart && this.d.keepLoaded() && !this.gate.busy && (this.d.mayWork ?? onPowerOrHalf)()) {
+        // Prime instructions, tools and the current memory snapshot when enabled. A person arriving now can interrupt the read.
+        this.readingStart = true;
+        try {
+          await this.readStart(true);
+        } finally {
+          this.readingStart = false;
+        }
+        signal.throwIfAborted();
+      }
+      if (this.loaded?.target !== target) throw new Error(MODEL_STOPPED);
       // A call waited for the load: it first reads KrewBot's whole prompt (minutes on a base chip), so the chat's
       // card says the model is loading until that call is done.
       this.set(this.gate.busy ? "loading" : "ready");
@@ -910,7 +1028,7 @@ export class LocalModel {
    * read ahead into its own saved cache. False when it wasn't (not Run on this Mac with the shared start, or it gave way).
    */
   prefill(session: string, body: Record<string, unknown>): Promise<boolean> {
-    return this.loaded?.target.start ? this.gate.prefill(session, body) : Promise.resolve(false);
+    return this.loaded?.target.start || this.loaded?.target.omlx ? this.gate.prefill(session, body) : Promise.resolve(false);
   }
 
   /** The list's chat template, in the models folder (named by its hash, so a new one is a new file and start). */
@@ -922,7 +1040,8 @@ export class LocalModel {
 
   /** Its SHA-256 is on the list's revoked list: it never loads, even kept. */
   private revoked(m: LocalModelSpec) {
-    return this.list().revoked?.includes(m.sha256) ?? false;
+    const revoked = this.catalog.list().revoked;
+    return (m.engine === "omlx" && !this.catalog.authorizes(m)) || modelFiles(m).some((f) => revoked?.includes(f.sha256));
   }
 
   /** Chosen by the person in Settings → Model, or its download already under way (a part file). */
@@ -933,6 +1052,7 @@ export class LocalModel {
   private async download(m: LocalModelSpec, signal: AbortSignal) {
     const startedAt = this.now();
     const files = this.downloads(m);
+    const downloaded = new Map<string, string>();
     this.progress = { modelId: m.id, received: 0, total: files.reduce((n, f) => n + f.sizeBytes, 0), startedAt, startedFrom: 0 };
     this.set("downloading");
     // On any network: the card's size and time say what it takes. Without room it ends in NO_ROOM, tried again
@@ -941,6 +1061,9 @@ export class LocalModel {
       await downloadModel(files, this.dir, {
         url: (file) => this.url(m, file),
         reserve: this.unpacked(m),
+        verified: (f) => {
+          if (m.engine === "omlx") downloaded.set(f.file, fileIdentity(join(this.dir, f.file)));
+        },
         signal,
         onProgress: (received, total) => {
           const p = this.progress!;
@@ -950,6 +1073,7 @@ export class LocalModel {
           this.d.changed();
         },
       });
+      return downloaded;
     } finally {
       this.progress = undefined;
     }
@@ -963,18 +1087,36 @@ export class LocalModel {
     const now = this.now();
     this.outOfMemory = now - this.lastCrash < CRASH_WINDOW_MS;
     this.lastCrash = now;
-    log.warn("llama-server's GPU failed; it starts again on the next call", { again: this.outOfMemory });
+    log.warn("The local engine failed and will restart on the next call", { engine: engineName(target), again: this.outOfMemory });
   }
 
-  private async crashed(target: GateTarget): Promise<void> {
+  private crashed(target: GateTarget): Promise<void> {
+    // All slots observing one exit share its result, including a refused restart.
+    const existing = this.recoveries.get(target);
+    if (existing) return existing;
+    const recovery = this.recover(target);
+    this.recoveries.set(target, recovery);
+    return recovery;
+  }
+
+  private async recover(target: GateTarget): Promise<void> {
     // One we stopped (another model or context, idle): not a crash; the call goes to the one ready now.
     if (this.stopped.has(target)) return;
+    // Two slots may observe the same exit after the child has already been reaped.
+    this.stopped.add(target);
     if (this.loaded?.target === target) this.unload();
     const now = this.now();
     if (now - this.lastCrash < CRASH_WINDOW_MS) throw new Error(OUT_OF_MEMORY);
     this.lastCrash = now;
-    log.warn("llama-server stopped during a call; starting it again");
-    await this.ready();
+    log.warn("Restarting the local engine after a failed call", { engine: engineName(target) });
+    // The failed callers release their slots before joining this load. Their own
+    // prompts will warm the cache, so skip the hidden startup turn even if the gate looks idle.
+    this.recovering++;
+    try {
+      await this.ready();
+    } finally {
+      this.recovering--;
+    }
   }
 
   /** Stops llama-server (provider switched, idle, another model). */
@@ -984,8 +1126,42 @@ export class LocalModel {
     this.loaded = undefined;
     this.stopping.add(l.llama);
     this.stopped.add(l.target);
+    this.exiting = l.llama.exited;
     l.llama.stop();
     this.set("idle");
+  }
+
+  /** A shared prefix can't be attributed to just one chat. Let other streams drain before stopping the writer. */
+  async dropChat(session: string | undefined) {
+    if (session) this.gate.drop(session);
+    const dir = join(this.dir, "slots", "omlx");
+    if (this.clearing) return this.clearing;
+    if (!this.loaded?.target.omlx && !existsSync(dir)) return;
+    const pending = this.pending;
+    this.clearing = (async () => {
+      await pending?.promise.catch(() => {});
+      this.gate.hold(true);
+      try {
+        if (this.loaded?.target.omlx) {
+          while (this.gate.running) await Bun.sleep(50);
+          this.unload();
+        }
+        await this.exiting;
+        rmSync(dir, { recursive: true, force: true });
+      } finally {
+        this.clearing = undefined;
+        this.gate.hold(false);
+      }
+    })();
+    await this.clearing;
+    this.preload();
+  }
+
+  /** Don't let the engine recreate files after a provider change. */
+  forgetCaches() {
+    const pending = this.pending;
+    const wait = this.exiting;
+    this.exiting = Promise.all([wait, pending?.promise.catch(() => {})]).then(() => this.gate.forget());
   }
 
   /** Settings → Model's Delete: not the model in use. One still downloading stops first. */
@@ -1025,10 +1201,13 @@ export class LocalModel {
     this.d.changed();
   }
 
-  stop() {
+  async stop() {
+    this.closed = true;
     clearInterval(this.timer);
     this.catalog.stop();
     this.leave();
+    await this.pending?.promise.catch(() => {});
+    await this.exiting;
   }
 }
 

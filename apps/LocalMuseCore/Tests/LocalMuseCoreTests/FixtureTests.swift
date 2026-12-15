@@ -14,6 +14,7 @@ final class FixtureTests: XCTestCase {
     func testModels() throws {
         let chat = try JSONDecoder().decode(Chat.self, from: load("chat.json"))
         XCTAssertEqual(chat.title, "Trip to Lisbon")
+        XCTAssertEqual(chat.modelWait, "queued")
         XCTAssertEqual(chat.kind, .side)
         XCTAssertEqual(chat.preview, "Booked the 9:40 flight; hotel next.")
 
@@ -211,6 +212,7 @@ final class FixtureTests: XCTestCase {
         let fixture = try JSONSerialization.jsonObject(with: load("params.json")) as! [String: Any]
         let M = "0mh8x2k1f0abcdefghijkl", C = "0mh8x2k1a0abcdefghijkl", S = "0mh8x2k1d0abcdefghijkl"
         let cases: [(String, any Encodable)] = [
+            ("chats.markRead", MarkReadParams(chatId: C, through: "0mh8x2k1b0abcdefghijkl")),
             ("chats.create", TitleParams(title: "Trip")),
             ("migration.cloud.start", CloudMoveStartParams(maxDevices: MaxDevices(mac: 2, mobile: 2), oh: "Hq4b0cM7m1Zr2T0n7oB6m5fS9pXgYc3E1wK8dL4uJ2A",
                                                             storageQuotaBytes: 10_737_418_240)),

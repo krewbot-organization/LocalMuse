@@ -1,0 +1,89 @@
+# Testing oMLX in Run on this Mac
+
+The development integration uses KrewBot's server, OpenCode, model proxy, local queue and device RPCs. The Mac app and iPhone use the existing provider and model picker. The signed channel catalog and the runtime available to the server determine which models appear. No production model or release runtime is enabled by this change.
+
+Advanced and Recommended use the macOS version of the Mac running inference, including when a phone opens Settings. Both require Apple Silicon and a compatible runtime. On macOS 14, macOS 26.0–26.1 or an unknown OS version, Advanced omits oMLX and rejects a direct selection. Recommended skips those entries and tries the next compatible pick, then the catalog tiers. Include a llama.cpp fallback for older Macs.
+
+## Catalog and installation
+
+A model with `engine` set to `omlx` supplies one or more plain, uncompressed tar archives. Pack the contents of the model directory at the root of each archive. Give each part a unique name, size and SHA-256. KrewBot checks every part before extracting it. The unpacked directory must contain regular files and directories only. A single directory named `weights` is exposed to discovery for the selected entry. The app verifies the engine recognizes just this one ID and loads it with a private key before serving chat.
+
+* Set `slots` to the number of simultaneous calls qualified for this entry. KrewBot accounts for the configured window per slot. Set `minMemoryGB`, `gpuBytes` and `bytesPerToken` from measurements for this configuration. Set `maxContext` to 32768, 65536 (default) or 131072. The memory check can still reject a smaller window.
+* Set `trustRemoteCode` only after reviewing all executable files. It defaults to false. Only the currently verified channel manifest can authorize execution. A retained catalog record alone cannot enable oMLX. A published list change can withdraw authorization even while a model is running.
+* To reuse an installation, sign `treeSha256` with the entry. This is SHA-256 over JSON.stringify of the sorted [relative path, lowercase SHA-256] pairs, excluding the root .krewbot-sha256 marker. Use treeDigest in server/src/runtime/local/lamq.ts. Without this field KrewBot extracts a fresh copy from verified archives on every load.
+* For the Qwen4 build evaluated here, `pleOffload` keeps PLE tables on disk and `settings.mtp` enables the model's MTP head. Both default to false. Do not extrapolate these settings to other builds.
+* A build pin selects a specific runtime archive for macOS 15 or macOS 26.2 and later. See [the release procedure](../releasing.md#omlx). Archive layout is a single root containing bin/python3, bin/omlx and all libraries. The application verifies the archive digest before extraction. To enable reuse, also pin the runtime's `treeSha256` in the server build. Compute it from a clean extraction of the final signed distributable before first launch. From server/ run `bun -e 'import {runtimeDigest} from "./src/runtime/local/verify.ts";console.log(await runtimeDigest(process.argv[1]))' "$runtime"` with runtime pointing at the extracted root. Without that pin KrewBot extracts a fresh runtime on every load. Keep release pins empty until each distributable has passed packaging, signing, notarization and on-device qualification.
+* The engine runs as a single sandboxed child. Its private cache budget is the smaller of 10 GiB and 5% of the disk. Deleting a chat clears the entire shared oMLX cache after in-flight requests drain. Keep Loaded starts a fresh engine after that cleanup when power permits.
+
+## Preparation and recovery
+
+Keep Loaded defaults to on. With an installed, authorized oMLX selection that fits the Mac, KrewBot begins loading in the background when the server opens, when Keep Loaded is enabled and after deleting a chat. This uses the same power check as background reads. A chat arriving during preparation joins that load. Turning Keep Loaded off preserves on-demand loading and the ten-minute idle timeout. Selecting a model explicitly still prepares it immediately.
+
+KrewBot checks each downloaded archive once before installing it. When the model has a signed tree digest, installation checks the extracted files against it and saves the hashes and file identities of the .safetensors shards in .krewbot-sha256. Older installations without a usable receipt get one full check on their next load.
+
+On subsequent loads KrewBot checks each shard's device, inode, size, modification time and change time. It hashes all other model files again and checks the combined file list and hashes against the signed digest. Unchanged weights need no verification reads. This can miss silent corruption that preserves metadata or deliberate changes to both weights and receipt. A changed identity or digest mismatch triggers repair from verified archives. Unexpected links or special files fail closed. Backup damage can go undetected until repair. Models without a signed tree digest still require archive verification and extraction on every load.
+
+In parallel KrewBot hashes the installed runtime, including paths, executable bits and internal link targets. A mismatch triggers replacement from the checked runtime archive. The replacement must match the pinned tree before execution. Authorization, withdrawal and memory checks still apply.
+
+New oMLX chats use stable context by default. Explicit `model.stableContext: false` keeps the previous layout, as do conversations that already have a session without a snapshot. With Keep Loaded and enough power, an idle engine reads the shared instructions, tools and current memory. When the engine reports at least 512 uncached tokens, a second one-token request with a different ending lets it cache the common prefix between block boundaries. The same approach applies after a summary when at least 576 tokens are uncached, allowing space for the checkpoint footer. Both reads yield to foreground work. Neither creates a visible chat message.
+
+Start Fresh clears the prior snapshot, so the first turn reads current memory and connected apps. Settings-triggered compaction holds the chat until it finishes. Its tool definitions match the stable chat’s. Idle compaction checks long OpenCode chats after 30 minutes. It skips busy or unloaded engines, avoids summarizing the same checkpoint twice and lets a new message interrupt the summary. The checkpoint covers only the submitted messages. KrewBot refreshes that chat’s memory and reads the instructions, tools, memory and checkpoint ahead when possible. For a stable chat whose request has aged out, the shared start supplies instructions and tools. Each chat supplies its own memory. oMLX manages shared SSD pages and may evict them. A partial hit or missing usage report leaves cache residency unknown. The next turn can always rebuild from history.
+
+The chat reports `modelWait` during queueing, prompt reads and recovery. Devices reload visible transcripts on reconnect and send `chats.markRead` with the last displayed message ID in `through`. The server accepts older requests without this field and ignores stale boundaries.
+
+Set two slots only on a model entry qualified for that memory and context budget. Both slots share a process and the same restart limit. If a restart is refused, both waiting calls receive the failure. An unexpected idle exit can trigger one automatic reload in ten minutes under the same preload conditions. Intentional stops never trigger crash recovery. KrewBot gives people priority over background prefill. A request can retry once after a transport failure during prompt processing, including after HTTP headers. A partial event, generated content, reasoning or tool output blocks that replay. If an answer breaks off, KrewBot preserves the partial reply, marks it incomplete and stops OpenCode from replaying it. A disconnect after the finish frame can lose usage statistics but cannot replay the answer. The next user turn can proceed normally.
+
+Stop removes a queued request before the model can read it. Cancelling during startup releases the caller while the shared load continues. A chat being deleted rejects new sends while other streams drain. Removing the chat also removes its memory snapshot and its workers’ snapshots. Invalid delete requests leave the engine and shared cache alone. A two-read warm-up only succeeds if both reads return valid model responses.
+
+## Metal shader cache
+
+For a fresh, trusted standalone development runtime, run these commands from the repository root on Apple Silicon. Supply the directory containing bin/omlx. The script adds a background app bundle and refuses to overwrite an existing one. The local signature below is for development only.
+
+```sh
+runtime=/absolute/path/to/runtime
+apps/scripts/bundle-omlx-engine.sh "$runtime"
+codesign --force --sign - "$runtime/KrewBotEngine.app"
+codesign --verify --strict "$runtime/KrewBotEngine.app"
+```
+
+For distribution, create the bundle before signing the runtime. Sign the native dependencies and the final bundle with the same Developer ID team and hardened runtime. Keep library validation enabled. Verify the signed archive after extraction, notarize it and run the live checks on each supported macOS family before pinning. An ad hoc signature cannot establish the team identity required for this check.
+
+The app launches the bundle executable directly with isolated Python. Its bundle ID scopes Metal's cache to `com.krewbot.omlx.engine` under the current user's Darwin cache directory. The server validates ownership, directory type and permissions before granting the engine only the `com.apple.metal` and `com.apple.metalfe` subtrees there. The compiler service can receive a sandbox extension only for the latter directory. No shared shader cache or general temporary directory is opened. With no bundle or an unsuitable directory the original sandbox remains in effect.
+
+These are writable compiler caches, separate from the prompt cache and its size limit. Only reviewed runtime and model code may run here. The sandbox restricts paths, not the contents a program can write there. macOS may evict compiled shaders at any time. Cache reuse is an optimization and needs verification after OS upgrades.
+
+## Run the application checks
+
+Use an isolated Apple Silicon Mac with no competing performance work. From server/, run `bun install --frozen-lockfile`. The ordinary recovery test is `bun test test/e2e/omlx-recovery.test.ts`. It injects a refusal from a scripted external service while keeping the real KrewBot server and OpenCode in the loop.
+
+For the live test, make a private fixture folder containing a copy of the reviewed Qwen4 oQ4e model at weights/, its uncompressed engine-model.tar, and a self-contained oMLX 0.8.5 runtime at runtime/. The test pins the reviewed model tree. Set KREWBOT_TEST_ARCHIVE_SHA to the independently verified digest if archive metadata differs. The test uses APFS clones and temporary settings. For the download path, add runtime.tar.gz with one top-level directory and provide its trusted SHA-256 as KREWBOT_TEST_RUNTIME_SHA. Set KREWBOT_TEST_RUNTIME_TREE alongside KREWBOT_TEST_RUNTIME_SHA to exercise runtime reuse and repair. The development archive is served on loopback. Keep the tests serial.
+
+```sh
+export KREWBOT_OMLX_FIXTURE=/absolute/path/to/fixture
+for window in 65536 131072; do
+  for slots in 1 2; do
+    KREWBOT_TEST_CONTEXT=$window KREWBOT_TEST_SLOTS=$slots bun test test/e2e/omlx-app.test.ts || exit 1
+  done
+done
+for slots in 1 2; do
+  KREWBOT_TEST_BACKGROUND=1 KREWBOT_TEST_SLOTS=$slots bun test test/e2e/omlx-app.test.ts || exit 1
+done
+```
+
+To isolate engine warm-up, run `KREWBOT_TEST_TIMING=1 bun test test/e2e/omlx-app.test.ts` with the same fixture in a fresh app home. Four new chats each make a short request followed by a list request. Three hidden turns then vary the start of the system prompt. Check the returned cached token counts before interpreting the latter as fresh prompts. The stream records gaps of 100 ms or more between content, reasoning or tool deltas. A delta can carry several tokens. The final delay is the difference between `doneMs` and `last`.
+
+Two additional modes of the same live app test cover the lifecycle. Keep the fixture and archive variables above. Add `KREWBOT_TEST_BACKGROUND=1` to the preload run to test Stable Context too.
+
+```sh
+KREWBOT_TEST_PRELOAD=1 KREWBOT_TEST_SLOTS=2 bun test test/e2e/omlx-app.test.ts
+KREWBOT_TEST_RESUME=1 KREWBOT_TEST_SLOTS=2 KREWBOT_TEST_CONTEXT=65536 bun test test/e2e/omlx-app.test.ts
+KREWBOT_TEST_FAILURE=1 KREWBOT_TEST_SLOTS=2 bun test test/e2e/omlx-app.test.ts
+```
+
+The resume mode measures a fresh chat, a long history across slot switches and a server restart, then evicts the recent request metadata by visiting nine other chats. It changes memory, advances only the idle checker clock, and verifies a single real summary, updated memory in the read-ahead request and reuse beyond the shared instructions on the next turn.
+
+The preload mode restarts the server in a temporary home and waits for automatic readiness before sending a message. It also checks preparation after chat deletion and sends a message immediately on another restart. With the runtime tree pin it adds an unexpected Python file to the disposable installation and checks that KrewBot replaces the runtime without replacing the weights. The failure mode stops the disposable engine during two concurrent prompt reads. Both chats must finish and accept a follow-up. Run only on an isolated test machine.
+
+For bundled runtimes the timing series also uses the launched profile to verify that both private Metal directories work and writes to their parent and shared counterparts fail. Repeat with a fresh app home to measure reuse across process restarts.
+
+The foreground series records time to a nonempty text delta at the device and through completion, pair contention, manual tool use, context pressure, prefix reuse and deletion. The background series also enables stable context, exercises a sustained answer, runs hidden turns during foreground messages and terminates the disposable engine to verify recovery. The client observes RPC events on loopback. Physical display, network transit and answer quality require separate evidence.

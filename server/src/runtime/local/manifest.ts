@@ -3,7 +3,7 @@
 // once per update channel; the app has none built in. The server reads its Mac's channel's copy at
 // launch and once a day, keeps the last good one, and ignores one whose signature fails, that was signed for another
 // channel, or that is older (a lower serial) than the one it has. A manifest can change the list, each memory tier's
-// pick and the fields below; never an engine's flags, and the engine only among the ones this app has (llama, ds4, lamq).
+// pick and the fields below; never an engine's flags, and the engine only among the ones this app has (llama, ds4, lamq, omlx).
 import { createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { logger } from "../../core/log.ts";
 import {
   CACHE_TYPES,
   CONTEXT_CHOICES,
+  macOSVersion,
   modelFiles,
   type CacheType,
   type Chip,
@@ -52,6 +53,7 @@ export interface Tier {
 export interface RecommendedEntry {
   minMemoryGB: number;
   chip?: Chip;
+  minMacOS?: string;
   model: string;
   context: number;
 }
@@ -70,7 +72,7 @@ export interface Manifest extends ModelList {
 
 /** A GGUF file name: one plain name, never a path. */
 const FILE = /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.gguf$/;
-/** A lamq model's file: a tar, unpacked with the model's others into its folder; one plain name, never a path. */
+/** An MLX model's file: a tar, unpacked with the model's others into its folder; one plain name, never a path. */
 const TAR = /^[A-Za-z0-9][A-Za-z0-9_.+-]*\.tar$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A release (1.2.0) or a pre-release (1.2.0-dev.3). */
@@ -187,17 +189,17 @@ function parseByMemory(v: unknown, minMemoryGB: number): { byMemory: ModelPlacem
 }
 
 /**
- * A split model's files after its first, in order, named as llama-server looks for them (a lamq model's: other tars,
+ * A split model's files after its first, in order, named as llama-server looks for them (an MLX model's: other tars,
  * named freely); or why not.
  */
-function parseParts(v: unknown, file: string, lamq: boolean): { parts: ModelPart[] } | { problem: string } {
+function parseParts(v: unknown, file: string, archive: boolean): { parts: ModelPart[] } | { problem: string } {
   if (!Array.isArray(v) || v.length < 1 || v.length > 63) return { problem: "parts: a list of 1 to 63 files" };
   const split = file.match(SPLIT);
-  if (!lamq && (!split || Number(split[2]) !== v.length + 1))
+  if (!archive && (!split || Number(split[2]) !== v.length + 1))
     return { problem: `file: a split model's first file, ...-00001-of-${String(v.length + 1).padStart(5, "0")}.gguf` };
   const parts: ModelPart[] = [];
   for (const [i, p] of (v as Array<Record<string, unknown> | null>).entries()) {
-    if (lamq) {
+    if (archive) {
       if (
         !p ||
         typeof p !== "object" ||
@@ -208,7 +210,7 @@ function parseParts(v: unknown, file: string, lamq: boolean): { parts: ModelPart
       )
         return { problem: `parts[${i}].file: another plain .tar file name` };
     }
-    const name = lamq ? (p!.file as string) : `${split![1]}-${String(i + 2).padStart(5, "0")}-of-${split![2]}.gguf`;
+    const name = archive ? (p!.file as string) : `${split![1]}-${String(i + 2).padStart(5, "0")}-of-${split![2]}.gguf`;
     if (!p || typeof p !== "object" || p.file !== name) return { problem: `parts[${i}].file: ${name}` };
     if (typeof p.sha256 !== "string" || !SHA256.test(p.sha256)) return { problem: `parts[${i}].sha256: 64 lowercase hex digits` };
     if (!int(p.sizeBytes, 1, 2 ** 45)) return { problem: `parts[${i}].sizeBytes: a whole number of bytes` };
@@ -248,40 +250,48 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (!o || typeof o !== "object" || Array.isArray(o)) return { problem: "not an object" };
   if (typeof o.id !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(o.id)) return { problem: "id: lowercase letters, digits, . _ -" };
   if (typeof o.name !== "string" || !o.name.trim()) return { problem: "name: missing" };
-  if (o.engine !== undefined && o.engine !== "llama" && o.engine !== "ds4" && o.engine !== "lamq")
-    return { problem: 'engine: "llama", "ds4" or "lamq"' };
-  const lamq = o.engine === "lamq";
-  if (typeof o.file !== "string" || !(lamq ? TAR : FILE).test(o.file))
-    return { problem: lamq ? "file: one plain .tar file name" : "file: one plain .gguf file name" };
+  if (o.engine !== undefined && o.engine !== "llama" && o.engine !== "ds4" && o.engine !== "lamq" && o.engine !== "omlx")
+    return { problem: 'engine: "llama", "ds4", "lamq" or "omlx"' };
+  const omlx = o.engine === "omlx";
+  for (const field of ["trustRemoteCode", "pleOffload"]) {
+    if (o[field] !== undefined && (!omlx || typeof o[field] !== "boolean")) return { problem: field + ": oMLX boolean only" };
+  }
+  if (o.treeSha256 !== undefined && (!omlx || typeof o.treeSha256 !== "string" || !SHA256.test(o.treeSha256)))
+    return { problem: "treeSha256: oMLX SHA-256 only" };
+  if (o.maxContext !== undefined && (!omlx || !CONTEXTS.includes(o.maxContext)))
+    return { problem: "maxContext: a supported oMLX context length" };
+  const archive = o.engine === "lamq" || omlx;
+  if (typeof o.file !== "string" || !(archive ? TAR : FILE).test(o.file))
+    return { problem: archive ? "file: one plain .tar file name" : "file: one plain .gguf file name" };
   if (typeof o.sha256 !== "string" || !SHA256.test(o.sha256)) return { problem: "sha256: 64 lowercase hex digits" };
   if (!int(o.sizeBytes, 1, 2 ** 45)) return { problem: "sizeBytes: a whole number of bytes" };
   if (!int(o.minMemoryGB, 8, 4096)) return { problem: "minMemoryGB: a whole number of GB" };
   if (!int(o.slots, 1, 8)) return { problem: "slots: 1 to 8" };
   // lamq serves one request at a time with our flags (its prompt snapshots and q8_0 cache turn its batching off).
-  if (lamq && o.slots !== 1) return { problem: "slots: 1 for a lamq model (it serves one request at a time)" };
+  if (o.engine === "lamq" && o.slots !== 1) return { problem: "slots: 1 for a lamq model (it serves one request at a time)" };
   if (o.bytesPerToken !== undefined && !int(o.bytesPerToken, 1000, 10_000_000))
     return { problem: "bytesPerToken: a whole number from 1000 to 10000000" };
   if (o.note !== undefined && typeof o.note !== "string") return { problem: "note: text" };
   if (o.reasoning !== undefined && o.reasoning !== "off") return { problem: 'reasoning: "off" or left out' };
   if (typeof o.minApp !== "string" || !MIN_APP.test(o.minApp)) return { problem: "minApp: a version like 1.2.0" };
   if (o.gpuBytes !== undefined && !int(o.gpuBytes, 1, Number.MAX_SAFE_INTEGER)) return { problem: "gpuBytes: a whole number of bytes" };
-  const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file, lamq);
+  const parts = o.parts === undefined ? undefined : parseParts(o.parts, o.file, archive);
   if (parts && "problem" in parts) return parts;
   const settings = o.settings === undefined ? undefined : parseSettings(o.settings);
   if (settings && "problem" in settings) return settings;
-  if (settings?.settings.cacheType && (o.engine === "ds4" || lamq)) return { problem: "settings.cacheType: llama-server models only" };
+  if (settings?.settings.cacheType && (o.engine === "ds4" || archive)) return { problem: "settings.cacheType: llama-server models only" };
   if (o.draft !== undefined && o.engine === "ds4") return { problem: "draft: llama-server models only (ds4 has settings.mtp)" };
-  if (o.draft !== undefined && lamq) return { problem: "draft: llama-server models only" };
+  if (o.draft !== undefined && archive) return { problem: "draft: llama-server models only" };
   const draft = o.draft === undefined ? undefined : parseDraft(o.draft);
   if (draft && "problem" in draft) return draft;
   if (draft && [o.file, ...(parts?.parts ?? []).map((p) => p.file)].includes(draft.draft.file))
     return { problem: "draft.file: the model's own file" };
   if (
     o.chatTemplate !== undefined &&
-    (o.engine === "ds4" || lamq || typeof o.chatTemplate !== "string" || !o.chatTemplate || o.chatTemplate.length > 65_536)
+    (o.engine === "ds4" || archive || typeof o.chatTemplate !== "string" || !o.chatTemplate || o.chatTemplate.length > 65_536)
   )
     return { problem: "chatTemplate: a llama-server model's template, up to 64 KiB of text" };
-  if (o.byMemory !== undefined && (o.engine === "ds4" || lamq)) return { problem: "byMemory: llama-server models only" };
+  if (o.byMemory !== undefined && (o.engine === "ds4" || archive)) return { problem: "byMemory: llama-server models only" };
   const byMemory = o.byMemory === undefined ? undefined : parseByMemory(o.byMemory, o.minMemoryGB as number);
   if (byMemory && "problem" in byMemory) return byMemory;
   if (o.vision !== undefined && o.engine !== "ds4") return { problem: "vision: ds4-server models only" };
@@ -304,7 +314,11 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       minApp: o.minApp,
       ...(parts ? { parts: parts.parts } : {}),
       ...(settings && Object.keys(settings.settings).length ? { settings: settings.settings } : {}),
-      ...(o.engine === "ds4" || lamq ? { engine: o.engine as "ds4" | "lamq" } : {}),
+      ...(o.engine === "ds4" || archive ? { engine: o.engine as "ds4" | "lamq" | "omlx" } : {}),
+      ...(o.trustRemoteCode === true ? { trustRemoteCode: true } : {}),
+      ...(omlx ? { maxContext: (o.maxContext as number | undefined) ?? 65536 } : {}),
+      ...(o.pleOffload === true ? { pleOffload: true } : {}),
+      ...(typeof o.treeSha256 === "string" ? { treeSha256: o.treeSha256 } : {}),
       ...(o.gpuBytes !== undefined ? { gpuBytes: o.gpuBytes as number } : {}),
       ...(draft ? { draft: draft.draft } : {}),
       ...(o.chatTemplate ? { chatTemplate: o.chatTemplate as string } : {}),
@@ -366,15 +380,22 @@ export function parseManifest(raw: unknown, appVersion: string): { list?: Manife
   for (const [i, e] of (Array.isArray(o.recommended) ? (o.recommended as Array<Record<string, unknown>>) : []).entries()) {
     if (!e || !int(e.minMemoryGB, 8, 4096) || typeof e.model !== "string") problems.push(`recommended[${i}]: minMemoryGB and model`);
     else if (e.chip !== undefined && !CHIPS.includes(e.chip as string)) problems.push(`recommended[${i}]: chip is base, pro, max or ultra`);
+    else if (e.minMacOS !== undefined && !macOSVersion(e.minMacOS))
+      problems.push(`recommended[${i}]: minMacOS must be major.minor or major.minor.patch`);
     else if (!CONTEXTS.includes(e.context)) problems.push(`recommended[${i}]: context is 32768, 65536 or 131072`);
-    else if (recommended.some((x) => x.minMemoryGB === e.minMemoryGB && x.chip === e.chip))
-      problems.push(`recommended[${i}]: ${String(e.minMemoryGB)} GB${e.chip ? ` ${String(e.chip)}` : ""} listed twice`);
+    else if (
+      recommended.some((x) => x.minMemoryGB === e.minMemoryGB && x.chip === e.chip && macOSVersion(x.minMacOS) === macOSVersion(e.minMacOS))
+    )
+      problems.push(
+        `recommended[${i}]: ${String(e.minMemoryGB)} GB${e.chip ? ` ${String(e.chip)}` : ""}${e.minMacOS ? ` macOS ${String(e.minMacOS)}` : ""} listed twice`,
+      );
     else if (!models.some((m) => m.id === e.model) && !skipped.includes(e.model))
       problems.push(`recommended[${i}]: ${e.model} isn't a listed model`);
     else
       recommended.push({
         minMemoryGB: e.minMemoryGB as number,
         ...(e.chip ? { chip: e.chip as Chip } : {}),
+        ...(e.minMacOS ? { minMacOS: e.minMacOS as string } : {}),
         model: e.model,
         context: e.context as number,
       });
@@ -500,7 +521,7 @@ export const sameFile = (a: { file: string; sha256: string }, b: { file: string;
 /** A pick from catalog.json, its known fields only, or undefined. */
 const readFollowed = (v: unknown): Followed | undefined => {
   const o = v as Record<string, unknown> | null;
-  if (!o || typeof o.id !== "string" || typeof o.file !== "string" || !FILE.test(o.file)) return undefined;
+  if (!o || typeof o.id !== "string" || typeof o.file !== "string" || (!FILE.test(o.file) && !TAR.test(o.file))) return undefined;
   if (typeof o.sha256 !== "string" || !SHA256.test(o.sha256) || !CONTEXTS.includes(o.context)) return undefined;
   return { id: o.id, file: o.file, sha256: o.sha256, context: o.context as number };
 };
@@ -550,7 +571,11 @@ function readSaved(raw: unknown): { saved: Saved; problems: string[] } {
     ...(Array.isArray(o.retired)
       ? {
           retired: (o.retired as Array<Record<string, unknown>>).flatMap((r) =>
-            r && typeof r.file === "string" && FILE.test(r.file) && typeof r.sha256 === "string" && SHA256.test(r.sha256)
+            r &&
+            typeof r.file === "string" &&
+            (FILE.test(r.file) || TAR.test(r.file)) &&
+            typeof r.sha256 === "string" &&
+            SHA256.test(r.sha256)
               ? [{ file: r.file, sha256: r.sha256, ...(time(r.until) ? { until: r.until as number } : {}) }]
               : [],
           ),
@@ -612,6 +637,11 @@ export class LocalModelCatalog {
     const models = base.models.map((m) => here.find((x) => x.id === m.id && !sameFile(x, m) && this.keeps(x)) ?? m);
     for (const m of here) if (!models.some((x) => x.id === m.id) && this.keeps(m)) models.push(m);
     return { models, tiers: base.tiers, ...(base.recommended ? { recommended: base.recommended } : {}), revoked: base.revoked ?? [] };
+  }
+
+  /** Kept records alone are never authority to run model code. Recheck after a channel change or refresh. */
+  authorizes(m: LocalModelSpec): boolean {
+    return this.fetched?.models.some((entry) => entry.engine === "omlx" && JSON.stringify(entry) === JSON.stringify(m)) ?? false;
   }
 
   get default(): string | undefined {

@@ -22,7 +22,8 @@
   },
   "chats.startFresh": {},
   "chats.markRead": {
-    "chatId": "0mh8x2k1a0abcdefghijkl"
+    "chatId": "0mh8x2k1a0abcdefghijkl",
+    "through": "0mh8x2k1b0abcdefghijkl"
   },
   "workers.list": {},
   "workers.stop": {

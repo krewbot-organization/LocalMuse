@@ -79,6 +79,16 @@ struct ChatView: View {
     /// A worker's transcript: live, no composer; the user talks to the chat's agent instead.
     var readOnly = false
     @State private var loadError: String?
+    private var loadKey: String { "\(chat.id)-\(session.isConnected)-\(session.transcriptRevision)" }
+    @State private var loadedKey: String?
+    @State private var waitLabel: String?
+
+    private var readThrough: String? {
+        guard loadedKey == loadKey, session.isConnected, scenePhase == .active, !readOnly,
+              chat.unreadCount > 0, !messages.contains(where: { $0.status == .streaming }), let last = shown.last else { return nil }
+        return last.id
+    }
+
     /// The bottom of the chat is on screen: new text follows it; otherwise a "New" pill offers to jump.
     @State private var end = ChatEnd()
     @State private var chatWidth: CGFloat = 0
@@ -377,6 +387,10 @@ struct ChatView: View {
                             .id("worker-approval-\(a.id)")
                             .padding(.top, 10)
                         }
+                        if chat.busy, chat.modelWait != nil, preparingModel == nil, let waitLabel {
+                            Text(waitLabel).font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("chat.modelWait")
+                        }
                         if waiting {
                             HStack(alignment: .bottom, spacing: 10) { MuseAvatar(size: 30, mood: .thinking); MuseTypingIndicator() }
                                 .padding(.top, 10)
@@ -574,16 +588,35 @@ struct ChatView: View {
         // Who you're talking to is drawn at the top by RootView (MacChatTopBar), centered on this column.
 
         #endif
-        .task(id: session.isConnected) {
+        .task(id: loadKey) {
+            let key = loadKey
+            loadedKey = nil
             guard session.isConnected else { return }
             do {
                 try await session.loadMessages(chat.id)
-                loadError = nil // loaded now: the earlier error goes
-            } catch { loadError = error.localizedDescription }
-            if !readOnly { await session.markRead(chat.id) }
+                try Task.checkCancellation()
+                loadError = nil
+                loadedKey = key
+            } catch { if !Task.isCancelled { loadError = error.localizedDescription } }
         }
-        .onChange(of: chat.unreadCount) { _, n in
-            if n > 0, !readOnly { Task { await session.markRead(chat.id) } }
+        .background {
+            ChatEndReader(end: end) { end in
+                let visible = end.atBottom ? readThrough : nil
+                Color.clear.task(id: visible) {
+                    if let id = visible { await session.markRead(chat.id, through: id) }
+                }
+            }
+        }
+        .task(id: chat.modelWait) {
+            waitLabel = nil
+            guard let stage = chat.modelWait else { return }
+            do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+            switch stage {
+            case "queued": waitLabel = "Waiting for a model slot…"
+            case "recovering": waitLabel = "Restarting the local model…"
+            case "prefill": waitLabel = "Reading chat context…"
+            default: break
+            }
         }
     }
 

@@ -364,6 +364,22 @@ describe("chats, unread and search", () => {
     other.close();
   }, 60_000);
 
+  test("read receipts stop at the displayed reply and cannot move backwards or cross chats", async () => {
+    const { chat } = await t.host.call("chats.create", { title: "Boundary" });
+    const chats = t.app.services.chats;
+    const add = (id: string) => chats.addMessage(id, "agent", [{ type: "text", text: "reply" }]).id;
+    const first = add(chat.id),
+      second = add(chat.id);
+    const read = async (through: string) => (await t.host.call("chats.markRead", { chatId: chat.id, through })).chat.unreadCount;
+    expect(await read(add(t.mainChatId))).toBe(2);
+    expect(await read(first)).toBe(1);
+    expect(await read(second)).toBe(0);
+    expect(await read(first)).toBe(0);
+    const stream = chats.addMessage(chat.id, "agent", [], "streaming");
+    expect(await read(stream.id)).toBe(0);
+    expect(await read(add(chat.id))).toBe(1);
+  });
+
   test("full-text search finds messages across chats", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Quarterly planning" });
     t.fake.enqueue({ text: "Noted the budget for the zeppelin project." });

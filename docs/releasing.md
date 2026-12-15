@@ -147,13 +147,14 @@ app release. The app has no list built in: this repository holds only its format
   the app); `tiers`, the pick for each memory size, read by apps before Recommended (keep it); the
   smallest tier is also the least memory "Run on this Mac" runs on (never under 8 GB, whatever it says; apps up
   to 1.2.15 never under 18 GB, up to 1.2.21 never under 16 GB);
-  `recommended`, what Recommended runs: per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
+  `recommended`, what Recommended runs per memory size and optionally chip class (`chip`: `base`, `pro`, `max` or
   `ultra`, from the Mac's `machdep.cpu.brand_string`; an entry with one comes before one without), a `model` and its
   `context` (`32768`, from 1.2.22, for a Mac with little memory: chats there list only KrewBot's core tools; `65536` or
   `131072`), the model's own `reasoning` going with it (a pick whose model this app skips for
   `minApp` falls back to `tiers`, and every pick must fit the Mac's GPU memory with its context); and `revoked`, SHA-256s of files that must never run again. Never an engine's flags, and the engine only among the bundled ones. Fields the app doesn't know (like `comment`) are ignored; an
   entry with a bad field, or for a newer app than the one reading it, is left out. A model's `file` and `sha256`
   never change once published: new weights get a new `id`.
+- **macOS recommendations** can use an optional `minMacOS` string such as `"15.0"` or `"26.2.1"` on each `recommended` entry. For each memory and chip combination, put the generic pick first so older apps that ignore the field keep that pick. Use llama.cpp for the generic macOS 14 fallback. The server ranks matching entries by memory tier, then chip specificity, then the highest minimum OS version the inference Mac meets. A missing OS version matches only generic entries. Engine compatibility and memory checks still apply. The rule affects Recommended only. Advanced can still list any compatible model.
 - **Reading it:** each Mac that can run a model (Apple Silicon with the memory for it), or has chosen one, reads its
   update channel's copy at launch and once a day (the Mac app passes the channel to its server as
   `KREWBOT_UPDATE_CHANNEL`), checks its Ed25519 signature against the keys built into the app, and keeps the last
@@ -166,9 +167,9 @@ app release. The app has no list built in: this repository holds only its format
   downloaded it, until deleted, also when the Mac moves channel. Settings → Model has two modes:
   - **Recommended** (`model` empty in `settings.json`; new installs, and Macs that never chose by hand): choosing it
     is the person's consent to KrewBot downloading and deleting the models it picks, recorded with the mode in
-    `catalog.json`, which also records each file's origin (downloaded by Recommended or chosen by hand). Only a
-    freshly verified manifest with a higher serial changes its pick, never a channel move, a
-    first launch or an unreadable `catalog.json`. The new pick downloads in the background (a status line in
+    `catalog.json`, which also records each file's origin (downloaded by Recommended or chosen by hand). A newer signed manifest can change the pick. When the saved signed list contains macOS rules, the server also
+    rechecks those rules at startup so an OS upgrade can change the pick without a new serial. A channel move
+    or unreadable `catalog.json` alone never changes it. The new pick downloads in the background (a status line in
     Settings, never the chat's card), only while Run on this Mac is in use and with room on the disk for both
     models (else it waits, quietly); a download that keeps failing stops after 3 tries until the next manifest. It
     switches once nothing has run for 10 minutes, at most once a day, a shorter context length first summarizing
@@ -214,6 +215,17 @@ less than its file (ds4 keeps n-gram tables on disk). KrewBot starts it with the
 `/tmp/ds4.lock`, which another user's ds4 may hold. It keeps each session's cache itself, so the
 queue sends it none of llama-server's slot fields. **Rebuilding:** `gh workflow run ds4-build.yml --ref <branch>`,
 then pin what it prints.
+
+### oMLX
+
+The manual `omlx-build` workflow builds two standalone oMLX 0.8.5 text inference candidates for Apple Silicon. The macOS 15 build uses MLX 0.32.5 for 15.0. The wheel labeled 26.0 requires **26.2** according to its arm64 load commands. The server excludes 26.0 and 26.1. Both candidates require independent qualification.
+
+1. Review the pinned dependencies, distribution notices and model code. Run `gh workflow run omlx-build.yml --ref main` from the reviewed revision. The release environment restricts signing to main. Each job checks native binary paths and deployment targets, signs with the team's Developer ID, submits the signed contents to Apple, and verifies the extracted archive. Library validation stays enabled.
+2. Keep the two workflow artifacts separate. Each contains `omlx-runtime-macos-arm64.tar.gz` and `candidate.txt` with its unique build ID, byte count and both SHA-256 values. Workflow artifacts may be accessible to repository readers. The workflow leaves the update bucket and model channels untouched.
+3. For each artifact, verify the archive digest and size against the run summary. Run the [live KrewBot checks](localmuse/omlx.md#run-the-application-checks) on the target OS with this exact archive, its tree hash and the reviewed model. Include the oldest supported version and current hardware, both slot counts, ordinary and Stable Context, restart, repair and recovery. Confirm Gatekeeper accepts the downloaded build. Record OS, hardware, commit, run, hashes and measurements. Running a lower-target binary on a newer OS alone cannot establish compatibility.
+4. After qualification deploy the update Worker with the oMLX route. Upload the unchanged archive once to `omlx/<build>/omlx-runtime-macos-arm64.tar.gz` in the update bucket and check the served size, digest and range requests. Never overwrite an existing build. Record the four candidate fields and `engine: "omlx"` in the corresponding `builds` entry in `server/src/runtime/local/omlx.ts`. Check the packaged app downloads it through the dev channel before promoting a signed catalog entry. Model quality approval is separate.
+
+For a local development build use `apps/scripts/build-omlx-env.sh <new-directory> 15` or `26` on an Apple Silicon Mac with uv, then `python3 apps/scripts/check-omlx-binaries.py <directory> <target>`. The build script already creates KrewBotEngine.app. Use the local signing instructions in [the oMLX guide](localmuse/omlx.md#metal-shader-cache) without rerunning the bundler. Never pin a local signature.
 
 ### lamq
 

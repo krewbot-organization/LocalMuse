@@ -195,3 +195,20 @@ describe("OpenCode workers", () => {
     expect(await workerOf(chat.id)).toBeUndefined();
   }, 120_000);
 });
+
+test("deleting an active native worker's parent releases its watcher and starts waiting work", async () => {
+  const { chats, turns } = t.app.services;
+  const before = turns["watched"].size;
+  const { chat } = await t.host.call("chats.create", { title: "Remove" });
+  const other = chats.create("Waiting");
+  t.fake.enqueue(startWorker("Count slowly.", "Slow"), { text: "Started." });
+  t.fake.enqueueWorker({ text: "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15", chunkDelayMs: 1000 });
+  await t.ask(chat.id, "start a worker");
+  await until("running worker", async () => (await workerOf(chat.id))?.state === "running");
+  const waiting = chats.createWorker(other.id, "Next", { waiting: true });
+  chats.addMessage(waiting.id, "system", [{ type: "text", text: "Say hello." }]);
+  await t.host.call("chats.delete", { chatId: chat.id });
+  expect(await stateOf(waiting.id)).not.toBe("waiting");
+  await until("worker and report", () => turns["watched"].size === before);
+  await t.host.call("chats.delete", { chatId: other.id });
+}, 60000);

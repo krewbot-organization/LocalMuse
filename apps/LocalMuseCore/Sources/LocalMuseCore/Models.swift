@@ -48,6 +48,7 @@ public struct Chat: Codable, Identifiable, Hashable, Sendable {
     public var archived: Bool
     public var unreadCount: Int
     public var busy: Bool
+    public var modelWait: String? = nil
     /// The last message's text as one line, for chat lists (absent from older servers).
     public var preview: String?
 }

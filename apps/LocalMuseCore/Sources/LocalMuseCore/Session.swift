@@ -279,6 +279,8 @@ public final class Session {
     private var generation = 0
     /// Chats whose messages have been loaded (others load when opened).
     private var loadedChats = Set<String>()
+    /// A full sync can happen while waking, when isConnected stays true.
+    public private(set) var transcriptRevision = 0
     /// Reconnecting from `dozing` (the person did something): the state stays `dozing` meanwhile, and a
     /// retryable failure isn't shown until `wakeGrace` has passed (a hosted machine can take a while to wake).
     private var wakingSince: Date?
@@ -1276,7 +1278,10 @@ public final class Session {
         self.feedLastSeenAt = f.lastSeenAt
         await loadIdeas(conn)
         libraryRevision += 1
-        for chatId in loadedChats { try await loadMessages(chatId) }
+        // Visible transcripts reload on connection. Leave inactive ones until opened.
+        let live = Set(self.chats.map(\.id)).union(self.workers.map(\.id))
+        for id in loadedChats.union(messages.keys).subtracting(live) { forgetMessages(id) }
+        transcriptRevision += 1
         saveCache()
     }
 
@@ -1571,10 +1576,11 @@ public final class Session {
             chats = sortChats(chats)
         case .chatDeleted(let id):
             chats.removeAll { $0.id == id }
-            messages[id] = nil
+            forgetMessages(id)
         case .workerUpserted(let w):
             workers = sortWorkers(workers.filter { $0.id != w.id } + [w])
         case .workerDeleted(let id):
+            forgetMessages(id)
             workers.removeAll { $0.id == id }
         case .messageUpserted(let m):
             outboxSaw(m)
@@ -1881,9 +1887,17 @@ public final class Session {
         return try await withCheckedThrowingContinuation { wakeWaiters[id] = $0 }
     }
 
+    private func forgetMessages(_ id: String) {
+        loadedChats.remove(id)
+        messages[id] = nil
+        hasMoreMessages[id] = nil
+    }
+
     public func loadMessages(_ chatId: String) async throws {
         loadedChats.insert(chatId)
         let r = try await conn().messages(chatId)
+        try Task.checkCancellation()
+        guard loadedChats.contains(chatId) else { throw CancellationError() }
         for m in r.messages where m.clientMsgId != nil { outboxSaw(m) }
         // Events keep arriving while the list is on its way, and may be applied before or after it: keep
         // what they brought (replies streamed further, messages newer than the list).
@@ -1901,6 +1915,8 @@ public final class Session {
     public func loadOlderMessages(_ chatId: String) async throws {
         guard let first = messages[chatId]?.first else { return }
         let r = try await conn().messages(chatId, before: first.id)
+        try Task.checkCancellation()
+        guard messages[chatId]?.first?.id == first.id else { return }
         messages[chatId] = r.messages + (messages[chatId] ?? [])
         hasMoreMessages[chatId] = r.hasMore
     }
@@ -1959,9 +1975,10 @@ public final class Session {
     public func delete(_ chatId: String) async throws { try await conn().deleteChat(chatId) }
     /// Start fresh in the main chat: the assistant no longer keeps what came before in mind; the messages stay.
     public func startFresh() async throws { try await conn().startFresh() }
-    public func markRead(_ chatId: String) async {
+    public func markRead(_ chatId: String, through: String? = nil) async {
         guard chats.first(where: { $0.id == chatId })?.unreadCount ?? 0 > 0 else { return }
-        _ = try? await conn().markRead(chatId)
+        guard !Task.isCancelled, let last = through ?? messages[chatId]?.last?.id else { return }
+        _ = try? await conn().markRead(chatId, through: last)
     }
     public func cancel(_ chatId: String) async throws { _ = try await conn().cancelTurn(chatId) }
     public func search(_ q: String) async throws -> [SearchHit] { try await conn().search(q) }

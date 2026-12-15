@@ -13,6 +13,7 @@
 //   /ds4/<build>/ds4-server-macos-arm64.tar.gz  DwarfStar's ds4-server, the same way (the ds4-build workflow)
 //   /lamq/<build>/lamq-runtime-macos-arm64.tar.gz  lamq, the runtime the Mac app downloads with a lamq model, the same
 //                                  way (the lamq-build workflow; server/src/runtime/local/lamq.ts pins its SHA-256)
+//   /omlx/<build>/omlx-runtime-macos-arm64.tar.gz  qualified runtime by version, macOS target, commit, run and attempt
 // Read-only: only the workflow writes to the bucket, with its own R2 token.
 // A model set's file: plain names in folders; "." and ".." segments are refused.
 const MODEL = /^models\/fluidaudio-[0-9a-z.-]+\/(?!(.*\/)?\.\.?(\/|$))[A-Za-z0-9_.+\/-]+$/;
@@ -23,7 +24,7 @@ const LLM_MANIFEST = /^models\/llm\/(dev|beta|prod)\/manifest\.json(\.sig)?$/;
 // A model server build: llama.cpp's release, what was applied, and this repo's commit (b13132-inkling-0123abcde); or
 // ds4's (or lamq's) commit and this repo's (68112aaa8-0123abcde).
 const ENGINE =
-  /^(llama\/b[0-9]+(-[a-z0-9]+)*-[0-9a-f]{9}\/llama-server|ds4\/[0-9a-f]{9}-[0-9a-f]{9}\/ds4-server|lamq\/[0-9a-f]{9}-[0-9a-f]{9}\/lamq-runtime)-macos-arm64\.tar\.gz$/;
+  /^(llama\/b[0-9]+(-[a-z0-9]+)*-[0-9a-f]{9}\/llama-server|ds4\/[0-9a-f]{9}-[0-9a-f]{9}\/ds4-server|lamq\/[0-9a-f]{9}-[0-9a-f]{9}\/lamq-runtime|omlx\/[0-9]+\.[0-9]+\.[0-9]+-macos(15|26)-[0-9a-f]{9}-[0-9]+-[0-9]+\/omlx-runtime)-macos-arm64\.tar\.gz$/;
 
 export default {
   async fetch(request, env) {

@@ -91,6 +91,7 @@ afterAll(() => {
 });
 
 interface Mac {
+  macOS?: string;
   model?: string;
   active?: boolean;
   context?: number;
@@ -125,7 +126,7 @@ function mac(dataDir: string, s: Mac, o: { memoryGB?: number; gpuLimitBytes?: nu
     context: () => s.context ?? 65_536,
     changed() {},
     binary: join(import.meta.dir, "../support/fake-llama-server.ts"),
-    hardware: { appleSilicon: true, memoryGB, gpuLimitBytes: o.gpuLimitBytes ?? gpuLimit(memoryGB * GB) },
+    hardware: { appleSilicon: true, macOS: s.macOS, memoryGB, gpuLimitBytes: o.gpuLimitBytes ?? gpuLimit(memoryGB * GB) },
     first: () => true,
     activity() {},
     now: () => clock,
@@ -161,6 +162,37 @@ function chooseRecommended(lm: LocalModel, s: Mac) {
 }
 
 describe("Recommended", () => {
+  test("an OS upgrade rechecks the cached signed recommendations without a new serial", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lm-os-"));
+    const s: Mac = { active: false, contexts: [], macOS: "14.7.8" };
+    publish(
+      list("a", [model("a"), model("b")], 65536, {
+        recommended: [
+          { minMemoryGB: 32, model: "a", context: 65536 },
+          { minMemoryGB: 32, model: "b", context: 65536, minMacOS: "15.9" },
+        ],
+      }),
+    );
+    const before = mac(dir, s);
+    await before.refreshList();
+    chooseRecommended(before, s);
+    await call(before);
+    expect(before.info().recommended).toBe("a");
+    before.stop();
+    s.macOS = "15.10";
+    const after = mac(dir, s);
+    try {
+      after.start();
+      expect(after.info().recommended).toBe("a");
+      expect(after.info().upgrade?.modelId).toBe("b");
+      await until(() => here(dir, "b.gguf"));
+      clock += QUIET_MS + 1;
+      tick(after);
+      expect(after.info().recommended).toBe("b");
+    } finally {
+      after.stop();
+    }
+  });
   test("choosing it records the consent and follows the pick, which downloads; a first launch or a channel switch changes nothing", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "lm-rec-"));
     const s: Mac = { active: false, contexts: [] };

@@ -943,11 +943,26 @@ struct SettingsPageView: View {
                     .disabled(!session.isConnected)
                     .accessibilityIdentifier("localModel.keepLoaded")
             } footer: {
-                Text("Replies start at once. Off: the model leaves memory after 10 minutes without use, and the next reply waits while it loads again.")
+                Text("Keeps the model in memory between replies. Startup and recovery can take a moment. Off: the model leaves memory after 10 minutes without use, and the next reply waits while it loads again.")
                     .leadingFooter()
             }
             // Recommended sets the context length itself.
-            if local.currentMode != .recommended { contextSection(onThisMac: true) }
+            if local.currentMode != .recommended {
+                contextSection(onThisMac: true)
+            } else if local.summarizing == true || local.contextError != nil {
+                Section { contextProgress(local) }
+            }
+        }
+    }
+
+    @ViewBuilder private func contextProgress(_ local: LocalModelInfo) -> some View {
+        if local.summarizing == true {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Summarizing long chats…").font(.caption).foregroundStyle(.secondary)
+            }
+        } else if let problem = local.contextError {
+            Text(problem).font(.caption).foregroundStyle(MuseTheme.danger)
         }
     }
 
@@ -969,14 +984,7 @@ struct SettingsPageView: View {
                 .pickerStyle(.segmented)
                 .disabled(!session.isConnected || local.summarizing == true)
                 .accessibilityIdentifier("localModel.context")
-                if local.summarizing == true {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Summarizing long chats…").font(.caption).foregroundStyle(.secondary)
-                    }
-                } else if let problem = local.contextError {
-                    Text(problem).font(.caption).foregroundStyle(MuseTheme.danger)
-                }
+                contextProgress(local)
                 let closed = choices.filter { !$0.open }.map(\.label)
                 if !closed.isEmpty {
                     Text("\(closed.joined(separator: ", ")): \(LocalModelInfo.contextTooBig)").font(.caption).foregroundStyle(.secondary)
