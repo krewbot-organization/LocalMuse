@@ -20,7 +20,12 @@ export interface LoginFromCard {
  * still on the card's site. The card is done, the login saved and the agent told only once it worked.
  */
 export async function loginFromCard(
-  d: { chats: ChatStore; browsers: Browsers; vault: Vault; tellAgent: (chatId: string, text: string, asker?: string) => void },
+  d: {
+    chats: ChatStore;
+    browsers: Browsers;
+    vault: Vault;
+    tellAgent: (chatId: string, text: string, asker?: string, messageId?: string) => void;
+  },
   p: LoginFromCard,
 ): Promise<Message> {
   const found = findCard(d.chats, p.messageId, "browser_login", { open: true });
@@ -49,6 +54,7 @@ export async function loginFromCard(
       message.chatId,
       `The user logged in on ${login.site} (browser ${login.browserId}, now at ${page.url()}). Take a fresh snapshot and carry on.`,
       d.chats.personOf(found.message.id),
+      found.message.id,
     );
     return message;
   });
@@ -60,7 +66,12 @@ export async function loginFromCard(
  * the card stays open with the site's message, and the agent hears nothing until the user gives up.
  */
 function setNewPassword(
-  d: { chats: ChatStore; browsers: Browsers; vault: Vault; tellAgent: (chatId: string, text: string, asker?: string) => void },
+  d: {
+    chats: ChatStore;
+    browsers: Browsers;
+    vault: Vault;
+    tellAgent: (chatId: string, text: string, asker?: string, messageId?: string) => void;
+  },
   found: FoundCard,
   p: LoginFromCard,
 ): Promise<Message> {
@@ -101,6 +112,7 @@ function setNewPassword(
       message.chatId,
       `The new password is set on ${login.site} and saved in the vault as ${name} (browser ${login.browserId}, now at ${page.url()}). Take a fresh snapshot and carry on.`,
       d.chats.personOf(found.message.id),
+      found.message.id,
     );
     return message;
   });

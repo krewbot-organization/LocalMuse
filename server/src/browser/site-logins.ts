@@ -319,6 +319,7 @@ export class SiteLogins {
             ? `KrewBot's browser now has ${info.site}'s cookies from the user's browser. Open ${info.site} again and carry on.`
             : `Open ${info.site} again and carry on; if it shows a bot check, the user solves it.`,
           this.d.chats.personOf(message.id),
+          message.id,
         );
         return message;
       }
@@ -358,6 +359,7 @@ export class SiteLogins {
           ? `The user signed KrewBot's browser in to ${info.site} from their profile "${chosen.name}". Open ${info.site} again and carry on.`
           : `Nothing came over from "${chosen.name}" for ${info.site} (it may have signed out). Open it again; if it asks to log in, use browser_login.`,
         this.d.chats.personOf(message.id),
+        message.id,
       );
       return message;
     });
@@ -378,15 +380,6 @@ export class SiteLogins {
       this.declined.add(`${message.chatId} ${info.site}`);
       this.asked.delete(`${message.chatId} ${info.site}`);
     }
-  }
-
-  /** A discovery prompt can block a worker without retaining a page or publishing any profile data. */
-  discoveryQuestion(chatId: string): { id: string; site: string } | undefined {
-    const id = this.asked.get(`${chatId} `);
-    if (!id) return;
-    const card = this.d.chats.getMessage(id).parts[0];
-    if (card?.type === "card" && !card.done && card.siteLogin && !card.siteLogin.profiles && !card.siteLogin.borrow)
-      return { id, site: card.siteLogin.site };
   }
 
   private openCard(chatId: string, key: string): { text: string } | undefined {

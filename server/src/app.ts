@@ -1061,7 +1061,17 @@ export async function startApp(opts: AppOptions): Promise<App> {
       return [...closedPorts, ...(p ? [p.internal, p.lan, p.tailnet] : [])].filter((n): n is number => !!n);
     },
     // An approval for a page that's gone can't apply to it any more: it expires, and the card says why.
-    onClosed: (id, chatId) => void approvals.expire(PAGE_CLOSED, (tool, key) => browserApprovalOf(tool, key) === id, chatId),
+    onClosed: (id, chatId) => {
+      approvals.expire(PAGE_CLOSED, (tool, key) => browserApprovalOf(tool, key) === id, chatId);
+      if (!chats.exists(chatId) || !chats.parentOf(chatId) || chats.worker(chatId).scheduleId) return;
+      const q = chats.worker(chatId).question;
+      for (const f of chats.openCardsIn(chatId, ["browser", "browser_login"])) {
+        if ((f.card.browser?.id ?? f.card.login?.browserId) !== id) continue;
+        completeCard(chats, f, (c) => void (c.skipped = true));
+        if (q?.id === f.message.id) void services.turns.stopWorker(chatId);
+      }
+      if (q?.id === `page-${id}`) void services.turns.stopWorker(chatId);
+    },
     // The container ships no Chrome yet: it keeps the downloaded Chromium until the setting says otherwise.
     engine: browserEngine,
     // Off only where it can't work (a container blocks user namespaces): checked, not assumed from onMac.
@@ -1103,6 +1113,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // Whose the bot check is: its card's person (security #15).
     onChallengeCleared: (b, card) => {
       if (!chats.exists(b.chatId)) return; // deleted meanwhile
+      if (chats.parentOf(b.chatId) && !chats.worker(b.chatId).scheduleId) {
+        services.turns.handBackWorker(b.chatId, b.id, "The bot check is solved.");
+        return;
+      }
       services.turns.sendSystem(
         b.chatId,
         `The bot check in browser ${b.id} is solved (now at ${b.url}). Take a fresh snapshot and carry on.`,
@@ -1124,12 +1138,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const harnessGate = new HarnessGate(browsers);
   if (harnessGate.available) harnessGate.start();
   // The user's own Chrome, set up the first time a task needs a browser (design §14, decisions of 2026-11-14).
+  const tellBrowser = (chatId: string, text: string, asker?: string, id?: string) => services.turns.cardAnswered(chatId, text, asker, id);
   const chromeSetup = new ChromeSetup({
     chats,
     events,
     settings: settingsFile,
-    tellAgent: (chatId, text, asker) =>
-      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    tellAgent: tellBrowser,
     usesUserChrome: () => browserEngine() === "your-chrome",
     debuggingOn: () => debuggingOn(chromeData, readPortFile),
     // Only the real Chrome shows an Allow prompt (a test's home has none to click).
@@ -1155,10 +1169,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     browsers,
     mac,
     active: () => onMac && browserEngine() !== "your-chrome",
-    tellAgent: (chatId, text, asker, questionId) => {
-      if (questionId && services.turns.answerWorker(chatId, questionId, text)) return;
-      services.turns.sendSystem(chatId, text, { hidden: true, asker });
-    },
+    tellAgent: tellBrowser,
     readLocal: (site) => localProfileCookies(site, opts.home ?? homedir()),
     carried: {
       get: (site) => Number(kvGet(db, `browser.borrowed.${site}`)) || undefined,
@@ -1177,8 +1188,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     profileDir: join(paths.dataDir, "browser"),
     engine: browserEngine,
     chromeData,
-    tellAgent: (chatId, text, asker) =>
-      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    tellAgent: tellBrowser,
   });
   const attachments = new AttachmentStore(db, paths.attachments, paths.workspace);
   const wiki = new Wiki(paths.memory, paths.memoryHistory);
@@ -1898,12 +1908,19 @@ export async function startApp(opts: AppOptions): Promise<App> {
     diskFull: () => {
       if (reserve.release()) notify(STORAGE_FULL_TEXT, "warning");
     },
-    userMessageAccepted: (chatId, ideaBrief) => {
+    userMessageAccepted: (chatId, asker, ideaBrief) => {
       chromeSetup.dismiss(chatId);
       // A login page stays available for this turn, even though its request has been skipped.
       const { found, notes } = skipOpenCards(chats, chatId);
       for (const f of found) if (f.card.login) browsers.release(f.card.login.browserId);
-      return { skipped: notes, handBacks: browsers.handBackForMessage(chatId), ideaBrief };
+      for (const w of chats.unendedWorkers()) {
+        if (w.chatId !== chatId || w.scheduleId || chats.askerOf(w.id) !== asker) continue;
+        for (const { id, note } of browsers.handBackForMessage(w.id)) services.turns.handBackWorker(w.id, id, note);
+      }
+      const handBacks = browsers
+        .handBackForMessage(chatId)
+        .map(({ note }) => note + " They did so by sending the message below; take a fresh snapshot before using it.");
+      return { skipped: notes, handBacks, ideaBrief };
     },
     agentNotes: (chatId, asker, messages) => {
       // Friends off: their notes wait (dormant) until it's back on.
@@ -1989,7 +2006,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (kvGet(db, LAST_PLATFORM) !== p) kvSet(db, LAST_PLATFORM, p);
       if (kvGet(db, `${LAST_PLATFORM}.${asker || "owner"}`) !== p) kvSet(db, `${LAST_PLATFORM}.${asker || "owner"}`, p);
     },
-    discoveryQuestion: (id) => siteLogins.discoveryQuestion(id),
+    manualPage: (id) => browsers.list(id).find((b) => b.takenOver)?.id,
+    closeWorkerPages: async (id) => {
+      await Promise.all(browsers.list(id).map((b) => browsers.close(b.id)));
+    },
     // The reply is sent: its browsers close at once (owner, 2026-12-07: an open page keeps a hosted assistant's
     // browser machine running), except those the agent kept open and those waiting on the user (see closeFinished).
     chatIdle: async (chatId) => {

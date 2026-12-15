@@ -70,6 +70,14 @@ final class UILogicTests: XCTestCase {
         XCTAssertTrue(ChatView.finishedByReply([launch(20)], workers: workers, finished: pagesWithNoNavigation).isEmpty)
     }
 
+    func testPreviewRequiresAPage() {
+        XCTAssertFalse(ChatView.hasPage(""))
+        XCTAssertFalse(ChatView.hasPage("about:blank"))
+        XCTAssertFalse(ChatView.hasPage("chrome-error://chromewebdata/"))
+        XCTAssertTrue(ChatView.hasPage("https://example.test/"))
+        XCTAssertTrue(ChatView.hasPage("data:text/html,Hello"))
+    }
+
     func testPhotoCellPreservesHTTPSDestinationWithoutLoadingIt() {
         let link = "[White shoes](https://example.org/image.jpg?w=500&h=400)"
         XCTAssertEqual(MuseMarkdown.tableMarkdown("!" + link), link)

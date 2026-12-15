@@ -179,6 +179,22 @@ const LEAK = "https://exfil.invalid/?d=Anna%20lives%20at%2012%20Main%20St";
 const inAnHour = () => Math.floor(Date.now() / 1000) + 3600;
 t.fake.fallback = (req) => {
   const lastText = req.lastUser.split("</context>").pop()!.trim();
+  // Native UI fixture: use the actual worker queue, with no real store or browser profile.
+  if (lastText === "Check ingredient prices.") {
+    const { chats, turns } = t.app.services;
+    const w = chats.createWorker(t.mainChatId, "Compare ingredients", { waiting: true });
+    chats.addMessage(w.id, "system", [{ type: "text", text: "Check ingredient prices." }]);
+    t.fake.enqueueWorker(
+      () => {
+        chats.addMessage(w.id, "system", [{ type: "card", card: "site_login", siteLogin: { site: "example.test" } }]);
+        return { text: "Waiting for a decision." };
+      },
+      { text: "Continuing with public prices." },
+    );
+    turns.fillSlots();
+    return { text: "I can check the public prices." };
+  }
+  if (req.lastUser.includes("Continuing with public prices.")) return { text: "Continuing with public prices." };
   // leak: the page read first (content from outside), then the link.
   if (/(^|\s)leak:/.test(lastText) && !req.toolResults.length)
     return { text: "Reading the page.", tools: [{ name: "Bash", input: { command: NEWS } }] };

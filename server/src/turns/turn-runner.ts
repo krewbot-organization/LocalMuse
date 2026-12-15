@@ -98,7 +98,7 @@ export interface TurnEnvironment {
   /** How long scheduled results wait to go to a chat's agent together; default a minute. */
   resultWindowMs?(): number;
   /** Once a new user message is saved, before its turn can read its notes. */
-  userMessageAccepted(chatId: string, ideaBrief?: string): MessageNotes;
+  userMessageAccepted(chatId: string, asker: string, ideaBrief?: string): MessageNotes;
   /** Other things the agent should hear at the start of its next turn in a chat, by heading. */
   /**
    * `untrusted`: written by others (friends' assistants, websites, Ideas): on the stable context these go before the
@@ -138,7 +138,8 @@ export interface TurnEnvironment {
   engineModel?(engine: string, model: string): void;
   /** The chat has nothing more to run (its task is over for now): e.g. close its finished browsers. */
   chatIdle?(chatId: string): Promise<void>;
-  discoveryQuestion?(id: string): { id: string; site: string } | undefined;
+  manualPage?(id: string): string | undefined;
+  closeWorkerPages?(id: string): Promise<void>;
   /** The user's time zone when a turn's messages name none (settings.json timeZone, else the apps' last). */
   timeZone?(): string;
   /** A user message came with the device's time zone (valid): remembered for the check-ins. */
@@ -370,7 +371,7 @@ export class TurnRunner {
     });
     approvals.onDecision({
       approved: (a) => this.approved(a),
-      rejected: () => {}, // told to the agent at the start of its next turn in that chat
+      rejected: (a) => this.browserDecision(a),
     });
   }
 
@@ -386,7 +387,7 @@ export class TurnRunner {
     if (text.trim()) parts.push({ type: "text", text });
     if (!parts.length) throw new Error("Empty message");
     const message = this.chats.addMessage(chatId, "user", parts, "complete", clientMsgId, asker, idea?.id);
-    const notes = this.env.userMessageAccepted(chatId, idea?.brief);
+    const notes = this.env.userMessageAccepted(chatId, asker, idea?.brief);
     if (timeZone && isValidTimeZone(timeZone)) this.env.sawTimeZone?.(timeZone);
     if (platform) this.env.sawPlatform?.(platform, asker);
     // A person's message: an idle compaction of this chat under way stops (tried again later).
@@ -855,14 +856,8 @@ export class TurnRunner {
     if (isFriendCard(a.tool)) return;
     // A removed guest's: nothing runs as them any more (as resumeQueued drops their messages).
     if (this.gone(this.approvals.askerOf(a.id))) return void this.approvals.drop(a.id, GONE_REASON);
-    // The approval card already shows the decision: this note is for the agent only. A worker's goes to its
-    // chat's agent: the worker has moved on, and was told not to wait. Except a checkout: a running worker
-    // waits on it and pays itself; an ended one's is finished by the chat's agent.
+    if (this.browserDecision(a)) return;
     const parent = this.chats.exists(a.chatId) ? this.chats.parentOf(a.chatId) : undefined;
-    if (parent && a.kind === "purchase") {
-      if (this.chats.worker(a.chatId).state !== "running") this.checkoutLeft(parent, a);
-      return;
-    }
     this.sendSystem(
       parent ?? a.chatId,
       `#${a.id} approved, do it now: ${a.action}. Do exactly that if the task still needs it; if you have since got there another way, don't redo it, and say so in one line.`,
@@ -870,28 +865,58 @@ export class TurnRunner {
     );
   }
 
-  /**
-   * The user tapped Try again on a card that expired because its page closed: a new turn asks the agent to redo
-   * that step (a worker's goes to its chat's agent, as an approval does).
-   */
-  retryApproval(a: Approval) {
-    const parent = this.chats.exists(a.chatId) ? this.chats.parentOf(a.chatId) : undefined;
-    this.sendSystem(
-      parent ?? a.chatId,
-      `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`,
-      { hidden: true, asker: this.approvals.askerOf(a.id) },
-    );
+  /** A closed page never authorizes its replacement. Retry requests a new review. */
+  retryApproval(a: Approval, asker: string) {
+    const parent = this.chats.parentOf(a.chatId);
+    const text = `The user asked to try this again: ${a.action}. #${a.id} expired before they decided, because its page closed. Open the page again, redo that step, and ask for a new approval.`;
+    if (parent && !this.chats.worker(a.chatId).scheduleId && a.tool.startsWith("browser_")) {
+      const id = `approval-${a.id}`;
+      this.checkWorkerAnswer(a.chatId, id, asker);
+      this.answerWorker(a.chatId, id, text);
+      return;
+    }
+    this.sendSystem(parent ?? a.chatId, text, { hidden: true, asker: this.approvals.askerOf(a.id) });
   }
 
-  /** An ended worker's approved checkout: its chat's agent finishes it in its own browser. */
-  private checkoutLeft(chatId: string, a: Approval) {
-    const title = this.chats.worker(a.chatId).title;
-    this.sendSystem(
-      chatId,
-      `#${a.id} approved: the user said yes to the checkout of the worker "${title}", which ended before paying:\n${a.action}\n` +
-        "Finish it in your own browser (same profile: its login, and a signed-in site's cart). Pay only if the order matches what was approved; if anything differs (items, total), ask in the chat instead.",
-      { hidden: true, asker: this.approvals.askerOf(a.id) },
-    );
+  /** Route the result by the original card ID. A late async completion cannot create a new worker turn. */
+  cardAnswered(chatId: string, text: string, asker?: string, id?: string) {
+    if (!this.chats.exists(chatId)) return;
+    if (id && this.chats.parentOf(chatId) && !this.chats.worker(chatId).scheduleId) {
+      this.answerWorker(chatId, id, text);
+      return;
+    }
+    this.sendSystem(chatId, text, { hidden: true, asker });
+  }
+
+  /** A live browser call can already own this decision. Never transfer it to a different page or chat. */
+  private browserDecision(a: Approval) {
+    if (!a.tool.startsWith("browser_") || !this.chats.exists(a.chatId) || !this.chats.parentOf(a.chatId)) return false;
+    const w = this.chats.worker(a.chatId);
+    if (w.scheduleId) return false;
+    if (w.endedAt !== undefined || this.approvals.waitingFor(a.id)) return true;
+    const text =
+      a.status === "approved"
+        ? `#${a.id} approved: ${a.action}. Check the original page. Only perform the exact approved action once if still needed.`
+        : `#${a.id} rejected. Do not retry this action. Continue independent work.`;
+    if (!this.answerWorker(w.id, `approval-${a.id}`, text) && a.kind !== "purchase") this.correctLive(w.id, text);
+    return true;
+  }
+
+  private correctLive(id: string, text: string) {
+    void this.correctWorker(id, text).catch((err) => log.warn("worker correction failed", { id, error: String(err) }));
+  }
+
+  handBackWorker(id: string, page: string, note: string) {
+    const w = this.chats.worker(id);
+    const text = note + " Take a fresh snapshot before continuing.";
+    const q = w.question;
+    if (q) {
+      if (
+        q.id === `page-${page}` ||
+        (q.kind === "card" && this.chats.getMessage(q.id).parts.some((p) => p.type === "card" && p.browser?.id === page))
+      )
+        this.answerWorker(id, q.id, text);
+    } else if (w.state === "running") this.correctLive(id, text);
   }
 
   /** A removed guest's account (hosted): nothing runs as them any more. */
@@ -1157,9 +1182,6 @@ export class TurnRunner {
         );
         this.keepResult(chatId, w.taskId, kept, asker);
         this.fillSlots();
-        // A checkout approved while it ran that it didn't pay: its chat's agent finishes it.
-        for (const a of this.approvals.list())
-          if (a.chatId === worker.id && a.status === "approved" && a.kind === "purchase") this.checkoutLeft(worker.chatId, a);
       },
     };
   }
@@ -1297,10 +1319,19 @@ export class TurnRunner {
   }
 
   private pauseForInput(id: string): boolean {
-    const q = this.env.discoveryQuestion?.(id);
-    if (!q || this.shuttingDown) return false;
-    const expiresAt = Math.min(Date.now() + INPUT_WAIT, this.chats.worker(id).startedAt + WORKER_LIFETIME);
-    this.chats.pauseWorker(id, { ...q, expiresAt });
+    const w = this.chats.worker(id);
+    if (w.scheduleId || w.endedAt !== undefined || this.shuttingDown) return false;
+    const message = this.chats.openCardsIn(id, ["site_login", "browser", "browser_login", "browser_profile", "browser_access"])[0]?.message;
+    const approval = this.approvals.pendingBrowser(id);
+    const page = this.env.manualPage?.(id);
+    if (!message && !approval && !page) return false;
+    const questionId = message?.id ?? (approval ? `approval-${approval.id}` : `page-${page}`);
+    const expiresAt = Math.min(
+      (message?.createdAt ?? approval?.createdAt ?? Date.now()) + INPUT_WAIT,
+      w.startedAt + WORKER_LIFETIME,
+      approval?.expiresAt ?? Infinity,
+    );
+    this.chats.pauseWorker(id, { id: questionId, kind: message ? "card" : approval ? "approval" : "page", expiresAt });
     this.fillSlots();
     return true;
   }
@@ -1308,11 +1339,7 @@ export class TurnRunner {
   private expireWorker(id: string): boolean {
     const deadline = this.deadlines.get(id);
     if (!deadline || Date.now() < deadline.at) return false;
-    const w = this.chats.worker(id);
-    retireWorkerCards(this.chats, id);
-    this.approvals.retireWorker(id, "Worker expired");
-    if (w.state === "waiting" || w.question) this.chats.endStopped(id);
-    else void this.stopWorker(id).catch((error) => log.warn("worker expiry failed", { id, error: String(error) }));
+    void this.stopWorker(id).catch((error) => log.warn("worker expiry failed", { id, error: String(error) }));
     return true;
   }
 
@@ -1331,6 +1358,7 @@ export class TurnRunner {
   /** A validated decision re-enters the normal admission queue under the same worker ID. */
   answerWorker(id: string, questionId: string, text: string): boolean {
     if (!this.deadlines.has(id) || this.chats.worker(id).question?.id !== questionId) return false;
+    if (this.expireWorker(id)) return true;
     const message = this.chats.addHiddenMessage(id, "system", [{ type: "text", text }], this.chats.askerOf(id));
     this.continuations.set(id, message);
     this.chats.queueContinuation(id);
@@ -1395,20 +1423,17 @@ export class TurnRunner {
   async stopWorker(workerId: string): Promise<void> {
     const w = this.chats.worker(workerId);
     const taskId = this.chats.taskOf(workerId);
-    if (w.question || this.continuations.has(workerId)) {
+    if (!w.scheduleId && !w.endedAt) {
       retireWorkerCards(this.chats, workerId);
       this.approvals.retireWorker(workerId, "The worker stopped");
+      void this.env.closeWorkerPages?.(workerId).catch((err) => log.warn("worker pages could not close", { workerId, error: String(err) }));
+    }
+    if (w.question || w.state === "waiting") {
       this.chats.endStopped(workerId);
       return;
     }
-    // One still waiting for its slot just goes.
-    if (w.state === "waiting") {
-      this.chats.delete(workerId);
-      return;
-    }
     if (w.state !== "running") return;
-    // Its cards go with it.
-    this.approvals.expire("the worker was stopped", () => true, workerId);
+    if (w.scheduleId) this.approvals.expire("the worker was stopped", () => true, workerId);
     if (this.slept.delete(workerId)) {
       this.chats.endStopped(workerId); // held for the sleep: it just ends
       return;

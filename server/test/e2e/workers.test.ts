@@ -249,39 +249,6 @@ describe("workers", () => {
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 90_000);
 
-  test("a worker's checkout: approved while it runs it's the worker's; one it left goes to the chat's agent", async () => {
-    const { chat } = await t.host.call("chats.create", { title: "Gripper" });
-    t.fake.enqueue(startWorker("Buy the gripper.", "Gripper"), { text: "Started." });
-    t.fake.enqueueWorker({ tools: [{ name: "Bash", input: { command: "sleep 3", description: "Check out" } }] }, { text: "Couldn't pay." });
-    await t.ask(chat.id, "buy the gripper in the background");
-    const worker = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!;
-    const approvals = t.app.services.approvals;
-    const card = (n: number) =>
-      approvals.queue(worker.id, "browser_click", JSON.stringify({ n }), `Click “Place order” #${n}`, { kind: "purchase" });
-    const told: string[] = [];
-    t.fake.fallback = (req) => {
-      if (req.lastUser.includes("Finish it in your own browser")) told.push(req.lastUser);
-      return { text: "Noted." };
-    };
-    const notes = async () => told;
-
-    const during = card(1);
-    await t.host.call("approvals.decide", { id: during.id, decision: "approve" });
-    expect(await notes()).toEqual([]); // the worker pays it itself
-    // It ended without paying: its chat's agent gets it; so does one approved after the end.
-    await until("its end", async () => (await t.host.call("workers.list", {})).workers.find((w) => w.id === worker.id)?.state === "done");
-    await until("the note", async () => (await notes()).length === 1);
-    const after = card(2);
-    await t.host.call("approvals.decide", { id: after.id, decision: "approve" });
-    await until("the second note", async () => (await notes()).length === 2);
-    const [first, second] = await notes();
-    expect(first).toContain(`#${during.id} approved`);
-    expect(first).toContain('the worker "Gripper"');
-    expect(second).toContain("#2");
-    await t.app.services.turns.idle(chat.id);
-    await t.host.call("chats.delete", { chatId: chat.id });
-  }, 90_000);
-
   test("a worker's live typing goes only to a connection that has it open; its messages go to all, with no gaps in the numbering", async () => {
     const other = await LocalMuseClient.connect(t.baseUrl, readFileSync(t.app.hostTokenPath, "utf8"), { checkContract: true });
     try {
@@ -360,7 +327,7 @@ describe("workers", () => {
     await t.host.call("chats.delete", { chatId: chat.id });
   }, 90_000);
 
-  test("a worker's approval, approved: the chat's agent is told and does it, with the worker's approval (as a checkout handoff is)", async () => {
+  test("a worker's approval, approved: the chat's agent is told and does it, with the worker's approval", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Push" });
     const push = { name: "Bash", input: { command: "git push origin main", description: "Push" } };
     t.fake.enqueue(startWorker("Push the code.", "Push"), { text: "Started." });
@@ -500,12 +467,12 @@ describe("workers", () => {
     }
   }, 90_000);
 
-  test("Stop on a waiting worker removes it; on one nothing runs any more it reads Stopped, not Done", async () => {
+  test("Stop preserves queued and inactive workers as stopped history", async () => {
     const { chat } = await t.host.call("chats.create", { title: "Stops" });
     const chats = t.app.services.chats;
     const waiting = chats.createWorker(chat.id, "Later", { waiting: true });
     await t.host.call("workers.stop", { id: waiting.id });
-    expect(chats.exists(waiting.id)).toBe(false);
+    expect(chats.worker(waiting.id).state).toBe("stopped");
     // Its engine doesn't know the task (cut off meanwhile): Stop just ends it here.
     const gone = chats.createWorker(chat.id, "Gone", { taskId: "no-such-task" });
     await t.host.call("workers.stop", { id: gone.id });

@@ -57,13 +57,8 @@ public struct Chat: Codable, Identifiable, Hashable, Sendable {
 public struct Worker: Codable, Identifiable, Hashable, Sendable {
     public struct Question: Codable, Identifiable, Hashable, Sendable {
         public let id: String
-        public let site: String
+        public let kind: String
         public let expiresAt: Int64
-        public var card: CardPart {
-            var part = CardPart(card: .siteLogin)
-            part.siteLogin = SiteLoginInfo(site: site)
-            return part
-        }
     }
     public var question: Question? = nil
     /// `waiting`: for a free slot; it starts by itself.

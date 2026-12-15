@@ -182,6 +182,13 @@ export function buildRouter(s: Services): RpcRouter {
     // An answer the device withdrew (it gave up waiting) never takes effect, however late it arrives.
     s.approvals.refuseWithdrawn(answerId, device.id);
     const a = s.approvals.get(id);
+    if (
+      a.tool.startsWith("browser_") &&
+      s.chats.exists(a.chatId) &&
+      s.chats.parentOf(a.chatId) &&
+      s.chats.worker(a.chatId).question?.id === `approval-${id}`
+    )
+      s.turns.checkWorkerAnswer(a.chatId, `approval-${id}`, s.account.macAccount(device));
     // On a hosted assistant a guest decides no owner-only card: removing a device (but its own).
     if (s.account.roleOf(device) === "guest" && a.kind === "devices" && s.approvals.argsOf(id)?.id !== device.id)
       throw RpcError.forbidden(GUEST_REMOVE_DEVICE);
@@ -204,11 +211,11 @@ export function buildRouter(s: Services): RpcRouter {
     return { approval };
   });
   r.on("approvals.withdraw", ({ id, answerId }, { device }) => ({ approval: s.approvals.withdraw(id, answerId, device.id) }));
-  r.on("approvals.retry", ({ id }) => {
+  r.on("approvals.retry", ({ id }, { device }) => {
     // The turn starts first, then the card is marked: one whose chat is gone stays as it was, and says why.
     const approval = s.approvals.retry(id, (a) => {
       if (!s.chats.exists(a.chatId)) throw RpcError.conflict("Its chat was deleted, so there's nowhere to try it again");
-      s.turns.retryApproval(a);
+      s.turns.retryApproval(a, s.account.macAccount(device));
     });
     return { approval };
   });
@@ -957,16 +964,16 @@ export function buildRouter(s: Services): RpcRouter {
   });
   r.on("browser.takeOver", ({ id }) => ({ browser: s.browsers.setTakenOver(id, true) }));
   r.on("browser.handBack", async ({ id }, { device }) => {
-    const { browser, note } = s.browsers.handBack(id, "button");
-    // The agent is told, and carries on (design §14), as the person who handed it back (security #15).
+    const current = s.browsers.get(id);
+    if (!current) throw RpcError.notFound("Browser");
+    if (!current.takenOver) return { browser: current };
     const asker = s.account.macAccount(device);
-    const parent = s.chats.exists(browser.chatId) && s.chats.parentOf(browser.chatId);
-    // A new turn in a live worker's chat would compete with its run and overwrite its report.
-    if (parent && s.chats.taskOf(browser.chatId) && s.chats.worker(browser.chatId).state === "running") {
-      if (s.chats.askerOf(browser.chatId) === asker) {
-        await s.turns.correctWorker(browser.chatId, `Browser ${id} handed back. Take a fresh snapshot before continuing.`);
-      }
-    } else tellAgent(browser.chatId, `${note} Take a fresh snapshot and carry on.`, asker);
+    const owner = current.chatId;
+    const worker = s.chats.parentOf(owner) && !s.chats.worker(owner).scheduleId;
+    if (worker && s.chats.askerOf(owner) !== asker) throw RpcError.forbidden("Only the person who started this task can hand it back.");
+    const { browser, note } = s.browsers.handBack(id, "button");
+    if (worker) s.turns.handBackWorker(owner, id, note);
+    else tellAgent(owner, note + " Take a fresh snapshot and carry on.", asker);
     return { browser };
   });
   r.on("browser.input", async ({ id, ...input }) => {
@@ -981,9 +988,18 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
   // Notes for the agent only (the card itself shows the user what happened).
-  r.on("browser.login", async (p) => ({ message: await loginFromCard({ ...s, tellAgent }, p) }));
-  r.on("browser.chooseProfile", async (p) => ({ message: await s.profileChoice.choose(p) }));
-  r.on("browser.access", async (p) => ({ message: await s.chromeSetup.act(p) }));
+  r.on("browser.login", async (p, { device }) => {
+    checkRequest(p.messageId, s.account.macAccount(device));
+    return { message: await loginFromCard({ ...s, tellAgent: s.turns.cardAnswered.bind(s.turns) }, p) };
+  });
+  r.on("browser.chooseProfile", async (p, { device }) => {
+    checkRequest(p.messageId, s.account.macAccount(device));
+    return { message: await s.profileChoice.choose(p) };
+  });
+  r.on("browser.access", async (p, { device }) => {
+    checkRequest(p.messageId, s.account.macAccount(device));
+    return { message: await s.chromeSetup.act(p) };
+  });
   // Retry on a task stopped as stuck (turns/stuck.ts): once; the agent tries it again.
   r.on("cards.retry", ({ messageId }) => {
     const found = findCard(s.chats, messageId, "stuck", { open: true });
@@ -995,15 +1011,15 @@ export function buildRouter(s: Services): RpcRouter {
     );
     return { message };
   });
-  const checkDiscovery = (id: string, asker: string) => {
+  const checkRequest = (id: string, asker: string) => {
     const message = s.chats.getMessage(id);
     if (!s.chats.parentOf(message.chatId)) return;
     const card = message.parts[0];
-    if (card?.type === "card" && card.siteLogin && !card.siteLogin.profiles && !card.siteLogin.borrow)
+    if (card?.type === "card" && (card.siteLogin || card.login || card.profile || card.chrome))
       s.turns.checkWorkerAnswer(message.chatId, id, asker);
   };
   r.on("cards.decline", ({ messageId }, { device }) => {
-    checkDiscovery(messageId, s.account.macAccount(device));
+    checkRequest(messageId, s.account.macAccount(device));
     const { message, note } = declineCard(s.chats, messageId);
     s.macAccess.declined(messageId);
     s.siteLogins.onDeclined(message);
@@ -1012,7 +1028,7 @@ export function buildRouter(s: Services): RpcRouter {
     return { message };
   });
   r.on("browser.answerSiteLogin", async (p, { device }) => {
-    checkDiscovery(p.messageId, s.account.macAccount(device));
+    checkRequest(p.messageId, s.account.macAccount(device));
     return { message: await s.siteLogins.answer(p) };
   });
   r.on("browser.importCookies", ({ messageId, browser, site, cookies }, { device }) => {

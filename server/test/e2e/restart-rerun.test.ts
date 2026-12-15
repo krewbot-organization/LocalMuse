@@ -694,7 +694,7 @@ test("a guest's go-ahead starts its minutes in the guest's turn; a removed guest
     expect(t.fake.mainRequests.length).toBe(before);
     expect(approvals.get(b.id)).toMatchObject({ status: "expired", expiredReason: "its person is no longer on this assistant" });
     // Nor a Try again on their expired card, nor a note of theirs queued before.
-    turns.retryApproval(approvals.get(b.id)!);
+    turns.retryApproval(approvals.get(b.id)!, "guest-account");
     turns.sendSystem(chatId, "A note for the guest's turn.", { hidden: true, asker: "guest-account" });
     await turns.idle(chatId);
     expect(t.fake.mainRequests.length).toBe(before);

@@ -149,7 +149,7 @@ struct ChatView: View {
     @Environment(\.museNavigate) private var navigate
     /// What waits on the user here; the main chat also gathers approvals waiting in other chats.
     private var workerQuestions: [Worker] {
-        session.workers.filter { $0.chatId == chat.id && $0.question != nil }
+        session.workers.filter { $0.chatId == chat.id && $0.question?.kind == "card" }
     }
 
     private var needs: [NeedsYou] {
@@ -158,7 +158,7 @@ struct ChatView: View {
             guard let q = worker.question else { return nil }
             return NeedsYou(id: q.id, messageId: q.id, title: worker.title, symbol: "person.badge.key.fill")
         }
-        out += workerApprovals.map { a, _ in
+        out += workerApprovals.filter { $0.0.status == .pending }.map { a, _ in
             NeedsYou(id: "approval-\(a.id)", messageId: "worker-approval-\(a.id)", title: a.action, symbol: "hand.raised.fill")
         }
         if chat.kind == .main {
@@ -177,7 +177,7 @@ struct ChatView: View {
     /// The chat comes from the approval, so a card outlives its worker's row; the title from the row.
     private var workerApprovals: [(Approval, String?)] {
         let mine = session.workers.filter { $0.chatId == chat.id }
-        return session.pendingApprovals.compactMap { a in
+        return session.approvals.filter { $0.status == .pending || ApprovalCard.offersTryAgain($0) }.compactMap { a in
             mine.contains { $0.id == a.chatId } || a.parentChatId == chat.id ? (a, session.workerName(a)) : nil
         }
     }
@@ -221,6 +221,7 @@ struct ChatView: View {
 
     /// Between steps show just the site. A full URL can include private query parameters.
     static func browserStep(_ worker: Worker, url: String) -> String {
+        if worker.question != nil { return "Waiting for you" }
         let step = worker.doing?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // The server may infer a site from a command that worked across multiple tabs.
         // Prefer the preview's actual host over that guess.
@@ -261,9 +262,9 @@ struct ChatView: View {
         for w in workers.filter({ $0.chatId == chat && $0.state == .done }).sorted(by: { $0.startedAt > $1.startedAt }) {
             guard let m = launches.last(where: { $0.createdAt <= w.startedAt }) else { continue }
             if let page = finished[w.id] {
-                guard page.closedAt >= w.startedAt, page.info.url != "about:blank", !page.info.url.isEmpty else { continue }
+                guard page.closedAt >= w.startedAt, Self.hasPage(page.info.url) else { continue }
             } else {
-                guard !usedParent, let page = finished[chat], page.closedAt >= w.startedAt, page.info.url != "about:blank", !page.info.url.isEmpty else { continue }
+                guard !usedParent, let page = finished[chat], page.closedAt >= w.startedAt, Self.hasPage(page.info.url) else { continue }
                 usedParent = true
             }
             result[m.id, default: []].append(w)
@@ -273,6 +274,11 @@ struct ChatView: View {
 
     static func startsWorker(_ tool: ToolPart) -> Bool {
         ["Agent", "Task", "task", "subagent"].contains(tool.rawName)
+    }
+
+    static func hasPage(_ url: String) -> Bool {
+        guard let scheme = URL(string: url)?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https" || scheme == "data"
     }
 
     static func stoppableWork(_ workers: [Worker], in chat: String) -> [Worker] {
@@ -316,7 +322,7 @@ struct ChatView: View {
                         let completed = Self.finishedByReply(list, workers: session.workers, finished: session.finishedBrowsers)
                         let visible = session.browsers.filter { browser in
                             mine.contains(browser.chatId) && (browser.takenOver || browser.chatId == chat.id
-                                || (!browser.url.isEmpty && browser.url != "about:blank"))
+                                || Self.hasPage(browser.url))
                         }
                         let placed = Self.placeBrowsers(visible, in: list,
                                                         workerRunning: session.workers.contains { $0.chatId == chat.id && $0.unended })
@@ -356,7 +362,7 @@ struct ChatView: View {
                             if let q = worker.question {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(worker.title).font(.caption).foregroundStyle(.secondary)
-                                    SiteLoginCard(session: session, messageId: q.id, card: q.card)
+                                    WorkerRequest(session: session, workerId: worker.id, messageId: q.id)
                                 }
                                 .id(q.id)
                                 .padding(.top, 10)
@@ -1299,6 +1305,43 @@ struct StepsSheet: View {
             line += " · " + (s < 60 ? "\(s)s" : s < 3600 ? "\(s / 60)m" + (s % 60 > 0 ? " \(s % 60)s" : "") : "\(s / 3600)h \(s / 60 % 60)m")
         }
         return line
+    }
+}
+
+/// Load the original card only in the conversation showing it. A reconnect uses the same ID.
+private struct WorkerRequest: View {
+    let session: Session
+    let workerId: String
+    let messageId: String
+    @State private var retry = 0
+    @State private var failed = false
+
+    private var message: Message? { session.messages[workerId]?.first { $0.id == messageId } }
+
+    var body: some View {
+        Group {
+            if let message, let part = message.parts.first(where: { if case .card = $0 { return true }; return false }) {
+                PartView(session: session, message: message, part: part, isUser: false)
+            } else if failed {
+                Button("Reload request") { retry += 1 }
+            } else {
+                ProgressView("Loading request…")
+            }
+        }
+        .task(id: "\(messageId)-\(session.isConnected)-\(retry)") {
+            guard session.isConnected, message == nil else { return }
+            failed = false
+            do {
+                try await session.loadMessages(workerId)
+                while message == nil, session.hasMoreMessages[workerId] == true,
+                      let first = session.messages[workerId]?.first?.id, first > messageId {
+                    try Task.checkCancellation()
+                    try await session.loadOlderMessages(workerId)
+                    if session.messages[workerId]?.first?.id == first { break }
+                }
+                failed = message == nil
+            } catch { if !Task.isCancelled { failed = true } }
+        }
     }
 }
 

@@ -103,7 +103,7 @@ const SKIPPABLE: Partial<Record<CardKind, string>> = { ...DECLINABLE, browser_pr
 
 /** Retire pending worker controls without attributing a decision to the user or waking the agent. */
 export function retireWorkerCards(chats: ChatStore, chatId: string): void {
-  for (const found of chats.openCardsIn(chatId, [...Object.keys(SKIPPABLE), "browser_access", "stuck"])) {
+  for (const found of chats.openCardsIn(chatId, [...Object.keys(SKIPPABLE), "browser", "browser_access", "stuck"])) {
     completeCard(chats, found, (card) => void (card.skipped = true));
   }
 }

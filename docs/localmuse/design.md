@@ -840,13 +840,17 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   unused grants. It never replays their briefs in the parent. Ordinary chat messages and scheduled occurrences
   retain their own recovery rules. Once admitted, a queued worker can receive a correction through its own
   running session. Native children receive corrections through their parent engine. Neither starts a new worker.
-- **Worker discovery prompt (2026-12-15).** When an interactive worker ends a turn with the initial browser
-  discovery question open, it releases its slot. Its existing card stays in the worker chat. The worker snapshot
-  names the card, site and absolute deadline so Mac and iPhone show one control in the original conversation.
-  The original asker can respond through the existing controls. The answer queues the same worker with its
-  history and the decision. Unrelated chat messages leave the wait intact. The initial question lasts at most
-  30 minutes and an interactive worker ID lasts at most six hours including the queue. A timeout uses the
-  existing stopped state. Other request types, scheduled runs and native engine wake messages keep their own rules.
+- **Browser requests in interactive workers (2026-12-15).** When a turn finishes with a browser
+  question, approval or manual takeover outstanding, the worker stays open and releases its engine slot.
+  Its snapshot identifies one request by kind, ID and deadline. Mac and iPhone use the original control
+  in the conversation where the task began. A profile question remains in the worker transcript and
+  survives unrelated chat messages. The original asker can respond. The same worker resumes with its
+  history through the existing queue. A live tool already waiting for a decision consumes it directly.
+  A manual takeover can end through Hand back or an accepted message. A failed send leaves control with
+  the user. Blank and Chrome error pages do not appear as previews.
+  A wait lasts at most 30 minutes, subject to earlier approval expiry and the six-hour worker lifetime
+  including queue time. Stop and timeout retire the request and close worker pages. A lost checkout
+  page requires another attempt and fresh permission. Scheduled tasks keep their own recovery rules.
 - **Side chats:** create, rename, archive and delete.
 - **What the main chat's agent sees:** a list of side chats (title and last activity) with each message.
 - **Chat search for the agent:** two tools on the MCP endpoint, available in every chat and always allowed:
@@ -1345,8 +1349,8 @@ budget the user approved. This supersedes "paying is never Always" (decision 12)
 - **Where it lives.** A database table, like Always choices: settings.json is the agent's to write (with
   cards), budgets aren't. A CLI path lists and removes them (`krewbot budgets`). New: the budget-request and
   payment-declaration tools (and their manual entries), the card's editable fields (protocol, both apps),
-  the notification, and the check in the browser tools, the harness gate and keys. The checkout handoff
-  (a worker's approved checkout finished by its chat) comes first; a budget covers only what that doesn't.
+  the notification, and the check in the browser tools, the harness gate and keys. A one-time checkout approval
+  belongs to the original worker, page and action. Its parent cannot reuse it at the same store.
 - **Currency.** A budget is in one ISO currency. A declaration in another currency asks.
 
 **Non-blocking approvals:**

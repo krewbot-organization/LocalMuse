@@ -46,7 +46,12 @@ for (const answer of ["allow", "decline", "stop", "expired", "wake", "race", "op
         const id = worker.id;
         expect(chats.openCardsIn(id, ["site_login"])).toHaveLength(1);
         expect(worker.state).toBe("running");
-        expect(worker.question?.site).toBe("example.com");
+        expect(worker.question?.kind).toBe("card");
+        const transcript = await t.host.call("messages.list", { chatId: id });
+        expect(transcript.messages.find((m) => m.id === worker.question?.id)?.parts[0]).toMatchObject({
+          card: "site_login",
+          siteLogin: { site: "example.com" },
+        });
         const messageId = worker.question!.id;
         expect(worker.question!.expiresAt - Date.now()).toBeLessThanOrEqual(30 * 60_000);
         expect(worker.question!.expiresAt - Date.now()).toBeGreaterThan(29 * 60_000);

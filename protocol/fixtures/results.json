@@ -87,7 +87,7 @@
       {
         "id": "0mh8x2k1w0abcdefghijkl",
         "title": "Compare flights to Lisbon",
-        "question": { "id": "0mh8x2k1q0abcdefghijkl", "site": "example.com", "expiresAt": 1762536600000 },
+        "question": { "id": "0mh8x2k1q0abcdefghijkl", "kind": "card", "expiresAt": 1762536600000 },
         "chatId": "0mh8x2k1a0abcdefghijkl",
         "state": "running",
         "startedAt": 1762534800000

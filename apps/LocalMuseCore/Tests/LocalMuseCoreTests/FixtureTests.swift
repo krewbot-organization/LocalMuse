@@ -313,8 +313,8 @@ final class FixtureTests: XCTestCase {
         let workers = try JSONDecoder().decode(WorkersResult.self, from: data).workers
         let question = try XCTUnwrap(workers.first?.question)
         XCTAssertEqual(question.id, "0mh8x2k1q0abcdefghijkl")
-        XCTAssertEqual(question.card.siteLogin?.site, "example.com")
-        XCTAssertNil(question.card.siteLogin?.profiles)
+        XCTAssertEqual(question.kind, "card")
+        XCTAssertEqual(question.expiresAt, 1762536600000)
         XCTAssertNil(workers.last?.question)
     }
 

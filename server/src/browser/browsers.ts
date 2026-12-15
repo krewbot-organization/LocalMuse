@@ -335,6 +335,10 @@ export class Browsers {
       await page.goto(url, 30_000);
     } catch (err) {
       log.info("open: navigation failed", { id, error: String(err) });
+      if (page.url() === "about:blank" || page.url().startsWith("chrome-error:")) {
+        await this.close(id).catch(() => {});
+        throw err;
+      }
     }
     b.title = await page.title().catch(() => "");
     this.publish(b);
@@ -498,13 +502,11 @@ export class Browsers {
    * The user sent a chat message while using one of this chat's browsers: that hands it back (a bot check
    * hands itself back once solved). The notes for the agent come with the message's turn.
    */
-  handBackForMessage(chatId: string): string[] {
-    const notes: string[] = [];
+  handBackForMessage(chatId: string) {
+    const notes: { id: string; note: string }[] = [];
     for (const b of this.open.values())
       if (b.chatId === chatId && b.takenOver && !b.challenge) {
-        notes.push(
-          `${this.handBack(b.id, "message").note} They did so by sending the message below; take a fresh snapshot before using it.`,
-        );
+        notes.push({ id: b.id, note: this.handBack(b.id, "message").note });
       }
     return notes;
   }
