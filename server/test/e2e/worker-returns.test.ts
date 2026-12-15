@@ -4,11 +4,13 @@ import { startTestServer, standInBrowser } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
 for (const provider of ["anthropic", "claude-subscription"] as const) {
-  test(`${provider}: out-of-order page returns and retries reach the worker together`, async () => {
+  test(`${provider}: both page returns and retries reach the worker in either order`, async () => {
     const t = await startTestServer({ provider, browserLaunch: async () => standInBrowser(), chatsBrowse: false });
     try {
       const { chats, browsers, approvals, turns } = t.app.services;
-      for (const retry of [false, true]) {
+      for (const mode of ["other-first", "active-first", "retry"] as const) {
+        const retry = mode === "retry";
+        const start = t.fake.workerRequests.length;
         const worker = chats.createWorker(t.mainChatId, "Compare", { waiting: true });
         chats.addMessage(worker.id, "system", [{ type: "text", text: "Compare two pages" }]);
         const page = async () => {
@@ -35,11 +37,19 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         t.fake.enqueueWorker({ text: "Waiting." }, { text: "Done." });
         turns.fillSlots();
         const question = await until("first question", () => chats.worker(worker.id).question);
-        await second();
-        expect(chats.worker(worker.id).question?.id).toBe(question.id);
-        await first();
+        if (mode === "active-first") {
+          await first();
+          await second();
+        } else {
+          await second();
+          expect(chats.worker(worker.id).question?.id).toBe(question.id);
+          await first();
+        }
         await until("worker finished", () => chats.worker(worker.id).endedAt);
-        const prompt = t.fake.workerRequests.at(-1)!.lastUser;
+        const prompt = t.fake.workerRequests
+          .slice(start + 1)
+          .map((r) => r.lastUser)
+          .join("\n");
         expect(prompt.match(retry ? /asked to try this again/g : /handed browser/g)).toHaveLength(2);
       }
     } finally {

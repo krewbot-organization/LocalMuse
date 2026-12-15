@@ -888,15 +888,20 @@ export class TurnRunner {
     this.sendSystem(chatId, text, { hidden: true, asker });
   }
 
-  private correctLive(id: string, text: string) {
-    void this.correctWorker(id, text).catch((err) => log.warn("worker correction failed", { id, error: String(err) }));
-  }
-
   handBackWorker(id: string, page: string, note: string) {
     const w = this.chats.worker(id);
     const text = note + " Take a fresh snapshot before continuing.";
     const q = w.question;
-    if (!q && w.state === "running") return this.correctLive(id, text);
+    // Only a live subagent owns an engine task. A resumed worker may finish its reply
+    // without another tool step, so it must receive returns through the continuation queue.
+    if (!q && w.state === "running" && this.chats.taskOf(id)) {
+      void this.correctWorker(id, text)
+        .catch(() => false)
+        .then((accepted) => {
+          if (!accepted) this.replyToWorker(id, text, `page-${page}`);
+        });
+      return;
+    }
     const card = q?.kind === "card" && this.chats.getMessage(q.id).parts.some((p) => p.type === "card" && p.browser?.id === page);
     this.replyToWorker(id, text, card ? q.id : `page-${page}`);
   }
