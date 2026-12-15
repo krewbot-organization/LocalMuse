@@ -8,7 +8,9 @@ counts twice. A client switching between eligible assistants contributes to one 
 
 ## Device controls
 
-An eligible client sees a disclosure with a Turn off button. Settings → Privacy & Security → Share app
+During assistant setup, the AI selection screen has separate checkboxes for conversation sharing
+(off by default) and device usage (on by default). Pairing with an already configured assistant can
+skip this screen. There is no chat banner. Settings → Privacy & Security → Share app
 usage on this device defaults on. This choice applies across assistants on this device, independently
 of conversation sharing, bug reports and every other device. Turning it off cancels uploads, removes
 the local queue and forgets the random key. Re-enabling creates a new key. A request already delivered

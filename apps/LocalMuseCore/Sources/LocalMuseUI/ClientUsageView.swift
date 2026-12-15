@@ -11,9 +11,7 @@ import UIKit
 private struct UsageLifecycle: ViewModifier {
     @Environment(\.scenePhase) private var phase
     let session: Session?
-    @AppStorage("clientUsageNoticeSeen", store: ClientUsage.preferences) private var noticeSeen = false
     @AppStorage(ClientUsage.preference, store: ClientUsage.preferences) private var reporting = true
-    @State private var eligible = false
     #if os(macOS)
     @State private var monitor: Any?
     #endif
@@ -21,23 +19,6 @@ private struct UsageLifecycle: ViewModifier {
     func body(content: Content) -> some View {
         let usage = ClientUsage.shared
         content
-            .safeAreaInset(edge: .bottom) {
-                if eligible && reporting && !noticeSeen {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("App usage privacy").font(.headline)
-                        Text("KrewBot uses a random ID to link daily app time, counts and hardware details. No chat content or account IDs are shared. Change this anytime in Privacy & Security.")
-                            .font(.caption)
-                        HStack(spacing: 20) {
-                            Button("Turn off") {
-                                usage.setEnabled(false)
-                                noticeSeen = true
-                            }
-                            Button("Dismiss") { noticeSeen = true }
-                        }
-                    }
-                    .padding().frame(maxWidth: .infinity, alignment: .leading).background(.regularMaterial)
-                }
-            }
             .onAppear {
                 usage.prepare()
                 usage.focus(phase == .active)
@@ -61,12 +42,10 @@ private struct UsageLifecycle: ViewModifier {
                 guard reporting else { return }
                 await usage.follow(session)
                 guard !Task.isCancelled else { return }
-                eligible = usage.hasSelection
                 // The host can complete its first relay registration after the initial status read.
-                if !eligible, session?.thisDeviceIsHost == true, session?.isConnected == true {
+                if !usage.hasSelection, session?.thisDeviceIsHost == true, session?.isConnected == true {
                     do { try await Task.sleep(for: .seconds(30)) } catch { return }
                     await usage.follow(session)
-                    if !Task.isCancelled { eligible = usage.hasSelection }
                 }
             }
             .task {
