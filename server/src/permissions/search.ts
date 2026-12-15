@@ -1,3 +1,4 @@
+import { getDomain } from "tldts";
 import { maskSecrets } from "../telemetry/mask.ts";
 
 /** The sites a message names (`ups.com`, `https://www.nytimes.com/…`). */
@@ -63,7 +64,7 @@ export function publicSearchLink(url: URL, request: string): boolean {
     if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(subject)) return false;
     const host = subject.replace(/^www\./, "");
     // A snapshot lookup carries just a bare site and a valid archive timestamp.
-    if (key === "url" && params.size === 2 && params.has("timestamp") && /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.[a-z]{2,24}$/.test(host))
+    if (key === "url" && params.size === 2 && params.has("timestamp") && getDomain(host, { allowPrivateDomains: true }) === host)
       return true;
     return url.protocol === "https:" && !url.port && namedSites(request).some((name) => name.replace(/^www\./, "") === host);
   }
@@ -74,10 +75,10 @@ export function publicSearchLink(url: URL, request: string): boolean {
     params.has("prop") &&
     !params.has("date") &&
     !params.has("timestamp") &&
-    /^[\p{L}][\p{L}\p{M}\d ,.'_-]{0,99}$/u.test(value)
+    /^[\p{L}][\p{L}\p{M}\d ,.'()_-]{0,99}$/u.test(value)
   )
     return true;
-  if (!/^[\p{L}]+(?:[ _-][\p{L}\p{N}]+){0,15}$/u.test(value)) return false;
+  if (!/^\p{L}[\p{L}\p{N}]*(?:[ _-][\p{L}\p{N}]+){0,15}$/u.test(value)) return false;
   if (!request || url.protocol !== "https:" || url.port) return false;
   const words = (s: string) =>
     s

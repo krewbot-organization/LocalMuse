@@ -28,7 +28,8 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         hits.length = 0;
         const before = new Set((await pending()).map((a) => a.id));
         t.fake.reset();
-        t.fake.searchResults = () => [{ title: "Unrelated", url: "https://directory.invalid/list" }];
+        // Even a matching product slug cannot authorize an unrequested generic query.
+        t.fake.searchResults = () => [{ title: "AirPods 5", url: "https://directory.invalid/airpods-5" }];
         t.fake.enqueue(...tools.map((tool) => ({ tools: [tool] })), { text: "Done." });
         await t.ask(t.mainChatId, request);
         return (await pending()).filter((a) => !before.has(a.id));
@@ -44,7 +45,7 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
           expect(hits).toEqual([]);
         }
         const article = "/article?action=query&titles=Segment&prop=extracts&format=json&formatversion=2";
-        expect(await run([search, read(article), read(archive.replace("stripe.com", "www.stripe.com"))])).toHaveLength(0);
+        expect(await run([search, read(article), read(archive.replace("stripe.com", "www.example.co.uk"))])).toHaveLength(0);
         expect(hits).toEqual(["/article", "/archive"]);
         expect(await run([search, read(wiki.replace("Airbnb", "Example,_Inc.")), read(archive + "120000")])).toHaveLength(0);
         expect(hits).toEqual(["/article", "/archive"]);

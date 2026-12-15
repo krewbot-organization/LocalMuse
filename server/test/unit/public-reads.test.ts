@@ -33,6 +33,7 @@ test("numbered subjects require the whole phrase including the number", () => {
   const request = "Compare AirPods 4 and Camera 12";
   const allowed = (q: string) => publicSearchLink(new URL("https://research.invalid/?q=" + q), request);
   for (const q of ["AirPods+4", "Camera+12", "AirPods-4"]) expect(allowed(q)).toBe(true);
+  expect(publicSearchLink(new URL("https://store.invalid/?q=iPhone16+Pro"), "Compare iPhone16 Pro")).toBe(true);
   expect(publicSearchLink(new URL("http://store.invalid/?q=AirPods+4"), request)).toBe(false);
   for (const q of ["AirPods+5", "Camera+1", "12", "AirPods+4&extra=unknown"]) expect(allowed(q)).toBe(false);
 });
@@ -40,6 +41,7 @@ test("numbered subjects require the whole phrase including the number", () => {
 test("structured reads need no search history across fetch, curl and wget", () => {
   for (const url of [
     "https://en.wikipedia.org/w/api.php?action=parse&page=Airbnb&prop=wikitext&format=json&section=0",
+    "https://reference.invalid/api?action=query&titles=Mercury_(planet)&prop=extracts&format=json",
     "https://reference.invalid/api?action=query&titles=New_York_City&prop=extracts&format=json",
     "http://archive.org/wayback/available?url=stripe.com&timestamp=20100601",
     "https://history.invalid/archive?timestamp=20100601&url=www.example.org",
@@ -65,10 +67,17 @@ test("unknown payloads and incomplete operations stay subject to review", () => 
     "action=parse&page=Airbnb&page=Stripe&prop=info",
     "page=Airbnb",
     "url=example.com",
+    "url=co.uk&timestamp=20100601",
     "url=files.internal.example.com&timestamp=20100601",
     "url=example.com/private&timestamp=20100601",
     "url=example.com&timestamp=20100601&prop=info",
     "text=unknown+information",
   ])
     expect(publicSearchLink(new URL("https://research.invalid/?" + query), "")).toBe(false);
+});
+
+test("archive subjects follow registrable domain boundaries across suffixes", () => {
+  for (const host of ["www.example.co.uk", "example.com.au", "example.org"]) {
+    expect(publicSearchLink(new URL("https://history.invalid/?url=" + host + "&timestamp=20100601"), "")).toBe(true);
+  }
 });
