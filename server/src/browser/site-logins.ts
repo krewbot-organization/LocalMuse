@@ -139,7 +139,7 @@ export interface SiteLoginsDeps {
   mac: MacBridge;
   /** KrewBot's own browser on this Mac (not the user's own Chrome, not a server's browser). */
   active: () => boolean;
-  tellAgent: (chatId: string, text: string, asker?: string) => void;
+  tellAgent: (chatId: string, text: string, asker?: string, questionId?: string) => void;
   /** The site's cookie names in the user's browser profiles, when the Mac app can't say (tests; a Mac that lets the server read them). */
   readLocal?: (site: string) => ProfileCookies[];
   /** When KrewBot last borrowed each site's cookies (ms), kept across restarts. */
@@ -331,6 +331,7 @@ export class SiteLogins {
           message.chatId,
           `The user lets KrewBot check which of their browser profiles are signed in to a site. Open ${info.site} again and carry on.`,
           this.d.chats.personOf(message.id),
+          message.id,
         );
         return message;
       }
@@ -377,6 +378,15 @@ export class SiteLogins {
       this.declined.add(`${message.chatId} ${info.site}`);
       this.asked.delete(`${message.chatId} ${info.site}`);
     }
+  }
+
+  /** A discovery prompt can block a worker without retaining a page or publishing any profile data. */
+  discoveryQuestion(chatId: string): { id: string; site: string } | undefined {
+    const id = this.asked.get(`${chatId} `);
+    if (!id) return;
+    const card = this.d.chats.getMessage(id).parts[0];
+    if (card?.type === "card" && !card.done && card.siteLogin && !card.siteLogin.profiles && !card.siteLogin.borrow)
+      return { id, site: card.siteLogin.site };
   }
 
   private openCard(chatId: string, key: string): { text: string } | undefined {

@@ -461,11 +461,11 @@ export class Approvals {
   }
 
   /** Retire pending requests and unused grants without prompting the parent to try again. */
-  retireWorker(chatId: string): void {
+  retireWorker(chatId: string, reason = "The worker stopped when KrewBot restarted"): void {
     const rows = this.db.query("SELECT id FROM approvals WHERE chat_id = ? AND status IN ('pending','approved')").all(chatId) as {
       id: number;
     }[];
-    for (const row of rows) this.drop(row.id, "The worker stopped when KrewBot restarted");
+    for (const row of rows) this.drop(row.id, reason);
   }
 
   /** An approval that can't apply any more (pending or approved): Expired, with why; the agent isn't told. */

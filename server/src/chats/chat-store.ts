@@ -150,6 +150,22 @@ export class ChatStore {
     return this.publishWorker(id);
   }
 
+  // Interactive waits last for one server session. The original card stays in the worker transcript.
+  private readonly questions = new Map<string, NonNullable<Worker["question"]>>();
+
+  pauseWorker(id: string, question: NonNullable<Worker["question"]>): void {
+    this.db.query("UPDATE chats SET task_id = NULL WHERE id = ?").run(id);
+    this.waitingForBrowser.delete(id);
+    this.questions.set(id, question);
+    this.publishWorker(id);
+  }
+
+  queueContinuation(id: string): void {
+    this.questions.delete(id);
+    this.db.query("UPDATE chats SET waiting = 1 WHERE id = ?").run(id);
+    this.publishWorker(id);
+  }
+
   /** A waiting worker gets its slot: queue time counts toward its lifetime. */
   startWaiting(id: string): Worker {
     this.db.query("UPDATE chats SET waiting = 0 WHERE id = ?").run(id);
@@ -174,6 +190,7 @@ export class ChatStore {
   endWorker(id: string): Worker {
     this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(Date.now(), id);
     this.waitingForBrowser.delete(id);
+    this.questions.delete(id);
     return this.publishWorker(id);
   }
 
@@ -193,11 +210,11 @@ export class ChatStore {
     return this.row(workerId).task_id ?? undefined;
   }
 
-  /** The task's original run. A later browser handback can have a reply of its own. */
-  workerRun(workerId: string): Message | undefined {
+  /** First reply to the brief or to a particular continuation. A later handback can have a reply of its own. */
+  workerRun(workerId: string, after = ""): Message | undefined {
     const row = this.db
-      .query("SELECT * FROM messages WHERE chat_id = ? AND author = 'agent' AND hidden = 0 ORDER BY id LIMIT 1")
-      .get(workerId) as MessageRow | null;
+      .query("SELECT * FROM messages WHERE chat_id = ? AND author = 'agent' AND hidden = 0 AND id > ? ORDER BY id LIMIT 1")
+      .get(workerId, after) as MessageRow | null;
     return row ? toMessage(row) : undefined;
   }
 
@@ -288,6 +305,7 @@ export class ChatStore {
       for (const id of [chatId, ...workers]) this.db.query("DELETE FROM messages_fts WHERE chat_id = ?").run(id);
       this.db.query("DELETE FROM chats WHERE id = ?").run(chatId);
     })();
+    for (const id of [chatId, ...workers]) this.questions.delete(id);
     for (const workerId of workers) this.events.publish({ type: "worker.deleted", workerId });
     if (row.parent_chat_id) this.events.publish({ type: "worker.deleted", workerId: chatId });
     else this.events.publish({ type: "chat.deleted", chatId });
@@ -654,6 +672,7 @@ export class ChatStore {
       ...(row.schedule_id ? { scheduleId: row.schedule_id } : {}),
       state,
       startedAt: row.created_at,
+      ...(this.questions.has(row.id) ? { question: this.questions.get(row.id) } : {}),
       ...(row.ended_at !== null ? { endedAt: row.ended_at } : {}),
       ...(row.ended_at === null && this.waitingForBrowser.has(row.id) ? { waitingFor: "browser" as const } : {}),
       ...(row.ended_at === null && last ? stepOf(last.parts) : {}),

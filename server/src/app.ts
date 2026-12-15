@@ -1155,8 +1155,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     browsers,
     mac,
     active: () => onMac && browserEngine() !== "your-chrome",
-    tellAgent: (chatId, text, asker) =>
-      void services.turns.sendSystem(chatId, text, { hidden: true, ...(asker !== undefined ? { asker } : {}) }),
+    tellAgent: (chatId, text, asker, questionId) => {
+      if (questionId && services.turns.answerWorker(chatId, questionId, text)) return;
+      services.turns.sendSystem(chatId, text, { hidden: true, asker });
+    },
     readLocal: (site) => localProfileCookies(site, opts.home ?? homedir()),
     carried: {
       get: (site) => Number(kvGet(db, `browser.borrowed.${site}`)) || undefined,
@@ -1980,6 +1982,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (kvGet(db, LAST_PLATFORM) !== p) kvSet(db, LAST_PLATFORM, p);
       if (kvGet(db, `${LAST_PLATFORM}.${asker || "owner"}`) !== p) kvSet(db, `${LAST_PLATFORM}.${asker || "owner"}`, p);
     },
+    discoveryQuestion: (id) => siteLogins.discoveryQuestion(id),
     // The reply is sent: its browsers close at once (owner, 2026-12-07: an open page keeps a hosted assistant's
     // browser machine running), except those the agent kept open and those waiting on the user (see closeFinished).
     chatIdle: async (chatId) => {

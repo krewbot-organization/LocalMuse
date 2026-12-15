@@ -1025,15 +1025,26 @@ export function buildRouter(s: Services): RpcRouter {
     );
     return { message };
   });
-  r.on("cards.decline", ({ messageId }) => {
+  const checkDiscovery = (id: string, asker: string) => {
+    const message = s.chats.getMessage(id);
+    if (!s.chats.parentOf(message.chatId)) return;
+    const card = message.parts[0];
+    if (card?.type === "card" && card.siteLogin && !card.siteLogin.profiles && !card.siteLogin.borrow)
+      s.turns.checkWorkerAnswer(message.chatId, id, asker);
+  };
+  r.on("cards.decline", ({ messageId }, { device }) => {
+    checkDiscovery(messageId, s.account.macAccount(device));
     const { message, note } = declineCard(s.chats, messageId);
     s.macAccess.declined(messageId);
     s.siteLogins.onDeclined(message);
     s.bugReports.declined(message);
-    if (note) tellAgent(message.chatId, note, s.chats.personOf(message.id));
+    if (note && !s.turns.answerWorker(message.chatId, message.id, note)) tellAgent(message.chatId, note, s.chats.personOf(message.id));
     return { message };
   });
-  r.on("browser.answerSiteLogin", async (p) => ({ message: await s.siteLogins.answer(p) }));
+  r.on("browser.answerSiteLogin", async (p, { device }) => {
+    checkDiscovery(p.messageId, s.account.macAccount(device));
+    return { message: await s.siteLogins.answer(p) };
+  });
   r.on("browser.importCookies", ({ messageId, browser, site, cookies }, { device }) => {
     if (device.platform !== "mac") throw RpcError.forbidden("Cookies are imported by the Mac app");
     return importCookies({ ...s, tellAgent }, { messageId, browser, site, cookies });

@@ -839,6 +839,13 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   unused grants. It never replays their briefs in the parent. Ordinary chat messages and scheduled occurrences
   retain their own recovery rules. Once admitted, a queued worker can receive a correction through its own
   running session. Native children receive corrections through their parent engine. Neither starts a new worker.
+- **Worker discovery prompt (2026-12-15).** When an interactive worker ends a turn with the initial browser
+  discovery question open, it releases its slot. Its existing card stays in the worker chat. The worker snapshot
+  names the card, site and absolute deadline so Mac and iPhone show one control in the original conversation.
+  The original asker can respond through the existing controls. The answer queues the same worker with its
+  history and the decision. Unrelated chat messages leave the wait intact. The initial question lasts at most
+  30 minutes and an interactive worker ID lasts at most six hours including the queue. A timeout uses the
+  existing stopped state. Other request types, scheduled runs and native engine wake messages keep their own rules.
 - **Side chats:** create, rename, archive and delete.
 - **What the main chat's agent sees:** a list of side chats (title and last activity) with each message.
 - **Chat search for the agent:** two tools on the MCP endpoint, available in every chat and always allowed:

@@ -1233,7 +1233,7 @@ struct SiteLoginCard: View {
                     Text("For every site, from now on. Change it in Settings (browser.borrowFrom).")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if checking {
-                    Text("To open \(info.site) signed in, I can check which of your browser profiles (Chrome, Brave, Edge, Arc) are signed in to the sites I open. I only look at which sites, never your logins, and I ask before using one.")
+                    Text("I can check which browser profiles are signed in to \(info.site) and other sites I open in the future. I’ll ask before using a profile.")
                         .foregroundStyle(.secondary)
                     HStack {
                         Button("Allow") { answer(nil) }.buttonStyle(MusePrimaryButtonStyle()).disabled(busy || !session.isConnected)

@@ -6,13 +6,14 @@ import type { AttachmentStore } from "../attachments/attachment-store.ts";
 import { RpcError } from "../core/errors.ts";
 import { commandHosts, PLACEHOLDER, sendHosts, unencrypted, Vault } from "../vault/vault.ts";
 import type { Approvals } from "../approvals/approvals.ts";
+import { retireWorkerCards } from "../chats/cards.ts";
 import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
 import { callKey, dataLinks, evaluate, readsUntrusted, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
 import { blockedMessage, sandboxHint } from "../permissions/access.ts";
-import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart } from "../protocol/models.ts";
+import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart, Worker } from "../protocol/models.ts";
 import type { EventHub } from "../core/events.ts";
 import type {
   BackgroundResult,
@@ -131,6 +132,7 @@ export interface TurnEnvironment {
   engineModel?(engine: string, model: string): void;
   /** The chat has nothing more to run (its task is over for now): e.g. close its finished browsers. */
   chatIdle?(chatId: string): Promise<void>;
+  discoveryQuestion?(id: string): { id: string; site: string } | undefined;
   /** The user's time zone when a turn's messages name none (settings.json timeZone, else the apps' last). */
   timeZone?(): string;
   /** A user message came with the device's time zone (valid): remembered for the check-ins. */
@@ -267,6 +269,9 @@ function personOf(i: QueueItem): string | undefined {
   return i.kind === "user" ? (i.asker ?? "") : i.asker;
 }
 
+const WORKER_LIFETIME = 6 * 60 * 60_000;
+const INPUT_WAIT = 30 * 60_000;
+
 /** How long an allowed worker start holds a slot before it starts (the engine says so within seconds). */
 const STARTING_MS = 60_000;
 /** Messages left unanswered by a stop run at the next start if they're this recent (a join waits as long for approval). */
@@ -338,6 +343,10 @@ export class TurnRunner {
     private readonly mcp: McpEndpoint,
     private readonly env: TurnEnvironment,
   ) {
+    events.subscribe((e) => {
+      if (e.type === "worker.deleted") this.clearDeadline(e.workerId);
+      if (e.type === "worker.upserted" && !e.worker.scheduleId && !this.shuttingDown) this.trackDeadline(e.worker);
+    });
     approvals.onDecision({
       approved: (a) => this.approved(a),
       rejected: () => {}, // told to the agent at the start of its next turn in that chat
@@ -458,8 +467,12 @@ export class TurnRunner {
   /** The Mac woke: the workers its sleep stopped are rerun from their briefs; nothing in the chat. */
   awake(): void {
     const ids = [...this.slept];
+    for (const id of this.deadlines.keys()) this.expireWorker(id);
     this.slept.clear();
-    this.rerun(ids, "the Mac slept");
+    this.rerun(
+      ids.filter((id) => this.chats.exists(id) && this.chats.worker(id).state === "running"),
+      "the Mac slept",
+    );
   }
 
   /** The chat's open process's token: kept while it's open, with this turn's time zone and id. */
@@ -601,6 +614,7 @@ export class TurnRunner {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    for (const id of this.deadlines.keys()) this.clearDeadline(id);
     for (const [chatId, ctl] of this.running) {
       this.queues.delete(chatId);
       ctl.abort();
@@ -1090,6 +1104,11 @@ export class TurnRunner {
         if (status === "completed") stream.finish("complete");
         else if (status === "stopped") stream.finish("complete", STOPPED);
         else stream.finish("error", summary || "The worker failed");
+        if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
+        // A worker's run is a turn of its own (Usage ripple); its browsers close with it.
+        this.env.usage?.turn(engine, status === "completed" ? "complete" : status, (Date.now() - started) / 1000);
+        void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
+        if (status === "completed" && this.pauseForInput(worker.id)) return;
         const ended = this.chats.endWorker(worker.id);
         const asker = this.chats.askerOf(worker.id);
         // Its result reaches the chat's agent in its process only: it wakes the agent (woke, as this person), or goes
@@ -1113,14 +1132,10 @@ export class TurnRunner {
           asker,
         );
         this.keepResult(chatId, w.taskId, kept, asker);
-        if (this.approvals.afterUntrusted(worker.id)) this.approvals.readUntrusted(chatId);
         this.fillSlots();
         // A checkout approved while it ran that it didn't pay: its chat's agent finishes it.
         for (const a of this.approvals.list())
           if (a.chatId === worker.id && a.status === "approved" && a.kind === "purchase") this.checkoutLeft(worker.chatId, a);
-        // A worker's run is a turn of its own (Usage ripple); its browsers close with it.
-        this.env.usage?.turn(engine, status === "completed" ? "complete" : status, (Date.now() - started) / 1000);
-        void this.env.chatIdle?.(worker.id)?.catch((err) => log.warn("chat-idle hook failed", { chatId: worker.id, error: String(err) }));
       },
     };
   }
@@ -1241,11 +1256,72 @@ export class TurnRunner {
     this.env.runtime()?.closeChat?.(chatId);
   }
 
+  private readonly deadlines = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
+  private readonly continuations = new Map<string, Message>();
+
+  private trackDeadline(w: Worker) {
+    if (w.endedAt !== undefined) return this.clearDeadline(w.id);
+    const at = w.question?.expiresAt ?? w.startedAt + WORKER_LIFETIME;
+    const previous = this.deadlines.get(w.id);
+    if (previous?.at === at) return;
+    clearTimeout(previous?.timer);
+    const timer = setTimeout(() => this.expireWorker(w.id), Math.max(0, at - Date.now()));
+    this.deadlines.set(w.id, { at, timer });
+  }
+
+  private clearDeadline(id: string) {
+    clearTimeout(this.deadlines.get(id)?.timer);
+    this.deadlines.delete(id);
+    this.continuations.delete(id);
+  }
+
+  private pauseForInput(id: string): boolean {
+    const q = this.env.discoveryQuestion?.(id);
+    if (!q || this.shuttingDown) return false;
+    const expiresAt = Math.min(Date.now() + INPUT_WAIT, this.chats.worker(id).startedAt + WORKER_LIFETIME);
+    this.chats.pauseWorker(id, { ...q, expiresAt });
+    this.fillSlots();
+    return true;
+  }
+
+  private expireWorker(id: string): boolean {
+    const deadline = this.deadlines.get(id);
+    if (!deadline || Date.now() < deadline.at) return false;
+    const w = this.chats.worker(id);
+    retireWorkerCards(this.chats, id);
+    this.approvals.retireWorker(id, "Worker expired");
+    if (w.state === "waiting" || w.question) this.chats.endStopped(id);
+    else void this.stopWorker(id).catch((error) => log.warn("worker expiry failed", { id, error: String(error) }));
+    return true;
+  }
+
+  checkWorkerAnswer(id: string, questionId: string, asker: string) {
+    const w = this.chats.worker(id);
+    if (w.scheduleId) return;
+    if (this.gone(asker) || this.chats.askerOf(id) !== asker)
+      throw RpcError.forbidden("Only the person who requested this work can answer");
+    if (w.question?.id !== questionId) throw RpcError.conflict("This question is no longer available");
+    if (Date.now() >= w.question.expiresAt) {
+      this.expireWorker(id);
+      throw RpcError.conflict("This question expired");
+    }
+  }
+
+  /** A validated decision re-enters the normal admission queue under the same worker ID. */
+  answerWorker(id: string, questionId: string, text: string): boolean {
+    if (!this.deadlines.has(id) || this.chats.worker(id).question?.id !== questionId) return false;
+    const message = this.chats.addHiddenMessage(id, "system", [{ type: "text", text }], this.chats.askerOf(id));
+    this.continuations.set(id, message);
+    this.chats.queueContinuation(id);
+    this.fillSlots();
+    return true;
+  }
+
   /** Chats' worker slots in use and how many there are: one of workers.max is kept for scheduled tasks. */
   private chatSlots(): { used: number; max: number } {
     // Starts allowed but not started yet count too: two in a row can't both take the last slot.
     this.startingWorkers = this.startingWorkers.filter((at) => Date.now() - at < STARTING_MS);
-    const used = this.chats.unendedWorkers().filter((w) => !w.scheduleId).length + this.startingWorkers.length;
+    const used = this.chats.unendedWorkers().filter((w) => !w.scheduleId && !w.question).length + this.startingWorkers.length;
     return { used, max: Math.max(1, (this.env.maxWorkers?.() ?? 4) - 1) };
   }
 
@@ -1253,6 +1329,7 @@ export class TurnRunner {
   fillSlots(): void {
     if (this.shuttingDown) return;
     for (const w of this.chats.waitingWorkers()) {
+      if (this.expireWorker(w.id)) continue;
       const { used, max } = this.chatSlots();
       if (used >= max) return;
       void this.runWaiting(w.id).catch((err) => log.warn("a waiting worker failed to run", { workerId: w.id, error: String(err) }));
@@ -1264,19 +1341,24 @@ export class TurnRunner {
    * its brief, under the same id; its report goes to the chat's agent, as any worker's result does.
    */
   private async runWaiting(id: string): Promise<void> {
+    const asker = this.chats.askerOf(id);
+    if (this.gone(asker)) {
+      this.chats.endStopped(id);
+      return;
+    }
     const w = this.chats.startWaiting(id);
-    const [brief] = this.chats.listMessages(id, { limit: 1 }).messages;
-    if (brief) this.enqueue(id, { kind: "system", message: brief });
+    const brief = this.continuations.get(id) ?? this.chats.listMessages(id, { limit: 1 }).messages[0];
+    this.continuations.delete(id);
+    if (brief) this.enqueue(id, { kind: "system", message: brief, asker });
     await this.idle(id);
     this.env.runtime()?.closeChat?.(id);
     if (!this.chats.exists(id)) return this.fillSlots(); // deleted meanwhile
+    const last = this.chats.workerRun(id, brief?.id);
+    if (last?.status === "complete" && !last.error && this.pauseForInput(id)) return;
     const ended = this.chats.endWorker(id);
     this.fillSlots();
     if (!this.chats.exists(w.chatId)) return;
-    const last = this.chats
-      .listMessages(id, { limit: 5 })
-      .messages.filter((m) => m.author === "agent")
-      .pop();
+    if (this.approvals.afterUntrusted(id)) this.approvals.readUntrusted(w.chatId);
     const report = last ? textOf(last) || last.error || "" : "";
     this.sendSystem(
       w.chatId,
@@ -1291,6 +1373,12 @@ export class TurnRunner {
   async stopWorker(workerId: string): Promise<void> {
     const w = this.chats.worker(workerId);
     const taskId = this.chats.taskOf(workerId);
+    if (w.question || this.continuations.has(workerId)) {
+      retireWorkerCards(this.chats, workerId);
+      this.approvals.retireWorker(workerId, "The worker stopped");
+      this.chats.endStopped(workerId);
+      return;
+    }
     // One still waiting for its slot just goes.
     if (w.state === "waiting") {
       this.chats.delete(workerId);
@@ -1300,7 +1388,7 @@ export class TurnRunner {
     // Its cards go with it.
     this.approvals.expire("the worker was stopped", () => true, workerId);
     if (this.slept.delete(workerId)) {
-      this.chats.endWorker(workerId); // held for the sleep: it just ends
+      this.chats.endStopped(workerId); // held for the sleep: it just ends
       return;
     }
     // Its own session (a scheduled run; one that waited for its slot): its turn is cancelled, and
@@ -1320,7 +1408,7 @@ export class TurnRunner {
   async correctWorker(workerId: string, note: string): Promise<boolean> {
     const w = this.chats.worker(workerId);
     const taskId = this.chats.taskOf(workerId);
-    if (w.state !== "running" || w.scheduleId || this.slept.has(workerId)) return false;
+    if (w.state !== "running" || w.question || w.scheduleId || this.slept.has(workerId)) return false;
     if (!(await this.env.runtime()?.correctWorker?.(taskId ? w.chatId : workerId, taskId, note))) return false;
     this.chats.addMessage(workerId, "system", [{ type: "text", text: `Correction: ${note}` }]);
     return true;
@@ -1406,7 +1494,7 @@ export class TurnRunner {
         // Nobody was using the chat: its process doesn't stay open (and a hosted machine awake) after this reply
         // (decided 2026-11-23), unless the reply started a worker or the user wrote meanwhile.
         const used =
-          this.chats.unendedWorkers().some((w) => w.chatId === chatId) ||
+          this.chats.unendedWorkers().some((w) => w.chatId === chatId && !w.question) ||
           this.chats.listMessages(chatId, { limit: 20 }).messages.some((m) => m.author === "user" && m.createdAt >= trigger.createdAt);
         if (!wasOpen && !used) this.env.runtime()?.closeChat?.(chatId);
         const reply = this.chats
@@ -1968,6 +2056,8 @@ export class TurnRunner {
         "Your running workers (stop or correct one with its id):\n" +
           running
             .map((w) => {
+              if (w.question)
+                return `- ${w.id}: "${w.title}" is waiting for the user to answer the browser question in this chat. Do not start it again or claim it finished.`;
               const cards = pending.filter((a) => a.chatId === w.id).map((a) => `#${a.id} ${a.action}`);
               return `- ${w.id}: "${w.title}"${cards.length ? `, waiting for the user on ${cards.join("; ")}` : ""}`;
             })

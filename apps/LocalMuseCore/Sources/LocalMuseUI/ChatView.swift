@@ -148,8 +148,16 @@ struct ChatView: View {
     }
     @Environment(\.museNavigate) private var navigate
     /// What waits on the user here; the main chat also gathers approvals waiting in other chats.
+    private var workerQuestions: [Worker] {
+        session.workers.filter { $0.chatId == chat.id && $0.question != nil }
+    }
+
     private var needs: [NeedsYou] {
         var out = NeedsYou.find(in: messages, approvals: session.pendingApprovals.filter { $0.chatId == chat.id })
+        out += workerQuestions.compactMap { worker in
+            guard let q = worker.question else { return nil }
+            return NeedsYou(id: q.id, messageId: q.id, title: worker.title, symbol: "person.badge.key.fill")
+        }
         out += workerApprovals.map { a, _ in
             NeedsYou(id: "approval-\(a.id)", messageId: "worker-approval-\(a.id)", title: a.action, symbol: "hand.raised.fill")
         }
@@ -253,9 +261,9 @@ struct ChatView: View {
         for w in workers.filter({ $0.chatId == chat && $0.state == .done }).sorted(by: { $0.startedAt > $1.startedAt }) {
             guard let m = launches.last(where: { $0.createdAt <= w.startedAt }) else { continue }
             if let page = finished[w.id] {
-                guard page.closedAt >= w.startedAt else { continue }
+                guard page.closedAt >= w.startedAt, page.info.url != "about:blank", !page.info.url.isEmpty else { continue }
             } else {
-                guard !usedParent, let page = finished[chat], page.closedAt >= w.startedAt else { continue }
+                guard !usedParent, let page = finished[chat], page.closedAt >= w.startedAt, page.info.url != "about:blank", !page.info.url.isEmpty else { continue }
                 usedParent = true
             }
             result[m.id, default: []].append(w)
@@ -306,7 +314,11 @@ struct ChatView: View {
                         // Its workers' browsers too: a worker browses while the chat goes on (Muse's, 2026-12-13).
                         let mine = session.workerIds(of: chat.id).union([chat.id])
                         let completed = Self.finishedByReply(list, workers: session.workers, finished: session.finishedBrowsers)
-                        let placed = Self.placeBrowsers(session.browsers.filter { mine.contains($0.chatId) }, in: list,
+                        let visible = session.browsers.filter { browser in
+                            mine.contains(browser.chatId) && (browser.takenOver || browser.chatId == chat.id
+                                || (!browser.url.isEmpty && browser.url != "about:blank"))
+                        }
+                        let placed = Self.placeBrowsers(visible, in: list,
                                                         workerRunning: session.workers.contains { $0.chatId == chat.id && $0.unended })
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, message in
                             if let label = Self.timeLabel(list, i) {
@@ -340,6 +352,16 @@ struct ChatView: View {
                         // A browser whose opening isn't among the messages shown (an older page, another engine's
                         // words): at the end, as before.
                         ForEach(placed.atEnd) { browser in browserCard(browser) }
+                        ForEach(workerQuestions) { worker in
+                            if let q = worker.question {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(worker.title).font(.caption).foregroundStyle(.secondary)
+                                    SiteLoginCard(session: session, messageId: q.id, card: q.card)
+                                }
+                                .id(q.id)
+                                .padding(.top, 10)
+                            }
+                        }
                         ForEach(workerApprovals, id: \.0.id) { a, title in
                             VStack(alignment: .leading, spacing: 4) {
                                 if let title { Text(title).font(.caption).foregroundStyle(.secondary) }
@@ -481,7 +503,8 @@ struct ChatView: View {
                         // No worker rows here (owner 2026-12-14: people don't care about workers): what one does shows
                         // as its browser's card and the status under the face; the panel's Background tab lists them.
                         if let first = needs.first {
-                            let count = needs.count, lastShownId = shown.last?.id
+                            let count = needs.count
+                            let lastShownId = workerApprovals.isEmpty ? (workerQuestions.last?.question?.id ?? shown.last?.id) : shown.last?.id
                             ChatEndReader(end: end) { end in
                                 if Self.trayShows(first, lastShownId: lastShownId, atBottom: end.atBottom) {
                                     NeedsYouTray(session: session, first: first, count: count) {
@@ -589,7 +612,8 @@ struct ChatView: View {
     static func status(_ messages: [Message], busy: Bool, workers: [Worker] = []) -> String? {
         guard busy || messages.last?.status == .streaming else {
             // Its workers in the background, as Muse's "Searching flights" while its task runs: keep the goal stable across steps.
-            return workers.last { $0.state == .running }.map { activityTitle($0.title) }
+            if let active = workers.last(where: { $0.state == .running && $0.question == nil }) { return activityTitle(active.title) }
+            return workers.contains { $0.question != nil } ? "Waiting for your answer" : nil
         }
         let reply = messages.last { $0.author == .agent && $0.status == .streaming }
         let tools: [ToolPart] = reply?.parts.compactMap { if case .tool(let t) = $0 { t } else { nil } } ?? []

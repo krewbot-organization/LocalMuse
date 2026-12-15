@@ -55,6 +55,17 @@ public struct Chat: Codable, Identifiable, Hashable, Sendable {
 /// A worker: a background agent a chat's agent started, or a scheduled task's run. Its transcript is
 /// its own chat's messages (messages.list with its id), read-only; it's never in chat lists.
 public struct Worker: Codable, Identifiable, Hashable, Sendable {
+    public struct Question: Codable, Identifiable, Hashable, Sendable {
+        public let id: String
+        public let site: String
+        public let expiresAt: Int64
+        public var card: CardPart {
+            var part = CardPart(card: .siteLogin)
+            part.siteLogin = SiteLoginInfo(site: site)
+            return part
+        }
+    }
+    public var question: Question? = nil
     /// `waiting`: for a free slot; it starts by itself.
     public enum State: String, Codable, Sendable, OpenEnum { case waiting, running, done, stopped, failed, unknown }
     /// Not ended yet: running, or waiting for its slot.

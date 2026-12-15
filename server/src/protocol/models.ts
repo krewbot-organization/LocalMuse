@@ -711,6 +711,8 @@ export type Chat = Static<typeof Chat>;
  * is its own chat's messages (messages.list with its id), shown read-only; it's never in chat lists or search.
  */
 export const Worker = Type.Object({
+  // Only the discovery prompt. No profile details, sensitive inputs or transcript in the worker list.
+  question: Type.Optional(Type.Object({ id: Id, site: Type.String(), expiresAt: Type.Integer() })),
   id: Id,
   title: Type.String(),
   chatId: Id,

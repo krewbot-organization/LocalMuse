@@ -64,6 +64,10 @@ final class UILogicTests: XCTestCase {
         let shared = ChatView.finishedByReply([launch(10), launch(20)], workers: workers, finished: ["chat": closed("chat", 32)])
         XCTAssertEqual(shared["20"]?.map(\.id), ["adidas"])
         XCTAssertNil(shared["10"])
+        var blank = closed("nike", 30).info
+        blank.url = "about:blank"
+        let pagesWithNoNavigation = ["nike": FinishedBrowser(info: blank, frame: nil, closedAt: 30)]
+        XCTAssertTrue(ChatView.finishedByReply([launch(20)], workers: workers, finished: pagesWithNoNavigation).isEmpty)
     }
 
     func testPhotoCellPreservesHTTPSDestinationWithoutLoadingIt() {
