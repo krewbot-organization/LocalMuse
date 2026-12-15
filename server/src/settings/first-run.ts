@@ -24,12 +24,10 @@ export function finishSetup(d: { settings: Settings; chats: ChatStore; turns: Tu
     // A model the person runs, and the stable context, get how to greet with this message; a cloud one has it in its
     // instructions.
     const note = isLocal(d.settings.model.provider) || d.settings.stableContext;
-    const said = d.turns.sendSystem(main, SETUP_DONE_TEXT, note ? { note: FIRST_RUN_NOTE } : {});
-    // Run on this Mac: the model may still be downloading. Setup finishes now; the greeting comes once it's loaded
-    // (its turn waits for the model), and nothing goes to a cloud model meanwhile.
+    const greeting = d.turns.systemReply(main, SETUP_DONE_TEXT, note ? { note: FIRST_RUN_NOTE } : {});
+    // The local model may still be downloading. Its greeting waits for the download.
     if (d.settings.model.provider === "mac-local") return d.settings.finishSetup();
-    await d.turns.idle(main);
-    const reply = d.chats.listMessages(main, { limit: 20 }).messages.find((m) => m.author === "agent" && m.id > said.id);
+    const reply = await greeting;
     if (!reply || reply.status === "error") {
       // A keyless provider (the free models) has no key to check.
       const keyless = PROVIDERS[d.settings.model.provider as keyof typeof PROVIDERS]?.keyless;

@@ -2,7 +2,7 @@ import { BUNDLED_LOGOS, composioLogo } from "../apps/logos.ts";
 import type { Services } from "../app.ts";
 import { importCookies } from "../browser/cookie-import.ts";
 import { loginFromCard } from "../browser/login-card.ts";
-import { completeCard, declineCard, findCard, skipOpenCards } from "../chats/cards.ts";
+import { completeCard, declineCard, findCard } from "../chats/cards.ts";
 import { MESSAGES_ON } from "../mcp/tools/mac.ts";
 import { macPermissions } from "../mac/mac-permissions.ts";
 import type { VaultInput } from "../vault/vault.ts";
@@ -143,38 +143,25 @@ export function buildRouter(s: Services): RpcRouter {
     return { ok: true as const };
   });
 
-  /** What a new user message in a chat does before its turn (messages.send, ideas.start). */
-  const movesOn = (chatId: string) => {
-    // A new message moves on from an open "Use your Chrome" card; the agent asks again if it still needs a browser.
-    s.chromeSetup.dismiss(chatId);
-    // So do the other request cards. A browser waiting on a login card stops waiting: the message may be about
-    // that very page, so it stays for this turn and closes with it, unless the agent uses it.
-    for (const f of skipOpenCards(s.chats, chatId)) if (f.card.login) s.browsers.release(f.card.login.browserId);
-    // A message sent while the user has one of the chat's browsers hands it back (decisions of 2026-11-15, take-over).
-    s.browsers.handBackForMessage(chatId);
-  };
   r.on("messages.list", ({ chatId, before, limit }) => s.chats.listMessages(chatId, { before, limit }));
   r.on("messages.send", ({ chatId, text, attachmentIds, timeZone, clientMsgId, via }, { device }) => {
     s.chats.get(chatId); // 404 before anything else
     const sent = clientMsgId ? s.chats.findByClientId(chatId, clientMsgId) : undefined;
     if (sent) return { message: sent }; // a retry: its turn already ran or is queued
     if (!text.trim() && !attachmentIds?.length) throw new RpcError(-32602, "Message is empty");
-    movesOn(chatId);
     // A call's message only while calls are on (off is dormant: no prompt text about them).
     const call = via === "call" && alphaOn(s.settings.file.value, "voiceCalls") ? ("call" as const) : undefined;
     // A long read on a Mac's model would be seconds of silence on a call.
     if (call && s.settings.model.provider === "mac-local")
       throw RpcError.conflict("Voice calls don't run on the model on this Mac. Choose a cloud model in Settings → Model to call.");
-    const message = s.turns.send(
-      chatId,
-      text,
-      attachmentIds ?? [],
+    const message = s.turns.send(chatId, text, {
+      attachmentIds,
       timeZone,
       clientMsgId,
-      device.platform,
-      call,
-      s.account.macAccount(device),
-    );
+      platform: device.platform,
+      via: call,
+      asker: s.account.macAccount(device),
+    });
     // After the user's 15th message, Start at login is offered once.
     s.macAccess.userMessageSent(chatId);
     return { message };
@@ -268,29 +255,12 @@ export function buildRouter(s: Services): RpcRouter {
   r.on("ideas.list", () => ({ ideas: alphaOn(s.settings.file.value, "ideas") ? s.ideas.list(s.ideasSetUp()) : [] }));
   r.on("ideas.start", ({ id, skipParts }, { device }) => {
     const chatId = s.chats.mainChatId();
-    // Its instructions reach the turn as a note (agentNotes), never as the user's words; the brief checks skipParts.
-    const brief = s.ideas.brief(id, skipParts);
     const idea = s.ideas.get(id);
-    movesOn(chatId);
-    // Queued first: the turn may start (and read its notes) as soon as the message is in.
-    s.ideas.queueBrief(chatId, brief);
-    let message;
-    try {
-      message = s.turns.send(
-        chatId,
-        `Let's do it: ${idea.title}`,
-        [],
-        undefined,
-        undefined,
-        device.platform,
-        undefined,
-        s.account.macAccount(device),
-        idea.id,
-      );
-    } catch (err) {
-      s.ideas.takeAgentNotes(chatId); // not sent (e.g. frozen for a move): nothing waits for a turn
-      throw err;
-    }
+    const message = s.turns.send(chatId, `Let's do it: ${idea.title}`, {
+      platform: device.platform,
+      asker: s.account.macAccount(device),
+      idea: { id, brief: s.ideas.brief(idea, skipParts) },
+    });
     return { idea: s.ideas.markStarted(id, chatId), chatId, message };
   });
   r.on("ideas.feedback", ({ id }) => ({ idea: s.ideas.moreLikeThis(id) }));

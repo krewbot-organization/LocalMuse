@@ -163,7 +163,7 @@ describe("OpenCode workers", () => {
     const at = Date.now() + 5_000;
     t.fake.enqueueWorker(() => ({ text: "the guest's result", hangMs: Math.max(0, at - Date.now()) }));
     t.fake.enqueue(startWorker("Look it up.", "Guest's lookup"), { text: "Started." });
-    turns.send(chat.id, "look it up in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chat.id, "look it up in the background", { asker: "guest-account" });
     await turns.idle(chat.id);
     await until("the worker", async () => !!(await workerOf(chat.id)));
     const worker = await workerOf(chat.id);

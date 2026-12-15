@@ -2,7 +2,8 @@
 // a server that can stream (hosted) offers it; an app that plays video takes it; an older app, built without media,
 // rejects it and still connects (it gets JPEG frames); a Mac host offers none. On the track: H.264 in RTP, a lost
 // packet resent as RTX when the device NACKs it, and a device's key frame request heard.
-import { describe, expect, test } from "bun:test";
+import { until } from "../support/wait.ts";
+import { describe, expect, onTestFinished, test } from "bun:test";
 import dgram from "node:dgram";
 import nodeDataChannel from "node-datachannel";
 import type { DevicePeer } from "../../src/http/server.ts";
@@ -159,14 +160,25 @@ test.skipIf(!Bun.which("ffmpeg"))(
         s.bind(0, "127.0.0.1", () => r(s));
       });
     const [sa, sb] = [await bound(), await bound()];
+    let closed = false;
     const later = (from: dgram.Socket, to: number) => (m: Buffer) => {
-      if (Math.random() >= loss) setTimeout(() => from.send(m, to, "127.0.0.1"), ONE_WAY);
+      if (Math.random() >= loss)
+        setTimeout(() => {
+          if (!closed) from.send(m, to, "127.0.0.1");
+        }, ONE_WAY);
     };
     sa.on("message", later(sb, pa));
     sb.on("message", later(sa, pb));
     const opts = (port: number) => ({ iceServers: [], portRangeBegin: port, portRangeEnd: port, bindAddress: "127.0.0.1" });
     const A = new PeerConnection("server", opts(pa));
     const B = new PeerConnection("app", opts(pb));
+    onTestFinished(() => {
+      closed = true;
+      A.close();
+      B.close();
+      sa.close();
+      sb.close();
+    });
     const host = (c: string, port: number) => c.replace(/ (\d+\.\d+\.\d+\.\d+) (\d+) typ host/, ` 127.0.0.1 ${port} typ host`);
     // Only the proxy's addresses: none in the descriptions.
     const bare = (sdp: string) => sdp.replace(/a=candidate:.*\r?\n/g, "");
@@ -178,9 +190,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
     let app: Track | undefined;
     B.onTrack((t) => (app = t));
     A.createDataChannel("rpc");
-    for (let i = 0; i < 200 && !(app && track.open); i++) await Bun.sleep(20);
-    expect(track.open).toBe(true);
-    loss = 0.12;
+    await until("video track to open", () => app && track.open, 4000);
     // The device: NACK every gap; count frames (marker bits).
     let highest = -1;
     let frames = 0;
@@ -206,16 +216,12 @@ test.skipIf(!Bun.which("ffmpeg"))(
       input: (r, fps) => ["-re", "-f", "lavfi", "-i", `testsrc2=size=${r.width}x${r.height}:rate=${fps}`],
     });
     const s = video.stream({ x: 0, y: 0, width: 1280, height: 832 }, 1280, track);
-    for (let i = 0; i < 80 && s.tier === 0; i++) await Bun.sleep(100);
+    onTestFinished(() => s.stop());
+    await until("first video frame", () => frames > 0, 4000);
+    loss = 0.12;
+    await until("lower frame rate", () => TIERS[s.tier]!.fps < 15, 8000);
     const before = frames;
-    await Bun.sleep(1500);
-    s.stop();
-    expect(TIERS[s.tier]!.fps).toBeLessThan(15);
-    expect(frames).toBeGreaterThan(before);
-    A.close();
-    B.close();
-    sa.close();
-    sb.close();
+    await until("continued frames at the lower rate", () => frames >= before + 5, 3500);
   },
   20_000,
 );

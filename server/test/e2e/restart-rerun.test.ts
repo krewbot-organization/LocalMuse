@@ -235,7 +235,7 @@ test("queued live behind a running turn, each person's messages run as their own
     chats.setAsker = (id, asker) => (id === chatId && askers.push(asker), setAsker(id, asker));
     t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
     for (let n = 0; n < 4; n++) t.fake.enqueue(() => (owner.push(turns.ownerTurn(chatId)), { text: "ok" }));
-    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+    turns.send(chatId, "first");
     await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
     for (const [text, asker] of [
       ["owner 1", ""],
@@ -243,7 +243,7 @@ test("queued live behind a running turn, each person's messages run as their own
       ["owner 2", ""],
       ["guest 2", "guest-account"],
     ] as const)
-      turns.send(chatId, text, [], undefined, undefined, undefined, undefined, asker);
+      turns.send(chatId, text, { asker });
     await turns.idle(chatId);
     const asked = t.fake.mainRequests.map((r) => r.lastUser.split("</context>").at(-1)!.trim());
     expect(asked.slice(-4)).toEqual(["owner 1", "guest 1", "owner 2", "guest 2"]);
@@ -278,7 +278,7 @@ test("a worker's result wakes the agent as its person's; several people's are an
     // result is kept (a restart before it's answered resumes it).
     const guests = start("guest-account", "Guest's");
     t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
-    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+    turns.send(chatId, "first");
     await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
     guests.end("completed", "done");
     await turns.idle(chatId);
@@ -341,9 +341,9 @@ test("a removed guest's queued messages are dropped; a note or wake that's no on
     ]) {
       env.guests = () => ["guest-account"];
       t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
-      turns.send(chatId, "the owner asks", [], undefined, undefined, undefined, undefined, "");
+      turns.send(chatId, "the owner asks");
       await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
-      turns.send(chatId, "the removed guest asks", [], undefined, undefined, undefined, undefined, "guest-account");
+      turns.send(chatId, "the removed guest asks", { asker: "guest-account" });
       queue();
       env.guests = () => [];
       await turns.idle(chatId);
@@ -370,9 +370,9 @@ test("a removed guest's batch puts back a note or wake that's no one's: it runs 
       req.lastUser.includes("A note for anyone's turn.") ? ((noteAsker = chats.askerOf(chatId)), { text: "ok" }) : undefined;
     // The guest's turn runs; their next message and a note of no one's wait behind it; then the guest is removed.
     t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
-    turns.send(chatId, "the guest asks", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chatId, "the guest asks", { asker: "guest-account" });
     await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
-    turns.send(chatId, "the guest asks again", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chatId, "the guest asks again", { asker: "guest-account" });
     turns.sendSystem(chatId, "A note for anyone's turn.", { hidden: true });
     env.guests = () => [];
     await turns.idle(chatId);
@@ -400,7 +400,7 @@ test("a guest's background command's result the agent hadn't answered yet surviv
       { tools: [{ name: "Bash", input: { command: "sleep 1; echo x", description: "Count", run_in_background: true } }] },
       { text: "Started it." },
     );
-    turns.send(chatId, "count in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chatId, "count in the background", { asker: "guest-account" });
     await turns.idle(chatId);
     // Its end wakes the agent, whose model call doesn't answer before a restart.
     t.fake.route = (req) => (req.lastUser.includes("<task-notification>") ? { hangMs: 20_000 } : undefined);
@@ -470,7 +470,7 @@ async function resultsChat(
       // The owner's turn, streaming.
       ownersTurn: () => {
         t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 });
-        turns.send(chatId, "go on", [], undefined, undefined, undefined, undefined, "");
+        turns.send(chatId, "go on");
         return t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
       },
       answeredFor: (what) => answered.filter((a) => a.text.includes(what)).map((a) => a.asker),
@@ -529,7 +529,7 @@ test("a background curl's result marks the reply it wakes; a local command's, in
         { text: "Started it." },
         { text: "It's done." },
       );
-      turns.send(chatId, "run it in the background", [], undefined, undefined, undefined, undefined, "");
+      turns.send(chatId, "run it in the background");
       await turns.idle(chatId);
       // A next message starts clean (the curl's start marked its own turn).
       approvals.newTurn(chatId);
@@ -588,10 +588,10 @@ test(
     resultsChat(async ({ t, chatId }) => {
       const { chats, turns } = t.app.services;
       t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 }, { text: "y".repeat(200), chunkDelayMs: 50 });
-      turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+      turns.send(chatId, "first");
       await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
       // The owner's next message, then a note of the guest's: the owner's turn runs first, its reply after the note.
-      turns.send(chatId, "second", [], undefined, undefined, undefined, undefined, "");
+      turns.send(chatId, "second");
       turns.sendSystem(chatId, "A note for the guest's turn.", { hidden: true, asker: "guest-account" });
       await until("the owner's second turn", () => t.fake.mainRequests.some((r) => r.lastUser.includes("second")), 15_000);
       const left = chats.unansweredMessages(chatId).find(({ message }) => textOf(message) === "A note for the guest's turn.");
@@ -737,7 +737,7 @@ test("only a resumed message is marked as sent before a restart: one that waited
     const { turns } = t.app.services;
     const chatId = (await t.host.call("chats.create", { title: "Waited" })).chat.id;
     t.fake.enqueue({ text: "x".repeat(200), chunkDelayMs: 50 }, { text: "ok" });
-    turns.send(chatId, "first", [], undefined, undefined, undefined, undefined, "");
+    turns.send(chatId, "first");
     await t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
     // A brief that waited (here: its message object, as old as one that waited for a slot for hours).
     const brief = turns.sendSystem(chatId, "The worker brief that waited.", { hidden: true });

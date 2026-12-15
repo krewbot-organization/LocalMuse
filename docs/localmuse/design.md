@@ -79,7 +79,8 @@ This document records every decision from the two design interviews (2026-11-05 
   params and results, HTTP bodies). It imports no server code, and in the end-to-end tests every result and
   event is checked against its schema. Routes and rules are in `protocol/README.md`.
 - **Sending is safe to retry.** `messages.send` takes an optional ID chosen by the app. Sending again with
-  the same ID in the same chat returns the stored message and starts no second turn.
+  the same ID in the same chat returns the stored message and starts no second turn. The app matches
+  delivery by ID. Only a receipt without an ID can match an in-flight message by text.
 - **A newer database is refused.** A server that finds a database from a newer version (a higher schema
   number) stops with "Update KrewBot" rather than misread it.
 
@@ -1551,6 +1552,11 @@ Calendar, Google Drive; See all adds Outlook, other mail and the custom connecto
   title, its next runs, its full instructions and Delete. Schedules highlights it ("New" / "Changed", the
   instructions open) until the user opens it there (`schedules.markSeen`). Its first run since it was made or its
   instructions or timing changed is never quiet: the result always reaches the chat's agent.
+- Each run owns its worker chat. The alert links to the answer to that run's report, even when another
+  message follows or the queue pauses during a handoff. Reports batched together share one answer.
+- Deleting a task or changing its instructions or timing cancels queued runs. A worker already executing
+  retains its history, but its result, tool list and notification cannot replace the new task's.
+  Pause cancels queued work and lets an active worker report. Run Now remains available while paused.
 - **Catch-up:** a recurring task missed several times runs once.
 - **Cut off:** a task run that the server stopping cut off runs again at the next start. The agent is told so and checks what the cut-off run already did, so it doesn't send anything twice. A one-time task is removed only once its run has finished.
 - **Time zone:** the time zone of the device it was created from, stored with the schedule. Where no device
@@ -1626,11 +1632,14 @@ Messages and container behaviour:
     (`cards.decline`, approved 2026-11-08): any request card (vault, connector, login, Mac access, cookie
     import, secret) becomes done and `declined` on every device, and the agent gets a hidden note not to
     ask again unless the user brings it up.
-  - **Moving on closes them too** (decisions of 2026-11-17): a new message in the chat closes its open request
-    cards (those above, and the Chrome profile card) as done and `skipped`, on every device; a browser
-    waiting on a login card stops waiting (it closes with that turn unless the agent uses it: the message
-    may be about that page). The agent hears it with that message's turn ("The user moved on
+  - **Moving on closes them too** (decisions of 2026-11-17): a rejected send or replay leaves requests and the browser alone.
+    A newly saved user message closes the chat’s open request cards, including the Chrome profile card.
+    They appear as done and `skipped` on every device. A browser waiting on a login card stops waiting.
+    It closes at the end of that turn unless the agent uses it to answer the message.
+    The agent hears it with that message's turn ("The user moved on
     without logging in to linkedin.com"), and asks again only if it still needs one. Approvals stay.
+    The queued message carries its skipped-card notices, browser handoffs and idea instructions.
+    Starting fresh discards those notes along with the queued message.
     A skipped or "Not now" card shows as one line with its title ("Skipped" / "Not now").
 - **Container setups** get these tools only while the Mac is connected. Otherwise the tools say "your Mac is
   offline".

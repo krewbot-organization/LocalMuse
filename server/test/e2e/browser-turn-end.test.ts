@@ -56,8 +56,6 @@ async function reply(during = () => {}) {
   t.fake.enqueue(() => (during(), { text: "Done." }));
   await t.ask(t.mainChatId, "go on");
   await t.app.services.turns.idle(t.mainChatId);
-  // The turn-end hook runs right after the reply: give it a moment.
-  await Bun.sleep(200);
 }
 
 test("a page closes when the agent's reply is sent, and the engine stops with none left", async () => {
@@ -103,6 +101,24 @@ test("a page the person took over stays when the reply is sent", async () => {
   await until("the plain page to close", () => !openIds().includes(plain));
   expect(openIds()).toEqual([taken]);
   browsers.setTakenOver(taken, false);
+});
+
+test("starting fresh drops the browser handoff of a queued message", async () => {
+  const { browsers, turns } = t.app.services;
+  const chatId = t.mainChatId;
+  const id = await open();
+  browsers.setTakenOver(id, true);
+  await expect(t.host.call("messages.send", { chatId, text: "file", attachmentIds: ["missing"] })).rejects.toThrow("Attachment not found");
+  expect(browsers.list(chatId).find((b) => b.id === id)?.takenOver).toBe(true);
+  t.fake.enqueue({ text: "a long answer that is still in progress", chunkDelayMs: 500 });
+  const streaming = t.host.waitFor((e) => e.type === "part.delta" && e.chatId === chatId);
+  turns.sendSystem(chatId, "Background update");
+  await streaming;
+  await t.host.call("messages.send", { chatId, text: "go ahead" });
+  expect(browsers.list(chatId).find((b) => b.id === id)?.takenOver).toBe(false);
+  await t.host.call("chats.startFresh", {});
+  await t.ask(chatId, "hello");
+  expect(t.fake.mainRequests.at(-1)!.lastUser).not.toContain(`handed browser ${id} back`);
 });
 
 test("a page the person is watching stays when the reply is sent, and closes once they stop", async () => {

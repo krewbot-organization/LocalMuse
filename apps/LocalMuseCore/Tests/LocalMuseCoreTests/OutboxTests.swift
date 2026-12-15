@@ -186,6 +186,21 @@ final class OutboxTests: XCTestCase {
         s.stop()
     }
 
+    func testOnlyLegacyReceiptsCanMatchAnInFlightMessageByText() throws {
+        let s = Session(credentials: server.hostCredentials)
+        let chat = server.info.mainChatId
+        var item = OutgoingMessage(id: "mine", chatId: chat, text: "yes", attachments: [], createdAt: Date(), status: .sending)
+        item.inFlight = true
+        s.outbox[chat] = [item]
+        var receipt = Message(id: "received", chatId: chat, author: .user, createdAt: 0, status: .complete,
+                              parts: [.text(TextPart(text: "yes"))], clientMsgId: "another-device")
+        s.outboxSaw(receipt)
+        XCTAssertEqual(s.outbox[chat]?.first?.id, "mine")
+        receipt.clientMsgId = nil
+        s.outboxSaw(receipt)
+        XCTAssertNil(s.outbox[chat]?.first)
+    }
+
     /// Terminated with messages in the outbox: the next launch puts their text in the composer, never sends it.
     func testUnsentTextComesBackAsADraftAfterARelaunch() async throws {
         let suite = "LocalMuseOutboxTests.\(UUID().uuidString)"

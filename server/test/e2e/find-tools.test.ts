@@ -1,6 +1,7 @@
 // An app with more than 50 tools keeps them behind find_tools, revealed per chat (design §15), end to
 // end: a real MCP server with 62 tools, the real server and Claude engine; only the model is scripted.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { until } from "../support/wait.ts";
 import { startFakeConnector, type FakeConnector } from "../support/fake-connector.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
@@ -119,6 +120,16 @@ describe("find_tools", () => {
     const second = await latestRun();
     expect(second).not.toBe(first);
     expect(t.app.services.mcp.revealedIn(second)).toEqual(["bulky__update_widget_9"]);
+
+    // Deleting a schedule after a tool call must still let the worker finish without saving tools to a deleted row.
+    t.fake.enqueueWorker({ tools: [tool("run_tool", { name: "bulky__update_widget_9", input: {} })] }, () => {
+      t.app.services.schedules.delete(s.id);
+      return { text: "last run" };
+    });
+    await t.host.call("schedules.runNow", { id: s.id });
+    await until("the deleted schedule's worker to finish", () =>
+      t.app.services.chats.workers().some((w) => w.scheduleId === s.id && w.id !== first && w.id !== second && w.state === "done"),
+    );
   }, 120_000);
 
   test("calling a hidden tool by name reveals it there (the gate still applies)", async () => {

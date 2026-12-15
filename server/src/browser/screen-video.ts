@@ -77,7 +77,7 @@ export function encoderArgs(input: string[], region: Region, width: number, t: T
     ...["-hide_banner", "-loglevel", "error", "-nostdin", "-fflags", "nobuffer"],
     ...input,
     // Only frames that differ from the last one sent go to the encoder: a still page costs nothing.
-    ...["-vf", `mpdecimate${scale}`, "-vsync", "passthrough"],
+    ...["-vf", `mpdecimate${scale}`, "-fps_mode", "passthrough"],
     ...["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-profile:v", "baseline", "-pix_fmt", "yuv420p"],
     // One key frame at the start; later ones only when the device asks (a restart).
     ...["-g", "100000", "-bf", "0", "-b:v", `${t.kbps}k`, "-maxrate", `${t.kbps}k`, "-bufsize", `${Math.round(t.kbps / 2)}k`],

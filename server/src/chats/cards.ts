@@ -97,10 +97,9 @@ export function declineCard(chats: ChatStore, messageId: string): { message: Mes
 
 /**
  * A new message moves on from the chat's open request cards (decisions of 2026-11-17): each is closed as
- * skipped, and the agent is told on its next turn (takeSkippedNotes), so it asks again if it still needs one.
+ * skipped, and the agent is told on that message’s turn, so it asks again if it still needs one.
  */
 const SKIPPABLE: Partial<Record<CardKind, string>> = { ...DECLINABLE, browser_profile: "choosing a Chrome profile" };
-const skippedNotes = new Map<string, string[]>();
 
 /** Retire pending worker controls without attributing a decision to the user or waking the agent. */
 export function retireWorkerCards(chats: ChatStore, chatId: string): void {
@@ -109,9 +108,9 @@ export function retireWorkerCards(chats: ChatStore, chatId: string): void {
   }
 }
 
-export function skipOpenCards(chats: ChatStore, chatId: string): FoundCard[] {
+export function skipOpenCards(chats: ChatStore, chatId: string) {
   const found = chats.openCardsIn(chatId, Object.keys(SKIPPABLE)).filter((f) => !busy.has(f.message.id));
-  const notes = skippedNotes.get(chatId) ?? [];
+  const notes: string[] = [];
   for (const f of found) {
     completeCard(chats, f, (c) => void (c.skipped = true));
     // Start at login is offered by KrewBot itself, not asked for by the agent; an ignored bug report is
@@ -120,15 +119,7 @@ export function skipOpenCards(chats: ChatStore, chatId: string): FoundCard[] {
     const what = f.card.login ? `logging in to ${f.card.login.site}` : SKIPPABLE[f.card.card];
     notes.push(`The user moved on without ${what}: that card is closed. Ask again only if you still need it.`);
   }
-  if (notes.length) skippedNotes.set(chatId, notes);
-  return found;
-}
-
-/** What the agent should hear about cards the user moved on from (once). */
-export function takeSkippedNotes(chatId: string): string[] {
-  const notes = skippedNotes.get(chatId) ?? [];
-  skippedNotes.delete(chatId);
-  return notes;
+  return { found, notes };
 }
 
 /** Marks the card done (with any extra fields) and updates the message on every device. */

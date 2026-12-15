@@ -348,7 +348,7 @@ describe("workers", () => {
     const { chat } = await t.host.call("chats.create", { title: "Sam's" });
     t.fake.enqueue(startWorker("Read every page slowly.", "Slow read"), { text: "Started." });
     t.fake.enqueueWorker({ text: "a b c d", chunkDelayMs: 1_000 });
-    turns.send(chat.id, "read in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chat.id, "read in the background", { asker: "guest-account" });
     await turns.idle(chat.id);
     expect(chats.askerOf((await t.host.call("workers.list", {})).workers.find((w) => w.chatId === chat.id)!.id)).toBe("guest-account");
     t.fake.enqueue({ text: "It's sunny." });
@@ -530,7 +530,7 @@ describe("workers", () => {
         { text: "Here's what it found." },
       );
       t.fake.enqueueWorker({ text: "the guest's result" });
-      turns.send(chat.id, "look it up in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+      turns.send(chat.id, "look it up in the background", { asker: "guest-account" });
       await turns.idle(chat.id);
       await until("the guest's worker", async () => (await t.host.call("workers.list", {})).workers.every((w) => w.state !== "running"));
       await turns.idle(chat.id);
@@ -568,7 +568,7 @@ describe("workers", () => {
         { tools: [{ name: "Bash", input: { command: "sleep 3; echo x", description: "Count", run_in_background: true } }] },
         { text: "Started it." },
       );
-      turns.send(chat.id, "count in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+      turns.send(chat.id, "count in the background", { asker: "guest-account" });
       await until("the guest's turn", async () => (await messagesOf(chat.id)).some((m) => textOf(m) === "Started it."));
       const last = (r: { body: { messages: unknown[] } }) => JSON.stringify(r.body.messages.at(-1));
       expect(t.fake.mainRequests.some((r) => last(r).includes("the owner's result"))).toBe(true);
@@ -597,7 +597,7 @@ describe("workers", () => {
     at = Date.now() + 6_000;
     await t.ask(chat.id, "do my part in the background");
     t.fake.enqueue(startWorker("Guest's part.", "Guest's part"), { text: "Started." });
-    turns.send(chat.id, "do my part in the background", [], undefined, undefined, undefined, undefined, "guest-account");
+    turns.send(chat.id, "do my part in the background", { asker: "guest-account" });
     await turns.idle(chat.id);
     const before = (await messagesOf(chat.id)).length;
     // Each reply says whose turn it ran in, and which results it was asked to answer.

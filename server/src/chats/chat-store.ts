@@ -567,6 +567,10 @@ export class ChatStore {
     this.db.query("UPDATE chat_engine_sessions SET seen_up_to = ? WHERE chat_id = ? AND engine = ?").run(messageId, chatId, engine);
   }
 
+  userWroteSince(chatId: string, since: number): boolean {
+    return !!this.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND author = 'user' AND created_at >= ? LIMIT 1").get(chatId, since);
+  }
+
   lastMessageId(chatId: string): string | undefined {
     return (this.db.query("SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1").get(chatId) as { id: string } | null)?.id;
   }

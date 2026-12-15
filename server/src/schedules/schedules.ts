@@ -3,6 +3,7 @@ import { RpcError } from "../core/errors.ts";
 import type { EventHub } from "../core/events.ts";
 import { newId } from "../core/ids.ts";
 import { logger } from "../core/log.ts";
+import { serial } from "../core/serial.ts";
 import type { Db } from "../db/database.ts";
 import { ErrorCodes } from "../protocol/methods.ts";
 import type { Schedule, ScheduleWhen } from "../protocol/models.ts";
@@ -63,18 +64,15 @@ interface Row {
 
 /** The part of the turn runner a scheduled task needs. */
 export interface TaskTurns {
-  /**
-   * A task's run as its own worker session. Resolves when it ends, with its result in a few words and
-   * `told`: settled once the chat's agent has answered it (at once for a quiet run).
-   */
+  /** Return the report without delivering it. The scheduler first checks that this run still owns the task. */
   runScheduled(
     chatId: string,
     scheduleId: string,
     title: string,
     brief: string,
     /** Its first run (since it was made or changed): the result always reaches the chat, never quiet. */
-    first?: boolean,
-  ): Promise<{ result: string; told: Promise<void> }>;
+    first: boolean,
+  ): Promise<{ result: string; accept?: () => Promise<void> | void }>;
 }
 
 export interface NewSchedule {
@@ -97,10 +95,9 @@ export type ScheduleChange = Partial<Pick<NewSchedule, "title" | "prompt" | "whe
  */
 export class Schedules {
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private running = new Set<string>();
+  /** One entry per accepted run. A replacement gets a new identity even if its instructions change back. */
+  private running = new Map<string, { started: boolean }>();
   private stopped = false;
-  /** Task runs one at a time per chat, chats in parallel (decided 2026-11-23): one hung run holds back only its chat's. */
-  private taskChains = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly db: Db,
@@ -237,10 +234,16 @@ export class Schedules {
     const prompt = current.kind === "task" ? (change.prompt ?? current.prompt ?? null) : null;
     // New instructions or timing: its next run is a first run again (never quiet, #21).
     const rerun = current.kind === "task" && (prompt !== (current.prompt ?? null) || !!change.when || !!change.timeZone);
-    if (rerun) this.db.query("UPDATE schedules SET first_run = 1 WHERE id = ?").run(id);
+    // Pause cancels queued work. A worker already executing can finish and report what it did.
+    const run = this.running.get(id);
+    const cancel = rerun || (paused && !current.paused && run && !run.started);
     this.db
-      .query("UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ? WHERE id = ?")
+      .query(
+        `UPDATE schedules SET title = ?, prompt = ?, spec = ?, time_zone = ?, paused = ?, next_run_at = ?
+        ${rerun ? ", first_run = 1" : ""} ${cancel ? ", owed_at = NULL, owed_tries = 0" : ""} WHERE id = ?`,
+      )
       .run(change.title ?? current.title, prompt, JSON.stringify(when), timeZone, paused ? 1 : 0, next, id);
+    if (cancel) this.running.delete(id);
     const s = this.publish(id);
     this.reschedule();
     return s;
@@ -278,6 +281,7 @@ export class Schedules {
   delete(id: string): void {
     this.row(id);
     this.db.query("DELETE FROM schedules WHERE id = ?").run(id);
+    this.running.delete(id);
     this.events.publish({ type: "schedule.deleted", scheduleId: id });
   }
 
@@ -348,52 +352,44 @@ export class Schedules {
     this.timer = setTimeout(() => void this.tick(), wait);
   }
 
-  /** `resumed`: its last run was cut off, so the agent first checks what that run already did. */
-  private runTask(s: Schedule, opts: { resumed?: boolean } = {}): Promise<void> {
-    if (this.running.has(s.id)) return Promise.resolve();
-    this.running.add(s.id);
-    // The next task waits for this run only, not for the chat's agent answering it (results batch).
-    let told: Promise<void> = Promise.resolve();
-    const key = this.chats.exists(s.chatId) ? s.chatId : this.chats.mainChatId();
-    const run = (this.taskChains.get(key) ?? Promise.resolve()).then(async () => {
-      told = (await this.runTaskNow(s, opts)).told; // wrapped: a returned promise would be waited for here
+  private async runTask(s: Schedule, opts: { resumed?: boolean } = {}): Promise<void> {
+    if (this.running.has(s.id)) return;
+    const run = { started: false };
+    this.running.set(s.id, run);
+    const current = () => this.running.get(s.id) === run;
+    const chat = () => (this.chats.exists(s.chatId) ? s.chatId : this.chats.mainChatId());
+    // Only the worker occupies the chat's slot. Reports can batch while the next worker runs.
+    const delivery = await serial(`schedule:${chat()}`, async () => {
+      try {
+        if (!current()) return;
+        await this.beforeRun(`scheduled task ${s.id}`);
+        if (!current()) return;
+        run.started = true;
+        const resumed = opts.resumed
+          ? " Its last run was cut off before it finished (the server stopped). First check its chat and anything it may have sent or changed, and don't repeat what's already done."
+          : "";
+        const { result, accept } = await this.turns.runScheduled(
+          chat(),
+          s.id,
+          s.title,
+          `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}`,
+          this.row(s.id).first_run === 1,
+        );
+        if (!current()) return;
+        this.db.query("UPDATE schedules SET first_run = 0, last_result = ? WHERE id = ?").run(result, s.id);
+        const told = accept?.();
+        this.publish(s.id);
+        return { told };
+      } catch (err) {
+        log.error("scheduled task failed", { id: s.id, error: String(err) });
+      } finally {
+        if (current()) {
+          this.running.delete(s.id);
+          if (!this.stopped) this.finishRun(s.id);
+        }
+      }
     });
-    this.taskChains.set(key, run);
-    void run.then(() => this.taskChains.get(key) === run && this.taskChains.delete(key));
-    return run.then(() => told);
-  }
-
-  private async runTaskNow(s: Schedule, opts: { resumed?: boolean }): Promise<{ told: Promise<void> }> {
-    let told: Promise<void> = Promise.resolve();
-    try {
-      await this.beforeRun(`scheduled task ${s.id}`);
-      const chatId = this.chats.exists(s.chatId) ? s.chatId : this.chats.mainChatId();
-      // Nothing in the chat for the run itself: it's a row in Schedules and Workers, and its result reaches the chat's
-      // agent, which says something only when it's worth telling. The task's prompt goes to the run only.
-      const resumed = opts.resumed
-        ? " Its last run was cut off before it finished (the server stopped). First check its chat and anything it may have sent or changed, and don't repeat what's already done."
-        : "";
-      const first =
-        (this.db.query("SELECT first_run FROM schedules WHERE id = ?").get(s.id) as { first_run: number } | null)?.first_run === 1;
-      const run = await this.turns.runScheduled(
-        chatId,
-        s.id,
-        s.title,
-        `Scheduled task "${s.title}".${resumed} Do this:\n${s.prompt}`,
-        first,
-      );
-      told = run.told;
-      if (first) this.db.query("UPDATE schedules SET first_run = 0 WHERE id = ?").run(s.id);
-      // Its Schedules row says how it went.
-      if (this.db.query("UPDATE schedules SET last_result = ? WHERE id = ? RETURNING id").get(run.result, s.id)) this.publish(s.id);
-    } catch (err) {
-      log.error("scheduled task failed", { id: s.id, error: String(err) });
-    } finally {
-      this.running.delete(s.id);
-      // Stopping the server cuts the turn off: it stays owed and runs again at the next start.
-      if (!this.stopped) this.finishRun(s.id);
-    }
-    return { told };
+    await delivery?.told;
   }
 
   /** A run ended (even in error: it isn't retried): no longer owed; a one-time task with no run left goes. */

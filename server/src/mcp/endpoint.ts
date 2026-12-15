@@ -187,8 +187,8 @@ export class McpEndpoint {
   private parentOf?: (chatId: string) => string | undefined;
   private ownerTurnOf?: (chatId: string) => boolean;
   private readUntrusted?: (chatId: string) => void;
-  /** Schedule runs in progress, by chat and schedule: the hidden tools each used. */
-  private scheduleRuns = new Map<string, Map<string, Set<string>>>();
+  /** Each scheduled run has its own worker chat. */
+  private scheduleRuns = new Map<string, Set<string>>();
   /** Live MCP sessions, by session ID; `sent` is the tool list it was last told about. */
   private sessions = new Map<
     string,
@@ -293,12 +293,11 @@ export class McpEndpoint {
     this.reveals?.compacted(chatId);
   }
 
-  /** A schedule's run starts in a chat: the hidden tools its runs used before are revealed there. */
-  scheduleRunStarted(scheduleId: string, chatId: string): void {
+  /** Track hidden tools now. Save them only if the scheduler accepts the result. */
+  scheduleRunStarted(scheduleId: string, chatId: string): (() => void) | undefined {
     if (!this.reveals) return;
-    const runs = this.scheduleRuns.get(chatId) ?? new Map<string, Set<string>>();
-    runs.set(scheduleId, new Set());
-    this.scheduleRuns.set(chatId, runs);
+    const used = new Set<string>();
+    this.scheduleRuns.set(chatId, used);
     const known = new Set(
       this.external()
         .filter((t) => t.hidden)
@@ -306,16 +305,11 @@ export class McpEndpoint {
     );
     const tools = this.reveals.scheduleTools(scheduleId).filter((t) => known.has(t));
     if (tools.length) this.reveals.reveal(chatId, tools);
+    return () => this.reveals?.rememberForSchedule(scheduleId, [...used]);
   }
 
-  /** The run ended: the schedule remembers the hidden tools it used, for its next run. */
-  scheduleRunEnded(scheduleId: string, chatId: string): void {
-    const runs = this.scheduleRuns.get(chatId);
-    const used = runs?.get(scheduleId);
-    if (!runs || !used) return;
-    runs.delete(scheduleId);
-    if (!runs.size) this.scheduleRuns.delete(chatId);
-    this.reveals?.rememberForSchedule(scheduleId, [...used]);
+  scheduleRunEnded(chatId: string): void {
+    this.scheduleRuns.delete(chatId);
   }
 
   /** Where revealed tools are kept; without it every app lists all its tools. */
@@ -722,7 +716,7 @@ export class McpEndpoint {
     if (ext.hidden && this.reveals && !ctx.stable) {
       if (this.reveals.revealed(ctx.chatId).has(name)) this.reveals.used(ctx.chatId, name);
       else this.reveals.reveal(ctx.chatId, [name]);
-      for (const used of this.scheduleRuns.get(ctx.chatId)?.values() ?? []) used.add(name);
+      this.scheduleRuns.get(ctx.chatId)?.add(name);
     }
     return ext.source.call(ctx, name, args);
   }
