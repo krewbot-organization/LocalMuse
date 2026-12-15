@@ -234,6 +234,13 @@ _Ask:_ "Which model provider should the assistant use?"
    nothing. Only if they say yes, set `"telemetry": {"shareConversations": true}` in settings.json and run
    `krewbot settings check`. They can turn it off any time in Settings → Privacy & Security.
 
+   **Client privacy.** Separately, relay-connected Mac and iPhone apps default to sharing pseudonymous
+   daily app usage when a reporting endpoint is configured. Each device has its own switch in Settings →
+   Privacy & Security → Share app usage on this device. Turning it off clears queued reports and resets
+   the random analytics ID. Counts, time and hardware details can be linked for up to 90 days. Reports
+   exclude chat content, account and relay IDs. The assistant authorizes each upload using a
+   fresh digest. It receives neither the report nor its random ID. This choice is local to the app.
+
 5. Finish the first run. The assistant writes its greeting in the main chat; this also proves the model
    works:
 
@@ -419,7 +426,7 @@ full JSON Schema with each key's description.
 | `connections.off` | `[]` | Apple apps turned off (`apple_calendar`, `apple_reminders`, `apple_contacts`): their tools disappear |
 | `connections.permissions` | reading, drafts and new events allowed; sending asks | Per connection (`imap`, `apple_calendar`…) and permission (`send`, `create_events`…), e.g. `{"imap": {"drafts": "ask"}}` |
 | `apps.askEveryChange` | `false` | Apps ask before every change, not only the consequential ones above |
-| `telemetry.shareConversations` | `false` | Share conversations with the KrewBot team to improve it (masked; an anonymous ID per install). `false`: nothing is sent |
+| `telemetry.shareConversations` | `false` | Share conversations with the KrewBot team to improve it (masked; an anonymous ID per install). `false`: no conversation traces are sent |
 | `telemetry.nameModel` | `true` | Without a Mac app (a container), also find people's names in what's shared with a small on-device model before it's sent. `false`: only the patterns and the names KrewBot knows mask them |
 | `telemetry.bugReports` | `true` | The assistant may offer to send a bug report when something goes wrong; each is sent only once the person says yes |
 | `logs.mask` | `true` | Mask secrets and personal data (emails, phone numbers, IBANs, addresses, ID numbers, the names KrewBot knows) in the server's printed log. `false`: full lines, for debugging your own server |

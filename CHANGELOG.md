@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.26](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.25...v1.2.26) (2026-12-15)
+
+
+### Features
+
+* add pseudonymous client usage reports and a per-device opt-out ([#194](https://github.com/krewbot-organization/LocalMuse/issues/194)) ([d5b51b9](https://github.com/krewbot-organization/LocalMuse/commit/d5b51b9c59d0f03c80ac9751909982e1e13ac6ea))
+
 ## [1.2.25](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.24...v1.2.25) (2026-12-15)
 
 

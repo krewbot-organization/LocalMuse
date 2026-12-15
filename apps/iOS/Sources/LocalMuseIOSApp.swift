@@ -147,6 +147,7 @@ final class PhoneModel {
     /// notifications. The device key stays (2026-12-02: a new one is a new relay identity, once a month), so the next
     /// sign-in is the same device signing in afresh; and the voice models, a large download.
     func resetThisDevice() async {
+        ClientUsage.shared.resetDevice()
         await KrewBotAccount.shared.signOutHere()
         for s in assistants.sessions { assistants.forget(s.credentials.serverId) }
         FreshInstall.clearKeychain()
@@ -296,6 +297,7 @@ struct LocalMuseIOSApp: App {
             }
             // Switching assistants starts each screen afresh (its selection, its sheets).
             .id(model.session?.credentials.serverId)
+            .clientUsage(model.session)
             .environment(\.museAssistants, model.assistants)
             .environment(\.museResetThisDevice, model.testFlight ? { await model.resetThisDevice() } : nil)
             // Adding another assistant: the pairing screen over the one in front, which stays paired.

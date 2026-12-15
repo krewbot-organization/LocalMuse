@@ -1109,7 +1109,11 @@ export const Methods = {
    * logs' cursors (krewbot account status). Self-hosted: none of it. Host only.
    */
   "account.status": { params: Empty, result: AccountStatus },
-  /** Sends a test notification to every device with a push address. */
+  /** Authorization only. The client keeps the usage key, nonce and daily totals private. */
+  "relay.usagePass": {
+    params: Type.Object({ digest: Type.String({ pattern: "^[a-f0-9]{64}$", maxLength: 64 }) }, { additionalProperties: false }),
+    result: Type.Object({ pass: Type.String({ pattern: "^[0-9]{10}[.][a-f0-9]{64}$" }) }),
+  },
   "relay.status": {
     params: Empty,
     result: RelayStatus,

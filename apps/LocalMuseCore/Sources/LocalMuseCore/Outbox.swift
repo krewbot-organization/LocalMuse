@@ -151,6 +151,7 @@ extension Session {
                 setInFlight(item.id, chatId, true)
                 do {
                     let m = try await c.send(chatId, text: item.text, attachmentIds: item.attachments.map(\.id), clientMsgId: item.id)
+                    usageSent(m)
                     discard(item.id, in: chatId) // delivered, even if it failed at its deadline meanwhile
                     upsert(m)
                 } catch ConnectionError.rpc(_, let message) {
@@ -227,7 +228,9 @@ extension Session {
             if let id = m.clientMsgId { return item.id == id }
             return item.inFlight && item.text == m.text
         }
-        if let match { discard(match.id, in: m.chatId) }
+        guard let match else { return }
+        usageSent(m)
+        discard(match.id, in: m.chatId)
     }
 
     // MARK: - unsent text across launches
