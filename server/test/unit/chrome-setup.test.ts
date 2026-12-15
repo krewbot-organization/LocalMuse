@@ -132,3 +132,25 @@ describe("the card", () => {
     expect(t.cards()).toHaveLength(2);
   });
 });
+
+test.each([true, false])("moving on during a Chrome check stays final (ready=%s)", async (ready) => {
+  const x = setup();
+  await x.s.check(x.chatId);
+  const messageId = x.cards()[0]!.id;
+  x.state.debugging = x.state.accessibility = ready;
+  const pending = x.s.act({ messageId, action: "retry" });
+  x.s.dismiss(x.chatId);
+  await pending;
+  expect(x.card(messageId)).toMatchObject({ done: true, chrome: { outcome: "dismissed" } });
+  expect(x.told).toEqual([]);
+});
+
+test("the setup request is independent of the visible history window", async () => {
+  const x = setup();
+  await x.s.check(x.chatId);
+  for (let i = 0; i < 55; i++) x.chats.addMessage(x.chatId, "agent", [{ type: "text", text: "line" }]);
+  await x.s.check(x.chatId);
+  expect(x.chats.openCardsIn(x.chatId, ["browser_access"])).toHaveLength(1);
+  x.s.dismiss(x.chatId);
+  expect(x.chats.openCardsIn(x.chatId, ["browser_access"])).toHaveLength(0);
+});

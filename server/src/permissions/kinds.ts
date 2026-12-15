@@ -30,6 +30,7 @@ export interface Kind {
 export const KINDS = {
   // Commands (the guard's ASKS groups name these).
   "push-code": { name: "Push code", scope: "none" },
+  "private-search": { name: "Search with private details", askOnly: true, scope: "none" },
   upload: { name: "Send data out", scope: "host" },
   remote: { name: "Log in to another machine", scope: "host" },
   publish: { name: "Publish or deploy", scope: "none" },

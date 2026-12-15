@@ -367,7 +367,7 @@ export function macTools(
         if (blocked) return blocked;
         if (kind === "messages") {
           if (bridge.has("mac_messages_search", asker(ctx))) return { text: "Messages is already on." };
-          chats.addMessage(ctx.chatId, "system", [{ type: "card", card: "mac_access", access: { kind, reason } }]);
+          access.ask(ctx.chatId, kind, reason);
           return { text: "A card asking to turn on Messages is showing in the chat. Stop here; you'll be told when it's on." };
         }
         return { text: access.ask(ctx.chatId, kind, reason) };

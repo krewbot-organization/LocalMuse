@@ -348,7 +348,7 @@ export const SettingsSchema = Type.Object(
           discovery: Type.Optional(
             Type.Boolean({
               description:
-                "chrome on a Mac: before opening a site, check which of the user's Chrome, Brave, Edge and Arc profiles are signed in to it (cookie names only, never values) and offer to sign in from there with a card (one profile proposed, or several to pick from). Set when the user answers the one-time card (false: they declined, nothing is read); absent: not asked yet",
+                "chrome on a Mac: when a login is needed, check which of the user's Chrome, Brave, Edge and Arc profiles are signed in to it (cookie names only, never values) and offer to sign in from there with a card (one profile proposed, or several to pick from). Set when the user answers the one-time card (false: they declined, nothing is read); absent: not asked yet",
             }),
           ),
           siteLogins: Type.Optional(

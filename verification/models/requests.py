@@ -85,3 +85,22 @@ assert optional_permission(lambda _: 0)
 assert not optional_permission(lambda worker: worker)
 assert not optional_permission(lambda _: 0, stale=True)
 assert not optional_permission(lambda _: 0, blocks=True)
+
+
+# Stop can occur on either side of the Mac's asynchronous reply. A published offer
+# belongs to the parent. Stopping a worker must never create a new offer.
+def offers_after_stop(accept_late=False):
+    for order in (("stop", "reply"), ("reply", "stop")):
+        live, offered = True, False
+        for event in order:
+            if event == "stop":
+                live = False
+            elif live or accept_late:
+                offered = True
+        if offered != (order[0] == "reply"):
+            return False
+    return True
+
+
+assert offers_after_stop()
+assert not offers_after_stop(accept_late=True)

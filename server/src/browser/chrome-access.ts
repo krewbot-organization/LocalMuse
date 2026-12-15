@@ -115,7 +115,7 @@ export class ChromeSetup {
    */
   async check(chatId: string): Promise<string | undefined> {
     const missing = await this.missing();
-    if (!missing.length) return undefined;
+    if (!missing.length || !this.d.chats.canAsk(chatId)) return undefined;
     if (!this.openCard(chatId)) {
       const m = this.d.chats.addMessage(chatId, "system", [
         { type: "card", card: "browser_access", chrome: { problem: "setup", missing } },
@@ -136,15 +136,8 @@ export class ChromeSetup {
   }
 
   /** The chat's open setup card, if there is one. */
-  private openCard(chatId: string): { message: Message; card: CardPart } | undefined {
-    for (const message of this.d.chats.listMessages(chatId, { limit: 50 }).messages.toReversed()) {
-      if (message.author !== "system") continue;
-      const card = message.parts.find(
-        (p): p is CardPart => p.type === "card" && p.card === "browser_access" && p.chrome?.problem === "setup",
-      );
-      if (card) return card.done ? undefined : { message, card };
-    }
-    return undefined;
+  private openCard(chatId: string) {
+    return this.d.chats.openCardsIn(chatId, ["browser_access"]).find(({ card }) => card.chrome?.problem === "setup");
   }
 
   /** The user sent another message: the open setup card goes away (the agent asks again if it still needs a browser). */
@@ -170,11 +163,7 @@ export class ChromeSetup {
         return this.guide(found);
       }
       if (setup && p.action === "retry") {
-        // "Check again": done if it's all there now; otherwise the card shows what's still missing and stays.
-        const missing = await this.missing();
-        if (!missing.length) return this.ready(found);
-        this.update(found, missing);
-        return found.message;
+        return this.guide(found, false);
       }
       this.stopWatching(found.message.id);
       if (p.action === "use-own") {
@@ -201,13 +190,18 @@ export class ChromeSetup {
    * "Open Mac Settings": opens the first missing item, then watches. As each is granted the card updates
    * and the next one opens; once nothing is missing, the card is done and the agent carries on.
    */
-  private async guide(found: { message: Message; card: CardPart }): Promise<Message> {
+  private async guide(found: { message: Message; card: CardPart }, openSettings = true): Promise<Message> {
     const id = found.message.id;
     const missing = await this.missing();
+    const current = findCard(this.d.chats, id, "browser_access");
+    if (current.card.done) return current.message;
+    found = current;
     if (!missing.length) return this.ready(found);
     this.update(found, missing);
+    if (!openSettings) return found.message;
     await this.open(missing[0]!);
-    if (this.watching.has(id)) return found.message;
+    const latest = findCard(this.d.chats, id, "browser_access");
+    if (latest.card.done || this.watching.has(id)) return latest.message;
     let opened = missing[0]!;
     const started = Date.now();
     let ticking = false;
@@ -217,12 +211,10 @@ export class ChromeSetup {
       void (async () => {
         const now = await this.missing();
         // Read after the check: the card may have closed meanwhile (a new message), and must stay closed.
-        const message = this.d.chats.getMessage(id);
-        const current = message.parts.find((p): p is CardPart => p.type === "card");
-        if (!current || current.done) return this.stopWatching(id);
-        const card = { message, card: current };
-        if (!now.length) return void this.ready(card);
-        if (now.join() !== (current.chrome?.missing ?? []).join()) this.update(card, now);
+        const current = findCard(this.d.chats, id, "browser_access");
+        if (current.card.done) return this.stopWatching(id);
+        if (!now.length) return void this.ready(current);
+        if (now.join() !== (current.card.chrome?.missing ?? []).join()) this.update(current, now);
         // The one it was showing is granted: show the next.
         if (!now.includes(opened)) {
           opened = now[0]!;

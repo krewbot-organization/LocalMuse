@@ -267,3 +267,32 @@ describe("daily news pass", () => {
     expect(web.length).toBe(5);
   }, 60_000);
 });
+
+for (const engine of ["Claude Code", "OpenCode"] as const) {
+  test(
+    engine + " asks before a sensitive search without echoing the value on the card",
+    async () => {
+      const s = engine === "Claude Code" ? t : api;
+      const query = "look up passport AB1234567";
+      s.fake.enqueue({ tools: [engine === "Claude Code" ? search(query) : { name: "krewbot_web_search", input: { query } }] }, () => ({
+        text: "Waiting.",
+      }));
+      await s.ask(s.mainChatId, "Check that private ID");
+      const cards = (await s.host.call("approvals.list", { status: "pending" })).approvals.filter((a) => a.kind === "private-search");
+      expect(cards).toHaveLength(1);
+      expect(cards[0]!.action).not.toContain("AB1234567");
+      expect(cards[0]!.offersAlways).not.toBe(true);
+      expect(s.fake.searches.some((r) => r.query === query)).toBe(false);
+    },
+    30000,
+  );
+}
+
+test("a passport topic and a year are public research on both engines", async () => {
+  const query = "passport renewal 2026";
+  for (const s of [t, api]) {
+    s.fake.enqueue({ tools: [s === t ? search(query) : { name: "krewbot_web_search", input: { query } }] }, () => ({ text: "Done." }));
+    await s.ask(s.mainChatId, "Search for " + query);
+    expect(s.fake.searches.some((r) => r.query === query) || (s === api && tavily.calls.length > 0)).toBe(true);
+  }
+}, 30000);

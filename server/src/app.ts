@@ -2323,7 +2323,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
           .map((a) => a.name),
       ),
     ),
-    ...webSearchTools(services.webSearch, searchLog),
+    ...webSearchTools(services.webSearch, searchLog, approvals),
     ...skillTools(skills, new SkillSource({ githubApi: opts.githubApi }), approvals),
     ...vaultTools(vault, chats),
     ...connectorTools(connectors, chats, logos, composio),

@@ -256,6 +256,11 @@ export class ChatStore {
     );
   }
 
+  /** A stopped worker keeps its transcript but can no longer ask new questions. */
+  canAsk(chatId: string): boolean {
+    return !!this.db.query("SELECT 1 FROM chats WHERE id = ? AND ended_at IS NULL").get(chatId);
+  }
+
   parentOf(chatId: string): string | undefined {
     return this.row(chatId).parent_chat_id ?? undefined;
   }

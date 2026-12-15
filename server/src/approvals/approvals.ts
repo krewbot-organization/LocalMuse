@@ -270,11 +270,21 @@ export class Approvals {
    * and an app's change, ask first: what was read may be trying to send their information out or act for them.
    * shortcut: a deleted chat's entry stays until a restart (a few bytes); prune with the chat if that ever matters.
    */
-  private turns = new Map<string, { untrusted: boolean; named: string[]; seen?: Set<string> }>();
+  private turns = new Map<string, { untrusted: boolean; named: string[]; requestId?: string; seen?: Set<string> }>();
 
   /** The person wrote: the turn starts clean, knowing the sites they named. */
-  newTurn(chatId: string, named: string[] = []): void {
-    this.turns.set(chatId, { untrusted: false, named });
+  newTurn(chatId: string, named: string[] = [], requestId?: string): void {
+    this.turns.set(chatId, { untrusted: false, named, requestId });
+  }
+
+  /** Keep the originating user's words separate from worker briefs and tool outputs. */
+  inheritTurn(parent: string, worker: string): void {
+    const turn = this.turns.get(parent);
+    if (turn) this.turns.set(worker, { untrusted: turn.untrusted, named: [], requestId: turn.requestId });
+  }
+
+  requestId(chatId: string): string | undefined {
+    return this.turns.get(chatId)?.requestId;
   }
 
   readUntrusted(chatId: string): void {

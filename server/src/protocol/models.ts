@@ -499,8 +499,7 @@ export const CardPart = Type.Object({
         imported: Type.Optional(Type.Integer({ description: "Set when done: how many cookies came over" })),
       },
       {
-        description:
-          "site_login: before KrewBot's own browser opens a site the user is signed in to in their own browser, sign it in from there (Allow, Always allow, or Not now)",
+        description: "site_login: when a login is needed, offer an existing sign-in (Allow, Always allow, or Not now)",
       },
     ),
   ),

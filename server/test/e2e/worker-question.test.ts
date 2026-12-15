@@ -4,20 +4,29 @@ import { until } from "../support/wait.ts";
 
 for (const answer of ["allow", "decline", "stop", "expired", "wake", "race", "opencode"] as const)
   test(
-    "worker discovery in original chat: " + answer,
+    "required worker permission in original chat: " + answer,
     async () => {
       const oc = answer === "opencode";
       const t = await startTestServer({
         provider: oc ? "anthropic" : "claude-subscription",
         chatsBrowse: false,
-        browserLaunch: async () => Object.assign(standInBrowser(), { cdp: { send: async () => ({ cookies: [] }) } }),
       });
       try {
         const { chats, turns } = t.app.services;
+        await t.host.call("mac.register", { tools: ["mac_contacts_search"] });
+        const grant = (messageId: string) =>
+          t.host.call("mac.register", { tools: ["mac_contacts_search", "mac_messages_search", "mac_message_send"], messageId });
         const parent = t.mainChatId;
         t.fake.fallback = () => ({ text: "Understood." });
         t.fake.enqueueWorker(
-          { tools: [{ name: oc ? "krewbot_browser_open" : "mcp__krewbot__browser_open", input: { url: "https://example.com" } }] },
+          {
+            tools: [
+              {
+                name: oc ? "krewbot_mac_request_access" : "mcp__krewbot__mac_request_access",
+                input: { kind: "messages", reason: "Find the shopping list" },
+              },
+            ],
+          },
           () => ({ text: "Need input." }),
         );
         const native = answer === "decline" || oc;
@@ -44,13 +53,13 @@ for (const answer of ["allow", "decline", "stop", "expired", "wake", "race", "op
         await until("worker paused or ended", () => chats.workers().some((w) => w.endedAt || w.question), 15000);
         const worker = (await t.host.call("workers.list", {})).workers.find((w) => w.chatId === parent)!;
         const id = worker.id;
-        expect(chats.openCardsIn(id, ["site_login"])).toHaveLength(1);
+        expect(chats.openCardsIn(id, ["mac_access"])).toHaveLength(1);
         expect(worker.state).toBe("running");
         expect(worker.question?.kind).toBe("card");
         const transcript = await t.host.call("messages.list", { chatId: id });
         expect(transcript.messages.find((m) => m.id === worker.question?.id)?.parts[0]).toMatchObject({
-          card: "site_login",
-          siteLogin: { site: "example.com" },
+          card: "mac_access",
+          access: { kind: "messages" },
         });
         const messageId = worker.question!.id;
         expect(worker.question!.expiresAt - Date.now()).toBeLessThanOrEqual(30 * 60_000);
@@ -61,10 +70,9 @@ for (const answer of ["allow", "decline", "stop", "expired", "wake", "race", "op
           try {
             setSystemTime(worker.question!.expiresAt);
             if (answer === "wake") turns.awake();
-            await expect(t.host.call("browser.answerSiteLogin", { messageId })).rejects.toThrow();
+            await expect(grant(messageId)).rejects.toThrow();
             expect(chats.worker(id).state).toBe("stopped");
-            expect(t.app.services.settings.file.value.browser?.discovery).toBeUndefined();
-            expect(chats.openCardsIn(id, ["site_login"])).toHaveLength(0);
+            expect(chats.openCardsIn(id, ["mac_access"])).toHaveLength(0);
           } finally {
             setSystemTime();
           }
@@ -86,18 +94,15 @@ for (const answer of ["allow", "decline", "stop", "expired", "wake", "race", "op
         } else {
           t.fake.enqueueWorker({ text: "Shopping resumed." });
           if (answer === "race") {
-            const results = await Promise.allSettled([
-              t.host.call("browser.answerSiteLogin", { messageId }),
-              t.host.call("cards.decline", { messageId }),
-            ]);
+            const results = await Promise.allSettled([grant(messageId), t.host.call("cards.decline", { messageId })]);
             expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
-          } else if (answer === "allow") await t.host.call("browser.answerSiteLogin", { messageId });
+          } else if (answer === "allow") await grant(messageId);
           else await t.host.call("cards.decline", { messageId });
           await until("worker resumed", () => chats.worker(id).state === "done", 15000);
           expect(t.fake.workerRequests).toHaveLength(3);
           const resumed = JSON.stringify(t.fake.workerRequests.at(-1)!.body);
           expect(resumed).toContain("Shop for pasta");
-          if (answer !== "race") expect(resumed).toContain(answer === "allow" ? "lets KrewBot check" : "not now");
+          if (answer !== "race") expect(resumed).toContain(answer === "allow" ? "turned on Messages" : "not now");
           expect(chats.workers()).toHaveLength(1);
           expect(chats.worker(id).startedAt).toBe(worker.startedAt);
           await until("report", () => t.fake.mainRequests.some((r) => r.lastUser.includes("Shopping resumed.")), 10000);
@@ -154,21 +159,31 @@ test("declining a vault request answers the same worker without exposing any val
 
 for (const provider of ["anthropic", "claude-subscription"] as const) {
   test(
-    provider + " offers optional Mac access in the parent and lets the worker finish",
+    provider + " opens a public page without a setup question",
     async () => {
+      const visited: string[] = [];
+      const engine = standInBrowser();
+      const newTab = engine.newTab.bind(engine);
+      engine.newTab = async (...args) =>
+        Object.assign(await newTab(...args), {
+          url: () => visited.at(-1) ?? "about:blank",
+          waitForLoad: async () => {},
+          waitForQuiet: async () => {},
+          takeDialogs: () => [],
+          evaluate: async () => undefined,
+          evaluateAll: async () => [],
+          snapshot: async () => "Public catalogue",
+          goto: async (url: string) => {
+            visited.push(url);
+          },
+        });
       const t = await startTestServer({
         provider,
         chatsBrowse: false,
-        browserLaunch: async () => Object.assign(standInBrowser(), { cdp: { send: async () => ({ cookies: [] }) } }),
+        browserLaunch: async () => Object.assign(engine, { cdp: { send: async () => ({ cookies: [] }) } }),
       });
       try {
-        const { chats, turns, settings } = t.app.services;
-        settings.file.update((s) => void (s.browser = { ...s.browser, discovery: true }));
-        t.host.onEvent((e) => {
-          if (e.type === "mac.call" && e.tool === "mac_cookie_profiles")
-            void t.host.call("mac.result", { callId: e.callId, text: "localized", isError: true, needs: "full-disk-access" });
-        });
-        await t.host.call("mac.register", { tools: ["mac_cookie_profiles"] });
+        const { chats, turns } = t.app.services;
         t.fake.fallback = () => ({ text: "Understood." });
         t.fake.enqueueWorker(
           {
@@ -185,12 +200,11 @@ for (const provider of ["anthropic", "claude-subscription"] as const) {
         chats.addMessage(w.id, "system", [{ type: "text", text: "Visit the public page." }]);
         turns.fillSlots();
         await until("worker ended", () => chats.workers().some((worker) => worker.id === w.id && !!worker.endedAt), 15000);
-        const cards = chats.openCardsIn(t.mainChatId, ["mac_access"]);
-        expect(cards).toHaveLength(1);
-        expect(cards[0]!.card.access?.kind).toBe("full-disk-access");
-        expect(chats.openCardsIn(w.id, ["mac_access", "site_login"])).toHaveLength(0);
-        await t.host.call("cards.decline", { messageId: cards[0]!.message.id });
-        expect(chats.openCards("mac_access")).toHaveLength(0);
+        expect(JSON.stringify(t.fake.workerRequests.at(-1)?.body)).toContain("Public catalogue");
+        expect(visited).toEqual(["https://example.com/"]);
+        for (const id of [w.id, t.mainChatId]) expect(chats.openCardsIn(id, ["mac_access", "site_login"])).toHaveLength(0);
+        expect(chats.worker(w.id).state).toBe("done");
+        expect((await t.host.call("approvals.list", { status: "pending" })).approvals).toHaveLength(0);
       } finally {
         await t.stop();
       }

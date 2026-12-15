@@ -718,6 +718,11 @@ export function browserTools(
             };
           }
           const saved = loginFor(p.url());
+          if (!saved && form.kind === "login") {
+            const question = await siteLogins?.before(ctx.chatId, p.url(), "login");
+            if (question) return { text: question };
+            if (!chats.canAsk(ctx.chatId)) return { text: "The task ended.", isError: true };
+          }
           browsers.hold(bid);
           const fresh = form.kind === "new" ? { newPassword: true, ...(form.current ? { current: true } : {}) } : {};
           chats.addMessage(ctx.chatId, "system", [

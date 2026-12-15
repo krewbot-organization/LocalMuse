@@ -79,7 +79,11 @@ export class MacAccess {
    * kind, if there is one). Returns what to tell the agent.
    */
   ask(chatId: string, kind: MacAccessKind, reason: string): string {
-    const open = this.openCard(chatId, kind);
+    const { chats } = this.d;
+    if (!chats.canAsk(chatId)) return "The task ended.";
+    const open = chats
+      .openCardsIn(chatId, ["mac_access"])
+      .find(({ card, message }) => card.access?.kind === kind && chats.personOf(message.id) === chats.askerOf(chatId));
     const id = open?.message.id ?? this.post(chatId, kind, reason).id;
     // Messages and this Mac are done by the Mac's own register (mac.register), not by polling.
     if (kind !== "messages" && kind !== "this-mac") this.watch(id);
@@ -92,7 +96,7 @@ export class MacAccess {
   /** Discovery is optional. One offer per owner conversation, even across workers and restarts. */
   offerProfileAccess(chatId: string): void {
     const { chats } = this.d;
-    if (!chats.exists(chatId) || chats.askerOf(chatId) !== OWNER) return;
+    if (!chats.canAsk(chatId) || chats.askerOf(chatId) !== OWNER) return;
     const target = chats.parentOf(chatId) ?? chatId;
     if (!chats.exists(target) || chats.askerOf(target) !== OWNER) return;
     const kind = "full-disk-access";
@@ -112,15 +116,6 @@ export class MacAccess {
     return m;
   }
 
-  private openCard(chatId: string, kind: MacAccessKind): { message: Message; card: CardPart } | undefined {
-    for (const message of this.d.chats.listMessages(chatId, { limit: 50 }).messages.toReversed()) {
-      if (message.author !== "system") continue;
-      const card = message.parts.find((p): p is CardPart => p.type === "card" && p.card === "mac_access" && p.access?.kind === kind);
-      if (card) return card.done ? undefined : { message, card };
-    }
-    return undefined;
-  }
-
   /** What the Mac of `account` (the chat's asker, security #15) says now; undefined when no Mac can tell. */
   async state(kind: MacAccessKind, account = OWNER): Promise<MacPermissionState | undefined> {
     if (kind === "messages") return this.d.bridge.has("mac_messages_search", account) ? "on" : undefined;
@@ -131,13 +126,12 @@ export class MacAccess {
 
   /** Check again (or the Mac after Allow): done once it's on; otherwise the card shows the state and keeps watching. */
   async check(messageId: string): Promise<Message> {
-    const found = findCard(this.d.chats, messageId, "mac_access", { open: true });
-    const kind = found.card.access!.kind;
-    const state = await this.state(kind, this.d.chats.personOf(found.message.id));
-    // A decline or skip can settle the request while the Mac is checking.
+    const { card } = findCard(this.d.chats, messageId, "mac_access", { open: true });
+    const kind = card.access!.kind;
+    const state = await this.state(kind, this.d.chats.personOf(messageId));
+    const found = findCard(this.d.chats, messageId, "mac_access");
+    if (found.card.done) return found.message;
     if (state === "on") return this.done(found);
-    const current = this.d.chats.getMessage(messageId);
-    if (current.parts.some((p) => p.type === "card" && p.done)) return current;
     if (state && state !== found.card.access!.state) {
       found.card.access = { ...found.card.access!, state };
       this.d.chats.updateMessage(found.message);
@@ -206,13 +200,11 @@ export class MacAccess {
       if (ticking) return;
       ticking = true;
       void (async () => {
-        const message = this.d.chats.getMessage(id);
-        const card = message.parts.find((p): p is CardPart => p.type === "card" && p.card === "mac_access");
-        if (!card || card.done) return this.stopWatching(id);
-        if ((await this.state(card.access!.kind, this.d.chats.personOf(message.id))) === "on") {
-          const now = this.d.chats.getMessage(id);
-          const current = now.parts.find((p): p is CardPart => p.type === "card");
-          if (current && !current.done) this.done({ message: now, card: current });
+        const { card } = findCard(this.d.chats, id, "mac_access");
+        if (card.done) return this.stopWatching(id);
+        if ((await this.state(card.access!.kind, this.d.chats.personOf(id))) === "on") {
+          const current = findCard(this.d.chats, id, "mac_access");
+          if (!current.card.done) this.done(current);
           return;
         }
         // The user walked away: the card stays; Check again starts watching again.
@@ -225,9 +217,6 @@ export class MacAccess {
   }
 
   private done(found: { message: Message; card: CardPart }): Message {
-    // The Mac's check after Allow and the watch can both see it on: the first one resumes the agent.
-    const now = this.d.chats.getMessage(found.message.id);
-    if (now.parts.some((p) => p.type === "card" && p.card === "mac_access" && p.done)) return now;
     this.stopWatching(found.message.id);
     const kind = found.card.access!.kind;
     const message = completeCard(this.d.chats, found, (c) => void (c.access = { ...c.access!, state: "on" }));

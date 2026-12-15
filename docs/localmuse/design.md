@@ -1290,6 +1290,11 @@ Full detail is in [permissions.md](permissions.md).
   reads and writes memory pages and Spaces only as regular files reached without a link (a linked page reads as
   empty, and is logged; a write replaces a link instead of following it), and copies attachments into the
   workspace only as new files, never through a link.
+- **Public research** (2026-12-15). Starting a browser or ordinary search is free. Both engines
+  check search queries for recognizable private details before sending them. These require approval
+  each time. A web fetch with a single plain search phrase from the current user message
+  can proceed after reading external content. This does not grant future permission to the site.
+  Extra parameters, generated terms and opaque identifiers retain the existing checks below.
 - **Uploads read like curl and wget read them** (`--json`, `-F`/`-T` attached, `@file`, `--data-*`, `-G`,
   `--url-query`, `-K`; wget's `--post-*`, `--body-*`, `--method`, `-e`): a speed bump, not a boundary (a GET
   with data in its URL and inline code still send). Except after content from outside in a turn (an email, a web
@@ -1791,13 +1796,13 @@ Messages and container behaviour:
     It stays hidden: `open -g -j` doesn't keep Chrome hidden on macOS 27, and sizing a window shows the
     app again, so each new tab ends by hiding the app (on screen about half a second at launch, then
     never, measured 2026-11-20); a window the user was shown (`reveal`) isn't hidden by a new tab.
-    Signed in site by site (decisions of 2026-11-20, `site-logins.ts`): before a site opens and while
-    KrewBot's browser isn't signed in to it, KrewBot looks for the user's Chrome, Brave, Edge and Arc
+    Signed in site by site (decisions of 2026-11-20, `site-logins.ts`): public navigation applies existing
+    choices without waiting for setup. On a login form without a saved login, KrewBot can offer
+    to check the user's Chrome, Brave, Edge and Arc
     profiles signed in to it (cookie names and flags only, never values: a known site's login cookie,
     elsewhere a long-lived HttpOnly cookie named like a session; the Mac app reads them,
     `mac_cookie_profiles`). Looking is asked once (a `site_login` card without profiles). One profile
-    signed in: a card proposes it; several: the user picks, most recently used first; none: the page
-    just opens. Allow imports this time; Always allow keeps the site and profile in
+    signed in: a card proposes it; several: the user picks, most recently used first; none: the user can sign in directly. Allow imports this time; Always allow keeps the site and profile in
     `browser.siteLogins` and imports again without a card whenever the site is signed out. Not now
     isn't asked again in that chat. All the site's cookies come over, its bot-check vendors' ones too.
     The whole-profile import is gone: since Chrome 136 a profile folder other than Chrome's own uses

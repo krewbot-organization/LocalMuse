@@ -11,6 +11,7 @@ import { RESTARTED_NOTE, STOPPED, type ChatStore } from "../chats/chat-store.ts"
 import { logger } from "../core/log.ts";
 import { queuedText } from "../mcp/approval.ts";
 import type { McpEndpoint } from "../mcp/endpoint.ts";
+import { privateSearch, publicSearchLink } from "../permissions/search.ts";
 import { callKey, dataLinks, evaluate, readsUntrusted, type GuardContext, type NeutralCall, type Verdict } from "../permissions/guard.ts";
 import { blockedMessage, sandboxHint } from "../permissions/access.ts";
 import type { Approval, AttachmentPart, Message, Part, Platform, ToolPart, Worker } from "../protocol/models.ts";
@@ -1099,7 +1100,7 @@ export class TurnRunner {
     this.startingWorkers.shift();
     const worker = this.chats.createWorker(chatId, w.title, { taskId: w.taskId, ...(w.person !== undefined ? { asker: w.person } : {}) });
     // Its brief may carry what its chat read from outside; its report carries what it read (end).
-    if (this.approvals.afterUntrusted(chatId)) this.approvals.readUntrusted(worker.id);
+    this.approvals.inheritTurn(chatId, worker.id);
     // The brief is its first message.
     this.chats.addMessage(worker.id, "system", [{ type: "text", text: w.brief }]);
     const stream = new ReplyStream(this.chats.addMessage(worker.id, "agent", [], "streaming"), this.chats, this.events, this.mcp);
@@ -1631,8 +1632,12 @@ export class TurnRunner {
 
     const timeZone = turnTimeZone(items, this.env.timeZone?.());
     // The person's message starts the turn clean, knowing the sites it names; what it attaches is from outside.
-    const said = items.filter((i) => i.kind === "user").flatMap((i) => i.message.parts);
-    if (said.length) this.approvals.newTurn(chatId, namedSites(said.map((p) => (p.type === "text" ? p.text : "")).join("\n")));
+    const requests = items.filter((i) => i.kind === "user");
+    const said = requests.flatMap((i) => i.message.parts);
+    if (said.length) {
+      const text = said.map((p) => (p.type === "text" ? p.text : "")).join("\n");
+      this.approvals.newTurn(chatId, namedSites(text), requests.at(-1)?.message.id);
+    }
     if (said.some((p) => p.type === "attachment")) this.approvals.readUntrusted(chatId);
     // A resumed result of a worker or a scheduled run, or one answered apart for its person, carries what it read from
     // outside (as it did live).
@@ -1888,7 +1893,22 @@ export class TurnRunner {
    * name or set to Always asks first, with an Always for that site: what was read may be sending their data out.
    */
   private leakAsk(chatId: string, call: NeutralCall, verdict: Verdict): Verdict {
-    if (verdict.tier !== "allow" || !this.approvals.afterUntrusted(chatId)) return verdict;
+    if (verdict.tier !== "allow") return verdict;
+    if (call.kind === "search") return privateSearch(call.query) ?? verdict;
+    if (call.kind === "fetch" && URL.canParse(call.url)) {
+      const url = new URL(call.url);
+      const sensitive = privateSearch([...url.searchParams.values()].join(" "), url.hostname);
+      if (sensitive) return sensitive;
+      const requestId = this.approvals.requestId(chatId);
+      if (
+        requestId &&
+        url.search &&
+        this.approvals.afterUntrusted(chatId) &&
+        publicSearchLink(url, textOf(this.chats.getMessage(requestId)))
+      )
+        return verdict;
+    }
+    if (!this.approvals.afterUntrusted(chatId)) return verdict;
     const links = dataLinks(call).filter((u) => !this.approvals.knownSite(chatId, u.hostname) && !this.approvals.seenLink(chatId, u));
     if (!links.length) return verdict;
     const asks = [...new Set(links.map((u) => u.hostname))].map((scope) => ({ kind: "upload" as const, scope }));
@@ -1910,6 +1930,7 @@ export class TurnRunner {
     const { used, max } = this.chatSlots();
     if (g.call.kind === "worker" && used >= max) {
       const waiting = this.chats.createWorker(g.chatId, g.call.title, { waiting: true });
+      this.approvals.inheritTurn(g.chatId, waiting.id);
       this.chats.addMessage(waiting.id, "system", [{ type: "text", text: g.call.brief }]); // its brief
       // The call did its job (the worker is saved): its row isn't a refusal.
       stream?.toolStatus(g.toolCallId, g.rawName, "done");

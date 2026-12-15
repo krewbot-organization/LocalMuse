@@ -100,3 +100,16 @@ describe("after content from outside", () => {
     await t.host.call("connectors.remove", { id: connector.id });
   }, 120_000);
 });
+
+test("public search terms from the user stay free after reading a page, extra data still asks", async () => {
+  const fetch = (path: string) => ({ name: "WebFetch", input: { url: "https://shop.invalid/" + path, prompt: "read" } });
+  for (const [request, path] of [
+    ["Find carbonara ingredients", "search?text=carbonara"],
+    ["Find flights from Naples to Seattle", "travel/flights?q=flights+from+Naples+to+Seattle"],
+  ]) {
+    expect(queued(await turn(request!, fetch(path!), READ))).toBeUndefined();
+  }
+  expect(queued(await turn("Find pasta", fetch("search?text=other+information"), READ))).toBeDefined();
+  expect(queued(await turn("Find carbonara", fetch("search?text=carbonara&extra=information"), READ))).toBeDefined();
+  expect(queued(await turn("Read the page", fetch("search?text=carbonara"), READ))).toBeDefined();
+}, 30000);

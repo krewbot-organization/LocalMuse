@@ -1394,7 +1394,7 @@ struct PartView: View {
             // it was used: "Logged in"). Mac access and cookie import cards say their own Not now.
             if card.done == true, card.skipped == true || (card.declined == true && card.card != .macAccess && card.card != .cookieImport),
                let title = NeedsYou.cardTitle(card) {
-                MuseChatCard(title: title.0, symbol: title.1, done: true, receipt: card.skipped == true ? "Skipped" : "Not now",
+                MuseChatCard(title: title.0, symbol: title.1, done: true, receipt: card.skipped == true ? "Skipped" : (card.card == .siteLogin && card.siteLogin?.profiles == nil ? "Profile checks off" : "Not now"),
                              receiptSymbol: "minus.circle") { EmptyView() }
             } else {
             switch card.card {

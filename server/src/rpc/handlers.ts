@@ -777,11 +777,16 @@ export function buildRouter(s: Services): RpcRouter {
     return { connection: await s.connections.disconnect(id) };
   });
   r.on("connectors.list", () => ({ connectors: s.connectors.list() }));
+  // An external result may arrive after dismissal, a worker stop, or another device's answer.
+  const currentConnectorCard = (id: string) => {
+    const current = findCard(s.chats, id, "connector_request");
+    return current.card.done ? undefined : current;
+  };
   r.on("connectors.add", async ({ messageId, ...p }, { device }) => {
     checkRequest(messageId, s.account.macAccount(device));
     const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
     const out = await s.connectors.add(p);
-    if (card) cardAdded(card, out.connector);
+    if (card) cardAdded(card.message.id, out.connector);
     return out;
   });
   r.on("connectors.signIn", ({ id }) => s.connectors.signIn(id));
@@ -811,7 +816,9 @@ export function buildRouter(s: Services): RpcRouter {
     }
   };
   s.connectors.onConnected(settleCards);
-  const cardAdded = (found: ReturnType<typeof findCard>, c: Connector) => {
+  const cardAdded = (id: string, c: Connector) => {
+    const found = currentConnectorCard(id);
+    if (!found) return;
     if (c.enabled && c.status === "ok") {
       completeCard(s.chats, found);
       tellCard(found, `The user connected ${c.name}; its tools are yours from your next turn. Carry on.`);
@@ -825,9 +832,10 @@ export function buildRouter(s: Services): RpcRouter {
     const card = messageId ? findCard(s.chats, messageId, "connector_request", { open: true }) : undefined;
     const out = await s.connectors.addAccount(id, values);
     if ("fields" in out) return { fields: out.fields };
-    if (card) {
-      card.card.connector = { ...card.card.connector!, accountId: out.accountId };
-      s.chats.updateMessage(card.message);
+    const current = card && currentConnectorCard(card.message.id);
+    if (current) {
+      current.card.connector = { ...current.card.connector!, accountId: out.accountId };
+      s.chats.updateMessage(current.message);
     }
     settleCards(out.connector);
     return { connector: out.connector, ...(out.authUrl ? { authUrl: out.authUrl } : {}) };
@@ -858,6 +866,7 @@ export function buildRouter(s: Services): RpcRouter {
     // A card that waited for the Composio sign-in names the app, not its toolkit: look it up now.
     if (viaSignIn && card?.card.connector?.action === "composio") {
       const hit = await s.connectors.findConnectApp(card.card.connector.name);
+      if (!currentConnectorCard(card.message.id)) throw RpcError.conflict("This request is closed.");
       if (!hit) {
         const c = card.card.connector;
         completeCard(s.chats, card, (x) => void (x.connector = { ...c, action: "unavailable" }));
@@ -870,7 +879,7 @@ export function buildRouter(s: Services): RpcRouter {
       ? await s.connectors.addConnectApp(id)
       : await s.connectors.addComposio({ toolkit: id, ...(values ? { values } : {}) });
     if ("fields" in out) return { fields: out.fields };
-    if (card) cardAdded(card, out.connector);
+    if (card) cardAdded(card.message.id, out.connector);
     return out;
   });
   r.on("apps.setUpComposio", async (_, { device }) => {
@@ -881,11 +890,15 @@ export function buildRouter(s: Services): RpcRouter {
   s.connectors.onComposioSignIn(() => {
     if (!s.connectors.composioSignedIn()) return;
     for (const found of s.chats.openCards("connector_request")) {
-      const c = found.card.connector;
-      if (c?.action !== "composio") continue;
+      const pending = found.card.connector;
+      if (pending?.action !== "composio") continue;
+      const messageId = found.message.id;
       void s.connectors
-        .findConnectApp(c.name)
+        .findConnectApp(pending.name)
         .then((hit) => {
+          const found = currentConnectorCard(messageId);
+          const c = found?.card.connector;
+          if (!found || c?.action !== "composio") return;
           if (!hit) {
             completeCard(s.chats, found, (card) => void (card.connector = { ...c, action: "unavailable" }));
             tellCard(found, `${c.name} isn't available through Composio. Carry on without it.`);
@@ -900,10 +913,11 @@ export function buildRouter(s: Services): RpcRouter {
           };
           s.chats.updateMessage(found.message);
           // Composio's logo for the app it found, once it's in (the card shows the plain tile until then).
-          void s.logos.fetch(composioLogo(hit.toolkit)).then((logoKey) => {
-            if (!logoKey || found.card.done || found.card.connector?.logoKey === logoKey) return;
-            found.card.connector = { ...found.card.connector!, logoKey };
-            s.chats.updateMessage(found.message);
+          return s.logos.fetch(composioLogo(hit.toolkit)).then((logoKey) => {
+            const latest = currentConnectorCard(messageId);
+            if (!logoKey || !latest || latest.card.connector?.logoKey === logoKey) return;
+            latest.card.connector = { ...latest.card.connector!, logoKey };
+            s.chats.updateMessage(latest.message);
           });
         })
         .catch(() => undefined); // Still waiting; the card's button looks it up again when tapped.
@@ -1042,7 +1056,7 @@ export function buildRouter(s: Services): RpcRouter {
     const card = messageId ? findCard(s.chats, messageId, "mac_access") : undefined;
     if (card && !card.card.done && card.card.access?.kind === "this-mac" && tools.length) {
       tellCard({ message: completeCard(s.chats, card) }, "The user let their Mac be used. Carry on.");
-    } else if (card && !card.card.done && MESSAGES_ON.every((t) => tools.includes(t))) {
+    } else if (card && !card.card.done && card.card.access?.kind === "messages" && MESSAGES_ON.every((t) => tools.includes(t))) {
       tellCard({ message: completeCard(s.chats, card) }, "The user turned on Messages. Carry on.");
     }
     return { ok: true as const };

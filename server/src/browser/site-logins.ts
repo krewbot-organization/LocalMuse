@@ -1,5 +1,5 @@
 // KrewBot's own browser, signed in where the user is (design §14, decisions of 2026-11-20 and 2026-11-22).
-// Before a site opens, KrewBot looks for the user's browser profiles signed in to it (cookie names only,
+// At a login request, KrewBot looks for the user's browser profiles signed in to it (cookie names only,
 // never values) and asks once per site: one profile signed in, a card proposes it; two or more, the user
 // picks. The answer is Allow (this time) or Always allow (this site from this profile, re-imported when the
 // site signs out). Where no profile is signed in, a bot-protected site's anonymous cookies are borrowed from
@@ -154,10 +154,6 @@ export interface SiteLoginsDeps {
 }
 
 export class SiteLogins {
-  /** The open card per chat and site ("" for the question about looking), so asking twice shows one card. */
-  private asked = new Map<string, string>();
-  /** Sites the user said "not now" to, per chat: not asked again in that chat. */
-  private declined = new Set<string>();
   /** The last cookie lists read per site (names only), for borrowing its cookies when no profile is signed in. */
   private lastListed = new Map<string, ProfileCookies[]>();
   /** Chats already told where a site's cookies came from (once per site per chat). */
@@ -165,31 +161,34 @@ export class SiteLogins {
 
   constructor(private readonly d: SiteLoginsDeps) {}
 
-  /**
-   * Before the agent opens a URL: nothing to do (undefined: open it), or what to tell the agent while a card
-   * asks the user. Best effort: anything that fails opens the page without logins.
-   */
-  async before(chatId: string, url: string): Promise<string | undefined> {
+  /** Public navigation only applies existing choices. Waiting for a login is a separate operation. */
+  async before(chatId: string, url: string, purpose: "navigate" | "login" = "navigate"): Promise<string | undefined> {
     if (!this.d.active()) return undefined;
     const site = siteOf(url);
-    if (!site || this.declined.has(`${chatId} ${site}`)) return undefined;
-    const waiting = this.openCard(chatId, site) ?? this.openCard(chatId, "") ?? this.openCard(chatId, BORROW);
-    if (waiting) return waiting.text;
+    if (!site || !this.d.chats.canAsk(chatId)) return undefined;
+    const b = this.d.settings.value.browser;
+    const always = b?.siteLogins?.[site];
+    const login = purpose === "login";
+    if (!login && !always && !b?.borrowFrom?.length) return undefined;
     try {
       // Already signed in in KrewBot's browser: its own session goes on (it keeps its own state).
       if (signedIn(site, await this.d.browsers.cookieNames(site), chromeNow(this.now()))) return undefined;
-      const b = this.d.settings.value.browser;
-      const always = b?.siteLogins?.[site];
       if (always) {
+        if (login) return undefined;
         const n = await this.importFrom(site, always);
         log.info("signed in from the user's browser (always allowed)", { site, browser: always.browser, cookies: n });
         return undefined;
       }
-      if (b?.discovery === false) return undefined;
-      if (b?.discovery !== true) return this.ask(chatId, "", { site });
-      const profiles = await this.discover(chatId, site);
+      const discovery = this.d.settings.value.browser?.discovery;
+      if (discovery === false) return undefined;
+      if (discovery !== true) return login ? this.ask(chatId, "", { site }) : undefined;
+      const profiles = await this.discover(chatId, site, login);
       if (!profiles) return undefined;
-      if (!profiles.length) return (await this.borrow(chatId, site)).wait;
+      if (!login) {
+        if (!profiles.length && this.d.settings.value.browser?.borrowFrom?.length) await this.borrow(chatId, site);
+        return undefined;
+      }
+      if (!profiles.length) return undefined;
       return this.ask(chatId, site, { site, profiles });
     } catch (err) {
       log.warn("couldn't bring a site's login over", { site, error: String(err).slice(0, 300) });
@@ -198,13 +197,13 @@ export class SiteLogins {
   }
 
   /** The profiles signed in to the site: from the Mac app, else read here. */
-  private async discover(chatId: string, site: string): Promise<SiteLoginProfile[] | undefined> {
+  private async discover(chatId: string, site: string, interactive = true): Promise<SiteLoginProfile[] | undefined> {
     let all: ProfileCookies[] | undefined;
     const onMac = this.d.mac.has("mac_cookie_profiles");
     if (onMac) {
       const r = await this.d.mac.call("mac_cookie_profiles", { site });
       if (r.needs === "full-disk-access") {
-        this.d.macAccess.offerProfileAccess(chatId);
+        if (interactive) this.d.macAccess.offerProfileAccess(chatId);
         return undefined;
       }
       if (r.isError) log.info("the Mac couldn't list its browser profiles", { why: r.text.slice(0, 200) });
@@ -217,6 +216,7 @@ export class SiteLogins {
     const found = signedInProfiles(site, all, chromeNow(this.now()));
     log.info("profiles signed in to a site", { site, count: found.length, listed: all.length, fromMac: fromMac?.length ?? "n/a" });
     if (!onMac || fromMac || all.length) return found;
+    if (!interactive || !this.d.chats.canAsk(chatId)) return undefined;
     const key = `unavailable ${chatId} ${site}`;
     if (!this.told.has(key) && this.d.chats.exists(chatId)) {
       this.told.add(key);
@@ -331,7 +331,6 @@ export class SiteLogins {
           (s) => void (s.browser = { ...s.browser, borrowFrom: ticked.map((x) => ({ browser: x.browser, profile: x.dir })) }),
         );
         const message = completeCard(this.d.chats, found, (c) => void (c.siteLogin!.borrowed = ticked.map((x) => x.name)));
-        this.asked.delete(`${message.chatId} ${BORROW}`);
         const r = ticked.length ? await this.borrow(message.chatId, info.site).catch(() => ({ imported: 0 })) : {};
         this.d.tellAgent(
           message.chatId,
@@ -347,10 +346,9 @@ export class SiteLogins {
       if (!info.profiles) {
         this.d.settings.update((s) => void (s.browser = { ...s.browser, discovery: true }));
         const message = completeCard(this.d.chats, found, (c) => void (c.siteLogin!.allowed = true));
-        this.asked.delete(`${message.chatId} `);
         this.d.tellAgent(
           message.chatId,
-          `The user lets KrewBot check which of their browser profiles are signed in to a site. Open ${info.site} again and carry on.`,
+          `The user lets KrewBot check profiles. Continue with browser_login on the open page for ${info.site}.`,
           this.d.chats.personOf(message.id),
           message.id,
         );
@@ -371,7 +369,6 @@ export class SiteLogins {
       const message = completeCard(this.d.chats, found, (c) => {
         Object.assign(c.siteLogin!, { chosen: chosen.name, imported, ...(p.always ? { always: true } : {}) });
       });
-      this.asked.delete(`${message.chatId} ${info.site}`);
       log.info("signed in from the user's browser", { site: info.site, browser: chosen.browser, cookies: imported, always: !!p.always });
       this.d.tellAgent(
         message.chatId,
@@ -392,30 +389,24 @@ export class SiteLogins {
     if (!info) return;
     if (info.borrow) {
       this.d.settings.update((s) => void (s.browser = { ...s.browser, borrowFrom: [] }));
-      this.asked.delete(`${message.chatId} ${BORROW}`);
     } else if (!info.profiles) {
       this.d.settings.update((s) => void (s.browser = { ...s.browser, discovery: false }));
-      this.asked.delete(`${message.chatId} `);
-    } else {
-      this.declined.add(`${message.chatId} ${info.site}`);
-      this.asked.delete(`${message.chatId} ${info.site}`);
     }
   }
 
-  private openCard(chatId: string, key: string): { text: string } | undefined {
-    const id = this.asked.get(`${chatId} ${key}`);
-    if (!id) return undefined;
-    const card = this.d.chats.getMessage(id).parts.find((p) => p.type === "card" && p.card === "site_login");
-    if (!card || card.type !== "card" || card.done) {
-      this.asked.delete(`${chatId} ${key}`);
-      return undefined;
-    }
-    return { text: this.waitText(card.siteLogin!) };
-  }
-
-  private ask(chatId: string, key: string, info: { site: string; profiles?: SiteLoginProfile[]; borrow?: true }): string {
-    const m = this.d.chats.addMessage(chatId, "system", [{ type: "card", card: "site_login", siteLogin: info }]);
-    this.asked.set(`${chatId} ${key}`, m.id);
+  /** Recheck after the asynchronous lookup. The transcript survives a restart. */
+  private ask(chatId: string, key: string, info: { site: string; profiles?: SiteLoginProfile[]; borrow?: true }): string | undefined {
+    if (!this.d.chats.canAsk(chatId)) return undefined;
+    const b = this.d.settings.value.browser;
+    if (key === "" ? b?.discovery !== undefined : b?.discovery !== true) return undefined;
+    if (key === BORROW ? b?.borrowFrom !== undefined : b?.siteLogins?.[info.site]) return undefined;
+    const existing = this.d.chats.cardsIn(chatId, ["site_login"]).findLast(({ card }) => {
+      const current = card.siteLogin;
+      return current && (current.borrow ? BORROW : current.profiles ? current.site : "") === key;
+    });
+    if (existing?.card.declined) return undefined;
+    if (existing && !existing.card.done) return this.waitText(existing.card.siteLogin!);
+    this.d.chats.addMessage(chatId, "system", [{ type: "card", card: "site_login", siteLogin: info }]);
     return this.waitText(info);
   }
 
@@ -424,7 +415,7 @@ export class SiteLogins {
     if (info.borrow)
       return `${site} hasn't been opened yet. It checks visitors for bots, so before opening it a card asks the user which of their browser profiles KrewBot may borrow sites' cookies from (never logins). Nothing was blocked. Stop here; you'll be told when to open it.`;
     return !info.profiles
-      ? `Before opening ${site}, the user is asked whether KrewBot may check which of their browser profiles are signed in to sites (it reads only which sites, never logins). Stop here; you'll be told when to open it.`
+      ? `The page needs a login. The user is asked whether KrewBot may check which of their browser profiles are signed in to sites (it reads only which sites, never logins). Stop here; you'll be told when to open it.`
       : `The user is signed in to ${site} in their own browser: a card asks whether to sign KrewBot's browser in from there. Stop here; you'll be told when to open it.`;
   }
 

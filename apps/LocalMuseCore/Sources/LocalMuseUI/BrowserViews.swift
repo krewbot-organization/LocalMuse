@@ -1170,7 +1170,7 @@ private struct PointerState {
     }
 }
 
-/// Before KrewBot's own browser opens a site the user is signed in to in their own browser (decisions of
+/// When a login is needed on a site the user is signed in to in their own browser (decisions of
 /// 2026-11-20): sign it in from there. One profile is proposed; several are listed, the most recently used
 /// first. Allow is this time; Always allow is this site from this profile (re-imported when it signs out).
 /// Without profiles: the one-time question whether KrewBot may check which profiles are signed in to sites.
@@ -1218,7 +1218,7 @@ struct SiteLoginCard: View {
                     Text("For every site, from now on. Change it in Settings (browser.borrowFrom).")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if checking {
-                    Text("I can check which browser profiles are signed in to \(info.site) and other sites I open in the future. I’ll ask before using a profile.")
+                    Text("When a login is needed, I can check your browser profiles for \(info.site) and other sites. I’ll remember your choice and ask before using a profile.")
                         .foregroundStyle(.secondary)
                     HStack {
                         Button("Allow") { answer(nil) }.buttonStyle(MusePrimaryButtonStyle()).disabled(busy || !session.isConnected)
@@ -1273,7 +1273,7 @@ struct SiteLoginCard: View {
     }
 
     private var notNow: some View {
-        DeclineCardButton(session: session, messageId: messageId, error: $error)
+        DeclineCardButton(session: session, messageId: messageId, error: $error, title: card.siteLogin?.profiles == nil ? "Don’t check" : "Not now")
             .buttonStyle(MuseSecondaryButtonStyle())
             .disabled(busy || !session.isConnected)
     }
