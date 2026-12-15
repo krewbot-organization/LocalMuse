@@ -72,7 +72,8 @@ test.skipIf(!fixture)(
       treeSha256: "a0d5f007fb372ae0dedb8df667f8cd228418165bea2c7813c928f1659a2ea58b",
       minApp: "1.0.0",
       maxContext: 131072,
-      slots: Number(process.env.KREWBOT_TEST_SLOTS ?? 2),
+      slots: 1,
+      slotsByMemory: [{ minMemoryGB: 96, slots: Number(process.env.KREWBOT_TEST_SLOTS ?? 2) }],
       minMemoryGB: 48,
       trustRemoteCode: true,
       pleOffload: true,
@@ -136,6 +137,7 @@ test.skipIf(!fixture)(
       expect(local.info().recommended).toBe(model.id);
       // Observe the real app boundary without opening a second connection to the engine.
       const handle = local.gate.handle.bind(local.gate);
+      const streams: { first: number; last: number; tokens: number }[] = [];
       let serial = 0;
       let started: (() => void) | undefined;
       let writing: (() => void) | undefined;
@@ -160,6 +162,8 @@ test.skipIf(!fixture)(
         const record = () => {
           if (recorded) return;
           recorded = true;
+          if (firstMs !== undefined && usage && typeof usage === "object" && "completion_tokens" in usage)
+            streams.push({ first: at + firstMs, last: at + last, tokens: Number(usage.completion_tokens) });
           console.log(JSON.stringify({ id, firstMs, visibleMs, toolMs, gap, doneMs: elapsed(), last, events, pauses, usage }));
         };
         const decoder = new TextDecoder();
@@ -209,7 +213,7 @@ test.skipIf(!fixture)(
       expect(target.omlx?.context).toBe(Number(process.env.KREWBOT_TEST_CONTEXT ?? 65536));
       console.log("ready", Math.round(performance.now() - start), target.omlx);
       expect(target.omlx?.id).toBe("weights");
-      expect(target.slots).toBe(model.slots);
+      expect(target.slots).toBe(model.slotsByMemory[0]!.slots);
       const disallowed = await local.gate.handle(
         new Request("http://localhost/v1/models/weights/unload", { method: "POST", body: "{}" }),
         "/v1/models/weights/unload",
@@ -384,6 +388,24 @@ test.skipIf(!fixture)(
       }
       await probe(t.mainChatId, "first", "Reply only with the word Ready. Do not use any tools.");
       const other = (await t.host.call("chats.create", { title: "Second" })).chat.id;
+      if (process.env.KREWBOT_TEST_PAIRS === "1") {
+        await probe(other, "prime", "Reply only with Ready.");
+        for (let round = 0; round < 3; round++) {
+          const prompts = ["kitchen", "garden"].map(
+            (topic) => `Write an uninterrupted numbered list of 120 ${topic} items for collection ${round}. One item per line. No tools.`,
+          );
+          streams.length = 0;
+          const begin = performance.now();
+          await Promise.all([t.mainChatId, other].map((chat, i) => probe(chat, `pair-${round}-${i}`, prompts[i]!)));
+          const ms = Math.round(performance.now() - begin);
+          expect(streams).toHaveLength(2);
+          const overlapMs = Math.max(0, Math.round(Math.min(...streams.map((s) => s.last)) - Math.max(...streams.map((s) => s.first))));
+          const tokens = streams.reduce((sum, s) => sum + s.tokens, 0);
+          console.log(JSON.stringify({ round, ms, overlapMs, tokens, tokensPerSecond: (1000 * tokens) / ms }));
+          expect(streams.every((s) => s.tokens > 100)).toBe(true);
+        }
+        return;
+      }
       if (process.env.KREWBOT_TEST_FAILURE === "1") {
         expect(target.slots).toBe(2);
         const pidFile = join(dir, "llama-server.pid");

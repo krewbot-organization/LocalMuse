@@ -267,6 +267,17 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
   if (!int(o.sizeBytes, 1, 2 ** 45)) return { problem: "sizeBytes: a whole number of bytes" };
   if (!int(o.minMemoryGB, 8, 4096)) return { problem: "minMemoryGB: a whole number of GB" };
   if (!int(o.slots, 1, 8)) return { problem: "slots: 1 to 8" };
+  const slotsByMemory: LocalModelSpec["slotsByMemory"] = [];
+  if (o.slotsByMemory !== undefined) {
+    if (!omlx || !Array.isArray(o.slotsByMemory) || !o.slotsByMemory.length || o.slotsByMemory.length > 8)
+      return { problem: "slotsByMemory: 1 to 8 oMLX tiers" };
+    for (const tier of o.slotsByMemory as Array<Record<string, unknown>>) {
+      if (!tier || !int(tier.minMemoryGB, (o.minMemoryGB as number) + 1, 4096) || !int(tier.slots, 1, 8))
+        return { problem: "slotsByMemory: expected a higher memory tier and 1 to 8 slots" };
+      if (slotsByMemory.some((t) => t.minMemoryGB === tier.minMemoryGB)) return { problem: "slotsByMemory: duplicate memory tier" };
+      slotsByMemory.push({ minMemoryGB: tier.minMemoryGB as number, slots: tier.slots as number });
+    }
+  }
   // lamq serves one request at a time with our flags (its prompt snapshots and q8_0 cache turn its batching off).
   if (o.engine === "lamq" && o.slots !== 1) return { problem: "slots: 1 for a lamq model (it serves one request at a time)" };
   if (o.bytesPerToken !== undefined && !int(o.bytesPerToken, 1000, 10_000_000))
@@ -308,6 +319,7 @@ export function parseModel(e: unknown): { model: LocalModelSpec } | { problem: s
       sizeBytes: o.sizeBytes as number,
       minMemoryGB: o.minMemoryGB as number,
       slots: o.slots as number,
+      ...(slotsByMemory.length ? { slotsByMemory } : {}),
       ...(o.bytesPerToken !== undefined ? { bytesPerToken: o.bytesPerToken as number } : {}),
       ...(o.note ? { note: o.note } : {}),
       ...(o.reasoning ? { reasoning: "off" as const } : {}),

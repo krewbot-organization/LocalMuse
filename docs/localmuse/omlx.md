@@ -31,7 +31,9 @@ Start Fresh clears the prior snapshot, so the first turn reads current memory an
 
 The chat reports `modelWait` during queueing, prompt reads and recovery. Devices reload visible transcripts on reconnect and send `chats.markRead` with the last displayed message ID in `through`. The server accepts older requests without this field and ignores stale boundaries.
 
-Set two slots only on a model entry qualified for that memory and context budget. Both slots share a process and the same restart limit. If a restart is refused, both waiting calls receive the failure. An unexpected idle exit can trigger one automatic reload in ten minutes under the same preload conditions. Intentional stops never trigger crash recovery. KrewBot gives people priority over background prefill. A request can retry once after a transport failure during prompt processing, including after HTTP headers. A partial event, generated content, reasoning or tool output blocks that replay. If an answer breaks off, KrewBot preserves the partial reply, marks it incomplete and stops OpenCode from replaying it. A disconnect after the finish frame can lose usage statistics but cannot replay the answer. The next user turn can proceed normally.
+The signed model entry supplies the exact slot count for Recommended and Advanced. A single model archive can have a base `slots` value and optional `slotsByMemory` overrides. For example, `"slots": 1, "slotsByMemory": [{"minMemoryGB": 96, "slots": 2}]` selects two on Macs with at least 96 GB. The largest matching minimum wins. The fit check budgets the entire context for every selected slot. If that configuration exceeds the GPU budget, Recommended tries its next compatible pick and Advanced disables the oversized context. Older builds ignore the optional field, so keep the base value safe and set `minApp` appropriately.
+
+Prefer two slots where the tested model, memory and context support them. The gate reserves one for a person when scheduling background generation. Two visible conversations can still use both. The slots share a process and the same restart limit. If a restart is refused, both waiting calls receive the failure. An unexpected idle exit can trigger one automatic reload in ten minutes under the same preload conditions. Intentional stops never trigger crash recovery. KrewBot gives people priority over background prefill. A request can retry once after a transport failure during prompt processing, including after HTTP headers. A partial event, generated content, reasoning or tool output blocks that replay. If an answer breaks off, KrewBot preserves the partial reply, marks it incomplete and stops OpenCode from replaying it. A disconnect after the finish frame can lose usage statistics but cannot replay the answer. The next user turn can proceed normally.
 
 Stop removes a queued request before the model can read it. Cancelling during startup releases the caller while the shared load continues. A chat being deleted rejects new sends while other streams drain. Removing the chat also removes its memory snapshot and its workers’ snapshots. Invalid delete requests leave the engine and shared cache alone. A two-read warm-up only succeeds if both reads return valid model responses.
 
@@ -66,9 +68,12 @@ for window in 65536 131072; do
   done
 done
 for slots in 1 2; do
+  KREWBOT_TEST_PAIRS=1 KREWBOT_TEST_SLOTS=$slots bun test test/e2e/omlx-app.test.ts || exit 1
   KREWBOT_TEST_BACKGROUND=1 KREWBOT_TEST_SLOTS=$slots bun test test/e2e/omlx-app.test.ts || exit 1
 done
 ```
+
+The paired test warms two chats and sends three pairs of sustained requests. It reports combined completion tokens divided by elapsed time from sending both requests until both replies finish. Overlap measures the intersection of the streams from first to last delta, including reasoning. Compare queue stages and time to first visible text separately. Overlap at the app boundary cannot establish how the runtime groups individual GPU operations.
 
 To isolate engine warm-up, run `KREWBOT_TEST_TIMING=1 bun test test/e2e/omlx-app.test.ts` with the same fixture in a fresh app home. Four new chats each make a short request followed by a list request. Three hidden turns then vary the start of the system prompt. Check the returned cached token counts before interpreting the latter as fresh prompts. The stream records gaps of 100 ms or more between content, reasoning or tool deltas. A delta can carry several tokens. The final delay is the difference between `doneMs` and `last`.
 

@@ -19,7 +19,7 @@ import {
   verifyManifest,
 } from "../../src/runtime/local/manifest.ts";
 import { LocalModel, tooBig, withdrawn } from "../../src/runtime/local/local-model.ts";
-import { BYTES_PER_TOKEN, fits, gpuLimit, totalBytes, type LocalModelSpec } from "../../src/runtime/local/models.ts";
+import { BYTES_PER_TOKEN, fits, slotsFor, gpuLimit, totalBytes, type LocalModelSpec } from "../../src/runtime/local/models.ts";
 
 const GB = 2 ** 30;
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -1074,4 +1074,31 @@ describe("a published list can't be replayed, swapped or used to download unaske
     }
     expect(waits).toEqual([RETRY_MS, 2 * RETRY_MS, 4 * RETRY_MS, 8 * RETRY_MS, RETRY_MAX_MS, RETRY_MAX_MS, REFRESH_MS]);
   });
+});
+
+test("signed oMLX tiers select exact slot counts and reject a context that doesn't fit", () => {
+  const q = model("q", { engine: "omlx", file: "q.tar", slots: 1, bytesPerToken: 1000 });
+  const tiers = [
+    { minMemoryGB: 96, slots: 3 },
+    { minMemoryGB: 64, slots: 2 },
+  ];
+  const parse = (slotsByMemory: unknown) => parseManifest({ schema: 1, models: [{ ...q, slotsByMemory }], tiers: [] }, "1.2.30");
+  const m = parse(tiers).list!.models[0]!;
+  const hw = { appleSilicon: true, macOS: "15.4", memoryGB: 64, gpuLimitBytes: 1000 + 65536 * 1000 };
+  expect(slotsFor(m, { memoryGB: 48 })).toBe(1);
+  expect(slotsFor(m, hw)).toBe(2);
+  expect(slotsFor(m, { memoryGB: 128 })).toBe(3);
+  expect(slotsFor(q, hw)).toBe(1);
+  expect(fits(m, hw, 32768)).toBe(true);
+  expect(fits(m, hw, 65536)).toBe(false);
+  expect(fits(m, { ...hw, memoryGB: 48 }, 65536)).toBe(true);
+  expect(fits(m, { ...hw, macOS: "14.7" }, 32768)).toBe(false);
+  for (const bad of [
+    [],
+    [tiers[0], tiers[0]],
+    [{ minMemoryGB: 32, slots: 2 }],
+    [{ minMemoryGB: 64, slots: 0 }],
+    [{ minMemoryGB: 64, slots: 9 }],
+  ])
+    expect(parse(bad).problems).toHaveLength(1);
 });

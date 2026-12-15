@@ -17,7 +17,7 @@ assert os.environ["HF_HUB_OFFLINE"] == "1"
 assert "KREWBOT_UPDATE_CHANNEL" not in os.environ
 assert os.environ["OMLX_API_KEY"] not in sys.argv
 assert sys.flags.isolated and sys.flags.dont_write_bytecode
-assert arg("--max-concurrent-requests") == "2"
+assert arg("--max-concurrent-requests") in {"1", "2"}
 assert "--no-hf-cache" in sys.argv and "--headless" in sys.argv
 settings = json.loads((base / "model_settings.json").read_text())["models"]["weights"]
 assert settings["trust_remote_code"] and settings["max_context_window"] == 65536
@@ -26,6 +26,7 @@ assert (weights / "tokenizer.py").read_text() == "reviewed"
 assert not (weights / "extra.py").exists()
 cache = Path(arg("--paged-ssd-cache-dir"))
 cache.mkdir(exist_ok=True)
+(cache / "concurrency").write_text(arg("--max-concurrent-requests"))
 
 
 class Service(BaseHTTPRequestHandler):

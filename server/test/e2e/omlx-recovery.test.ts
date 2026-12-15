@@ -8,7 +8,7 @@ import { startTestServer, textOf, type TestServer } from "../support/harness.ts"
 
 const withPython = test.skipIf(!existsSync("/usr/bin/python3"));
 
-async function fixture() {
+async function fixture(oneWindow = false) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   let manifest = JSON.stringify({ schema: 1, serial: 1, channel: "dev", models: [], tiers: [] });
   const files = Bun.serve({
@@ -29,7 +29,7 @@ async function fixture() {
       configureModel: false,
       sandbox: false,
       localModel: {
-        hardware: { appleSilicon: true, macOS: "15.0", memoryGB: 64, gpuLimitBytes: 48 * 2 ** 30 },
+        hardware: { appleSilicon: true, macOS: "15.0", memoryGB: 64, gpuLimitBytes: (oneWindow ? 2 : 48) * 2 ** 30 },
         omlxBinary: join(runtime, "omlx"),
         manifestKey: Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url").toString("base64"),
       },
@@ -67,7 +67,8 @@ async function fixture() {
         ]),
       ),
       minApp: "1.0.0",
-      slots: 2,
+      slots: 1,
+      slotsByMemory: [{ minMemoryGB: oneWindow ? 96 : 64, slots: 2 }],
       minMemoryGB: 48,
       trustRemoteCode: true,
     };
@@ -88,6 +89,8 @@ async function fixture() {
     await t.host.call("settings.setModel", { provider: "mac-local" });
     const target = await local.ready();
     expect(target.omlx?.id).toBe("weights");
+    expect(readFileSync(join(dir, "slots", "omlx", "cache", "concurrency"), "utf8")).toBe(String(target.slots));
+    expect(target.slots).toBe(oneWindow ? 1 : 2);
     expect(existsSync(join(dest, "extra.py"))).toBe(false);
     expect(local.info().contexts?.find((c) => c.tokens === 131072)?.fits).toBe(false);
     return {
@@ -105,6 +108,9 @@ async function fixture() {
         await t.stop();
         t = await start();
         return t;
+      },
+      setSlots: (slots: number, serial: number) => {
+        manifest = JSON.stringify({ ...list, serial, models: [{ ...model, slotsByMemory: [{ minMemoryGB: 64, slots }] }] });
       },
       revoke: () => {
         manifest = JSON.stringify({ ...list, serial: 3, revoked: [model.sha256] });
@@ -526,4 +532,35 @@ exercise("a failed startup warmup cannot leave a dead engine marked ready", asyn
   await waitFor(() => !local["loaded"] || local.info().state === "error");
   expect(local.info().state).not.toBe("ready");
   expect(textOf(await t.ask(side, "continue"))).toBe("Recovered.");
+});
+
+withPython("one 64K window fits in the GPU budget and the gate and oMLX agree on one slot", async () => {
+  const f = await fixture(true);
+  try {
+    expect(f.local.info().recommended).toBe(f.model.id);
+    expect(f.model.slots).toBe(1);
+    expect(f.target.slots).toBe(1);
+  } finally {
+    await f.stop();
+  }
+});
+
+withPython("a signed slot update applies to the installed model in Recommended and Advanced", async () => {
+  const f = await fixture();
+  try {
+    expect(f.target.slots).toBe(2);
+    const count = join(f.dir, "slots", "omlx", "cache", "concurrency");
+    f.setSlots(1, 3);
+    await f.local.refreshList();
+    expect((await f.local.ready()).slots).toBe(1);
+    expect(readFileSync(count, "utf8")).toBe("1");
+    await f.t.host.call("settings.setModel", { provider: "mac-local", model: f.model.id });
+    f.setSlots(2, 4);
+    await f.local.refreshList();
+    expect((await f.local.ready()).slots).toBe(2);
+    expect(readFileSync(count, "utf8")).toBe("2");
+    expect(f.local.info().mode).toBe("advanced");
+  } finally {
+    await f.stop();
+  }
 });

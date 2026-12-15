@@ -20,6 +20,8 @@ export interface LocalModelSpec {
   minMemoryGB: number;
   /** Conversations the engine keeps at once (llama-server's slots, ds4-server's batched sessions). */
   slots: number;
+  /** Signed oMLX overrides. Each tier specifies an exact count for this artifact. */
+  slotsByMemory?: { minMemoryGB: number; slots: number }[];
   /** Memory per token of context (KV cache and compute buffers); BYTES_PER_TOKEN when not given. */
   bytesPerToken?: number;
   note?: string;
@@ -410,13 +412,22 @@ export function recommended(list: ModelList, hw: Hardware): Recommendation | und
   return model && { model, context: DEFAULT_CONTEXT };
 }
 
+/** Resolve the signed count without changing the model record checked at launch. */
+export function slotsFor(m: LocalModelSpec, hw: Pick<Hardware, "memoryGB">) {
+  let selected: NonNullable<LocalModelSpec["slotsByMemory"]>[number] | undefined;
+  for (const tier of m.slotsByMemory ?? []) {
+    if (tier.minMemoryGB <= hw.memoryGB && (!selected || tier.minMemoryGB > selected.minMemoryGB)) selected = tier;
+  }
+  return selected?.slots ?? m.slots;
+}
+
 /**
  * A model can be picked only when its weights (every part) and its context (each slot's) fit the GPU's limit: a
  * bigger one swaps and freezes the Mac.
  */
 export const fits = (m: LocalModelSpec, hw: Hardware, context: number = DEFAULT_CONTEXT) =>
   (m.engine !== "omlx" || (omlxTarget(hw) !== undefined && hw.memoryGB >= m.minMemoryGB && context <= (m.maxContext ?? 65536))) &&
-  gpuBytes(m) + context * m.slots * ((m.bytesPerToken ?? BYTES_PER_TOKEN) + draftBytesPerToken(m)) <= hw.gpuLimitBytes;
+  gpuBytes(m) + context * slotsFor(m, hw) * ((m.bytesPerToken ?? BYTES_PER_TOKEN) + draftBytesPerToken(m)) <= hw.gpuLimitBytes;
 /** The draft's KV cache per token, at its cache type: it holds as many tokens as the model's context. */
 const draftBytesPerToken = (m: LocalModelSpec) =>
   m.draft ? Math.ceil(m.draft.bytesPerToken * CACHE_TYPES[m.settings?.draftCacheType ?? "f16"]) : 0;

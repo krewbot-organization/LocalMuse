@@ -282,7 +282,7 @@ export class LocalGate {
       for (;;) {
         target = await this.waitForModel(req.signal);
         this.use(target);
-        if (this.freeSlot(session) === undefined || this.queue.length || this.held || (!first && this.people)) stage("queued");
+        if (this.freeSlot(session) === undefined || this.queue.length || this.held || (!first && this.deferBackground())) stage("queued");
         slot = await this.acquire(first, session, resumed, req.signal);
         released = false;
         // Another model or context loaded while it waited: that one's ready() instead of a stopped llama-server.
@@ -580,7 +580,7 @@ export class LocalGate {
   private acquire(first: boolean, session: string | undefined, resumed = false, signal?: AbortSignal): Promise<number> {
     signal?.throwIfAborted();
     const free = this.freeSlot(session);
-    if (free !== undefined && !this.queue.length && !this.held && (first || this.people === 0)) {
+    if (free !== undefined && !this.queue.length && !this.held && (first || !this.deferBackground())) {
       this.slots[free]!.busy = true;
       return Promise.resolve(free);
     }
@@ -632,10 +632,15 @@ export class LocalGate {
     this.next();
   }
 
+  private deferBackground() {
+    // Two hidden generations cannot yield once writing. Keep one slot available for a person.
+    return this.people > 0 || (!!this.target?.omlx && this.slots.length > 1 && this.slots.filter((s) => !s.busy).length <= 1);
+  }
+
   private next() {
     if (this.held) return;
     // The engine reads one prompt at a time: a background call reading now would hold a person's call up (D87).
-    if (this.queue[0] && !this.queue[0].first && this.people > 0) return;
+    if (this.queue[0] && !this.queue[0].first && this.deferBackground()) return;
     const free = this.freeSlot(this.queue[0]?.session);
     if (free === undefined || !this.queue.length) return;
     this.slots[free]!.busy = true;

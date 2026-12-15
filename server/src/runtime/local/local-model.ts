@@ -41,6 +41,7 @@ import {
   omlxTarget,
   placed,
   recommended,
+  slotsFor,
   totalBytes,
   unavailableReason,
   type Hardware,
@@ -782,13 +783,15 @@ export class LocalModel {
     if (
       this.loaded &&
       this.loaded.spec.id === m?.id &&
+      this.loaded.target.slots === slotsFor(m, this.hw) &&
+      !this.revoked(this.loaded.spec) &&
       this.loaded.context === this.d.context() &&
       this.loaded.stable === stable &&
       !this.readingStart
     )
       return Promise.resolve(this.loaded.target);
     // Another model or context than the one being got ready: that one's download or load stops first.
-    const key = `${m?.id}@${this.d.context()}@${stable}`;
+    const key = `${m?.id}@${m && slotsFor(m, this.hw)}@${this.d.context()}@${stable}`;
     if (this.pending?.key !== key || this.pending.abort.signal.aborted) {
       const before = this.pending;
       before?.abort.abort();
@@ -854,7 +857,14 @@ export class LocalModel {
       throw new Error(this.error);
     }
     const old = this.loaded;
-    if (old && (old.spec.id !== m.id || old.context !== context || old.stable !== (this.d.stableStart?.() ?? false))) {
+    if (
+      old &&
+      (old.spec.id !== m.id ||
+        old.target.slots !== slotsFor(m, this.hw) ||
+        this.revoked(old.spec) ||
+        old.context !== context ||
+        old.stable !== (this.d.stableStart?.() ?? false))
+    ) {
       // Another model or context: a reply being written on the old one ends first (new calls wait), then
       // llama-server starts again, without the old one's slot caches.
       this.gate.hold(true);
@@ -925,10 +935,12 @@ export class LocalModel {
       const file = tree.value ?? (omlx || lamq ? await unpackModel(this.dir, m, signal) : this.file(m));
       signal.throwIfAborted();
       if (this.revoked(m)) throw new WordsError(withdrawn(m.name));
+      const slots = slotsFor(m, this.hw);
+      const launch = slots === m.slots ? m : { ...m, slots };
       const llama = await startLlama({
         signal,
         binary,
-        model: m,
+        model: launch,
         context,
         file,
         slotsDir: join(this.dir, "slots"),
@@ -947,9 +959,9 @@ export class LocalModel {
       const target = {
         url: llama.url,
         key: llama.key,
-        slots: m.slots,
+        slots,
         ...(m.engine === "ds4" ? { ds4: ds4Fields(m) } : {}),
-        ...(shared ? { start: startName(m, context, template) } : {}),
+        ...(shared ? { start: startName(launch, context, template) } : {}),
         ...(omlx ? { omlx: { id: basename(file), publicId: m.id, context } } : {}),
         ...(lamq ? { lamq: true as const } : {}),
         ...(m.vision ? { vision: true } : {}),
