@@ -15,16 +15,36 @@ final class MacUITests: XCTestCase {
         app = try launchApp()
     }
 
+    func testUsagePrivacyOnboarding() throws {
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_USAGE"] = UUID().uuidString
+        app.launch()
+        guard app.buttons["firstrun.skipName"].waitForExistence(timeout: 12) else {
+            throw XCTSkip("Use a seeded first-run server")
+        }
+        app.buttons["firstrun.skipName"].click()
+        let usage = app.buttons["firstrun.clientUsage"]
+        let chats = app.buttons["firstrun.share"]
+        XCTAssertTrue(usage.waitForExistence(timeout: 10))
+        XCTAssertEqual(usage.value as? String, "On")
+        attachSettled(app.windows.firstMatch, "usage-defaults")
+        XCTAssertEqual(chats.value as? String, "Off")
+        usage.click()
+        XCTAssertEqual(usage.value as? String, "Off")
+        XCTAssertEqual(chats.value as? String, "Off")
+        chats.click()
+        XCTAssertEqual(chats.value as? String, "On")
+        XCTAssertEqual(usage.value as? String, "Off")
+        attachSettled(app.windows.firstMatch, "independent-sharing")
+    }
+
     func testUsagePrivacy() {
         app.terminate()
         app.launchEnvironment["KREWBOT_UI_TEST_USAGE"] = UUID().uuidString
         app.launch()
-        XCTAssertTrue(app.staticTexts["App usage privacy"].waitForExistence(timeout: 20))
-        attachSettled(app.windows.firstMatch, "usage-notice")
-        app.buttons["Turn off"].firstMatch.click()
-        app.waitUntilGone("App usage privacy")
         open("Settings")
         settingsCategory("privacy")
+        XCTAssertFalse(app.staticTexts["App usage privacy"].exists)
         let toggle = app.descendants(matching: .any)["privacy.clientUsage"].firstMatch
         for _ in 0..<8 {
             if toggle.exists && toggle.isHittable { break }
@@ -39,8 +59,6 @@ final class MacUITests: XCTestCase {
             let check = XCTNSPredicateExpectation(predicate: state, object: toggle)
             XCTAssertEqual(XCTWaiter.wait(for: [check], timeout: 5), .completed)
         }
-        assertSharing(false)
-        toggle.click()
         assertSharing(true)
         attachSettled(app.windows.firstMatch, "usage-on")
         toggle.click()

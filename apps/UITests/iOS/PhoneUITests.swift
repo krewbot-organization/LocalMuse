@@ -10,27 +10,47 @@ final class PhoneUITests: XCTestCase {
         app = try launchApp(asPhone: name.contains("testUsagePrivacy"))
     }
 
+    func testUsagePrivacyOnboarding() throws {
+        app.terminate()
+        app.launchEnvironment["KREWBOT_UI_TEST_USAGE"] = UUID().uuidString
+        app.launch()
+        guard app.buttons["firstrun.skipName"].waitForExistence(timeout: 12) else {
+            throw XCTSkip("Use a seeded first-run server")
+        }
+        app.buttons["firstrun.skipName"].tap()
+        let usage = app.buttons["firstrun.clientUsage"]
+        let chats = app.buttons["firstrun.share"]
+        XCTAssertTrue(usage.waitForExistence(timeout: 10))
+        XCTAssertEqual(usage.value as? String, "On")
+        attachSettled(app, "usage-defaults")
+        XCTAssertEqual(chats.value as? String, "Off")
+        usage.tap()
+        XCTAssertEqual(usage.value as? String, "Off")
+        XCTAssertEqual(chats.value as? String, "Off")
+        chats.tap()
+        XCTAssertEqual(chats.value as? String, "On")
+        XCTAssertEqual(usage.value as? String, "Off")
+        attachSettled(app, "independent-sharing")
+    }
+
     func testUsagePrivacy() {
         app.terminate()
         app.launchEnvironment["KREWBOT_UI_TEST_USAGE"] = UUID().uuidString
         app.launch()
-        XCTAssertTrue(app.staticTexts["App usage privacy"].waitForExistence(timeout: 20))
-        attachSettled(app, "usage-notice")
-        app.buttons["Turn off"].firstMatch.tap()
-        app.waitUntilGone("App usage privacy")
         app.phoneSettings()
         settingsCategory("privacy")
+        XCTAssertFalse(app.staticTexts["App usage privacy"].exists)
         let toggle = app.descendants(matching: .any)["privacy.clientUsage"].firstMatch
         for _ in 0..<8 {
             if toggle.exists && toggle.isHittable { break }
             app.swipeUp()
         }
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        attachSettled(app, "usage-off")
+        attachSettled(app, "usage-default")
         let before = String(describing: toggle.value)
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         XCTAssertNotEqual(String(describing: toggle.value), before)
-        attachSettled(app, "usage-on")
+        attachSettled(app, "usage-off")
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
     }
 

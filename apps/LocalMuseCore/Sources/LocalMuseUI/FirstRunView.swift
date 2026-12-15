@@ -55,6 +55,7 @@ public struct FirstRunView: View {
     @State private var extra: ModelProvider?
     /// Sharing conversations with the KrewBot team: opt in, unticked (decisions of 2026-11-19). Saved with the choice.
     @State private var share = false
+    @AppStorage(ClientUsage.preference, store: ClientUsage.preferences) private var reportUsage = true
     /// "Run on this Mac": not on a hosted assistant or a container, nor with a server from before it.
     private var local: LocalModelInfo? {
         LocalModelInfo.offers(.macLocal, in: session.info) && !session.isHosted ? session.info?.localModel : nil
@@ -140,7 +141,7 @@ public struct FirstRunView: View {
                     }
                     .frame(maxWidth: 360)
                 case .choose:
-                    // One card of choices, the share switch in it (read when a choice is made).
+                    // One card of choices, separate device usage and conversation controls.
                     VStack(spacing: 0) {
                         choiceRow("Use free models", "No account or subscription needed.", id: "firstrun.opencode-free",
                                   note: ModelProvider.freeModelsNote) {
@@ -159,7 +160,16 @@ public struct FirstRunView: View {
                             .opacity(local.available ? 1 : 0.5)
                         }
                         Divider()
-                        ShareCheckbox(on: $share).padding(14)
+                        ShareCheckbox(on: $share, title: "Share my conversations to help improve KrewBot",
+                                      detail: "Sent to the KrewBot team with secrets and personal details like names, emails and phone numbers hidden. You can change this any time in Settings.")
+                            .accessibilityIdentifier("firstrun.share")
+                            .padding(14)
+                        Divider()
+                        ShareCheckbox(on: Binding(get: { reportUsage }, set: { ClientUsage.shared.setEnabled($0) }),
+                                      title: "Share app usage on this device",
+                                      detail: "A random ID links daily activity totals and hardware details. No chat content or account IDs. Change this anytime in Privacy & Security.")
+                            .accessibilityIdentifier("firstrun.clientUsage")
+                            .padding(14)
                     }
                     .background(MuseTheme.surface, in: RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: MuseTheme.radius, style: .continuous).strokeBorder(MuseTheme.line))
@@ -623,9 +633,11 @@ private struct MoreOptions: View {
     }
 }
 
-/// "Share my conversations…", unticked: a checkbox on both devices (iOS has no checkbox control).
+/// Independent choices. Only the device usage preference takes effect immediately.
 private struct ShareCheckbox: View {
     @Binding var on: Bool
+    let title: String
+    let detail: String
 
     var body: some View {
         Button { on.toggle() } label: {
@@ -634,9 +646,9 @@ private struct ShareCheckbox: View {
                     .font(.title3)
                     .foregroundStyle(on ? MuseTheme.accent : Color.secondary)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Share my conversations to help improve KrewBot").font(.callout.weight(.medium))
+                    Text(title).font(.callout.weight(.medium))
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Sent to the KrewBot team with secrets and personal details like names, emails and phone numbers hidden. You can change this any time in Settings.")
+                    Text(detail)
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -646,7 +658,7 @@ private struct ShareCheckbox: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("firstrun.share")
+        .accessibilityValue(on ? "On" : "Off")
     }
 }
 
