@@ -118,7 +118,12 @@ export class ClaudeEngine implements ModelRuntime {
       live = undefined;
     }
     if (!live) {
-      live = new Live(this, req, key, await this.options(req));
+      const options = await this.options(req);
+      if (req.signal.aborted) {
+        req.live?.closed();
+        return { ok: false, cancelled: true, error: "Cancelled" };
+      }
+      live = new Live(this, req, key, options);
       if (req.live) this.lives.set(req.chatId, live);
     }
     return live.turn(req, sink);
@@ -429,7 +434,7 @@ class Live {
   private last: Turn;
   private queue: SDKUserMessage[] = [];
   private wake: (() => void) | undefined;
-  private ending = false;
+  private state: "open" | "closing" | "finished" = "open";
   private replaced = false;
   private idle: ReturnType<typeof setTimeout> | undefined;
   private pid: number | undefined;
@@ -530,6 +535,8 @@ class Live {
       const outcome = await this.track(w, req);
       if (req.live?.wake || req.signal.aborted) return outcome;
     } else if (req.live?.wake) return { ok: true, empty: true };
+    // A held reply may have ended by retiring this process while we waited.
+    if (this.closing) return { ok: false, cancelled: false, unsent: true, error: "Claude Code closed before receiving the message" };
     const t = new Turn(req, sink);
     this.cur = this.last = t;
     const onAbort = () => this.stop(t);
@@ -587,30 +594,30 @@ class Live {
 
   /** With nothing left to do, wait `idleMs` and close (not while workers run). */
   private maybeIdle() {
-    if (this.cur || this.busy || this.ending) return;
+    if (this.cur || this.busy || this.closing) return;
     clearTimeout(this.idle);
     if (this.idleMs > 0) this.idle = setTimeout(() => this.close(), this.idleMs);
     else this.close();
   }
 
   get closing(): boolean {
-    return this.ending;
+    return this.state !== "open";
   }
 
   /** Ends the process once it has nothing to do (`replaced`: a new one takes over the chat). */
   close(replaced = false) {
     this.replaced ||= replaced;
-    if (this.ending) return;
-    this.ending = true;
+    if (this.closing) return;
+    this.state = "closing";
     clearTimeout(this.idle);
     this.wake?.();
-    setTimeout(() => this.abort.abort(), STOP_GRACE_MS).unref?.();
+    setTimeout(() => this.forceClose(), STOP_GRACE_MS).unref?.();
   }
 
   private async *input(): AsyncIterable<SDKUserMessage> {
     while (true) {
       while (this.queue.length) yield this.queue.shift()!;
-      if (this.ending) return;
+      if (this.closing) return;
       await new Promise<void>((r) => (this.wake = r));
     }
   }
@@ -625,13 +632,28 @@ class Live {
     t.cancelled = true;
     for (const [id, r] of this.runs) if (r.main) this.endRun(id);
     this.q.interrupt().catch(() => {});
-    setTimeout(() => this.cur === t && this.abort.abort(), STOP_GRACE_MS).unref?.();
+    setTimeout(() => this.cur === t && this.forceClose(), STOP_GRACE_MS).unref?.();
+  }
+
+  // A stalled output stream may never deliver a result or EOF, even after abort.
+  // Stop the SDK and settle the same turn locally so the chat can drain.
+  private forceClose() {
+    if (this.state === "finished") return;
+    this.abort.abort();
+    try {
+      this.q.close();
+    } catch (error) {
+      log.warn("Claude query failed to close", { error: String(error) });
+    } finally {
+      this.finish();
+    }
   }
 
   private async loop() {
     let failure: string | undefined;
     try {
       for await (const m of this.q as AsyncIterable<SDKMessage>) {
+        if (this.state === "finished") return;
         if ((m.type === "system" && m.subtype === "init") || m.type === "result") this.sessionId = m.session_id;
         if (m.type === "system") this.tasks(m);
         // A worker's own messages go to its transcript; any other subagent's aren't shown.
@@ -661,7 +683,13 @@ class Live {
       const why = this.stderrTail.trim().split("\n").at(-1);
       failure = why && !message.includes(why) ? `${message}: ${why}` : message;
     }
-    this.ending = true;
+    this.finish(failure);
+  }
+
+  private finish(failure?: string) {
+    if (this.state === "finished") return;
+    this.state = "finished";
+    this.wake?.();
     clearTimeout(this.idle);
     for (const id of [...this.runs.keys()]) this.endRun(id);
     for (const w of this.running.values()) w.worker.cutOff();
@@ -709,7 +737,7 @@ class Live {
       // One its process closing stopped has nothing to tell.
       if (c) {
         this.commands.delete(m.task_id);
-        if (!c.background || m.ambient || this.ending) return;
+        if (!c.background || m.ambient || this.closing) return;
         this.ended.push({ taskId: m.task_id, person: c.person, ...(c.untrusted ? { untrusted: true } : {}) });
         this.workers?.commandEnded?.({ taskId: m.task_id, title: c.title, summary: m.summary, person: c.person });
         return;
@@ -719,7 +747,7 @@ class Live {
       this.running.delete(m.task_id);
       for (const [k, v] of this.byToolUse) if (v === w) this.byToolUse.delete(k);
       // Stopped by its process closing (or a restart of the engine's own), not by the user: cut off.
-      const cut = m.status === "stopped" && (m.reason === "worker_restart" || (this.ending && !this.stopping.has(m.task_id)));
+      const cut = m.status === "stopped" && (m.reason === "worker_restart" || (this.closing && !this.stopping.has(m.task_id)));
       this.stopping.delete(m.task_id);
       if (cut) w.worker.cutOff();
       else {
@@ -862,6 +890,7 @@ class Live {
         // Where Claude Code compacts this session (Settings → Usage): its own figure, answered locally.
         if (sink.compactsAt) {
           const usage = await Promise.race([this.q.getContextUsage({ detail: "summary" }).catch(() => undefined), Bun.sleep(2_000)]);
+          if (this.state === "finished") return;
           if (usage?.isAutoCompactEnabled && usage.autoCompactThreshold) sink.compactsAt(usage.autoCompactThreshold);
         }
         this.cur = undefined;

@@ -10,6 +10,8 @@ for (const answer of ["allow", "decline", "stop", "expired", "wake", "race", "op
       const t = await startTestServer({
         provider: oc ? "anthropic" : "claude-subscription",
         chatsBrowse: false,
+        // Exercise the real silence recovery within this test's budget (production waits 90s).
+        stuck: answer === "stop" ? { silentAfterMs: 5000, checkEveryMs: 250, silentRetries: 1 } : undefined,
       });
       try {
         const { chats, turns } = t.app.services;
@@ -110,6 +112,11 @@ for (const answer of ["allow", "decline", "stop", "expired", "wake", "race", "op
         expect(chats.worker(id).question).toBeUndefined();
         await expect(t.host.call("cards.decline", { messageId })).rejects.toThrow();
         await turns.idle(parent);
+        if (answer === "stop") {
+          expect(t.fake.mainRequests.some((r) => r.lastUser.includes("Six ingredients."))).toBe(true);
+          const messages = (await t.host.call("messages.list", { chatId: parent })).messages;
+          expect(messages.filter((m) => m.author === "agent").map((m) => m.status)).toEqual(["complete", "complete"]);
+        }
       } finally {
         await t.stop();
       }

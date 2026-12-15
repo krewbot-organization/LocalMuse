@@ -401,3 +401,29 @@ describe("OpenCode without its guard", () => {
     }
   }, 90_000);
 });
+
+test("Stop during session setup prevents dispatch and leaves the next prompt usable", async () => {
+  let stop = true;
+  const s: TestServer = await startTestServer({
+    provider: "anthropic",
+    turnEnv: (chatId) => {
+      if (stop) {
+        stop = false;
+        s.app.services.turns.cancel(chatId);
+      }
+      return {};
+    },
+  });
+  try {
+    const chatId = s.mainChatId;
+    await s.host.call("messages.send", { chatId, text: "cancel during setup" });
+    await s.app.services.turns.idle(chatId);
+    expect(stop).toBe(false);
+    s.fake.enqueue({ text: "Fresh reply." });
+    const reply = await s.ask(chatId, "next prompt");
+    expect(s.fake.mainRequests.map((r) => r.lastUser.includes("next prompt"))).toEqual([true]);
+    expect(textOf(reply)).toContain("Fresh reply.");
+  } finally {
+    await s.stop();
+  }
+}, 30000);

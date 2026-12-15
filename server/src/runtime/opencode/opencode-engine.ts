@@ -456,6 +456,7 @@ export class OpenCodeEngine implements ModelRuntime {
         return { ok: false, cancelled: false, error: GUARD_OFF_ERROR };
       }
     }
+    if (req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
     sink.session(sessionId);
     // One OpenCode process serves every chat: its tree is this turn's (and any other running now).
     if (oc.proc.pid !== undefined) req.onProcess?.(oc.proc.pid, oc.proc.exited);
@@ -479,9 +480,12 @@ export class OpenCodeEngine implements ModelRuntime {
         sessionID: id,
         variables: { ...pick("PATH", "HOME", "LANG", "TMPDIR", "USER", "SHELL"), ...this.opts.turnEnv?.(req.chatId) },
       });
+      // Stop can arrive during setup. Interrupting a session before dispatch cannot cancel a later prompt.
+      req.signal.throwIfAborted();
       if (req.seed) {
         // Context only: OpenCode stores it in the session without running the model (design §6).
         await oc.client.session.synthetic({ sessionID: id, text: req.seed, resume: false });
+        req.signal.throwIfAborted();
       }
       await oc.client.session.prompt({
         sessionID: id,
@@ -712,7 +716,7 @@ export class OpenCodeEngine implements ModelRuntime {
     req.signal.addEventListener("abort", onAbort);
     try {
       const done = new Promise<{ ok: true; summary: string } | { ok: false; error: string }>((r) => this.compactions.set(sessionID, r));
-      if (req.signal.aborted) onAbort();
+      if (req.signal.aborted) return { ok: false, error: "Cancelled" };
       await oc.client.session.compact({ sessionID });
       return await Promise.race([done, oc.proc.exited.then(() => ({ ok: false as const, error: "OpenCode stopped" }))]);
     } catch (err) {

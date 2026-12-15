@@ -1,23 +1,22 @@
 // Connectors (design §15, decisions of 2026-11-07) end to end: a real MCP server behind the MCP
 // authorization flow (fake-connector.ts), the real server and Claude engine; only the model is scripted.
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { startFakeConnector, type FakeConnector } from "../support/fake-connector.ts";
 import { startTestServer, textOf, type TestServer } from "../support/harness.ts";
 
 let t: TestServer;
 let remote: FakeConnector;
 let open: FakeConnector;
-beforeAll(async () => {
+beforeEach(async () => {
   t = await startTestServer();
   remote = startFakeConnector();
   open = startFakeConnector({ auth: false });
 }, 30_000);
-afterAll(async () => {
+afterEach(async () => {
   await t?.stop();
   remote?.stop();
   open?.stop();
 }, 30_000);
-beforeEach(() => t.fake.reset());
 
 const tool = (name: string, input: Record<string, unknown> = {}) => ({ name: `mcp__krewbot__${name}`, input });
 const offered = () => t.fake.mainRequests.flatMap((r) => ((r.body.tools ?? []) as Array<{ name: string }>).map((x) => x.name));
@@ -27,7 +26,11 @@ const signInAndReturn = async (authUrl: string) => {
   return res.headers.get("location")!;
 };
 
-let id = "";
+async function connectTracker() {
+  const added = await t.host.call("connectors.add", { url: remote.url, name: "Tracker" });
+  await t.host.call("connectors.completeSignIn", { callbackUrl: await signInAndReturn(added.authUrl!) });
+  return added.connector.id;
+}
 
 describe("connectors", () => {
   test("adding one starts the MCP sign-in (discovery, registration, PKCE); the callback connects it", async () => {
@@ -37,7 +40,6 @@ describe("connectors", () => {
     const auth = new URL(added.authUrl!);
     expect(auth.searchParams.get("redirect_uri")).toBe("krewbot://oauth/callback");
     expect(auth.searchParams.get("code_challenge_method")).toBe("S256");
-    id = added.connector.id;
 
     const back = await signInAndReturn(added.authUrl!);
     expect(back.startsWith("krewbot://oauth/callback?code=")).toBe(true);
@@ -54,6 +56,7 @@ describe("connectors", () => {
   }, 60_000);
 
   test("the agent uses its tools: reads and ordinary changes run; Ask queues an approval; Deny hides it", async () => {
+    const id = await connectTracker();
     // The change first: after an app's data in the turn, a change asks (untrusted-input.test.ts).
     let created = "";
     t.fake.enqueue(
@@ -126,6 +129,7 @@ describe("connectors", () => {
   }, 120_000);
 
   test("an expired access token is refreshed; off means its tools aren't offered; Remove forgets it", async () => {
+    const id = await connectTracker();
     remote.expireAccess();
     t.fake.enqueue({ tools: [tool("tracker__list_issues")] }, (req) => ({ text: req.toolResults[0]!.text }));
     expect(textOf(await t.ask(t.mainChatId, "list again"))).toContain("ENG-2 Calibrate the arm");
