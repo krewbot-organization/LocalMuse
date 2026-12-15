@@ -82,6 +82,7 @@ CI cannot establish that a new product rule was modeled.
 | Boundary | Executable rule | Implementation to compare |
 | --- | --- | --- |
 | Interactive worker, review, grant, handoff | spec.py, prove.py, witnesses.py | server/src/{chats,turns,approvals,permissions} |
+| Stopping a chat turn | [Grace timer and late events](models/turn_stop.py) | [Claude adapter](../server/src/runtime/claude/claude-engine.ts), [RPC replay](../server/test/e2e/claude-stop.test.ts) |
 | Scheduling and background jobs | [jobs_proof.py](jobs_proof.py) and [scope](jobs_scope.md) | server/src/{schedules,checkin,turns} |
 | Reconnect and offline sends | [sync_proof.py](sync_proof.py) and [scope](sync_scope.md) | LocalMuseCore Session, server/src/{core,rpc} |
 | Page ownership, manual return, retained claims | application.py pages | server/src/browser/{browsers,challenge}.ts |

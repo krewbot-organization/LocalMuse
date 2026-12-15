@@ -83,6 +83,7 @@ describe("OpenCode workers", () => {
         : undefined;
     await t.ask(chat.id, request);
     const after = (await t.host.call("approvals.list", { status: "pending" })).approvals;
+    for (const prior of pending) expect(after).toContainEqual(prior);
     expect(after.filter((a) => !pending.some((p) => p.id === a.id)).map((a) => a.chatId)).toEqual([chat.id]);
     await t.host.call("workers.stop", { id: worker.id });
   }, 120_000);
