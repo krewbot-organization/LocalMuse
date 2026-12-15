@@ -17,12 +17,22 @@ Opening KrewBot's browser and ordinary searches need no approval by themselves.
 ask each time a search matches a private-data pattern. The card omits the query.
 Patterns can flag benign queries and miss unstructured personal information.
 
-After external content enters a turn, a web fetch can still use a single plain
-HTTPS search phrase copied from the originating user request. The exception
-grants no standing permission to that site. Added parameters, generated terms
-and opaque identifiers remain subject to the usual checks. See
-[search policy](../../server/src/permissions/search.ts) and
-[external input tests](../../server/test/e2e/untrusted-input.test.ts).
+For direct fetches and recognized curl and wget reads, the server checks each URL before dispatch.
+Private details require a one-time decision even on the first call, including on an already allowed site.
+Explicit browser open and navigation use the same private-query check before login handling.
+
+A public search result in this engine turn supplies evidence for a follow-up lookup of its host or
+leading name. A single plain phrase from the originating request also qualifies over HTTPS. Only
+recognized read controls and valid calendar dates in date fields may accompany the subject.
+A fixed loop over literal domains is checked as a batch. All subjects must qualify. This avoids
+asking about every parameter without assuming all GETs are public or trusting a model's label.
+No new host grant is stored. Missing evidence, unknown parameters or a computed target can still
+require review. A recognized private query takes priority over public evidence.
+
+See [search policy](../../server/src/permissions/search.ts), [dispatch tests](../../server/test/e2e/public-reads.test.ts)
+and the [bounded model](../../verification/models/public_reads.py). The model assumes correct extraction
+and checks one turn at a time with two subjects. It does not prove that shell parsing or recognition
+of personal information is complete.
 
 ## Tiers
 
@@ -127,19 +137,13 @@ can change with the selected mode. Check both routes when changing a shared rule
 - **The upload card is a speed bump, not a boundary (security audit 2026-12-03, #35):** curl's and wget's
   arguments are read the way they read them (`--json`, `-F`/`-T` with the value attached, `@file` anywhere,
   `--data-*`, `-G` with data, `--url-query`, `-K`; wget's `--post-*`, `--body-*`, `--method`, `-e`), and any
-  body, form, file, method or option file asks. A GET with the data in its URL, a download tool we don't read, and
-  code in another language (`python3 -c`, `node -e`, run freely) still send without a card, except as below. No
-  network proxy or egress allow-list (layer D) stands behind it.
-- **After content from outside (approved 2026-12-07):** once a turn has read content from outside (a web fetch or
-  search, curl or wget, an email, calendar event or message from other people, a browser page, an app's result,
-  another service's tool, an attachment, a friend's assistant's note, or a worker's or scheduled run's report
-  that read one), until the person's next message, a web fetch, curl or wget whose link carries data (a query
-  value bigger than a flag, which is up to 3 letters or digits or true/false/yes/no/on/off, like `rules=1` or
-  `lang=en`; or a path over 100 characters) to a site the person didn't name in their message and hasn't set to
-  Always, and that no result this turn showed as it is (a page's own link, whole or as `/path?query`), asks "Send data out" for that site; its card shows what's sent and offers "Always allow <site>". An app's
-  change that runs by default (creating, editing, uploading) asks too, with the tool's usual Always. Before any such
-  read nothing changes. A worker starts with its chat's state. Data split over short links, put in the host name or
-  sent by a browser page or another language still goes without a card.
+  body, form, file, method or option file asks. No network proxy or egress allow-list stands behind it.
+- **Direct web reads.** Apart from the public research rules above, a query larger than a small flag or
+  a path over 100 characters asks to send data out unless the user named the site, granted Always,
+  or a result showed that link. This applies before and after outside input. Tiny flags, data in
+  host names, requests initiated by page scripts and code in other languages remain limitations.
+- **After outside input.** Until the next user message, an app change that normally runs by default
+  asks with the tool's usual Always option. A worker starts with its chat's outside-input state.
 - **App control and persistence at the kernel (security audit 2026-12-03, #9; review 2026-12-06):** both profiles
   refuse Apple Events and the sandboxed one the Shortcuts command. Driving an app goes through the "Run outside the
   sandbox" card, where an app set to Always for "Control other apps" runs with no card (never offered for apps that

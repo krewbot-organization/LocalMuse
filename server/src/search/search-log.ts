@@ -52,6 +52,17 @@ export class SearchLog {
     return this.turns.get(turnId)?.pages.get(key);
   }
 
+  /** Only domains returned by the search service in this turn, never the model's query or an arbitrary tool's output. */
+  publicHosts(turnId: string): Set<string> {
+    const hosts = new Set<string>();
+    for (const page of this.turns.get(turnId)?.pages.values() ?? []) {
+      if (!URL.canParse(page.url)) continue;
+      const u = new URL(page.url);
+      if (/^https?:$/.test(u.protocol)) hosts.add(u.hostname.replace(/^www\./, ""));
+    }
+    return hosts;
+  }
+
   private entry(turnId: string): TurnSearches {
     const now = this.now();
     for (const [id, e] of this.turns) if (e.at < now - DAY) this.turns.delete(id);

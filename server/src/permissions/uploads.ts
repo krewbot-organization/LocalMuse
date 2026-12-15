@@ -1,8 +1,7 @@
 // curl and wget sending data (security audit 2026-12-03, #35): their arguments read the way curl and wget read them
 // (short flags letter by letter, a value attached or not, as vault/plain-send.ts does), not by glob, so `--json @f`,
-// `-Ff=@f`, `-T../f` and `--method=POST --body-file=f` ask like `-d @f`. A speed bump, not a boundary: a GET with the
-// data in its URL (except after content from outside, fetchedUrls), and code in another language (python3 -c,
-// node -e), still send without a card (permissions.md).
+// `-Ff=@f`, `-T../f` and `--method=POST --body-file=f` ask like `-d @f`. A speed bump, not a boundary: GET query checks are separate. Code in another language
+// (python3 -c, node -e) is outside this check (permissions.md).
 
 /** curl's short options that take a value (the rest of a cluster, or the next word). */
 const CURL_SHORT_VALUE = new Set("AbcCdDeEFHKmoPQrtTuUwxXyYz");
@@ -82,6 +81,22 @@ export function fetchedUrls(command: string): URL[] {
       return [];
     }
   });
+}
+
+/** A fixed list of literal domains in a read-only loop can be checked as individual GETs.
+ * Never evaluate shell text. Unknown loop bodies and computed values keep the ordinary review path. */
+export function literalReads(command: string): URL[] | undefined {
+  if (!command.includes("for ")) return;
+  const [header, ...body] = command.trim().split(/;\s*/);
+  const loop = /^(?:cd [\w./-]+ && )?for ([a-zA-Z_]\w*) in ([\w.-]+(?: [\w.-]+){0,63})$/.exec(header!);
+  if (!loop || body.pop() !== "done" || !body[0]?.startsWith("do ")) return;
+  body[0] = body[0].slice(3);
+  const variable = "$" + loop[1];
+  const reads = body.filter((line) => !/^echo(?: "[ =:A-Za-z0-9._-]*")?$/.test(line.replace(variable, "")));
+  if (reads.length !== 1) return;
+  const template = /^curl -s "(https?:\/\/[\w.:-]+\/[\w./-]*\?[\w.=&%$-]+)"(?: \| head -c \d+)?$/.exec(reads[0]!)?.[1];
+  if (!template || template.match(/\$\w+/g)?.join() !== variable || !URL.canParse(template)) return;
+  return loop[2]!.split(" ").map((value) => new URL(template.replace(variable, value)));
 }
 
 /** A query value too small to hold anything of the person's: a flag or a page number (`rules=1`, `lang=en`, `p=true`). */
