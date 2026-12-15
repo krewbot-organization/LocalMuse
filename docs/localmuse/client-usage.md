@@ -62,7 +62,15 @@ data. Use only a test endpoint for the daily usage protocol.
 The queue retains today and six previous UTC dates. Only days with foreground activity qualify.
 The first upload is due after about 30 seconds or on leaving the foreground, whichever comes first.
 Changed totals follow roughly every six hours. If the assistant is sleeping or reconnecting, due reports wait for a live connection without waking it.
-Failed requests retry after an hour. A missing, older or
+Before the first acceptance, failures retry after 30 seconds, two minutes, then five minutes.
+Later failures and explicit intake rate limits wait an hour. These are minimum waits, checked while
+the app runs. The counter survives restarts and opt-out erases it. Older queues lacked an acceptance
+flag. On upgrade, a pending wait of up to an hour with no clean day can be shortened once to 30 seconds.
+That can bring a previously successful upload forward by up to an hour.
+
+Privacy & Security shows the current delivery stage locally. It adds no network requests,
+identifiers or logs. Raw errors and payloads stay out of the status. Daily reports remain
+pseudonymous because the random ID links days. A missing, older or
 offline assistant can delay delivery. The app requests no background wake, so short visits can be
 missed. Reports use the first app version recorded that day. Recent totals are provisional.
 

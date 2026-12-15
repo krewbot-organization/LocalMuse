@@ -618,6 +618,13 @@ struct SettingsPageView: View {
                 get: { reportUsage },
                 set: { on in ClientUsage.shared.setEnabled(on); reportUsage = on }))
                 .accessibilityIdentifier("privacy.clientUsage")
+            if reportUsage {
+                TimelineView(.periodic(from: .now, by: 10)) { _ in
+                    Text(usageStatus(ClientUsage.shared.delivery))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("privacy.usageDelivery")
+                }
+            }
             Text("On by default for relay clients, even on local connections. KrewBot receives daily app time, counts of opens, chats and turns, versions and hardware details. Your assistant authorizes uploads without seeing reports or the random ID that links them. No names, account IDs or chat content are included. Daily history expires after 90 days. Turning this off clears queued reports and resets this device’s ID.")
                 .font(.caption).foregroundStyle(.secondary)
             if !session.isGuestHere {
@@ -1247,5 +1254,27 @@ struct SettingsIcon: View {
 
     var body: some View {
         Image(systemName: symbol).frame(width: 22, alignment: .center)
+    }
+}
+
+/// Local status only. The reporting ID links days and never appears here.
+private func usageStatus(_ state: ClientUsage.Delivery) -> String {
+    switch state {
+    case .disabled: "Usage sharing is off."
+    case .noSelection: "Waiting for a relay-registered assistant."
+    case .disconnected: "Waiting for an assistant connection."
+    case .collecting: "Preparing a daily report on this device."
+    case .scheduled(let minutes): "Next upload check in about \(minutes) min."
+    case .unverified: "Uploads paused. This app’s upload destination could not be verified."
+    case .authorizing: "Requesting upload permission from your assistant."
+    case .sending: "Sending the daily report."
+    case .accepted: "The usage service accepted the last report."
+    case .preparationFailed: "This device couldn’t prepare the last report."
+    case .authorizationFailed: "Couldn’t get upload permission from your assistant."
+    case .refused: "The assistant refused upload permission for this device."
+    case .unavailable: "The assistant couldn’t obtain an upload pass."
+    case .unsupported: "This assistant doesn’t support usage uploads."
+    case .transferFailed: "Upload authorized. Couldn’t reach the usage service."
+    case .rejected: "The usage service declined the last report."
     }
 }

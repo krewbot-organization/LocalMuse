@@ -84,7 +84,17 @@ extension ClientUsage {
             guard let session, session.state == .connected, let connection = session.connection else {
                 throw AuthorizationError.noConnection
             }
-            return try await connection.usagePass(digest: digest)
+            do {
+                return try await connection.usagePass(digest: digest)
+            } catch ConnectionError.rpc(let code, _) {
+                // Keep only known outcomes. Never display server-provided error text or credentials.
+                switch code {
+                case 1003: throw AuthorizationError.refused
+                case 1009: throw AuthorizationError.unavailable
+                case -32601: throw AuthorizationError.unsupported
+                default: throw URLError(.badServerResponse)
+                }
+            }
         }
         if session.credentials.relay != nil {
             select(owner, authorize: session.state == .connected ? authorize : nil)
