@@ -16,6 +16,18 @@ final class PhoneAsDeviceUITests: XCTestCase {
         app?.terminate()
     }
 
+    /// Run on both Duo displays. The regular layout can open with its sidebar covering the chat.
+    func testChatHeaderOpensAssistantPanel() {
+        XCTAssertTrue(app.composer.waitForExistence(timeout: 20))
+        let hide = app.buttons["Hide Sidebar"].firstMatch
+        if hide.exists && hide.isHittable { hide.tap() }
+        shot("chat-header")
+        app.phonePanel("schedules")
+        shot("assistant-panel")
+        app.phoneClosePanel()
+        XCTAssertTrue(app.buttons["chat.header"].waitForExistence(timeout: 5))
+    }
+
     /// A screenshot now (the states here last seconds, too short to wait for the screen to settle).
     private func shot(_ name: String) {
         let a = XCTAttachment(screenshot: app.screenshot())
