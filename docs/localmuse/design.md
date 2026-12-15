@@ -1689,7 +1689,11 @@ Messages and container behaviour:
   longer request access themselves). Without it the tool doesn't run and answers with `needs` (mac.result);
   the server shows one `mac_access` card in the chat for that kind (the chat's open one if there is one,
   with an alert) and tells the agent to stop and wait.
-- The card (the `mac_access` card that turned on Messages, generalised; kinds: `messages`,
+- When enabled browser profile discovery reports a typed Full Disk Access requirement, offer the
+  existing Mac guide once in the owner's conversation across sites and workers. Public browsing
+  continues. Dismissal, skipping and confirmation never start an agent turn. Opening Settings
+  grants nothing. The next navigation checks again. Site import consent remains separate.
+- The card (the `mac_access` card that turned on Messages, generalised; kinds: `messages`, `full-disk-access`,
   `automation-notes`, `automation-messages`, `automation-finder`, `automation-chrome`,
   `screen-recording`, `contacts`, `calendars`, `reminders`, `login-item`) says what and why. On the Mac:
   **Allow** (macOS's prompt, when never asked) or **Open Mac Settings** (when already decided), **Don't

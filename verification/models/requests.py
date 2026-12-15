@@ -53,3 +53,35 @@ assert return_order()
 assert not return_order(drop_unmatched=True)
 assert not return_order(wake_unmatched=True)
 print("PASS two returns, one waiting question and both broken controls")
+
+
+# An optional offer must not block work, duplicate across siblings, or be
+# reopened by a check that started before dismissal. Explore the reachable graph.
+def optional_permission(scope, stale=False, blocks=False):
+    pending = [(frozenset(), "new", False)]
+    seen = set()
+    while pending:
+        state = pending.pop()
+        if state in seen:
+            continue
+        seen.add(state)
+        offers, status, checking = state
+        if len(offers) > 1 or (blocks and status == "open"):
+            return False
+        for worker in (0, 1):
+            pending.append((offers | {scope(worker)}, "open" if status == "new" else status, checking))
+        if status == "open":
+            pending.extend([(offers, status, True), (offers, "dismissed", checking)])
+        if checking:
+            for answer in ("open", "granted"):
+                after = status if status == "dismissed" and not stale else answer
+                if status == "dismissed" and after != status:
+                    return False
+                pending.append((offers, after, False))
+    return True
+
+
+assert optional_permission(lambda _: 0)
+assert not optional_permission(lambda worker: worker)
+assert not optional_permission(lambda _: 0, stale=True)
+assert not optional_permission(lambda _: 0, blocks=True)

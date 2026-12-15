@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { actOnCard, completeCard, findCard } from "../chats/cards.ts";
 import type { ChatStore } from "../chats/chat-store.ts";
 import { logger } from "../core/log.ts";
+import type { MacAccess } from "../mac/mac-access.ts";
 import type { MacBridge } from "../mac/mac-bridge.ts";
 import type { Cookie, CookieBrowser, Message, SiteLoginProfile } from "../protocol/models.ts";
 import { RpcError } from "../core/errors.ts";
@@ -137,6 +138,7 @@ export interface SiteLoginsDeps {
   settings: SettingsFile;
   browsers: Browsers;
   mac: MacBridge;
+  macAccess: Pick<MacAccess, "offerProfileAccess">;
   /** KrewBot's own browser on this Mac (not the user's own Chrome, not a server's browser). */
   active: () => boolean;
   tellAgent: (chatId: string, text: string, asker?: string, questionId?: string) => void;
@@ -185,20 +187,8 @@ export class SiteLogins {
       }
       if (b?.discovery === false) return undefined;
       if (b?.discovery !== true) return this.ask(chatId, "", { site });
-      const profiles = await this.discover(site);
-      if (!profiles) {
-        const key = `unavailable ${chatId} ${site}`;
-        if (!this.told.has(key) && this.d.chats.exists(chatId)) {
-          this.told.add(key);
-          this.d.chats.addMessage(this.d.chats.parentOf(chatId) ?? chatId, "system", [
-            {
-              type: "text",
-              text: `I couldn’t check your Mac’s browser profiles for ${site}. I’ll continue without importing a sign-in. If the site requires one, you can sign in directly in KrewBot.`,
-            },
-          ]);
-        }
-        return undefined;
-      }
+      const profiles = await this.discover(chatId, site);
+      if (!profiles) return undefined;
       if (!profiles.length) return (await this.borrow(chatId, site)).wait;
       return this.ask(chatId, site, { site, profiles });
     } catch (err) {
@@ -208,11 +198,15 @@ export class SiteLogins {
   }
 
   /** The profiles signed in to the site: from the Mac app, else read here. */
-  private async discover(site: string): Promise<SiteLoginProfile[] | undefined> {
+  private async discover(chatId: string, site: string): Promise<SiteLoginProfile[] | undefined> {
     let all: ProfileCookies[] | undefined;
     const onMac = this.d.mac.has("mac_cookie_profiles");
     if (onMac) {
       const r = await this.d.mac.call("mac_cookie_profiles", { site });
+      if (r.needs === "full-disk-access") {
+        this.d.macAccess.offerProfileAccess(chatId);
+        return undefined;
+      }
       if (r.isError) log.info("the Mac couldn't list its browser profiles", { why: r.text.slice(0, 200) });
       else all = JSON.parse(r.text) as ProfileCookies[];
     }
@@ -222,7 +216,18 @@ export class SiteLogins {
     this.lastListed.set(site, all);
     const found = signedInProfiles(site, all, chromeNow(this.now()));
     log.info("profiles signed in to a site", { site, count: found.length, listed: all.length, fromMac: fromMac?.length ?? "n/a" });
-    return onMac && !fromMac && !all.length ? undefined : found;
+    if (!onMac || fromMac || all.length) return found;
+    const key = `unavailable ${chatId} ${site}`;
+    if (!this.told.has(key) && this.d.chats.exists(chatId)) {
+      this.told.add(key);
+      this.d.chats.addMessage(this.d.chats.parentOf(chatId) ?? chatId, "system", [
+        {
+          type: "text",
+          text: `I couldn’t check your Mac’s browser profiles for ${site}. I’ll continue without importing a sign-in. If the site requires one, you can sign in directly in KrewBot.`,
+        },
+      ]);
+    }
+    return undefined;
   }
 
   /**
@@ -238,7 +243,8 @@ export class SiteLogins {
       // KrewBot's browser is signed in there: its session isn't replaced by an anonymous one.
       if (signedIn(site, await this.d.browsers.cookieNames(site), chromeNow(this.now()))) return undefined;
       this.d.challenged?.add(site);
-      if ((await this.discover(site))?.length) return undefined; // signed in in a profile: the login card's job
+      const profiles = await this.discover(chatId, site);
+      if (!profiles || profiles.length) return undefined;
       const r = await this.borrow(chatId, site);
       if (r.wait) this.d.tellAgent(chatId, r.wait);
       return r.wait ?? (r.imported ? "borrowed" : undefined);

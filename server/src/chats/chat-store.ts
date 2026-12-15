@@ -463,7 +463,15 @@ export class ChatStore {
   }
 
   /** This chat's cards of these kinds that aren't done yet. */
-  openCardsIn(chatId: string, kinds: string[]): Array<{ message: Message; card: Extract<Message["parts"][number], { type: "card" }> }> {
+  openCardsIn(chatId: string, kinds: string[]) {
+    return this.cardsIn(chatId, kinds, { open: true });
+  }
+
+  cardsIn(
+    chatId: string,
+    kinds: string[],
+    opts: { open?: boolean } = {},
+  ): Array<{ message: Message; card: Extract<Message["parts"][number], { type: "card" }> }> {
     const rows = this.db
       .query(
         "SELECT * FROM messages WHERE chat_id = ? AND author = 'system' AND hidden = 0 AND parts LIKE '%\"type\":\"card\"%' ORDER BY id",
@@ -471,7 +479,7 @@ export class ChatStore {
       .all(chatId) as MessageRow[];
     return rows.flatMap((row) => {
       const message = toMessage(row);
-      const card = message.parts.find((p) => p.type === "card" && kinds.includes(p.card) && !p.done);
+      const card = message.parts.find((p) => p.type === "card" && kinds.includes(p.card) && (!opts.open || !p.done));
       return card?.type === "card" ? [{ message, card }] : [];
     });
   }

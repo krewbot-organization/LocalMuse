@@ -252,6 +252,7 @@ export type SiteLoginProfile = Static<typeof SiteLoginProfile>;
  * this assistant use it: its "Let <name> use this Mac" switch, security #27).
  */
 export const MAC_ACCESS_KINDS = [
+  "full-disk-access",
   "messages",
   "automation-notes",
   "automation-messages",

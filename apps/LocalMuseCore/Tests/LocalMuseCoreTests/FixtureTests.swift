@@ -18,7 +18,9 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(chat.preview, "Booked the 9:40 flight; hotel next.")
 
         let message = try JSONDecoder().decode(Message.self, from: load("message.json"))
-        XCTAssertEqual(message.parts.count, 29)
+        XCTAssertEqual(message.parts.count, 30)
+        guard case .card(let disk) = message.parts[29] else { return XCTFail("expected a Mac permission card") }
+        XCTAssertEqual(disk.access?.kind, "full-disk-access")
         guard case .tool(let sent) = message.parts[28] else { return XCTFail("expected a tool part") }
         XCTAssertEqual(sent.changes, true)
         XCTAssertEqual(sent.line, "Sent an email: Friday")

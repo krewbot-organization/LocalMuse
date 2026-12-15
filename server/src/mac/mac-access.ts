@@ -6,7 +6,7 @@
 // The same card offers Start at login once, after the user's 15th message. Like ChromeSetup (§14), whose
 // browser card stays as it is.
 import type { ChatStore } from "../chats/chat-store.ts";
-import { completeCard, findCard, type CardKind, type CardPart } from "../chats/cards.ts";
+import { completeCard, findCard, optionalCard, type CardKind, type CardPart } from "../chats/cards.ts";
 import { RpcError } from "../core/errors.ts";
 import type { EventHub } from "../core/events.ts";
 import { logger } from "../core/log.ts";
@@ -35,6 +35,7 @@ const REMIND: Partial<Record<CardKind, (c: CardPart) => { title: string; body: s
 
 /** Each kind: the card's title, and what the agent is told it is (and why). */
 export const ACCESS: Record<MacAccessKind, { title: string; what: string }> = {
+  "full-disk-access": { title: "Check browser profiles on your Mac?", what: "Full Disk Access" },
   messages: { title: "Turn on Messages?", what: "Messages (Full Disk Access, to read your messages)" },
   "automation-notes": { title: "Let KrewBot use Notes?", what: "permission to control Notes (to search, read and create notes)" },
   "automation-messages": {
@@ -88,6 +89,22 @@ export class MacAccess {
     );
   }
 
+  /** Discovery is optional. One offer per owner conversation, even across workers and restarts. */
+  offerProfileAccess(chatId: string): void {
+    const { chats } = this.d;
+    if (!chats.exists(chatId) || chats.askerOf(chatId) !== OWNER) return;
+    const target = chats.parentOf(chatId) ?? chatId;
+    if (!chats.exists(target) || chats.askerOf(target) !== OWNER) return;
+    const kind = "full-disk-access";
+    if (chats.cardsIn(target, ["mac_access"]).some(({ card }) => card.access?.kind === kind)) return;
+    const message = this.post(
+      target,
+      kind,
+      "Checking browser profiles requires Full Disk Access. This gives KrewBot access to protected data beyond your browser. You can keep browsing without it.",
+    );
+    this.watch(message.id);
+  }
+
   private post(chatId: string, kind: MacAccessKind, reason: string): Message {
     const m = this.d.chats.addMessage(chatId, "system", [{ type: "card", card: "mac_access", access: { kind, reason } }]);
     this.d.counted?.("asked", kind);
@@ -117,7 +134,10 @@ export class MacAccess {
     const found = findCard(this.d.chats, messageId, "mac_access", { open: true });
     const kind = found.card.access!.kind;
     const state = await this.state(kind, this.d.chats.personOf(found.message.id));
+    // A decline or skip can settle the request while the Mac is checking.
     if (state === "on") return this.done(found);
+    const current = this.d.chats.getMessage(messageId);
+    if (current.parts.some((p) => p.type === "card" && p.done)) return current;
     if (state && state !== found.card.access!.state) {
       found.card.access = { ...found.card.access!, state };
       this.d.chats.updateMessage(found.message);
@@ -213,7 +233,7 @@ export class MacAccess {
     const message = completeCard(this.d.chats, found, (c) => void (c.access = { ...c.access!, state: "on" }));
     log.info("a Mac permission was granted", { kind });
     this.d.counted?.("granted", kind);
-    if (kind !== "login-item")
+    if (!optionalCard(found.card))
       this.d.tellAgent(
         message.chatId,
         `The user allowed ${ACCESS[kind].what}. Carry on with their request.`,

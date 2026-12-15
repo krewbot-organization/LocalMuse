@@ -516,6 +516,7 @@ struct MacPermissionCard: View {
     @State private var error: String?
 
     private var kind: String { card.access?.kind ?? "" }
+    private var diskAccess: Bool { kind == "full-disk-access" }
     private var loginItem: Bool { kind == "login-item" }
     private var title: String { Self.titles[kind] ?? "Allow this on your Mac?" }
     static let titles = [
@@ -523,43 +524,45 @@ struct MacPermissionCard: View {
         "automation-finder": "Let KrewBot use the Finder?", "automation-chrome": "Let KrewBot use Chrome?",
         "screen-recording": "Let KrewBot see a window?", "contacts": "Let KrewBot use Contacts?",
         "calendars": "Let KrewBot use Calendar?", "reminders": "Let KrewBot use Reminders?",
-        "login-item": "Start KrewBot at login?",
+        "login-item": "Start KrewBot at login?", "full-disk-access": "Check browser profiles on your Mac?",
     ]
 
     var body: some View {
         if let access = card.access {
             let declined = card.declined == true
             MuseChatCard(title: title, symbol: loginItem ? "power" : "lock.shield", done: card.done == true,
-                         receipt: declined ? (loginItem ? "Not now" : "Not allowed") : (loginItem ? "KrewBot starts at login" : "Allowed"),
+                         receipt: declined ? (loginItem || diskAccess ? "Not now" : "Not allowed") : (loginItem ? "KrewBot starts at login" : "Allowed"),
                          receiptSymbol: declined ? "minus.circle" : "checkmark.circle.fill") {
                 Text(access.reason).foregroundStyle(.secondary)
                 if card.done != true {
                     if let mac = session.macHost {
-                        if let local, !loginItem {
+                        if let local, !loginItem && !diskAccess {
                             Text(opened ? "System Settings is open: \(local.howTo)" : local.howTo)
                                 .font(.caption).foregroundStyle(opened ? MuseTheme.accent : .secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        HStack(spacing: 10) {
+                        WrapLayout(spacing: 10) {
                             if loginItem {
                                 Button("Start at login") { act { await mac.setPermission(kind, on: true) } }
                                     .buttonStyle(MusePrimaryButtonStyle())
+                            } else if diskAccess {
+                                FullDiskAccessButton(mac: mac)
                             } else {
                                 Button(local?.canRequest == true ? "Allow" : "Open Mac Settings") {
                                     if local?.canRequest != true { opened = true }
                                     act { await mac.openPermission(kind) }
                                 }
                                 .buttonStyle(MusePrimaryButtonStyle())
-                                Button("Check again") { act {} }.buttonStyle(MuseSecondaryButtonStyle())
                             }
+                            if !loginItem { Button("Check again") { act {} }.buttonStyle(MuseSecondaryButtonStyle()) }
                             decline
                             if busy { ProgressView().controlSize(.small) }
                         }
                         .disabled(busy || !session.isConnected)
                     } else {
-                        Text(loginItem ? "This is set at your Mac, in KrewBot." : "This can only be allowed at your Mac. Your assistant waits and carries on once it's allowed.")
+                        Text(loginItem ? "This is set at your Mac, in KrewBot." : "This can only be allowed at your Mac.")
                             .font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
+                        WrapLayout(spacing: 10) {
                             RemindOnMacButton(session: session, messageId: messageId, error: $error)
                             if !loginItem {
                                 Button("Check again") { check() }.buttonStyle(MuseSecondaryButtonStyle()).disabled(busy || !session.isConnected)
@@ -582,7 +585,7 @@ struct MacPermissionCard: View {
     }
 
     private var decline: some View {
-        DeclineCardButton(session: session, messageId: messageId, error: $error, title: loginItem ? "Not now" : "Don't allow")
+        DeclineCardButton(session: session, messageId: messageId, error: $error, title: loginItem || diskAccess ? "Not now" : "Don't allow")
             .buttonStyle(MuseQuietButtonStyle())
     }
 

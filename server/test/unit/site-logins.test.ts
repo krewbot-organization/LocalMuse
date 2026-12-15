@@ -10,6 +10,7 @@ import { ChatStore } from "../../src/chats/chat-store.ts";
 import { declineCard, type CardPart } from "../../src/chats/cards.ts";
 import { EventHub } from "../../src/core/events.ts";
 import { openDatabase } from "../../src/db/database.ts";
+import { MacAccess } from "../../src/mac/mac-access.ts";
 import { MacBridge } from "../../src/mac/mac-bridge.ts";
 import type { Cookie } from "../../src/protocol/models.ts";
 import { SettingsFile } from "../../src/settings/settings-file.ts";
@@ -67,7 +68,9 @@ function setup(
   const profiles = o.profiles ?? [];
   const carried = new Map<string, number>();
   const challenged = new Set<string>();
+  const macAccess = new MacAccess({ chats, db, events: new EventHub(db), bridge: mac, tellAgent: (_c, t) => told.push(t) });
   const logins = new SiteLogins({
+    macAccess,
     chats,
     settings,
     browsers,
@@ -92,7 +95,7 @@ function setup(
       .listMessages(chat.id)
       .messages.flatMap((m) => m.parts)
       .flatMap((p) => (p.type === "text" ? [p.text] : []));
-  return { mac, logins, settings, chat, card, added, reads, told, chats, profiles, notices };
+  return { macAccess, mac, logins, settings, chat, card, added, reads, told, chats, profiles, notices };
 }
 
 const profile = (dir: string, cookies: ProfileCookies["cookies"]): ProfileCookies => ({ browser: "chrome", dir, name: dir, cookies });
@@ -346,4 +349,27 @@ test("an unreadable profile list explains the fallback once in the original conv
   expect(notices()).toHaveLength(1);
   expect(notices()[0]).toContain("couldn’t check");
   expect(notices()[0]).toContain("shop.example");
+});
+
+test("optional Mac access asks once across workers, keeps public pages open and respects dismissal", async () => {
+  const { macAccess, mac, logins, chats, chat, notices, told } = setup({ discovery: true });
+  const a = chats.createWorker(chat.id, "A");
+  const b = chats.createWorker(chat.id, "B");
+  mac.register("mac1", ["mac_cookie_profiles"], (event) => {
+    const { callId } = event as unknown as { callId: string };
+    queueMicrotask(() => mac.result("mac1", callId, { isError: true, needs: "full-disk-access", text: "localized" }));
+  });
+  const visit = () => Promise.all([logins.before(a.id, "https://a.example/"), logins.before(b.id, "https://b.example/")]);
+  expect(await visit()).toEqual([undefined, undefined]);
+  const cards = chats.openCardsIn(chat.id, ["mac_access"]);
+  expect(cards).toHaveLength(1);
+  expect(cards[0]!.card.access?.kind).toBe("full-disk-access");
+  expect(declineCard(chats, cards[0]!.message.id).note).toBeUndefined();
+  macAccess.close();
+  expect(notices()).toEqual([]);
+  for (let i = 0; i < 55; i++) chats.addMessage(chat.id, "agent", [{ type: "text", text: "…" }]);
+  await visit();
+  expect(chats.openCards("mac_access")).toHaveLength(0);
+  expect(notices().every((text) => text === "…")).toBe(true);
+  expect(told).toEqual([]);
 });

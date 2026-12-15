@@ -151,3 +151,50 @@ test("declining a vault request answers the same worker without exposing any val
     await t.stop();
   }
 }, 30000);
+
+for (const provider of ["anthropic", "claude-subscription"] as const) {
+  test(
+    provider + " offers optional Mac access in the parent and lets the worker finish",
+    async () => {
+      const t = await startTestServer({
+        provider,
+        chatsBrowse: false,
+        browserLaunch: async () => Object.assign(standInBrowser(), { cdp: { send: async () => ({ cookies: [] }) } }),
+      });
+      try {
+        const { chats, turns, settings } = t.app.services;
+        settings.file.update((s) => void (s.browser = { ...s.browser, discovery: true }));
+        t.host.onEvent((e) => {
+          if (e.type === "mac.call" && e.tool === "mac_cookie_profiles")
+            void t.host.call("mac.result", { callId: e.callId, text: "localized", isError: true, needs: "full-disk-access" });
+        });
+        await t.host.call("mac.register", { tools: ["mac_cookie_profiles"] });
+        t.fake.fallback = () => ({ text: "Understood." });
+        t.fake.enqueueWorker(
+          {
+            tools: [
+              {
+                name: provider === "anthropic" ? "krewbot_browser_open" : "mcp__krewbot__browser_open",
+                input: { url: "https://example.com" },
+              },
+            ],
+          },
+          { text: "Finished the public task." },
+        );
+        const w = chats.createWorker(t.mainChatId, "Public page", { waiting: true });
+        chats.addMessage(w.id, "system", [{ type: "text", text: "Visit the public page." }]);
+        turns.fillSlots();
+        await until("worker ended", () => chats.workers().some((worker) => worker.id === w.id && !!worker.endedAt), 15000);
+        const cards = chats.openCardsIn(t.mainChatId, ["mac_access"]);
+        expect(cards).toHaveLength(1);
+        expect(cards[0]!.card.access?.kind).toBe("full-disk-access");
+        expect(chats.openCardsIn(w.id, ["mac_access", "site_login"])).toHaveLength(0);
+        await t.host.call("cards.decline", { messageId: cards[0]!.message.id });
+        expect(chats.openCards("mac_access")).toHaveLength(0);
+      } finally {
+        await t.stop();
+      }
+    },
+    30000,
+  );
+}

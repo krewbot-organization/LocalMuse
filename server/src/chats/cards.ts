@@ -74,6 +74,11 @@ const DECLINABLE: Partial<Record<CardKind, string>> = {
   bug_report: "sending a bug report",
 };
 
+/** App suggestions never hold a worker or generate a new agent turn. */
+export function optionalCard(card: CardPart): boolean {
+  return card.card === "bug_report" || card.access?.kind === "login-item" || card.access?.kind === "full-disk-access";
+}
+
 /** "Not now": the open request card in this message becomes done and declined. Returns what to tell the agent. */
 export function declineCard(chats: ChatStore, messageId: string): { message: Message; note?: string } {
   const message = chats.getMessage(messageId);
@@ -81,10 +86,7 @@ export function declineCard(chats: ChatStore, messageId: string): { message: Mes
   if (message.author !== "system" || !card) throw RpcError.conflict("That message isn't a request card");
   if (card.done || busy.has(messageId)) throw RpcError.conflict("That's already done");
   completeCard(chats, { message, card }, (c) => void (c.declined = true));
-  // Start at login is offered by KrewBot itself, not asked for by the agent: nothing to tell it.
-  if (card.access?.kind === "login-item") return { message };
-  // A bug report the user didn't send is simply dropped: a reply about it would only be noise.
-  if (card.card === "bug_report") return { message };
+  if (optionalCard(card)) return { message };
   if (card.login?.newPassword)
     return {
       message,
@@ -105,7 +107,7 @@ const SKIPPABLE: Partial<Record<CardKind, string>> = { ...DECLINABLE, browser_pr
 // the optional launch-at-login suggestion belong to the app.
 const WORKER_CARDS = [...Object.keys(SKIPPABLE).filter((k) => k !== "bug_report"), "browser", "browser_access"];
 export function workerRequest(chats: ChatStore, chatId: string) {
-  return chats.openCardsIn(chatId, WORKER_CARDS).find(({ card }) => card.access?.kind !== "login-item")?.message;
+  return chats.openCardsIn(chatId, WORKER_CARDS).find(({ card }) => !optionalCard(card))?.message;
 }
 
 /** Retire pending worker controls without attributing a decision to the user or waking the agent. */
@@ -120,9 +122,7 @@ export function skipOpenCards(chats: ChatStore, chatId: string) {
   const notes: string[] = [];
   for (const f of found) {
     completeCard(chats, f, (c) => void (c.skipped = true));
-    // Start at login is offered by KrewBot itself, not asked for by the agent; an ignored bug report is
-    // simply dropped (design §21).
-    if (f.card.access?.kind === "login-item" || f.card.card === "bug_report") continue;
+    if (optionalCard(f.card)) continue;
     const what = f.card.login ? `logging in to ${f.card.login.site}` : SKIPPABLE[f.card.card];
     notes.push(`The user moved on without ${what}: that card is closed. Ask again only if you still need it.`);
   }

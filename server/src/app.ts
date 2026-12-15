@@ -1163,6 +1163,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     counted: (result, kind) => services.metrics?.onboarding("permission", result, kind),
   });
   const siteLogins = new SiteLogins({
+    macAccess,
     chats,
     settings: settingsFile,
     browsers,
