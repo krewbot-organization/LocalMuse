@@ -689,6 +689,9 @@ final class UILogicTests: XCTestCase {
         let step = Part.tool(ToolPart(toolCallId: "s", name: "Read", rawName: "Read", status: .done,
                                       summary: "", input: nil, output: nil))
         let invisible = m("steps", .agent, [step, .text(TextPart(text: " "))])
+        XCTAssertEqual(ChatView.previewFallback(delegated + [invisible]), "a5")
+        XCTAssertEqual(ChatView.previewFallback([invisible]), "steps")
+        XCTAssertNil(ChatView.previewFallback(delegated + [list[1]]))
         XCTAssertTrue(ChatView.endsGroup(delegated + [invisible], 5))
         XCTAssertFalse(ChatView.endsGroup(delegated + [invisible, delegated[5]], 5))
         let byWorker = ChatView.placeBrowsers([browser("b1"), browser("b7")], in: delegated)

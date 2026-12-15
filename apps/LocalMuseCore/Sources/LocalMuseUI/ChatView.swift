@@ -369,7 +369,7 @@ struct ChatView: View {
                         }
                         let placed = Self.placeBrowsers(visible, in: list, workers: session.workers)
                         // A page from unloaded history stays reachable without displacing the answer.
-                        let fallback = list.last?.author == .agent ? list.last?.id : nil
+                        let fallback = placed.unplaced.isEmpty ? nil : Self.previewFallback(list)
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, message in
                             if let label = Self.timeLabel(list, i) {
                                 Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -784,6 +784,14 @@ struct ChatView: View {
         m[a].author == m[b].author && m[b].createdAt - m[a].createdAt < gap
     }
     static func startsGroup(_ m: [Message], _ i: Int) -> Bool { i == 0 || !sameGroup(m, i - 1, i) }
+    static func previewFallback(_ list: [Message]) -> String? {
+        guard let last = list.last, last.author == .agent else { return nil }
+        for i in list.indices.reversed() {
+            if list[i].parts.contains(where: AgentBlock.isVisible) { return list[i].id }
+            if startsGroup(list, i) { break }
+        }
+        return last.id
+    }
     static func endsGroup(_ m: [Message], _ i: Int) -> Bool {
         for j in (i + 1)..<m.count {
             if !sameGroup(m, j - 1, j) { break }
