@@ -673,9 +673,15 @@ export class OpenCodeEngine implements ModelRuntime {
   }
 
   /** A message into the worker's own session; one sent while it runs joins its current run, at its next step. */
-  async correctWorker(chatId: string, taskId: string, note: string): Promise<boolean> {
-    const w = this.workers.get(taskId);
-    if (!w || w.chat.chatId !== chatId || !this.running) return false;
+  async correctWorker(chatId: string, taskId: string | undefined, note: string): Promise<boolean> {
+    if (!this.running) return false;
+    if (taskId === undefined) {
+      const current = Array.from(this.turns).find(
+        ([, t]) => t.req.chatId === chatId && !t.worker && !t.req.live?.workers && !t.over && !t.req.signal.aborted,
+      );
+      if (!current) return false;
+      taskId = current[0];
+    } else if (this.workers.get(taskId)?.chat.chatId !== chatId) return false;
     return this.running.client.session.prompt({ sessionID: taskId, text: correctionText(note) }).then(
       () => true,
       () => false,

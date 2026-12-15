@@ -1320,8 +1320,8 @@ export class TurnRunner {
   async correctWorker(workerId: string, note: string): Promise<boolean> {
     const w = this.chats.worker(workerId);
     const taskId = this.chats.taskOf(workerId);
-    if (w.state !== "running" || !taskId || this.slept.has(workerId)) return false;
-    if (!(await this.env.runtime()?.correctWorker?.(w.chatId, taskId, note))) return false;
+    if (w.state !== "running" || w.scheduleId || this.slept.has(workerId)) return false;
+    if (!(await this.env.runtime()?.correctWorker?.(taskId ? w.chatId : workerId, taskId, note))) return false;
     this.chats.addMessage(workerId, "system", [{ type: "text", text: `Correction: ${note}` }]);
     return true;
   }
