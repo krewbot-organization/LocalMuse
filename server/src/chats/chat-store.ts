@@ -150,9 +150,9 @@ export class ChatStore {
     return this.publishWorker(id);
   }
 
-  /** A waiting worker gets its slot: it runs from now, under the same id. */
+  /** A waiting worker gets its slot: queue time counts toward its lifetime. */
   startWaiting(id: string): Worker {
-    this.db.query("UPDATE chats SET waiting = 0, created_at = ? WHERE id = ?").run(Date.now(), id);
+    this.db.query("UPDATE chats SET waiting = 0 WHERE id = ?").run(id);
     return this.publishWorker(id);
   }
 
@@ -164,8 +164,15 @@ export class ChatStore {
     return rows.map((r) => this.toWorker(r));
   }
 
+  /** Preserve the transcript and mark the worker stopped even if it never got a slot. */
+  endStopped(id: string): void {
+    const m = this.addMessage(id, "agent", [], "complete");
+    this.updateMessage({ ...m, error: STOPPED });
+    this.endWorker(id);
+  }
+
   endWorker(id: string): Worker {
-    this.db.query("UPDATE chats SET ended_at = ? WHERE id = ? AND ended_at IS NULL").run(Date.now(), id);
+    this.db.query("UPDATE chats SET ended_at = ?, waiting = 0 WHERE id = ? AND ended_at IS NULL").run(Date.now(), id);
     this.waitingForBrowser.delete(id);
     return this.publishWorker(id);
   }
@@ -486,7 +493,7 @@ export class ChatStore {
    * After a restart: the messages a chat's agent was still to answer, oldest first (the turn queue lives in memory).
    * Those after the chat's last reply or Start fresh: the person's, and the hidden ones KrewBot queued for the agent
    * (an approval's go-ahead, a worker's report). A reply that ended in an error answered what came before it.
-   * Workers' chats rerun from their briefs instead.
+   * Interactive workers close on restart. Only ordinary chats recover queued messages.
    */
   unansweredMessages(chatId: string): Array<{ message: Message; sender?: string; askedAgain?: true }> {
     const rows = this.db.query("SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 50").all(chatId) as Array<

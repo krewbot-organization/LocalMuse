@@ -1,6 +1,3 @@
-// A hosted server's first turn after a boot crashed (2026-12-04): "Cannot access 'friendNotes' before initialization".
-// A worker the last run cut off is rerun while the server starts, and that turn asked for its notes before app.ts had
-// made the map that holds the friends' ones (Friends on: off, that map isn't read).
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,13 +11,24 @@ import { RESTARTED_TOLD_MS, RESUME_WITHIN_MS } from "../../src/turns/turn-runner
 import { REAL_TOKEN, startTestServer, textOf, type TestServer } from "../support/harness.ts";
 import { until } from "../support/wait.ts";
 
-test("a worker cut off by a restart is rerun by its chat's agent as the server starts", async () => {
+test("restart retires interactive workers and their requests without replaying or deleting their history", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "krewbot-rerun-")));
   try {
+    let saved: { active: string; queued: string; question: string; approval: number; grant: number };
     const first = await startTestServer({ onMac: false, home });
     try {
       await first.host.call("settings.setModel", { provider: "claude-subscription", token: REAL_TOKEN });
-      first.app.services.chats.createWorker(first.mainChatId, "Count");
+      const { chats, approvals } = first.app.services;
+      const active = chats.createWorker(first.mainChatId, "Count");
+      const queued = chats.createWorker(first.mainChatId, "Later", { waiting: true });
+      chats.addMessage(queued.id, "system", [{ type: "text", text: "Count later." }]);
+      const question = chats.addMessage(active.id, "system", [{ type: "card", card: "site_login" }]);
+      const approval = approvals.queue(active.id, "example", "example", "Continue counting");
+      // Crash between recording an answer and starting its turn.
+      const grant = approvals.queue(active.id, "example", "next", "Next step");
+      first.app.services.db.run("UPDATE approvals SET status = 'approved', decided_at = ? WHERE id = ?", [Date.now(), grant.id]);
+      expect(approvals.hasApproved(first.mainChatId, "next")).toBe(true);
+      saved = { grant: grant.id, active: active.id, queued: queued.id, question: question.id, approval: approval.id };
     } finally {
       await first.stop();
     }
@@ -28,7 +36,20 @@ test("a worker cut off by a restart is rerun by its chat's agent as the server s
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), alpha: { friends: true } }, null, 2));
     const t = await startTestServer({ onMac: false, home });
     try {
-      await until("the rerun turn", () => t.fake.mainRequests.some((r) => r.lastUser.includes('The worker "Count" was cut off')), 15_000);
+      const { chats, approvals } = t.app.services;
+      expect(chats.worker(saved.active).state).toBe("stopped");
+      expect(chats.worker(saved.queued).state).toBe("stopped");
+      expect(chats.briefOf(saved.queued)).toBe("Count later.");
+      expect(chats.waitingWorkers()).toHaveLength(0);
+      expect(chats.getMessage(saved.question).parts[0]).toMatchObject({ done: true });
+      await expect(t.host.call("cards.decline", { messageId: saved.question })).rejects.toThrow();
+      expect(approvals.get(saved.approval)).toMatchObject({ status: "expired", chatId: saved.active });
+      expect(approvals.get(saved.grant)).toMatchObject({ status: "expired", chatId: saved.active });
+      expect(approvals.hasApproved(t.mainChatId, "next")).toBe(false);
+      expect(approvals.takeAgentNotes(t.mainChatId)).toEqual([]);
+      await t.app.services.turns.idle(t.mainChatId);
+      expect(t.fake.mainRequests).toHaveLength(0);
+      expect(t.fake.workerRequests).toHaveLength(0);
     } finally {
       await t.stop();
     }

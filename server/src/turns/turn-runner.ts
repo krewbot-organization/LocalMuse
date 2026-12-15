@@ -1126,11 +1126,11 @@ export class TurnRunner {
   }
 
   /**
-   * Workers cut off before their end (a restart, their process closed under them): the chat's agent
+   * Workers cut off before their end (sleep or process loss within this server session): the chat's agent
    * reruns each from its brief, told what was approved while it ran. The old worker goes, its approvals
-   * to its chat; the user sees nothing. Not while shutting down: the next start reruns them.
+   * to its chat; the user sees nothing. A server restart closes them instead.
    */
-  rerun(workerIds: string[], why: string): void {
+  private rerun(workerIds: string[], why: string): void {
     if (this.shuttingDown) return;
     for (const id of workerIds) {
       if (!this.chats.exists(id)) continue; // its chat was deleted
@@ -1249,7 +1249,7 @@ export class TurnRunner {
     return { used, max: Math.max(1, (this.env.maxWorkers?.() ?? 4) - 1) };
   }
 
-  /** Slots are free (a worker ended, or KrewBot started): the oldest waiting workers start, by themselves. */
+  /** Slots are free (a worker ended): the oldest waiting workers start, by themselves. */
   fillSlots(): void {
     if (this.shuttingDown) return;
     for (const w of this.chats.waitingWorkers()) {
@@ -1306,18 +1306,11 @@ export class TurnRunner {
     // Its own session (a scheduled run; one that waited for its slot): its turn is cancelled, and
     // what ran it ends it.
     if (w.scheduleId || !taskId) {
-      if (!this.drop(workerId)) this.endStopped(workerId);
+      if (!this.drop(workerId)) this.chats.endStopped(workerId);
       return;
     }
     // One its engine no longer runs (cut off meanwhile) just ends here.
-    if (!(await this.env.runtime()?.stopWorker?.(w.chatId, taskId))) this.endStopped(workerId);
-  }
-
-  /** Ended by Stop with nothing running it: it reads Stopped, not Done. */
-  private endStopped(workerId: string) {
-    const m = this.chats.addMessage(workerId, "agent", [], "complete");
-    this.chats.updateMessage({ ...m, error: STOPPED });
-    this.chats.endWorker(workerId);
+    if (!(await this.env.runtime()?.stopWorker?.(w.chatId, taskId))) this.chats.endStopped(workerId);
   }
 
   /**

@@ -490,6 +490,7 @@ describe("workers", () => {
         "B's worker to run and end",
         async () => (await t.host.call("workers.list", {})).workers.find((w) => w.id === waiting.id)?.state === "done",
       );
+      expect(t.app.services.chats.worker(waiting.id).startedAt).toBe(waiting.startedAt);
       expect(textOf((await messagesOf(waiting.id)).at(-1)!)).toContain("B's work is done.");
       await until("B's agent told", () => told !== "");
       expect(told).toContain("B's work is done.");

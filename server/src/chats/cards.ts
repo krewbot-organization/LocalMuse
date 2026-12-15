@@ -102,6 +102,13 @@ export function declineCard(chats: ChatStore, messageId: string): { message: Mes
 const SKIPPABLE: Partial<Record<CardKind, string>> = { ...DECLINABLE, browser_profile: "choosing a Chrome profile" };
 const skippedNotes = new Map<string, string[]>();
 
+/** Retire pending worker controls without attributing a decision to the user or waking the agent. */
+export function retireWorkerCards(chats: ChatStore, chatId: string): void {
+  for (const found of chats.openCardsIn(chatId, [...Object.keys(SKIPPABLE), "browser_access", "stuck"])) {
+    completeCard(chats, found, (card) => void (card.skipped = true));
+  }
+}
+
 export function skipOpenCards(chats: ChatStore, chatId: string): FoundCard[] {
   const found = chats.openCardsIn(chatId, Object.keys(SKIPPABLE)).filter((f) => !busy.has(f.message.id));
   const notes = skippedNotes.get(chatId) ?? [];

@@ -834,6 +834,10 @@ time it was seen. **Relay watch (approved 2026-11-12, "relay watch"):** while
   nothing from before it (`chats.startFresh`, `krewbot start-fresh`). The messages stay listed and searchable;
   memory, workers and schedules are untouched. Refused, with words, while the chat's workers run (their results go
   to the session that started them).
+- **Interactive workers (2026-12-15).** Time spent queued counts from creation. On server restart the active
+  host stops both queued and running workers, retains their transcripts and retires outstanding questions and
+  unused grants. It never replays their briefs in the parent. Ordinary chat messages and scheduled occurrences
+  retain their own recovery rules.
 - **Side chats:** create, rename, archive and delete.
 - **What the main chat's agent sees:** a list of side chats (title and last activity) with each message.
 - **Chat search for the agent:** two tools on the MCP endpoint, available in every chat and always allowed:

@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { Approvals, PAGE_CLOSED } from "./approvals/approvals.ts";
 import { AttachmentStore } from "./attachments/attachment-store.ts";
 import { ChatStore } from "./chats/chat-store.ts";
-import { completeCard, findCard, takeSkippedNotes } from "./chats/cards.ts";
+import { completeCard, findCard, retireWorkerCards, takeSkippedNotes } from "./chats/cards.ts";
 import { EventHub } from "./core/events.ts";
 import { logger, setPrintMask } from "./core/log.ts";
 import { resolvePaths, storageFolders, type Paths } from "./core/paths.ts";
@@ -979,6 +979,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const chats = new ChatStore(db, events);
   const transcripts = new Transcripts((id) => chats.parentOf(id));
   const approvals = new Approvals(db, events);
+  // Retire interactive work before browser expiry or queue recovery can prompt a retry.
+  if (!opts.standby && !hasMoved(db)) {
+    for (const w of [...chats.unendedWorkers(), ...chats.waitingWorkers()]) {
+      if (w.scheduleId) continue;
+      approvals.retireWorker(w.id);
+      retireWorkerCards(chats, w.id);
+      chats.endStopped(w.id);
+    }
+  }
   // No browser outlives the server: approvals still waiting on one from before can't apply any more.
   approvals.expire(`${PAGE_CLOSED} (KrewBot restarted)`, (tool, key) => browserApprovalOf(tool, key) !== undefined);
   const logos = new LogoCache(join(paths.dataDir, "logos"), opts.logoFetch?.fetch, undefined, opts.logoFetch?.resolve);
@@ -2046,21 +2055,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // Hosted, each run wakes a machine: a repeating schedule runs at most every 15 minutes. Self-hosted: no limit.
     () => (settingsFile.value.gateway?.url ? HOSTED_MIN_SCHEDULE_MS : undefined),
   );
-  // Workers the last run cut off; a scheduled task's run comes back through its schedule instead, so
-  // its old one goes, unseen. Then those waiting for a slot get the free ones.
+  // The scheduler recovers interrupted occurrences separately.
   if (!opts.standby) for (const w of chats.unendedWorkers()) if (w.scheduleId) chats.delete(w.id);
-  // Not on a Mac whose assistant moved to the cloud: the cloud runs them, and here they'd be done twice.
   if (!opts.standby && !hasMoved(db)) {
-    // What the chats' agents were still to answer runs first (queued before the reruns below add their own).
     void services.turns.resumeQueued().catch((err) => log.warn("couldn't resume the queued messages", { error: String(err) }));
-    services.turns.rerun(
-      chats
-        .unendedWorkers()
-        .filter((w) => !w.scheduleId)
-        .map((w) => w.id),
-      "KrewBot restarted",
-    );
-    services.turns.fillSlots();
   }
   services.accountsApi = new AccountsApi(services.mailAccounts);
   // Friends (docs/localmuse/friends.md): other people's assistants, reached through the relay.
