@@ -306,7 +306,8 @@ final class PhoneUITests: XCTestCase {
         settingsCategory("muse")
         XCTAssertFalse(app.staticTexts["Your instructions"].exists)
         let soul = app.descendants(matching: .any)["memory.card.soul"]
-        _ = app.scrollTo("Soul and memory")
+        // The introduction also mentions soul and memory. Scroll to the actual card.
+        for _ in 0..<4 where !soul.exists { app.swipeUp() }
         XCTAssertTrue(soul.waitForExistence(timeout: 10), "no SOUL.md card")
         // Whole on screen: hittable only says its top shows, and a tap at its centre would land under the screen's foot.
         for _ in 0..<4 where soul.frame.maxY > app.windows.firstMatch.frame.maxY - 40 { app.swipeUp() }
