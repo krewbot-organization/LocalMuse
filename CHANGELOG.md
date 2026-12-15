@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.29](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.28...v1.2.29) (2026-12-15)
+
+
+### Bug Fixes
+
+* retry private usage reports after reconnection or unavailable signing identity ([#201](https://github.com/krewbot-organization/LocalMuse/issues/201)) ([e62e48a](https://github.com/krewbot-organization/LocalMuse/commit/e62e48a1befa1d011085aa645740859293355cbb))
+
 ## [1.2.28](https://github.com/krewbot-organization/LocalMuse/compare/v1.2.27...v1.2.28) (2026-12-15)
 
 
