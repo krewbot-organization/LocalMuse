@@ -134,7 +134,7 @@ import { Settings } from "./settings/settings.ts";
 import type { TailscaleControl } from "./tailscale/tailscale.ts";
 import { mailCalendarTools } from "./mcp/tools/mail-calendar.ts";
 import { Library } from "./library/library.ts";
-import { watchMade } from "./chats/made.ts";
+import { watchOutputs } from "./chats/made.ts";
 import { SystemFiles } from "./files/system-files.ts";
 import { Tracking } from "./tracking/tracking.ts";
 import { TurnRunner } from "./turns/turn-runner.ts";
@@ -1437,6 +1437,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     configDir: opencodeConfigDir(paths),
     executable: opencodeExecutable,
     skillsPath: skills.exposedSkillsDir,
+    enabledSkills: () =>
+      skills
+        .list()
+        .filter((s) => s.enabled)
+        .map((s) => [s.name, skills.text(s.name)]),
     provider: () => settings.model.provider,
     fastModel: () => settings.model.fastModel,
     localContext: () => settingsFile.value.localModel?.context ?? DEFAULT_CONTEXT,
@@ -1957,8 +1962,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
             : []),
       ];
     },
-    watchSkills: () => skills.watchCreated(),
-    watchMade: () => watchMade({ spaces: () => services.spaces.list(), files: () => services.library.list() }),
+    watchOutputs: (chatId) =>
+      watchOutputs(paths.workspace, skills.watchCreated(chatId), {
+        spaces: () => services.spaces.list(),
+        files: () => services.library.list(),
+      }),
     vault,
     engineModel: (engine, model) => settings.noteEngineModel(engine, model),
     afterTurn: async (title, chatId) => {

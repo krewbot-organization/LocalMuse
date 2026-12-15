@@ -730,11 +730,13 @@ public extension Connection {
     /// Deletes a file in the assistant's folder (Library → System files).
     func deleteSystemFile(_ path: String) async throws { _ = try await call("files.delete", ["path": path], as: OkResult.self) }
     func memoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await call("memory.get", ["page": page.rawValue]) }
-    func setMemoryPage(_ page: MemoryPageName, text: String) async throws -> MemoryPageInfo {
-        try await call("memory.set", ["page": page.rawValue, "text": text])
+    func setMemoryPage(_ page: MemoryPageName, text: String, revision: String? = nil) async throws -> MemoryPageInfo {
+        var params = ["page": page.rawValue, "text": text]
+        params["revision"] = revision
+        return try await call("memory.set", params)
     }
     /// Reverts the assistant's latest edit of the page.
-    func undoMemoryPage(_ page: MemoryPageName, revision: String?) async throws -> MemoryPageInfo {
+    func undoMemoryPage(_ page: MemoryPageName, revision: String? = nil) async throws -> MemoryPageInfo {
         var params = ["page": page.rawValue]
         params["revision"] = revision
         return try await call("memory.undo", params)

@@ -1062,6 +1062,7 @@ export const MemoryPageName = Type.Union(
 export type MemoryPageName = Static<typeof MemoryPageName>;
 
 export const MemoryPageInfo = Type.Object({
+  revision: Type.Optional(Type.String()),
   text: Type.String(),
   changedAt: Type.Optional(Type.Integer({ description: "When the page last changed, by anyone" })),
   lastAgentChange: Type.Optional(

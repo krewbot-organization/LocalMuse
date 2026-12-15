@@ -86,6 +86,7 @@ export function contextTools(
 export interface OpenCodeEngineOptions {
   /** The folder of the user's enabled skills (design §15; OpenCode's `skills`). */
   skillsPath?: string;
+  enabledSkills?(): [string, string | undefined][];
   /** OpenCode's own state (sessions, cache, config dirs) lives here, not in the user's ~/.config. */
   stateDir: string;
   /** Folder for generated sandbox profiles. */
@@ -754,7 +755,8 @@ export class OpenCodeEngine implements ModelRuntime {
     }
   }
 
-  private skillNames(): string {
+  private skillKey(): string {
+    if (this.opts.enabledSkills) return JSON.stringify(this.opts.enabledSkills());
     try {
       return this.opts.skillsPath ? readdirSync(this.opts.skillsPath).sort().join(",") : "";
     } catch {
@@ -817,7 +819,7 @@ export class OpenCodeEngine implements ModelRuntime {
     // call on the voice model or a new chat model needs no restart (seen 2026-12-02: a call waited on a worker's
     // chat, "Waiting for another chat to finish").
     const key = await sha256Hex(
-      JSON.stringify({ ...config, model: undefined }) + (req.sandboxProfile ?? "") + (this.opts.provider() ?? "") + this.skillNames(),
+      JSON.stringify({ ...config, model: undefined }) + (req.sandboxProfile ?? "") + (this.opts.provider() ?? "") + this.skillKey(),
     );
     for (;;) {
       if (this.starting) await this.starting.catch(() => {});

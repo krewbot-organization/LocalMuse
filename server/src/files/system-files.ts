@@ -76,7 +76,7 @@ export class SystemFiles {
     const page = this.page(path);
     if (page) {
       if (text.length > MAX_PAGE) throw new RpcError(-32602, `A memory page holds at most ${MAX_PAGE} characters`);
-      await page.set(text, check);
+      await page.set(text, undefined, check);
     } else {
       const previous = check();
       writeFileSync(file, text);

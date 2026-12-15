@@ -2239,7 +2239,9 @@ public final class Session {
     }
     public func finishSetup() async throws { info = try await conn().finishSetup() }
     public func memoryPage(_ page: MemoryPageName) async throws -> MemoryPageInfo { try await conn().memoryPage(page) }
-    public func setMemoryPage(_ page: MemoryPageName, text: String) async throws -> MemoryPageInfo { try await conn().setMemoryPage(page, text: text) }
+    public func setMemoryPage(_ page: MemoryPageName, text: String, revision: String? = nil) async throws -> MemoryPageInfo {
+        try await conn().setMemoryPage(page, text: text, revision: revision)
+    }
     public func undoMemoryPage(_ page: MemoryPageName, revision: String? = nil) async throws -> MemoryPageInfo {
         try await conn().undoMemoryPage(page, revision: revision)
     }

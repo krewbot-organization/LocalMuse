@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MAX_MADE, shownFile, watchMade } from "../../src/chats/made.ts";
+import { MAX_MADE, shownFile, watchMade, watchOutputs } from "../../src/chats/made.ts";
 import type { LibraryItem, Space } from "../../src/protocol/models.ts";
 
 const space = (name: string, pageUpdatedAt: number, title = name): Space =>
@@ -66,4 +66,32 @@ describe("what a reply made (the made card)", () => {
     for (const n of ["a.pdf", "b.PPTX", "c.docx", "d.xlsx", "e.png", "f.md"]) expect(shownFile(n)).toBe(true);
     for (const n of ["a.py", "b.json", "c.sh", "Makefile", ".hidden", "page.html"]) expect(shownFile(n)).toBe(false);
   });
+});
+
+test("only the successful writer owns cards when replies overlap", () => {
+  const files: LibraryItem[] = [];
+  const spaces: Space[] = [];
+  const src = { files: () => files, spaces: () => spaces };
+  const touched: string[] = [];
+  const skills = {
+    wrote: (path: string) => {
+      touched.push(path);
+    },
+    cards: () => [],
+    close: () => {},
+  };
+  const idle = watchOutputs("/workspace", skills, src);
+  const writer = watchOutputs("/workspace", skills, src);
+  const failed = watchOutputs("/workspace", skills, src);
+  const write = { toolCallId: "file", rawName: "Write", input: { file_path: "menu.txt", content: "lunch" } };
+  for (const turn of [writer, failed]) turn.start(write);
+  writer.start({ toolCallId: "space", rawName: "mcp__krewbot__space_save", input: { name: "garden" } });
+  spaces.push(space("garden", 1));
+  files.push(file("menu.txt", 1), file("another.txt", 1));
+  for (const toolCallId of ["file", "space"]) writer.finish({ toolCallId, ok: true, output: "" });
+  failed.finish({ toolCallId: "file", ok: false, output: "" });
+  expect(idle.cards()).toEqual([]);
+  expect(failed.cards()).toEqual([]);
+  expect(touched).toEqual(["/workspace/menu.txt"]);
+  expect(writer.cards()[0]?.made?.map((item) => item.title)).toEqual(["garden", "menu.txt"]);
 });

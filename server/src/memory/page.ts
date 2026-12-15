@@ -1,3 +1,4 @@
+import { RpcError } from "../core/errors.ts";
 import type { MemoryPageInfo } from "../protocol/models.ts";
 import { bulletChanges } from "./facts.ts";
 import { FORGET_COMMIT, type PageCommit, SETUP_COMMIT, type Wiki } from "./wiki.ts";
@@ -30,7 +31,7 @@ export class MemoryPage {
 
   async get(): Promise<MemoryPageInfo> {
     const [newest] = await this.wiki.pageHistory(this.name, 1);
-    const info: MemoryPageInfo = { text: this.text(), ...(newest ? { changedAt: newest.at } : {}) };
+    const info: MemoryPageInfo = { ...this.wiki.snapshot(this.name), ...(newest ? { changedAt: newest.at } : {}) };
     if (!this.byAgent(newest)) return info;
     return {
       ...info,
@@ -44,8 +45,14 @@ export class MemoryPage {
     return change.added.length || change.removed.length ? summary(change) : undefined;
   }
 
-  async set(text: string, beforeWrite?: () => void): Promise<MemoryPageInfo> {
-    await this.retract(await this.wiki.write(this.name, text.endsWith("\n") ? text : `${text}\n`, this.userEdit, beforeWrite));
+  async set(text: string, expected?: string, beforeWrite?: () => void): Promise<MemoryPageInfo> {
+    await this.retract(
+      await this.wiki.write(this.name, text.endsWith("\n") ? text : `${text}\n`, this.userEdit, () => {
+        beforeWrite?.();
+        if (expected !== undefined && this.wiki.snapshot(this.name).revision !== expected)
+          throw RpcError.conflict("This page changed since you opened it. Copy your draft and reopen the page to review the changes.");
+      }),
+    );
     return this.get();
   }
 

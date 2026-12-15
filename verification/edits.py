@@ -46,3 +46,27 @@ def verify(check):
     reuse = And(x == y, a == b)
     check("copy-content", [], And(Implies(reuse, b == a), Implies(a != b, Not(reuse))))
     check("copy-size-control", [x == y, a != b], And(If(x == y, b, a) != a, If(reuse, b, a) == a))
+
+    # A reply is allowed to present Undo only for work it can attribute to itself.
+    # An edit after the tool returns must not become the revision targeted by Undo.
+    owner, chat, observed, current, previous, unrelated = Ints(
+        "owner chat observed current previous unrelated"
+    )
+    show = And(chat == owner, observed == current)
+    check("card-owner", [owner != chat], Not(show))
+    check(
+        "card-intervening-write",
+        [observed < current],
+        And(Not(show), publish((current, edit), observed, undo)[1] == edit),
+    )
+    check(
+        "card-delayed-snapshot-control",
+        [observed < current, edit != undo],
+        publish((current, edit), current, undo)[1] != edit,
+    )
+    # A user commit can only advance the page being saved.
+    from z3 import Array, IntSort, Store
+
+    revisions = Array("revisions", IntSort(), IntSort())
+    changed = Store(revisions, previous, revisions[previous] + 1)
+    check("edit-unrelated", [previous != unrelated], changed[unrelated] == revisions[unrelated])

@@ -1159,7 +1159,14 @@ export const Methods = {
   "settings.setCheckIn": { params: Type.Partial(CheckInSettings), result: Info },
   // SOUL.md and MEMORY.md, the cards at the end of Settings → KrewBot (decided 2026-11-30).
   "memory.get": { params: Type.Object({ page: MemoryPageName }), result: MemoryPageInfo },
-  "memory.set": { params: Type.Object({ page: MemoryPageName, text: Type.String({ maxLength: 50_000 }) }), result: MemoryPageInfo },
+  "memory.set": {
+    params: Type.Object({
+      page: MemoryPageName,
+      revision: Type.Optional(Type.String({ maxLength: 64 })),
+      text: Type.String({ maxLength: 50_000 }),
+    }),
+    result: MemoryPageInfo,
+  },
   "memory.undo": {
     params: Type.Object({ page: MemoryPageName, revision: Type.Optional(Type.String({ maxLength: 64 })) }),
     result: MemoryPageInfo,

@@ -1648,6 +1648,7 @@ public struct SystemFileContent: Codable, Hashable, Sendable {
 }
 
 public struct MemoryPageInfo: Codable, Hashable, Sendable {
+    public var revision: String?
     public struct Change: Codable, Hashable, Sendable {
         public var revision: String?
         public var at: Int64

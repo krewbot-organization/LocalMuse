@@ -39,7 +39,7 @@ export function skillTools(skills: Skills, source: SkillSource, approvals: Appro
           describe(name, skill),
           async () => {
             try {
-              skills.install(skill);
+              skills.install(skill, ctx.chatId);
               return { text: `Installed the ${name} skill. It's available from the next message on.` };
             } catch (err) {
               return { text: err instanceof Error ? err.message : String(err), isError: true };

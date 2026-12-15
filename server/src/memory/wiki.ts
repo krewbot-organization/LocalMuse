@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { revision } from "../core/revision.ts";
 import { logger } from "../core/log.ts";
 import { lowPriority } from "../core/low-priority.ts";
 import { readInside, statInside, writeInside } from "../core/no-links.ts";
@@ -199,11 +200,17 @@ export class Wiki {
     return readInside(this.dir, name) ?? "";
   }
 
+  snapshot(name: string): { text: string; revision: string } {
+    const text = readInside(this.dir, name);
+    if (text === undefined) return { text: "", revision: "missing" };
+    return { text, revision: revision(join(this.dir, name), text) };
+  }
+
   write(name: string, content: string, commitMessage: string, beforeWrite?: () => void): Promise<string | undefined> {
     return this.serialized(async () => {
       beforeWrite?.();
       writeInside(this.dir, name, content);
-      return this.commitNow(commitMessage);
+      return this.commitNow(commitMessage, name);
     });
   }
 
@@ -391,18 +398,20 @@ export class Wiki {
       const expected = await this.git("show", `${latest.hash}:${name}`);
       if (this.read(name) !== expected) return;
       writeInside(this.dir, name, before);
-      return this.commitNow(message);
+      return this.commitNow(message, name);
     });
   }
 
-  private async commitNow(message: string): Promise<string | undefined> {
+  private async commitNow(message: string, page?: string): Promise<string | undefined> {
     // Every writer comes through here (a reply, a pass, an edit, Undo), so the index is never stale (design §7).
     writeInside(this.dir, INDEX, this.indexLines().join("\n") + "\n");
     if (this.historyOff) return undefined;
-    const status = await this.git("status", "--porcelain");
+    // A user save or Undo owns just that page. Other working-tree edits belong to their own writers.
+    const paths = page ? ["--", page] : [];
+    const status = await this.git("status", "--porcelain", ...paths);
     if (!status.trim()) return undefined;
-    await this.git("add", "-A");
-    await this.git("commit", "-q", "--no-verify", "-m", message);
+    await this.git("add", "-A", ...paths);
+    await this.git("commit", "-q", "--no-verify", "-m", message, ...paths);
     return (await this.git("rev-parse", "HEAD")).trim();
   }
 

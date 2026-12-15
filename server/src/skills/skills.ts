@@ -1,6 +1,6 @@
 import { revision } from "../core/revision.ts";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, normalize } from "node:path";
+import { basename, dirname, join, normalize, relative, sep } from "node:path";
 import { RpcError } from "../core/errors.ts";
 import { readInside, resolveWithin } from "../core/no-links.ts";
 import type { SettingsFile } from "../settings/settings-file.ts";
@@ -121,7 +121,7 @@ export class Skills {
   }
 
   /** Writes a downloaded skill (after the user approved it). Refuses to overwrite an existing skill. */
-  install(skill: FetchedSkill): string {
+  install(skill: FetchedSkill, chatId?: string): string {
     const name = this.nameFor(skill);
     const root = join(this.dir, name);
     // Taken by anything, a link that leads nowhere too: never written through.
@@ -136,6 +136,7 @@ export class Skills {
       writeFileSync(target, f.data);
     }
     this.sync();
+    if (chatId) this.installations.get(chatId)?.(name);
     return name;
   }
 
@@ -149,12 +150,32 @@ export class Skills {
     }
   }
 
-  watchCreated(): () => CardPart[] {
-    const before = new Set(this.list().map((s) => s.name));
-    return () =>
-      this.list()
-        .filter((s) => !before.has(s.name))
-        .map(({ name }) => ({ type: "card", card: "skill_created", skill: name, skillRevision: this.revision(name) }));
+  private readonly installations = new Map<string, (name: string) => void>();
+
+  /** Observe this turn's writes at the tool boundary. A later user edit must never
+   * become the revision that a delayed "Created skill" card can delete. */
+  watchCreated(chatId: string) {
+    const existing = new Set(this.list().map((s) => s.name));
+    const created = new Map<string, string>();
+    const remember = (name: string) => {
+      const rev = this.revision(name);
+      if (rev && !existing.has(name)) created.set(name, rev);
+    };
+    this.installations.set(chatId, remember);
+    return {
+      wrote: (path: string, content: unknown) => {
+        const [name, file, ...rest] = relative(this.dir, path).split(sep);
+        if (!name || !NAME.test(name) || existing.has(name) || file !== "SKILL.md" || rest.length) return;
+        if (typeof content === "string" && this.userText(name) === content) remember(name);
+      },
+      close: () => {
+        this.installations.delete(chatId);
+      },
+      cards: (): CardPart[] =>
+        [...created]
+          .filter(([name, rev]) => this.revision(name) === rev)
+          .map(([skill, skillRevision]) => ({ type: "card", card: "skill_created", skill, skillRevision })),
+    };
   }
 
   /** A stale card cannot delete a replacement, even if its contents are identical. */

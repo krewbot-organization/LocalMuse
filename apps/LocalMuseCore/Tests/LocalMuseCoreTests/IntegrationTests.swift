@@ -100,6 +100,8 @@ final class IntegrationTests: XCTestCase {
         defer { session.stop() }
         try await eventually(15, "connected") { session.isConnected }
         let path = "memory/USER.md"
+        let settings = try await session.memoryPage(.user)
+        let settingsRevision = try XCTUnwrap(settings.revision)
         let opened = try await session.systemFile(path)
         let revision = try XCTUnwrap(opened.revision)
         let saved = try await session.saveSystemFile(path, text: "First edit\n", modifiedAt: opened.modifiedAt, revision: revision)
@@ -108,6 +110,12 @@ final class IntegrationTests: XCTestCase {
             // Pass the current time deliberately. Only the revision can reject this save.
             _ = try await session.saveSystemFile(path, text: "Stale edit", modifiedAt: saved.modifiedAt, revision: revision)
             XCTFail("Accepted an old revision")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("changed since"))
+        }
+        do {
+            _ = try await session.setMemoryPage(.user, text: "Older draft", revision: settingsRevision)
+            XCTFail("Settings overwrote a newer Library edit")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("changed since"))
         }

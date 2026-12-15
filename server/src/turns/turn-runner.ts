@@ -53,7 +53,7 @@ import type { Telemetry } from "../telemetry/telemetry.ts";
 import { traced, type TurnTraceInfo } from "../telemetry/turn-trace.ts";
 import { tokensOf, type TurnResult, type Usage } from "../telemetry/usage.ts";
 import { CACHE_IDLE_MS, CLAUDE_CACHE_IDLE_MS } from "../memory/snapshot.ts";
-import type { MadeItem } from "../chats/made.ts";
+import type { watchOutputs } from "../chats/made.ts";
 
 const log = logger("turns");
 
@@ -128,10 +128,7 @@ export interface TurnEnvironment {
    * to the command's hosts without asking, and `remember` keeps an approved host for a secret with no site.
    */
   vault?: Pick<Vault, "rewrite" | "sendsTo" | "remember" | "problem">;
-  /** The skill folders that exist now; skills a turn adds get a "Created skill" card with Undo (design §15). */
-  watchSkills?(): () => Message["parts"];
-  /** Notes the Spaces and workspace files now; the function it returns lists what changed since (the `made` card). */
-  watchMade?(): () => MadeItem[];
+  watchOutputs?(chatId: string): ReturnType<typeof watchOutputs>;
   /** Called after each reply, e.g. to commit the memory wiki. */
   afterTurn(chatTitle: string, chatId: string): Promise<void>;
   /** The model the engine ran a chat turn on (what Claude Code picks when no model is chosen). */
@@ -1684,10 +1681,17 @@ export class TurnRunner {
     const onTurnStop = () => attemptCtl.abort();
     signal.addEventListener("abort", onTurnStop);
     const watched = this.watch(() => attemptCtl.abort());
+    const outputs = this.env.watchOutputs?.(chatId);
     const sink: TurnSink = this.watchedSink(watched, chatId, {
       textDelta: (key, text) => stream.text(key, text),
-      toolStarted: (t) => stream.toolStarted(t.toolCallId, t.rawName, t.input),
-      toolFinished: (t) => stream.toolFinished(t.toolCallId, t.ok, t.output),
+      toolStarted: (t) => {
+        stream.toolStarted(t.toolCallId, t.rawName, t.input);
+        outputs?.start(t);
+      },
+      toolFinished: (t) => {
+        stream.toolFinished(t.toolCallId, t.ok, t.output);
+        outputs?.finish(t);
+      },
       checkpoint: (summary) => {
         this.chats.addCheckpoint(chatId, runtime.engine, summary);
         this.mcp.compacted(chatId);
@@ -1712,8 +1716,6 @@ export class TurnRunner {
     const guard = (g: GuardRequest) => this.guard(g, stream);
     const started = Date.now();
     let counted = false;
-    const createdSkills = this.env.watchSkills?.();
-    const madeSince = this.env.watchMade?.();
 
     try {
       const base = {
@@ -1804,10 +1806,7 @@ export class TurnRunner {
         input: cache.input,
       });
       outcome = this.limited(outcome);
-      for (const card of createdSkills?.() ?? []) this.chats.addMessage(chatId, "system", [card]);
-      // What the reply made, each a card that opens it (as Muse does).
-      const made = madeSince?.() ?? [];
-      if (made.length) this.chats.addMessage(chatId, "system", [{ type: "card", card: "made", made }]);
+      for (const card of outputs?.cards() ?? []) this.chats.addMessage(chatId, "system", [card]);
       // Everything up to now was part of this turn (including messages its tools posted).
       if (this.chats.engineSession(chatId, runtime.engine))
         this.chats.setEngineSeenUpTo(chatId, runtime.engine, this.chats.lastMessageId(chatId)!);
@@ -1829,6 +1828,7 @@ export class TurnRunner {
       if (!counted) this.env.usage?.turn(runtime.engine, "failed", (Date.now() - started) / 1000);
       stream.finish("error", err instanceof Error ? err.message : String(err));
     } finally {
+      outputs?.close();
       signal.removeEventListener("abort", onTurnStop);
       this.ownerTurns.delete(chatId);
       this.unwatch(watched);

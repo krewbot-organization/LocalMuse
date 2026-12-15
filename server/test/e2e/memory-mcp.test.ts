@@ -83,6 +83,22 @@ describe("memory wiki", () => {
     expect((await gitLog(memory))[0]).toBe("Edit SOUL.md");
   });
 
+  test("a Settings save owns one page and one revision", async () => {
+    const page = "user";
+    const original = await t.host.call("memory.get", { page });
+    expect(original.revision).toBeString();
+    const results = await Promise.allSettled(
+      ["left", "right"].map((text) => t.host.call("memory.set", { page, text, revision: original.revision })),
+    );
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const file = join(t.dirs.userDir, "memory", "USER.md");
+    await Bun.write(file, "Local edit\n");
+    await t.host.call("memory.set", { page: "now", text: "Today" });
+    expect((await t.host.call("memory.get", { page })).lastAgentChange).toBeUndefined();
+    expect((await t.host.call("memory.undo", { page })).text).toBe("Local edit\n");
+    await t.host.call("memory.set", { page, text: original.text });
+  });
+
   test("an old Memory card cannot undo a later assistant change", async () => {
     const file = join(t.dirs.userDir, "memory", "MEMORY.md");
     const page = "memory";

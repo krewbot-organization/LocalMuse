@@ -74,3 +74,15 @@ the entire tree and assumes the filesystem distinguishes a changed or recreated 
 cards without evidence cannot remove an installation. Older clients without revision fields retain
 timestamp or latest-edit semantics. Direct memory edits are still unconditional. Copy checks apply
 when the path is returned, with no promise that a later workspace edit leaves those bytes unchanged.
+
+Settings now returns the revision of the memory page being edited. New clients send it back.
+A save with stale evidence fails while preserving the draft. The unconditional edit model
+applies only to callers that omit the optional field. Each Settings edit and Undo commits its
+own page. A different working-tree edit can still be attributed to a subsequent global commit.
+
+The additional card checks require both a matching owner and the revision observed when the
+tool succeeded. The server observes direct writes and installs in the originating turn.
+The made-card unit test interleaves a writer, an unsuccessful write and an unrelated reply.
+Files made by a shell command remain inferred from changes during that command. Overlapping
+scripts do not provide evidence of unique authorship. Script-only skill creation without a
+confirmed write or install does not receive destructive Undo.
