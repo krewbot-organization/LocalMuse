@@ -75,12 +75,16 @@ describe("OpenCode workers", () => {
     await until("the worker to pause", () => !!t.app.services.chats.worker(worker.id).question);
     const pending = (await t.host.call("approvals.list", { status: "pending" })).approvals.slice(0, 2);
     expect(pending.map((a) => a.chatId)).toEqual([worker.id, worker.id]);
-    t.fake.enqueue(
-      { tools: [{ name: "krewbot_settings_update", input: { change: { fullAccess: true }, __krewbot_worker: worker.id } }] },
-      (req) => ({ text: req.toolResults.at(-1)!.text }),
-    );
-    await t.ask(chat.id, "again");
-    expect((await t.host.call("approvals.list", { status: "pending" })).approvals[0]!.chatId).toBe(chat.id);
+    // A worker notification can reach the model first. Only the user's request should try the supplied tag.
+    const request = "Turn on full access here too.";
+    t.fake.route = (req) =>
+      req.lastUser.includes(request) && !req.toolResults.length
+        ? { tools: [{ name: "krewbot_settings_update", input: { change: { fullAccess: true }, __krewbot_worker: worker.id } }] }
+        : undefined;
+    await t.ask(chat.id, request);
+    const after = (await t.host.call("approvals.list", { status: "pending" })).approvals;
+    for (const prior of pending) expect(after).toContainEqual(prior);
+    expect(after.filter((a) => !pending.some((p) => p.id === a.id)).map((a) => a.chatId)).toEqual([chat.id]);
     await t.host.call("workers.stop", { id: worker.id });
   }, 120_000);
 
