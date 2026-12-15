@@ -820,15 +820,16 @@ struct ProfilePickCard: View {
 /// 2026-11-14): everything it still needs in one list, each with why. Open Mac Settings walks through it
 /// (the server opens each in turn and the list shrinks as they're granted); the task carries on by itself.
 /// Don't approve switches to KrewBot's own browser. On the iPhone: finish on the Mac.
-struct ChromeSetupCard: View {
+private struct ChromeSetupCard: View {
     let session: Session
     let messageId: String
     let card: CardPart
     let info: ChromeAccessInfo
-    @State private var busy = false
+    let busy: Bool
+    let submit: (String) -> Void
     @State private var started = false
     @State private var checked = false
-    @State private var error: String?
+    @Binding var error: String?
 
     private static let items: [(key: String, title: String, why: String)] = [
         ("debugging", "Chrome's remote debugging switch", "Chrome lets no app use it until this is on. Chrome opens the page: turn on “Allow remote debugging for this browser instance”. macOS may first ask whether KrewBot may control Chrome: click OK."),
@@ -899,14 +900,9 @@ struct ChromeSetupCard: View {
     }
 
     private func act(_ action: String) {
-        busy = true
-        error = nil
         if action == "open-settings" { started = true }
         if action == "retry" { checked = true }
-        Task {
-            defer { busy = false }
-            do { try await session.browserAccess(action, answering: messageId) } catch { self.error = error.localizedDescription }
-        }
+        submit(action)
     }
 }
 
@@ -921,7 +917,7 @@ struct BrowserAccessCard: View {
 
     var body: some View {
         if let info = card.chrome, info.problem == "setup" {
-            ChromeSetupCard(session: session, messageId: messageId, card: card, info: info)
+            ChromeSetupCard(session: session, messageId: messageId, card: card, info: info, busy: busy, submit: act, error: $error)
         } else if let info = card.chrome {
             MuseChatCard(title: title(info.problem), symbol: "globe.badge.chevron.backward", done: card.done == true,
                          receipt: info.outcome == "use-own" ? "Switched to KrewBot's own browser" : "Chrome access fixed") {

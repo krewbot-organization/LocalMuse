@@ -12,6 +12,22 @@ import AppKit
 import UIKit
 #endif
 
+/// Settings and chat share the same progress and cancellation behavior for connection actions.
+@MainActor
+func runConnectionAction(_ busy: Binding<Bool>, _ errorMessage: Binding<String?>,
+                         _ work: @escaping @MainActor () async throws -> Void) {
+    busy.wrappedValue = true
+    errorMessage.wrappedValue = nil
+    Task {
+        defer { busy.wrappedValue = false }
+        do { try await work() } catch is PasscodeCancelled {} catch {
+            if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin {
+                errorMessage.wrappedValue = error.localizedDescription
+            }
+        }
+    }
+}
+
 // MARK: - Icons
 
 /// A connection's app icon: the official logo from the app's assets ("logo-<id>": the Apple apps' own
@@ -284,45 +300,29 @@ struct AllConnectionsView: View {
     }
 
     private func signInToComposio() {
-        busyApp = "composio"
-        error = nil
-        Task {
-            defer { busyApp = nil }
-            do {
-                try await ComposioSignInRunner(session: session, web: web).run()
-                await loadDirectory()
-            } catch {
-                if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
+        withProgress(for: "composio") { try await connectDirectory() }
+    }
+
+    private func connectDirectory() async throws {
+        try await ComposioSignInRunner(session: session, web: web).run()
+        await loadDirectory()
+    }
+
+    private func add(_ app: DirectoryApp) {
+        withProgress(for: app.id) {
+            if app.kind == .composio {
+                if app.needsComposio == true { try await connectDirectory() }
+                if let fields = try await AppConnectFlow(session: session, web: web).run(app.id) { asking = (app, fields) }
+            } else {
+                let authUrl = try await session.addConnector(ConnectorAdd(url: app.url, name: app.name, untested: app.tested ? nil : true))
+                try await ConnectorSignInRunner(session: session, web: web).run(authUrl)
             }
         }
     }
 
-    /// Adds the server as a connector (or the app through Composio) and opens its sign-in.
-    private func add(_ app: DirectoryApp) {
-        busyApp = app.id
-        error = nil
-        Task {
-            defer { busyApp = nil }
-            if app.kind == .composio {
-                do {
-                    if app.needsComposio == true {
-                        try await ComposioSignInRunner(session: session, web: web).run()
-                        await loadDirectory()
-                    }
-                    if let fields = try await AppConnectFlow(session: session, web: web).run(app.id) { asking = (app, fields) }
-                } catch {
-                    if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
-                }
-                return
-            }
-            do {
-                let authUrl = try await session.addConnector(ConnectorAdd(url: app.url, name: app.name, untested: app.tested ? nil : true))
-                try await ConnectorSignInRunner(session: session, web: web).run(authUrl)
-            } catch {
-                // Added but not signed in yet: Your apps shows "Needs sign-in".
-                if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
-            }
-        }
+    private func withProgress(for id: String, _ work: @escaping @MainActor () async throws -> Void) {
+        let progress = Binding(get: { busyApp == id }, set: { busyApp = $0 ? id : nil })
+        runConnectionAction(progress, $error, work)
     }
 }
 
@@ -698,16 +698,9 @@ struct ConnectionDetailView: View {
     }
 
     private func act(_ work: @escaping () async throws -> Void) {
-        busy = true
-        error = nil
-        Task {
-            defer {
-                busy = false
-                checked += 1
-            }
-            do { try await work() } catch is PasscodeCancelled {} catch {
-                if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
-            }
+        runConnectionAction($busy, $error) {
+            defer { checked += 1 }
+            try await work()
         }
     }
 }
@@ -766,14 +759,7 @@ struct ConnectionSetup: View {
     }
 
     private func act(_ work: @escaping () async throws -> Void) {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await work() } catch is PasscodeCancelled {} catch {
-                if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { self.error = error.localizedDescription }
-            }
-        }
+        runConnectionAction($busy, $error, work)
     }
 
     @MainActor static func connections(session: Session, ids: [String]) -> [ServiceConnection] {
