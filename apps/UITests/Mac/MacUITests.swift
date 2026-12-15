@@ -31,12 +31,21 @@ final class MacUITests: XCTestCase {
             app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: -350)
         }
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        attachSettled(app.windows.firstMatch, "usage-off")
-        let before = String(describing: toggle.value)
+        func assertSharing(_ enabled: Bool) {
+            let state = NSPredicate { _, _ in
+                guard let value = toggle.value else { return false }
+                return String(describing: value) == (enabled ? "1" : "0")
+            }
+            let check = XCTNSPredicateExpectation(predicate: state, object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [check], timeout: 5), .completed)
+        }
+        assertSharing(false)
         toggle.click()
-        XCTAssertNotEqual(String(describing: toggle.value), before)
+        assertSharing(true)
         attachSettled(app.windows.firstMatch, "usage-on")
         toggle.click()
+        assertSharing(false)
+        attachSettled(app.windows.firstMatch, "usage-off")
     }
 
     override func tearDown() {
