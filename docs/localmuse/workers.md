@@ -46,6 +46,11 @@ adapter closes the query and settles the turn locally, even if the stream never 
 Waiting for the stream after abort could block the whole chat. A late timer belongs
 only to its original turn. A late stream event cannot finish the replacement.
 
+If the old process ends while a new prompt is waiting behind a background reply,
+the adapter knows it never sent that prompt. The runner can submit it once with a
+fresh connection. Silence alone cannot establish that a prompt was unsent.
+Cancelling during setup releases the reservation before starting a process.
+
 This rule releases the chat queue. It cannot confirm whether an external action completed.
 
 ## Example to check

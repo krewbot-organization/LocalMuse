@@ -41,3 +41,44 @@ test("Stop releases a silent Claude turn even if its output never closes", async
     await t.stop();
   }
 }, 20000);
+
+test("a report waiting behind a background reply survives loss of the old stream", async () => {
+  const t = await startTestServer();
+  const chatId = t.mainChatId;
+  const { turns } = t.app.services;
+  const wake = Promise.withResolvers<void>();
+  const end = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  const first = (async function* () {
+    yield { type: "result", subtype: "success", session_id: crypto.randomUUID() };
+    await wake.promise;
+    yield { type: "assistant", message: { id: "background", content: [{ type: "text", text: "Background." }] } };
+    held.resolve();
+    await end.promise;
+  })();
+  const spy = spyOn(sdk, "query").mockReturnValueOnce(
+    Object.assign(first, { getContextUsage: async () => undefined }) as unknown as sdk.Query,
+  );
+  try {
+    await t.host.call("messages.send", { chatId, text: "first" });
+    await turns.idle(chatId);
+    await turns.freeze("test");
+    wake.resolve();
+    await held.promise;
+    t.fake.enqueue({ text: "Report received." });
+    turns.sendSystem(chatId, "New report", { hidden: true });
+    turns.unfreeze();
+    await until("chat takes the background reply", () => turns.isBusy(chatId));
+    end.resolve();
+    await turns.idle(chatId);
+    expect(t.fake.mainRequests.map((r) => r.lastUser.includes("New report"))).toEqual([true]);
+    const { messages } = await t.host.call("messages.list", { chatId });
+    expect(textOf(messages.at(-1)!)).toContain("Report received.");
+  } finally {
+    wake.resolve();
+    end.resolve();
+    turns.unfreeze();
+    spy.mockRestore();
+    await t.stop();
+  }
+}, 20000);

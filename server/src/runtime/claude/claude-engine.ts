@@ -118,7 +118,12 @@ export class ClaudeEngine implements ModelRuntime {
       live = undefined;
     }
     if (!live) {
-      live = new Live(this, req, key, await this.options(req));
+      const options = await this.options(req);
+      if (req.signal.aborted) {
+        req.live?.closed();
+        return { ok: false, cancelled: true, error: "Cancelled" };
+      }
+      live = new Live(this, req, key, options);
       if (req.live) this.lives.set(req.chatId, live);
     }
     return live.turn(req, sink);
@@ -531,7 +536,7 @@ class Live {
       if (req.live?.wake || req.signal.aborted) return outcome;
     } else if (req.live?.wake) return { ok: true, empty: true };
     // A held reply may have ended by retiring this process while we waited.
-    if (this.closing || req.signal.aborted) return { ok: false, cancelled: true, error: "Cancelled" };
+    if (this.closing) return { ok: false, cancelled: false, unsent: true, error: "Claude Code closed before receiving the message" };
     const t = new Turn(req, sink);
     this.cur = this.last = t;
     const onAbort = () => this.stop(t);

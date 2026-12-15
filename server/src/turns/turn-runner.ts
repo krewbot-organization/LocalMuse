@@ -1780,6 +1780,8 @@ export class TurnRunner {
             return runtime.runTurn({ ...req, ...(runtime.live ? { live: live(mcp.token) } : {}) }, traceSink);
           };
           let o = await attempt(sessionId, seed);
+          // The old process closed while answering a background notification. Get a fresh token for the unsent prompt.
+          if (!o.ok && o.unsent && !attemptCtl.signal.aborted) o = await attempt(sessionId, seed);
           if (!o.ok && !o.cancelled && sessionId && SESSION_MISSING.test(o.error)) {
             log.warn("engine session missing; starting a new one", { chatId });
             this.chats.clearEngineSession(chatId, runtime.engine);

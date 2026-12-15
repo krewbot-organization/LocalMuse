@@ -32,3 +32,31 @@ assert not check(force=False)
 assert not check(scoped=False)
 assert not check(once=False)
 print("PASS stalled output, late result, stale timer and duplicate close")
+
+
+def handoff(*, replay_sent=False, cancel_unsent=False):
+    """The old stream can close before or after accepting a follow-up.
+    The replacement accepts once. Cancellation before admission wins.
+    """
+    for order in permutations(("close", "send", "cancel")):
+        delivered = 0
+        closed = cancelled = False
+        for event in order:
+            if event == "cancel":
+                cancelled = True
+            if event == "close":
+                closed = True
+                if replay_sent and delivered and not cancelled:
+                    delivered += 1
+            if event == "send" and not cancelled:
+                if not closed or not cancel_unsent:
+                    delivered += 1
+        if delivered != int(order.index("send") < order.index("cancel")):
+            return False
+    return True
+
+
+assert handoff()
+assert not handoff(replay_sent=True)
+assert not handoff(cancel_unsent=True)
+print("PASS only an unsent follow-up can transfer to a replacement")
